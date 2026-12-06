@@ -1,6 +1,7 @@
 use super::{
     ActiveTurn, Draft, Effect, History, QueueCommand, QueueMsg, QueueRow, QueueState, SessionMsg,
-    SessionRequest, TaskState, TeamState, Turn, TurnRead, TurnStatus, Update, ViewMsg, ViewsState,
+    SessionRequest, TaskState, TeamState, Turn, TurnRead, TurnStatus, TurnWatch, Update, ViewMsg,
+    ViewsState,
     ingress::{Event, EventAction, TextBlocks},
     iteration::{array, present, resume, string},
     turn::{
@@ -248,6 +249,9 @@ impl SessionState {
         self.repair_in_flight = None;
         self.reading_older = false;
         self.last_stream_ms = None;
+        if let Some(active) = &mut self.active_turn {
+            active.watching = false;
+        }
         let queue = if data["resume"].is_object() {
             &data["resume"]
         } else {
@@ -268,6 +272,7 @@ impl SessionState {
         {
             let row = json!({"turn_id":turn_id, "request":data["running_request"], "request_kind":data["running_request_kind"], "council":data["running_council"], "started_at":data["running_started_at"], "position":data["running_position"], "created_at":data["running_created_at"], "idempotency_key":data["resume"]["running_client_id"]});
             self.start(Turn::from_wire(&row, TurnStatus::Running), now, out);
+            self.watch_turn(turn_id, out);
         }
         if self.active_turn.is_none() && !self.queue.rows.is_empty() {
             self.send(out, SessionRequest::DrainIdle);
@@ -452,6 +457,7 @@ impl SessionState {
                 request: row.draft.text.clone(),
                 attachments: row.draft.attachments.clone(),
                 request_kind: command.then(|| "slash".into()),
+                created_ms: Some(now),
                 ..Turn::default()
             };
             self.start_local(turn, now);
@@ -543,6 +549,60 @@ impl SessionState {
         }
     }
 
+    fn watch_turn(&mut self, id: &str, out: &mut Update) {
+        if let Some(active) = &mut self.active_turn
+            && !active.watching
+            && active.turn.id.as_deref() == Some(id)
+        {
+            active.watching = true;
+            out.effects.push(Effect::WatchTurn(TurnWatch {
+                session: self.id.clone(),
+                epoch: self.epoch,
+                generation: active.generation,
+                turn: id.to_owned(),
+            }));
+        }
+    }
+
+    pub(super) fn owns_watch(&self, watch: &TurnWatch) -> bool {
+        self.epoch == watch.epoch
+            && self.active_turn.as_ref().is_some_and(|active| {
+                active.watching
+                    && active.generation == watch.generation
+                    && active.turn.id.as_deref() == Some(&watch.turn)
+            })
+    }
+
+    pub(super) fn watched_result(
+        &mut self,
+        watch: TurnWatch,
+        result: Result<Value, vis_tui_wire::events::WaitError>,
+        now: u64,
+        out: &mut Update,
+    ) {
+        use vis_tui_wire::events::WaitError;
+        let active = self.active_turn.as_mut().expect("watch has an active turn");
+        active.watching = false;
+        let (row, status) = match result {
+            Err(WaitError::Disconnected) => {
+                // The caller still owns this turn. Start a new blocking wait
+                // at zero, without clearing the working transcript.
+                self.watch_turn(&watch.turn, out);
+                return;
+            }
+            Err(error) => (
+                json!({"turn_id":watch.turn,"content":[error_block(&watch.turn, &error.to_string())]}),
+                TurnStatus::Failed,
+            ),
+            Ok(row) => {
+                let status = TurnStatus::from_wire(&row["status"]).unwrap_or(TurnStatus::Completed);
+                (row, status)
+            }
+        };
+        self.settle(Turn::from_wire(&row, status), now, false, out);
+        out.repaint = true;
+    }
+
     fn cancel(&mut self, now: u64, out: &mut Update) {
         if self.agent_is_subagent {
             return;
@@ -630,7 +690,14 @@ impl SessionState {
                 self.start(Turn::from_wire(&data, TurnStatus::Running), now, out)
             }
             EventAction::TurnTerminal { data, status } => {
-                self.terminal(Turn::from_wire(&data, status), now, out)
+                let turn = Turn::from_wire(&data, status);
+                if !self.active_turn.as_ref().is_some_and(|a| {
+                    a.watching
+                        && a.turn
+                            .matches(turn.id.as_deref(), turn.client_id.as_deref())
+                }) {
+                    self.terminal(turn, now, out);
+                }
             }
             EventAction::Queued(data) => self.queued(&data, out),
             EventAction::QueueRemoved {
@@ -780,6 +847,7 @@ impl SessionState {
                 );
             }
         } else if let Some(active) = &mut self.active_turn
+            && !active.watching
             && let Some(turn_id) = active.turn.id.clone()
         {
             let confirmed = data["is_live"] == true && data["current_turn_id"] == turn_id;
@@ -802,6 +870,10 @@ impl SessionState {
     }
 
     fn terminal(&mut self, turn: Turn, now: u64, out: &mut Update) {
+        self.settle(turn, now, true, out);
+    }
+
+    fn settle(&mut self, turn: Turn, now: u64, read_if_empty: bool, out: &mut Update) {
         let Some(id) = turn.id.clone() else {
             return;
         };
@@ -810,6 +882,14 @@ impl SessionState {
             && active.turn.matches(Some(&id), turn.client_id.as_deref())
         {
             let active = self.active_turn.take().unwrap();
+            if active.watching {
+                out.effects.push(Effect::StopWatching(TurnWatch {
+                    session: self.id.clone(),
+                    epoch: self.epoch,
+                    generation: active.generation,
+                    turn: id.clone(),
+                }));
+            }
             let mut settled = active.turn;
             settled.trace = active.trace.entries();
             settled.merge(turn);
@@ -825,7 +905,8 @@ impl SessionState {
                 }
             }
             let generation = active.generation;
-            if settled.content.is_empty()
+            if read_if_empty
+                && settled.content.is_empty()
                 && matches!(settled.status, TurnStatus::Completed | TurnStatus::Failed)
             {
                 self.pending.push_back(PendingTerminal {
@@ -904,6 +985,9 @@ impl SessionState {
 
     fn commit_turn(&mut self, mut turn: Turn) {
         let Some(id) = turn.id.as_deref() else {
+            if turn.client_id.is_some() && turn.status == TurnStatus::Failed {
+                self.turns.push(turn);
+            }
             return;
         };
         if let Some((_, words)) = self.attachment_words.get(id) {
@@ -1147,7 +1231,8 @@ impl SessionState {
                         self.send(out, request);
                     }
                 }
-            } else if let Some(id) = active.turn.id.clone()
+            } else if !active.watching
+                && let Some(id) = active.turn.id.clone()
                 && now.saturating_sub(active.local_started_ms) >= PROBE_ARM_MS
                 && self
                     .last_stream_ms
@@ -1423,12 +1508,21 @@ impl SessionState {
                     return;
                 }
                 if direct {
-                    self.active_turn = None;
+                    let active = self
+                        .active_turn
+                        .take()
+                        .expect("direct submit has an active turn");
+                    let mut turn = active.turn;
+                    turn.status = TurnStatus::Failed;
+                    turn.content = vec![error_block(&cid, &error)];
+                    turn.wire["duration_ms"] = json!(now.saturating_sub(active.local_started_ms));
+                    turn.wire["client_completed_at"] = json!(now);
+                    self.commit_turn(turn);
                     if !self.draft.is_dirty() {
                         self.draft = row.draft;
-                    } else {
-                        self.draft.append(row.draft);
                     }
+                    self.text = TextBlocks::default();
+                    return;
                 } else if let Some(found) = self
                     .queue
                     .rows
@@ -1449,7 +1543,12 @@ impl SessionState {
         }
         let status = TurnStatus::from_wire(&data["status"]).unwrap_or(TurnStatus::Running);
         match status {
-            TurnStatus::Running => self.start(Turn::from_wire(&data, status), now, out),
+            TurnStatus::Running => {
+                self.start(Turn::from_wire(&data, status), now, out);
+                if direct && let Some(id) = data["turn_id"].as_str() {
+                    self.watch_turn(id, out);
+                }
+            }
             TurnStatus::Queued => {
                 if direct
                     && self
@@ -1563,6 +1662,7 @@ impl SessionState {
                         self.terminal(turn, now, out);
                     } else if status == TurnStatus::Running && generation == 0 {
                         self.start(turn, now, out);
+                        self.watch_turn(id, out);
                     }
                 }
             }
@@ -1591,6 +1691,14 @@ impl SessionState {
             }
         }
     }
+}
+
+fn error_block(id: &str, error: &str) -> Value {
+    let message = error
+        .strip_prefix("ERROR:")
+        .map(str::trim_start)
+        .unwrap_or(error);
+    json!({"id":format!("error-{id}"), "type":"error", "code":"turn_failed", "message":message})
 }
 
 fn merge_words(attachments: &mut [Value], words: &[Value]) {

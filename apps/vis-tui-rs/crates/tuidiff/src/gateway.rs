@@ -80,17 +80,42 @@ impl Bytes {
 }
 
 impl Key {
-    fn for_replay(mut self) -> Self {
-        // Session creation mints a fresh opaque retry key. It is not part of
-        // the session options. Keep distinct responses in record order.
+    fn for_replay(mut self, workspaces: &HashMap<String, serde_json::Value>) -> Self {
+        let turn = self.path.strip_prefix("/v1/sessions/").is_some_and(|tail| {
+            tail.split_once('/')
+                .is_some_and(|(_, action)| action == "turns")
+        });
         if self.method == "POST"
-            && self.path == "/v1/sessions"
+            && (self.path == "/v1/sessions" || turn)
             && let Ok(serde_json::Value::Object(mut object)) =
                 serde_json::from_slice(self.body.as_slice())
-            && let Some(value) = object.get_mut("idempotency_key")
-            && value.is_string()
         {
-            *value = serde_json::Value::String(String::new());
+            // Retry keys originate in the client. A local cancellation token is
+            // not a turn parameter, and omitted workspace means the held one.
+            if let Some(value) = object.get_mut("idempotency_key").filter(|v| v.is_string()) {
+                *value = serde_json::Value::String(String::new());
+            }
+            if turn {
+                object.remove("cancel_token");
+                if object.get("display_request") == object.get("request") {
+                    object.remove("display_request");
+                }
+                if object
+                    .get("turn_features")
+                    .and_then(|v| v.as_object())
+                    .is_some_and(|m| m.is_empty())
+                {
+                    object.remove("turn_features");
+                }
+                if self
+                    .path
+                    .strip_suffix("/turns")
+                    .and_then(|path| workspaces.get(path))
+                    == object.get("workspace")
+                {
+                    object.remove("workspace");
+                }
+            }
             if let Ok(data) = serde_json::to_vec(&object) {
                 self.body = data.into();
             }
@@ -579,9 +604,27 @@ impl Replies {
 pub fn replay(port: u16, path: &Path, timing: bool) -> Result<()> {
     let World { exchanges, .. } =
         World::read(path).with_context(|| format!("read {}", path.display()))?;
+    let workspace_by_session = exchanges
+        .iter()
+        .filter_map(|exchange| {
+            let request = &exchange.request;
+            let tail = request.path.strip_prefix("/v1/sessions/")?;
+            if request.method != "GET" || tail.is_empty() || tail.contains('/') {
+                return None;
+            }
+            let Body::Http { data } = &exchange.response.body else {
+                return None;
+            };
+            let value: serde_json::Value = serde_json::from_slice(data.as_slice()).ok()?;
+            value
+                .pointer("/resume/workspace")
+                .cloned()
+                .map(|workspace| (request.path.clone(), workspace))
+        })
+        .collect();
     let mut map = HashMap::<Key, Replies>::new();
     for exchange in exchanges {
-        map.entry(exchange.request.for_replay())
+        map.entry(exchange.request.for_replay(&workspace_by_session))
             .or_insert_with(|| Replies {
                 items: vec![],
                 used: 0,
@@ -592,7 +635,7 @@ pub fn replay(port: u16, path: &Path, timing: bool) -> Result<()> {
     let map = Mutex::new(map);
     serve(port, move |request| {
         handle(request, true, |req| {
-            let key = req.key.for_replay();
+            let key = req.key.for_replay(&workspace_by_session);
             let reply = map
                 .lock()
                 .map_err(|_| anyhow::anyhow!("replay lock failed"))?
@@ -660,9 +703,9 @@ mod tests {
             &[],
         );
         assert_ne!(first, second);
-        let first = first.for_replay();
-        assert_eq!(first, second.for_replay());
-        assert_ne!(first, third.for_replay());
+        let first = first.for_replay(&HashMap::new());
+        assert_eq!(first, second.for_replay(&HashMap::new()));
+        assert_ne!(first, third.for_replay(&HashMap::new()));
     }
 
     #[test]

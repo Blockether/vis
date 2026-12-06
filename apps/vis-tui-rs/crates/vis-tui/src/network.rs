@@ -1,7 +1,7 @@
 //! Network effects for the first screen. This module never draws to the TTY.
 
 use crate::state::{
-    Effect, Message, QueueCommand, SessionRequest, TurnRead, ingress, request_body,
+    Effect, Message, QueueCommand, SessionRequest, TurnRead, TurnWatch, ingress, request_body,
 };
 use crate::{
     cli::version,
@@ -10,11 +10,12 @@ use crate::{
 };
 use futures::{
     StreamExt,
+    future::{AbortHandle, Abortable},
     stream::{FuturesOrdered, FuturesUnordered},
 };
 use serde_json::{Value, json};
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -66,6 +67,7 @@ pub enum Feature {
     TaskLog {
         sid: String,
         id: String,
+        title: String,
     },
     Live {
         sid: String,
@@ -123,7 +125,16 @@ pub enum FeatureReply {
         revision: Option<u64>,
         page: Result<Value, String>,
     },
-    TaskLog(Result<Value, String>),
+    TaskLog {
+        sid: String,
+        title: String,
+        lines: Vec<String>,
+    },
+    FormAnswered {
+        sid: String,
+        id: String,
+        accepted: bool,
+    },
     ActivityExport(Result<String, String>),
     LiveRepair {
         sid: String,
@@ -214,8 +225,22 @@ impl Feature {
                 let outcome = client.app_action(None, &id, &body).await;
                 FeatureReply::FleetAppAction { id, kind, outcome }
             }
-            Self::TaskLog { sid, id } => {
-                FeatureReply::TaskLog(client.state_task_log(&sid, &id).await.map_err(error))
+            Self::TaskLog { sid, id, title } => {
+                let lines = match client.state_task_log(&sid, &id).await {
+                    Ok(page) => match page["lines"].as_array() {
+                        None => vec!["This task keeps no output.".into()],
+                        Some(lines) if lines.is_empty() => vec!["No output yet.".into()],
+                        Some(lines) => lines
+                            .iter()
+                            .filter_map(|line| line.as_str().map(str::to_owned))
+                            .collect(),
+                    },
+                    Err(Error::Status { status, .. }) if status.as_u16() == 404 => {
+                        vec!["This task keeps no output.".into()]
+                    }
+                    Err(error) => vec![format!("Could not read the output: {error}")],
+                };
+                FeatureReply::TaskLog { sid, title, lines }
             }
             Self::ViewAction { sid, id, body } => FeatureReply::Written(
                 client
@@ -233,12 +258,15 @@ impl Feature {
                         || json!({"action":"interrupt"}),
                         |note| json!({"action":"interrupt", "note":note}),
                     );
-                    FeatureReply::Written(
-                        client
-                            .state_view_action(&sid, &id, &body)
-                            .await
-                            .map_err(error),
-                    )
+                    match client.state_view_action(&sid, &id, &body).await {
+                        Ok(value) => FeatureReply::Written(Ok(value)),
+                        Err(error) => FeatureReply::LocalNotice(Message::TimedNotice {
+                            text: format!("Could not stop the view: {error}"),
+                            level: "error",
+                            ttl_ms: 5000,
+                            now_ms: now_ms(),
+                        }),
+                    }
                 }
                 live_views::Effect::Answer { id, answer } => {
                     let body = match answer {
@@ -247,13 +275,14 @@ impl Feature {
                         }
                         live_views::form::Answer::Cancel => json!({"action":"cancel"}),
                     };
-                    // Do not surface a gateway error that could echo input values.
-                    FeatureReply::Written(
-                        client
-                            .state_view_action(&sid, &id, &body)
-                            .await
-                            .map_err(|_| "The gateway did not accept the form answer.".into()),
-                    )
+                    // Keep the form open on a refusal. Do not copy any response
+                    // text that could echo private field values.
+                    let accepted = match client.state_view_action(&sid, &id, &body).await {
+                        Ok(value) => value["is_accepted"] == true,
+                        Err(Error::Status { status, .. }) => status.as_u16() == 404,
+                        Err(_) => false,
+                    };
+                    FeatureReply::FormAnswered { sid, id, accepted }
                 }
                 live_views::Effect::SearchLog {
                     id,
@@ -456,6 +485,8 @@ async fn serve(
         let mut timer = tokio::time::interval(Duration::from_millis(250));
         timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut reads = FuturesUnordered::new();
+        let mut turn_reads = FuturesUnordered::new();
+        let mut watches: BTreeMap<String, (TurnWatch, AbortHandle)> = BTreeMap::new();
         let mut features = FuturesUnordered::new();
         let mut writes = FuturesOrdered::new();
         // Only one mutation runs at once. FuturesOrdered orders *outputs*
@@ -539,6 +570,18 @@ async fn serve(
                 message = voice_in.recv() => message.map(Message::Voice),
                 _ = features.next(), if !features.is_empty() => None,
                 result = reads.next(), if !reads.is_empty() => result.flatten(),
+                result = turn_reads.next(), if !turn_reads.is_empty() => {
+                    match result {
+                        Some(Ok((watch, result))) => {
+                            let watch: TurnWatch = watch;
+                            watches.get(&watch.session).is_some_and(|(active, _)| active == &watch).then(|| {
+                                watches.remove(&watch.session);
+                                Message::WatchedResult { watch, result, now_ms: now_ms() }
+                            })
+                        }
+                        _ => None,
+                    }
+                },
                 result = writes.next(), if !writes.is_empty() => result.flatten(),
                 request = requests.recv() => match request {
                     Some(Request::Refresh) => { refresh = true; None }
@@ -552,7 +595,28 @@ async fn serve(
                         voice.run(effect, client.clone(), move |message| { let _ = out.send(message); });
                         None
                     }
+                    Some(Request::Effect(Effect::WatchTurn(watch))) => {
+                        let (stop, registration) = AbortHandle::new_pair();
+                        if let Some((_, previous)) = watches.insert(watch.session.clone(), (watch.clone(), stop)) {
+                            previous.abort();
+                        }
+                        turn_reads.push(Abortable::new(watch_turn(client, messages, watch), registration));
+                        None
+                    }
+                    Some(Request::Effect(Effect::StopWatching(watch))) => {
+                        if watches.get(&watch.session).is_some_and(|(active, _)| active == &watch)
+                            && let Some((_, stop)) = watches.remove(&watch.session)
+                        {
+                            stop.abort();
+                        }
+                        None
+                    }
                     Some(Request::Effect(Effect::Subscribe(ids))) => {
+                        watches.retain(|id, (_, stop)| {
+                            let keep = ids.contains_key(id);
+                            if !keep { stop.abort(); }
+                            keep
+                        });
                         if ids.is_empty() { let _ = sub.send(Subscription::Off); }
                         else { let _ = sub.send(Subscription::Sessions(ids)); }
                         None
@@ -577,9 +641,30 @@ async fn serve(
     tokio::select! { () = dispatcher => {}, () = fleet_listener => {}, () = session_listener => {} }
 }
 
+async fn watch_turn(
+    client: &Client,
+    messages: &mpsc::Sender<Message>,
+    watch: TurnWatch,
+) -> (TurnWatch, Result<Value, events::WaitError>) {
+    let result = events::wait_for_turn(client, &watch.session, &watch.turn, |raw| {
+        let watch = watch.clone();
+        async move {
+            let _ = messages
+                .send(Message::WatchedFrame {
+                    watch,
+                    raw,
+                    now_ms: now_ms(),
+                })
+                .await;
+        }
+    })
+    .await;
+    (watch, result)
+}
+
 async fn execute(client: &Client, effect: Effect) -> Option<Message> {
     match effect {
-        Effect::Subscribe(_) => None,
+        Effect::Subscribe(_) | Effect::WatchTurn(_) | Effect::StopWatching(_) => None,
         Effect::RefreshFleetApps => client
             .global_apps()
             .await

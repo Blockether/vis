@@ -1329,6 +1329,57 @@ fn terminal_cancel_refusal_probes_without_showing_an_error() {
 }
 
 #[test]
+fn blocking_turn_restarts_only_while_the_same_tab_owns_it() {
+    use vis_tui_wire::events::WaitError;
+    let mut app = open();
+    draft(&mut app, "send now");
+    let submit = request(&scoped(
+        &mut app,
+        SessionMsg::Submit {
+            client_id: "mine".into(),
+            now_ms: 1,
+        },
+    ));
+    let sent = reply(
+        &mut app,
+        submit,
+        Ok(json!({"turn_id":"t", "status":"streaming"})),
+        2,
+    );
+    let watch = sent
+        .effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::WatchTurn(watch) => Some(watch.clone()),
+            _ => None,
+        })
+        .expect("submit owns a blocking turn");
+    push(
+        &mut app,
+        json!({"type":"turn.completed","turn_id":"t","seq":2}),
+        3,
+    );
+    assert!(
+        session(&app).is_loading(),
+        "the dedicated reader owns this terminal result"
+    );
+    let exhausted = |watch: TurnWatch| Message::WatchedResult {
+        watch,
+        result: Err(WaitError::Disconnected),
+        now_ms: 4,
+    };
+    assert_eq!(
+        app.reduce(exhausted(watch.clone())).effects,
+        vec![Effect::WatchTurn(watch.clone())]
+    );
+    let result = app.reduce(Message::WatchedResult { watch: watch.clone(),
+        result: Ok(json!({"turn_id":"t","status":"completed","content":[{"type":"prose","markdown":"answer"}]})), now_ms: 5 });
+    assert!(result.repaint);
+    assert_eq!(session(&app).turns[0].content[0]["markdown"], "answer");
+    assert!(app.reduce(exhausted(watch)).effects.is_empty());
+}
+
+#[test]
 fn submit_refusal_does_not_repeat_the_write_or_hide_gateway_text() {
     let mut app = open();
     draft(&mut app, "send this");
@@ -1341,9 +1392,10 @@ fn submit_refusal_does_not_repeat_the_write_or_hide_gateway_text() {
     ));
     let update = reply(&mut app, submit, Err("Check the selected model.".into()), 2);
     assert!(update.effects.is_empty());
-    assert_eq!(
-        session(&app).notice.as_deref(),
-        Some("Check the selected model.")
-    );
+    assert!(session(&app).notice.is_none());
     assert_eq!(session(&app).draft.text, "send this");
+    let turn = session(&app).turns.last().unwrap();
+    assert_eq!(turn.request, "send this");
+    assert_eq!(turn.status, TurnStatus::Failed);
+    assert_eq!(turn.content[0]["message"], "Check the selected model.");
 }

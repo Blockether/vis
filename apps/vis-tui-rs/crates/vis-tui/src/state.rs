@@ -76,6 +76,16 @@ pub enum Message {
         now_ms: u64,
     },
     StreamDisconnected,
+    WatchedFrame {
+        watch: TurnWatch,
+        raw: Value,
+        now_ms: u64,
+    },
+    WatchedResult {
+        watch: TurnWatch,
+        result: Result<Value, vis_tui_wire::events::WaitError>,
+        now_ms: u64,
+    },
     Gateway {
         event: Event,
         now_ms: u64,
@@ -115,8 +125,18 @@ pub enum SessionMsg {
     RequestRepair { now_ms: u64 },
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TurnWatch {
+    pub session: String,
+    pub epoch: u64,
+    pub generation: u64,
+    pub turn: String,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
+    WatchTurn(TurnWatch),
+    StopWatching(TurnWatch),
     Subscribe(BTreeMap<String, i64>),
     ReleaseSession(String),
     MarkSessionRead(String),
@@ -370,6 +390,40 @@ impl App {
                             && self.opened.as_ref().is_some_and(|s| s.id == *id);
                         session.team.stale = true;
                     }
+                }
+            }
+            Message::WatchedFrame { watch, raw, now_ms } => {
+                if self.tabs.contains(&watch.session)
+                    && self
+                        .models
+                        .get(&watch.session)
+                        .is_some_and(|s| s.owns_watch(&watch))
+                {
+                    let event = ingress::decode(raw, now_ms);
+                    // The dedicated stream starts from zero, not the mirror's
+                    // cursor. Never let a ready/elision rewind on one stream
+                    // replace the other stream's cursor.
+                    if event.rewind {
+                        if let Some(model) = self.models.get_mut(&watch.session) {
+                            model.event(event.action, event.seq, event.rewind, now_ms, &mut out);
+                        }
+                    } else {
+                        self.gateway(event, now_ms, &mut out);
+                    }
+                }
+            }
+            Message::WatchedResult {
+                watch,
+                result,
+                now_ms,
+            } => {
+                if self.tabs.contains(&watch.session)
+                    && let Some(model) = self
+                        .models
+                        .get_mut(&watch.session)
+                        .filter(|s| s.owns_watch(&watch))
+                {
+                    model.watched_result(watch, result, now_ms, &mut out);
                 }
             }
             Message::Gateway { event, now_ms } => self.gateway(event, now_ms, &mut out),

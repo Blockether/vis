@@ -499,14 +499,24 @@ fn search_plan(pane: &Pane, cols: usize) -> layout::Plan {
     let mut out = vec![];
     let message = if search.requested.is_some() {
         Some("Searching…")
-    } else if search.page.is_none() {
+    } else if search.page.is_none() && !search.error {
         Some("Enter to search · Case-insensitive · entire retained log")
     } else {
         None
     };
     if let Some(message) = message {
         out.push(layout::plain("", message, HINT, I));
-    } else if let Some(page) = &search.page {
+    } else if search.error {
+        out.push(layout::plain(
+            "",
+            "Could not read log. Enter to retry.",
+            HINT,
+            I,
+        ));
+    }
+    if message.is_none()
+        && let Some(page) = &search.page
+    {
         let lines = items(&page["lines"]);
         if lines.is_empty() {
             out.push(layout::plain("", "No matching lines", HINT, I));

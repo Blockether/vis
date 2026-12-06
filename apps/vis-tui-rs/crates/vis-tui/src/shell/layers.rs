@@ -233,7 +233,12 @@ impl Runtime {
                     ),
                 }),
                 OpenTaskLog { sid, row } => {
-                    input.requests.push(Feature::TaskLog { sid, id: row.id })
+                    let title = row.label().to_owned();
+                    input.requests.push(Feature::TaskLog {
+                        sid,
+                        id: row.id,
+                        title,
+                    })
                 }
                 OpenView { id } => input.merge(
                     self.live_input(&self.background.sid.clone(), LiveViewsMsg::Restore(id)),

@@ -486,27 +486,15 @@ impl Runtime {
                 id,
                 request_id,
                 page: Err(_),
-            } if self.live.get(&sid).is_some_and(|state| {
-                state.panes.iter().any(|pane| {
-                    pane.id() == id
-                        && pane.log_search.as_ref().and_then(|s| s.requested) == Some(request_id)
-                })
-            }) =>
-            {
-                let mut input =
-                    self.live_input(&sid, crate::live_views::LiveViewsMsg::LogSearchClose(id));
-                if app
-                    .active_session()
-                    .is_some_and(|session| session.id == sid)
-                {
-                    self.settings_editor(settings::Editor::Message {
-                        title: "Cannot search the log".into(),
-                        body: "The gateway did not return a log page.".into(),
-                    });
-                    input.repaint = true;
-                }
-                input
-            }
+            } => self.live_input(
+                &sid,
+                crate::live_views::LiveViewsMsg::LogSearchFailed { id, request_id },
+            ),
+            FeatureReply::FormAnswered {
+                sid,
+                id,
+                accepted: true,
+            } => self.live_input(&sid, crate::live_views::LiveViewsMsg::FormClose(id)),
             FeatureReply::Media(Some(message)) => {
                 crate::media::update(&mut self.media, message);
                 Input {
@@ -514,19 +502,15 @@ impl Runtime {
                     ..Input::default()
                 }
             }
-            FeatureReply::TaskLog(Ok(page)) => {
-                let rows = page["lines"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|line| line.as_str().map(str::to_owned))
-                    .collect();
+            FeatureReply::TaskLog { sid, title, lines }
+                if app.active_session().is_some_and(|s| s.id == sid) =>
+            {
                 dialogs::update(
                     &mut self.dialogs,
                     DialogsMsg::Open(dialogs::Modal::new(
                         "task-log",
-                        "Task output",
-                        dialogs::Dialog::Text(dialogs::TextView::new(rows, false, true)),
+                        title,
+                        dialogs::Dialog::Text(dialogs::TextView::new(lines, false, true)),
                     )),
                 );
                 Input {
@@ -548,10 +532,17 @@ impl Runtime {
                 copy: Some(text),
                 ..Input::default()
             },
-            FeatureReply::ActivityExport(Err(message))
-            | FeatureReply::TaskLog(Err(message))
-            | FeatureReply::Written(Err(message))
-            | FeatureReply::Settings(Err(message)) => {
+            FeatureReply::ActivityExport(Err(text)) => Input {
+                messages: vec![crate::state::Message::TimedNotice {
+                    text,
+                    level: "error",
+                    ttl_ms: 5000,
+                    now_ms: crate::network::now_ms(),
+                }],
+                repaint: true,
+                ..Input::default()
+            },
+            FeatureReply::Written(Err(message)) | FeatureReply::Settings(Err(message)) => {
                 self.settings_editor(settings::Editor::Message {
                     title: "Gateway request failed".into(),
                     body: message,

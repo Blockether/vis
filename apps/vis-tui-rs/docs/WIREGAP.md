@@ -207,8 +207,8 @@ or a session notice; silent best-effort reads and writes are called out below.
 | `turn.queued.updated` | `chat.clj:1310` | `ingress.rs:143` | Updates queued row delivery and content. |
 | `turn.queued.moved` | `chat.clj:1325` | `ingress.rs:151` | Reorders rows from the received position list. |
 | `turn.queued.deleted` | `chat.clj:1329` | `ingress.rs:144` | Drops the queued row; the reducer can restore a local draft. |
-| `turn.queued.drained` | `chat.clj:1350` | `ingress.rs:144` | Drops the drained row; no separate blocking waiter exists in Rust. |
-| `turn.queued.sent` | `chat.clj:1356` | `ingress.rs:144` | Drops the sent row; no separate blocking waiter exists in Rust. |
+| `turn.queued.drained` | `chat.clj:1350` | `ingress.rs:144` | Drops the drained row. The blocking wait continues until the turn runs or settles. |
+| `turn.queued.sent` | `chat.clj:1356` | `events/blocking.rs`, `ingress.rs:144` | Drops the sent row. For its own turn, the blocking stream resolves a sent receipt. |
 | `turn.started` | `chat.clj:1385` | `ingress.rs:132` | Binds the active turn and removes its queue row. |
 | `view.close` | `chat.clj:1534` | `ingress.rs:208`, `apps/fleet.rs:109` | Removes a closed fleet app from the footer count but keeps it readable, as in `state.clj:4712`. Session Ask and live pane close remain separate. |
 | `view.open` | `chat.clj:1513` | `ingress.rs:183`, `apps/fleet.rs:109` | Opens session Ask or live pane. A fleet live view without a session mounts in the global store (`screen.clj:3235`, `state.clj:4699`). |
@@ -229,13 +229,36 @@ reducer. An explicit rewind from ready or elision can move the cursor back and
 sets a repair marker. Rust keeps the same connection when only the initial
 cursor of an already attached session changes.
 
-Rust does not run the reference's separate blocking turn stream. It watches the
-shared stream, repairs through a session snapshot and reads the stored turn on
-quiet or inconsistent state. This does not yet prove the reference behavior on
-five consecutive failures or its terminal disconnect message. Fleet repair also
-refreshes global apps and the open project and session windows. The sidebar
-checks once a second and rereads when it is ready, and either a minute passed
-since the last full poll or the set of sessions with drafts changed.
+A direct submit and an attach to a running turn have a separate blocking
+stream. It starts at zero and retries EOF, idle or failed HTTP five times with
+250, 500, 750, 1000 and 1250 ms delays. Each retry uses the last delivered
+cursor. The blocking reader checks the saved turn after an elision or a ready
+frame that rewound or names a different current turn. When the retry budget
+ends, the tab that still owns the turn starts a new wait at zero. The session
+mirror continues to receive background events during the wait.
+
+Open: Rust still uses the mirror when the first reply to a direct submit says
+`queued`. The blocking reader acknowledges delivery when its reducer message
+enters the queue, not when the reducer applies it.
+
+Fleet repair refreshes global apps and the open project and session windows.
+The sidebar checks once a second and rereads when it is ready, and either a
+minute passed since the last full poll or the set of sessions with drafts
+changed. The Rust pager does not yet retain the reference's partial count and
+move hints between full polls.
+
+## Error presentation
+
+A refused submit keeps the gateway text in the failed answer and restores the
+submitted draft only if the editor is still empty. Activity export and view
+interrupt use error toasts. Log search keeps the current page with an inline
+retry message. Task output failure opens the task log with a line that says why
+it could not read the output. Form answer failure keeps the form open without
+showing its submitted values.
+
+Open: the settings, media, navigator and startup error surfaces still need a
+reference review. Form field validation, log polling and the matching error
+screens are not yet proved.
 
 ## Attach v2 boundary
 
@@ -275,3 +298,13 @@ for theme in dark light; do
   target/debug/tuidiff compare "$out/ref-$theme" "$out/rust-$theme"
 done
 ```
+
+### Turn reconnect replay
+
+The reconnect world uses events and a saved reply from the recorded turn
+stream. The tab opens during the turn. The mirror stays open at `:5` and does
+not send a terminal event. The separate stream starts at `:0`, returns a
+start and closes. Only the retry at `:1` returns the terminal event and lets
+the client read the saved answer. Compare the settled transcript in dark and
+light. Use the fleet replay commands above with `reconnect.json` and
+`reconnect.tuid` in place of the fleet files.

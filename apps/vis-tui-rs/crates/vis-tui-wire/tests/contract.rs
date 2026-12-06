@@ -262,7 +262,8 @@ async fn mock_calls(steps: Vec<Exchange>, run: impl AsyncFnOnce(Client)) {
                 let head = String::from_utf8(head).unwrap();
                 assert_eq!(head.lines().next(), Some(format!("{} HTTP/1.1", exchange.request).as_str()));
                 let headers = head.to_ascii_lowercase();
-                assert!(headers.contains("accept: application/json\r\n"));
+                let accept = if exchange.content_type == "text/event-stream" { "text/event-stream" } else { "application/json" };
+                assert!(headers.contains(&format!("accept: {accept}\r\n")));
                 assert!(headers.contains("accept-encoding: gzip\r\n"));
                 if let Some(header) = exchange.header { assert!(headers.contains(header)); }
                 let len = head.lines().find_map(|line| {
@@ -283,6 +284,109 @@ async fn mock_calls(steps: Vec<Exchange>, run: impl AsyncFnOnce(Client)) {
         };
         tokio::join!(server, async { run(Client::connect(target, "dev").await.unwrap()).await; });
     }).await.unwrap();
+}
+
+fn stream_exchange(cursor: i64, events: &[Value]) -> Exchange {
+    let mut step = Exchange::json(
+        &format!("GET /v1/events?app_patches=elided&app_opens=summary&sids=s%3A{cursor}"),
+        Value::Null,
+        &Value::Null,
+    );
+    step.content_type = "text/event-stream";
+    step.response = events
+        .iter()
+        .map(|event| format!("data: {event}\n\n"))
+        .collect();
+    step
+}
+
+#[tokio::test]
+async fn blocking_turn_resumes_after_the_last_seen_event_and_reads_saved_content() {
+    let first = stream_exchange(
+        0,
+        &[
+            json!({"type":"subscription.ready","session_id":"s","cursor":0,"current_turn_id":"t"}),
+            json!({"type":"turn.started","session_id":"s","turn_id":"t","seq":1}),
+            json!({"type":"turn.queued","session_id":"s","turn_id":"other","seq":2}),
+            json!({"type":"turn.progress","session_id":"s","turn_id":"other","seq":3}),
+        ],
+    );
+    let mut retry = stream_exchange(3, &[]);
+    retry.status = 503;
+    let last = stream_exchange(
+        3,
+        &[
+            json!({"type":"turn.completed","session_id":"s","turn_id":"t","seq":4,"model":"terminal-model","status":"completed"}),
+        ],
+    );
+    let saved = Exchange::json(
+        "GET /v1/sessions/s/turns/t",
+        Value::Null,
+        &json!({"turn_id":"t","status":"completed","model":"saved-model","content":[{"type":"prose","markdown":"Saved answer"}]}),
+    );
+    mock_calls(vec![first, retry, last, saved], async |client| {
+        let output = std::cell::RefCell::new(Vec::new());
+        let result = events::wait_for_turn(&client, "s", "t", |event| {
+            output.borrow_mut().push(event);
+            std::future::ready(())
+        })
+        .await
+        .unwrap();
+        let output = output.into_inner();
+        assert_eq!(output.len(), 2);
+        assert_eq!(output[0]["seq"], 1);
+        assert_eq!(output[1]["seq"], 2);
+        assert_eq!(result["model"], "terminal-model");
+        assert_eq!(result["content"][0]["markdown"], "Saved answer");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn blocking_turn_stops_after_five_reconnects() {
+    let steps = (0..6).map(|_| stream_exchange(0, &[])).collect();
+    mock_calls(steps, async |client| {
+        let started = tokio::time::Instant::now();
+        let result = events::wait_for_turn(&client, "s", "t", |_| std::future::ready(())).await;
+        let error = result.unwrap_err();
+        assert!(matches!(error, events::WaitError::Disconnected));
+        assert_eq!(
+            error.to_string(),
+            "Lost connection to the gateway daemon before the turn finished."
+        );
+        assert!(started.elapsed() >= Duration::from_millis(3750));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn blocking_turn_reads_the_settled_row_after_a_ready_rewind() {
+    let first = stream_exchange(
+        0,
+        &[json!({"type":"turn.started","session_id":"s","turn_id":"t","seq":4})],
+    );
+    let next = stream_exchange(
+        4,
+        &[json!({"type":"subscription.ready","session_id":"s","current_turn_id":"t","cursor":1})],
+    );
+    let saved = Exchange::json(
+        "GET /v1/sessions/s/turns/t",
+        Value::Null,
+        &json!({"turn_id":"t","status":"sent","into_turn_id":"u","iteration":2}),
+    );
+    mock_calls(vec![first, next, saved], async |client| {
+        let result = events::wait_for_turn(&client, "s", "t", |event| {
+            if event["type"] == "subscription.ready" {
+                assert_eq!(event["is_repair"], true);
+            }
+            std::future::ready(())
+        })
+        .await
+        .unwrap();
+        assert_eq!(result["status"], "sent");
+        assert_eq!(result["iteration"], 2);
+    })
+    .await;
 }
 
 #[tokio::test]

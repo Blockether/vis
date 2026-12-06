@@ -2,6 +2,9 @@
 //! client does not depend on the stream endpoint or its cursor rules.
 
 mod activity;
+mod blocking;
+
+pub use blocking::{WaitError, wait_for_turn};
 
 use crate::{Client, Error, model::SSE_FRAME_MAX_BYTES};
 use reqwest::{Method, StatusCode};
@@ -114,28 +117,16 @@ async fn one_feed(
     cursors: &mut BTreeMap<String, i64>,
     out: &mpsc::Sender<Signal>,
 ) -> Result<Stop, Error> {
-    client.ensure_lease().await?;
-    let mut req = client
-        .request(Method::GET, "/v1/events")
-        .header("Accept", "text/event-stream")
-        .query(&[("app_patches", "elided"), ("app_opens", "summary")]);
-    if matches!(subscription, Subscription::Fleet) {
-        req = req.query(&[("scope", "fleet")]);
-    } else {
-        let sids = cursors
+    let session_ids = (!matches!(subscription, Subscription::Fleet)).then(|| {
+        cursors
             .iter()
             .map(|(id, seq)| format!("{id}:{seq}"))
             .collect::<Vec<_>>()
-            .join(",");
-        req = req.query(&[("sids", sids)]);
-    }
-    let Ok(result) = timeout(OPEN_WAIT, client.raw(req)).await else {
+            .join(",")
+    });
+    let Some(mut response) = open(client, session_ids.as_deref()).await? else {
         return Ok(Stop::Dropped);
     };
-    let mut response = result?;
-    if response.status() != StatusCode::OK {
-        return Ok(Stop::Dropped);
-    }
     if out.send(Signal::Connected).await.is_err() {
         return Ok(Stop::OutputClosed);
     }
@@ -162,6 +153,23 @@ async fn one_feed(
         }
     }
     Ok(Stop::Dropped)
+}
+
+async fn open(client: &Client, sids: Option<&str>) -> Result<Option<reqwest::Response>, Error> {
+    client.ensure_lease().await?;
+    let req = client
+        .request(Method::GET, "/v1/events")
+        .header("Accept", "text/event-stream")
+        .query(&[("app_patches", "elided"), ("app_opens", "summary")]);
+    let req = match sids {
+        Some(sids) => req.query(&[("sids", sids)]),
+        None => req.query(&[("scope", "fleet")]),
+    };
+    let Ok(result) = timeout(OPEN_WAIT, client.raw(req)).await else {
+        return Ok(None);
+    };
+    let response = result?;
+    Ok((response.status() == StatusCode::OK).then_some(response))
 }
 
 fn next_cursor(current: i64, event: &mut Value) -> i64 {

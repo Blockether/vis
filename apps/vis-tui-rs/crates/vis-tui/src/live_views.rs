@@ -83,6 +83,7 @@ pub struct LogSearch {
     pub query: String,
     pub requested: Option<u64>,
     pub page: Option<Value>,
+    pub error: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -388,6 +389,10 @@ pub enum LiveViewsMsg {
         request_id: u64,
         page: Value,
     },
+    LogSearchFailed {
+        id: String,
+        request_id: u64,
+    },
     LogSearchClose(String),
     FormOpen(Value),
     FormKey(form::FormKey),
@@ -477,6 +482,7 @@ pub fn update(state: &mut LiveViewsState, msg: LiveViewsMsg) -> Vec<Effect> {
                 | Msg::LogSearchQuery { id, .. }
                 | Msg::LogSearchRequest { id, .. }
                 | Msg::LogSearchLoaded { id, .. }
+                | Msg::LogSearchFailed { id, .. }
                 | Msg::LogSearchClose(id)
                 | Msg::Minimize(id)
                 | Msg::Restore(id)
@@ -551,6 +557,7 @@ fn pane_message(pane: &mut Pane, msg: LiveViewsMsg) -> Vec<Effect> {
             if let Some(search) = &mut pane.log_search {
                 search.query = query;
                 search.page = None;
+                search.error = false;
                 search.requested = None;
             }
         }
@@ -577,10 +584,19 @@ fn pane_message(pane: &mut Pane, msg: LiveViewsMsg) -> Vec<Effect> {
                 && search.requested == Some(request_id)
             {
                 search.page = Some(page);
+                search.error = false;
                 search.requested = None;
                 pane.offset = 0;
                 pane.following = false;
                 pane.anchor = None;
+            }
+        }
+        Msg::LogSearchFailed { request_id, .. } => {
+            if let Some(search) = &mut pane.log_search
+                && search.requested == Some(request_id)
+            {
+                search.error = true;
+                search.requested = None;
             }
         }
         _ => {}
