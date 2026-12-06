@@ -291,15 +291,17 @@ pub fn render(
     } else {
         features.size(Slot::Attachments, chat)
     };
-    let dock_budget = chat
+    let tray_budget = chat
         .height
         .saturating_sub(header + footer + 2 + composer + attachments + 6);
-    let dock = features.size(Slot::Dock, chat).min(dock_budget);
+    let dock = features.size(Slot::Dock, chat).min(tray_budget);
+    let queue = features.size(Slot::Queue, chat).min(tray_budget - dock);
     let mut layout = layout::frame(
         chat,
         Heights {
             header,
             dock,
+            queue,
             attachments,
             composer,
             footer,
@@ -332,7 +334,7 @@ pub fn render(
             keymap: features.keymap(),
         },
     );
-    for slot in [Slot::Dock, Slot::Attachments, Slot::Composer] {
+    for slot in [Slot::Dock, Slot::Queue, Slot::Attachments, Slot::Composer] {
         if features.shows(slot) {
             let next = features.paint(slot, layout.area(slot), buf, &mut hits, palette);
             if slot == Slot::Composer && cursor.is_none() {

@@ -459,6 +459,34 @@ fn live_trace_stays_visible_during_terminal_handoff_and_after_resend() {
 }
 
 #[test]
+fn a_completed_reply_reads_saved_usage_without_hiding_the_live_trace() {
+    let mut app = open();
+    push(&mut app, json!({"type":"turn.started", "turn_id":"t"}), 10);
+    push(
+        &mut app,
+        json!({"type":"block.output", "turn_id":"t", "iteration":1, "form_index":0, "stdout":"ok"}),
+        11,
+    );
+    let update = push(
+        &mut app,
+        json!({"type":"turn.completed", "turn_id":"t", "content":[{"type":"prose", "markdown":"Done"}]}),
+        12,
+    );
+    assert!(!session(&app).is_loading());
+    assert_eq!(session(&app).turns[0].content[0]["markdown"], "Done");
+    reply(
+        &mut app,
+        request(&update),
+        Ok(json!({"turn_id":"t", "status":"completed", "input_tokens":1200})),
+        13,
+    );
+    let turn = &session(&app).turns[0];
+    assert_eq!(turn.content[0]["markdown"], "Done");
+    assert_eq!(turn.trace[0].forms[0].stdout.as_deref(), Some("ok"));
+    assert_eq!(turn.wire["input_tokens"], 1200);
+}
+
+#[test]
 fn terminal_uses_exact_correlation_and_does_not_clear_new_editor_text() {
     let mut app = open();
     draft(&mut app, "local request");
@@ -922,7 +950,13 @@ fn focused_completion_reports_read_once_without_a_local_dot() {
     let frame = json!({"type":"turn.completed","turn_id":"t","seq":2,"content":[{"id":"answer","type":"prose","markdown":"Finished"}]});
     let first = push(&mut app, frame.clone(), 2);
     let repeated = push(&mut app, frame, 3);
-    assert_eq!(first.effects, [Effect::MarkSessionRead("s".into())]);
+    assert!(matches!(
+        first.effects.as_slice(),
+        [Effect::MarkSessionRead(sid), Effect::Session {
+            request: SessionRequest::Turn { purpose: TurnRead::Terminal { .. }, .. },
+            ..
+        }] if sid == "s"
+    ));
     assert!(repeated.effects.is_empty());
     assert!(!session(&app).unread);
 }

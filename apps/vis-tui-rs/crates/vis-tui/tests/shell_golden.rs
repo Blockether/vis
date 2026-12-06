@@ -84,6 +84,7 @@ fn shell_matches_reference_cells() {
                             Heights {
                                 header: 3,
                                 dock: n("dock"),
+                                queue: 0,
                                 attachments: n("attachments"),
                                 composer: n("composer"),
                                 footer: 2,
