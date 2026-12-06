@@ -2,7 +2,7 @@
 set -euo pipefail
 
 cd -- "$(dirname -- "$0")/.."
-if [[ $# -eq 0 ]]; then set -- groups fork team transfer move; fi
+if [[ $# -eq 0 ]]; then set -- groups fork team transfer move metrics import; fi
 mkdir -p target
 out=$(mktemp -d "target/keys-shared.XXXXXX")
 printf 'Captures: %s\n' "$out"
@@ -18,6 +18,9 @@ for scene in "$@"; do
     move) world=e2e/worlds/keys-shared-move.json
       candidate_world=e2e/worlds/keys-shared-move-rust.json
       workspace=${TUIDIFF_TRANSFER_WORKSPACE:-/tmp/tuidiff-shared-sessions/project} ;;
+    metrics) world=e2e/worlds/keys-shared-metrics.json
+      workspace=${TUIDIFF_TRANSFER_WORKSPACE:-/tmp/tuidiff-shared-sessions/project} ;;
+    import) world=e2e/worlds/palette-import.json ;;
     transfer) world=e2e/worlds/keys-shared-transfer.json
       workspace=${TUIDIFF_TRANSFER_WORKSPACE:-/tmp/tuidiff-shared-sessions/project} ;;
     *) printf 'Unknown shared chord scene: %s\n' "$scene" >&2; exit 2 ;;
@@ -39,6 +42,13 @@ for scene in "$@"; do
         ./e2e/candidate.sh "$mode" "$theme" "$out/$scene-$theme-candidate"
       cmp -- "$saved" "$exported"
       mv -- "$exported" "$out/$scene-$theme-candidate.vissnap"
+    elif [[ "$scene" == import ]]; then
+      for client in reference candidate; do
+        TUIDIFF_SAVE_ARTIFACTS=1 TUIDIFF_WORKSPACE="$workspace" \
+          "./e2e/$client.sh" "$mode" "$theme" "$out/$scene-$theme-$client"
+      done
+      file="home/Downloads/Vis Artifacts/audit-the-sample-0d3140a1.json"
+      cmp -- "$out/$scene-$theme-reference/$file" "$out/$scene-$theme-candidate/$file"
     else
       TUIDIFF_WORKSPACE="$workspace" ./e2e/reference.sh "$mode" "$theme" "$out/$scene-$theme-reference"
       TUIDIFF_WORLD="${candidate_world:-$world}" TUIDIFF_WORKSPACE="$workspace" \

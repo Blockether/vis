@@ -57,7 +57,7 @@ four states of the disclosure labels.
 | `C-x s m` | `session-group` | `keymap.json:132` | DONE: `keys-shared-move` compares the group list, filter and saved remove and move effects in both themes |
 | `C-x s u` | `session-metrics` | `keymap.json:140` | DONE: `keys-shared-files/metrics` and `keys-shared-metrics/measured-usage` match loading-free empty and measured usage in both themes |
 | `C-x s e` | `export-session` | `keymap.json:147` | DONE: `keys-shared-transfer/export-format` and `export-saved` compare the picker and saved result in both themes; the runner compares snapshot bytes |
-| `C-x s i` | `import-session` | `keymap.json:155` | PARTIAL: `shell/palette_action.rs` opens the same picker as `keys-palette-fork-transfer`; check a saved import from the chord |
+| `C-x s i` | `import-session` | `keymap.json:155` | DONE: `keys-shared-import` exports and imports a saved ATIF through both chords, opens the imported tab in its project, and checks the file bytes in both themes |
 | `C-x g n` | `group-new` | `keymap.json:162` | DONE: `keys-shared-groups/group-created` checks the saved action in both themes |
 | `C-x g r` | `group-rename` | `keymap.json:170` | DONE: `keys-shared-groups/rename-group` checks the saved action in both themes |
 | `C-x g c` | `group-recolour` | `keymap.json:178` | DONE: `keys-shared-groups/recolour-group` checks the saved action in both themes |
