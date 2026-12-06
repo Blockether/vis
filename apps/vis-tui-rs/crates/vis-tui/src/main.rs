@@ -235,9 +235,11 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                     }
                     Some(terminal::InputEvent::Scheme(new)) => {
                         if auto && (!matches!(report, Some(Report::Dsr(_))) || matches!(new, Report::Dsr(_))) {
-                            let new_polled = matches!(new, Report::Background(_));
-                            sync_theme = background_polled != new_polled;
-                            background_polled = new_polled;
+                            // The reference keeps the default colors once it starts polling.
+                            if matches!(new, Report::Background(_)) && !background_polled {
+                                background_polled = true;
+                                sync_theme = true;
+                            }
                             report = Some(new);
                             Some(Message::Scheme(new.scheme()))
                         } else { None }

@@ -321,6 +321,6 @@ pub fn set_report_mode(terminal: &mut Tui, auto: bool) -> io::Result<()> {
 }
 
 pub fn query_background(terminal: &mut Tui) -> io::Result<()> {
-    terminal.backend_mut().write_all(b"\x1b]11;?\x1b\\")?;
+    terminal.backend_mut().write_all(system::QUERY.as_bytes())?;
     terminal.backend_mut().flush()
 }
