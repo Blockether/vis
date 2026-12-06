@@ -194,6 +194,15 @@ impl Features for PromptView<'_> {
                     let hovered = self
                         .pointer
                         .is_some_and(|p| runtime.painted.close.contains(p));
+                    // Lanterna's help host changes the paper without resetting the
+                    // graphics ink left by the jump control painted before it.
+                    let jump_visible = self
+                        .app
+                        .active_session()
+                        .and_then(|session| runtime.transcript.get(&session.id))
+                        .and_then(|state| state.remaining_message_count())
+                        .is_some();
+                    let ink = if jump_visible { "button-fg" } else { "text-fg" };
                     let (layout, scroll) = dialogs::components::render_help(
                         area,
                         buf,
@@ -202,7 +211,7 @@ impl Features for PromptView<'_> {
                         dialogs::components::HelpChrome {
                             hovered,
                             metrics,
-                            paper_ink: palette.color("text-fg").unwrap_or_default(),
+                            paper_ink: palette.color(ink).unwrap_or_default(),
                         },
                         palette,
                     );
