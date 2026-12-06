@@ -2,7 +2,7 @@
 
 use crate::{
     agent_team::{self, dock, model as team_model},
-    composer::{self, keymap::Keymap},
+    composer::{self, keymap::Keymap, queue},
     dialogs, live_views, media, navigator, settings,
     shell::viewport,
     shell::{
@@ -37,6 +37,17 @@ struct PromptView<'a> {
     now_ms: u64,
     pointer: Option<Position>,
     shown: bool,
+    starting_queue: Vec<queue::Row>,
+}
+
+impl PromptView<'_> {
+    fn starting_tray(&self) -> queue::Tray<'_> {
+        queue::Tray {
+            rows: &self.starting_queue,
+            running: true,
+            ..queue::Tray::default()
+        }
+    }
 }
 
 impl Features for PromptView<'_> {
@@ -58,6 +69,9 @@ impl Features for PromptView<'_> {
                 &self.runtime.prompt.editor,
             ),
             Slot::Dock => {
+                if !self.starting_queue.is_empty() {
+                    return queue::height(self.starting_tray()) as u16;
+                }
                 let Some(session) = self.app.active_session() else {
                     return 0;
                 };
@@ -87,10 +101,13 @@ impl Features for PromptView<'_> {
             Slot::Overlay => self.runtime.dialogs.is_active(),
             Slot::Sidebar => self.runtime.navigator.open,
             Slot::Panel => self.runtime.live_panel,
-            Slot::Dock => self
-                .app
-                .active_session()
-                .is_some_and(|s| self.runtime.team.docks.contains_key(&s.id)),
+            Slot::Dock => {
+                !self.starting_queue.is_empty()
+                    || self
+                        .app
+                        .active_session()
+                        .is_some_and(|s| self.runtime.team.docks.contains_key(&s.id))
+            }
             Slot::Composer => self.shown,
             Slot::Attachments => self.shown && !self.runtime.prompt.editor.attachments.is_empty(),
             _ => false,
@@ -187,6 +204,17 @@ impl Features for PromptView<'_> {
                 transcript::find_cursor(content, state)
             }
             Slot::Dock => {
+                if !self.starting_queue.is_empty() {
+                    queue::render(
+                        area,
+                        buf,
+                        self.starting_tray(),
+                        palette,
+                        self.keymap(),
+                        palette.color("queue-button-bg").unwrap_or_default(),
+                    );
+                    return None;
+                }
                 let session = self.app.active_session()?;
                 let chords = self.runtime.chords();
                 let input = self.runtime.team_input(
@@ -309,8 +337,17 @@ pub fn draw(
         .active_session()
         .and_then(|s| team_model::breadcrumb(&s.id, &runtime.agents));
     let session = app.active_session();
-    let local = app.local_tab().is_some();
-    let chat = session.is_some() || local;
+    let local = app.local_tab();
+    let chat = session.is_some() || local.is_some();
+    let starting = local.is_some_and(|tab| tab.starting());
+    let starting_queue = local
+        .into_iter()
+        .flat_map(|tab| tab.pending_drafts())
+        .map(|draft| queue::Row {
+            text: draft.text.clone(),
+            ..queue::Row::default()
+        })
+        .collect();
     let model_row = session.and_then(|session| session.model.as_ref());
     let model_text = |field: &str| {
         model_row
@@ -330,7 +367,8 @@ pub fn draw(
                 .and_then(|s| s.title.as_deref())
                 .map(label)
                 .or_else(|| {
-                    (local || runtime.attempted_startup).then(|| "Untitled session".into())
+                    (local.is_some() || runtime.attempted_startup)
+                        .then(|| "Untitled session".into())
                 }),
             session_id: app.opened.as_ref().map(|s| s.id.clone()),
             breadcrumb: breadcrumb.as_ref().map(|b| shell::header::Breadcrumb {
@@ -368,7 +406,7 @@ pub fn draw(
         },
         empty: app.opened.as_ref().is_some_and(|s| s.turn_count == 0),
         subagent: breadcrumb.is_some(),
-        building: !chat && runtime.attempted_startup,
+        building: starting || (!chat && runtime.attempted_startup),
         zen: runtime.zen,
         now_ms,
         ..Model::default()
@@ -384,6 +422,7 @@ pub fn draw(
             now_ms,
             pointer: host.pointer,
             shown: chat && !host.session_picker,
+            starting_queue,
         },
         theme,
     );

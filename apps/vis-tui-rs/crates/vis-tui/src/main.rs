@@ -324,7 +324,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                                 }
                                                 change.repaint = true;
                                                 if let Some(seed) = result.new_session_seed {
-                                                    change.merge(runtime.new_session_here(&app, Some(seed)));
+                                                    change.merge(runtime.new_session_here(&app, Some(seed), now));
                                                 } else if let Some(action) = result.action {
                                                     change.merge(runtime.composer_action(sid, action, now));
                                                 }

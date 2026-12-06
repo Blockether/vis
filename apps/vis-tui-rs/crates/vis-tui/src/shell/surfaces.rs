@@ -137,7 +137,7 @@ impl Runtime {
         root: Option<String>,
         project: Option<String>,
         group: Option<String>,
-        seed: Option<String>,
+        local_tab: Option<String>,
     ) -> Feature {
         Feature::CreateScopedSession(
             navigator::session::Create {
@@ -146,11 +146,18 @@ impl Runtime {
                 project: project.filter(|s| !s.is_empty()),
                 group: group.filter(|s| !s.is_empty()),
             },
-            seed,
+            local_tab,
         )
     }
 
-    pub fn new_session_here(&self, app: &App, seed: Option<String>) -> Input {
+    pub fn new_session_here(&mut self, app: &App, seed: Option<String>, now_ms: u64) -> Input {
+        let Some(key) = app.build_key() else {
+            self.navigator_warning("Too many open tabs");
+            return Input {
+                repaint: true,
+                ..Input::default()
+            };
+        };
         let session = app.active_session();
         let project = app.active_project_id().map(str::to_owned);
         let root = project
@@ -164,13 +171,25 @@ impl Runtime {
             })
             .or_else(|| session.and_then(|s| s.workspace_root.clone()))
             .or_else(|| app.local_tab()?.workspace_root.clone());
+        let mut messages = vec![Message::StartLocal {
+            key: key.clone(),
+            project_id: project.clone(),
+            workspace_root: root.clone(),
+        }];
+        if let Some(seed) = seed {
+            messages.push(Message::Session {
+                id: key.clone(),
+                action: self.prompt.bare_command(seed, now_ms),
+            });
+        }
         Input {
             requests: vec![self.scoped_create(
                 root,
                 project,
                 session.and_then(|s| s.group_id.clone()),
-                seed,
+                Some(key),
             )],
+            messages,
             repaint: true,
             ..Input::default()
         }
@@ -568,7 +587,11 @@ impl Runtime {
                     ..Input::default()
                 }
             }
-            FeatureReply::Created(Err(vis_tui_wire::Error::NoProvider), _) => {
+            FeatureReply::Created(Err(vis_tui_wire::Error::NoProvider), local_tab) => {
+                let mut input = Input::default();
+                if let Some(key) = local_tab {
+                    input.messages.push(Message::FailLocal(key));
+                }
                 let chord = self
                     .prompt
                     .editor
@@ -579,9 +602,9 @@ impl Runtime {
                     .startup
                     .missing(app.active_session().map(|s| s.id.clone()), &chord)
                 {
-                    return self.open_settings(msg);
+                    input.merge(self.open_settings(msg));
                 }
-                Input::default()
+                input
             }
             FeatureReply::SidebarProject {
                 project,
@@ -609,39 +632,37 @@ impl Runtime {
                     }
                 }
             }
-            FeatureReply::Created(Ok(mut value), Some(seed)) => {
+            FeatureReply::Created(Ok(mut value), Some(key)) => {
                 // The create reply contains a resume cursor for this new, empty session.
                 value["turn_count"] = serde_json::json!(0);
                 value["live"] = serde_json::json!(false);
                 value["status"] = serde_json::json!("idle");
                 value["workspace"] = value["resume"]["workspace"].clone();
-                value["agent_name"] = value["workspace"]["agent_name"].clone();
+                value["agent_name"] = serde_json::json!(
+                    value["workspace"]["agent_name"]
+                        .as_str()
+                        .unwrap_or_default()
+                );
                 let session: vis_tui_wire::model::Session =
                     match serde_json::from_value(value.clone()) {
                         Ok(session) => session,
                         Err(_) => {
                             return self.feature_reply(
                                 app,
-                                FeatureReply::Created(Err(vis_tui_wire::Error::Decode), None),
+                                FeatureReply::Created(Err(vis_tui_wire::Error::Decode), Some(key)),
                                 now,
                             );
                         }
                     };
-                let id = session.id.clone();
                 self.startup.bound();
                 Input {
-                    messages: vec![
-                        Message::OpenedAt {
-                            session,
-                            cursor: value["resume"]["cursor"].as_i64().unwrap_or_default(),
-                            data: value,
-                            now_ms: now,
-                        },
-                        Message::Session {
-                            id,
-                            action: self.prompt.bare_command(seed, now),
-                        },
-                    ],
+                    messages: vec![Message::BindLocal {
+                        key,
+                        session,
+                        cursor: value["resume"]["cursor"].as_i64().unwrap_or_default(),
+                        data: value,
+                        now_ms: now,
+                    }],
                     repaint: true,
                     ..Input::default()
                 }
@@ -759,12 +780,13 @@ impl Runtime {
                     ..Input::default()
                 }
             }
-            FeatureReply::Created(Err(error), _) => {
+            FeatureReply::Created(Err(error), local_tab) => {
                 self.settings_editor(settings::Editor::Message {
                     title: "Cannot start session".into(),
                     body: error.to_string(),
                 });
                 Input {
+                    messages: local_tab.into_iter().map(Message::FailLocal).collect(),
                     repaint: true,
                     ..Input::default()
                 }

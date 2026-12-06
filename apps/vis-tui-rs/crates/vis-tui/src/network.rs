@@ -178,8 +178,8 @@ impl Feature {
                     .map_err(error);
                 FeatureReply::Keybinding { sid, label, result }
             }
-            Self::CreateScopedSession(options, seed) => {
-                FeatureReply::Created(options.run(client).await, seed)
+            Self::CreateScopedSession(options, local_tab) => {
+                FeatureReply::Created(options.run(client).await, local_tab)
             }
             Self::PickSidebarProject { project, root } => {
                 let result = navigator::session::pick_project(client, &project)
@@ -488,7 +488,7 @@ async fn serve(
                         None
                     }
                     Some(Request::Effect(effect)) => {
-                        let writes_gateway = matches!(effect, Effect::ReleaseSession(_) | Effect::MarkSessionRead(_) | Effect::Session {
+                        let writes_gateway = matches!(effect, Effect::ReleaseSession(_) | Effect::DeleteUnboundSession(_) | Effect::MarkSessionRead(_) | Effect::Session {
                             request: SessionRequest::Submit {..} | SessionRequest::Queue(_) | SessionRequest::Cancel {..} | SessionRequest::CancelCurrent {..} | SessionRequest::CancelDetached | SessionRequest::DrainIdle, ..
                         });
                         if writes_gateway { waiting.push_back(effect); } else { reads.push(execute(client, effect)); }
@@ -512,6 +512,12 @@ async fn execute(client: &Client, effect: Effect) -> Option<Message> {
         Effect::Subscribe(_) => None,
         Effect::ReleaseSession(id) => {
             let _ = client.state_release_session(&id).await;
+            None
+        }
+        Effect::DeleteUnboundSession(id) => {
+            let _ = client
+                .navigator_mutation(&vis_tui_wire::navigator::Mutation::DeleteSession { id })
+                .await;
             None
         }
         Effect::MarkSessionRead(id) => {

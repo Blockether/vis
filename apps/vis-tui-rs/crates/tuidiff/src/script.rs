@@ -10,6 +10,7 @@ use std::{
 
 #[derive(Debug, PartialEq, Eq)]
 enum Step {
+    Release(u32),
     WaitText(String, Duration, bool),
     WaitIdle(Duration),
     Keys(Vec<String>),
@@ -41,6 +42,7 @@ fn step(fields: &[&str]) -> Result<Step> {
         [op @ ("wait-text" | "wait-gone"), text, timeout] => {
             Step::WaitText((*text).to_owned(), duration(timeout)?, *op == "wait-text")
         }
+        ["release", step] => Step::Release(step.parse().context("invalid replay step")?),
         ["wait-idle", ms] => Step::WaitIdle(duration(ms)?),
         ["keys", more @ ..] if !more.is_empty() => {
             Step::Keys(more.iter().map(|s| (*s).into()).collect())
@@ -107,6 +109,14 @@ impl Script {
         fs::create_dir_all(out)?;
         for (line, step) in &self.steps {
             let result = match step {
+                Step::Release(step) => {
+                    let dir = std::env::var_os("TUIDIFF_GATE_DIR");
+                    if let Some(dir) = dir {
+                        fs::write(PathBuf::from(dir).join(step.to_string()), []).map_err(Into::into)
+                    } else {
+                        Err(anyhow::anyhow!("release needs TUIDIFF_GATE_DIR"))
+                    }
+                }
                 Step::WaitText(text, timeout, present) => {
                     terminal.wait_text(text, *timeout, *present)
                 }

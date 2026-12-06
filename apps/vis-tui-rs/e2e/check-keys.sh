@@ -19,7 +19,7 @@ for name in "$@"; do
     palette-rename) world=${TUIDIFF_WORLD:-e2e/worlds/palette-rename.json} ;;
     palette-metrics) world=${TUIDIFF_WORLD:-e2e/worlds/keys-shared-metrics.json} ;;
     palette-fork-turn-saved) world=${TUIDIFF_WORLD:-e2e/worlds/keys-shared-transfer.json} ;;
-    palette-new-session) world=${TUIDIFF_WORLD:-e2e/worlds/palette-new-session.json} ;;
+    palette-new-session|palette-new-session-typed) world=${TUIDIFF_WORLD:-e2e/worlds/palette-new-session.json} ;;
     palette-import)
       world=${TUIDIFF_WORLD:-e2e/worlds/palette-import.json}
       save_artifacts=1 ;;
@@ -38,8 +38,9 @@ for name in "$@"; do
       TUIDIFF_WORLD="$world" ./e2e/candidate.sh session "$theme" "$rust"
       continue
     fi
-    TUIDIFF_SAVE_ARTIFACTS="$save_artifacts" TUIDIFF_WORLD="$world" ./e2e/reference.sh session "$theme" "$ref"
-    TUIDIFF_SAVE_ARTIFACTS="$save_artifacts" TUIDIFF_WORLD="$world" ./e2e/candidate.sh session "$theme" "$rust"
+    mkdir -p -- "$ref/gates" "$rust/gates"
+    TUIDIFF_GATE_DIR="$ref/gates" TUIDIFF_SAVE_ARTIFACTS="$save_artifacts" TUIDIFF_WORLD="$world" ./e2e/reference.sh session "$theme" "$ref"
+    TUIDIFF_GATE_DIR="$rust/gates" TUIDIFF_SAVE_ARTIFACTS="$save_artifacts" TUIDIFF_WORLD="$world" ./e2e/candidate.sh session "$theme" "$rust"
     "$tuidiff" compare "$ref" "$rust"
     if [[ "$save_artifacts" = 1 ]]; then
       file="home/Downloads/Vis Artifacts/audit-the-sample-0d3140a1.json"

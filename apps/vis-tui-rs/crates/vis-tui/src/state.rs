@@ -38,6 +38,19 @@ pub enum Message {
         data: Value,
         now_ms: u64,
     },
+    StartLocal {
+        key: String,
+        project_id: Option<String>,
+        workspace_root: Option<String>,
+    },
+    BindLocal {
+        key: String,
+        session: Session,
+        cursor: i64,
+        data: Value,
+        now_ms: u64,
+    },
+    FailLocal(String),
     ClosedSession,
     Close(String),
     Activate(String),
@@ -106,6 +119,7 @@ pub enum SessionMsg {
 pub enum Effect {
     Subscribe(BTreeMap<String, i64>),
     ReleaseSession(String),
+    DeleteUnboundSession(String),
     MarkSessionRead(String),
     Session {
         id: String,
@@ -183,6 +197,18 @@ pub struct LocalTab {
     pub project_id: Option<String>,
     pub(crate) workspace_root: Option<String>,
     pub draft: Draft,
+    /// `Some` only while the create request is in flight.
+    pending: Option<Vec<(String, Draft)>>,
+}
+
+impl LocalTab {
+    pub fn starting(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    pub fn pending_drafts(&self) -> impl Iterator<Item = &Draft> {
+        self.pending.iter().flatten().map(|(_, draft)| draft)
+    }
 }
 
 pub struct App {
@@ -244,6 +270,15 @@ impl App {
     pub fn local_tab(&self) -> Option<&LocalTab> {
         self.locals.get(self.active_local.as_deref()?)
     }
+    pub fn build_key(&self) -> Option<String> {
+        (self.tab_count() < 8).then(|| self.next_local_key())
+    }
+    fn next_local_key(&self) -> String {
+        format!("local:{}", self.next_local.wrapping_add(1))
+    }
+    fn tab_count(&self) -> usize {
+        self.tabs.len() + self.locals.values().filter(|tab| tab.starting()).count()
+    }
     pub fn active_project_id(&self) -> Option<&str> {
         self.active_session()
             .and_then(|session| session.project_id.as_deref())
@@ -269,22 +304,85 @@ impl App {
         let mut out = Update::default();
         match message {
             Message::Sessions(sessions) => self.set_sessions(sessions, &mut out),
-            Message::Opened(session) => self.open(session, 0, Value::Null, 0, &mut out),
+            Message::Opened(session) => self.open(session, 0, Value::Null, 0, true, &mut out),
             Message::OpenedAt {
                 session,
                 cursor,
                 data,
                 now_ms,
-            } => self.open(session, cursor, data, now_ms, &mut out),
+            } => self.open(session, cursor, data, now_ms, true, &mut out),
+            Message::StartLocal {
+                key,
+                project_id,
+                workspace_root,
+            } => {
+                self.next_local = self.next_local.wrapping_add(1);
+                self.locals.insert(
+                    key.clone(),
+                    LocalTab {
+                        key: key.clone(),
+                        project_id,
+                        workspace_root,
+                        draft: Draft::default(),
+                        pending: Some(Vec::new()),
+                    },
+                );
+                self.activate_local(key, &mut out);
+            }
+            Message::BindLocal {
+                key,
+                session,
+                cursor,
+                data,
+                now_ms,
+            } => {
+                if let Some(tab) = self.locals.remove(&key) {
+                    let id = session.id.clone();
+                    let foreground = self.active_local.as_deref() == Some(&key);
+                    self.open(session, cursor, data, now_ms, foreground, &mut out);
+                    if let Some(model) = self.models.get_mut(&id) {
+                        for (client_id, draft) in tab.pending.into_iter().flatten() {
+                            model.action(SessionMsg::SetDraft(draft), &mut out);
+                            model.action(SessionMsg::Submit { client_id, now_ms }, &mut out);
+                        }
+                        model.action(SessionMsg::SetDraft(tab.draft), &mut out);
+                    }
+                } else {
+                    out.effects.push(Effect::DeleteUnboundSession(session.id));
+                }
+            }
+            Message::FailLocal(key) => {
+                if let Some(tab) = self.locals.get_mut(&key) {
+                    if let Some(pending) = tab.pending.take() {
+                        let mut restored = Draft::default();
+                        for (_, draft) in pending {
+                            restored.append(draft);
+                        }
+                        restored.append(std::mem::take(&mut tab.draft));
+                        tab.draft = restored;
+                    }
+                    out.repaint = true;
+                }
+            }
             Message::ClosedSession => {
                 if let Some(id) = self.opened.as_ref().map(|session| session.id.clone()) {
                     self.close(&id, false, &mut out);
+                } else if let Some(key) = self.active_local.clone() {
+                    self.close_local(&key, &mut out);
                 }
             }
-            Message::Close(id) => self.close(&id, false, &mut out),
+            Message::Close(id) => {
+                if self.locals.contains_key(&id) {
+                    self.close_local(&id, &mut out);
+                } else {
+                    self.close(&id, false, &mut out);
+                }
+            }
             Message::Activate(id) => {
                 if self.tabs.contains(&id) {
                     self.activate(&id, &mut out);
+                } else if self.locals.contains_key(&id) {
+                    self.activate_local(id, &mut out);
                 }
             }
             Message::DeleteSession(id) => self.close(&id, true, &mut out),
@@ -339,6 +437,24 @@ impl App {
                     match action {
                         SessionMsg::SetDraft(draft) => tab.draft = draft,
                         SessionMsg::ClearDraft => tab.draft = Draft::default(),
+                        SessionMsg::Submit { client_id, .. } if tab.draft.is_dirty() => {
+                            if let Some(pending) = &mut tab.pending {
+                                pending.push((client_id, std::mem::take(&mut tab.draft)));
+                            }
+                        }
+                        SessionMsg::SubmitCommand {
+                            text, client_id, ..
+                        } => {
+                            if let Some(pending) = &mut tab.pending {
+                                pending.push((
+                                    client_id,
+                                    Draft {
+                                        text,
+                                        ..Draft::default()
+                                    },
+                                ));
+                            }
+                        }
                         _ => {}
                     }
                     out.repaint = true;
@@ -385,13 +501,23 @@ impl App {
         self.sync_opened();
     }
 
-    fn open(&mut self, row: Session, cursor: i64, data: Value, now_ms: u64, out: &mut Update) {
+    fn open(
+        &mut self,
+        row: Session,
+        cursor: i64,
+        data: Value,
+        now_ms: u64,
+        foreground: bool,
+        out: &mut Update,
+    ) {
         let id = row.id.clone();
         if self.tabs.contains(&id) {
-            self.activate(&id, out);
+            if foreground {
+                self.activate(&id, out);
+            }
             return;
         }
-        if self.tabs.len() >= 8 {
+        if self.tab_count() >= 8 {
             self.status = "Too many open tabs".into();
             out.repaint = true;
             return;
@@ -419,8 +545,31 @@ impl App {
         } else {
             self.tabs.push(id.clone());
         }
-        self.activate(&id, out);
+        if foreground {
+            self.activate(&id, out);
+        }
+        out.repaint = true;
         self.subscriptions(out);
+    }
+
+    fn close_local(&mut self, key: &str, out: &mut Update) {
+        let Some(tab) = self.locals.remove(key) else {
+            return;
+        };
+        if self.active_local.as_deref() == Some(key) {
+            self.active_local = None;
+            if let Some(id) = self
+                .tabs
+                .iter()
+                .find(|id| self.models[*id].project_id == tab.project_id)
+                .cloned()
+            {
+                self.activate(&id, out);
+            } else {
+                self.empty_project_tab(tab.project_id, tab.workspace_root, out);
+            }
+        }
+        out.repaint = true;
     }
 
     fn defocus(&mut self) {
@@ -453,8 +602,8 @@ impl App {
             self.activate_local(tab.key.clone(), out);
             return;
         }
+        let key = self.next_local_key();
         self.next_local = self.next_local.wrapping_add(1);
-        let key = format!("local:{}", self.next_local);
         self.locals.insert(
             key.clone(),
             LocalTab {
@@ -462,6 +611,7 @@ impl App {
                 project_id,
                 workspace_root: root,
                 draft: Draft::default(),
+                pending: None,
             },
         );
         self.activate_local(key, out);

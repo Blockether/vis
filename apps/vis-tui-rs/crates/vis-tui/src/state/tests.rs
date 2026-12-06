@@ -35,6 +35,96 @@ fn a_closed_draft_remains_scoped_to_its_session() {
     assert_eq!(app.dirty_session_ids().collect::<Vec<_>>(), ["first"]);
 }
 
+fn start_build(app: &mut App) -> String {
+    let key = app.build_key().unwrap();
+    let update = app.reduce(Message::StartLocal {
+        key: key.clone(),
+        project_id: None,
+        workspace_root: None,
+    });
+    assert!(update.effects.is_empty());
+    key
+}
+
+fn created(key: String) -> Message {
+    Message::BindLocal {
+        key,
+        session: row("built"),
+        cursor: 9,
+        data: Value::Null,
+        now_ms: 100,
+    }
+}
+
+#[test]
+fn a_build_sends_staged_turns_in_order_only_to_the_bound_session() {
+    let mut app = open();
+    let key = start_build(&mut app);
+    for (client_id, text) in [("seed", "First turn"), ("typed", "Next turn")] {
+        for action in [
+            SessionMsg::SetDraft(Draft {
+                text: text.into(),
+                ..Draft::default()
+            }),
+            SessionMsg::Submit {
+                client_id: client_id.into(),
+                now_ms: 10,
+            },
+        ] {
+            let update = app.reduce(Message::Session {
+                id: key.clone(),
+                action,
+            });
+            assert!(update.effects.is_empty());
+        }
+    }
+    app.reduce(Message::Activate("s".into()));
+    let update = app.reduce(created(key));
+    let submits: Vec<_> = update
+        .effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Session {
+                id,
+                request: SessionRequest::Submit { row, .. },
+                ..
+            } => Some((
+                id.as_str(),
+                row.client_id.as_deref().unwrap(),
+                row.draft.text.as_str(),
+            )),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        submits,
+        [
+            ("built", "seed", "First turn"),
+            ("built", "typed", "Next turn")
+        ]
+    );
+    assert!(
+        !update
+            .effects
+            .contains(&Effect::MarkSessionRead("built".into()))
+    );
+}
+
+#[test]
+fn closing_an_in_flight_build_discards_its_late_reply() {
+    let mut app = open();
+    let key = start_build(&mut app);
+    let closed = app.reduce(Message::ClosedSession);
+    assert!(!closed.effects.iter().any(|effect| matches!(
+        effect,
+        Effect::ReleaseSession(_) | Effect::DeleteUnboundSession(_)
+    )));
+    assert_eq!(
+        app.reduce(created(key)).effects,
+        [Effect::DeleteUnboundSession("built".into())]
+    );
+}
+
 #[test]
 fn ready_and_team_changes_need_no_team_read() {
     let mut app = App::new(None);
