@@ -39,7 +39,7 @@ extensions:
   vis-lang-clojure:
     source: https://github.com/Blockether/vis-lang-clojure
     subdirectory: extension
-    version: "2.1.0"
+    version: "2.1.2"
   vis-lang-python:
     source: https://github.com/Blockether/vis-lang-python
     version: "2.1.0"
