@@ -68,7 +68,14 @@ impl QueueRow {
         self.turn_id.as_deref().or(self.client_id.as_deref())
     }
     pub fn markable(&self) -> bool {
-        self.turn_id.is_some() && !self.awaiting_ack && !self.command
+        let request = self.draft.text.trim_start();
+        let slash = request
+            .strip_prefix('/')
+            .is_some_and(|s| s.starts_with(|c: char| c.is_ascii_alphabetic()));
+        let bang = request
+            .strip_prefix('!')
+            .is_some_and(|s| !s.trim().is_empty());
+        self.turn_id.is_some() && !self.awaiting_ack && !self.command && !slash && !bang
     }
     pub fn matches(&self, turn_id: Option<&str>, client_id: Option<&str>) -> bool {
         turn_id.is_some_and(|id| self.turn_id.as_deref() == Some(id))
