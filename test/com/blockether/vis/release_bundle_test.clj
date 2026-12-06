@@ -4573,11 +4573,11 @@
              (expect (= {:exit 1 :outputs ""}
                         (select-keys (derive! {"RELEASE_TAG" beta}) [:exit :outputs]))))
            (finally (delete-tree! dir)))))
-  (it "builds the distribution of a beta under its dev release"
+  (it "builds a beta under its dev release and a push build under VIS_VERSION"
       (let [step
             (->> (get-in (yaml/load (slurp ".github/workflows/python-packages.yml"))
                          ["jobs" "distribution" "steps"])
-                 (filter #(= "Set the release package version" (get % "name")))
+                 (filter #(= "Set the package version" (get % "name")))
                  first)
 
             dir
@@ -4595,17 +4595,20 @@
                                 "#!/bin/sh\nprintf '%s\\n' \"$PWD/sdk\"\n")
              ;; The step runs under the `python` of setup-python.
              (write-executable! (doto python io/make-parents) "#!/bin/sh\nexec python3 \"$@\"\n")
-             (expect (= "inputs.version != ''" (get step "if")))
-             (let [{:keys [exit output]}
-                   (run-bash ["bash" "-c" (str "cd \"$CHECKOUT\"\n" (get step "run"))]
-                             {"CHECKOUT" (.getAbsolutePath dir)
-                              "SDK_VERSION" "0.2.31.dev7292"
-                              "PATH"
-                              (str (.getParent python) File/pathSeparator (System/getenv "PATH"))})]
-               (expect (= 0 exit) output))
-             (expect (= ["version = \"0.2.31.dev7292\""]
-                        (filter #(str/starts-with? % "version = ")
-                                (str/split-lines (slurp pyproject)))))
+             ;; The step runs in every build: a push build has no input version.
+             (expect (nil? (get step "if")))
+             (spit (io/file dir "VIS_VERSION") "0.2.30\n")
+             (doseq [[input expected] [["0.2.31.dev7292" "0.2.31.dev7292"] ["" "0.2.30"]]]
+               (let [{:keys [exit output]}
+                     (run-bash ["bash" "-c" (str "cd \"$CHECKOUT\"\n" (get step "run"))]
+                               {"CHECKOUT" (.getAbsolutePath dir)
+                                "SDK_VERSION" input
+                                "PATH"
+                                (str (.getParent python) File/pathSeparator (System/getenv "PATH"))})]
+                 (expect (= 0 exit) output))
+               (expect (= [(str "version = \"" expected "\"")]
+                          (filter #(str/starts-with? % "version = ")
+                                  (str/split-lines (slurp pyproject))))))
              (finally (delete-tree! dir)))))
   (it "dispatches the trusted publisher for each published beta, apart from its installers"
       (let [jobs
