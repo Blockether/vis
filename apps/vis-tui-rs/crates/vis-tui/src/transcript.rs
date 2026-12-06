@@ -387,7 +387,7 @@ impl TranscriptState {
         }
     }
     /// Copy source text, not the terminal's wrapping or padding.
-    pub fn copy_plain_bubble(&self, point: Point) -> Option<String> {
+    pub fn copy_bubble(&self, point: Point) -> Option<String> {
         let (index, _) = self.lines.bubble_at(point.row)?;
         let bubble = self.messages.get(index)?;
         // The last row is the separator, not part of the bubble.
@@ -399,8 +399,8 @@ impl TranscriptState {
             return None;
         }
         if !bubble.iterations.is_empty() {
-            // Trace export needs expanded disclosures rather than visible rows.
-            return None;
+            let text = bubble::copy_trace(bubble, self.cols);
+            return (!text.trim().is_empty()).then(|| clean_copied_text(&text));
         }
         let source = if bubble.role == Role::User {
             bubble.council["content"].as_str().unwrap_or(&bubble.text)

@@ -626,7 +626,7 @@ impl Runtime {
                 let simple = state.selection.is_none_or(|s| s.anchor == point);
                 if !line && simple {
                     let copy = (area.contains(pos) && pos.x > area.x)
-                        .then(|| state.copy_plain_bubble(point))
+                        .then(|| state.copy_bubble(point))
                         .flatten();
                     let mut out = self.apply_transcript(sid, TranscriptMsg::ClearSelection);
                     out.copy = copy;

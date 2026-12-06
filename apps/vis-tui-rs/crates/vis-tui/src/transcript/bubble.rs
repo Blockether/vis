@@ -380,25 +380,7 @@ fn assistant_body(
     answer_band: bool,
     cancelled: bool,
 ) {
-    if bubble.show_iterations {
-        let mut steps = bubble.iterations.iter().enumerate().peekable();
-        while let Some((index, step)) = steps.next() {
-            if let Some(error) = isolated_error(step) {
-                let mut count = 1;
-                while steps
-                    .peek()
-                    .and_then(|(_, step)| isolated_error(step))
-                    .is_some_and(|next| error_signature(next) == error_signature(error))
-                {
-                    steps.next();
-                    count += 1;
-                }
-                trace_error(rows, error, count, cols);
-            } else {
-                iteration(rows, bubble, step, index, cols, folds);
-            }
-        }
-    }
+    trace_rows(rows, bubble, cols, folds);
     if let Some(progress) = &bubble.progress {
         while rows.len() > 1
             && rows
@@ -460,6 +442,67 @@ fn assistant_body(
         };
         rows.push(Row::band(cols, style));
     }
+}
+
+fn trace_rows(rows: &mut Vec<Row>, bubble: &Bubble, cols: usize, folds: &Disclosure) {
+    if bubble.show_iterations {
+        let mut steps = bubble.iterations.iter().enumerate().peekable();
+        while let Some((index, step)) = steps.next() {
+            if let Some(error) = isolated_error(step) {
+                let mut count = 1;
+                while steps
+                    .peek()
+                    .and_then(|(_, step)| isolated_error(step))
+                    .is_some_and(|next| error_signature(next) == error_signature(error))
+                {
+                    steps.next();
+                    count += 1;
+                }
+                trace_error(rows, error, count, cols);
+            } else {
+                iteration(rows, bubble, step, index, cols, folds);
+            }
+        }
+    }
+}
+
+pub(super) fn copy_trace(bubble: &Bubble, cols: usize) -> String {
+    // The exported body has no role, footer, or selection gutters.
+    fn clipboard_line(row: &Row) -> String {
+        let line = row.text();
+        match line.strip_prefix("  ") {
+            Some(text) => text.to_owned(),
+            None => line,
+        }
+    }
+
+    let mut folds = Disclosure::default();
+    folds.set_all(true);
+    // Clipboard content is narrower than the visible transcript band.
+    let mut trace = Vec::new();
+    trace_rows(&mut trace, bubble, cols.saturating_sub(7).max(12), &folds);
+    let mut lines: Vec<_> = trace.iter().map(clipboard_line).collect();
+    if !trace.is_empty() {
+        // Keep the outside margin and inside answer pad as separate blank lines.
+        if lines.last().is_none_or(|line| !line.is_empty()) {
+            lines.push(String::new());
+        }
+        lines.push(String::new());
+    }
+    let answer = if bubble.status == "cancelled" && bubble.text.trim().is_empty() {
+        "Cancelled by user."
+    } else {
+        &bubble.text
+    };
+    lines.extend(
+        prose::rows(answer, cols.saturating_sub(5).max(14), 0, LayoutKind::TracedAnswer)
+            .iter()
+            .map(clipboard_line),
+    );
+    if !trace.is_empty() {
+        lines.push(String::new());
+    }
+    lines.join("\n")
 }
 
 fn isolated_error(step: &Value) -> Option<&Value> {
