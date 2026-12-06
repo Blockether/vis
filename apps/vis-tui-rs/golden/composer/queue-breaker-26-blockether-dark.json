@@ -1,0 +1,26 @@
+{
+  "format": "vis-tui-grid/1",
+  "id": "queue-breaker-26-blockether-dark",
+  "cols": 26,
+  "rows": 14,
+  "theme": "blockether-dark",
+  "source": {"input":"golden/composer/inputs/queue-breaker.json","renderer":"com.blockether.vis.tui.queue-tray/draw!"},
+  "palette": {"border-fg":"#464a54","box-bg":"#161820","box-fg":"#f3f4f6","code-block-bg":"#1e2028","code-block-fg":"#f3f4f6","code-border-fg":"#464a54","dialog-bg":"#0f1117","dialog-border":"#696f7d","dialog-fg":"#f3f4f6","dialog-hint":"#9ca3af","dialog-hint-key":"#f3f4f6","dialog-title-bg":"#ffc420","dialog-title-fg":"#0f1117","header-active-tab-accent":"#ffc420","header-active-tab-bg":"#ffc420","header-active-tab-fg":"#0f1117","input-field-bg":"#0c0e12","link-chrome-hover-fg":"#8ce6fa","queue-button-bg":"#3b3c41","terminal-bg":"#0f1117","text-fg":"#f3f4f6"},
+  "styles": [{"bg":"#0f1117","fg":"#f3f4f6"},{"bg":"#0f1117","fg":"#696f7d"},{"bg":"#ffc420","fg":"#0f1117"},{"bg":"#ffc420","bold":true,"fg":"#0f1117"},{"bg":"#0f1117","fg":"#9ca3af"}],
+  "lines": [
+    [["                          ",0]],
+    [[" ",0],["\u250c\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2510",1],[" ",0]],
+    [[" ",0],["\u2502",1],[" ",2],["QUEUEDedit",3],[" (C-x q e)",2],["r u",3]],
+    [[" ",0],["\u2502",1],[" first queued message ",0],["\u2502",1],[" ",0]],
+    [[" ",0],["\u2502",1],[" /help                ",0],["\u2502",1],[" ",0]],
+    [[" ",0],["\u2502",1],[" unsent: local only   ",0],["\u2502",1],[" ",0]],
+    [[" ",0],["\u2502",1],[" third queued message ",0],["\u2502",1],[" ",0]],
+    [[" ",0],["\u2502",1],[" ",0],["held \u2014 provider unh\u2026",4],[" ",0],["\u2502",1],[" ",0]],
+    [[" ",0],["\u2514\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2518",1],[" ",0]],
+    [["                          ",0]],
+    [["                          ",0]],
+    [["                          ",0]],
+    [["                          ",0]],
+    [["                          ",0]]
+  ]
+}
