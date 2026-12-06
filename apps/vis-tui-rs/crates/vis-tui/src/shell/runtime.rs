@@ -833,7 +833,6 @@ impl Runtime {
                 None
             }
             "show-sessions" => return self.open_browser(app),
-            "global-apps" => return self.pick_global_app(app, self.global_app.now_ms),
             "switch-project" => {
                 let height = host.frame.layout.area(super::layout::Slot::Overlay).height;
                 let msg = if self.navigator.open {
@@ -882,6 +881,11 @@ impl Runtime {
                 });
             }
             "session-apps" => {
+                if app.fleet_apps.views().next().is_some()
+                    && sid.is_none_or(|sid| self.session_app_count(sid) == 0)
+                {
+                    return self.pick_global_app(app, self.global_app.now_ms);
+                }
                 if let Some(sid) = sid {
                     input.requests.push(Feature::SessionAppList(sid.into()));
                 }
