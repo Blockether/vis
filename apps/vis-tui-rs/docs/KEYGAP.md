@@ -146,6 +146,16 @@ one exists; it does not assert that every mutation runs. `keys-sidebar-rows`
 replays a test gateway with one project and two saved sessions. Its saved
 rows have fixed times, so relative dates cannot change the comparison.
 
+Run `e2e/check-sidebar.sh groups star` to replay the saved writes. The group
+scenario uses separate recordings from the same fixture because the clients
+make different conditional reads between writes. It compares all terminal cells.
+
+The settings and metrics keys open their dialogs, but the settings backdrop
+and the metrics text column still differ. The session rename case also needs a
+fixture with a working local runtime and router. Without a provider, its gateway
+rejects the write with `503 no-provider`. The sidebar transfer keys still need
+the shared transfer handlers and the sidebar-specific destination rules.
+
 | Key | Action | Reference | Rust route |
 |---|---|---|---|
 | `Enter` | `open` | `keymap.clj:495` | `navigator/reducer.rs::activate` |
@@ -162,7 +172,7 @@ rows have fixed times, so relative dates cannot change the comparison.
 | `d` | `details` | `keymap.clj:506` | PARTIAL: opens metrics for the selected session without activation; compare the metric rows |
 | `e` | `export` | `keymap.clj:507` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
 | `i` | `import` | `keymap.clj:508` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
-| `f` | `star` | `keymap.clj:509` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
+| `f` | `star` | `keymap.clj:509` | DONE: `keys-sidebar-star/starred` checks the saved row moves to the start of Sessions and gets a star in both themes |
 | `R` | `rename` | `keymap.clj:510` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
 | `c` | `recolour` | `keymap.clj:511` | DONE: `keys-sidebar-groups/archived-recoloured` checks the new group colour in both themes |
 | `A` | `archive` | `keymap.clj:512` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |

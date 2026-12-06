@@ -32,7 +32,7 @@ capture() (
 for name in "$@"; do
   case "$name" in
     focus) reference='' candidate='' ;;
-    rows|actions) reference="e2e/worlds/keys-sidebar-$name.json" candidate="e2e/worlds/keys-sidebar-$name.json" ;;
+    rows|actions|star) reference="e2e/worlds/keys-sidebar-$name.json" candidate="e2e/worlds/keys-sidebar-$name.json" ;;
     # The clients send a different number of conditional reads between writes.
     groups) reference=e2e/worlds/keys-sidebar-groups.json candidate=e2e/worlds/keys-sidebar-groups-rust.json ;;
     *) printf 'Unknown sidebar scenario: %s\n' "$name" >&2; exit 2 ;;
