@@ -169,7 +169,7 @@
                                                                    (:runtime-id opts))
                                                                  (:source opts)
                                                                  (:declaration opts))}])))
-                                   {:bound bound :failed (into failed package-failed)})))
+                                   bound)))
     {:bound bound :failed (into failed package-failed)}))
 
 (defn- catalog [tier ids root] (:bound (catalog-report tier ids root)))
