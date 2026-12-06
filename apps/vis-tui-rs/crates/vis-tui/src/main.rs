@@ -4,7 +4,7 @@ use std::{
     io::{self, Write},
     process::ExitCode,
     sync::{Arc, OnceLock},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 use tokio::{
     sync::{mpsc, oneshot},
@@ -12,6 +12,7 @@ use tokio::{
 };
 use vis_tui::{
     cli::{self, Command, Options},
+    clock::{self, now_ms as clock_ms},
     composer::{clipboard::Clipboard, keymap::Action as PromptAction},
     diagnostic,
     media::native::NativeGraphics,
@@ -143,7 +144,16 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
     let full_frame = terminal::force_full_frame();
     let mut clipboard = Clipboard::default();
     let mut paste_intake = PasteIntake::default();
-    paint(&mut tty, &app, &mut host, &mut runtime, full_frame)?;
+    let mut painted_ms = clock_ms();
+    paint(
+        &mut tty,
+        &app,
+        &mut host,
+        &mut runtime,
+        full_frame,
+        painted_ms,
+    )?;
+    clock::painted(painted_ms)?;
 
     let (message_out, mut messages) = mpsc::channel(32);
     let (requests, requests_in) = mpsc::channel(16);
@@ -183,6 +193,10 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
     let mut theme_poll = tokio::time::interval(Duration::from_secs(3));
     theme_poll.tick().await;
     let mut animation = tokio::time::interval(Duration::from_millis(32));
+    let mut live_animation = tokio::time::interval(Duration::from_millis(80));
+    let mut team_animation = tokio::time::interval(Duration::from_secs(1));
+    live_animation.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    team_animation.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let result: Result<(u8, Option<String>)> = async {
         loop {
             let mut action = None;
@@ -192,10 +206,25 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
             let mut sync_theme = false;
             let sid = app.active_session().map(|session| session.id.as_str());
             let scrolling = sid.and_then(|id| runtime.transcript.get(id)).is_some_and(|state| state.scroll.animating(state.bottom()));
+            let (live_moves, team_moves) = sid.map_or((false, false), |id| {
+                runtime.visible_motion(id, clock::wall_ms())
+            });
             let message = tokio::select! {
                 _ = native.ready(), if native.preparing() => { repaint = true; None }
-                _ = animation.tick(), if scrolling => {
-                    if let Some(sid) = sid { runtime.apply_transcript(sid, TranscriptMsg::Tick); repaint = true; }
+                _ = live_animation.tick(), if live_moves && !clock::test_enabled() => {
+                    repaint = true;
+                    None
+                }
+                _ = team_animation.tick(), if team_moves && !clock::test_enabled() => {
+                    repaint = true;
+                    None
+                }
+                _ = animation.tick(), if scrolling || clock::test_enabled() => {
+                    repaint = clock::test_enabled() && clock_ms() != painted_ms;
+                    if scrolling && let Some(sid) = sid {
+                        runtime.apply_transcript(sid, TranscriptMsg::Tick);
+                        repaint = true;
+                    }
                     None
                 }
                 signal = signals.recv() => break Ok((signal, None)),
@@ -413,7 +442,9 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                 }
             }
             repaint |= voice::sync_recording_modal(&mut runtime.dialogs, app.voice.picker());
-            for message in runtime.sync(&app, clock_ms()) {
+            // The state and the terminal must use the same sample for this frame.
+            let now = clock_ms();
+            for message in runtime.sync(&app, now) {
                 let update = app.reduce(message);
                 repaint |= update.repaint;
                 for effect in update.effects {
@@ -425,7 +456,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
             }
             if repaint {
                 log.detail("Update visible state");
-                paint(&mut tty, &app, &mut host, &mut runtime, full_frame)?;
+                paint(&mut tty, &app, &mut host, &mut runtime, full_frame, now)?;
                 if graphics {
                     if runtime.dialogs.is_active() {
                         native.hide_for_modal(tty.backend_mut())?;
@@ -433,6 +464,10 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                         let (scope, images) = view::native_images(&app, &host, &runtime);
                         native.paint(tty.backend_mut(), scope, images, runtime.cell_size)?;
                     }
+                }
+                if now != painted_ms {
+                    painted_ms = now;
+                    clock::painted(now)?;
                 }
             }
         }
@@ -462,23 +497,17 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
     Ok(code)
 }
 
-fn clock_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64
-}
-
 fn paint(
     tty: &mut terminal::Tui,
     app: &App,
     host: &mut ShellState,
     runtime: &mut Runtime,
     full_frame: bool,
+    now_ms: u64,
 ) -> io::Result<()> {
     let mut meta = None;
     terminal::paint(tty, full_frame, |frame| {
-        meta = Some(view::draw(frame, app, host, runtime, clock_ms()));
+        meta = Some(view::draw(frame, app, host, runtime, now_ms));
     })?;
     if let Some(meta) = meta {
         shell::update(host, ShellMsg::Painted(meta));

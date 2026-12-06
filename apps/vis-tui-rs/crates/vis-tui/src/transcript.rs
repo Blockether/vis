@@ -851,15 +851,18 @@ fn render_view(
             if point.row < top || point.row - top >= usize::from(area.height) {
                 continue;
             }
-            let style = if state.find.index == i {
-                Modifier::REVERSED | Modifier::BOLD
-            } else {
-                Modifier::REVERSED
-            };
+            let selected = state.find.index == i;
             for c in point.col..point.col.saturating_add(*w) {
                 if let Some(cell) = buffer.cell_mut(((x + c) as u16, (y + point.row - top) as u16))
                 {
-                    cell.modifier.insert(style);
+                    if selected {
+                        cell.fg = palette.color("dialog-bg").unwrap_or_default();
+                        cell.bg = palette
+                            .color("header-active-tab-accent")
+                            .unwrap_or_default();
+                    } else {
+                        cell.modifier.insert(Modifier::REVERSED);
+                    }
                 }
             }
         }

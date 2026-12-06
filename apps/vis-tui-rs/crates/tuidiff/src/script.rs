@@ -1,5 +1,5 @@
-use crate::grid;
 use crate::terminal::Terminal;
+use crate::{clock::Clock, grid};
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     collections::BTreeSet,
@@ -10,6 +10,9 @@ use std::{
 
 #[derive(Debug, PartialEq, Eq)]
 enum Step {
+    Clock(i64),
+    Tick(u32),
+    Release(u32),
     WaitText(String, Duration),
     WaitIdle(Duration),
     WaitExit(u32, Duration),
@@ -25,6 +28,7 @@ enum Step {
 pub struct Script {
     path: PathBuf,
     steps: Vec<(usize, Step)>,
+    clock_epoch: Option<i64>,
 }
 
 fn duration(value: &str) -> Result<Duration> {
@@ -35,6 +39,17 @@ fn duration(value: &str) -> Result<Duration> {
 
 fn step(fields: &[&str]) -> Result<Step> {
     Ok(match fields {
+        ["clock", millis] => {
+            let millis = millis.parse().context("invalid clock epoch")?;
+            ensure!(millis >= 0, "clock epoch must be non-negative");
+            Step::Clock(millis)
+        }
+        ["tick", millis] => {
+            let millis = millis.parse().context("invalid tick length")?;
+            ensure!(millis > 0, "tick length must be positive");
+            Step::Tick(millis)
+        }
+        ["release", step] => Step::Release(step.parse().context("invalid replay step")?),
         ["wait-text", text] => Step::WaitText((*text).to_owned(), Duration::from_secs(60)),
         ["wait-text", text, timeout] => Step::WaitText((*text).to_owned(), duration(timeout)?),
         ["wait-idle", ms] => Step::WaitIdle(duration(ms)?),
@@ -75,6 +90,7 @@ impl Script {
         let text = fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
         let mut steps = Vec::new();
         let mut snaps = BTreeSet::new();
+        let mut clock_epoch = None;
         for (index, line) in text.lines().enumerate() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
@@ -92,8 +108,16 @@ impl Script {
                 }
                 let parts: Vec<_> = fields.iter().map(String::as_str).collect();
                 let next = step(&parts)?;
-                if let Step::Snap(name) = &next {
-                    ensure!(snaps.insert(name.clone()), "duplicate snap {name}");
+                match &next {
+                    Step::Clock(epoch) => {
+                        ensure!(steps.is_empty(), "clock must be the first step");
+                        clock_epoch = Some(*epoch);
+                    }
+                    Step::Tick(_) => ensure!(clock_epoch.is_some(), "tick requires a clock"),
+                    Step::Snap(name) => {
+                        ensure!(snaps.insert(name.clone()), "duplicate snap {name}")
+                    }
+                    _ => {}
                 }
                 Ok::<_, anyhow::Error>(next)
             })()
@@ -116,13 +140,36 @@ impl Script {
         Ok(Self {
             path: path.to_owned(),
             steps,
+            clock_epoch,
         })
     }
 
-    pub fn execute(&self, terminal: &mut Terminal, out: &Path) -> Result<()> {
+    pub fn clock_epoch(&self) -> Option<i64> {
+        self.clock_epoch
+    }
+
+    pub fn execute(
+        &self,
+        terminal: &mut Terminal,
+        out: &Path,
+        mut clock: Option<&mut Clock>,
+    ) -> Result<()> {
         fs::create_dir_all(out)?;
         for (line, step) in &self.steps {
             let result = match step {
+                Step::Clock(_) => Ok(()),
+                Step::Release(step) => {
+                    let dir = std::env::var_os("TUIDIFF_GATE_DIR");
+                    if let Some(dir) = dir {
+                        fs::write(PathBuf::from(dir).join(step.to_string()), []).map_err(Into::into)
+                    } else {
+                        Err(anyhow::anyhow!("release needs TUIDIFF_GATE_DIR"))
+                    }
+                }
+                Step::Tick(ms) => clock
+                    .as_deref_mut()
+                    .context("missing test clock")
+                    .and_then(|clock| clock.tick(*ms, terminal)),
                 Step::WaitText(text, timeout) => terminal.wait_text(text, *timeout),
                 Step::WaitIdle(quiet) => terminal.wait_idle(*quiet),
                 Step::WaitExit(code, timeout) => terminal.wait_exit(*code, *timeout),
@@ -201,6 +248,29 @@ mod tests {
             .unwrap(),
             ["Up", "\0Enter", "\0C-s hello", "C-x", "\0a b"]
         );
+    }
+
+    #[test]
+    fn clock_must_precede_other_steps() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("clock.tuid");
+        for (text, error) in [
+            ("snap first\nclock 1000", "clock must be the first step"),
+            ("tick 100\nsnap first", "tick requires a clock"),
+            (
+                "clock 0\ntick 0\nsnap first",
+                "tick length must be positive",
+            ),
+            ("clock -1\nsnap first", "clock epoch must be non-negative"),
+        ] {
+            fs::write(&file, text).unwrap();
+            let err = Script::load(&file).err().unwrap();
+            assert!(format!("{err:#}").contains(error));
+        }
+        fs::write(&file, "# fixed time\nclock 1000\ntick 100\nsnap first").unwrap();
+        let script = Script::load(&file).unwrap();
+        assert_eq!(script.clock_epoch(), Some(1000));
+        assert_eq!(script.steps[1].1, Step::Tick(100));
     }
 
     #[test]

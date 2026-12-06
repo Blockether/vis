@@ -6,12 +6,13 @@ use serde_json::Value;
 use vis_tui_text::{
     Style, ansi, ellipsize,
     markdown::{self, Block, Options},
+    width,
 };
 
 use super::{
     Target,
     model::list,
-    paint::{CODE, Row, bold},
+    paint::{BUTTON, CODE, Row, bold, ink},
 };
 
 struct Syntax;
@@ -101,6 +102,7 @@ fn plain_rows(text: &str, cols: usize, inset: usize, kind: LayoutKind, room: usi
     let opts = Options {
         highlighter: &Syntax,
         diagram: Some(&Mermaid),
+        opaque_fence: Some("vis-image"),
         code_spacing: kind != LayoutKind::Activity,
         full_justify: user,
         ..Options::default()
@@ -124,9 +126,28 @@ fn plain_rows(text: &str, cols: usize, inset: usize, kind: LayoutKind, room: usi
             lines.remove(0);
         }
     }
-    lines
-        .into_iter()
-        .map(|line| {
+    let mut output = Vec::new();
+    let mut lines = lines.into_iter().peekable();
+    while let Some(line) = lines.next() {
+        if let Some(first) = line.fence_body {
+            let mut images = vec![first];
+            // A Markdown margin separates adjacent blocks, including consecutive images.
+            let mut margin = None;
+            while let Some(next) = lines.peek() {
+                if next.fence_body.is_some() {
+                    images.push(lines.next().unwrap().fence_body.unwrap());
+                    margin = None;
+                } else if margin.is_none() && next.block == Block::Margin {
+                    margin = lines.next();
+                } else {
+                    break;
+                }
+            }
+            output.extend(image_card(&images, cols, inset));
+            if margin.is_some() {
+                output.push(Row::band(cols, Style::new("answer-fg", "answer-bg")));
+            }
+        } else {
             let mut paint = markdown::paint_answer(&line);
             let target = match kind {
                 LayoutKind::Answer | LayoutKind::TracedAnswer => None,
@@ -188,9 +209,118 @@ fn plain_rows(text: &str, cols: usize, inset: usize, kind: LayoutKind, room: usi
                     },
                 );
             }
-            row
-        })
-        .collect()
+            output.push(row);
+        }
+    }
+    output
+}
+
+struct Image<'a> {
+    name: String,
+    label: String,
+    path: Option<&'a str>,
+}
+
+fn image_parts(body: &str) -> Image<'_> {
+    let mut lines = body.lines().map(str::trim);
+    let caption = lines.next().unwrap_or_default();
+    let path = lines
+        .next()
+        .filter(|path| !path.is_empty() && !path.chars().any(char::is_control));
+    let mime = lines.next().unwrap_or_default();
+    let dimensions = lines.next().filter(|size| {
+        size.split_once('x')
+            .is_some_and(|(w, h)| w.parse::<u32>().is_ok() && h.parse::<u32>().is_ok())
+    });
+    let bytes = lines.next().filter(|size| !size.is_empty());
+    let name = caption
+        .strip_prefix("[Image")
+        .and_then(|label| label.split_once(": "))
+        .and_then(|(_, label)| label.strip_suffix(']'))
+        .filter(|name| !name.is_empty())
+        .or_else(|| path.and_then(|path| path.rsplit('/').next()))
+        .unwrap_or("Image");
+    let format = name
+        .rsplit_once('.')
+        .map(|(_, ext)| ext)
+        .or_else(|| mime.strip_prefix("image/"))
+        .filter(|ext| !ext.is_empty())
+        .map_or_else(|| "File".into(), str::to_ascii_uppercase);
+    let label = [
+        Some(format.as_str()),
+        dimensions,
+        bytes,
+        path.is_none().then_some("Unavailable"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" · ");
+    Image {
+        name: crate::view::label(name),
+        label: crate::view::label(&label),
+        path,
+    }
+}
+
+fn image_card(bodies: &[String], cols: usize, inset: usize) -> Vec<Row> {
+    let card = cols.saturating_sub(inset);
+    if card < 4 {
+        return Vec::new();
+    }
+    let frame = ink(CODE, "turn-separator-fg");
+    let band = || {
+        let mut row = Row::new();
+        row.fill = Some((inset, card, frame));
+        row
+    };
+    let rule = |left, right, style| {
+        let mut row = band();
+        row.push(inset, left, frame);
+        row.push(inset + 1, "─".repeat(card - 2), style);
+        row.push(inset + card - 1, right, frame);
+        row
+    };
+    let images: Vec<_> = bodies.iter().map(|body| image_parts(body)).collect();
+    let name_col = images
+        .iter()
+        .map(|image| width(&image.name) + 3)
+        .max()
+        .unwrap_or_default()
+        .min(28);
+    let mut rows = vec![rule("┌", "┐", frame)];
+    for (i, image) in images.iter().enumerate() {
+        if i > 0 {
+            rows.push(rule("├", "┤", ink(CODE, "answer-sep-fg")));
+        }
+        let mut row = band();
+        row.push(inset, "│", frame);
+        row.push(inset + card - 1, "│", frame);
+        let button = " Open ";
+        let button_col = card.saturating_sub(width(button) + 2);
+        let show_button = image.path.is_some() && button_col > 3;
+        let room = if show_button {
+            button_col - 3
+        } else {
+            card - 4
+        };
+        let name_col = name_col.min(room.saturating_sub(width(&image.label)).max(4));
+        let name = ellipsize(&image.name, room.min(name_col.saturating_sub(3)));
+        let label = ellipsize(&image.label, room.saturating_sub(name_col));
+        row.push(inset + 2, name, bold(ink(CODE, "text-fg")));
+        row.push(inset + 2 + name_col, label, ink(CODE, "footer-fg-muted"));
+        if let Some(path) = image.path.filter(|_| show_button) {
+            row.push(inset + button_col, button, BUTTON);
+            row.hit(
+                inset + button_col,
+                width(button),
+                Target::Path(path.to_owned()),
+            );
+        }
+        rows.push(row);
+    }
+    rows.push(rule("└", "┘", frame));
+    rows
 }
 
 /// Keep bare link text intact while giving the Markdown parser a destination.

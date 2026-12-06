@@ -1,0 +1,2 @@
+[31mred[m plain
+[33;34mblue[0m

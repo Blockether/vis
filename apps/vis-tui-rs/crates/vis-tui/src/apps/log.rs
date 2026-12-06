@@ -92,11 +92,17 @@ pub fn entry_columns(cols: usize) -> (bool, usize) {
     }
 }
 
-pub fn entry_text(entry: &Value, cols: usize, utc_offset_seconds: i32) -> String {
+pub fn entry_text(entry: &Value, cols: usize, utc_offset_seconds: Option<i32>) -> String {
     static NEWLINE: LazyLock<regex::Regex> =
         LazyLock::new(|| regex::Regex::new(r"\s*\n\s*").unwrap());
     let at = entry["at"].as_i64().unwrap_or_default();
-    let seconds = (at.div_euclid(1000) + i64::from(utc_offset_seconds)).rem_euclid(86_400);
+    let offset = utc_offset_seconds.unwrap_or_else(|| {
+        time::OffsetDateTime::from_unix_timestamp(at.div_euclid(1000))
+            .ok()
+            .and_then(|instant| time::UtcOffset::local_offset_at(instant).ok())
+            .map_or(0, time::UtcOffset::whole_seconds)
+    });
+    let seconds = (at.div_euclid(1000) + i64::from(offset)).rem_euclid(86_400);
     let ms = at.rem_euclid(1000);
     let (source, level_w) = entry_columns(cols);
     let level = entry["level"].as_str().unwrap_or("info").to_uppercase();
@@ -124,7 +130,12 @@ pub fn entry_text(entry: &Value, cols: usize, utc_offset_seconds: i32) -> String
     line
 }
 
-pub fn rows(log: &[Value], state: &LogState, cols: usize, utc_offset_seconds: i32) -> Vec<Entry> {
+pub fn rows(
+    log: &[Value],
+    state: &LogState,
+    cols: usize,
+    utc_offset_seconds: Option<i32>,
+) -> Vec<Entry> {
     let mut out = Vec::new();
     for entry in log {
         let level = Level::from_wire(text(entry, "level"));

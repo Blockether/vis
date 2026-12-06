@@ -846,7 +846,7 @@ pub fn panes(area: Rect) -> Panes {
         list_x: 2,
         list_width: list.saturating_sub(4).max(1),
         preview_x: divider + 2,
-        preview_width: usize::from(area.width).saturating_sub(divider + 5).max(1),
+        preview_width: usize::from(area.width).saturating_sub(divider + 4).max(1),
         budget: usize::from(area.height.saturating_sub(2)).max(1),
     }
 }
@@ -1110,7 +1110,7 @@ fn draw_preview(
         let note = if !query.is_empty() {
             Some(if state.loading {
                 "Searching messages…"
-            } else if text(&row.matches, "kind") == "title" {
+            } else if row.matches["is_in_title"] == true || text(&row.matches, "kind") == "title" {
                 "The title matches. No message matches."
             } else {
                 "No message matches."

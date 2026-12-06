@@ -155,6 +155,7 @@ pub struct Update {
     pub effects: Vec<Effect>,
     pub voice: Vec<VoiceEffect>,
     voice_answers: Vec<(String, String)>,
+    notices: Vec<Value>,
 }
 
 pub struct App {
@@ -318,6 +319,9 @@ impl App {
             Message::Voice(message) => self.apply_voice(message, &mut out),
         }
         self.speak_live_answers(&mut out);
+        for notice in std::mem::take(&mut out.notices) {
+            out.repaint |= self.push_notice(notice);
+        }
         out
     }
 
@@ -456,6 +460,20 @@ impl App {
         ));
     }
 
+    fn push_notice(&mut self, notice: Value) -> bool {
+        let id = &notice["notice_id"];
+        if notice["text"].as_str().is_none_or(|s| s.trim().is_empty())
+            || (!id.is_null() && self.notices.iter().any(|n| n["notice_id"] == *id))
+        {
+            return false;
+        }
+        if self.notices.len() == 64 {
+            self.notices.pop_front();
+        }
+        self.notices.push_back(notice);
+        true
+    }
+
     fn gateway(&mut self, event: Event, now_ms: u64, out: &mut Update) {
         if !self.tabs.contains(&event.session_id) {
             return;
@@ -478,21 +496,7 @@ impl App {
                 out.repaint = true;
             }
             EventAction::Deleted => self.close(&event.session_id, true, out),
-            EventAction::Notice(notice) => {
-                if notice["text"]
-                    .as_str()
-                    .is_some_and(|s| !s.trim().is_empty())
-                {
-                    let id = &notice["notice_id"];
-                    if id.is_null() || !self.notices.iter().any(|n| n["notice_id"] == *id) {
-                        if self.notices.len() == 64 {
-                            self.notices.pop_front();
-                        }
-                        self.notices.push_back(notice);
-                        out.repaint = true;
-                    }
-                }
-            }
+            EventAction::Notice(notice) => out.repaint |= self.push_notice(notice),
             EventAction::Reload(id) => {
                 if let Some(id) = id {
                     if self.reload_seen.contains(&id) {
