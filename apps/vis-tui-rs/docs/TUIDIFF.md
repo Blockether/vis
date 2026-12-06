@@ -26,6 +26,10 @@ positions. A missing snap or a cell difference exits nonzero. Use an empty
 output directory for each run. A failed step writes `failure.txt` with the last
 screen, not a golden for that step.
 
+Add `--raw FILE` to save the PTY output bytes read by the scenario. The file
+must not exist. Set `TUIDIFF_RAW_OUTPUT=1` with the replay scripts to write
+`terminal.raw` in the output folder. Do not capture a private session.
+
 The emulator is Alacritty Terminal. `vt100` 0.18 handles indexed and RGB colors,
 wide characters and the alternate screen, but does not keep cell strikeout.
 Alacritty keeps strikeout and the reverse flag. It does not expose a per-cell
@@ -47,6 +51,8 @@ contains only ASCII letters, digits, hyphens, and underscores.
 | `keys C-x h` | Send a sequence of keys. Quote a token to type it literally. |
 | `paste "text"` | Send text in bracketed-paste mode if the app enabled it. |
 | `mouse click ROW COL` | Press and release the left button at one-based coordinates. |
+| `mouse press ROW COL` | Press the left button. Use `drag`, `release`, or `move` to send the other pointer events. |
+| `send-hex 1b 5b` | Send bytes as given. Use separate steps to split a terminal report. |
 | `mouse wheel-up ROW COL` | Send one upward wheel step. Use `wheel-down` or `wheel` for down. |
 | `resize COLS ROWS` | Change the emulator size and the PTY window size. |
 | `sleep MS` | Process terminal output and wait for `MS`. |

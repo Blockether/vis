@@ -157,6 +157,7 @@ pub struct Terminal {
     input: Box<dyn Write + Send>,
     output: Receiver<io::Result<Vec<u8>>>,
     child: Box<dyn Child + Send + Sync>,
+    raw: Option<io::BufWriter<std::fs::File>>,
     last_output: Instant,
 }
 
@@ -209,8 +210,28 @@ impl Terminal {
             input,
             output,
             child,
+            raw: None,
             last_output: Instant::now(),
         })
+    }
+
+    pub fn capture_raw(&mut self, path: &Path) -> Result<()> {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        self.raw = Some(io::BufWriter::new(options.open(path)?));
+        Ok(())
+    }
+
+    pub fn flush_raw(&mut self) -> Result<()> {
+        if let Some(raw) = &mut self.raw {
+            raw.flush().context("flush raw PTY capture")?;
+        }
+        Ok(())
     }
 
     pub fn theme(&self) -> Theme {
@@ -226,7 +247,7 @@ impl Terminal {
         &self.screen.term.grid()[Line(i32::from(row))][Column(col.into())]
     }
 
-    fn send(&mut self, bytes: &[u8]) -> Result<()> {
+    pub(crate) fn send(&mut self, bytes: &[u8]) -> Result<()> {
         self.input.write_all(bytes).context("write to PTY")?;
         self.input.flush().context("flush PTY")
     }
@@ -238,6 +259,9 @@ impl Terminal {
         {
             Ok(Ok(bytes)) => {
                 self.last_output = Instant::now();
+                if let Some(raw) = &mut self.raw {
+                    raw.write_all(&bytes).context("write raw PTY capture")?;
+                }
                 for reply in self.screen.process(&bytes) {
                     self.send(reply.as_bytes())?;
                 }
@@ -345,12 +369,13 @@ impl Terminal {
             "mouse reporting is disabled"
         );
         let button = match op {
-            "click" => 0,
+            "click" | "press" | "release" => 0,
+            "drag" => 32,
+            "move" => 35,
             "wheel-up" => 64,
             _ => 65,
         };
-        let pressed = mouse_bytes(mode, button, row, col, false)?;
-        self.send(&pressed)?;
+        self.send(&mouse_bytes(mode, button, row, col, op == "release")?)?;
         if op == "click" {
             self.send(&mouse_bytes(mode, button, row, col, true)?)?;
         }

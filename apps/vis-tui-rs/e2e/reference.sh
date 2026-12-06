@@ -56,7 +56,9 @@ if [[ -z "$gateway" ]]; then
   [[ -n "$gateway" ]] || { cat "$out/replay-$mode.log" >&2; exit 1; }
 fi
 
-TZ=UTC "$tuidiff" run --cols 120 --rows 40 --theme "$theme" --cwd "$workspace" \
+capture=()
+if [[ ${TUIDIFF_RAW_OUTPUT:-} = 1 ]]; then capture=(--raw "$out/terminal.raw"); fi
+TZ=UTC "$tuidiff" run ${capture[@]+"${capture[@]}"} --cols 120 --rows 40 --theme "$theme" --cwd "$workspace" \
   --env "VIS_HOME=$private" --env VIS_TUI_LOCAL_GATEWAY= \
   --script "${TUIDIFF_SCENARIO:-e2e/scenarios/$mode.tuid}" --out "$out" -- \
   java -XX:TieredStopAtLevel=1 --enable-native-access=ALL-UNNAMED -cp "$classpath" \

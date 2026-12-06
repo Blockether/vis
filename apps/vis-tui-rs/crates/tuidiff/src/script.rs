@@ -14,6 +14,7 @@ enum Step {
     WaitIdle(Duration),
     Keys(Vec<String>),
     Paste(String),
+    Send(Vec<u8>),
     Mouse(String, u16, u16),
     Resize(u16, u16),
     Sleep(Duration),
@@ -40,9 +41,16 @@ fn step(fields: &[&str]) -> Result<Step> {
             Step::Keys(more.iter().map(|s| (*s).into()).collect())
         }
         ["paste", text] => Step::Paste((*text).to_owned()),
+        ["send-hex", bytes @ ..] if !bytes.is_empty() => Step::Send(
+            bytes
+                .iter()
+                .map(|b| u8::from_str_radix(b, 16))
+                .collect::<Result<_, _>>()?,
+        ),
         [
             "mouse",
-            op @ ("click" | "wheel" | "wheel-up" | "wheel-down"),
+            op @ ("click" | "press" | "drag" | "release" | "move" | "wheel" | "wheel-up"
+            | "wheel-down"),
             row,
             col,
         ] => Step::Mouse((*op).to_owned(), row.parse()?, col.parse()?),
@@ -105,6 +113,7 @@ impl Script {
                 Step::WaitIdle(quiet) => terminal.wait_idle(*quiet),
                 Step::Keys(keys) => terminal.keys(keys),
                 Step::Paste(text) => terminal.paste(text),
+                Step::Send(bytes) => terminal.send(bytes),
                 Step::Mouse(op, row, col) => terminal.mouse(op, *row, *col),
                 Step::Resize(cols, rows) => terminal.resize(*cols, *rows),
                 Step::Sleep(time) => terminal.pump_for(*time),
