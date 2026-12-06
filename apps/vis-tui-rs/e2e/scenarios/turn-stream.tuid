@@ -27,4 +27,5 @@ keys C-x b j
 wait-text "sample.png" 60000
 wait-gone "C-x b — View" 15000
 tick 1
+wait-idle 500
 snap complete
