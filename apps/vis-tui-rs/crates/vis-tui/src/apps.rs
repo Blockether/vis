@@ -22,7 +22,7 @@ use crate::{
     composer::editor::Editor, dialogs::Metrics, live_views::canvas_map::Camera,
     media::picture::PicturePanel,
 };
-use crossterm::event::KeyEvent;
+use crossterm::event::{KeyEvent, MouseEvent};
 use ratatui::layout::{Position, Rect};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -118,6 +118,7 @@ pub struct MapState {
     pub focus: usize,
     pub zoom: i32,
     pub manual: bool,
+    drag: Option<map::Drag>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -145,6 +146,7 @@ pub enum AppsMsg {
     Tick(u64),
     LocalTimeOffset(i32),
     Key(KeyEvent),
+    Pointer(MouseEvent),
     Click(Position),
     Scroll(isize),
     Paste(String),

@@ -1,6 +1,7 @@
 //! Cell-scale map layout and camera for app canvases.
 
-use ratatui::layout::Rect;
+use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use ratatui::layout::{Position, Rect};
 use ratatui::style::Modifier;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -381,6 +382,7 @@ pub(super) fn initial(node: &Value, selected_item: Option<&str>, viewport: (i32,
         camera: map.centered(viewport, card_id(node, focus)),
         node_id: text(node, "id").into(),
         manual: false,
+        drag: None,
     }
 }
 
@@ -421,6 +423,120 @@ pub(super) fn zoom(map: &mut MapState, node: &Value, viewport: (i32, i32), level
         map.camera = plan(node, level, viewport).centered(viewport, card_id(node, map.focus));
         map.manual = true;
     }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Drag {
+    start: Camera,
+    point: (i32, i32),
+    moved: bool,
+}
+
+fn scale_cell(value: i32, from: i32, to: i32) -> i32 {
+    (f64::from((to - 1).max(0)) * f64::from(value) / f64::from((from - 1).max(1)) + 0.5).floor()
+        as i32
+}
+
+fn zoom_at(
+    map: &mut MapState,
+    node: &Value,
+    viewport: (i32, i32),
+    level: i32,
+    (px, py): (i32, i32),
+) {
+    if map.zoom == level {
+        return;
+    }
+    let old = plan(node, map.zoom, viewport);
+    let new = plan(node, level, viewport);
+    let camera = old.clamp(map.camera, viewport);
+    let (x, y) = (camera.x + px, camera.y + py);
+    let box_at = old
+        .cards
+        .iter()
+        .rev()
+        .find(|c| c.x <= x && x < c.x + c.w && c.y <= y && y < c.y + c.h)
+        .and_then(|a| new.cards.iter().find(|b| b.id() == a.id()).map(|b| (a, b)));
+    let (wx, wy) = box_at.map_or_else(
+        || (scale_cell(x, old.w, new.w), scale_cell(y, old.h, new.h)),
+        |(a, b)| {
+            (
+                b.x + scale_cell(x - a.x, a.w, b.w),
+                b.y + scale_cell(y - a.y, a.h, b.h),
+            )
+        },
+    );
+    map.zoom = level;
+    map.camera = new.clamp(
+        Camera {
+            x: wx - px,
+            y: wy - py,
+        },
+        viewport,
+    );
+    map.manual = true;
+}
+
+/// The map owns a drag until release, even if the pointer leaves the map.
+pub(super) fn pointer(map: &mut MapState, node: &Value, area: Rect, mouse: MouseEvent) -> bool {
+    if map.drag.is_none() && !area.contains(Position::new(mouse.column, mouse.row)) {
+        return false;
+    }
+    let point = (
+        i32::from(mouse.column) - i32::from(area.x),
+        i32::from(mouse.row) - i32::from(area.y),
+    );
+    let viewport = (i32::from(area.width), i32::from(area.height));
+    let locked = flag(node, "is_locked");
+    match mouse.kind {
+        MouseEventKind::Down(MouseButton::Left) => {
+            map.drag = Some(Drag {
+                start: map.camera,
+                point,
+                moved: false,
+            });
+        }
+        MouseEventKind::Drag(MouseButton::Left) if !locked => {
+            if let Some(drag) = &mut map.drag {
+                let next = Camera {
+                    x: drag.start.x + drag.point.0 - point.0,
+                    y: drag.start.y + drag.point.1 - point.1,
+                };
+                map.camera = plan(node, map.zoom, viewport).clamp(next, viewport);
+                map.manual = true;
+                drag.moved = true;
+            }
+        }
+        MouseEventKind::Up(_) => {
+            if map.drag.take().is_some_and(|drag| !drag.moved) {
+                click(map, node, viewport, point);
+            }
+        }
+        MouseEventKind::ScrollUp | MouseEventKind::ScrollDown if !locked => {
+            let step = if mouse.kind == MouseEventKind::ScrollUp {
+                -1
+            } else {
+                1
+            };
+            if mouse.modifiers.contains(KeyModifiers::CONTROL) {
+                zoom_at(map, node, viewport, (map.zoom - step).clamp(0, 3), point);
+            } else if mouse.modifiers.contains(KeyModifiers::SHIFT) {
+                move_camera(map, node, viewport, (step * (viewport.0 / 8).max(1), 0));
+            } else {
+                move_camera(map, node, viewport, (0, step * (viewport.1 / 6).max(1)));
+            }
+        }
+        MouseEventKind::ScrollLeft | MouseEventKind::ScrollRight if !locked => {
+            let step = if mouse.kind == MouseEventKind::ScrollLeft {
+                -1
+            } else {
+                1
+            };
+            move_camera(map, node, viewport, (step * (viewport.0 / 8).max(1), 0));
+        }
+        _ => {}
+    }
+    true
 }
 
 fn visible(c: &Card<'_>, at: Camera, (w, h): (i32, i32)) -> bool {

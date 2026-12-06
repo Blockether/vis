@@ -1,6 +1,6 @@
 //! Interaction state for the selected session app. The live pane owns the view.
 
-use crossterm::event::{Event, KeyCode, MouseButton, MouseEventKind};
+use crossterm::event::{Event, KeyCode};
 use ratatui::{
     buffer::Buffer,
     layout::{Position, Rect},
@@ -293,14 +293,7 @@ impl Runtime {
         let message = match event {
             Event::Key(key) => AppsMsg::Key(key),
             Event::Paste(text) => AppsMsg::Paste(text),
-            Event::Mouse(mouse) => match mouse.kind {
-                MouseEventKind::Down(MouseButton::Left) => {
-                    AppsMsg::Click(Position::new(mouse.column, mouse.row))
-                }
-                MouseEventKind::ScrollUp => AppsMsg::Scroll(-3),
-                MouseEventKind::ScrollDown => AppsMsg::Scroll(3),
-                _ => return Input::default(),
-            },
+            Event::Mouse(mouse) => AppsMsg::Pointer(mouse),
             _ => return Input::default(),
         };
         let effects = apps::update(&mut app.state, message);

@@ -7,8 +7,7 @@ use crate::{
     network::{Feature, FleetAction},
     state::{App, Message},
 };
-use crossterm::event::{Event, KeyEventKind, MouseButton, MouseEventKind};
-use ratatui::layout::Position;
+use crossterm::event::{Event, KeyEventKind};
 use serde_json::{Value, json};
 
 pub(super) const PICKER: &str = "global-app-picker";
@@ -75,14 +74,7 @@ impl Runtime {
         let msg = match event {
             Event::Key(key) if key.kind != KeyEventKind::Release => AppsMsg::Key(key),
             Event::Paste(text) => AppsMsg::Paste(text),
-            Event::Mouse(mouse) => match mouse.kind {
-                MouseEventKind::Down(MouseButton::Left) => {
-                    AppsMsg::Click(Position::new(mouse.column, mouse.row))
-                }
-                MouseEventKind::ScrollUp => AppsMsg::Scroll(-3),
-                MouseEventKind::ScrollDown => AppsMsg::Scroll(3),
-                _ => return Input::default(),
-            },
+            Event::Mouse(mouse) => AppsMsg::Pointer(mouse),
             _ => return Input::default(),
         };
         self.update_global_app(msg)
