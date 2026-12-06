@@ -535,7 +535,9 @@ pub(super) fn command_effects(state: &NavigatorState, command: Command) -> Vec<E
             current: label,
         })],
         (Verb::Settings, target) => vec![Effect::Settings(target)],
-        (Verb::CopySessionId, Target::Session { id, .. }) => vec![Effect::Copy(id)],
+        (Verb::CopySessionId, Target::Session { id, .. }) => {
+            vec![Effect::Copy(format!("vis_session_id#{id}"))]
+        }
         (Verb::Details, Target::Session { id, .. }) => vec![Effect::Query {
             query: Query::Usage {
                 session: id.clone(),
@@ -548,6 +550,9 @@ pub(super) fn command_effects(state: &NavigatorState, command: Command) -> Vec<E
         })],
         (Verb::Recolor, target @ Target::Group { .. }) => {
             vec![Effect::Dialog(Dialog::Recolor { target })]
+        }
+        (Verb::Delete, target @ Target::Group { .. }) if wire["session_count"] == 0 => {
+            vec![Effect::Mutate(delete(target, false))]
         }
         (Verb::Delete, target) => {
             let targets = match &target {
@@ -599,6 +604,14 @@ pub(super) fn command_effects(state: &NavigatorState, command: Command) -> Vec<E
             id,
             edit: json!({"archived": !present(wire, "archived_at")}),
         })],
+        (Verb::Archive, Target::Session { .. })
+            if !present(wire, "archived_at")
+                && (wire["live"] == true || wire["is_awaiting_input"] == true) =>
+        {
+            vec![Effect::Warn(
+                "This session is still active. Archive it once its turn is done.",
+            )]
+        }
         (Verb::Archive, Target::Session { id, .. }) => {
             vec![Effect::Mutate(Mutation::EditSession {
                 id,

@@ -32,7 +32,9 @@ pub struct Runtime {
     pub dialogs: DialogsState,
     pub browser: BrowserState,
     pub navigator: NavigatorState,
+    pub launch: crate::cli::Launch,
     pub navigator_intents: BTreeMap<String, Intent>,
+    pub metrics: Option<(String, crate::navigator::metrics::MetricsState)>,
     pub settings: SettingsState,
     pub(super) settings_edit: Option<super::settings_editor::Intent>,
     pub startup: startup::Phase,
@@ -80,8 +82,13 @@ impl Input {
 }
 
 impl Runtime {
+    pub fn set_launch(&mut self, launch: crate::cli::Launch) {
+        self.launch = launch;
+    }
+
     pub fn sync(&mut self, app: &App, now: u64) -> Vec<Message> {
         self.prompt.sync(app);
+        self.sync_navigator(app, now);
         let mut messages = Vec::new();
         if let Some(session) = app.active_session() {
             (self.agents, self.clocks) =
@@ -621,12 +628,22 @@ impl Runtime {
                 input.messages.push(Message::ClosedSession);
                 None
             }
-            "new-session" => {
-                input.requests.push(Feature::CreateSession);
-                None
-            }
+            "new-session" => return self.new_session_here(session),
             "delete-session" | "rename-session" | "archive-session" => {
                 return session.map_or(input, |session| self.session_action(session, verb));
+            }
+            "session-metrics" => {
+                if let Some(session) = session {
+                    let sid = session.id.clone();
+                    self.metrics_open(sid.clone(), session.model.as_ref());
+                    input.requests.push(Feature::Navigation(
+                        vis_tui_wire::navigator::Query::Usage {
+                            session: sid.clone(),
+                        },
+                        crate::navigator::Reply::Metrics { session: sid },
+                    ));
+                }
+                None
             }
             "pick-model" => {
                 if let Some(sid) = sid {
