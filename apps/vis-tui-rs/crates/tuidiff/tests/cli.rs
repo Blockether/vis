@@ -246,6 +246,44 @@ fn captures_a_pty_twice_and_reports_real_cell_differences() {
 
 #[cfg(unix)]
 #[test]
+fn waits_for_a_new_cell_position_and_for_a_prefix_to_close() {
+    let scratch = Scratch::new();
+    let script = scratch.0.join("state.tuid");
+    fs::write(&script, "wait-text View\nresize 40 6\nkeys Enter\nwait-at -2 5 Ready\nkeys Enter\nwait-gone View\nsnap settled\n").unwrap();
+    let output = cli()
+        .args(["run", "--cols", "30", "--rows", "5", "--script"])
+        .arg(&script)
+        .arg("--out")
+        .arg(&scratch.0)
+        .args([
+            "--",
+            "sh",
+            "-c",
+            r#"
+            stty -echo -icanon min 1 time 0
+            printf '\033[2;1HReady\033[3;1HView'
+            IFS= read -r line
+            printf '\033[5;5HReady'
+            IFS= read -r line
+            printf '\033[3;1H\033[2K'
+            IFS= read -r line
+        "#,
+        ])
+        .output()
+        .unwrap();
+    let text = fs::read_to_string(scratch.0.join("settled.txt"));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let text = text.unwrap();
+    assert!(text.lines().nth(4).unwrap().starts_with("    Ready"));
+    assert!(!text.contains("View"));
+}
+
+#[cfg(unix)]
+#[test]
 fn checks_child_status_and_drains_output_after_exit() {
     let scratch = Scratch::new();
     let script = scratch.0.join("exit.tuid");

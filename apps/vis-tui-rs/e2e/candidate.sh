@@ -36,6 +36,12 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Turn replay can pass its own gates to this launcher.
+if [[ -z ${TUIDIFF_GATE_DIR:-} ]]; then
+  export TUIDIFF_GATE_DIR="$private/gates"
+  mkdir -- "$TUIDIFF_GATE_DIR"
+fi
+
 # These scenarios test the chosen palette, not terminal theme reports.
 if [[ "$mode" == team-navigation || "$mode" == live-motion ]]; then
   mkdir -p -- "$private/tui"
@@ -46,7 +52,7 @@ cd -- "$app"
 if [[ -z "$gateway" ]]; then
   timing=${TUIDIFF_TIMING:-}
   if [[ -z "$timing" ]]; then
-    case "$mode" in team-*|live-canvas|live-motion) timing=1 ;; *) timing=0 ;; esac
+    case "$mode" in team-*) timing=1 ;; *) timing=0 ;; esac
   fi
   replay_flags=()
   [[ "$timing" != 1 ]] || replay_flags+=(--timing)

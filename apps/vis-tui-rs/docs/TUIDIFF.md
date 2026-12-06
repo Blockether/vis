@@ -47,6 +47,8 @@ contains only ASCII letters, digits, hyphens, and underscores.
 | Step | Effect |
 | --- | --- |
 | `wait-text "text" [timeout-ms]` | Wait for exact visible text. The default timeout is 60 seconds. |
+| `wait-gone "text" [timeout-ms]` | Wait for text to disappear. First wait for it to appear if it can belong to a frame that has not painted yet. |
+| `wait-at ROW COL "text" [timeout-ms]` | Wait for text to start at a one-based cell. A negative row counts from the bottom. |
 | `wait-idle MS` | Wait until the PTY gives no output for `MS`, starting at this step. |
 | `wait-exit CODE MS` | At the end of the script, check the child exit code and read all PTY output. |
 | `keys C-x h` | Send a sequence of keys. Quote a token to type it literally. |
@@ -59,10 +61,11 @@ contains only ASCII letters, digits, hyphens, and underscores.
 | `sleep MS` | Process terminal output and wait for `MS`. |
 | `snap NAME` | Save `NAME.json` and `NAME.txt`. |
 
-Named keys include `Enter`, `Esc`, `Tab`, `BackTab`, `Backspace`, `Insert`,
+Named keys include `Enter`, `Esc`, `Esc-u`, `Tab`, `BackTab`, `Backspace`, `Insert`,
 `Delete`, the four arrows, `PageUp`, `PageDown`, `Home`, `End`, and `F1` through
 `F12`. `C-x` sends a control key. `M-x` sends an Escape prefix. Use `M-S-Up` or `M-S-Down` for Shift+Meta arrows. For example,
-`keys "Enter" Enter` types the word `Enter` and then presses Enter.
+`keys "Enter" Enter` types the word `Enter` and then presses Enter. Use `Esc-u`
+to send Escape as a CSI u report. Its bytes cannot be mistaken for an Alt key.
 
 ## Gateway worlds
 
@@ -168,8 +171,9 @@ matches the reference.
 
 Use a new client state folder, the recorded gateway and `TZ=UTC` for every
 run. Session IDs, timestamps and elapsed times in the finished transcript come
-from the world. The scripts wait for visible markers before capture and let
-redraws finish. No application clock override is necessary for these scenes.
+from the world. Wait for a marker that the old frame cannot satisfy. After a
+resize, check a cell at its new position: the emulator can still show text
+from the old frame. A quiet PTY does not show that the client handled a resize.
 
 ## Set time in a scenario
 
@@ -233,8 +237,9 @@ To make a new recording, use the gateway setup above with
 `live-canvas`, or `live-motion` after the port. Start a new gateway for each live recording
 so its canvas opens at the start of the session feed. Record the reference
 run, then add any additional request keys from a candidate recording of the
-same test gateway. Keep the existing responses for duplicate keys. Keep
-the recorded SSE delays.
+same test gateway. Keep the existing responses for duplicate keys. Put `after_step` on the first
+SSE chunk of a patch that must wait for an earlier capture. Run `release N`
+after that capture. The live replay does not use the recorded SSE delays.
 
 The motion run captures a running agent at 0 and 2 seconds. It captures
 an active spinner and a canvas card and edge at two phases of the same

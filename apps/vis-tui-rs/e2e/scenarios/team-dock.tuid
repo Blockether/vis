@@ -1,62 +1,71 @@
 # Review the team and its background work without sending a turn.
 wait-text "Report review" 240000
-wait-text "The sample reports are ready for review." 15000
-wait-text "details" 15000
-wait-idle 500
+wait-text "The sample reports are ready for review."
+wait-at 33 76 "details (C-x b a)"
+wait-at 39 84 "■ 2 background"
 snap team-folded-120
 resize 80 24
-wait-idle 350
+wait-at 17 36 "details (C-x b a)"
+wait-at 23 44 "■ 2 background"
 snap team-folded-80
 resize 120 40
-wait-idle 350
+wait-at 33 76 "details (C-x b a)"
 keys C-x b a
-wait-text "Read the records" 15000
-wait-idle 500
+wait-text "Find the missing fi…"
+wait-at 34 119 "┘"
 snap team-open-120
 resize 80 24
-wait-idle 350
+wait-at 17 4 "+3 more"
+wait-at 18 79 "┘"
 snap team-open-80
 resize 120 40
 # Wait for the wide team frame before the modal saves its background.
-wait-text "Find the missing fi…" 15000
+wait-text "Find the missing fi…"
+wait-at 34 119 "┘"
 keys C-x b b
-wait-text "Background · 2" 15000
-sleep 500
-wait-text "Enter output  ·  Esc hide" 15000
+wait-text "Enter output  ·  Esc hide"
+wait-at 38 119 "┘"
+wait-text "The sample reports are ready for review."
 snap team-background-120
 resize 80 24
-sleep 500
-wait-text "Enter output  ·  Esc hide" 15000
+wait-text "Enter output  ·  Esc hide"
+wait-at 22 79 "┘"
+wait-at 2 70 "#a43e2fd6"
+wait-at 23 73 "No git"
 snap team-background-80
 resize 120 40
 # Wait for the wide background before the next modal saves it.
-wait-text "Find the missing fi…" 15000
-wait-text "Enter output  ·  Esc hide" 15000
-wait-idle 500
+wait-text "Find the missing fi…"
+wait-at 38 119 "┘"
 keys C-x b s
-wait-text "Stop 2 tasks" 15000
-wait-text "Enter yes" 15000
-wait-idle 500
-wait-text "The sample reports are ready for review." 15000
+wait-text "Stop 2 tasks?"
+wait-text "Enter yes"
+wait-at 38 119 "┘"
+wait-text "The sample reports are ready for review."
 snap team-stop-all-120
 resize 80 24
-sleep 500
-wait-text "Stop 2 tasks" 15000
+wait-at 19 37 "Stop 2 tasks?"
+wait-at 22 79 "┘"
+wait-at 2 70 "#a43e2fd6"
+wait-at 23 73 "No git"
 snap team-stop-all-80
 resize 120 40
-wait-idle 350
-keys Esc
-wait-idle 500
+wait-at 35 77 "Stop 2 tasks?"
+wait-at 39 113 "No git"
+keys Esc-u
+wait-text "Enter output  ·  Esc hide"
 keys C-x b b
-wait-idle 500
+wait-gone "Background · 2"
 keys C-x t 1
-wait-text "The record list has three rows." 15000
-wait-idle 500
+wait-text "The record list has three rows."
+wait-at 36 76 "details (C-x b a)"
+wait-at 40 3 "Limits"
 snap team-child-120
 resize 80 24
-wait-idle 350
+wait-at 20 36 "details (C-x b a)"
+wait-at 24 3 "Limits"
 snap team-child-80
 resize 120 40
-wait-idle 350
+wait-at 36 76 "details (C-x b a)"
 keys C-x t b
-wait-text "Report review" 15000
+wait-text "Report review"

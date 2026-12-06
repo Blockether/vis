@@ -13,7 +13,8 @@ enum Step {
     Clock(i64),
     Tick(u32),
     Release(u32),
-    WaitText(String, Duration),
+    WaitText(String, bool, Duration),
+    WaitAt(i16, u16, String, Duration),
     WaitIdle(Duration),
     WaitExit(u32, Duration),
     Keys(Vec<String>),
@@ -37,6 +38,14 @@ fn duration(value: &str) -> Result<Duration> {
     ))
 }
 
+fn wait_timeout(fields: &[&str]) -> Result<Duration> {
+    match fields {
+        [] => Ok(Duration::from_secs(60)),
+        [ms] => duration(ms),
+        _ => bail!("expected one optional timeout"),
+    }
+}
+
 fn step(fields: &[&str]) -> Result<Step> {
     Ok(match fields {
         ["clock", millis] => {
@@ -50,8 +59,17 @@ fn step(fields: &[&str]) -> Result<Step> {
             Step::Tick(millis)
         }
         ["release", step] => Step::Release(step.parse().context("invalid replay step")?),
-        ["wait-text", text] => Step::WaitText((*text).to_owned(), Duration::from_secs(60)),
-        ["wait-text", text, timeout] => Step::WaitText((*text).to_owned(), duration(timeout)?),
+        [op @ ("wait-text" | "wait-gone"), text, timeout @ ..] => Step::WaitText(
+            (*text).to_owned(),
+            *op == "wait-text",
+            wait_timeout(timeout)?,
+        ),
+        ["wait-at", row, col, text, timeout @ ..] => {
+            let row = row.parse::<i16>()?;
+            let col = col.parse::<u16>()?;
+            ensure!(row != 0 && col != 0, "positions are one-based");
+            Step::WaitAt(row, col, (*text).to_owned(), wait_timeout(timeout)?)
+        }
         ["wait-idle", ms] => Step::WaitIdle(duration(ms)?),
         ["wait-exit", code, ms] => Step::WaitExit(code.parse()?, duration(ms)?),
         ["keys", more @ ..] if !more.is_empty() => {
@@ -170,7 +188,12 @@ impl Script {
                     .as_deref_mut()
                     .context("missing test clock")
                     .and_then(|clock| clock.tick(*ms, terminal)),
-                Step::WaitText(text, timeout) => terminal.wait_text(text, *timeout),
+                Step::WaitText(text, present, timeout) => {
+                    terminal.wait_text(text, *present, *timeout)
+                }
+                Step::WaitAt(row, col, text, timeout) => {
+                    terminal.wait_at(*row, *col, text, *timeout)
+                }
                 Step::WaitIdle(quiet) => terminal.wait_idle(*quiet),
                 Step::WaitExit(code, timeout) => terminal.wait_exit(*code, *timeout),
                 Step::Keys(keys) => terminal.keys(keys),

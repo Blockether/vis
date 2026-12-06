@@ -23,7 +23,10 @@ snap tool
 tick 1690
 release 3
 wait-text "1.2k→240" 60000
-keys C-x b j
+keys C-x b
+wait-text "jump to bottom"
+keys j
+wait-gone "jump to bottom"
 wait-text "sample.png" 60000
 tick 1
 snap complete

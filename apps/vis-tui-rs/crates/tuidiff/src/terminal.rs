@@ -343,38 +343,75 @@ impl Terminal {
         Ok(())
     }
 
+    fn append_cells(&self, text: &mut String, row: u16, from: u16) {
+        for col in from..self.cols() {
+            let cell = self.cell(row, col);
+            if !cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                text.push(if cell.flags.contains(Flags::HIDDEN) {
+                    ' '
+                } else {
+                    cell.c
+                });
+                if let Some(extra) = cell.zerowidth() {
+                    text.extend(extra);
+                }
+            }
+        }
+    }
+
     pub fn plain(&self) -> String {
         let mut text = String::new();
         for row in 0..self.rows() {
-            for col in 0..self.cols() {
-                let cell = self.cell(row, col);
-                if !cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
-                    text.push(if cell.flags.contains(Flags::HIDDEN) {
-                        ' '
-                    } else {
-                        cell.c
-                    });
-                    if let Some(extra) = cell.zerowidth() {
-                        text.extend(extra);
-                    }
-                }
-            }
+            self.append_cells(&mut text, row, 0);
             text.push('\n');
         }
         text
     }
 
-    pub fn wait_text(&mut self, text: &str, timeout: Duration) -> Result<()> {
+    fn wait_for(&mut self, timeout: Duration, matches: impl Fn(&Self) -> bool) -> Result<()> {
         let until = Instant::now() + timeout;
         loop {
-            if self.plain().contains(text) {
+            if matches(self) {
                 return Ok(());
             }
-            if !self.recv(until)? || Instant::now() >= until {
-                break;
+            if Instant::now() >= until || !self.recv(until)? {
+                bail!("screen did not match in {timeout:?}");
             }
         }
-        bail!("did not find {text:?} in {timeout:?}")
+    }
+
+    pub fn wait_text(&mut self, text: &str, present: bool, timeout: Duration) -> Result<()> {
+        self.wait_for(timeout, |term| term.plain().contains(text) == present)
+            .with_context(|| {
+                if present {
+                    format!("wait for {text:?}")
+                } else {
+                    format!("wait for {text:?} to disappear")
+                }
+            })
+    }
+
+    pub fn wait_at(&mut self, row: i16, col: u16, text: &str, timeout: Duration) -> Result<()> {
+        let index = if row < 0 {
+            i32::from(self.rows()) + i32::from(row)
+        } else {
+            i32::from(row) - 1
+        };
+        ensure!(
+            (0..i32::from(self.rows())).contains(&index) && (1..=self.cols()).contains(&col),
+            "position is outside the viewport"
+        );
+        self.wait_for(timeout, |term| {
+            let row = index as u16;
+            let col = col - 1;
+            if term.cell(row, col).flags.contains(Flags::WIDE_CHAR_SPACER) {
+                return false;
+            }
+            let mut line = String::new();
+            term.append_cells(&mut line, row, col);
+            line.starts_with(text)
+        })
+        .with_context(|| format!("wait for {text:?} at row {row}, column {col}"))
     }
 
     pub fn wait_idle(&mut self, quiet: Duration) -> Result<()> {
@@ -505,6 +542,7 @@ fn key_bytes(key: &str, application: bool) -> Result<Vec<u8>> {
         _ => match key {
             "Enter" => "\r",
             "Esc" => "\x1b",
+            "Esc-u" => "\x1b[27u",
             "Tab" => "\t",
             "BackTab" => "\x1b[Z",
             "Backspace" => "\x7f",

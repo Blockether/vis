@@ -1,24 +1,31 @@
 # Capture the live panel when it opens and after two patches.
 wait-text "The report board is ready." 240000
-sleep 2800
-keys C-x b p
-wait-text "Prepare sample" 15000
-sleep 400
+keys C-x b
+wait-text "side panel"
+keys p
+wait-gone "side panel"
+wait-at 1 61 "│ ▾ Report board"
+wait-text "Prepare sample"
 snap live-canvas-open-120
 resize 80 24
-sleep 350
+wait-at 7 33 "│   • Prepare sample"
+wait-at 24 3 "Limits"
 snap live-canvas-open-80
 resize 120 40
-wait-text "Read sample" 15000
-sleep 400
+wait-at 3 61 "│   • Prepare sample"
+release 1
+wait-at 3 61 "│   • Read sample"
 snap live-canvas-read-120
 resize 80 24
-sleep 350
+wait-at 7 33 "│   • Read sample"
+wait-at 24 3 "Limits"
 snap live-canvas-read-80
 resize 120 40
-wait-text "Review sample" 15000
-sleep 400
+wait-at 3 61 "│   • Read sample"
+release 2
+wait-at 3 61 "│   • Review sample"
 snap live-canvas-review-120
 resize 80 24
-sleep 350
+wait-at 7 33 "│   • Review sample"
+wait-at 24 3 "Limits"
 snap live-canvas-review-80
