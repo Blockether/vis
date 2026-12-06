@@ -3,6 +3,7 @@
 mod activity;
 mod activity_copy;
 mod activity_pages;
+mod artifact;
 mod bubble;
 mod document;
 mod find;
@@ -203,6 +204,7 @@ pub enum Target {
         user: bool,
     },
     Path(String),
+    Artifact(Value),
     ActivitySearch(String),
     ClearActivitySearch(String),
     ActivityPage {
@@ -260,7 +262,10 @@ pub enum TranscriptMsg {
     Clock(u64),
     Settle,
     Activate(Target),
-    SearchActivity { id: String, query: String },
+    SearchActivity {
+        id: String,
+        query: String,
+    },
     SetAll(bool),
     OpenFind,
     FindQuery(String),
@@ -531,7 +536,9 @@ impl TranscriptState {
         revision: Option<u64>,
         query: Option<String>,
     ) -> Option<Effect> {
-        if query.is_none() && let Some(retry) = self.pages.retry(&id, after) {
+        if query.is_none()
+            && let Some(retry) = self.pages.retry(&id, after)
+        {
             return Some(retry);
         }
         self.pages
@@ -746,7 +753,7 @@ pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
             }
             Target::Link { url, user } => effects.push(Effect::OpenLink { url, user }),
             Target::Path(path) => effects.push(Effect::OpenPath(path)),
-            Target::ActivitySearch(_) => {}
+            Target::ActivitySearch(_) | Target::Artifact(_) => {}
             Target::ClearActivitySearch(id) => {
                 effects.extend(state.read_activity(id, 0, None, None))
             }
@@ -800,7 +807,13 @@ fn render_view(
         painter.fill(usize::from(area.x), y + row, usize::from(area.width), PAPER);
     }
     for (screen, (doc, row)) in visible(state).enumerate() {
-        Painter::new(area, buffer, palette).visible_row(x, y + screen, row, state.clock_ms, screen == 0 && doc > 0);
+        Painter::new(area, buffer, palette).visible_row(
+            x,
+            y + screen,
+            row,
+            state.clock_ms,
+            screen == 0 && doc > 0,
+        );
         if let Some(range) = state
             .selection
             .and_then(|s| s.range(doc, usize::from(area.width).saturating_sub(4)))

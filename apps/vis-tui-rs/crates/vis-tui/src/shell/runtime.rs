@@ -755,6 +755,15 @@ impl Runtime {
             Action::RemoveAttachment(id) => {
                 input.messages.extend(self.prompt.remove(id, now).messages)
             }
+            Action::Transcript(transcript::Target::Artifact(value)) => {
+                if let Some(sid) = sid {
+                    let row = crate::media::artifact_inspector::Row::produced(&value);
+                    input.requests.push(Feature::OpenArtifact {
+                        sid: sid.into(),
+                        row,
+                    });
+                }
+            }
             Action::Transcript(transcript::Target::ActivitySearch(id)) => {
                 if let Some(sid) = sid {
                     return self.prompt_activity_search(sid, id);
