@@ -50,7 +50,7 @@ for kind in ("none", "mapping", "text", "set", "lazy", "subclass"):
         await sequence_probe_invalid(kind)
     except (TypeError, RuntimeError) as error:
         # A package call does not disclose private messages from its extension worker.
-        if hasattr(error, "vis_data"):
+        if "code" in (getattr(error, "vis_data", None) or {}):
             assert error.vis_data["code"] == "tool_failed", str(error)
         else:
             assert "must contain a built-in list or tuple" in str(error), str(error)

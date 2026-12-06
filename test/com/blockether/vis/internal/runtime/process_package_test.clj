@@ -274,7 +274,8 @@
             (expect (= {:display-code source
                         :repaired-source (str source "\n]))")
                         :auto-repaired true
-                        :stdout "2\n"}
+                        :stdout
+                        "Vis repaired this block before running it. It added `]))` at the end.\n2\n"}
                        (select-keys repaired
                                     [:display-code :repaired-source :auto-repaired :stdout])))))))
   (it "protects a bound data name and keeps its value for the next block"

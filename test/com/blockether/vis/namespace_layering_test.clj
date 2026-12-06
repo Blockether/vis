@@ -154,7 +154,7 @@
       runtime.guest-access runtime.guest-file runtime.guest-discovery runtime.guest-display
       runtime.guest-ui runtime.checkpoint-bundle runtime.state-transfer runtime.worker-lifecycle
       runtime.guest-pages runtime.guest-wait runtime.execution runtime.block-execution runtime.eval-park
-      runtime.packages runtime.process runtime.session-tasks]]
+      runtime.packages runtime.process runtime.session-tasks runtime.worker-settings]]
     ;; Built-in extensions and the dispatcher that exposes their handlers.
     [extensions
      [foundation python.extensions extension.worker extension.worker-transport
