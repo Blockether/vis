@@ -1,5 +1,7 @@
 //! Draw cells with the same width rules as the layout.
 
+use super::hit::HitMap;
+use crate::composer::keymap::Keymap;
 use ratatui::{
     buffer::Buffer,
     layout::{Position, Rect},
@@ -79,10 +81,9 @@ pub fn bold(style: Style) -> Style {
     style.add_modifier(Modifier::BOLD)
 }
 
-use super::hit::HitMap;
-
 pub struct Chrome<'a> {
     pub hits: &'a mut HitMap,
     pub pointer: Option<Position>,
     pub palette: &'a dyn Palette,
+    pub keymap: &'a Keymap,
 }

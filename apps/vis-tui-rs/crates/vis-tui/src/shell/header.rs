@@ -4,7 +4,6 @@ use vis_tui_width::{ellipsize, width};
 
 use super::{
     hit::Action,
-    keymap,
     paint::{Chrome, bold, colors, fill, ink, row, text},
 };
 
@@ -100,7 +99,7 @@ pub fn render(buf: &mut Buffer, area: Rect, s: &Header, now_ms: u64, ctx: &mut C
     let help = (cols > 120).then(|| {
         format!(
             " help ({}) ",
-            keymap::label("toggle-help").unwrap_or_default()
+            ctx.keymap.chord("toggle-help").unwrap_or_default()
         )
     });
     let cluster_at = 1.max(badge_at.saturating_sub(1 + help.as_deref().map_or(0, width)));
@@ -192,6 +191,7 @@ mod tests {
                 0,
                 &mut Chrome {
                     palette: theme,
+                    keymap: &crate::composer::keymap::BUILTIN,
                     pointer: None,
                     hits: &mut hits,
                 },

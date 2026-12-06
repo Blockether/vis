@@ -11,8 +11,15 @@ use tokio::{
 };
 use vis_tui::{
     cli::{self, Command, Options},
+    composer::{
+        clipboard::{self, Multiplexer},
+        keymap::Action as PromptAction,
+    },
     diagnostic, network,
-    shell::{self, Effect as ShellEffect, ShellMsg, ShellState, hit::Action},
+    shell::{
+        self, Effect as ShellEffect, ShellMsg, ShellState, compose::Prompt, header, hit::Action,
+        layout::Slot,
+    },
     state::{App, Message},
     terminal, view, voice,
 };
@@ -121,7 +128,8 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
     terminal::set_report_mode(&mut tty, auto)?;
     terminal::set_theme(&mut tty, app.theme(), auto, background_polled)?;
     let mut host = ShellState::default();
-    paint(&mut tty, &app, &mut host)?;
+    let mut prompt = Prompt::default();
+    paint(&mut tty, &app, &mut host, &prompt)?;
 
     let (message_out, mut messages) = mpsc::channel(32);
     let (requests, requests_in) = mpsc::channel(16);
@@ -153,6 +161,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
     let result: Result<u8> = async {
         loop {
             let mut action = None;
+            let mut inputs = Vec::new();
             let mut repaint = false;
             let mut sync_theme = false;
             let message = tokio::select! {
@@ -184,17 +193,46 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                 ShellEffect::Resize => message = Some(Message::Resize),
                                 ShellEffect::Repaint => repaint = true,
                                 ShellEffect::Activate(Action::SwitchSession(id)) => action = Some(network::Request::Open(id)),
-                                ShellEffect::Command("show-sessions") => {
-                                    if app.opened.is_some() { message = Some(Message::ClosedSession); }
+                                ShellEffect::Activate(Action::CopyId(id)) => {
+                                    if let Some(mark) = header::marked_session_id(&id) {
+                                        let mux = Multiplexer::detect(std::env::var_os("TMUX").is_some(), std::env::var_os("STY").is_some(), std::env::var("TERM").ok().as_deref());
+                                        tty.backend_mut().write_all(clipboard::osc52(&mark, mux).as_bytes())?;
+                                        tty.backend_mut().flush()?;
+                                    }
+                                }
+                                ShellEffect::Activate(Action::RemoveAttachment(id)) => {
+                                    inputs.extend(prompt.remove(id, clock_ms()).messages);
+                                    repaint = true;
+                                }
+                                ShellEffect::Input(Slot::Composer, event)
+                                    if (!host.session_picker && prompt.accepts(&event)) || prompt.editor.prefix_group().is_some() => {
+                                    if matches!(event, Event::Key(_) | Event::Paste(_)) {
+                                        let change = prompt.input(event, clock_ms());
+                                        if change.quit { return Ok(0); }
+                                        inputs.extend(change.messages);
+                                        if let Some(verb) = change.action {
+                                            match verb {
+                                                PromptAction::Verb(verb) if verb == "show-sessions" => {
+                                                    host.session_picker = !host.session_picker;
+                                                }
+                                                _ => {}
+                                            }
+                                        }
+                                        repaint = true;
+                                    }
                                 }
                                 ShellEffect::Input(_, Event::Key(key)) => match (key.code, key.modifiers) {
                                     (KeyCode::Char('q'), KeyModifiers::NONE) | (KeyCode::Char('c'), KeyModifiers::CONTROL) => return Ok(0),
-                                    (KeyCode::Esc, _) if app.opened.is_some() => message = Some(Message::ClosedSession),
+                                    (KeyCode::Esc, _) if host.session_picker => { host.session_picker = false; repaint = true; },
                                     (KeyCode::Esc, _) => return Ok(0),
                                     (KeyCode::Up, _) => message = Some(Message::Move(-1)),
                                     (KeyCode::Down, _) => message = Some(Message::Move(1)),
-                                    (KeyCode::Enter, _) if app.opened.is_none() => {
-                                        if let Some(session) = app.selected_session() { action = Some(network::Request::Open(session.id.clone())); }
+                                    (KeyCode::Enter, _) if app.opened.is_none() || host.session_picker => {
+                                        if let Some(session) = app.selected_session() {
+                                            action = Some(network::Request::Open(session.id.clone()));
+                                            host.session_picker = false;
+                                            repaint = true;
+                                        }
                                     },
                                     (KeyCode::Char('r'), KeyModifiers::NONE) => action = Some(network::Request::Refresh),
                                     _ => {},
@@ -208,16 +246,20 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
             };
             if let Some(action) = action { let _ = requests.try_send(action); }
             let old_theme = app.theme().name.as_str();
-            let update = message.map_or_else(Default::default, |msg| app.reduce(msg));
-            for effect in update.effects {
-                if requests.send(network::Request::Effect(effect)).await.is_err() { break; }
+            for message in inputs.into_iter().chain(message) {
+                let update = app.reduce(message);
+                repaint |= update.repaint;
+                for effect in update.effects {
+                    if requests.send(network::Request::Effect(effect)).await.is_err() { break; }
+                }
             }
+            prompt.sync(&app);
             if sync_theme || old_theme != app.theme().name {
                 terminal::set_theme(&mut tty, app.theme(), auto, background_polled)?;
             }
-            if repaint || update.repaint {
+            if repaint {
                 log.note("Update visible state");
-                paint(&mut tty, &app, &mut host)?;
+                paint(&mut tty, &app, &mut host, &prompt)?;
             }
         }
     }.await;
@@ -241,14 +283,22 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
     result
 }
 
-fn paint(tty: &mut terminal::Tui, app: &App, host: &mut ShellState) -> io::Result<()> {
-    let clock = SystemTime::now()
+fn clock_ms() -> u64 {
+    SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
-        .as_millis() as u64;
+        .as_millis() as u64
+}
+
+fn paint(
+    tty: &mut terminal::Tui,
+    app: &App,
+    host: &mut ShellState,
+    prompt: &Prompt,
+) -> io::Result<()> {
     let mut meta = None;
     terminal::paint(tty, |frame| {
-        meta = Some(view::draw(frame, app, host, clock));
+        meta = Some(view::draw(frame, app, host, &prompt.editor, clock_ms()));
     })?;
     if let Some(meta) = meta {
         shell::update(host, ShellMsg::Painted(meta));

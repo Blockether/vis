@@ -1,5 +1,6 @@
 use std::sync::LazyLock;
 
+use crate::composer::keymap::Keymap;
 use ratatui::{buffer::Buffer, layout::Rect};
 use serde::Deserialize;
 use serde_json::Value;
@@ -9,7 +10,6 @@ use vis_tui_width::{truncate_columns, width};
 use super::{
     header::button,
     hit::Action,
-    keymap,
     paint::{Chrome, bold, fill, ink, row, text},
 };
 
@@ -113,11 +113,7 @@ impl Span {
     }
 }
 
-fn chord(action: &str) -> String {
-    keymap::label(action).unwrap_or_default()
-}
-
-fn model(s: &Footer) -> Option<Span> {
+fn model(s: &Footer, chord: &impl Fn(&str) -> String) -> Option<Span> {
     let model = format::display_model_name(s.model.as_deref()?)?;
     let display = match &s.provider {
         Some(p) => format!("{p}/{model}"),
@@ -141,8 +137,9 @@ fn model(s: &Footer) -> Option<Span> {
     )
 }
 
-fn model_row(s: &Footer, model_only: bool) -> Vec<Span> {
-    let mut spans: Vec<_> = model(s).into_iter().collect();
+fn model_row(s: &Footer, model_only: bool, keymap: &Keymap) -> Vec<Span> {
+    let chord = |verb: &str| keymap.chord(verb).unwrap_or_default();
+    let mut spans: Vec<_> = model(s, &chord).into_iter().collect();
     if model_only {
         return spans;
     }
@@ -587,7 +584,13 @@ pub fn render(
     ctx: &mut Chrome<'_>,
 ) {
     fill(buf, area, " ", ink(ctx.palette, "footer-fg"));
-    draw_row(buf, row(area, 0), model_row(values, model_only), false, ctx);
+    draw_row(
+        buf,
+        row(area, 0),
+        model_row(values, model_only, ctx.keymap),
+        false,
+        ctx,
+    );
     if !model_only {
         draw_row(buf, row(area, 1), limits_row(values, now), false, ctx);
     }

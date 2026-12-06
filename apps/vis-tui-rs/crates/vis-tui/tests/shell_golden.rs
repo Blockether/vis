@@ -59,6 +59,7 @@ fn shell_matches_reference_cells() {
                             hits: &mut hits,
                             pointer: None,
                             palette: theme,
+                            keymap: &vis_tui::composer::keymap::BUILTIN,
                         },
                     ),
                     "footer" | "footer-quota" | "footer-grouped" | "model-footer" => {
@@ -72,6 +73,7 @@ fn shell_matches_reference_cells() {
                                 hits: &mut hits,
                                 pointer: None,
                                 palette: theme,
+                                keymap: &vis_tui::composer::keymap::BUILTIN,
                             },
                         )
                     }

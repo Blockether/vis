@@ -1,6 +1,7 @@
 //! Terminal client views and foreground state.
 
 pub mod cli;
+pub mod composer;
 pub mod diagnostic;
 pub mod navigator;
 pub mod network;

@@ -1,13 +1,14 @@
 //! Compose terminal chrome and route input through the last complete frame.
 
+pub mod compose;
 pub mod footer;
 pub mod header;
 pub mod hit;
-pub mod keymap;
 pub mod layout;
 pub mod paint;
 pub mod paths;
 
+use crate::composer::keymap::{BUILTIN, Keymap};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind};
 use ratatui::{
     buffer::Buffer,
@@ -34,8 +35,8 @@ pub enum Focus {
 pub struct ShellState {
     pub focus: Focus,
     pub pointer: Option<Position>,
+    pub session_picker: bool,
     pub frame: FrameMeta,
-    group: Option<Option<&'static str>>,
 }
 
 #[derive(Debug, Default)]
@@ -59,8 +60,6 @@ pub enum Effect {
     Repaint,
     Resize,
     Activate(Action),
-    Command(&'static str),
-    Prefix(Option<&'static str>),
     Input(Slot, Event),
 }
 
@@ -163,29 +162,6 @@ fn route_key(state: &mut ShellState, key: KeyEvent) -> Vec<Effect> {
         state.focus = next;
         return vec![Effect::Repaint];
     }
-    if (key.code, key.modifiers) == (KeyCode::Char('x'), KeyModifiers::CONTROL) {
-        state.group = Some(None);
-        return vec![Effect::Prefix(None)];
-    }
-    if let Some(group) = state.group.take() {
-        if let KeyCode::Char(ch) = key.code
-            && !key
-                .modifiers
-                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-        {
-            let key = ch.to_string();
-            if let Some(command) = keymap::action(group, &key) {
-                return vec![Effect::Command(command)];
-            }
-            if group.is_none()
-                && let Some(group) = keymap::group(&key)
-            {
-                state.group = Some(Some(group));
-                return vec![Effect::Prefix(Some(group))];
-            }
-        }
-        return vec![Effect::Repaint];
-    }
     vec![Effect::Input(focus_slot(state.focus), Event::Key(key))]
 }
 
@@ -207,6 +183,9 @@ pub struct Model<'a> {
 /// The host measures optional feature slots, not the contents of the feature.
 /// A registered painter writes only within its rectangle.
 pub trait Features {
+    fn keymap(&self) -> &Keymap {
+        &BUILTIN
+    }
     fn size(&self, _slot: Slot, _area: Rect) -> u16 {
         0
     }
@@ -308,6 +287,7 @@ pub fn render(
             hits: &mut hits,
             pointer: state.pointer,
             palette,
+            keymap: features.keymap(),
         },
     );
     for slot in [Slot::Dock, Slot::Attachments, Slot::Composer] {
@@ -327,6 +307,7 @@ pub fn render(
         hits: &mut hits,
         pointer: state.pointer,
         palette,
+        keymap: features.keymap(),
     };
     let echo = if model.cancelling {
         Some("Cancelling... please wait")
@@ -465,26 +446,5 @@ mod tests {
             update(&mut state, ShellMsg::Input(Event::Resize(120, 40))),
             [Effect::Resize]
         );
-    }
-
-    #[test]
-    fn grouped_command_uses_the_same_verb_as_the_chrome_label() {
-        let mut state = ShellState::default();
-        assert_eq!(
-            press(&mut state, 'x', KeyModifiers::CONTROL),
-            [Effect::Prefix(None)]
-        );
-        assert_eq!(
-            press(&mut state, 'm', KeyModifiers::NONE),
-            [Effect::Prefix(Some("model"))]
-        );
-        assert_eq!(
-            press(&mut state, 'r', KeyModifiers::NONE),
-            [Effect::Command("pick-reasoning")]
-        );
-        assert!(matches!(
-            press(&mut state, 'r', KeyModifiers::NONE).as_slice(),
-            [Effect::Input(Slot::Composer, _)]
-        ));
     }
 }

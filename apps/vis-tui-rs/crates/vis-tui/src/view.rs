@@ -1,12 +1,24 @@
 //! Compose shell chrome with application surfaces.
 
 use crate::{
+    composer::{self, ComposerState, keymap::Keymap},
     navigator,
-    shell::{self, FrameMeta, Model, ShellState, footer::Footer, header::Header, layout::Slot},
+    shell::{
+        self, Features, FrameMeta, Model, ShellState,
+        footer::Footer,
+        header::Header,
+        hit::{Action, HitMap},
+        layout::Slot,
+    },
     state::App,
     transcript,
 };
-use ratatui::Frame;
+use ratatui::{
+    Frame,
+    buffer::Buffer,
+    layout::{Position, Rect},
+};
+use vis_tui_theme::Palette;
 
 /// Keep gateway text in a screen cell. It must not issue terminal commands.
 pub fn label(text: &str) -> String {
@@ -15,8 +27,66 @@ pub fn label(text: &str) -> String {
         .collect()
 }
 
+struct PromptView<'a> {
+    editor: &'a ComposerState,
+    shown: bool,
+}
+
+impl Features for PromptView<'_> {
+    fn keymap(&self) -> &Keymap {
+        self.editor.keymap()
+    }
+    fn size(&self, slot: Slot, area: Rect) -> u16 {
+        match slot {
+            Slot::Composer => composer::height(area.width, (area.height / 3).max(1), self.editor),
+            Slot::Attachments => composer::attachment_height(self.editor.attachments.len()) as u16,
+            _ => 0,
+        }
+    }
+    fn shows(&self, slot: Slot) -> bool {
+        self.shown
+            && match slot {
+                Slot::Composer => true,
+                Slot::Attachments => !self.editor.attachments.is_empty(),
+                _ => false,
+            }
+    }
+    fn paint(
+        &mut self,
+        slot: Slot,
+        area: Rect,
+        buf: &mut Buffer,
+        hits: &mut HitMap,
+        palette: &dyn Palette,
+    ) -> Option<Position> {
+        match slot {
+            Slot::Composer => {
+                composer::render(area, buf, self.editor, palette);
+                composer::cursor_position(area, self.editor)
+            }
+            Slot::Attachments => {
+                for hit in composer::render_attachments(area, buf, self.editor, palette) {
+                    let action = match hit.action {
+                        composer::AttachmentAction::Inspect => Action::InspectAttachment(hit.id),
+                        composer::AttachmentAction::Remove => Action::RemoveAttachment(hit.id),
+                    };
+                    hits.register(hit.bounds, action);
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+}
+
 /// The view adapters supply data and paint. The shell owns placement and input.
-pub fn draw(frame: &mut Frame<'_>, app: &App, host: &ShellState, now_ms: u64) -> FrameMeta {
+pub fn draw(
+    frame: &mut Frame<'_>,
+    app: &App,
+    host: &ShellState,
+    editor: &ComposerState,
+    now_ms: u64,
+) -> FrameMeta {
     let theme = app.theme();
     let model = Model {
         header: Header {
@@ -41,12 +111,17 @@ pub fn draw(frame: &mut Frame<'_>, app: &App, host: &ShellState, now_ms: u64) ->
         frame.buffer_mut(),
         host,
         &model,
-        &mut (),
+        &mut PromptView {
+            editor,
+            shown: app.opened.is_some() && !host.session_picker,
+        },
         theme,
     );
     let body = geometry.layout.area(Slot::Transcript);
     // Existing navigator and transcript adapters remain until the wave 1 views land.
-    if let Some(session) = &app.opened {
+    if !host.session_picker
+        && let Some(session) = &app.opened
+    {
         if !model.empty {
             transcript::draw(frame, body, app, session);
         }
@@ -69,7 +144,13 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
         terminal
             .draw(|frame| {
-                draw(frame, &App::new(None), &ShellState::default(), 0);
+                draw(
+                    frame,
+                    &App::new(None),
+                    &ShellState::default(),
+                    &ComposerState::default(),
+                    0,
+                );
             })
             .unwrap();
         let buffer = terminal.backend().buffer();

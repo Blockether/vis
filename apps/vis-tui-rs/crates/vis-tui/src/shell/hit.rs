@@ -11,6 +11,8 @@ pub enum Action {
     Model,
     Reasoning,
     ThinkingSummary,
+    RemoveAttachment(String),
+    InspectAttachment(String),
     Feature { kind: String, payload: String },
 }
 
