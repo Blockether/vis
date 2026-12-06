@@ -92,6 +92,7 @@ pub(super) fn layout(
             );
         }
     }
+    let header_ink = header.runs.last().map(|(_, run)| run.style.fg);
     rows.push(header);
     if user {
         user_body(&mut rows, bubble, cols, role_ink, queued, folds, native);
@@ -124,6 +125,12 @@ pub(super) fn layout(
             cancelled,
             native,
         );
+        for row in rows
+            .iter_mut()
+            .filter(|row| row.activity_ink_carry.is_some())
+        {
+            row.activity_ink_carry = header_ink;
+        }
     }
     if !user && !cancelled && !bubble.meta.is_empty() {
         rows.push(Row::new());
