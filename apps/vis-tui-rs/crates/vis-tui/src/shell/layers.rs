@@ -1,6 +1,6 @@
 //! Foreground team, live view, and media layers.
 
-use crossterm::event::{Event, KeyCode, KeyModifiers, MouseButton, MouseEventKind};
+use crossterm::event::{Event, KeyCode, KeyModifiers, MouseEventKind};
 use ratatui::{
     buffer::Buffer,
     layout::{Position, Rect},
@@ -172,12 +172,15 @@ impl Runtime {
                 }
                 _ => return None,
             },
-            Event::Mouse(mouse) if mouse.kind == MouseEventKind::Down(MouseButton::Left) => {
-                background::Input::Press {
+            Event::Mouse(mouse) => match mouse.kind {
+                MouseEventKind::Down(_) => background::Input::Press {
                     x: mouse.column.into(),
                     y: mouse.row.into(),
-                }
-            }
+                },
+                // The modal owns the pointer. In particular, an unpaired
+                // release cannot activate a hit in the covered chat.
+                _ => return Some(Input::default()),
+            },
             _ => return None,
         };
         Some(self.background_input(key))
