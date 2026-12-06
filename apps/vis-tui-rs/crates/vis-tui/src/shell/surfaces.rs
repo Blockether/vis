@@ -803,21 +803,11 @@ impl Runtime {
                 if !self.dialogs.is_active()
                     && app.active_session().is_some_and(|s| s.id == session)
                 {
-                    let groups = result
-                        .as_ref()
-                        .ok()
-                        .and_then(|row| row["groups"].as_array())
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|row| {
-                            Some((row["id"].as_str()?.into(), row["name"].as_str()?.into()))
-                        })
-                        .collect();
-                    self.open_navigator_modal(modal::action(navigator::menu::Dialog::Move {
+                    self.open_palette_modal(modal::move_session(
                         project,
-                        sessions: vec![session],
-                        groups,
-                    }));
+                        session,
+                        &result.unwrap_or_default(),
+                    ));
                 }
                 Input {
                     repaint: true,
