@@ -687,11 +687,11 @@ fn browser_key(state: &mut BrowserState, key: KeyEvent) -> Vec<Effect> {
                             id: row.id.clone(),
                             favorite: !row.favorite,
                         },
-                        'd' => Effect::Dialog(Dialog::Delete {
+                        'd' => Effect::BrowserDialog(Dialog::Delete {
                             targets: vec![target],
                             label: "this session".into(),
                         }),
-                        'x' => Effect::Dialog(Dialog::Export {
+                        'x' => Effect::BrowserDialog(Dialog::Export {
                             session: row.id.clone(),
                             title: row.title.clone(),
                         }),

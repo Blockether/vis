@@ -57,6 +57,7 @@ pub enum Effect {
     Warn(&'static str),
     Dialog(menu::Dialog),
     UnanchoredDialog(menu::Dialog),
+    BrowserDialog(menu::Dialog),
     Help {
         open: bool,
     },

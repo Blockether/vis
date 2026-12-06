@@ -423,6 +423,7 @@ impl Runtime {
                     }
                 }
                 Dialog(intent) => self.open_sidebar_modal(modal::sidebar_action(intent)),
+                BrowserDialog(intent) => self.open_navigator_modal(modal::sidebar_action(intent)),
                 UnanchoredDialog(intent) => self.open_navigator_modal_in(
                     modal::sidebar_action(intent),
                     Some(dialogs::Region { anchor_row: None }),
