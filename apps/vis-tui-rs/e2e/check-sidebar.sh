@@ -9,9 +9,9 @@ printf 'Captures: %s\n' "$out"
 tuidiff=${TUIDIFF_BIN:-target/debug/tuidiff}
 
 capture() (
-  client=$1 theme=$2 path=$3 world=$4
+  client=$1 theme=$2 path=$3 world=$4 mode=$5
   if [[ -z "$world" ]]; then
-    "e2e/$client.sh" session "$theme" "$path"
+    "e2e/$client.sh" "$mode" "$theme" "$path"
     exit
   fi
   mkdir -p "$path"
@@ -26,12 +26,14 @@ capture() (
     sleep .05
   done
   [[ -n "$address" ]] || { cat "$path/gateway.log" >&2; exit 1; }
-  "e2e/$client.sh" session "$theme" "$path" "$address"
+  "e2e/$client.sh" "$mode" "$theme" "$path" "$address"
 )
 
 for name in "$@"; do
+  mode=session
   case "$name" in
     focus) reference='' candidate='' ;;
+    panel) reference='' candidate='' mode=live-canvas ;;
     help) reference=e2e/worlds/keys-sidebar-rows.json candidate=e2e/worlds/keys-sidebar-rows.json ;;
     rows|actions|star) reference="e2e/worlds/keys-sidebar-$name.json" candidate="e2e/worlds/keys-sidebar-$name.json" ;;
     # The clients send a different number of conditional reads between writes.
@@ -41,8 +43,8 @@ for name in "$@"; do
   esac
   export TUIDIFF_SCENARIO="e2e/scenarios/keys-sidebar-$name.tuid"
   for theme in dark light; do
-    capture reference "$theme" "$out/$name-$theme-reference" "$reference"
-    capture candidate "$theme" "$out/$name-$theme-rust" "$candidate"
+    capture reference "$theme" "$out/$name-$theme-reference" "$reference" "$mode"
+    capture candidate "$theme" "$out/$name-$theme-rust" "$candidate" "$mode"
     "$tuidiff" compare "$out/$name-$theme-reference" "$out/$name-$theme-rust"
   done
 done

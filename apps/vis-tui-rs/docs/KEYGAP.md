@@ -157,6 +157,8 @@ footer from `41b5ced6b` and the replay gates from `5cce185e5`. The recordings
 use the same IDs for the two newly created sessions.
 `e2e/check-sidebar.sh lifecycle` checks session rename, archive, show,
 restore, and delete. The recordings include the saved session updates.
+`e2e/check-sidebar.sh panel` uses the live-canvas world from `cdbc91e91`
+and the shared side-panel code from `tuirs/keygap5` (`7db455854`).
 
 | Key | Action | Reference | Rust route |
 |---|---|---|---|
@@ -190,7 +192,7 @@ restore, and delete. The recordings include the saved session updates.
 | `r` | `refresh` | `keymap.clj:521` | DONE: `keys-sidebar-focus/retried` in both themes |
 | `C-h / ?` | `help` | `keymap.clj:522` | DONE: `keys-sidebar-help` checks the full menu on a project and a session, list movement, close, and a command in both themes. |
 | `Esc · Tab` | `back` | `keymap.clj:523` | DONE: `keys-sidebar-focus/escape-to-composer` and `tab-to-composer` in both themes |
-| `C-o` | `areas` | `keymap.clj:524` | PARTIAL: `keys-sidebar-focus/tab-to-composer` covers composer to rail; live panel cycle still open |
+| `C-o` | `areas` | `keymap.clj:524` | DONE: `keys-sidebar-panel` checks panel → sidebar → chat → panel in both themes |
 | `C-x b w` | `hide` | `keymap.clj:525` | DONE: `keys-sidebar-focus/load-failed` and `hidden` in both themes |
 | `↑ ↓ · C-p C-n` | `rows` | `keymap.clj:526` | DONE: `keys-sidebar-rows/focused-project` and `first-row` in both themes |
 | `← →` | `fold` | `keymap.clj:527` | DONE: `keys-sidebar-rows/folded-project` and `unfolded-project` in both themes |
