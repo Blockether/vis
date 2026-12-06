@@ -743,7 +743,9 @@ pub fn hit(area: Rect, state: &NavigatorState, col: u16, row: u16) -> Option<Hit
 
 fn pointer(state: &mut NavigatorState, pointer: MouseEvent, area: Rect) -> Vec<Effect> {
     let hit = hit(area, state, pointer.column, pointer.row);
-    state.hover = hit;
+    if pointer.kind == MouseEventKind::Moved {
+        state.hover = hit;
+    }
     let Some(hit) = hit else {
         if matches!(pointer.kind, MouseEventKind::Down(_)) {
             state.focused = false;

@@ -218,6 +218,13 @@ pub fn update(state: &mut ShellState, message: ShellMsg) -> Vec<Effect> {
                     effects.push(Effect::Repaint);
                 }
             }
+            if slot == Slot::Sidebar
+                && matches!(mouse.kind, MouseEventKind::ScrollUp | MouseEventKind::ScrollDown)
+                && state.focus != Focus::Sidebar
+            {
+                state.focus = Focus::Sidebar;
+                effects.push(Effect::Repaint);
+            }
             effects.push(Effect::Input(slot, Event::Mouse(mouse)));
             effects
         }
