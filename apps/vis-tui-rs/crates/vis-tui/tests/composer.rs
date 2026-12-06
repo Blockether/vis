@@ -3,6 +3,10 @@
 #[path = "../src/composer.rs"]
 mod composer;
 
+#[allow(dead_code, unused_imports)]
+#[path = "../src/media.rs"]
+mod media;
+
 use composer::{
     ComposerEffect as Effect, ComposerMsg as Msg, ComposerState, attachments,
     editor::{Edit, Editor},

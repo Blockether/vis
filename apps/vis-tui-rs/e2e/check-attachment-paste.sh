@@ -7,13 +7,14 @@ out=$(cd -- "$out" && pwd -P)
 tuidiff=${TUIDIFF_BIN:-$PWD/target/debug/tuidiff}
 printf 'Attachment paste PTY artifacts: %s\n' "$out"
 export TUIDIFF_WORKSPACE="$out/project" TUIDIFF_WORLD="$out/world.json"
-export TUIDIFF_SCENARIO="$PWD/e2e/scenarios/term-attachment-paste.tuid"
+export TUIDIFF_SCENARIO="$out/attachment-paste.tuid"
 export TUIDIFF_CLIPBOARD="$out/clipboard.png"
-mkdir -p "$out/bin" "$TUIDIFF_WORKSPACE"
+mkdir -p "$out/bin" "$TUIDIFF_WORKSPACE" "$out/outside"
 python3 - "$out" <<'PY'
 import base64
 import json
 from pathlib import Path
+import shutil
 import sys
 
 out = Path(sys.argv[1])
@@ -26,8 +27,15 @@ world = json.loads(Path("e2e/worlds/session.json").read_text().replace(
     "/private/tmp/tuidiff-slice/project", str(out / "project"),
 ))
 capabilities = {"features": {"attachments": {
-    "enabled": True, "max_files": 5, "media_types": ["image/png"], "max_file_bytes": 1024,
+    "enabled": True, "max_files": 5, "media_types": ["image/png", "video/mp4"],
+    "max_file_bytes": 1024, "max_video_bytes": 1048576,
 }}}
+video = out / "outside" / "drop video.mp4"
+shutil.copyfile(Path("golden/media/inputs/moving-bar.mp4"), video)
+scenario = Path("e2e/scenarios/term-attachment-paste.tuid").read_text()
+scenario += f'\npaste "{video.as_uri()}"\nwait-text "drop video.mp4" 10000\n'
+scenario += 'wait-idle 500\nsnap staged-outside-video\n'
+(out / "attachment-paste.tuid").write_text(scenario)
 world["exchanges"].append({
     "request": {"path": "/v1/capabilities", "method": "GET"},
     "response": {"status": 200, "headers": [["content-type", "application/json"]],

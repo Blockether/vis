@@ -72,6 +72,10 @@ impl Attachment {
         if bytes.len() as u64 != self.size || digest_id(Sha256::digest(&bytes)) != self.id {
             return Err(io::Error::other("The file changed during intake"));
         }
+        if self.media_type.starts_with("video/") {
+            self.dimensions = crate::media::video::probe(&bytes)
+                .map(|video| (u64::from(video.size.width), u64::from(video.size.height)));
+        }
         self.restored_base64 = Some(STANDARD.encode(bytes));
         self.path = None;
         Ok(())
