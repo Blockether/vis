@@ -1,5 +1,6 @@
 //! Bind the navigator and settings reducers to the foreground dialog stack.
 
+use crossterm::event::{KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
 
 use crate::{
@@ -7,7 +8,7 @@ use crate::{
     navigator::{
         self,
         browser::{self, BrowserMsg},
-        modal::{self, Outcome},
+        modal::{self, Outcome, SidebarCommand},
     },
     network::{Feature, FeatureReply},
     settings::{self, SettingsMsg, startup},
@@ -69,6 +70,34 @@ impl Runtime {
         let mut input = self.navigator_effects(effects);
         input.repaint = true;
         input
+    }
+
+    pub fn sidebar_menu_command(
+        &mut self,
+        host: &mut super::ShellState,
+        command: SidebarCommand,
+    ) -> Input {
+        use navigator::NavigatorMsg;
+        match command {
+            SidebarCommand::Key(code) => {
+                let change = self.navigator_input(NavigatorMsg::Key(
+                    KeyEvent::new(code, KeyModifiers::NONE),
+                    self.dialogs.area.height,
+                ));
+                if !self.navigator.focused || change.open.is_some() {
+                    host.focus = super::Focus::Chat;
+                }
+                change
+            }
+            SidebarCommand::Hide => {
+                host.focus = super::Focus::Chat;
+                self.navigator_input(NavigatorMsg::Close)
+            }
+            SidebarCommand::FocusNext => Input {
+                repaint: super::cycle_focus(host),
+                ..Input::default()
+            },
+        }
     }
 
     pub fn open_settings(&mut self, msg: SettingsMsg) -> Input {
@@ -332,7 +361,7 @@ impl Runtime {
                         .requests
                         .push(self.scoped_create(Some(root), Some(project), group));
                 }
-                Help { open: true, items } => self.open_sidebar_modal(modal::help(items)),
+                Help { open: true } => self.open_sidebar_modal(modal::help()),
                 _ => {}
             }
         }
@@ -458,7 +487,7 @@ impl Runtime {
             self.metrics = None;
             return Input::default();
         }
-        if id == "navigator/help" {
+        if id == modal::SIDEBAR_HELP_ID {
             self.navigator.help_open = false;
         }
         if id == super::settings_editor::ID {
@@ -508,12 +537,7 @@ impl Runtime {
                             Feature::CreateGroupAndMove { mutation, sessions }
                         });
                     }
-                    Outcome::Command(command) => {
-                        input.merge(self.navigator_input(navigator::NavigatorMsg::Command(
-                            command,
-                            self.dialogs.area.height,
-                        )));
-                    }
+                    Outcome::SidebarCommand(command) => input.sidebar_command = Some(command),
                     Outcome::SearchProject(project) => {
                         input.merge(self.browser_input(BrowserMsg::Project(project)))
                     }

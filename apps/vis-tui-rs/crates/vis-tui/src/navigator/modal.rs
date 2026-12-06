@@ -20,7 +20,7 @@ use super::{
     Effect,
     browser::{self, BrowserHit, BrowserMsg, BrowserState},
     fork,
-    menu::{self, Dialog, MenuItem, Target},
+    menu::{self, Dialog, Target},
     metrics::{self, MetricsMsg, MetricsState},
     model::{num, text},
     transfer,
@@ -28,6 +28,7 @@ use super::{
 
 pub const BROWSER_ID: &str = "navigator/browser";
 pub const METRICS_ID: &str = "navigator/metrics";
+pub const SIDEBAR_HELP_ID: &str = "navigator/help";
 
 fn inner(layout: Layout) -> Rect {
     Rect::new(
@@ -217,7 +218,7 @@ pub enum Intent {
     Fork {
         session: String,
     },
-    Help(Vec<MenuItem>),
+    Help(Vec<Option<SidebarCommand>>),
     SearchProject,
     SearchGroups,
     AssignProject {
@@ -247,7 +248,7 @@ pub enum Outcome {
         sessions: Vec<String>,
     },
     Show(Box<Request>),
-    Command(menu::Command),
+    SidebarCommand(SidebarCommand),
     Export {
         session: String,
         format: ExportFormat,
@@ -474,31 +475,101 @@ pub fn fork_points(session: String, data: &Value) -> Option<Request> {
     })
 }
 
-pub fn help(items: Vec<MenuItem>) -> Request {
-    let selected = items
-        .iter()
-        .position(|row| row.command.is_some())
-        .unwrap_or_default();
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SidebarCommand {
+    Key(KeyCode),
+    FocusNext,
+    Hide,
+}
+
+pub fn help() -> Request {
+    use KeyCode::{Char, Enter, Esc};
+    use SidebarCommand::{FocusNext, Hide, Key};
+
+    // This menu lists commands, not the actions available on the focused row.
+    let rows = [
+        ("Open the row", "Enter", Some(Key(Enter))),
+        ("Start a session here", "", Some(Key(Char('n')))),
+        ("Copy the session id", "", Some(Key(Char('y')))),
+        ("Create a group", "", Some(Key(Char('G')))),
+        ("Add a project", "", Some(Key(Char('a')))),
+        ("Use the project", "", Some(Key(Char('p')))),
+        ("Change the project folder", "", Some(Key(Char('F')))),
+        ("Open settings for the row", "", Some(Key(Char('s')))),
+        (
+            "Select or clear a session or project",
+            "Space",
+            Some(Key(Char(' '))),
+        ),
+        ("Move sessions to a group", "", Some(Key(Char('m')))),
+        ("Take sessions out of a group", "", Some(Key(Char('u')))),
+        ("Show session details", "", Some(Key(Char('d')))),
+        ("Export the session to a file", "", Some(Key(Char('e')))),
+        ("Import a session from a snapshot", "", Some(Key(Char('i')))),
+        ("Star or unstar a session", "", Some(Key(Char('f')))),
+        ("Rename the row", "", Some(Key(Char('R')))),
+        ("Change the group colour", "", Some(Key(Char('c')))),
+        ("Archive or restore the row", "", Some(Key(Char('A')))),
+        ("Show or hide archived sessions", "", Some(Key(Char('v')))),
+        ("Show or hide archived groups", "", Some(Key(Char('V')))),
+        ("Delete the row", "", Some(Key(Char('D')))),
+        ("Rename the session's group", "", Some(Key(Char('N')))),
+        (
+            "Open the session's group settings",
+            "",
+            Some(Key(Char('S'))),
+        ),
+        (
+            "Archive or restore the session's group",
+            "",
+            Some(Key(Char('H'))),
+        ),
+        ("Delete the session's group", "", Some(Key(Char('X')))),
+        (
+            "Add a group, session or project here",
+            "",
+            Some(Key(Char('+'))),
+        ),
+        ("Search sessions", "", Some(Key(Char('/')))),
+        ("Reload projects", "", Some(Key(Char('r')))),
+        ("Open this menu", "C-h / ?", None),
+        ("Return to the chat", "Esc · Tab", Some(Key(Esc))),
+        ("Move to the next area", "C-o", Some(FocusNext)),
+        ("Hide the sidebar", "C-x b w", Some(Hide)),
+        ("Move between rows", "↑ ↓ · C-p C-n", None),
+        ("Fold or unfold the row", "← →", None),
+        ("Jump a page or to an end", "PgUp PgDn · Home End", None),
+    ];
     let modal = picker(
-        "navigator/help",
-        "Project rail",
-        items
-            .iter()
+        SIDEBAR_HELP_ID,
+        "Sidebar menu",
+        rows.iter()
             .enumerate()
-            .map(|(i, row)| Item {
-                key: row.key,
-                hint: row.key.map(|key| key.to_string()),
-                section: row.command.is_none(),
-                ..item(i, row.label.clone())
+            .map(|(i, &(label, hint, command))| {
+                let (key, ctrl_key) = match command {
+                    Some(Key(Char(ch))) => (Some(ch), None),
+                    None if hint == "C-h / ?" => (Some('?'), Some('h')),
+                    _ => (None, None),
+                };
+                Item {
+                    key,
+                    ctrl_key,
+                    hint: Some(if hint.is_empty() {
+                        key.expect("character command").to_string()
+                    } else {
+                        hint.into()
+                    }),
+                    ..item(i, label)
+                }
             })
             .collect(),
         PickerOptions {
-            selected,
-            ..content("select")
+            min_width: 64,
+            ..content("run")
         },
     );
     Request {
-        intent: Intent::Help(items),
+        intent: Intent::Help(rows.into_iter().map(|(_, _, command)| command).collect()),
         modal,
     }
 }
@@ -751,12 +822,11 @@ pub fn finish(intent: Intent, result: DialogResult) -> Vec<Outcome> {
             })
             .into_iter()
             .collect(),
-        (Intent::Help(items), DialogResult::Item(item)) => item
+        (Intent::Help(commands), DialogResult::Item(item)) => item
             .id
             .as_u64()
-            .and_then(|i| items.get(i as usize))
-            .and_then(|row| row.command.clone())
-            .map(Outcome::Command)
+            .and_then(|i| commands.get(i as usize).copied().flatten())
+            .map(Outcome::SidebarCommand)
             .into_iter()
             .collect(),
         (Intent::SearchProject, DialogResult::Item(item)) => {

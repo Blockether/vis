@@ -186,7 +186,7 @@ the shared transfer handlers and the sidebar-specific destination rules.
 | `+` | `add-here` | `keymap.clj:520` | `navigator/reducer.rs::add_here` |
 | `/` | `search` | `keymap.clj:521` | `navigator/reducer.rs::initialize_search` |
 | `r` | `refresh` | `keymap.clj:521` | DONE: `keys-sidebar-focus/retried` in both themes |
-| `C-h / ?` | `help` | `keymap.clj:522` | DIFFERENT: Rust lists actions for the focused row. The reference opens the full Sidebar menu on every row. |
+| `C-h / ?` | `help` | `keymap.clj:522` | DONE: `keys-sidebar-help` checks the full menu on a project and a session, list movement, close, and a command in both themes. |
 | `Esc · Tab` | `back` | `keymap.clj:523` | DONE: `keys-sidebar-focus/escape-to-composer` and `tab-to-composer` in both themes |
 | `C-o` | `areas` | `keymap.clj:524` | PARTIAL: `keys-sidebar-focus/tab-to-composer` covers composer to rail; live panel cycle still open |
 | `C-x b w` | `hide` | `keymap.clj:525` | DONE: `keys-sidebar-focus/load-failed` and `hidden` in both themes |

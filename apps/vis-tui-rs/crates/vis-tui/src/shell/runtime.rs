@@ -18,7 +18,11 @@ use crate::{
     dialogs::{self, Dialog, DialogsMsg, DialogsState, Key, Modal, Painted, Pointer},
     live_views::LiveViewsState,
     media::{self, MediaMsg, MediaState, artifact_inspector::InspectorMsg},
-    navigator::{NavigatorState, browser::BrowserState, modal::Intent},
+    navigator::{
+        NavigatorState,
+        browser::BrowserState,
+        modal::{Intent, SidebarCommand},
+    },
     network::Feature,
     settings::{SettingsState, startup},
     state::{App, Message, SessionMsg},
@@ -70,6 +74,7 @@ pub struct Input {
     pub open: Option<String>,
     pub copy: Option<String>,
     pub command: Option<String>,
+    pub sidebar_command: Option<SidebarCommand>,
     pub repaint: bool,
 }
 
@@ -80,6 +85,7 @@ impl Input {
         self.open = next.open.or(self.open.take());
         self.copy = next.copy.or(self.copy.take());
         self.command = next.command.or(self.command.take());
+        self.sidebar_command = next.sidebar_command.or(self.sidebar_command.take());
         self.repaint |= next.repaint;
     }
 }

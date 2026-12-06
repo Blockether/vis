@@ -91,7 +91,6 @@ pub enum NavigatorMsg {
     Paste(String, u16),
     Wire(Reply, Result<Value, String>),
     Mutation(Mutation, Result<Value, String>, u16),
-    Command(Command, u16),
     SavedSessionDeleted(String),
     SessionsMoved {
         project: String,
@@ -437,10 +436,8 @@ fn fold(state: &mut NavigatorState, open: bool, height: u16) -> Vec<Effect> {
 
 fn help(state: &mut NavigatorState) -> Vec<Effect> {
     state.help_open = !state.help_open;
-    let items = focused_entry(state).map_or_else(Vec::new, |row| row_menu_items(state, &row));
     vec![Effect::Help {
         open: state.help_open,
-        items,
     }]
 }
 
@@ -1133,7 +1130,6 @@ pub fn update(state: &mut NavigatorState, msg: NavigatorMsg) -> Vec<Effect> {
         }
         NavigatorMsg::Key(event, height) => return key(state, event, height),
         NavigatorMsg::Pointer(event, area) => return pointer(state, event, area),
-        NavigatorMsg::Command(cmd, height) => return command(state, cmd, height),
         NavigatorMsg::Refresh(height) => return refresh_with_windows(state, height),
         NavigatorMsg::Wire(reply, value) => return apply_reply(state, reply, value),
         NavigatorMsg::Paste(text, height) => {

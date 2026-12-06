@@ -353,6 +353,9 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                         }
                                         _ => unreachable!(),
                                     };
+                                    if let Some(command) = change.sidebar_command.take() {
+                                        change.merge(runtime.sidebar_menu_command(&mut host, command));
+                                    }
                                     if let Some(verb) = change.command.take() {
                                         let binding = runtime.prompt.editor.keymap().chord(&verb).unwrap_or_default();
                                         if let Some(message) = app.voice_action(&verb, &binding) {

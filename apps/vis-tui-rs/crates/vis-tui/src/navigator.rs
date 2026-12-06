@@ -59,7 +59,6 @@ pub enum Effect {
     UnanchoredDialog(menu::Dialog),
     Help {
         open: bool,
-        items: Vec<menu::MenuItem>,
     },
     Settings(menu::Target),
     Metrics {

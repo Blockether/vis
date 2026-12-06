@@ -178,26 +178,29 @@ fn route_key(state: &mut ShellState, key: KeyEvent) -> Vec<Effect> {
         return vec![Effect::Input(Slot::Overlay, Event::Key(key))];
     }
     if (key.code, key.modifiers) == (KeyCode::Char('o'), KeyModifiers::CONTROL) {
-        let available: Vec<_> = [
-            (Focus::Sidebar, state.frame.sidebar_active),
-            (Focus::Chat, true),
-            (Focus::Panel, state.frame.panel_active),
-        ]
-        .into_iter()
-        .filter_map(|(focus, shown)| shown.then_some(focus))
-        .collect();
-        let i = available
-            .iter()
-            .position(|&f| f == state.focus)
-            .unwrap_or(0);
-        let next = available[(i + 1) % available.len()];
-        if next == state.focus {
-            return Vec::new();
-        }
-        state.focus = next;
-        return vec![Effect::Repaint];
+        return cycle_focus(state)
+            .then_some(Effect::Repaint)
+            .into_iter()
+            .collect();
     }
     vec![Effect::Input(focus_slot(state.focus), Event::Key(key))]
+}
+
+fn cycle_focus(state: &mut ShellState) -> bool {
+    let available: Vec<_> = [
+        (Focus::Sidebar, state.frame.sidebar_active),
+        (Focus::Chat, true),
+        (Focus::Panel, state.frame.panel_active),
+    ]
+    .into_iter()
+    .filter_map(|(focus, shown)| shown.then_some(focus))
+    .collect();
+    let i = available
+        .iter()
+        .position(|&f| f == state.focus)
+        .unwrap_or(0);
+    let next = available[(i + 1) % available.len()];
+    next != std::mem::replace(&mut state.focus, next)
 }
 
 #[derive(Default)]

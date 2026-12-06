@@ -2,7 +2,7 @@
 set -euo pipefail
 
 cd -- "$(dirname -- "$0")/.."
-if [[ $# -eq 0 ]]; then set -- focus rows actions groups; fi
+if [[ $# -eq 0 ]]; then set -- focus rows actions groups star help; fi
 mkdir -p target
 out=$(mktemp -d "target/sidebar.XXXXXX")
 printf 'Captures: %s\n' "$out"
@@ -32,6 +32,7 @@ capture() (
 for name in "$@"; do
   case "$name" in
     focus) reference='' candidate='' ;;
+    help) reference=e2e/worlds/keys-sidebar-rows.json candidate=e2e/worlds/keys-sidebar-rows.json ;;
     rows|actions|star) reference="e2e/worlds/keys-sidebar-$name.json" candidate="e2e/worlds/keys-sidebar-$name.json" ;;
     # The clients send a different number of conditional reads between writes.
     groups) reference=e2e/worlds/keys-sidebar-groups.json candidate=e2e/worlds/keys-sidebar-groups-rust.json ;;

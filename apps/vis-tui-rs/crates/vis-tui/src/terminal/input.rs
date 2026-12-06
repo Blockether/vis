@@ -262,7 +262,8 @@ mod unix {
     fn character(b: &[u8], mods: KeyModifiers) -> (usize, Option<Event>) {
         let (code, mods) = match b[0] {
             0 => (KeyCode::Char(' '), mods | KeyModifiers::CONTROL),
-            8 | 127 => (KeyCode::Backspace, mods),
+            // The reference uses DEL for Backspace and keeps BS as C-h.
+            127 => (KeyCode::Backspace, mods),
             9 => (KeyCode::Tab, mods),
             10 | 13 => (KeyCode::Enter, mods),
             27 => (KeyCode::Esc, mods),
@@ -618,6 +619,21 @@ mod unix {
                     })),
                     InputEvent::Terminal(key(KeyCode::Char('中'), KeyModifiers::NONE)),
                 ]
+            );
+        }
+
+        #[test]
+        fn raw_ctrl_h_is_distinct_from_backspace() {
+            let mut d = Decoder::default();
+            d.bytes.extend(b"\x08\x7f");
+            d.parse(false);
+            let events = [
+                key(KeyCode::Char('h'), KeyModifiers::CONTROL),
+                key(KeyCode::Backspace, KeyModifiers::NONE),
+            ];
+            assert_eq!(
+                d.output.into_iter().collect::<Vec<_>>(),
+                events.map(InputEvent::Terminal)
             );
         }
 
