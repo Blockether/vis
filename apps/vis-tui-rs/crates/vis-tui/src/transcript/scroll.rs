@@ -53,7 +53,8 @@ impl Scroll {
             ..Self::default()
         };
     }
-    pub(super) fn park(&mut self, bottom: usize) {
+    /// Freeze the painted position before a disclosure changes the row count.
+    pub fn park(&mut self, bottom: usize) {
         *self = Self {
             offset: Some(self.displayed(bottom)),
             ..Self::default()

@@ -8,7 +8,9 @@ wait-idle 500
 snap move-picker
 keys End Enter
 wait-text "Removed session from group" 15000
-wait-idle 500
+# The reference repaints while a notice is active. Wait for a clock frame.
+tick 1
+wait-text "Removed session from group" 15000
 snap move-removed
 tick 1600
 wait-gone "Removed session from group" 15000
@@ -19,5 +21,6 @@ wait-idle 500
 snap move-filter
 keys Enter
 wait-text "Moved session to group" 15000
-wait-idle 500
+tick 1
+wait-text "Moved session to group" 15000
 snap move-saved

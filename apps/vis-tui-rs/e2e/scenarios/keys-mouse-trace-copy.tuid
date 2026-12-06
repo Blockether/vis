@@ -1,0 +1,7 @@
+# The answer, trace and operations share one full-bubble copy hit.
+wait-text "Sample result" 120000
+wait-idle 500
+mouse click 18 10
+mouse move 36 1
+wait-idle 500
+snap trace-bubble-copied

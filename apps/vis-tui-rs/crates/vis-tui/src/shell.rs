@@ -15,7 +15,7 @@ pub(crate) mod live_keys;
 pub mod model_keys;
 pub mod paint;
 mod palette;
-pub(crate) use fold_labels::register_transcript_hit;
+pub(crate) use fold_labels::{register_queue, register_transcript_hit};
 pub(crate) mod palette_action;
 pub mod paths;
 mod prefix;
@@ -29,13 +29,15 @@ mod transfer;
 pub(crate) mod viewport;
 
 use crate::composer::keymap::{BUILTIN, Keymap};
-use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind};
+use crossterm::event::{
+    Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
 use ratatui::{
     buffer::Buffer,
     layout::{Position, Rect},
     style::Color,
 };
-use vis_tui_theme::{Palette, mix_color};
+use vis_tui_theme::Palette;
 use vis_tui_width::width;
 
 use footer::Footer;
@@ -59,6 +61,26 @@ pub struct ShellState {
     pub session_picker: bool,
     pub frame: FrameMeta,
     pub drag_origin: Option<Slot>,
+    pub pointer_press: Option<PointerPress>,
+}
+
+#[derive(Debug)]
+pub enum PointerPress {
+    Activated,
+    TranscriptControl(MouseEvent, Action),
+}
+
+fn on_transcript_release(action: &Action) -> bool {
+    use crate::transcript::Target;
+    matches!(
+        action,
+        Action::Transcript(
+            Target::Toggle(_)
+                | Target::Copy(_)
+                | Target::CopyActivity(_)
+                | Target::ActivityPage { .. }
+        )
+    )
 }
 
 #[derive(Debug, Default)]
@@ -104,6 +126,7 @@ pub fn update(state: &mut ShellState, message: ShellMsg) -> Vec<Effect> {
             }
             if frame.overlay_active {
                 state.drag_origin = None;
+                state.pointer_press = None;
             }
             state.frame = frame;
             Vec::new()
@@ -112,44 +135,90 @@ pub fn update(state: &mut ShellState, message: ShellMsg) -> Vec<Effect> {
         ShellMsg::Input(Event::FocusLost) => {
             state.pointer = None;
             state.drag_origin = None;
+            state.pointer_press = None;
             vec![Effect::Repaint]
         }
         ShellMsg::Input(Event::Key(key)) => route_key(state, key),
         ShellMsg::Input(Event::Mouse(mouse)) if state.frame.overlay_active => {
-            state.pointer = Some(Position::new(mouse.column, mouse.row));
+            if mouse.kind == MouseEventKind::Moved {
+                state.pointer = Some(Position::new(mouse.column, mouse.row));
+            }
             vec![Effect::Input(Slot::Overlay, Event::Mouse(mouse))]
         }
         ShellMsg::Input(Event::Mouse(mouse)) => {
             let pos = Position::new(mouse.column, mouse.row);
-            let old = state.pointer;
-            state.pointer = Some(pos);
             let slot = state.frame.layout.at(pos).unwrap_or(Slot::Transcript);
             let mut effects = Vec::new();
-            if old != state.pointer
-                && (old.and_then(|p| state.frame.hits.hit(p)) != state.frame.hits.hit(pos))
-            {
-                effects.push(Effect::Repaint);
+            if mouse.kind == MouseEventKind::Moved {
+                let old = state.pointer.replace(pos);
+                if old.and_then(|p| state.frame.hits.hit(p)) != state.frame.hits.hit(pos) {
+                    effects.push(Effect::Repaint);
+                }
             }
-            let left = crossterm::event::MouseButton::Left;
-            if mouse.kind == MouseEventKind::Up(left)
-                && let Some(origin) = state.drag_origin.take()
-            {
-                effects.push(Effect::Input(origin, Event::Mouse(mouse)));
-                return effects;
+            let left = MouseButton::Left;
+            if mouse.kind == MouseEventKind::Up(left) {
+                if let Some(origin) = state.drag_origin.take() {
+                    effects.push(Effect::Input(origin, Event::Mouse(mouse)));
+                    return effects;
+                }
+                match state.pointer_press.take() {
+                    Some(PointerPress::Activated) => return effects,
+                    Some(PointerPress::TranscriptControl(down, action)) => {
+                        if (down.column, down.row) == (mouse.column, mouse.row) {
+                            effects.push(Effect::Activate(action));
+                        } else {
+                            // Some terminals report no intermediate drag event.
+                            effects.push(Effect::Input(Slot::Transcript, Event::Mouse(down)));
+                            effects.push(Effect::Input(Slot::Transcript, Event::Mouse(mouse)));
+                        }
+                        return effects;
+                    }
+                    None => {
+                        if let Some(region) = state.frame.hits.hit(pos) {
+                            if region.enabled {
+                                effects.push(Effect::Activate(region.action.clone()));
+                            }
+                            return effects;
+                        }
+                    }
+                }
             }
-            if mouse.kind == MouseEventKind::Drag(left)
-                && let Some(origin) = state.drag_origin
-            {
-                effects.push(Effect::Input(origin, Event::Mouse(mouse)));
-                return effects;
+            if mouse.kind == MouseEventKind::Drag(left) {
+                if let Some(PointerPress::TranscriptControl(down, _)) = &state.pointer_press {
+                    if (down.column, down.row) == (mouse.column, mouse.row) {
+                        return effects;
+                    }
+                    effects.push(Effect::Input(Slot::Transcript, Event::Mouse(*down)));
+                    state.drag_origin = Some(Slot::Transcript);
+                    state.pointer_press = None;
+                }
+                if let Some(origin) = state.drag_origin {
+                    effects.push(Effect::Input(origin, Event::Mouse(mouse)));
+                    return effects;
+                }
             }
             if matches!(mouse.kind, MouseEventKind::Down(_)) {
                 state.drag_origin = None;
+                state.pointer_press = None;
                 if let Some(region) = state.frame.hits.hit(pos) {
-                    if region.enabled
-                        && mouse.kind == MouseEventKind::Down(crossterm::event::MouseButton::Left)
-                    {
-                        effects.push(Effect::Activate(region.action.clone()));
+                    if mouse.kind == MouseEventKind::Down(left) {
+                        // The reference handles table rows only on an unpaired release.
+                        if !region.enabled
+                            || matches!(
+                                region.action,
+                                Action::Transcript(crate::transcript::Target::Table { .. })
+                            )
+                        {
+                            state.pointer_press = Some(PointerPress::Activated);
+                        } else if on_transcript_release(&region.action) {
+                            state.pointer_press = Some(PointerPress::TranscriptControl(
+                                mouse,
+                                region.action.clone(),
+                            ));
+                        } else {
+                            effects.push(Effect::Activate(region.action.clone()));
+                            state.pointer_press = Some(PointerPress::Activated);
+                        }
                     }
                     return effects;
                 }
@@ -425,7 +494,7 @@ pub fn render(
         cursor = features
             .foreground(&layout, buf, &mut hits, palette)
             .or(cursor);
-        if side || panel_open {
+        if !layout.sidebar.is_empty() || !layout.panel.is_empty() {
             fade_unfocused(buf, area, &layout, state.focus, palette);
         }
     } else if features.keeps_foreground_under_overlay() {
@@ -453,9 +522,18 @@ fn fade_unfocused(
     focus: Focus,
     palette: &dyn Palette,
 ) {
-    let terminal = palette.color("terminal-bg").unwrap_or_default();
-    let text = palette.color("text-fg").unwrap_or_default();
-    for pos in area.intersection(buf.area).positions() {
+    fn mix(a: Color, b: Color, percent: u16) -> Color {
+        let (Color::Rgb(ar, ag, ab), Color::Rgb(br, bg, bb)) = (a, b) else {
+            return a;
+        };
+        let channel = |a: u8, b: u8| {
+            ((u16::from(a) * (100 - percent) + u16::from(b) * percent + 50) / 100) as u8
+        };
+        Color::Rgb(channel(ar, br), channel(ag, bg), channel(ab, bb))
+    }
+    let paper = palette.color("terminal-bg").unwrap_or(Color::Reset);
+    let ink = palette.color("text-fg").unwrap_or(Color::Reset);
+    for pos in buf.area.intersection(area).positions() {
         let owner = if layout.sidebar.contains(pos) {
             Focus::Sidebar
         } else if layout.panel.contains(pos) {
@@ -463,21 +541,22 @@ fn fade_unfocused(
         } else {
             Focus::Chat
         };
-        if owner != focus {
-            let cell = &mut buf[pos];
-            let bg = if cell.bg == Color::Reset {
-                terminal
-            } else {
-                cell.bg
-            };
-            let fg = if cell.fg == Color::Reset {
-                text
-            } else {
-                cell.fg
-            };
-            cell.fg = mix_color(fg, bg, 0.45);
-            cell.bg = mix_color(bg, terminal, 0.25);
+        if owner == focus {
+            continue;
         }
+        let cell = &mut buf[pos];
+        let bg = if cell.bg == Color::Reset {
+            paper
+        } else {
+            cell.bg
+        };
+        let fg = if cell.fg == Color::Reset {
+            ink
+        } else {
+            cell.fg
+        };
+        cell.fg = mix(fg, bg, 45);
+        cell.bg = mix(bg, paper, 25);
     }
 }
 
@@ -523,6 +602,7 @@ fn empty_prompt(buf: &mut Buffer, area: Rect, palette: &dyn Palette) -> Option<P
 mod tests {
     use super::*;
     use crossterm::event::{MouseButton, MouseEvent};
+    use ratatui::style::Style;
 
     fn press(state: &mut ShellState, ch: char, modifiers: KeyModifiers) -> Vec<Effect> {
         update(
@@ -546,6 +626,56 @@ mod tests {
         }
         update(&mut state, ShellMsg::Painted(FrameMeta::default()));
         assert_eq!(state.focus, Focus::Chat);
+    }
+
+    #[test]
+    fn panel_focus_fades_the_chat_once_at_each_width() {
+        struct Panel;
+        impl Features for Panel {
+            fn size(&self, slot: Slot, _: Rect) -> u16 {
+                if slot == Slot::Panel { 45 } else { 0 }
+            }
+            fn shows(&self, slot: Slot) -> bool {
+                slot == Slot::Panel
+            }
+            fn paint(
+                &mut self,
+                slot: Slot,
+                area: Rect,
+                buf: &mut Buffer,
+                _: &mut HitMap,
+                _: &dyn Palette,
+            ) -> Option<Position> {
+                if matches!(slot, Slot::Panel | Slot::Transcript) {
+                    fill(
+                        buf,
+                        area,
+                        "x",
+                        Style::default()
+                            .fg(Color::Rgb(200, 200, 200))
+                            .bg(Color::Rgb(0, 0, 0)),
+                    );
+                }
+                None
+            }
+        }
+        let state = ShellState {
+            focus: Focus::Panel,
+            ..ShellState::default()
+        };
+        let theme = vis_tui_theme::Theme::by_id("blockether-dark").unwrap();
+        for cols in [80, 120] {
+            let area = Rect::new(0, 0, cols, 24);
+            let mut buf = Buffer::empty(area);
+            let frame = render(area, &mut buf, &state, &Model::default(), &mut Panel, theme);
+            let transcript = frame.layout.area(Slot::Transcript);
+            let panel = frame.layout.area(Slot::Panel);
+            assert_eq!(
+                buf[(transcript.x, transcript.y)].fg,
+                Color::Rgb(110, 110, 110)
+            );
+            assert_eq!(buf[(panel.x, panel.y)].fg, Color::Rgb(200, 200, 200));
+        }
     }
 
     #[test]
@@ -598,7 +728,7 @@ mod tests {
             update(&mut state, ShellMsg::Input(click.clone())),
             [Effect::Input(Slot::Overlay, click)]
         );
-        assert_eq!(state.pointer, Some(Position::new(0, 0)));
+        assert_eq!(state.pointer, None);
         assert_eq!(state.focus, Focus::Chat);
         assert_eq!(
             update(&mut state, ShellMsg::Input(Event::Resize(120, 40))),

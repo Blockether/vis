@@ -9,7 +9,11 @@ tuidiff=${TUIDIFF_BIN:-$PWD/target/debug/tuidiff}
 export TUIDIFF_WORKSPACE=/tmp/tuidiff-shared-artifact/shared-artifact-project
 mkdir -p "$out/bin" "$TUIDIFF_WORKSPACE"
 export TUIDIFF_WORLD=e2e/worlds/keys-shared-produced-file.json
-export TUIDIFF_SCENARIO=e2e/scenarios/keys-shared-produced-file.tuid
+case "${1:-keys}" in
+  keys) export TUIDIFF_SCENARIO=e2e/scenarios/keys-shared-produced-file.tuid ;;
+  mouse) export TUIDIFF_SCENARIO=e2e/scenarios/keys-mouse-produced-file.tuid ;;
+  *) printf 'Expected keys or mouse\n' >&2; exit 2 ;;
+esac
 printf 'Produced text.\n' >"$out/note.txt"
 export VIS_TEST_NOTE="$out/note.txt"
 cat >"$out/bin/open" <<'OPEN'

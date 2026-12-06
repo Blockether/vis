@@ -13,7 +13,7 @@ use crate::{
     },
     network::{Feature, FeatureReply},
     settings::{self, SettingsMsg, startup},
-    state::{App, Message, SessionState},
+    state::{App, Message, SessionMsg, SessionState},
 };
 
 use super::runtime::{Input, Runtime};
@@ -1189,7 +1189,7 @@ impl Runtime {
                     match page {
                         Ok(page) => {
                             if let Some(next) = state.continue_activity_walk(&id, &page) {
-                                Self::transcript_effect(&mut input, &sid, next);
+                                self.transcript_effect(&mut input, &sid, next);
                             } else {
                                 input.repaint = state.apply_activity_page(&page, query.as_deref())
                                     || state.fail_activity_page(
@@ -1297,6 +1297,10 @@ impl Runtime {
                 }
                 input
             }
+            FeatureReply::StagedPreview(dir) => {
+                self.staged_previews.extend(dir);
+                Input::default()
+            }
             FeatureReply::Artifacts {
                 sid,
                 request_id,
@@ -1390,6 +1394,25 @@ impl Runtime {
                 });
                 Input {
                     messages: local_tab.into_iter().map(Message::FailLocal).collect(),
+                    repaint: true,
+                    ..Input::default()
+                }
+            }
+            FeatureReply::TaskStopped { sid, id, reply } => {
+                if reply.as_ref().is_ok_and(|value| value["requested"] == true) {
+                    return Input::default();
+                }
+                if let Err(message) = reply {
+                    self.settings_editor(settings::Editor::Message {
+                        title: "Gateway request failed".into(),
+                        body: message,
+                    });
+                }
+                Input {
+                    messages: vec![Message::Session {
+                        id: sid,
+                        action: SessionMsg::TaskStopPending { id, pending: false },
+                    }],
                     repaint: true,
                     ..Input::default()
                 }
@@ -1495,7 +1518,7 @@ mod tests {
         assert_eq!(runtime.dialogs.top().unwrap().title, "Delete session");
         assert!(
             runtime
-                .overlay_input(event(KeyCode::Esc))
+                .overlay_input(event(KeyCode::Esc), 0)
                 .requests
                 .is_empty()
         );
@@ -1503,7 +1526,7 @@ mod tests {
 
         runtime.session_action(&session, "delete-session");
         assert!(
-            matches!(runtime.overlay_input(event(KeyCode::Enter)).requests.as_slice(),
+            matches!(runtime.overlay_input(event(KeyCode::Enter), 0).requests.as_slice(),
             [Feature::Palette(super::super::palette_action::Request::Mutate(Mutation::DeleteSession { id }))] if id == "saved")
         );
     }

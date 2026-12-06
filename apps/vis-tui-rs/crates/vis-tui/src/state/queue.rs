@@ -68,7 +68,14 @@ impl QueueRow {
         self.turn_id.as_deref().or(self.client_id.as_deref())
     }
     pub fn markable(&self) -> bool {
-        self.turn_id.is_some() && !self.awaiting_ack && !self.command
+        let request = self.draft.text.trim_start();
+        let slash = request
+            .strip_prefix('/')
+            .is_some_and(|s| s.starts_with(|c: char| c.is_ascii_alphabetic()));
+        let bang = request
+            .strip_prefix('!')
+            .is_some_and(|s| !s.trim().is_empty());
+        self.turn_id.is_some() && !self.awaiting_ack && !self.command && !slash && !bang
     }
     pub fn matches(&self, turn_id: Option<&str>, client_id: Option<&str>) -> bool {
         turn_id.is_some_and(|id| self.turn_id.as_deref() == Some(id))
@@ -91,6 +98,7 @@ pub enum QueueMsg {
     ToggleDelivery(Option<usize>),
     ToggleDeliveryFor(String),
     DeliverSelected(Delivery),
+    SetFocusedDelivery(Delivery),
     SendNow,
 }
 
@@ -119,6 +127,10 @@ pub struct QueueState {
 }
 
 impl QueueState {
+    pub fn can_undo(&self, now: u64) -> bool {
+        self.undo_open(now)
+    }
+
     pub fn selected_keys(&self) -> &BTreeSet<String> {
         &self.selected
     }
@@ -574,6 +586,21 @@ impl QueueState {
                     }];
                 }
             }
+            QueueMsg::SetFocusedDelivery(delivery) => {
+                let mut commands = Vec::new();
+                for index in self.focused_indices() {
+                    let row = &mut self.rows[index];
+                    if row.markable() && row.delivery != delivery {
+                        row.delivery = delivery;
+                        commands.push(QueueCommand::Deliver {
+                            turn_id: row.turn_id.clone().unwrap(),
+                            delivery,
+                        });
+                    }
+                }
+                self.selected.clear();
+                return commands;
+            }
             QueueMsg::SendNow => {
                 if self
                     .rows
@@ -594,11 +621,12 @@ impl QueueState {
 }
 
 pub fn request_body(row: &QueueRow) -> Value {
-    let mut request = row.draft.text.clone();
-    for (label, body) in &row.draft.pastes {
-        request = request.replace(label, body);
-    }
+    let (request, display) =
+        crate::composer::paste::for_submission(&row.draft.text, &row.draft.pastes);
     let mut body = json!({"request": request});
+    if display != request {
+        body["display_request"] = json!(display);
+    }
     if let Some(id) = row.client_id.as_deref() {
         body["idempotency_key"] = json!(id);
     }

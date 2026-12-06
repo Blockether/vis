@@ -116,6 +116,10 @@ pub enum Feature {
         body: Value,
     },
     TaskLog(TaskLog),
+    CancelTask {
+        sid: String,
+        id: String,
+    },
     Live {
         sid: String,
         effect: live_views::Effect,
@@ -150,6 +154,7 @@ pub enum Feature {
         index: u64,
     },
     OpenTarget(String),
+    OpenStagedAttachment(Value),
     OpenStagedFile(crate::composer::attachments::Attachment),
     OpenMedia {
         node: Value,
@@ -235,6 +240,7 @@ pub enum FeatureReply {
         reopen: bool,
     },
     Written(Result<Value, String>),
+    StagedPreview(Option<tempfile::TempDir>),
     Activity {
         sid: String,
         id: String,
@@ -242,6 +248,11 @@ pub enum FeatureReply {
         revision: Option<u64>,
         query: Option<String>,
         page: Result<Value, String>,
+    },
+    TaskStopped {
+        sid: String,
+        id: String,
+        reply: Result<Value, String>,
     },
     TaskLog(TaskLog, Vec<String>),
     FormAnswered {
@@ -499,6 +510,10 @@ impl Feature {
                     page,
                 }
             }
+            Self::CancelTask { sid, id } => {
+                let reply = client.state_cancel_task(&sid, &id).await.map_err(error);
+                FeatureReply::TaskStopped { sid, id, reply }
+            }
             Self::ExportActivity { sid, id, revision } => {
                 use vis_tui_wire::ActivityExport;
                 FeatureReply::ActivityExport(match client.state_activity_export(&sid, &id, revision).await {
@@ -700,6 +715,9 @@ impl Feature {
                         .map(|_| Value::Null)
                         .map_err(|_| "Cannot open the target.".into()),
                 )
+            }
+            Self::OpenStagedAttachment(row) => {
+                FeatureReply::StagedPreview(media::open_staged_row(row).await)
             }
             Self::OpenStagedFile(item) => {
                 let result = async {

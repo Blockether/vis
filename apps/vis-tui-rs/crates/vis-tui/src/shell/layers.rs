@@ -1,6 +1,6 @@
 //! Foreground team, live view, and media layers.
 
-use crossterm::event::{Event, KeyCode, KeyModifiers, MouseButton, MouseEventKind};
+use crossterm::event::{Event, KeyCode, KeyModifiers, MouseEventKind};
 use ratatui::{
     buffer::Buffer,
     layout::{Position, Rect},
@@ -26,6 +26,20 @@ use super::{
     layout::{Layout, Slot},
     runtime::{Input, Runtime},
 };
+
+fn cancel_background(input: &mut Input, sid: &str, id: &str) {
+    input.messages.push(Message::Session {
+        id: sid.into(),
+        action: SessionMsg::TaskStopPending {
+            id: id.into(),
+            pending: true,
+        },
+    });
+    input.requests.push(Feature::CancelTask {
+        sid: sid.into(),
+        id: id.into(),
+    });
+}
 
 impl Runtime {
     /// Fast ticks animate live views; slow ticks update visible team clocks.
@@ -233,16 +247,22 @@ impl Runtime {
                     KeyCode::Char('x') if !key.modifiers.contains(KeyModifiers::CONTROL) => {
                         background::Input::Stop
                     }
+                    KeyCode::Char('g') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                        background::Input::Escape
+                    }
                     _ => return Some(Input::default()),
                 }
             }
             Event::Paste(_) => return Some(Input::default()),
-            Event::Mouse(mouse) if mouse.kind == MouseEventKind::Down(MouseButton::Left) => {
-                background::Input::Press {
+            Event::Mouse(mouse) => match mouse.kind {
+                MouseEventKind::Down(_) => background::Input::Press {
                     x: mouse.column.into(),
                     y: mouse.row.into(),
-                }
-            }
+                },
+                // The modal owns the pointer. In particular, an unpaired
+                // release cannot activate a hit in the covered chat.
+                _ => return Some(Input::default()),
+            },
             _ => return None,
         };
         Some(self.background_input(key))
@@ -283,20 +303,22 @@ impl Runtime {
             use agent_team::Effect::*;
             match effect {
                 OpenSession { id } => input.open = Some(id),
-                CancelTask { sid, id } => input.messages.push(Message::Session {
-                    id: sid,
-                    action: SessionMsg::CancelTask(id),
-                }),
-                StopAll { sid } => input.messages.push(Message::Session {
-                    id: sid,
-                    action: SessionMsg::StopAllTasks(
-                        self.background
-                            .rows
-                            .iter()
-                            .map(|row| row.id.clone())
-                            .collect(),
-                    ),
-                }),
+                CancelTask { sid, id } => cancel_background(&mut input, &sid, &id),
+                StopAll { sid } if sid == self.background.sid => {
+                    for id in self
+                        .background
+                        .rows
+                        .iter()
+                        .filter(|row| {
+                            row.cancel_reason.is_none()
+                                && !self.background.pending.contains(&row.id)
+                        })
+                        .map(|row| &row.id)
+                        .chain(&self.background_agents)
+                    {
+                        cancel_background(&mut input, &sid, id);
+                    }
+                }
                 OpenTaskLog { sid, row } => {
                     let title = row.label().to_owned();
                     let log = crate::network::TaskLog {
@@ -327,7 +349,65 @@ impl Runtime {
         }
     }
 
-    pub fn live_event(&mut self, sid: &str, slot: Slot, event: &Event) -> Option<Input> {
+    pub fn dock_event(
+        &mut self,
+        app: &App,
+        slot: Slot,
+        event: &Event,
+        wheel_count: i32,
+    ) -> Option<Input> {
+        if slot != Slot::Dock {
+            return None;
+        }
+        let Event::Mouse(mouse) = event else {
+            return None;
+        };
+        if !matches!(
+            mouse.kind,
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+        ) {
+            return None;
+        }
+        let session = app.active_session()?;
+        let mut input = Input::default();
+        if let Some(delta) =
+            self.dock_wheel
+                .step(mouse.kind, wheel_count, std::time::Instant::now())
+        {
+            let turn = session
+                .active_turn
+                .as_ref()
+                .and_then(|a| a.turn.id.as_deref());
+            let rows = agent_team::model::dock_rows(&self.agents, turn).len();
+            let before = self
+                .team
+                .docks
+                .get(&session.id)
+                .map_or(0, |dock| dock.offset);
+            agent_team::update(
+                &mut self.team,
+                AgentTeamMsg::ScrollDock {
+                    sid: &session.id,
+                    rows,
+                    delta: delta as isize,
+                },
+            );
+            input.repaint = self
+                .team
+                .docks
+                .get(&session.id)
+                .is_some_and(|dock| dock.offset != before);
+        }
+        Some(input)
+    }
+
+    pub fn live_event(
+        &mut self,
+        sid: &str,
+        slot: Slot,
+        event: &Event,
+        wheel_count: i32,
+    ) -> Option<Input> {
         let state = self.live.get(sid)?;
         if let Event::Mouse(mouse) = event {
             if slot != Slot::Panel
@@ -348,6 +428,20 @@ impl Runtime {
                 state.panes.iter().rev().find(|p| p.viewer).map(|p| p.id())
             }?;
             let id = id.to_owned();
+            let delta = if slot == Slot::Panel {
+                delta * wheel_count as isize
+            } else {
+                let Some(ticks) =
+                    self.live_wheel
+                        .step(mouse.kind, wheel_count, std::time::Instant::now())
+                else {
+                    return Some(Input::default());
+                };
+                let height = self
+                    .live_band_area
+                    .map_or(0, |area| usize::from(area.height));
+                ticks as isize * crate::transcript::wheel_step(height) as isize
+            };
             return Some(self.live_input(sid, LiveViewsMsg::Scroll { id, delta }));
         }
         let form = state.form.is_some();
@@ -745,11 +839,18 @@ impl Runtime {
             self.paint_session_app(panel, buf, palette, now);
         }
         let notices = &self.team.notifications;
+        // Match the chat text margin, not the transcript slot's top row.
+        let toast_area = Rect::new(
+            transcript.x,
+            transcript.y.saturating_add(1),
+            transcript.width,
+            transcript.height.saturating_sub(1),
+        );
         for card in toasts::cards(
             notices.pager(Lane::Global, now as i64),
             notices.pager(Lane::Session, now as i64),
             full,
-            transcript,
+            toast_area,
         )
         .iter()
         .flatten()
@@ -878,11 +979,11 @@ mod tests {
         let key = |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
         assert!(
             runtime
-                .live_event("s", Slot::Composer, &Event::Paste("needle".into()))
+                .live_event("s", Slot::Composer, &Event::Paste("needle".into()), 1)
                 .is_some()
         );
         let enter = runtime
-            .live_event("s", Slot::Composer, &key(KeyCode::Enter))
+            .live_event("s", Slot::Composer, &key(KeyCode::Enter), 1)
             .unwrap();
         assert!(matches!(enter.requests.as_slice(), [Feature::Live {
             sid,
@@ -897,7 +998,7 @@ mod tests {
             },
         );
         let next = runtime
-            .live_event("s", Slot::Composer, &key(KeyCode::PageDown))
+            .live_event("s", Slot::Composer, &key(KeyCode::PageDown), 1)
             .unwrap();
         assert!(matches!(
             next.requests.as_slice(),
@@ -911,7 +1012,7 @@ mod tests {
             }]
         ));
         let escape = runtime
-            .live_event("s", Slot::Composer, &key(KeyCode::Esc))
+            .live_event("s", Slot::Composer, &key(KeyCode::Esc), 1)
             .unwrap();
         assert!(escape.requests.is_empty());
         assert!(runtime.live["s"].panes[0].log_search.is_none());

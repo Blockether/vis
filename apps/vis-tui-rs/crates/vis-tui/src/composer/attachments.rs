@@ -7,6 +7,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
     fs::File,
+    hash::{BuildHasher as _, RandomState},
     io::{self, Cursor, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
@@ -103,6 +104,10 @@ impl Attachment {
             .read_to_end(&mut bytes)?;
         if bytes.len() as u64 != self.size || digest_id(Sha256::digest(&bytes)) != self.id {
             return Err(io::Error::other("The file changed during intake"));
+        }
+        if self.media_type.starts_with("video/") {
+            self.dimensions = crate::media::video::probe(&bytes)
+                .map(|video| (u64::from(video.size.width), u64::from(video.size.height)));
         }
         self.restored_base64 = Some(STANDARD.encode(bytes));
         self.path = None;
@@ -635,7 +640,8 @@ pub fn snapshot_files(mut admission: Admission) -> Admission {
 pub fn admit_png(contract: Option<&Capability>, current: &[Attachment], bytes: &[u8]) -> Admission {
     let mut result = Admission::default();
     let id = digest_id(Sha256::digest(bytes));
-    let filename = "Clipboard.png";
+    let number = RandomState::new().hash_one(());
+    let filename = format!("vis-clip-{number}.png");
     let status = match contract {
         None => Err("Attachments are unavailable because the gateway did not advertise a complete attachment contract.".into()),
         Some(cap) if current.len() >= cap.max_files => Err(format!("{filename}: limit of {} attachments reached", cap.max_files)),
@@ -644,7 +650,7 @@ pub fn admit_png(contract: Option<&Capability>, current: &[Attachment], bytes: &
         Some(_) if current.iter().any(|a| a.id == id) => Err(format!("{filename}: already attached")),
         Some(_) if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") => Err(format!("{filename}: unsupported file format")),
         Some(_) => Ok(Attachment {
-            id, filename: filename.into(), media_type: "image/png".into(), size: bytes.len() as u64,
+            id, filename, media_type: "image/png".into(), size: bytes.len() as u64,
             dimensions: dimensions(bytes), restored_base64: Some(STANDARD.encode(bytes)),
             ..Attachment::default()
         }),

@@ -329,6 +329,32 @@ pub enum OpenMedia {
     Failed,
 }
 
+/// Recreate the selected draft attachment in a private directory for the viewer.
+/// Keep the directory until the TUI ends so the viewer can read the file.
+pub async fn open_staged_row(row: Value) -> Option<tempfile::TempDir> {
+    let (dir, path, reveal) = tokio::task::spawn_blocking(move || {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        use std::path::Path;
+
+        let filename = Path::new(row["filename"].as_str()?).file_name()?;
+        let reveal = attachments::file_manager_artifact(
+            row["media_type"].as_str().unwrap_or_default(),
+            filename.to_str()?,
+        );
+        let dir = tempfile::Builder::new()
+            .prefix("vis-attachment-")
+            .tempdir()
+            .ok()?;
+        let path = dir.path().join(filename);
+        std::fs::write(&path, STANDARD.decode(row["base64"].as_str()?).ok()?).ok()?;
+        Some((dir, path, reveal))
+    })
+    .await
+    .ok()??;
+    external_opener::open_local(&path, reveal).await.ok()?;
+    Some(dir)
+}
+
 /// The returned file belongs to the caller. Keep it until playback or the TUI ends.
 pub async fn open_media(workspace: &std::path::Path, node: &Value, before: bool) -> OpenMedia {
     let source = if before { &node["before"] } else { node };

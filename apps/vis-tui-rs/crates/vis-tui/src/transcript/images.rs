@@ -323,7 +323,7 @@ fn card(out: &mut Vec<Row>, images: &[Image<'_>], x: usize, w: usize, room: usiz
                 .map(|(_, run)| width(&run.text))
                 .max()
                 .unwrap_or_default();
-            row.source_width = u16::try_from(measured + 1)
+            row.source_width = u16::try_from(measured + 2)
                 .ok()
                 .and_then(std::num::NonZeroU16::new);
         }

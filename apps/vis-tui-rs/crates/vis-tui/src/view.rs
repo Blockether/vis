@@ -21,6 +21,7 @@ use ratatui::{
     Frame,
     buffer::Buffer,
     layout::{Position, Rect},
+    style::Modifier,
 };
 use vis_tui_theme::{Palette, mix_color};
 
@@ -114,7 +115,7 @@ impl Features for PromptView<'_> {
                     &chords,
                     self.now_ms,
                 );
-                dock::height(area.width, state, &input.dock) as u16
+                dock::height(area.width, state, &input.dock).min(area.height.into()) as u16
             }
             Slot::Queue => queue::height(self.queue_tray()).min(area.height.into()) as u16,
             Slot::Attachments => {
@@ -138,7 +139,13 @@ impl Features for PromptView<'_> {
                         .is_some_and(|s| self.runtime.team.docks.contains_key(&s.id))
             }
             Slot::Composer => self.shown,
-            Slot::Queue => self.shown && !self.queued.is_empty(),
+            Slot::Queue => {
+                self.shown
+                    && self
+                        .app
+                        .active_session()
+                        .is_some_and(|s| !s.queue.rows.is_empty() || s.queue.paused.is_some())
+            }
             Slot::Attachments => self.shown && !self.runtime.prompt.editor.attachments.is_empty(),
             _ => false,
         }
@@ -256,7 +263,25 @@ impl Features for PromptView<'_> {
                 if let Some(bar) = viewport::Bar::new(area, state) {
                     bar.paint(buf, palette);
                 }
-                for hit in transcript::body_hits(content, state) {
+                let regions = transcript::body_hits(content, state);
+                let hovered = self
+                    .pointer
+                    .and_then(|point| regions.iter().rev().find(|hit| hit.bounds.contains(point)));
+                if let Some(hit) = hovered.filter(|hit| {
+                    matches!(
+                        hit.target,
+                        transcript::Target::Link { .. } | transcript::Target::Path(_)
+                    )
+                }) && let Some(fg) = palette.color("link-chrome-hover-fg")
+                {
+                    for point in hit.bounds.positions() {
+                        if let Some(cell) = buf.cell_mut(point) {
+                            cell.fg = fg;
+                            cell.modifier.insert(Modifier::UNDERLINED);
+                        }
+                    }
+                }
+                for hit in regions {
                     shell::register_transcript_hit(hits, &session.id, hit);
                 }
                 if let Some(count) = state.remaining_message_count() {
@@ -298,7 +323,7 @@ impl Features for PromptView<'_> {
                     &chords,
                     self.now_ms,
                 );
-                input.dock.max_lines = Some(usize::from(area.height));
+                input.dock.max_lines = Some(area.height.into());
                 for hit in agent_team::render(area, buf, &self.runtime.team, &input, palette) {
                     hits.register(hit.bounds, Action::Dock(hit.action));
                 }
@@ -444,23 +469,7 @@ impl Features for PromptView<'_> {
                 for hit in
                     queue::render(area, buf, self.queue_tray(), palette, self.keymap(), raised)
                 {
-                    let action = match hit.action {
-                        queue::Control::SendAll { session_id } => Action::QueueSendAll {
-                            session: session_id,
-                        },
-                        queue::Control::Edit => Action::QueueEdit {
-                            session: session_id.to_string(),
-                        },
-                        queue::Control::Send {
-                            session_id,
-                            turn_id,
-                            ..
-                        } => Action::QueueSend {
-                            session: session_id,
-                            turn: turn_id,
-                        },
-                    };
-                    hits.register(hit.bounds, action);
+                    shell::register_queue(hits, hit.bounds, session_id, hit.action);
                 }
                 None
             }
@@ -619,12 +628,13 @@ pub fn draw(
             limits,
             git: session.and_then(|s| serde_json::from_value(s.workspace["git"].clone()).ok()),
             background_tasks: runtime.background.rows.len(),
-            apps_marker: (!session.is_some_and(|s| runtime.has_session_app_panel(&s.id)))
-                .then(|| {
-                    app.fleet_apps
-                        .marker(session.map_or(0, |s| runtime.session_app_count(&s.id)))
-                })
-                .flatten(),
+            apps_marker: (!session
+                .is_some_and(|s| runtime.live_panel && runtime.has_session_app_panel(&s.id)))
+            .then(|| {
+                app.fleet_apps
+                    .marker(session.map_or(0, |s| runtime.session_app_count(&s.id)))
+            })
+            .flatten(),
             usage: session.map_or_else(Usage::default, |session| session_usage(&session.turns)),
             ..Footer::default()
         },

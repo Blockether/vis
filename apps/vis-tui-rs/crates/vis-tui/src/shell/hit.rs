@@ -42,6 +42,13 @@ pub enum Action {
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub enum Disclosure {
+    QueueSend {
+        session: String,
+        turn: String,
+    },
+    QueueSendAll {
+        session: String,
+    },
     Details {
         session: String,
         node: String,
@@ -123,6 +130,7 @@ impl HitMap {
 
     pub fn labels(&self) -> impl Iterator<Item = (char, &Region)> {
         let mut seen = HashSet::new();
+        // Use the committed paint order: transcript disclosures, then queue controls.
         "asdfghjklqwertyuiopzxcvbnm"
             .chars()
             .zip(self.current.iter().filter(move |r| {

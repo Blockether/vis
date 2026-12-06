@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use ratatui::style::{Color, Modifier, Style};
 use serde_json::Value;
 use vis_tui_text::{
-    DIALOG, ansi,
+    ansi,
     markdown::{Highlighter, Line, Options, justify_runs, layout},
 };
 use vis_tui_width::{ellipsize, truncate_columns};
@@ -273,7 +273,7 @@ pub(super) fn paint(p: &mut Paint<'_>, plan: Plan<'_>) {
                 let mut style = plain(
                     if run.style.link || run.style.code {
                         p.color("dialog-hint-key")
-                    } else if run.style.dim {
+                    } else if run.style.dim || run.style.quote {
                         hint
                     } else {
                         fg
@@ -286,32 +286,18 @@ pub(super) fn paint(p: &mut Paint<'_>, plan: Plan<'_>) {
                 if run.style.italic {
                     style = style.add_modifier(Modifier::ITALIC);
                 }
-                if run.style.link {
-                    style = style.add_modifier(Modifier::UNDERLINED);
-                }
-                let text = ansi::strip_sgr(&run.text);
-                if text == run.text
-                    || (!query.is_empty()
-                        && text
-                            .to_ascii_lowercase()
-                            .contains(&query.to_ascii_lowercase()))
+                let visible = ansi::strip_sgr(&run.text);
+                let needle = query.trim().to_ascii_lowercase();
+                if visible.len() != run.text.len()
+                    && (needle.is_empty() || !visible.to_ascii_lowercase().contains(&needle))
                 {
-                    cursor = put_run(p, cursor, y, x + cols, &text, query, (style, mark));
-                } else {
-                    let base = if run.style.code {
-                        vis_tui_text::Style::new("dialog-hint-key", "dialog-bg")
-                    } else {
-                        DIALOG
-                    };
-                    for token in ansi::styled_runs(&run.text, base, base) {
-                        let ink = p.color(token.style.fg);
-                        cursor = p.put(
-                            cursor,
-                            y,
-                            &truncate_columns(&token.text, (x + cols).saturating_sub(cursor)),
-                            style.fg(ink),
-                        );
+                    let base = vis_tui_text::Style::new("dialog-hint-key", "dialog-bg");
+                    for part in ansi::styled_runs(&run.text, base, base) {
+                        let text = truncate_columns(&part.text, (x + cols).saturating_sub(cursor));
+                        cursor = p.put(cursor, y, &text, style.fg(p.color(part.style.fg)));
                     }
+                } else {
+                    cursor = put_run(p, cursor, y, x + cols, &visible, query, (style, mark));
                 }
             }
             y += 1;

@@ -175,7 +175,7 @@ pub enum SettingsMsg {
     Backspace,
     MouseDown(Position),
     MouseUp(Position),
-    MouseDrag,
+    MouseDrag(i32),
     /// A modal submits values or confirmed secret changes by row ID, never by list position.
     Submit {
         row: Box<Row>,
@@ -214,6 +214,7 @@ pub struct SettingsState {
     metrics: Metrics,
     focus: Option<String>,
     down: Option<Hit>,
+    dragging_scrollbar: bool,
     open: bool,
     display_label: Option<String>,
 }
@@ -578,6 +579,53 @@ struct Plan {
     start: usize,
     toc: Vec<Toc>,
     toc_start: usize,
+}
+
+impl Plan {
+    fn scroll_range(&self) -> usize {
+        self.entries.len().saturating_sub(self.visible)
+    }
+
+    fn scrollbar_thumb(&self) -> Option<usize> {
+        let max = self.scroll_range();
+        (max > 0).then(|| ((self.visible - 1) as f64 * (self.start as f64 / max as f64)) as usize)
+    }
+}
+
+fn seek_scrollbar(state: &mut SettingsState, y: i32, pressed_column: Option<usize>) -> bool {
+    let rows = state.shown();
+    let p = plan(
+        &rows,
+        state.selected,
+        state.metrics,
+        state.scroll,
+        state.toc_scroll,
+    );
+    let Some(thumb) = p.scrollbar_thumb() else {
+        return false;
+    };
+    if let Some(column) = pressed_column {
+        if column + 1 != p.width || !(2..2 + p.visible as i32).contains(&y) {
+            return false;
+        }
+        if y - 2 == thumb as i32 {
+            state.dragging_scrollbar = true;
+            return true;
+        }
+    }
+    let span = (p.visible - 1).max(1);
+    let offset = (y - 2).clamp(0, p.visible as i32 - 1);
+    let start = (offset as f64 / span as f64 * p.scroll_range() as f64).round() as usize;
+    let selected = p.entries[start..start + p.visible]
+        .iter()
+        .find(|entry| entry.part == Part::Option && rows[entry.index].selectable())
+        .map(|entry| entry.index);
+    state.dragging_scrollbar = true;
+    state.scroll = start;
+    if let Some(selected) = selected {
+        state.selected = selected;
+    }
+    true
 }
 
 fn plan(
@@ -971,6 +1019,8 @@ pub fn update(state: &mut SettingsState, msg: SettingsMsg) -> Vec<Effect> {
                 state.display_label = None;
             }
             state.open = true;
+            state.dragging_scrollbar = false;
+            state.down = None;
             state.target = target;
             state.session = session;
             state.query.clear();
@@ -1070,13 +1120,22 @@ pub fn update(state: &mut SettingsState, msg: SettingsMsg) -> Vec<Effect> {
             None
         }
         SettingsMsg::MouseDown(pos) => {
-            state.down = hit(state, pos);
+            state.dragging_scrollbar = false;
+            state.down = if seek_scrollbar(state, i32::from(pos.y), Some(usize::from(pos.x))) {
+                None
+            } else {
+                hit(state, pos)
+            };
             None
         }
-        SettingsMsg::MouseDrag => {
+        SettingsMsg::MouseDrag(y) => {
             state.down = None;
+            if state.dragging_scrollbar {
+                seek_scrollbar(state, y, None);
+            }
             None
         }
+        SettingsMsg::MouseUp(_) if std::mem::take(&mut state.dragging_scrollbar) => None,
         SettingsMsg::MouseUp(pos) => {
             let candidate = hit(state, pos);
             if let Some(click) = state

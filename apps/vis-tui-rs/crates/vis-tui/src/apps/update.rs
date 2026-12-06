@@ -1,6 +1,8 @@
 //! Foreground app transitions. The host executes all returned effects.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers as Mod};
+use crossterm::event::{
+    KeyCode, KeyEvent, KeyEventKind, KeyModifiers as Mod, MouseButton, MouseEventKind,
+};
 use serde_json::{Value, json};
 
 use super::{
@@ -105,6 +107,35 @@ pub fn update(state: &mut AppsState, msg: AppsMsg) -> Vec<Effect> {
                 key_event(state, key, &mut effects);
                 reconcile(state);
             }
+        }
+        AppsMsg::Pointer(mouse, count) => {
+            let map_open = state.map.is_some() && state.log.is_none();
+            if map_open
+                && state.editor.is_none()
+                && state.key_menu.is_none()
+                && state.search.is_none()
+                && let Some(area) = paint::hits(state.area, state)
+                    .into_iter()
+                    .find(|hit| hit.kind == HitKind::Map)
+                    .map(|hit| hit.area)
+                && let Some(map) = &mut state.map
+                && let Some(node) = state
+                    .view
+                    .as_ref()
+                    .and_then(|view| find_node(view, &map.node_id))
+                && map::pointer(map, node, area, mouse, count)
+            {
+                return effects;
+            }
+            let next = match mouse.kind {
+                MouseEventKind::Down(MouseButton::Left) => {
+                    AppsMsg::Click(ratatui::layout::Position::new(mouse.column, mouse.row))
+                }
+                MouseEventKind::ScrollUp if !map_open => AppsMsg::Scroll(-3 * count as isize),
+                MouseEventKind::ScrollDown if !map_open => AppsMsg::Scroll(3 * count as isize),
+                _ => return effects,
+            };
+            return update(state, next);
         }
         AppsMsg::Click(at) => {
             if let Some(hit) = paint::hits(state.area, state)

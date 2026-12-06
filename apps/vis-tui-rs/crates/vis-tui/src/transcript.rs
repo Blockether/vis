@@ -35,7 +35,7 @@ use ratatui::{
     style::Modifier,
 };
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 use vis_tui_theme::Palette;
 use vis_tui_wire::model::Session;
 
@@ -199,13 +199,17 @@ pub enum FindAction {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
     Toggle(String),
-    Copy(String),
+    Copy(Arc<str>),
     CopyActivity(String),
     Link {
         url: String,
         user: bool,
     },
     Path(String),
+    Table {
+        title: Arc<str>,
+        csv: Arc<str>,
+    },
     Artifact(Value),
     LiveArtifact {
         value: Value,
@@ -298,6 +302,11 @@ pub enum Effect {
         user: bool,
     },
     OpenPath(String),
+    OpenTable {
+        title: Arc<str>,
+        csv: Arc<str>,
+    },
+    OpenSavedPicture(std::path::PathBuf),
     ReadActivity {
         id: String,
         after: u64,
@@ -462,6 +471,30 @@ impl TranscriptState {
             col: usize::from(pos.x.saturating_sub(area.x)).saturating_sub(1),
         }
     }
+    /// Copy source text, not the terminal's wrapping or padding.
+    pub fn copy_bubble(&self, point: Point) -> Option<String> {
+        let (index, _) = self.lines.bubble_at(point.row)?;
+        let bubble = self.messages.get(index)?;
+        // The last row is the separator, not part of the bubble.
+        if self.lines.get(point.row + 1).is_none()
+            || self.lines.start(index + 1) == Some(point.row + 1)
+            || self.lines.get(point.row).is_none()
+            || point.col >= self.cols.saturating_sub(4)
+        {
+            return None;
+        }
+        if !bubble.iterations.is_empty() {
+            let text = bubble::copy_trace(bubble, self.cols);
+            return (!text.trim().is_empty()).then(|| clean_copied_text(&text));
+        }
+        let source = if bubble.role == Role::User {
+            bubble.council["content"].as_str().unwrap_or(&bubble.text)
+        } else {
+            &bubble.text
+        };
+        (!source.trim().is_empty()).then(|| clean_copied_text(source))
+    }
+
     fn select_line(&mut self, point: Point) {
         let Some(hit) = self.lines.get(point.row) else {
             return;
@@ -513,6 +546,10 @@ impl TranscriptState {
 
     fn selection_range(&self, row: usize, columns: usize) -> Option<std::ops::Range<usize>> {
         let mut range = self.selection?.range(row, columns)?;
+        let (left, width) = self.lines.get(row)?.selection;
+        let left = usize::from(left);
+        range.start = range.start.max(left);
+        range.end = range.end.min(left + usize::from(width));
         if let Some(cols) = &self.line_selection {
             range.start = range.start.max(cols.start);
             range.end = range.end.min(cols.end);
@@ -861,6 +898,7 @@ pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
         }
         TranscriptMsg::Activate(target) => match target {
             Target::Toggle(key) => {
+                state.scroll.park(bottom);
                 let value = !state.folds.open(&key, false);
                 state.folds.set(key, value);
                 state.layout(None, true);
@@ -872,11 +910,25 @@ pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
                 }
             }
             Target::Link { url, user } => effects.push(Effect::OpenLink { url, user }),
-            Target::Path(path) => effects.push(Effect::OpenPath(path)),
+            Target::Path(path) => {
+                // A downloaded picture is outside the workspace. Only its admitted path
+                // may use the picture opener. Other transcript paths keep the workspace check.
+                let requested = std::path::Path::new(&path);
+                let saved = state
+                    .saved_pictures
+                    .values()
+                    .flatten()
+                    .find(|p| p.path == requested);
+                effects.push(match saved {
+                    Some(picture) => Effect::OpenSavedPicture(picture.path.clone()),
+                    None => Effect::OpenPath(path),
+                });
+            }
             Target::ActivitySearch(_) | Target::Artifact(_) | Target::LiveArtifact { .. } => {}
             Target::ClearActivitySearch(id) => {
                 effects.extend(state.read_activity(id, 0, None, None))
             }
+            Target::Table { title, csv } => effects.push(Effect::OpenTable { title, csv }),
             Target::ActivityPage {
                 id,
                 after,

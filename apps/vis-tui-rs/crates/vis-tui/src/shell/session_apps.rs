@@ -1,6 +1,6 @@
 //! Interaction state for the selected session app. The live pane owns the view.
 
-use crossterm::event::{Event, KeyCode, MouseButton, MouseEventKind};
+use crossterm::event::{Event, KeyCode};
 use ratatui::{
     buffer::Buffer,
     layout::{Position, Rect},
@@ -280,7 +280,12 @@ impl Runtime {
             .is_some_and(|app| app.sid == sid && app.state.placement == Placement::Sidebar)
     }
 
-    pub fn session_app_panel_input(&mut self, sid: &str, event: &Event) -> Option<Input> {
+    pub fn session_app_panel_input_counted(
+        &mut self,
+        sid: &str,
+        event: &Event,
+        count: i32,
+    ) -> Option<Input> {
         if !self.has_session_app_panel(sid)
             || self.live.get(sid).is_some_and(|live| live.form.is_some())
         {
@@ -290,10 +295,10 @@ impl Runtime {
         {
             return None;
         }
-        Some(self.session_app_input(event.clone()))
+        Some(self.session_app_input(event.clone(), count))
     }
 
-    pub(super) fn session_app_input(&mut self, event: Event) -> Input {
+    pub(super) fn session_app_input(&mut self, event: Event, count: i32) -> Input {
         let Some(app) = self.session_app.as_mut() else {
             return Input::default();
         };
@@ -303,14 +308,7 @@ impl Runtime {
         let message = match event {
             Event::Key(key) => AppsMsg::Key(key),
             Event::Paste(text) => AppsMsg::Paste(text),
-            Event::Mouse(mouse) => match mouse.kind {
-                MouseEventKind::Down(MouseButton::Left) => {
-                    AppsMsg::Click(Position::new(mouse.column, mouse.row))
-                }
-                MouseEventKind::ScrollUp => AppsMsg::Scroll(-3),
-                MouseEventKind::ScrollDown => AppsMsg::Scroll(3),
-                _ => return Input::default(),
-            },
+            Event::Mouse(mouse) => AppsMsg::Pointer(mouse, count),
             _ => return Input::default(),
         };
         let effects = apps::update(&mut app.state, message);
@@ -517,7 +515,10 @@ mod tests {
         );
         let esc = Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert_eq!(
-            runtime.session_app_panel_input("sid", &esc).unwrap().focus,
+            runtime
+                .session_app_panel_input_counted("sid", &esc, 1)
+                .unwrap()
+                .focus,
             Some(Focus::Chat)
         );
         assert!(runtime.has_session_app_panel("sid"));
