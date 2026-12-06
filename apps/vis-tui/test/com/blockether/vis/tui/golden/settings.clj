@@ -1,10 +1,12 @@
 (ns com.blockether.vis.tui.golden.settings
-  "Capture the production Settings list as the user moves, searches and folds sections."
+  "Capture Settings key walks and the session model picker."
   (:require [charred.api :as json]
             [clojure.java.io :as io]
+            [com.blockether.vis.tui.client :as client]
             [com.blockether.vis.tui.dialogs :as dialogs]
             [com.blockether.vis.tui.frame :as frame]
             [com.blockether.vis.tui.golden.grid :as grid]
+            [com.blockether.vis.tui.primitives :as primitives]
             [com.blockether.vis.tui.shared-theme :as shared]
             [com.blockether.vis.tui.theme :as theme])
   (:import [com.googlecode.lanterna TerminalSize]
@@ -126,7 +128,7 @@
    ["servers" "MCP servers" [:down :down] fleet]
    ["reload" "Tools" [:left] fleet]])
 
-(defn export!
+(defn- export-settings!
   "Write the settings content, excluding the common dialog frame and footer."
   [out-dir]
   (let [before @theme/active-theme-id
@@ -152,3 +154,64 @@
           (grid/write-grid! (io/file out-dir (str stem ".json")) grid)))
       (* 2 (count walks) (count shared/built-in-themes))
       (finally (theme/apply-theme! before)))))
+
+
+(def ^:private model-router
+  {"providers" [{"id" "test-provider" "label" "Test provider"
+                 "models" ["model-alpha" "model-beta"]}]})
+
+(def ^:private pinned {:provider "test-provider" :model "model-alpha"})
+
+(def ^:private model-walks
+  [["default" nil [] :enter]
+   ["current" pinned [:down] :esc]
+   ["filter" nil (vec "beta") :enter]
+   ["clear" pinned [] :enter]])
+
+(defn- export-session-model! [out-dir]
+  (let [before @theme/active-theme-id]
+    (try
+      (doseq [id (sort (keys shared/built-in-themes))
+              [walk current keys finish] model-walks
+              cols [40 124]
+              :let [stem (str walk "-" cols "-" id)
+                    input (io/file out-dir "session-model" "inputs" (str stem ".json"))
+                    offset (if (= cols 40) 0 24)
+                    rows 34
+                    opts {:id (str "settings/session-model/" stem) :theme id :palette (palette id)
+                          :source {:renderer "com.blockether.vis.tui.dialogs/model-picker!"
+                                   :input (str "golden/settings/session-model/inputs/" stem ".json")}}
+                    frames (atom [])
+                    refresh frame/refresh!]]
+        (theme/apply-theme! id)
+        (let [{choice :ret}
+              (grid/capture!
+                {:cols cols :rows rows :keys (conj keys finish)
+                 :paint! (fn [{:keys [g ^Screen screen]}]
+                           (when (pos? offset)
+                             (dotimes [row rows]
+                               (primitives/put-str! g 0 row (apply str (repeat offset \R)))))
+                           (with-redefs [client/picker-fleet (constantly [{:id :test-provider
+                                                                         :models ["model-alpha" "model-beta"]}])
+                                         client/display-label (constantly "Test provider")
+                                         frame/refresh! (fn [^Screen painted]
+                                                          (let [cursor (.getCursorPosition painted)]
+                                                            (swap! frames conj [(grid/screen->grid painted opts)
+                                                                                (when cursor [(.getColumn cursor) (.getRow cursor)])]))
+                                                          (refresh painted))]
+                             (dialogs/model-picker! screen current {:column-offset (constantly offset)})))}
+                opts)
+              [grid cursor] (nth @frames (count keys))]
+          (io/make-parents input)
+          (spit input (str (json/write-json-str {:router model-router :answer {:model current}
+                                                 :keys (mapv #(if (keyword? %) (name %) (str %)) keys)
+                                                 :finish (name finish) :offset offset :cursor cursor
+                                                 :choice (when choice (select-keys choice [:provider :model :reset?]))}) "\n"))
+          (grid/write-grid! (io/file out-dir "session-model" (str stem ".json")) grid)))
+      (* 2 (count model-walks) (count shared/built-in-themes))
+      (finally (theme/apply-theme! before)))))
+
+(defn export!
+  "Write the settings list and session model oracle grids and inputs."
+  [out-dir]
+  (+ (export-settings! out-dir) (export-session-model! out-dir)))

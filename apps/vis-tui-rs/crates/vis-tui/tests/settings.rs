@@ -1,9 +1,12 @@
 //! Run the settings list without starting a gateway or changing local preferences.
 #![allow(dead_code)] // Some of the feature API is called only by the shell.
+#[allow(unused_imports)] // The standalone test also compiles the full shared host API.
+#[path = "../src/dialogs.rs"]
+mod dialogs;
 #[path = "../src/settings.rs"]
 mod settings;
 
-use ratatui::{Terminal, backend::TestBackend, style::Style};
+use ratatui::{Terminal, backend::TestBackend, layout::Position, style::Style};
 use serde_json::{Value, json};
 use settings::{Editor, Effect, SettingsMsg, SettingsState, Target, update};
 use vis_tui_grid::{Grid, assert_grid};
@@ -225,4 +228,99 @@ fn replies_for_a_different_settings_target_cannot_replace_the_open_catalog() {
     );
     assert_eq!(state.rows.len(), 6);
     assert_eq!(state.title(), "Project settings: Example");
+}
+
+#[test]
+fn session_model_grid_walks() {
+    use dialogs::{DialogsMsg, DialogsState, Key};
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../golden/settings/session-model");
+    let mut paths: Vec<_> = std::fs::read_dir(&root)
+        .expect("Exported model picker grids")
+        .map(|entry| entry.unwrap().path())
+        .filter(|p| p.extension().and_then(|ext| ext.to_str()) == Some("json"))
+        .collect();
+    paths.sort();
+    let key = |key: &str| match key {
+        "esc" => Key::Escape,
+        "enter" => Key::Enter,
+        "down" => Key::Down,
+        ch => Key::from(ch.chars().next().unwrap()),
+    };
+    for path in &paths {
+        let grid: Grid = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let input: Value = serde_json::from_slice(
+            &std::fs::read(root.join("inputs").join(path.file_name().unwrap())).unwrap(),
+        )
+        .unwrap();
+        let (cols, rows) = (
+            u16::try_from(grid.cols).unwrap(),
+            u16::try_from(grid.rows).unwrap(),
+        );
+        let offset = u16::try_from(input["offset"].as_u64().unwrap()).unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(cols, rows)).unwrap();
+        let theme = Theme::by_id(&grid.theme).unwrap();
+        let mut state = DialogsState::default();
+        state.metrics = dialogs::Metrics::from(theme);
+        dialogs::update(
+            &mut state,
+            DialogsMsg::Resize(ratatui::layout::Rect::new(0, 0, cols, rows)),
+        );
+        let entries = settings::provider::session_model_entries(&input["router"], &input["answer"]);
+        dialogs::update(
+            &mut state,
+            DialogsMsg::Open(settings::dialog::session_model(
+                "session-a",
+                entries,
+                Some((offset, cols - offset)),
+            )),
+        );
+        for k in input["keys"].as_array().unwrap() {
+            dialogs::update(&mut state, DialogsMsg::Key(key(k.as_str().unwrap())));
+        }
+        let mut cursor = None;
+        terminal
+            .draw(|frame| {
+                let area = frame.area();
+                for row in 0..rows {
+                    for col in 0..offset {
+                        frame.buffer_mut()[(col, row)].set_symbol("R");
+                    }
+                }
+                cursor = dialogs::render(area, frame.buffer_mut(), &state, theme)
+                    .and_then(|paint| paint.cursor);
+            })
+            .unwrap();
+        let coord = |i| u16::try_from(input["cursor"][i].as_u64().unwrap()).unwrap();
+        assert_eq!(
+            cursor,
+            Some(Position::new(coord(0usize), coord(1usize))),
+            "{}",
+            path.display()
+        );
+        assert_grid(terminal.backend().buffer(), path);
+        let effects = dialogs::update(
+            &mut state,
+            DialogsMsg::Key(key(input["finish"].as_str().unwrap())),
+        );
+        let selection = effects
+            .first()
+            .and_then(settings::dialog::session_model_result);
+        let reference = &input["choice"];
+        if reference.is_null() {
+            assert_eq!(selection, None);
+        } else {
+            let selection = selection.expect("The modal returned a choice");
+            assert_eq!(selection.session, "session-a");
+            if reference["reset?"] == true {
+                assert_eq!(selection.choice, None);
+            } else {
+                let model = selection.choice.unwrap();
+                assert_eq!(reference["provider"], model.provider);
+                assert_eq!(reference["model"], model.model);
+            }
+        }
+    }
+    assert_eq!(paths.len(), 80);
+    println!("{}/{} session model grids match", paths.len(), paths.len());
 }

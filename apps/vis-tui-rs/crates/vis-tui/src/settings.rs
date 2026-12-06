@@ -9,6 +9,8 @@ pub mod automations;
 mod catalog;
 #[path = "settings/config.rs"]
 pub mod config;
+#[path = "settings/dialog.rs"]
+pub mod dialog;
 #[path = "settings/extensions.rs"]
 pub mod extensions;
 #[path = "settings/mcp.rs"]
