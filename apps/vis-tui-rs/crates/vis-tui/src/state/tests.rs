@@ -1210,3 +1210,30 @@ fn a_resume_with_idle_queued_rows_requests_a_drain() {
         }
     )));
 }
+
+#[test]
+fn bare_keybinding_command_sends_no_draft_attachments_or_pastes() {
+    let mut app = open();
+    let draft = Draft {
+        text: "Unsent draft".into(),
+        attachments: vec![json!({"id":"a", "filename":"image.png"})],
+        pastes: [("[PASTE #1]".into(), "draft paste".into())].into(),
+        ..Draft::default()
+    };
+    scoped(&mut app, SessionMsg::SetDraft(draft.clone()));
+    let update = scoped(
+        &mut app,
+        SessionMsg::SubmitCommand {
+            text: "/reload".into(),
+            client_id: "binding-1".into(),
+            now_ms: 5,
+        },
+    );
+    let SessionRequest::Submit { row, .. } = request(&update) else {
+        panic!("expected a submit request");
+    };
+    assert_eq!(queue::request_body(&row)["request"], "/reload");
+    assert!(row.draft.attachments.is_empty());
+    assert!(row.draft.pastes.is_empty());
+    assert_eq!(session(&app).draft, draft);
+}

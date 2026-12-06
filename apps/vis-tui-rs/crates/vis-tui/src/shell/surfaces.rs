@@ -253,9 +253,52 @@ impl Runtime {
         input
     }
 
-    pub fn feature_reply(&mut self, app: &App, reply: FeatureReply) -> Input {
+    pub fn feature_reply(&mut self, app: &App, reply: FeatureReply, now: u64) -> Input {
         use navigator::Reply;
         match reply {
+            FeatureReply::Keybinding { sid, label, result } => {
+                use crate::agent_team::notifications::{Level, Notice};
+                let (text, level) = match result {
+                    Err(error) => (format!("{label} failed: {error}"), Level::Error),
+                    Ok(data) => {
+                        let text = data["title"]
+                            .as_str()
+                            .filter(|s| !s.is_empty())
+                            .or_else(|| {
+                                data["body"]
+                                    .as_str()?
+                                    .lines()
+                                    .next()
+                                    .filter(|s| !s.is_empty())
+                            });
+                        if data["status"] == "error" {
+                            (
+                                text.map_or_else(|| format!("{label} failed"), str::to_owned),
+                                Level::Error,
+                            )
+                        } else if let Some(text) = text {
+                            (text.into(), Level::Info)
+                        } else {
+                            return Input::default();
+                        }
+                    }
+                };
+                self.team.notifications.push(
+                    Notice {
+                        id: format!("binding:{sid}:{now}"),
+                        text,
+                        level,
+                        session_id: Some(sid),
+                        ttl_ms: Some(level.ttl()),
+                        ..Notice::default()
+                    },
+                    now as i64,
+                );
+                Input {
+                    repaint: true,
+                    ..Input::default()
+                }
+            }
             FeatureReply::BrowserCatalog(Ok(value)) => self.browser_input(BrowserMsg::Catalog {
                 projects: value["projects"].as_array().cloned().unwrap_or_default(),
                 groups: value["session_groups"]

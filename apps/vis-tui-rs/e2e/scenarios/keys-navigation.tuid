@@ -1,0 +1,34 @@
+# Open the navigator with the alternate chord, then use two palette aliases.
+wait-text "Scratch pad" 120000
+wait-idle 500
+keys M-S-Down
+wait-text "Audit the sample" 15000
+wait-idle 500
+snap alternate-navigator-down
+keys Esc
+wait-idle 500
+keys M-S-Up
+wait-text "Audit the sample" 15000
+wait-idle 500
+snap alternate-navigator-up
+keys Esc
+wait-idle 500
+keys M-x
+wait-text "Command Palette" 15000
+wait-idle 500
+snap meta-palette
+keys C-g
+wait-idle 500
+keys C-x C-p
+wait-text "Command Palette" 15000
+wait-idle 500
+snap control-palette
+keys C-g
+wait-idle 500
+snap abort-palette
+# Test the remaining palette alias in the same initial session.
+keys C-x p
+wait-text "Command Palette" 15000
+wait-idle 500
+snap prefix-palette
+keys Esc

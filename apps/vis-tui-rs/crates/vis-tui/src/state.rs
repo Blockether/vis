@@ -82,12 +82,24 @@ pub enum SessionMsg {
     RememberInput(String),
     Metadata(Value),
     Queue(QueueMsg),
-    Submit { client_id: String, now_ms: u64 },
-    Cancel { now_ms: u64 },
+    Submit {
+        client_id: String,
+        now_ms: u64,
+    },
+    SubmitCommand {
+        text: String,
+        client_id: String,
+        now_ms: u64,
+    },
+    Cancel {
+        now_ms: u64,
+    },
     RestoreOwnedQueue,
     ReadOlder,
     View(ViewMsg),
-    RequestRepair { now_ms: u64 },
+    RequestRepair {
+        now_ms: u64,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -145,6 +157,9 @@ pub enum SessionRequest {
         revision: u64,
     },
     Slashes,
+    Keybindings {
+        revision: u64,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

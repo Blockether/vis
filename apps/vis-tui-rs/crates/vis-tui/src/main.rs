@@ -12,7 +12,7 @@ use tokio::{
 };
 use vis_tui::{
     cli::{self, Command, Options},
-    composer::{clipboard::Clipboard, keymap::Action as PromptAction},
+    composer::clipboard::Clipboard,
     diagnostic, network,
     shell::{
         self, Effect as ShellEffect, ShellMsg, ShellState,
@@ -187,8 +187,12 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                     None
                 },
                 Some(reply) = feature_replies.recv() => {
-                    let change = runtime.feature_reply(&app, reply);
-                    if let Some(text) = change.copy { copy_to_terminal(tty.backend_mut(), &text)?; }
+                    let change = runtime.feature_reply(&app, reply, clock_ms());
+                    if let Some(text) = change.copy
+                        && clipboard.copy(tty.backend_mut(), &text).is_err()
+                    {
+                        log.note("Could not write to the clipboard");
+                    }
                     inputs.extend(change.messages);
                     features.extend(change.requests);
                     if let Some(id) = change.open { action = Some(network::Request::Open(id)); }
@@ -260,7 +264,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                                 runtime.transcript_mouse(sid, host.frame.layout.area(slot), *mouse)
                                             } else if let Some(change) = sid.and_then(|sid| runtime.live_event(sid, slot, &event)) {
                                                 change
-                                            } else if slot == Slot::Sidebar {
+                                            } else if slot == Slot::Sidebar && !runtime.prompt.prefix_input(&event) {
                                                 use vis_tui::navigator::NavigatorMsg;
                                                 let area = host.frame.layout.area(slot);
                                                 runtime.navigator.focused = host.focus == shell::Focus::Sidebar;
@@ -274,7 +278,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                                 change
                                             } else if let (Slot::Transcript, Event::Mouse(mouse), Some(sid)) = (slot, &event, sid) {
                                                 runtime.transcript_mouse(sid, host.frame.layout.area(slot), *mouse)
-                                            } else if slot == Slot::Composer
+                                            } else if (slot == Slot::Composer || slot == Slot::Sidebar && runtime.prompt.prefix_input(&event))
                                                 && ((!host.session_picker && runtime.prompt.accepts(&event)) || runtime.prompt.editor.prefix_group().is_some())
                                                 && matches!(event, Event::Key(_) | Event::Paste(_))
                                             {
@@ -303,13 +307,16 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                                     runtime.prompt.input(event, now)
                                                 };
                                                 if result.quit { return Ok(0); }
-                                                let agent = result.agent_row.map_or_else(FeatureInput::default, |row| runtime.open_agent(&app, row));
-                                                FeatureInput {
-                                                    messages: result.messages,
-                                                    command: result.action.and_then(|verb| match verb { PromptAction::Verb(verb) => Some(verb), _ => None }),
-                                                    repaint: true,
-                                                    ..agent
+                                                let mut change = result.agent_row.map_or_else(FeatureInput::default, |row| runtime.open_agent(&app, row));
+                                                change.messages.extend(result.messages);
+                                                if result.local_route {
+                                                    runtime.local_command_session = sid.map(str::to_owned);
                                                 }
+                                                change.repaint = true;
+                                                if let Some(action) = result.action {
+                                                    change.merge(runtime.composer_action(sid, action, now));
+                                                }
+                                                change
                                             } else {
                                                 if let Event::Key(key) = event {
                                                     match (key.code, key.modifiers) {
@@ -465,14 +472,4 @@ impl Signals {
         let _ = tokio::signal::ctrl_c().await;
         130
     }
-}
-
-fn copy_to_terminal(out: &mut impl Write, text: &str) -> io::Result<()> {
-    let mux = Multiplexer::detect(
-        std::env::var_os("TMUX").is_some(),
-        std::env::var_os("STY").is_some(),
-        std::env::var("TERM").ok().as_deref(),
-    );
-    out.write_all(clipboard::osc52(text, mux).as_bytes())?;
-    out.flush()
 }

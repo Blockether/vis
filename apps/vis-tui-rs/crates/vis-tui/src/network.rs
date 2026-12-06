@@ -41,6 +41,13 @@ pub enum Feature {
     Mutate(vis_tui_wire::navigator::Mutation),
     Settings(settings::Effect, Option<String>),
     Models(String),
+    RunKeybinding {
+        sid: String,
+        extension: String,
+        key: String,
+        group: Option<String>,
+        label: String,
+    },
     CreateSession,
     SelectModel(String, Option<settings::provider::ModelPick>),
     Activity {
@@ -84,6 +91,11 @@ pub enum FeatureReply {
     BrowserCatalog(Result<Value, String>),
     Settings(Result<settings::runtime::Reply, String>),
     Models(String, Vec<settings::provider::ModelEntry>),
+    Keybinding {
+        sid: String,
+        label: String,
+        result: Result<Value, String>,
+    },
     Created(Result<Value, Error>),
     Mutated(vis_tui_wire::navigator::Mutation, Result<Value, String>),
     Written(Result<Value, String>),
@@ -135,6 +147,19 @@ impl Feature {
             Self::Models(sid) => {
                 let entries = settings::runtime::session_model_entries(client, &sid).await;
                 FeatureReply::Models(sid, entries)
+            }
+            Self::RunKeybinding {
+                sid,
+                extension,
+                key,
+                group,
+                label,
+            } => {
+                let result = client
+                    .run_session_keybinding(&sid, &extension, &key, group.as_deref())
+                    .await
+                    .map_err(error);
+                FeatureReply::Keybinding { sid, label, result }
             }
             Self::CreateSession => {
                 let request = serde_json::from_value(
@@ -571,6 +596,9 @@ async fn read_or_write(
         }
         SessionRequest::RefreshModel { .. } => client.state_session_model(id).await,
         SessionRequest::Slashes => client.state_slashes(id).await,
+        SessionRequest::Keybindings { .. } => {
+            client.session_keybindings(id).await.map(Value::Array)
+        }
     }
 }
 

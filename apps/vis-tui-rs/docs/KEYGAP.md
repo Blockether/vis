@@ -9,6 +9,15 @@ revision is `ad498d85c`. A named route is not a proof of end-to-end parity.
 `MISSING` means that the binary does not implement the reference action.
 Use the tests for positive evidence and the open work at the end for cutover.
 
+## Keyboard replay checks
+
+From `apps/vis-tui-rs`, build with `CARGO_BUILD_JOBS=4 nice -n 10 cargo build -p vis-tui -p tuidiff`.
+Run `bash e2e/check-keys.sh` to compare navigation, palette and local search
+commands in both themes. Run `bash e2e/check-keys.sh sidebar` to see the
+remaining sidebar difference. The dark `sidebar-hidden` frame matches. The
+open frame lacks the reference `Load failed · r retry` row. Both replay logs
+show that this session world has no matching project response.
+
 ## Shared chords
 
 `keymap.clj` reads `schema/keymap.json`; `input.clj:1038,1063,1141` resolves
@@ -26,7 +35,7 @@ are separate from the actions within the bands.
 | `C-x v` (voice) | `keymap.json:44` | `composer/keymap.rs` prefix band |
 | `C-x q` (queue) | `keymap.json:50` | `composer/keymap.rs` prefix band |
 | `C-x t` (agents) | `keymap.json:56` | `composer/keymap.rs` prefix band |
-| `C-x e` (extensions) | `keymap.json:62` | PARTIAL: prefix parser exists; session bindings are not loaded by the shell |
+| `C-x e` (extensions) | `keymap.json:62` | PARTIAL: the shell loads session bindings; test the extension band with a recorded session |
 
 | Key | Action | Clojure contract | Rust route |
 |---|---|---|---|
@@ -55,7 +64,7 @@ are separate from the actions within the bands.
 | `C-x m l` | `cycle-verbosity` | `keymap.json:240` | MISSING: no matching shell action |
 | `C-x m t` | `toggle-thinking-summary` | `keymap.json:247` | MISSING: no matching shell action |
 | `C-x m p` | `providers` | `keymap.json:254` | `shell/runtime.rs::command` → settings |
-| `C-x b f` | `search-open` | `keymap.json:261` | `shell/runtime.rs::find_input` |
+| `C-x b f` | `search-open` | `keymap.json:261` | DONE: `keys-slash/chord-find` |
 | `C-x b j` | `recenter` | `keymap.json:268` | `TranscriptMsg::Latest` |
 | `C-x b z` | `toggle-detail-labels` | `keymap.json:275` | MISSING: no matching shell action |
 | `C-x b Z` | `toggle-zen-mode` | `keymap.json:283` | `shell/runtime.rs::command` |
@@ -87,36 +96,36 @@ list in `shell/palette.rs`; adding a row there does not add a dispatcher.
 
 | Palette ID | Reference | Rust route | Local slash route |
 |---|---|---|---|
-| `show-sessions` | `dialogs.clj:9711` | `shell/surfaces.rs::open_browser` | MISSING: `/show-sessions` local route |
-| `new-session` | `dialogs.clj:9712` | PARTIAL: `network.rs::Feature::CreateSession`; verify startup options and project scope | MISSING: `/new-session` local route |
-| `rename-session` | `dialogs.clj:9713` | `shell/runtime.rs::command` → `session_action` | MISSING: `/rename-session` local route |
+| `show-sessions` | `dialogs.clj:9711` | `shell/surfaces.rs::open_browser` | PARTIAL: `/show-sessions` routes locally; no matching PTY proof |
+| `new-session` | `dialogs.clj:9712` | PARTIAL: `network.rs::Feature::CreateSession`; verify startup options and project scope | PARTIAL: `/new-session` routes locally; no matching PTY proof |
+| `rename-session` | `dialogs.clj:9713` | `shell/runtime.rs::command` → `session_action` | PARTIAL: `/rename-session` routes locally; no matching PTY proof |
 | `fork-session` | `dialogs.clj:9719` | MISSING: no matching shell action | MISSING: `/fork-session` local route |
 | `fork-at-turn` | `dialogs.clj:9724` | MISSING: no matching shell action | MISSING: `/fork-at-turn` local route |
 | `session-metrics` | `dialogs.clj:9729` | MISSING: no matching shell action | MISSING: `/session-metrics` local route |
 | `export-session` | `dialogs.clj:9733` | MISSING: no matching shell action | Not a local alias |
 | `import-session` | `dialogs.clj:9738` | MISSING: no matching shell action | Not a local alias |
-| `archive-session` | `dialogs.clj:9742` | `shell/runtime.rs::command` → `session_action` | MISSING: `/archive-session` local route |
-| `delete-session` | `dialogs.clj:9746` | `shell/runtime.rs::command` → `session_action` | MISSING: `/delete-session` local route |
-| `close-tab` | `dialogs.clj:9750` | `Message::ClosedSession` | MISSING: `/close-tab` local route |
+| `archive-session` | `dialogs.clj:9742` | `shell/runtime.rs::command` → `session_action` | PARTIAL: `/archive-session` routes locally; no matching PTY proof |
+| `delete-session` | `dialogs.clj:9746` | `shell/runtime.rs::command` → `session_action` | PARTIAL: `/delete-session` routes locally; no matching PTY proof |
+| `close-tab` | `dialogs.clj:9750` | `Message::ClosedSession` | PARTIAL: `/close-tab` routes locally; no matching PTY proof |
 | `group-new` | `dialogs.clj:9754` | MISSING: no matching shell action | MISSING: `/group-new` local route |
 | `group-rename` | `dialogs.clj:9758` | MISSING: no matching shell action | MISSING: `/group-rename` local route |
 | `group-recolour` | `dialogs.clj:9762` | MISSING: no matching shell action | MISSING: `/group-recolour` local route |
 | `group-archive` | `dialogs.clj:9766` | MISSING: no matching shell action | MISSING: `/group-archive` local route |
 | `group-delete` | `dialogs.clj:9770` | MISSING: no matching shell action | MISSING: `/group-delete` local route |
-| `search-open` | `dialogs.clj:9774` | `shell/runtime.rs::find_input` | MISSING: `/search-open` local route |
+| `search-open` | `dialogs.clj:9774` | `shell/runtime.rs::find_input` | DONE: `keys-slash/slash-find` and `slash-find-cleared` |
 | `pick-file` | `dialogs.clj:9778` | MISSING: no matching shell action | MISSING: `/pick-file` local route |
-| `toggle-voice-recording` | `dialogs.clj:9782` | `main.rs` → `App::voice_action` | MISSING: `/toggle-voice-recording` local route |
+| `toggle-voice-recording` | `dialogs.clj:9782` | `main.rs` → `App::voice_action` | PARTIAL: `/toggle-voice-recording` routes locally; no matching PTY proof |
 | `toggle-thinking-summary` | `dialogs.clj:9788` | MISSING: no matching shell action | MISSING: `/toggle-thinking-summary` local route |
-| `toggle-all-details` | `dialogs.clj:9793` | MISSING: no matching shell action | MISSING: `/toggle-all-details` local route |
+| `toggle-all-details` | `dialogs.clj:9793` | MISSING: no matching shell action | PARTIAL: `/toggle-all-details` routes locally; no matching PTY proof |
 | `toggle-detail-labels` | `dialogs.clj:9797` | MISSING: no matching shell action | MISSING: `/toggle-detail-labels` local route |
-| `settings` | `dialogs.clj:9801` | `shell/palette.rs` maps to `open-settings` | MISSING: `/settings` local route |
-| `session-settings` | `dialogs.clj:9802` | `shell/runtime.rs::command` → scoped settings | MISSING: `/session-settings` local route |
-| `group-settings` | `dialogs.clj:9806` | `shell/runtime.rs::command` → scoped settings | MISSING: `/group-settings` local route |
-| `project-settings` | `dialogs.clj:9810` | `shell/runtime.rs::command` → scoped settings | MISSING: `/project-settings` local route |
-| `providers` | `dialogs.clj:9814` | `shell/runtime.rs::command` → settings | MISSING: `/providers` local route |
-| `mcp` | `dialogs.clj:9818` | `shell/runtime.rs::command` → settings with MCP focus | MISSING: `/mcp` local route |
+| `settings` | `dialogs.clj:9801` | `shell/palette.rs` maps to `open-settings` | PARTIAL: `/settings` routes locally; no matching PTY proof |
+| `session-settings` | `dialogs.clj:9802` | `shell/runtime.rs::command` → scoped settings | PARTIAL: `/session-settings` routes locally; no matching PTY proof |
+| `group-settings` | `dialogs.clj:9806` | `shell/runtime.rs::command` → scoped settings | PARTIAL: `/group-settings` routes locally; no matching PTY proof |
+| `project-settings` | `dialogs.clj:9810` | `shell/runtime.rs::command` → scoped settings | PARTIAL: `/project-settings` routes locally; no matching PTY proof |
+| `providers` | `dialogs.clj:9814` | `shell/runtime.rs::command` → settings | PARTIAL: `/providers` routes locally; no matching PTY proof |
+| `mcp` | `dialogs.clj:9818` | `shell/runtime.rs::command` → settings with MCP focus | PARTIAL: `/mcp` routes locally; no matching PTY proof |
 | `automations` | `dialogs.clj:9819` | MISSING: no matching shell action | MISSING: `/automations` local route |
-| `toggle-help` | `dialogs.clj:9823` | `shell/runtime.rs::open_help` | MISSING: `/toggle-help` local route |
+| `toggle-help` | `dialogs.clj:9823` | `shell/runtime.rs::open_help` | PARTIAL: `/toggle-help` routes locally; no matching PTY proof |
 | `agent-team` | `screen.clj:1603` | PARTIAL: opens the timeline rather than the team inspector | Not a local alias |
 | `agent-parent` | `screen.clj:1609` | `agent_team/model.rs::breadcrumb` | Not a local alias |
 
@@ -168,7 +177,7 @@ one exists; it does not assert that every mutation runs.
 | `C-h / ?` | `help` | `keymap.clj:522` | `navigator/reducer.rs::help` |
 | `Esc · Tab` | `back` | `keymap.clj:523` | `navigator/reducer.rs::key` blurs the rail |
 | `C-o` | `areas` | `keymap.clj:524` | `shell.rs::update` cycles visible regions |
-| `C-x b w` | `hide` | `keymap.clj:525` | `shell/runtime.rs::command` → `navigator_input` |
+| `C-x b w` | `hide` | `keymap.clj:525` | DONE: `keys-sidebar/sidebar-hidden` (dark). The open frame still differs on project read failure. |
 | `↑ ↓ · C-p C-n` | `rows` | `keymap.clj:526` | `navigator/reducer.rs::move_cursor` |
 | `← →` | `fold` | `keymap.clj:527` | `navigator/reducer.rs::fold` |
 | `PgUp PgDn · Home End` | `jump` | `keymap.clj:528` | `navigator/reducer.rs::key` |
@@ -180,18 +189,18 @@ resolve outside the shared verb registry.
 
 | Keys or input | Reference | Rust route |
 |---|---|---|
-| `C-x p`, `C-x C-p`, `M-x` | `input.clj:586,1063` | `composer/keymap.rs` → `shell/runtime.rs::open_palette` |
+| `C-x p`, `C-x C-p`, `M-x` | `input.clj:586,1063` | DONE: `keys-navigation/prefix-palette`, `control-palette`, and `meta-palette` |
 | `C-x Tab` / reverse Tab | `input.clj:1063` | `shell/runtime.rs::command` → `TranscriptMsg::SetAll` |
 | `C-x s Backspace/Delete` | `input.clj:1038` | `composer/keymap.rs` → `session_action` |
 | `C-x q 1`–`9`, `C-x t 1`–`9` | `input.clj:1038` | PARTIAL: `shell/compose.rs` edits queue row; verify marking and ordering. `shell/surfaces.rs::open_agent` opens team row. |
-| Extension chords, subgroups, case, collisions and reserved keys | `keymap.clj:1–489`; `input.clj:1038`; `screen.clj:10854–11504` | MISSING: `composer/keymap.rs` can represent bindings, but shell neither fetches them nor handles `Action::Run` or `Action::Command`. |
+| Extension chords, subgroups, case, collisions and reserved keys | `keymap.clj:1–489`; `input.clj:1038`; `screen.clj:10854–11504` | PARTIAL: loads and runs the session bindings; `bare_keybinding_command_sends_no_draft_attachments_or_pastes` checks the request. Need a PTY replay with extension bindings. |
 | `C-c`: clear draft, or exit if empty | `input.clj:1141` | `composer.rs::input` → quit or edit |
 | `C-g` / Esc: cancel active mode; otherwise clear draft or interrupt | `input.clj:78,1141`; `screen.clj:11686–11708` | `terminal.rs::normalize_abort` → current owner; `composer.rs` for draft/turn |
 | `C-o`: cycle visible areas | `screen.clj:11702–11709` | `shell.rs::update` |
 | `C-l`, `M->`, `C-End`; `M-<`; PgUp/PgDn, `M-v`/`C-v` | `input.clj:1141` | `composer.rs` → `shell/runtime.rs::command` for transcript recenter, endpoints and viewport-relative paging |
 | `C-a/e/b/f/p/n/k/u/w/d/t`, `M-b/f` and Option-arrows | `input.clj:1141`; Lanterna `TextEditKeymap` | `composer/editor.rs`, `terminal/input.rs`; physical Option sequences still need a terminal test |
 | Enter; Shift/Alt+Enter; Backspace/Delete; arrows; Home/End; history Up/Down | `input.clj:1141` | `composer.rs` and `composer/editor.rs` |
-| Alt+Shift+Up/Down: session navigator | `input.clj:1141` | `composer.rs::key_event` → `show-sessions` → `shell/surfaces.rs::open_browser` |
+| Alt+Shift+Up/Down: session navigator | `input.clj:1141` | DONE: `keys-navigation/alternate-navigator-up` and `alternate-navigator-down` |
 | Tab/reverse Tab: suggestions or contextual focus | `screen.clj:10854–11504`; `human_input.clj:556` | PARTIAL: `composer.rs` owns slash completion; contextual focus depends on the active surface. |
 | Attachment focus: arrows, Tab/reverse Tab, Enter, Delete/Backspace, Esc | `screen.clj:11628–11637` | PARTIAL: `composer.rs` has focus navigation and deletion; the shell drops `InspectAttachment` from Enter. |
 | Find: Enter / `C-n`, `C-p`, `M-c`, Backspace, text, paste, Esc | `screen.clj:11545–11570` | `shell/runtime.rs::find_input`; `find_owns_emacs_keys_and_clears_on_abort` |

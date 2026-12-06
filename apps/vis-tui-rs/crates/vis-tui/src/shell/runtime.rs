@@ -28,6 +28,7 @@ use crate::{
 #[derive(Default)]
 pub struct Runtime {
     pub prompt: Prompt,
+    pub local_command_session: Option<String>,
     pub dialogs: DialogsState,
     pub browser: BrowserState,
     pub navigator: NavigatorState,
@@ -109,6 +110,16 @@ impl Runtime {
             self.background = Background::default();
         }
         self.sync_layers(app, now);
+        // The reference leaves the completed alias visible until its dialog closes.
+        if self.dialogs.top().is_none()
+            && let Some(id) = self.local_command_session.take()
+        {
+            self.prompt.clear_local_command(&id);
+            messages.push(Message::Session {
+                id,
+                action: SessionMsg::ClearDraft,
+            });
+        }
         messages
     }
 
@@ -144,6 +155,41 @@ impl Runtime {
                 axis_marks: &|_| Vec::new(),
             },
         }
+    }
+
+    pub fn composer_action(
+        &mut self,
+        sid: Option<&str>,
+        action: crate::composer::keymap::Action,
+        now: u64,
+    ) -> Input {
+        use crate::composer::keymap::Action;
+        let mut input = Input::default();
+        match action {
+            Action::Verb(verb) => input.command = Some(verb),
+            Action::Command(text) => {
+                if let Some(sid) = sid {
+                    input.messages.push(Message::Session {
+                        id: sid.into(),
+                        action: self.prompt.bare_command(text, now),
+                    });
+                }
+            }
+            Action::Run(binding) => {
+                if let (Some(sid), Some(extension), Some(key)) =
+                    (sid, binding["extension"].as_str(), binding["key"].as_str())
+                {
+                    input.requests.push(Feature::RunKeybinding {
+                        sid: sid.into(),
+                        extension: extension.into(),
+                        key: key.into(),
+                        group: binding["group"].as_str().map(str::to_owned),
+                        label: binding["label"].as_str().unwrap_or(key).into(),
+                    });
+                }
+            }
+        }
+        input
     }
 
     pub fn open_help(&mut self) {
