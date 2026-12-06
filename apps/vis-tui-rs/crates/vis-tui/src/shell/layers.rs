@@ -28,6 +28,33 @@ use super::{
 };
 
 impl Runtime {
+    /// Fast ticks animate live views; slow ticks update visible team clocks.
+    pub fn visible_motion(&self, sid: &str, now: u64) -> (bool, bool) {
+        if self.dialogs.is_active() {
+            return (false, false);
+        }
+        let live = self.live.get(sid).is_some_and(|state| {
+            state.panes.iter().any(|pane| {
+                let shown = if pane.placement() == "panel" {
+                    self.live_panel
+                        && !state.panel.folded.contains(pane.id())
+                        && state.panel.tab.as_ref().is_none_or(|tab| {
+                            live_views::layout::flat(&pane.view["extension"]) == *tab
+                        })
+                } else {
+                    pane.viewer
+                };
+                shown && pane.animates(now as i64)
+            })
+        });
+        let team = self.team.docks.get(sid).is_some_and(|dock| {
+            self.clocks.iter().any(|clock| clock.busy_since.is_some())
+                || (dock.mode != agent_team::dock::Mode::Folded
+                    && self.agents.iter().any(|agent| agent.busy_since.is_some()))
+        });
+        (live, team)
+    }
+
     pub fn sync_layers(&mut self, app: &App, now: u64) {
         let now = now as i64;
         let sid = app.active_session().map(|session| session.id.clone());
@@ -589,7 +616,7 @@ impl Runtime {
             if state.form.is_some() {
                 live_views::render_band(area, buf, state, palette, prompt);
             } else {
-                let painted = paint::band(area, buf, &state.panes, palette, prompt, state.now_ms);
+                let painted = paint::band(area, buf, &state.panes, palette, prompt, now as i64);
                 self.live_band_area = painted.rows.map(|(top, bottom)| {
                     Rect::new(
                         area.x,
@@ -624,19 +651,6 @@ impl Runtime {
                         },
                     );
                 }
-            }
-            if self.live_panel && layout.area(Slot::Panel).is_empty() {
-                let geo = live_views::panel_geometry(full.width);
-                let panel = Rect::new(full.x + geo.left, full.y, geo.width, full.height);
-                let painted = paint::panel(
-                    panel,
-                    buf,
-                    &state.panes,
-                    &state.panel,
-                    palette,
-                    state.now_ms,
-                );
-                apply_live_paint(state, hits, painted);
             }
         }
         let notices = &self.team.notifications;
@@ -721,6 +735,38 @@ mod tests {
     use crate::state::ViewMsg;
     use serde_json::json;
     use vis_tui_wire::model::Session;
+
+    #[test]
+    fn motion_ticks_stop_for_hidden_panes_and_dialogs() {
+        let mut runtime = Runtime::default();
+        let pane = live_views::Pane::opened(json!({
+            "id":"v", "placement":"panel", "extension":"sample", "nodes":[
+                {"id":"board", "type":"canvas", "cards":[{"id":"card", "animation":"pulse"}]}
+            ]
+        }));
+        runtime.live.entry("s".into()).or_default().panes.push(pane);
+        assert_eq!(runtime.visible_motion("s", 0), (false, false));
+        runtime.live_panel = true;
+        assert_eq!(runtime.visible_motion("s", 0), (true, false));
+
+        let state = runtime.live.get_mut("s").unwrap();
+        state.panel.folded.insert("v".into());
+        assert_eq!(runtime.visible_motion("s", 0), (false, false));
+        let state = runtime.live.get_mut("s").unwrap();
+        state.panel.folded.clear();
+        state.panel.tab = Some("other".into());
+        assert_eq!(runtime.visible_motion("s", 0), (false, false));
+
+        runtime.live.get_mut("s").unwrap().panel.tab = None;
+        runtime.team.docks.entry("s".into()).or_default();
+        runtime.clocks.push(agent_team::model::TeamClock {
+            busy_since: Some(0),
+            ..Default::default()
+        });
+        assert_eq!(runtime.visible_motion("s", 0), (true, true));
+        runtime.open_help();
+        assert_eq!(runtime.visible_motion("s", 0), (false, false));
+    }
 
     #[test]
     fn live_log_search_owns_the_prompt_and_escape_does_not_interrupt() {

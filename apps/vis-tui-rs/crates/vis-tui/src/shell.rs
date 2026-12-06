@@ -20,8 +20,9 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, Mou
 use ratatui::{
     buffer::Buffer,
     layout::{Position, Rect},
+    style::Color,
 };
-use vis_tui_theme::Palette;
+use vis_tui_theme::{Palette, mix_color};
 use vis_tui_width::width;
 
 use footer::Footer;
@@ -235,19 +236,25 @@ pub fn render(
     let side = features.shows(Slot::Sidebar);
     let panel_open = features.shows(Slot::Panel);
     let overlay = features.shows(Slot::Overlay);
-    let (sidebar, base_chat, panel) = layout::split_width(
-        area,
-        if side && !overlay {
-            features.size(Slot::Sidebar, area)
-        } else {
-            0
-        },
-        if panel_open && !overlay {
-            features.size(Slot::Panel, area)
-        } else {
-            0
-        },
+    let rail = if side && !overlay {
+        features.size(Slot::Sidebar, area)
+    } else {
+        0
+    };
+    let available = Rect::new(
+        area.x + rail,
+        area.y,
+        area.width.saturating_sub(rail),
+        area.height,
     );
+    let panel_width = if panel_open && !overlay {
+        features.size(Slot::Panel, available).min(available.width)
+    } else {
+        0
+    };
+    let docked = available.width.saturating_sub(panel_width) >= 60;
+    let (sidebar, base_chat, panel) =
+        layout::split_width(area, rail, if docked { panel_width } else { 0 });
     let chat = if model.zen {
         layout::zen_column(base_chat)
     } else {
@@ -284,7 +291,17 @@ pub fn render(
         },
     );
     layout.sidebar = sidebar;
-    layout.panel = panel;
+    layout.panel = if docked {
+        panel
+    } else {
+        let transcript = layout.area(Slot::Transcript);
+        Rect::new(
+            available.right() - panel_width,
+            transcript.y,
+            panel_width,
+            transcript.height,
+        )
+    };
     layout.overlay = area;
 
     let mut hits = HitMap::default();
@@ -359,6 +376,9 @@ pub fn render(
                 }
             }
         }
+        if !layout.panel.is_empty() {
+            fade_panel_focus(buf, area, &layout, state.focus, palette);
+        }
         cursor = features
             .foreground(&layout, buf, &mut hits, palette)
             .or(cursor);
@@ -374,6 +394,41 @@ pub fn render(
         overlay_active: overlay,
         sidebar_active: side,
         panel_active: panel_open,
+    }
+}
+
+fn fade_panel_focus(
+    buf: &mut Buffer,
+    area: Rect,
+    layout: &Layout,
+    focus: Focus,
+    palette: &dyn Palette,
+) {
+    let terminal = palette.color("terminal-bg").unwrap_or_default();
+    let text = palette.color("text-fg").unwrap_or_default();
+    for pos in area.intersection(buf.area).positions() {
+        let owner = if layout.sidebar.contains(pos) {
+            Focus::Sidebar
+        } else if layout.panel.contains(pos) {
+            Focus::Panel
+        } else {
+            Focus::Chat
+        };
+        if owner != focus {
+            let cell = &mut buf[pos];
+            let bg = if cell.bg == Color::Reset {
+                terminal
+            } else {
+                cell.bg
+            };
+            let fg = if cell.fg == Color::Reset {
+                text
+            } else {
+                cell.fg
+            };
+            cell.fg = mix_color(fg, bg, 0.45);
+            cell.bg = mix_color(bg, terminal, 0.25);
+        }
     }
 }
 

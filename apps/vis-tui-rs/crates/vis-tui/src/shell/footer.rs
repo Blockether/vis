@@ -533,7 +533,9 @@ fn draw_lane(
             text(buf, area, x, sep, ink(ctx.palette, "footer-fg-muted"));
             x += width(sep);
         }
-        if let Some(action) = &span.action {
+        if let Some(action) = &span.action
+            && !matches!(action, Action::Background)
+        {
             button(buf, area, x, &span.label, action.clone(), ctx);
         } else {
             let style = ink(ctx.palette, span.fg);
@@ -544,6 +546,15 @@ fn draw_lane(
                 &span.label,
                 if span.bold { bold(style) } else { style },
             );
+            if let Some(action) = &span.action {
+                let bounds = Rect::new(
+                    area.x.saturating_add(x as u16),
+                    area.y,
+                    width(&span.label) as u16,
+                    area.height,
+                );
+                ctx.hits.register(bounds.intersection(area), action.clone());
+            }
         }
         x += width(&span.label);
         previous = Some(*span);

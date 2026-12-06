@@ -36,6 +36,7 @@ struct PromptView<'a> {
     app: &'a App,
     now_ms: u64,
     pointer: Option<Position>,
+    panel_focused: bool,
     shown: bool,
     queued: Vec<queue::Row>,
 }
@@ -62,10 +63,7 @@ impl Features for PromptView<'_> {
             Slot::Sidebar => {
                 navigator::geometry(area, &self.runtime.navigator).map_or(0, |g| g.rail.width)
             }
-            Slot::Panel => {
-                let geo = live_views::panel_geometry(area.width);
-                if geo.docked { geo.width } else { 0 }
-            }
+            Slot::Panel => live_views::panel_geometry(area.width).width,
             Slot::Composer => composer::height(
                 area.width,
                 (area.height / 3).max(1),
@@ -138,13 +136,14 @@ impl Features for PromptView<'_> {
             Slot::Panel => {
                 let session = self.app.active_session()?;
                 let state = self.runtime.live.get_mut(&session.id)?;
+                state.panel.focused = self.panel_focused;
                 let painted = live_views::paint::panel(
                     area,
                     buf,
                     &state.panes,
                     &state.panel,
                     palette,
-                    state.now_ms,
+                    self.now_ms as i64,
                 );
                 shell::layers::apply_live_paint(state, hits, painted);
                 None
@@ -187,7 +186,7 @@ impl Features for PromptView<'_> {
             Slot::Dock => {
                 let session = self.app.active_session()?;
                 let chords = self.runtime.chords();
-                let input = self.runtime.team_input(
+                let mut input = self.runtime.team_input(
                     &session.id,
                     session
                         .active_turn
@@ -196,6 +195,7 @@ impl Features for PromptView<'_> {
                     &chords,
                     self.now_ms,
                 );
+                input.dock.max_lines = Some(usize::from(area.height));
                 for hit in agent_team::render(area, buf, &self.runtime.team, &input, palette) {
                     hits.register(hit.bounds, Action::Dock(hit.action));
                 }
@@ -210,6 +210,15 @@ impl Features for PromptView<'_> {
                     let hovered = self
                         .pointer
                         .is_some_and(|p| runtime.painted.close.contains(p));
+                    // Lanterna's help host changes the paper without resetting the
+                    // graphics ink left by the jump control painted before it.
+                    let jump_visible = self
+                        .app
+                        .active_session()
+                        .and_then(|session| runtime.transcript.get(&session.id))
+                        .and_then(|state| state.remaining_message_count())
+                        .is_some();
+                    let ink = if jump_visible { "button-fg" } else { "text-fg" };
                     let (layout, scroll) = dialogs::components::render_help(
                         area,
                         buf,
@@ -218,7 +227,7 @@ impl Features for PromptView<'_> {
                         dialogs::components::HelpChrome {
                             hovered,
                             metrics,
-                            paper_ink: palette.color("text-fg").unwrap_or_default(),
+                            paper_ink: palette.color(ink).unwrap_or_default(),
                         },
                         palette,
                     );
@@ -416,6 +425,7 @@ pub fn draw(
             app,
             now_ms,
             pointer: host.pointer,
+            panel_focused: host.focus == shell::Focus::Panel,
             shown: app.opened.is_some() && !host.session_picker,
             queued: session
                 .into_iter()
