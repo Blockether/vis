@@ -3,12 +3,12 @@
   (:require [charred.api :as json]
             [clojure.java.io :as io]
             [clojure.string :as str]
+            [com.blockether.vis.internal.util :as util]
             [com.blockether.vis.native-binary-test :as native]
             [com.blockether.vis.native-speech-startup-test :as startup]
             [lazytest.core :refer [defdescribe expect it]])
   (:import [com.sun.net.httpserver HttpServer]
            [java.io File]
-           [java.net ServerSocket]
            [java.util.concurrent TimeUnit]))
 
 (defdescribe
@@ -118,16 +118,15 @@
               "ext = vis.Extension(name='record-subscription', alias='records', description='Native record fixture')\nenabled = ext.setting('native_feature', label='Native feature', default=False, scopes=['global', 'session'])\n"
               "@dataclass(frozen=True)\nclass CreatedIssue:\n    url: str\n"
               "@dataclass(frozen=True)\nclass Results:\n    items: tuple[CreatedIssue, ...]\n"
-              "def find() -> Results:\n" "    \"Return the fixture records.\"\n"
+              "def find() -> Results:\n"
+              "    \"Return the fixture records.\"\n"
               "    assert enabled.get() is False\n"
-               "    from pathlib import Path\n"
-               "    package = Path(vis.__file__).parent\n"
-               "    assert package == Path("
-               (json/write-json-str
-                 (#'native/installed-sdk-dir dir)
-                 :escape-slash false)
-               "), package\n"
-               "    assert (package / '_data/schema/gateway.json').is_file()\n"
+              "    from pathlib import Path\n"
+              "    package = Path(vis.__file__).parent\n"
+              "    assert package == Path("
+              (json/write-json-str (#'native/installed-sdk-dir dir) :escape-slash false)
+              "), package\n"
+              "    assert (package / '_data/schema/gateway.json').is_file()\n"
               "    return Results((CreatedIssue('https://gateway.example.com/240'),))\n"
               "def _render(*, result, error, **_):\n"
               "    summary = str(error) if error else f'{len(result.items)} records'\n"
@@ -193,15 +192,14 @@
       (try
         (spit (io/file home "vis.yml") "{}\n")
         (spit (io/file packages "cwd.pth") (str (.getCanonicalPath home) "\n"))
-        (let [metadata
-              (io/file packages "editable-0.0.1.dist-info/direct_url.json")]
-
+        (let [metadata (io/file packages "editable-0.0.1.dist-info/direct_url.json")]
           (io/make-parents metadata)
           (spit metadata
                 (json/write-json-str {:dir_info {:editable true}
                                       :url (str (.toURI (.getCanonicalFile home)))}))
           (doseq [root [home entries]
                   :let [shadow (io/file root "blockether/vis/__init__.py")]]
+
             (io/make-parents shadow)
             (spit shadow "raise AssertionError('An import root shadowed the bundled SDK')\n")))
         (doseq [name names]
