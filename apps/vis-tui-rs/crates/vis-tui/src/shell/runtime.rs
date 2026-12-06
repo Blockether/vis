@@ -85,6 +85,7 @@ impl Input {
 
 impl Runtime {
     pub fn sync(&mut self, app: &App, now: u64) -> Vec<Message> {
+        self.navigator.now_ms = now as i64;
         self.prompt.sync(app);
         let mut messages = Vec::new();
         if let Some(session) = app.active_session() {
