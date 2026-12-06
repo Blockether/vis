@@ -601,7 +601,7 @@ impl SessionState {
                     if !attachments.is_empty() {
                         row.draft.attachments = attachments;
                     }
-                    self.draft.append(row.draft);
+                    self.draft.append_queued(row.draft);
                 }
             }
             EventAction::QueueMoved(order) => self.queue.remote_order(&order),

@@ -340,7 +340,7 @@ fn queue_delete_restores_sibling_words_once_into_the_owner_draft() {
     let event = json!({"type":"turn.queued.deleted","turn_id":"q","reason":"cancelled","request":"from sibling","attachments":[{"id":"img"}]});
     push(&mut app, event.clone(), 1);
     push(&mut app, event, 2);
-    assert_eq!(session(&app).draft.text, "typing\nfrom sibling");
+    assert_eq!(session(&app).draft.text, "typing\n\nfrom sibling");
     assert_eq!(session(&app).draft.attachments, [json!({"id":"img"})]);
     assert!(!app.active_session().unwrap().draft.is_dirty());
 }
@@ -584,7 +584,7 @@ fn check_cancel_returns_owned_queue(event_first: bool) {
     assert_eq!(app.notices.len(), 1);
     assert_eq!(app.notices[0]["text"], "Queue restored to input — not sent");
     assert_eq!(app.notices[0]["ttl_ms"], 2000);
-    assert_eq!(session(&app).draft.text, "still typing\nmine");
+    assert_eq!(session(&app).draft.text, "still typing\n\nmine");
     assert_eq!(session(&app).queue.rows.len(), 1);
     assert_eq!(session(&app).turns[0].request, "keep in transcript");
     assert!(!session(&app).is_loading());
