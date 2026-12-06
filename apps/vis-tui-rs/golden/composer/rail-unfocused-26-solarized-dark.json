@@ -1,0 +1,26 @@
+{
+  "format": "vis-tui-grid/1",
+  "id": "rail-unfocused-26-solarized-dark",
+  "cols": 26,
+  "rows": 14,
+  "theme": "solarized-dark",
+  "source": {"input":"golden/composer/inputs/rail-unfocused.json","renderer":"com.blockether.vis.tui.composer-image-references-test/paint-composer!"},
+  "palette": {"border-fg":"#586e75","box-bg":"#002b36","box-fg":"#cfd6d6","code-block-bg":"#073642","code-block-fg":"#93a1a1","code-border-fg":"#586e75","dialog-bg":"#002b36","dialog-border":"#68838b","dialog-fg":"#cfd6d6","dialog-hint":"#9eabb1","dialog-hint-key":"#93a1a1","dialog-title-bg":"#586e75","dialog-title-fg":"#fdf6e3","header-active-tab-accent":"#2aa198","header-active-tab-bg":"#268bd2","header-active-tab-fg":"#001f27","input-field-bg":"#073642","link-chrome-hover-fg":"#50a2db","queue-button-bg":"#284b54","terminal-bg":"#002b36","text-fg":"#cfd6d6"},
+  "styles": [{"bg":"#002b36","fg":"#68838b"},{"bg":"#002b36","fg":"#cfd6d6"},{"bg":"#93a1a1","bold":true,"fg":"#002b36"},{"bg":"#002b36","fg":"#586e75"},{"bg":"#073642","bold":true,"fg":"#cfd6d6"}],
+  "lines": [
+    [["\u250c\u2500 Attachments \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2510",0]],
+    [["\u2502",0],["  IMAGE #1  dia",1],[" Remove ",2],[" \u2502",0]],
+    [["\u2502",0],["  PDF  requirem",1],[" Remove ",2],[" \u2502",0]],
+    [["\u2502",0],["  AUDIO  notes.",1],[" Remove ",2],[" \u2502",0]],
+    [["\u2514\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2518",0]],
+    [["\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",3]],
+    [["  Compare ",1],["[IMAGE #1]",4],[" wit  ",1]],
+    [["  h ",1],["[IMAGE #2]",4],["            ",1]],
+    [["  ",1],["[Pasted #1: 2 lines, 2",4],["  ",1]],
+    [["  ",1],["2 B]",4],["                    ",1]],
+    [["\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",3]],
+    [["                          ",1]],
+    [["                          ",1]],
+    [["                          ",1]]
+  ]
+}

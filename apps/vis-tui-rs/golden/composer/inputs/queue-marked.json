@@ -1,0 +1,1 @@
+{"id":"queue-marked","kind":"queue","queue":{"pending":[{"text":"first queued message","turn-id":"t1","deliver":"next_iteration"},{"text":"\/help","turn-id":"t2","deliver":"next_iteration"},{"text":"local only","unsent?":true,"deliver":"next_iteration"},{"text":"third queued message","turn-id":"t3","deliver":"next_iteration"}],"running?":true,"session-id":"s1"}}

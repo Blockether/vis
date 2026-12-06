@@ -1,0 +1,26 @@
+{
+  "format": "vis-tui-grid/1",
+  "id": "files-scroll-130-blockether-light",
+  "cols": 130,
+  "rows": 14,
+  "theme": "blockether-light",
+  "source": {"input":"golden/composer/inputs/files-scroll.json","renderer":"com.blockether.vis.tui.render/draw-slash-command-suggestions!"},
+  "palette": {"border-fg":"#8c857a","box-bg":"#faf3eb","box-fg":"#262626","code-block-bg":"#f2ebdf","code-block-fg":"#262626","code-border-fg":"#8c857a","dialog-bg":"#faf3eb","dialog-border":"#3f3f3f","dialog-fg":"#262626","dialog-hint":"#625d57","dialog-hint-key":"#3f3f3f","dialog-title-bg":"#3f3f3f","dialog-title-fg":"#faf3eb","header-active-tab-accent":"#f0ad00","header-active-tab-bg":"#ffc420","header-active-tab-fg":"#261e00","input-field-bg":"#fffdf8","link-chrome-hover-fg":"#b47800","queue-button-bg":"#d2cdc5","terminal-bg":"#faf3eb","text-fg":"#262626"},
+  "styles": [{"bg":"#3f3f3f","fg":"#faf3eb"},{"bg":"#3f3f3f","bold":true,"fg":"#faf3eb"},{"bg":"#faf3eb","fg":"#262626"},{"bg":"#f2ebdf","fg":"#262626"},{"bg":"#faf3eb","fg":"#625d57","italic":true},{"bg":"#faf3eb","fg":"#3f3f3f"},{"bg":"#faf3eb","bold":true,"fg":"#262626","reverse":true},{"bg":"#faf3eb","bold":true,"fg":"#262626","italic":true,"reverse":true},{"bg":"#faf3eb","fg":"#8c857a"}],
+  "lines": [
+    [[" ",0],["Files",1],["                                              ",0],["\u2191\u2193/wheel",1],[" select                                              ",0],["Enter/Tab",1],[" attach ",0]],
+    [[" ",2],[" src/file09.rs ",3],["                                                                                                 ",2],["1 KB \u00b7 now \u00b7 M",4],["  ",2],["\u2502",5]],
+    [[" ",2],[" src/file10.rs ",3],["                                                                                                 ",2],["1 KB \u00b7 now \u00b7 M",4],["  ",2],["\u2502",5]],
+    [[" ",2],[" src/file11.rs ",3],["                                                                                                 ",2],["1 KB \u00b7 now \u00b7 M",4],["  ",2],["\u2502",5]],
+    [["  src/file12.rs                                                                                                  ",6],["1 KB \u00b7 now \u00b7 M",7],["  ",6],["\u2502",5]],
+    [[" ",2],[" src/file13.rs ",3],["                                                                                                 ",2],["1 KB \u00b7 now \u00b7 M",4],["  ",2],["\u2588",5]],
+    [[" ",2],[" src/file14.rs ",3],["                                                                                                 ",2],["1 KB \u00b7 now \u00b7 M",4],["  ",2],["\u2502",5]],
+    [[" ",2],[" src/file15.rs ",3],["                                                                                                 ",2],["1 KB \u00b7 now \u00b7 M",4],["  ",2],["\u2502",5]],
+    [["\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",8]],
+    [["  Edit @sr                                                                                                                        ",2]],
+    [["                                                                                                                                  ",2]],
+    [["                                                                                                                                  ",2]],
+    [["                                                                                                                                  ",2]],
+    [["\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",8]]
+  ]
+}
