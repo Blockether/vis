@@ -6,6 +6,7 @@ wait-text "Prepare sample" 15000
 sleep 400
 snap live-canvas-open-120
 resize 80 24
+wait-text "#a43e2fd6" 15000
 sleep 350
 snap live-canvas-open-80
 resize 120 40
@@ -13,6 +14,7 @@ wait-text "Read sample" 15000
 sleep 400
 snap live-canvas-read-120
 resize 80 24
+wait-text "#a43e2fd6" 15000
 sleep 350
 snap live-canvas-read-80
 resize 120 40
@@ -20,5 +22,6 @@ wait-text "Review sample" 15000
 sleep 400
 snap live-canvas-review-120
 resize 80 24
+wait-text "#a43e2fd6" 15000
 sleep 350
 snap live-canvas-review-80
