@@ -21,10 +21,10 @@ snap unfolded-project
 keys End
 wait-idle 500
 snap last-row
-keys " "
+keys " " Up
 wait-idle 500
 snap selected-session
-keys " " PageUp
+keys Down " " PageUp
 wait-idle 500
 snap page-up
 keys PageDown
