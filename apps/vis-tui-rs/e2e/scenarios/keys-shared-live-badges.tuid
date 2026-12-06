@@ -7,7 +7,7 @@ keys C-x b
 wait-text "C-x b — View" 15000
 keys z
 wait-text "Jump to fold" 15000
-wait-idle 500
+tick 250
 snap badges
 keys a
 keys C-x b
@@ -22,5 +22,5 @@ keys C-x b
 wait-text "C-x b — View" 15000
 keys z
 wait-text "Jump to fold" 15000
-wait-idle 500
+tick 250
 snap receipt-badges
