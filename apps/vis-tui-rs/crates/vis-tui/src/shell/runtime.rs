@@ -51,6 +51,8 @@ pub struct Runtime {
     pub seen_notices: BTreeSet<String>,
     pub live: BTreeMap<String, LiveViewsState>,
     pub live_panel: bool,
+    pub transcript_map: Option<(String, crate::apps::AppsState)>,
+    pub(super) live_control: Option<super::live_keys::LiveControl>,
     pub(super) log_search_request: u64,
     pub live_band_area: Option<Rect>,
     pub agents: Vec<Agent>,
@@ -247,6 +249,13 @@ impl Runtime {
     }
 
     pub fn overlay_input(&mut self, event: Event, now: u64) -> Input {
+        if self
+            .dialogs
+            .top()
+            .is_some_and(|m| m.id == super::live_keys::TRANSCRIPT_MAP)
+        {
+            return self.transcript_map_input(event);
+        }
         if self
             .dialogs
             .top()

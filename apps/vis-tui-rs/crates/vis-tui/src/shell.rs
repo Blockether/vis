@@ -13,6 +13,7 @@ pub mod model_keys;
 pub mod paint;
 mod palette;
 pub(crate) mod palette_action;
+pub(crate) mod live_keys;
 pub mod paths;
 mod prefix;
 pub mod runtime;

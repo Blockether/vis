@@ -389,6 +389,9 @@ impl Runtime {
     }
 
     pub fn finish_dialog(&mut self, id: &str, result: DialogResult) -> Input {
+        if id == super::live_keys::CONTROLS {
+            return self.finish_live_controls(result);
+        }
         if id == super::attachment_keys::ID {
             return self.finish_file_picker(result);
         }
