@@ -561,11 +561,11 @@ impl Runtime {
         let Some(session) = app.active_session() else {
             return;
         };
-        let sent = session
-            .turns
-            .iter()
-            .flat_map(|t| t.attachments.iter().cloned())
-            .collect();
+        let sent = super::attachment_keys::session_pictures(
+            session,
+            self.transcript.get(&session.id),
+            true,
+        );
         self.inspector_session = Some(session.id.clone());
         let (produced, error) = match artifacts {
             Ok(rows) => (rows, None),

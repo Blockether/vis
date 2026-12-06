@@ -11,7 +11,7 @@ use crate::{
         self, Dialog, DialogResult, DialogsMsg, Item, Key, Modal, PickMode, Picker, PickerOptions,
     },
     media::{
-        self, MediaMsg, Surface,
+        self, MediaMsg,
         artifact_inspector::{InspectorAction, InspectorMsg, Source},
     },
     network::Feature,
@@ -224,40 +224,11 @@ impl Runtime {
         sid: &str,
         result: Result<Vec<Value>, String>,
     ) -> Input {
-        let Some(session) = app.active_session().filter(|s| s.id == sid) else {
-            return Input::default();
-        };
-        if self.dialogs.is_active() {
+        if self.dialogs.is_active() || app.active_session().is_none_or(|session| session.id != sid)
+        {
             return Input::default();
         }
-        let (mut produced, error) = match result {
-            Ok(rows) => (rows, None),
-            Err(_) => (Vec::new(), Some("Artifact index unavailable".into())),
-        };
-        produced.retain(|row| row["media_type"] != "application/vnd.vis.mcp-app+json");
-        let sent = session_pictures(session, self.transcript.get(sid), true);
-        media::update(
-            &mut self.media,
-            MediaMsg::ShowInspector {
-                staged: session.draft.attachments.clone(),
-                sent,
-                produced,
-                error,
-            },
-        );
-        if let Surface::Inspector(state) = &self.media.surface {
-            let mut modal = Modal::new("media", "Attachments", Dialog::Custom);
-            let area = self.dialogs.area;
-            modal.host.content_width = Some(self.dialogs.metrics.default_width(area.width));
-            modal.host.content_height = Some(
-                state
-                    .line_count()
-                    .max(3)
-                    .min(usize::from(area.height.saturating_sub(8).max(3))),
-            );
-            self.inspector_session = Some(sid.into());
-            dialogs::update(&mut self.dialogs, DialogsMsg::Open(modal));
-        }
+        self.show_inspector(app, result);
         Input {
             repaint: true,
             ..Input::default()
@@ -414,7 +385,7 @@ fn saved_picture(session: &str, turn: &str, row: &Value) -> Option<Value> {
     )
 }
 
-fn session_pictures(
+pub(super) fn session_pictures(
     session: &SessionState,
     transcript: Option<&crate::transcript::TranscriptState>,
     sent_only: bool,
