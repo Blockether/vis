@@ -69,6 +69,10 @@ pub enum Reply {
         sessions: Vec<String>,
         index: usize,
     },
+    SidebarExport {
+        session: String,
+        index: usize,
+    },
     BrowserPage {
         generation: u64,
     },
@@ -1178,6 +1182,7 @@ pub fn update(state: &mut NavigatorState, msg: NavigatorMsg) -> Vec<Effect> {
                             clear_session(state, id);
                             effects.push(Effect::SessionDeleted(id.to_owned()));
                         }
+
                     }
                     Mutation::CreateProject { .. }
                     | Mutation::EnsureProject { .. }

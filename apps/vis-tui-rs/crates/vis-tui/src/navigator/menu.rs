@@ -544,10 +544,15 @@ pub(super) fn command_effects(state: &NavigatorState, command: Command) -> Vec<E
             },
             reply: super::Reply::Metrics { session: id },
         }],
-        (Verb::Export, Target::Session { id, .. }) => vec![Effect::Dialog(Dialog::Export {
-            session: id,
-            title: label,
-        })],
+        (Verb::Export, Target::Session { id, .. }) => vec![Effect::Query {
+            query: Query::Inspect {
+                session: id.clone(),
+            },
+            reply: super::Reply::SidebarExport {
+                session: id,
+                index: state.index,
+            },
+        }],
         (Verb::Recolor, target @ Target::Group { .. }) => {
             vec![Effect::Dialog(Dialog::Recolor { target })]
         }

@@ -159,6 +159,9 @@ use the same IDs for the two newly created sessions.
 restore, and delete. The recordings include the saved session updates.
 `e2e/check-sidebar.sh panel` uses the live-canvas world from `cdbc91e91`
 and the shared side-panel code from `tuirs/keygap5` (`7db455854`).
+`e2e/check-sidebar.sh export` uses the shared transfer worker and capture
+scripts from `01e2ed3ff` and `73577cbd5`. Both clients get the same saved
+ATIF bytes from the gateway.
 
 | Key | Action | Reference | Rust route |
 |---|---|---|---|
@@ -174,7 +177,7 @@ and the shared side-panel code from `tuirs/keygap5` (`7db455854`).
 | `m` | `move` | `keymap.clj:504` | PARTIAL: `keys-sidebar-groups/filter-group` and `grouped` compare selected-session moves in both themes; partial failure and creating the destination from the picker are not tested |
 | `u` | `ungroup` | `keymap.clj:505` | DONE: `keys-sidebar-groups/ungrouped` moves the row back to Sessions and keeps it focused in both themes |
 | `d` | `details` | `keymap.clj:506` | DONE: `keys-sidebar-inspection/metrics` and `metrics-end` compare the list and scroll result in both themes |
-| `e` | `export` | `keymap.clj:507` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
+| `e` | `export` | `keymap.clj:507` | DONE: `keys-sidebar-export` compares the picker, notice, and ATIF file bytes in both themes |
 | `i` | `import` | `keymap.clj:508` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
 | `f` | `star` | `keymap.clj:509` | DONE: `keys-sidebar-star/starred` checks the saved row moves to the start of Sessions and gets a star in both themes |
 | `R` | `rename` | `keymap.clj:510` | DONE: `keys-sidebar-lifecycle`; rename-session and renamed-session compare in both themes |

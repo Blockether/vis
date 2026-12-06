@@ -1,0 +1,13 @@
+# Export the saved row without changing the open tab.
+wait-text "Scratch pad" 120000
+wait-idle 500
+keys C-x b w
+wait-text "Audit the sample" 15000
+keys End e
+wait-text "Export session as…" 15000
+wait-idle 500
+snap export-format
+keys a
+wait-text "Exported as ATIF (.json)" 15000
+wait-idle 500
+snap exported-atif

@@ -30,7 +30,7 @@ capture() (
 )
 
 for name in "$@"; do
-  mode=session
+  mode=session save_artifacts=0
   case "$name" in
     focus) reference='' candidate='' ;;
     panel) reference='' candidate='' mode=live-canvas ;;
@@ -39,12 +39,18 @@ for name in "$@"; do
     # The clients send a different number of conditional reads between writes.
     groups|inspection|project|lifecycle) reference="e2e/worlds/keys-sidebar-$name.json" candidate="e2e/worlds/keys-sidebar-$name-rust.json" ;;
     new-project) reference=e2e/worlds/keys-sidebar-project.json candidate=e2e/worlds/keys-sidebar-project-rust.json ;;
+    export) reference=e2e/worlds/keys-sidebar-export.json candidate=e2e/worlds/keys-sidebar-export-rust.json save_artifacts=1 ;;
     *) printf 'Unknown sidebar scenario: %s\n' "$name" >&2; exit 2 ;;
   esac
   export TUIDIFF_SCENARIO="e2e/scenarios/keys-sidebar-$name.tuid"
   for theme in dark light; do
+    export TUIDIFF_SAVE_ARTIFACTS=$save_artifacts
     capture reference "$theme" "$out/$name-$theme-reference" "$reference" "$mode"
     capture candidate "$theme" "$out/$name-$theme-rust" "$candidate" "$mode"
     "$tuidiff" compare "$out/$name-$theme-reference" "$out/$name-$theme-rust"
+    if [[ "$save_artifacts" = 1 ]]; then
+      file="home/Downloads/Vis Artifacts/audit-the-sample-0d3140a1.json"
+      cmp -- "$out/$name-$theme-reference/$file" "$out/$name-$theme-rust/$file"
+    fi
   done
 done

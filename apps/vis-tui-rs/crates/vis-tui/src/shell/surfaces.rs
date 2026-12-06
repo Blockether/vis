@@ -202,6 +202,15 @@ impl Runtime {
     }
 
     fn navigator_notice(&mut self, text: &str, level: crate::agent_team::notifications::Level) {
+        self.navigator_notice_with_ttl(text, level, level.ttl());
+    }
+
+    fn navigator_notice_with_ttl(
+        &mut self,
+        text: &str,
+        level: crate::agent_team::notifications::Level,
+        ttl_ms: i64,
+    ) {
         use crate::agent_team::notifications::Notice;
         let now = self.navigator.now_ms;
         self.team.notifications.push(
@@ -209,7 +218,7 @@ impl Runtime {
                 id: format!("navigator:{text}"),
                 text: text.into(),
                 level,
-                ttl_ms: Some(level.ttl()),
+                ttl_ms: Some(ttl_ms),
                 ..Notice::default()
             },
             now,
@@ -642,6 +651,34 @@ impl Runtime {
                             self.open_sidebar_modal(modal::sidebar_move(project, sessions, &wire))
                         }
                         Err(_) => self.navigator_warning("Could not load project groups"),
+                    }
+                }
+                Input {
+                    repaint: true,
+                    ..Input::default()
+                }
+            }
+            FeatureReply::Navigation(
+                Reply::SidebarExport { session, index },
+                result,
+            ) => {
+                if self.navigator.open
+                    && self.navigator.focused
+                    && self.navigator.index == index
+                    && !self.dialogs.is_active()
+                {
+                    let soul = result.unwrap_or_default();
+                    if soul["turn_count"].as_u64() == Some(0) {
+                        self.navigator_notice_with_ttl(
+                            "No turns to export yet",
+                            crate::agent_team::notifications::Level::Warn,
+                            1500,
+                        );
+                    } else {
+                        let title = soul["title"].as_str().unwrap_or_default().into();
+                        self.open_sidebar_modal(modal::sidebar_action(
+                            navigator::menu::Dialog::Export { session, title },
+                        ));
                     }
                 }
                 Input {
