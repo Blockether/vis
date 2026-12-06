@@ -3,7 +3,7 @@
 use crate::{
     agent_team::{self, dock, model as team_model},
     composer::{self, keymap::Keymap},
-    dialogs, media, navigator,
+    dialogs, media, navigator, settings,
     shell::{
         self, Features, FrameMeta, Model, ShellState,
         footer::Footer,
@@ -44,6 +44,9 @@ impl Features for PromptView<'_> {
     }
     fn size(&self, slot: Slot, area: Rect) -> u16 {
         match slot {
+            Slot::Sidebar => {
+                navigator::geometry(area, &self.runtime.navigator).map_or(0, |g| g.rail.width)
+            }
             Slot::Composer => composer::height(
                 area.width,
                 (area.height / 3).max(1),
@@ -77,6 +80,7 @@ impl Features for PromptView<'_> {
     fn shows(&self, slot: Slot) -> bool {
         match slot {
             Slot::Overlay => self.runtime.dialogs.is_active(),
+            Slot::Sidebar => self.runtime.navigator.open,
             Slot::Dock => self
                 .app
                 .active_session()
@@ -95,6 +99,10 @@ impl Features for PromptView<'_> {
         palette: &dyn Palette,
     ) -> Option<Position> {
         match slot {
+            Slot::Sidebar => {
+                navigator::render(area, buf, &self.runtime.navigator, palette);
+                navigator::cursor(area, &self.runtime.navigator).map(|(x, y)| Position::new(x, y))
+            }
             Slot::Transcript => {
                 let session = self.app.active_session()?;
                 let state = self.runtime.transcript.get_mut(&session.id)?;
@@ -155,11 +163,30 @@ impl Features for PromptView<'_> {
                         buf,
                         &runtime.dialogs,
                         palette,
-                        |modal, layout, buf, palette| {
-                            if modal.id == "media" {
-                                media::render(layout.content, buf, &runtime.media, palette);
+                        |modal, layout, buf, palette| match modal.id.as_str() {
+                            navigator::modal::BROWSER_ID => {
+                                let cursor = navigator::modal::paint_browser(
+                                    layout,
+                                    buf,
+                                    &runtime.browser,
+                                    palette,
+                                );
+                                dialogs::render_hint_bar(
+                                    layout,
+                                    buf,
+                                    palette,
+                                    &runtime.browser.hints(),
+                                );
+                                cursor
                             }
-                            None
+                            settings::dialog::SETTINGS_ID => {
+                                settings::dialog::paint(layout, buf, &runtime.settings, palette)
+                            }
+                            "media" => {
+                                media::render(layout.content, buf, &runtime.media, palette);
+                                None
+                            }
+                            _ => None,
                         },
                     )
                 };
@@ -202,6 +229,7 @@ pub fn draw(
         &mut runtime.dialogs,
         dialogs::DialogsMsg::Resize(frame.area()),
     );
+    runtime.resize_surfaces(frame.area());
     let breadcrumb = app
         .active_session()
         .and_then(|s| team_model::breadcrumb(&s.id, &runtime.agents));
@@ -211,7 +239,8 @@ pub fn draw(
                 .opened
                 .as_ref()
                 .and_then(|s| s.title.as_deref())
-                .map(label),
+                .map(label)
+                .or_else(|| runtime.attempted_startup.then(|| "Untitled session".into())),
             session_id: app.opened.as_ref().map(|s| s.id.clone()),
             breadcrumb: breadcrumb.as_ref().map(|b| shell::header::Breadcrumb {
                 text: b.text.clone(),
@@ -243,6 +272,7 @@ pub fn draw(
         },
         empty: app.opened.as_ref().is_some_and(|s| s.turn_count == 0),
         subagent: breadcrumb.is_some(),
+        building: app.opened.is_none() && runtime.attempted_startup,
         zen: runtime.zen,
         now_ms,
         ..Model::default()

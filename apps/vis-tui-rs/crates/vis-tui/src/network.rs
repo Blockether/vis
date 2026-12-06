@@ -5,6 +5,7 @@ use crate::state::{
 };
 use crate::{
     cli::version,
+    navigator, settings,
     voice::{VoiceEffect, VoiceRuntime},
 };
 use futures::{
@@ -31,6 +32,70 @@ pub enum Request {
     Open(String),
     Effect(Effect),
     Voice(VoiceEffect),
+    Feature(Feature, mpsc::Sender<FeatureReply>),
+}
+
+pub enum Feature {
+    Navigation(vis_tui_wire::navigator::Query, navigator::Reply),
+    Mutate(vis_tui_wire::navigator::Mutation),
+    Settings(settings::Effect, Option<String>),
+    Models(String),
+    CreateSession,
+    SelectModel(String, Option<settings::provider::ModelPick>),
+}
+
+pub enum FeatureReply {
+    Navigation(navigator::Reply, Result<Value, String>),
+    Settings(Result<settings::runtime::Reply, String>),
+    Models(String, Vec<settings::provider::ModelEntry>),
+    Created(Result<Value, Error>),
+    Written(Result<Value, String>),
+}
+
+impl Feature {
+    async fn run(self, client: &Client) -> FeatureReply {
+        let error = |e: Error| e.to_string();
+        match self {
+            Self::Navigation(query, reply) => {
+                FeatureReply::Navigation(reply, client.navigator_query(&query).await.map_err(error))
+            }
+            Self::Mutate(mutation) => {
+                FeatureReply::Written(client.navigator_mutation(&mutation).await.map_err(error))
+            }
+            Self::Settings(effect, session) => FeatureReply::Settings(
+                settings::runtime::run(client, &vis_tui_wire::target::vis_home(), session, effect)
+                    .await
+                    .map_err(error),
+            ),
+            Self::Models(sid) => {
+                let entries = settings::runtime::session_model_entries(client, &sid).await;
+                FeatureReply::Models(sid, entries)
+            }
+            Self::CreateSession => {
+                let request = serde_json::from_value(
+                    json!({"channel":"tui", "root":std::env::current_dir().ok(), "idempotency_key":format!("tui:{}-{}", std::process::id(), now_ms())}),
+                );
+                let created = match request {
+                    Ok(request) => client.create_session(&request).await.and_then(|session| {
+                        serde_json::to_value(session).map_err(|_| Error::Decode)
+                    }),
+                    Err(_) => Err(Error::Decode),
+                };
+                FeatureReply::Created(created)
+            }
+            Self::SelectModel(sid, choice) => FeatureReply::Written(
+                client
+                    .change_session_model(
+                        &sid,
+                        choice
+                            .as_ref()
+                            .map(|p| (p.provider.as_str(), p.model.as_str())),
+                    )
+                    .await
+                    .map_err(error),
+            ),
+        }
+    }
 }
 
 pub async fn run(
@@ -101,6 +166,7 @@ async fn serve(
         let mut timer = tokio::time::interval(Duration::from_millis(250));
         timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut reads = FuturesUnordered::new();
+        let mut features = FuturesUnordered::new();
         let mut writes = FuturesOrdered::new();
         // Only one mutation runs at once. FuturesOrdered orders *outputs*
         // only, so wait to put the next command in it until the last completes.
@@ -164,11 +230,16 @@ async fn serve(
                 },
                 _ = timer.tick() => Some(Message::Tick(now_ms())),
                 message = voice_in.recv() => message.map(Message::Voice),
+                _ = features.next(), if !features.is_empty() => None,
                 result = reads.next(), if !reads.is_empty() => result.flatten(),
                 result = writes.next(), if !writes.is_empty() => result.flatten(),
                 request = requests.recv() => match request {
                     Some(Request::Refresh) => { refresh = true; None }
                     Some(Request::Open(id)) => { selected = Some(id); None }
+                    Some(Request::Feature(feature, out)) => {
+                        features.push(async move { let _ = out.send(feature.run(client).await).await; });
+                        None
+                    }
                     Some(Request::Voice(effect)) => {
                         let out = voice_out.clone();
                         voice.run(effect, client.clone(), move |message| { let _ = out.send(message); });

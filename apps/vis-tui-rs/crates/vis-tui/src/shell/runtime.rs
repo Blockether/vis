@@ -12,13 +12,16 @@ use super::{compose::Prompt, hit::Action};
 use crate::{
     agent_team::{
         self, AgentTeamMsg, AgentTeamState, Chords, TeamInput,
-        background::{self, Background},
+        background::Background,
         dock,
         model::{self, Agent, TeamClock},
     },
     composer::keymap::{Action as Command, Group},
     dialogs::{self, Dialog, DialogsMsg, DialogsState, Key, Modal, Painted, Pointer},
     media::{self, MediaMsg, MediaState, artifact_inspector::InspectorMsg},
+    navigator::{NavigatorState, browser::BrowserState, modal::Intent},
+    network::Feature,
+    settings::{SettingsState, startup},
     state::{App, Message, SessionMsg},
     transcript::{self, Effect as TranscriptEffect, FindAction, TranscriptMsg, TranscriptState},
 };
@@ -27,6 +30,12 @@ use crate::{
 pub struct Runtime {
     pub prompt: Prompt,
     pub dialogs: DialogsState,
+    pub browser: BrowserState,
+    pub navigator: NavigatorState,
+    pub navigator_intents: BTreeMap<String, Intent>,
+    pub settings: SettingsState,
+    pub startup: startup::Phase,
+    pub attempted_startup: bool,
     pub painted: Painted,
     pub help_scroll: usize,
     pub help_max: usize,
@@ -45,10 +54,22 @@ pub struct Runtime {
 #[derive(Default)]
 pub struct Input {
     pub messages: Vec<Message>,
+    pub requests: Vec<Feature>,
     pub open: Option<String>,
     pub copy: Option<String>,
     pub command: Option<String>,
     pub repaint: bool,
+}
+
+impl Input {
+    pub fn merge(&mut self, next: Self) {
+        self.messages.extend(next.messages);
+        self.requests.extend(next.requests);
+        self.open = next.open.or(self.open.take());
+        self.copy = next.copy.or(self.copy.take());
+        self.command = next.command.or(self.command.take());
+        self.repaint |= next.repaint;
+    }
 }
 
 impl Runtime {
@@ -129,34 +150,47 @@ impl Runtime {
 
     pub fn open_palette(&mut self, has_turns: bool) {
         let map = self.prompt.editor.keymap();
-        let items = map.bindings.iter().filter_map(|binding| {
-            let Command::Verb(verb) = &binding.action else {
-                return None;
-            };
-            let group = match &binding.group {
-                Some(Group::BuiltIn(g) | Group::Extension(g)) => Some(g.clone()),
-                None => None,
-            };
-            let label = if verb == "open-settings" {
-                "Settings".into()
-            } else {
-                binding.label.clone()
-            };
-            Some(dialogs::Command {
-                item: dialogs::Item {
-                    id: Value::String(verb.clone()),
-                    label,
-                    hint: map.chord(verb),
-                    description: Some(binding.description.clone()),
-                    ..Default::default()
-                },
-                group,
-                show_when: match binding.show_when.as_deref() {
-                    Some("has-turns") => dialogs::CommandWhen::HasTurns,
-                    Some("thinking-summary") => dialogs::CommandWhen::ThinkingSummary,
-                    _ => dialogs::CommandWhen::Always,
-                },
+        let mut items: Vec<_> = map
+            .bindings
+            .iter()
+            .filter_map(|binding| {
+                let Command::Verb(verb) = &binding.action else {
+                    return None;
+                };
+                let group = match &binding.group {
+                    Some(Group::BuiltIn(g) | Group::Extension(g)) => Some(g.clone()),
+                    None => None,
+                };
+                let label = if verb == "open-settings" {
+                    "Settings".into()
+                } else {
+                    binding.label.clone()
+                };
+                Some(dialogs::Command {
+                    item: dialogs::Item {
+                        id: Value::String(verb.clone()),
+                        label,
+                        hint: map.chord(verb),
+                        description: Some(binding.description.clone()),
+                        ..Default::default()
+                    },
+                    group,
+                    show_when: match binding.show_when.as_deref() {
+                        Some("has-turns") => dialogs::CommandWhen::HasTurns,
+                        Some("thinking-summary") => dialogs::CommandWhen::ThinkingSummary,
+                        _ => dialogs::CommandWhen::Always,
+                    },
+                })
             })
+            .collect();
+        items.push(dialogs::Command {
+            item: dialogs::Item {
+                id: Value::String("open-settings".into()),
+                label: "Settings".into(),
+                ..Default::default()
+            },
+            group: None,
+            show_when: dialogs::CommandWhen::Always,
         });
         let picker = dialogs::command_palette(items, has_turns, false);
         dialogs::update(
@@ -170,6 +204,14 @@ impl Runtime {
     }
 
     pub fn overlay_input(&mut self, event: Event) -> Input {
+        if self
+            .dialogs
+            .top()
+            .is_some_and(|m| m.id == crate::navigator::modal::BROWSER_ID)
+            && let Event::Key(key) = &event
+        {
+            return self.browser_input(crate::navigator::browser::BrowserMsg::Key(*key));
+        }
         let msg = match event {
             Event::Key(key) => Key::from_terminal(key).map(DialogsMsg::Key),
             Event::Paste(text) => Some(DialogsMsg::Key(Key::Paste(text))),
@@ -187,6 +229,13 @@ impl Runtime {
         };
         if let Some(msg) = msg {
             for effect in dialogs::update(&mut self.dialogs, msg) {
+                if let Some(selected) = crate::settings::dialog::session_model_result(&effect) {
+                    input.requests.push(Feature::SelectModel(
+                        selected.session.into(),
+                        selected.choice,
+                    ));
+                    continue;
+                }
                 match effect {
                     dialogs::Effect::Finished {
                         id,
@@ -198,6 +247,12 @@ impl Runtime {
                     dialogs::Effect::CustomKey { id, key } if id == "media" => self.media_key(key),
                     dialogs::Effect::Finished { id, .. } if id == "media" => {
                         media::update(&mut self.media, MediaMsg::Close);
+                    }
+                    dialogs::Effect::CustomKey { id, key } => {
+                        input.merge(self.custom_input(&id, key))
+                    }
+                    dialogs::Effect::Finished { id, result } => {
+                        input.merge(self.finish_dialog(&id, result))
                     }
                     _ => {}
                 }
@@ -392,8 +447,39 @@ impl Runtime {
                 self.open_palette(session.is_some_and(|s| !s.turns.is_empty()));
                 None
             }
-            "show-sessions" => {
-                host.session_picker = !host.session_picker;
+            "show-sessions" => return self.open_browser(app),
+            "switch-project" => {
+                let height = host.frame.layout.area(super::layout::Slot::Overlay).height;
+                let msg = if self.navigator.open {
+                    crate::navigator::NavigatorMsg::Close
+                } else {
+                    crate::navigator::NavigatorMsg::Open {
+                        focused: true,
+                        height,
+                    }
+                };
+                host.focus = if self.navigator.open {
+                    super::Focus::Chat
+                } else {
+                    super::Focus::Sidebar
+                };
+                return self.navigator_input(msg);
+            }
+            "open-settings" | "providers" => {
+                return self.open_settings(crate::settings::SettingsMsg::Open {
+                    target: crate::settings::Target::default(),
+                    session: sid.map(str::to_owned),
+                    focus: (verb == "providers").then(|| "Providers".into()),
+                });
+            }
+            "new-session" => {
+                input.requests.push(Feature::CreateSession);
+                None
+            }
+            "pick-model" => {
+                if let Some(sid) = sid {
+                    input.requests.push(Feature::Models(sid.into()));
+                }
                 None
             }
             "focus-attachments" | "view-images" | "open-newest-image" => {

@@ -136,6 +136,8 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
 
     let (message_out, mut messages) = mpsc::channel(32);
     let (requests, requests_in) = mpsc::channel(16);
+    let (reply_out, mut feature_replies) = mpsc::channel(16);
+    let auto_create = opts.session_id.is_none();
     let (stop, shutdown) = oneshot::channel();
     let worker = tokio::spawn(network::run(
         target,
@@ -165,6 +167,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
     let result: Result<u8> = async {
         loop {
             let mut action = None;
+            let mut features = Vec::new();
             let mut inputs = Vec::new();
             let mut repaint = false;
             let mut sync_theme = false;
@@ -180,8 +183,21 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                     terminal::query_background(&mut tty)?;
                     None
                 },
+                Some(reply) = feature_replies.recv() => {
+                    let change = runtime.feature_reply(&app, reply);
+                    inputs.extend(change.messages);
+                    features.extend(change.requests);
+                    if let Some(id) = change.open { action = Some(network::Request::Open(id)); }
+                    repaint |= change.repaint;
+                    None
+                }
                 message = messages.recv(), if !messages.is_closed() => match message {
                     Some(Message::Scheme(_)) if report.is_some() => None,
+                    Some(Message::Sessions(ref sessions)) if auto_create && sessions.is_empty() && !runtime.attempted_startup => {
+                        runtime.attempted_startup = true;
+                        features.push(network::Feature::CreateSession);
+                        message
+                    }
                     message => message,
                 },
                 event = input.next() => match event? {
@@ -216,7 +232,17 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                         ShellEffect::Activate(hit) => runtime.click(&app, hit, clock_ms()),
                                         ShellEffect::Input(Slot::Overlay, event) => runtime.overlay_input(event),
                                         ShellEffect::Input(slot, event) => {
-                                            if let Some(change) = sid.and_then(|sid| runtime.find_input(sid, &event)) {
+                                            if slot == Slot::Sidebar {
+                                                use vis_tui::navigator::NavigatorMsg;
+                                                let area = host.frame.layout.area(slot);
+                                                runtime.navigator.focused = host.focus == shell::Focus::Sidebar;
+                                                match event {
+                                                    Event::Key(key) => runtime.navigator_input(NavigatorMsg::Key(key, area.height)),
+                                                    Event::Mouse(mouse) => runtime.navigator_input(NavigatorMsg::Pointer(mouse, area)),
+                                                    Event::Paste(text) => runtime.navigator_input(NavigatorMsg::Paste(text, area.height)),
+                                                    _ => FeatureInput::default(),
+                                                }
+                                            } else if let Some(change) = sid.and_then(|sid| runtime.find_input(sid, &event)) {
                                                 change
                                             } else if let (Slot::Transcript, Event::Mouse(mouse), Some(sid)) = (slot, &event, sid) {
                                                 runtime.transcript_mouse(sid, host.frame.layout.area(slot), *mouse)
@@ -262,10 +288,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                             inputs.push(Message::Voice(message));
                                         }
                                         let outcome = runtime.command(&app, &mut host, &verb);
-                                        inputs.extend(outcome.messages);
-                                        change.open = change.open.or(outcome.open);
-                                        change.copy = change.copy.or(outcome.copy);
-                                        change.repaint |= outcome.repaint;
+                                        change.merge(outcome);
                                     }
                                     if let Some(id) = change.open { action = Some(network::Request::Open(id)); }
                                     if let Some(text) = change.copy {
@@ -273,6 +296,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                         tty.backend_mut().write_all(clipboard::osc52(&text, mux).as_bytes())?;
                                         tty.backend_mut().flush()?;
                                     }
+                                    features.extend(change.requests);
                                     inputs.extend(change.messages);
                                     repaint |= change.repaint;
                                 }
@@ -283,6 +307,9 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                 },
             };
             if let Some(action) = action { let _ = requests.try_send(action); }
+            for feature in features {
+                if requests.send(network::Request::Feature(feature, reply_out.clone())).await.is_err() { break; }
+            }
             let old_theme = app.theme().name.as_str();
             for message in inputs.into_iter().chain(message) {
                 let update = app.reduce(message);

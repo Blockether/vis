@@ -218,13 +218,13 @@ impl Client {
                 let req = optional(
                     req,
                     "archived",
-                    Some(if q.only_archived {
-                        "only"
+                    if q.only_archived {
+                        Some("only")
                     } else if q.include_archived {
-                        "include"
+                        Some("include")
                     } else {
-                        "exclude"
-                    }),
+                        None
+                    },
                 );
                 let req = optional(req, "group_ids", q.groups.as_ref().map(|ids| ids.join(",")));
                 param(req, "dirty", &q.dirty)

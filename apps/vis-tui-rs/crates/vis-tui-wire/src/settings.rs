@@ -25,7 +25,11 @@ impl<'a> Scope<'a> {
     }
     fn query(self, req: RequestBuilder) -> RequestBuilder {
         let name = self.effective();
-        let req = req.query(&[("scope", name)]);
+        let req = if name == "global" && self.target_id.is_none() {
+            req
+        } else {
+            req.query(&[("scope", name)])
+        };
         if let Some(id) = self.target_id {
             req.query(&[("target_id", id)])
         } else {

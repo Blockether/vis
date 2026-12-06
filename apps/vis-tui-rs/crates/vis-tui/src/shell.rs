@@ -4,11 +4,12 @@ pub mod compose;
 pub mod footer;
 pub mod header;
 pub mod help;
-pub mod runtime;
 pub mod hit;
 pub mod layout;
 pub mod paint;
 pub mod paths;
+pub mod runtime;
+mod surfaces;
 
 use crate::composer::keymap::{BUILTIN, Keymap};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind};
