@@ -237,7 +237,7 @@ resolve outside the shared verb registry.
 | Resize reflow, stable scroll position, fresh hit map; image replacement | `screen.clj:11673–11682,11804` | DONE: `term-paste-resize.tuid` preserves the draft. `keys-terminal-resize.tuid` matches four frames: the open turn stays visible through reflow, and a drag uses the new scrollbar position. `keys-terminal-graphics.tuid` checks image replacement. |
 | CSI modified keys, Kitty keyboard, Win32 mode; plain VT fallback | `screen.clj:9601–9625` | PERSON DECIDES: `term-modified-keys.tuid` matches a Kitty printable key and CSI Ctrl-Left. Rust tests check Win32 mode bytes and AltGr decoding. A native Windows console is required to certify Win32 input. |
 | Terminal focus reports | `screen.clj:9606–9625` | DIFFERENT by intent: reference defect (literal I/O typed into the composer). Neither client enables focus mode. Rust discards the unsolicited reports in `term-focus-reports.tuid`. |
-| Truecolor and wide glyph policy | `screen.clj:9617–9624`; Lanterna `TerminalCapabilities` | PARTIAL: `keys-terminal-wide.tuid` matches two grids with CJK, a combining mark and emoji, with `COLORTERM` empty. Both emit RGB. The Lanterna width probe, forced width modes and OSC 66 output are not ported. |
+| Truecolor and wide glyph policy | `screen.clj:9617–9624`; Lanterna `TerminalCapabilities` | DONE: `e2e/check-width-modes.sh` matches four grids with CJK, a combining mark, a variation selector and a zero-width joiner. With `COLORTERM` empty, both shells send truecolor foreground and background. The test also checks the DEC 2027 and OSC 66 commands. |
 | Cell size and terminal size probe | `screen.clj:9717` | DONE: `e2e/check-native-graphics.sh` checks the startup window queries. With 12×15 pixel cells instead of 8×16, both clients change the PNGs from 48×28 and 48×27 to 48×18 and 48×17. |
 | Kitty, iTerm2, iTerm2 3.6+ Kitty preference; no Sixel selected in reference | `terminal_image.clj:25–76,401–416,499–529`; `screen.clj:2475–2672,2704–2751,2845` | DONE for transcript thumbnails: `e2e/check-native-graphics.sh` matches 12 PTY grids, the complete graphics commands and their cursor addresses across six cases. The cases include Kitty, iTerm2, iTerm2 3.6+, tmux, Sixel TERM and non-default cell size. Neither shell selects Sixel. The modal viewer and other media surfaces still use separate paths. |
 | System colors, OSC 11/111, OSC 12/112 and mode 2031 | `screen.clj:9648–9715`; `state.clj:956–979` | DONE: `term-system-theme.tuid` matches both theme-report frames. Both clients query OSC 11, enable mode 2031, and retain emulator background and cursor defaults after the OSC-polled start. |
@@ -273,7 +273,7 @@ resolve outside the shared verb registry.
 | `COLORFGBG`, `SSH_CONNECTION`, `SSH_TTY`, `SSH_CLIENT` | `system_theme.clj:100–101` | DONE: `e2e/check-cli-environment.sh` checks the SSH light default and the dark `COLORFGBG` override with no terminal color reply. `ssh_uses_only_terminal_hint` checks the other SSH markers. |
 | `WSL_DISTRO_NAME`, `WSL_INTEROP` | `external_opener.clj:178–182` | PERSON DECIDES: No WSL host is available. The WSL desktop opener has no parity proof. |
 | `PATH` | `voice_recorder.clj:55`; `voice_output.clj:122` | PERSON DECIDES: Clipboard helper lookup is proved with a controlled PATH. Certify voice capture and playback on the cutover host with its recorder, player and audio devices. |
-| Image/width variables through Lanterna | `screen.clj:9624,9717`; `terminal_image.clj:25–76` | PARTIAL: The native shell matches image placement for six capability sets. `OPENTUI_FORCE_WCWIDTH`, `OPENTUI_FORCE_UNICODE`, `OPENTUI_FORCE_NOZWJ` and `OPENTUI_FORCE_EXPLICIT_WIDTH` have no equivalent shell route. |
+| Image/width variables through Lanterna | `screen.clj:9624,9717`; `terminal_image.clj:25–76` | DONE: `e2e/check-native-graphics.sh` matches image placement for six capability sets. `e2e/check-width-modes.sh` checks `OPENTUI_FORCE_WCWIDTH`, `OPENTUI_FORCE_UNICODE`, `OPENTUI_FORCE_NOZWJ` and `OPENTUI_FORCE_EXPLICIT_WIDTH`, including force order and both explicit width probes. The emulator does not draw OSC 66. The test compares the selected OSC 66 glyph payloads on both PTYs instead. |
 
 ### Reproduce terminal and CLI proof
 
@@ -285,7 +285,10 @@ CARGO_BUILD_JOBS=4 nice -n 10 cargo build -p vis-tui --examples
 e2e/check-term-cli.sh
 e2e/check-term-cli.sh keys-terminal-resize keys-terminal-wide
 e2e/check-cli-environment.sh
+e2e/check-width-modes.sh
 e2e/check-native-graphics.sh
+e2e/check-live-body-throttle.sh
+e2e/check-inspector-download.sh
 e2e/check-attachment-paste.sh
 e2e/check-clipboard.sh
 e2e/check-graphics.sh

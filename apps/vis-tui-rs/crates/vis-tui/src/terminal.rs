@@ -12,7 +12,8 @@ use crossterm::{
         disable_raw_mode, enable_raw_mode,
     },
 };
-use ratatui::{Terminal, backend::CrosstermBackend};
+use ratatui::Terminal;
+mod width;
 use std::{
     io::{self, Write},
     panic,
@@ -22,11 +23,13 @@ use std::{
     },
 };
 use vis_tui_theme::{Theme, system};
+use width::{Policy, TerminalBackend};
 
 static ACTIVE: AtomicU8 = AtomicU8::new(0);
 static INSTALL_HOOK: Once = Once::new();
 const KITTY: u8 = 1;
 const WIN32: u8 = 2;
+const UNICODE: u8 = 4;
 
 pub struct Surface;
 
@@ -35,7 +38,7 @@ type RawOut = std::fs::File;
 #[cfg(not(unix))]
 type RawOut = io::Stdout;
 type Out = io::BufWriter<RawOut>;
-pub type Tui = Terminal<CrosstermBackend<Out>>;
+pub type Tui = Terminal<TerminalBackend<Out>>;
 
 #[cfg(unix)]
 fn output() -> io::Result<RawOut> {
@@ -55,7 +58,10 @@ fn clean() {
         let _ = out.write_all(system::DISABLE_REPORTS.as_bytes());
         let _ = system::reset_colors(&mut out);
         let _ = out.write_all(b"\x1b[>4m");
-        if modes == KITTY {
+        if modes & UNICODE != 0 {
+            let _ = out.write_all(b"\x1b[?2027l");
+        }
+        if modes & KITTY != 0 {
             let _ = execute!(out, PopKeyboardEnhancementFlags);
         } else {
             let _ = out.write_all(b"\x1b[?9001l");
@@ -115,7 +121,7 @@ impl Surface {
         out.flush()?;
         Ok((
             guard,
-            Terminal::new(CrosstermBackend::new(io::BufWriter::with_capacity(
+            Terminal::new(TerminalBackend::new(io::BufWriter::with_capacity(
                 65_536, out,
             )))?,
         ))
@@ -137,7 +143,15 @@ pub fn paint(
             queue!(terminal.backend_mut(), Clear(ClearType::All))?;
             terminal.swap_buffers();
         }
-        terminal.draw(paint).map(|_| ())
+        let other_widths = terminal.backend_mut().uses_other_widths();
+        terminal
+            .draw(|frame| {
+                paint(frame);
+                if other_widths {
+                    width::mark_widths(frame.buffer_mut());
+                }
+            })
+            .map(|_| ())
     })();
     let end = execute!(terminal.backend_mut(), EndSynchronizedUpdate);
     painted.and(end)
@@ -274,7 +288,10 @@ pub async fn probe_theme(
 ) -> io::Result<Option<system::Report>> {
     use std::{collections::VecDeque, time::Duration};
     use tokio::time::{Instant, timeout_at};
+    let mut width = Policy::from_env();
     terminal.backend_mut().write_all(system::QUERY.as_bytes())?;
+    input.width_reports(true);
+    width.query(terminal.backend_mut())?;
     if graphics {
         query_cell_size(terminal)?;
     } else {
@@ -287,7 +304,7 @@ pub async fn probe_theme(
         match event? {
             Some(InputEvent::Scheme(dsr @ system::Report::Dsr(_))) => {
                 report = Some(dsr);
-                if !graphics {
+                if !graphics && width.complete() {
                     break;
                 }
             }
@@ -297,6 +314,12 @@ pub async fn probe_theme(
                 report = Some(background)
             }
             Some(InputEvent::Scheme(_)) => {}
+            Some(InputEvent::Width(reply)) => {
+                width.report(reply);
+                if !graphics && width.complete() && matches!(report, Some(system::Report::Dsr(_))) {
+                    break;
+                }
+            }
             Some(InputEvent::Window(kind, value)) => {
                 if let Some(new) = cells.report(kind, value) {
                     *size = new;
@@ -306,7 +329,12 @@ pub async fn probe_theme(
             _ => break,
         }
     }
+    input.width_reports(false);
     input.prepend(queued);
+    if width.apply(terminal.backend_mut())? {
+        ACTIVE.fetch_or(UNICODE, Ordering::AcqRel);
+    }
+    terminal.backend_mut().flush()?;
     Ok(report)
 }
 

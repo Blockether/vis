@@ -270,6 +270,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                         }
                         None
                     }
+                    Some(terminal::InputEvent::Width(_)) => None,
                     Some(terminal::InputEvent::Scheme(new)) => {
                         if auto && (!matches!(report, Some(Report::Dsr(_))) || matches!(new, Report::Dsr(_))) {
                             // The reference keeps the default colors once it starts polling.

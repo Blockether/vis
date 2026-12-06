@@ -1,0 +1,7 @@
+# Include a variation selector and a joiner in the live draft.
+wait-text "Scratch pad" 120000
+wait-idle 500
+keys "width: 中 é ☺️ 👩‍💻 tail marker"
+wait-text "marker" 15000
+wait-idle 500
+snap width-mode
