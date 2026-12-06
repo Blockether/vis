@@ -1,0 +1,15 @@
+# Opposite steps in one write cancel. The next gesture scrolls on its own.
+wait-text "Sample result" 120000
+wait-idle 500
+resize 120 17
+wait-idle 550
+snap burst-rest
+send-hex 1b 5b 3c 36 34 3b 32 30 3b 38 4d 1b 5b 3c 36 35 3b 32 31 3b 38 4d
+wait-idle 550
+snap burst-cancelled
+mouse wheel-up 8 21
+wait-idle 550
+snap burst-up
+mouse wheel-down 8 21
+wait-idle 550
+snap burst-bottom

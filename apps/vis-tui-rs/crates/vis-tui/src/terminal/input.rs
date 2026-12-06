@@ -74,7 +74,8 @@ mod unix {
             })
         }
 
-        pub fn prepend(&mut self, events: VecDeque<InputEvent>) {
+        pub fn prepend(&mut self, mut events: VecDeque<InputEvent>) {
+            events.append(&mut self.pending);
             self.pending = events;
         }
 
@@ -84,7 +85,9 @@ mod unix {
             }
             loop {
                 self.decoder.parse(false);
-                if let Some(event) = self.decoder.output.pop_front() {
+                if let Some((event, count)) = coalesce_wheel(&mut self.decoder.output) {
+                    self.pending
+                        .extend(std::iter::repeat_n(event.clone(), count - 1));
                     return Ok(Some(event));
                 }
                 let escaping = self.decoder.bytes == b"\x1b";
@@ -100,6 +103,51 @@ mod unix {
                         None => return Ok(None),
                     },
                 }
+            }
+        }
+    }
+
+    fn wheel_step(kind: MouseEventKind) -> Option<(bool, isize)> {
+        Some(match kind {
+            MouseEventKind::ScrollUp => (true, -1),
+            MouseEventKind::ScrollDown => (true, 1),
+            MouseEventKind::ScrollLeft => (false, -1),
+            MouseEventKind::ScrollRight => (false, 1),
+            _ => return None,
+        })
+    }
+
+    /// Keep a queued wheel burst on one axis, with one set of modifiers.
+    /// A balanced burst emits no event. All surviving steps use the last point.
+    fn coalesce_wheel(events: &mut VecDeque<InputEvent>) -> Option<(InputEvent, usize)> {
+        loop {
+            let first = events.pop_front()?;
+            let InputEvent::Terminal(Event::Mouse(mut latest)) = first else {
+                return Some((first, 1));
+            };
+            let Some((vertical, mut steps)) = wheel_step(latest.kind) else {
+                return Some((first, 1));
+            };
+            while let Some(InputEvent::Terminal(Event::Mouse(next))) = events.front()
+                && next.modifiers == latest.modifiers
+                && let Some((axis, step)) = wheel_step(next.kind)
+                && axis == vertical
+            {
+                latest = *next;
+                steps += step;
+                events.pop_front();
+            }
+            if steps != 0 {
+                latest.kind = match (vertical, steps < 0) {
+                    (true, true) => MouseEventKind::ScrollUp,
+                    (true, false) => MouseEventKind::ScrollDown,
+                    (false, true) => MouseEventKind::ScrollLeft,
+                    (false, false) => MouseEventKind::ScrollRight,
+                };
+                return Some((
+                    InputEvent::Terminal(Event::Mouse(latest)),
+                    steps.unsigned_abs(),
+                ));
             }
         }
     }
