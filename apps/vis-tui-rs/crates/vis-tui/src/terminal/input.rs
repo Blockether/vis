@@ -317,19 +317,7 @@ mod unix {
                             .flatten()
                             .map(InputEvent::Width)
                     })
-                    .or_else(|| {
-                        // The client does not request focus reports. Lanterna
-                        // treats unsolicited CSI I and CSI O as ordinary text.
-                        let focus_key = match sequence {
-                            "\x1b[I" => Some('I'),
-                            "\x1b[O" => Some('O'),
-                            _ => None,
-                        };
-                        focus_key
-                            .map(|ch| key(KeyCode::Char(ch), KeyModifiers::NONE))
-                            .or_else(|| csi(&sequence[2..], mouse))
-                            .and_then(event)
-                    });
+                    .or_else(|| csi(&sequence[2..], mouse).and_then(event));
                 (end + 1, e)
             }
             _ => {
@@ -712,18 +700,6 @@ mod unix {
                     })),
                     InputEvent::Terminal(key(KeyCode::Char('中'), KeyModifiers::NONE)),
                 ]
-            );
-        }
-
-        #[test]
-        fn unsolicited_focus_reports_insert_text() {
-            let mut d = Decoder::default();
-            d.bytes.extend(b"\x1b[I\x1b[O");
-            d.parse(false);
-            assert_eq!(
-                d.output.into_iter().collect::<Vec<_>>(),
-                ['I', 'O']
-                    .map(|ch| InputEvent::Terminal(key(KeyCode::Char(ch), KeyModifiers::NONE)))
             );
         }
 
