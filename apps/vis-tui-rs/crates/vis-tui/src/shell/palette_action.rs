@@ -65,7 +65,7 @@ pub enum Reply {
     Read(ReadReply),
     Mutated(Mutation, Result<serde_json::Value, Error>),
     Export(Result<Notice, String>),
-    Import(Result<(String, Notice), Notice>),
+    Import(Result<super::transfer::Imported, Notice>),
     ImportGroups {
         path: String,
         place: ImportPlace,
@@ -184,6 +184,7 @@ impl Runtime {
                 root,
                 project: project.map(str::to_owned),
                 group: app.active_session().and_then(|s| s.group_id.clone()),
+                group_name: None,
                 choose: true,
             })));
             return Some(Input {
@@ -262,16 +263,26 @@ impl Runtime {
                 };
             }
             Reply::Import(result) => {
-                let (open, notice) = match result {
-                    Ok((id, notice)) => (Some(id), notice),
-                    Err(notice) => (None, notice),
-                };
-                self.palette_notice(now, notice);
-                return Input {
-                    open,
+                let mut input = Input {
                     repaint: true,
                     ..Input::default()
                 };
+                match result {
+                    Ok(imported) => {
+                        if self.navigator.open {
+                            input.merge(self.navigator_input(
+                                crate::navigator::NavigatorMsg::RefreshImportedProject {
+                                    project: imported.project,
+                                    height: self.dialogs.area.height,
+                                },
+                            ));
+                        }
+                        self.palette_notice(now, imported.notice);
+                        input.open = Some(imported.id);
+                    }
+                    Err(notice) => self.palette_notice(now, notice),
+                }
+                return input;
             }
             Reply::Export(result) => {
                 self.palette_notice(

@@ -102,6 +102,10 @@ pub enum NavigatorMsg {
         height: u16,
     },
     Refresh(u16),
+    RefreshImportedProject {
+        project: Option<String>,
+        height: u16,
+    },
     Clock {
         now_ms: i64,
         utc_offset: i32,
@@ -1135,6 +1139,26 @@ pub fn update(state: &mut NavigatorState, msg: NavigatorMsg) -> Vec<Effect> {
         NavigatorMsg::Key(event, height) => return key(state, event, height),
         NavigatorMsg::Pointer(event, area) => return pointer(state, event, area),
         NavigatorMsg::Refresh(height) => return refresh_with_windows(state, height),
+        NavigatorMsg::RefreshImportedProject { project, height } => {
+            let Some(project) = project.filter(|id| {
+                state
+                    .projects
+                    .iter()
+                    .any(|row| row["id"].as_str() == Some(id))
+            }) else {
+                return refresh_with_windows(state, height);
+            };
+            let mut effects = vec![Effect::Query {
+                query: Query::Overview {
+                    dirty: dirty_ids(state),
+                },
+                reply: Reply::Overview,
+            }];
+            if state.expanded.contains(&project) {
+                effects.extend(page_query(state, &project, height));
+            }
+            return effects;
+        }
         NavigatorMsg::Wire(reply, value) => return apply_reply(state, reply, value),
         NavigatorMsg::Paste(text, height) => {
             if state.focused

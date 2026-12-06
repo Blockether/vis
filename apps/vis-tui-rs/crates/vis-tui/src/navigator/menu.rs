@@ -109,6 +109,7 @@ pub struct ImportPlace {
     pub root: String,
     pub project: Option<String>,
     pub group: Option<String>,
+    pub group_name: Option<String>,
     pub choose: bool,
 }
 
@@ -535,6 +536,19 @@ pub(super) fn command_effects(state: &NavigatorState, command: Command) -> Vec<E
         }],
         (Verb::Import, _) => vec![Effect::Dialog(Dialog::Import(ImportPlace {
             root,
+            group_name: group
+                .as_deref()
+                .and_then(|id| {
+                    target_wire(
+                        state,
+                        &Target::Group {
+                            project: project.clone(),
+                            id: id.into(),
+                        },
+                    )
+                })
+                .and_then(|row| row["name"].as_str())
+                .map(str::to_owned),
             project: Some(project),
             group,
             choose: false,

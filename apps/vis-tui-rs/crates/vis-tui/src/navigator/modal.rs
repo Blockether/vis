@@ -452,13 +452,21 @@ pub fn import_place(path: String, place: ImportPlace, groups: &[Value]) -> Reque
     }];
     for group in groups {
         if let Some(id) = group["id"].as_str() {
-            items.push(item(id, format!("Group · {}", text(group, "name"))));
+            let name = text(group, "name");
+            items.push(item(
+                serde_json::json!({"id": id, "name": name}),
+                format!("Group · {name}"),
+            ));
         }
     }
     let selected = place
         .group
         .as_deref()
-        .and_then(|id| items.iter().position(|item| item.id.as_str() == Some(id)))
+        .and_then(|id| {
+            items
+                .iter()
+                .position(|item| item.id["id"].as_str() == Some(id))
+        })
         .unwrap_or(0);
     Request {
         modal: picker(
@@ -835,7 +843,8 @@ pub fn finish(intent: Intent, result: DialogResult) -> Vec<Outcome> {
             vec![Outcome::Import { path, place }]
         }
         (Intent::ImportPlace { path, mut place }, DialogResult::Item(item)) => {
-            place.group = item.id.as_str().map(str::to_owned);
+            place.group = item.id["id"].as_str().map(str::to_owned);
+            place.group_name = item.id["name"].as_str().map(str::to_owned);
             place.choose = false;
             vec![Outcome::Import { path, place }]
         }
