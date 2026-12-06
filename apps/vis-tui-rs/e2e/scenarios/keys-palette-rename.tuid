@@ -14,6 +14,7 @@ keys Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backs
 keys "Verified rename"
 wait-text "Verified rename" 15000
 wait-idle 400
+release 1
 keys Enter
 wait-idle 1200
 wait-text "Verified rename" 15000
