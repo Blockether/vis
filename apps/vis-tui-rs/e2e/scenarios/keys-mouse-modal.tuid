@@ -1,0 +1,28 @@
+# Use pointer input in the saved session browser and the help overlay.
+wait-text "Scratch pad" 120000
+wait-idle 500
+keys C-x s s
+wait-text "Sessions" 15000
+wait-text "Audit the sample" 15000
+wait-idle 500
+snap browser-open
+mouse wheel-down 9 23
+wait-idle 500
+snap browser-wheel
+mouse click 10 24
+mouse move 36 1
+wait-idle 500
+snap browser-selected
+keys Enter
+wait-text "Sample result" 15000
+keys C-x h
+wait-text "Keyboard shortcuts" 15000
+wait-idle 500
+snap help-open
+mouse wheel-down 23 43
+wait-idle 500
+snap help-wheel
+mouse click 5 110
+mouse move 36 1
+wait-idle 500
+snap help-closed
