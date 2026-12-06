@@ -8,6 +8,7 @@ wait-text "Lower case action" 15000
 snap case-and-refusals
 keys Z
 wait-text "Upper case ran" 15000
+tick 1
 snap exact-upper
 tick 100
 keys C-x e p z
