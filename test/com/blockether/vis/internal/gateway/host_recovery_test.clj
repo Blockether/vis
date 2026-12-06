@@ -155,6 +155,8 @@
         (park! other (random-uuid) dead-owner (assoc payload :data (apply str (repeat 1000000 "x"))))
         (ps/db-replace-session-queue! db other {:hold {:reason "unrelated hold"}})
         (park! sid own-turn live-owner payload)
+        ;; An attach makes the registry entry before it hydrates.
+        (#'state/ensure-session-entry! sid)
         (try
           (with-redefs [journal/hydrate! (fn [id _] (swap! hydrated conj id))
                         journal/stamp-alive? #(= live-owner %)
