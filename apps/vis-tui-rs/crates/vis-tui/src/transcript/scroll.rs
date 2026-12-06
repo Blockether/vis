@@ -54,7 +54,10 @@ impl Scroll {
         };
     }
     pub(super) fn park(&mut self, bottom: usize) {
-        *self = Self { offset: Some(self.displayed(bottom)), ..Self::default() };
+        *self = Self {
+            offset: Some(self.displayed(bottom)),
+            ..Self::default()
+        };
     }
     pub fn jump_to(&mut self, row: usize, bottom: usize) {
         *self = Self {
