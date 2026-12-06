@@ -105,34 +105,34 @@ list in `shell/palette.rs`; adding a row there does not add a dispatcher.
 |---|---|---|---|
 | `show-sessions` | `dialogs.clj:9711` | `shell/surfaces.rs::open_browser` | PARTIAL: `/show-sessions` routes locally; no matching PTY proof |
 | `new-session` | `dialogs.clj:9712` | PARTIAL: `network.rs::Feature::CreateSession`; verify startup options and project scope | PARTIAL: `/new-session` routes locally; no matching PTY proof |
-| `rename-session` | `dialogs.clj:9713` | `shell/runtime.rs::command` → `session_action` | PARTIAL: `/rename-session` routes locally; no matching PTY proof |
-| `fork-session` | `dialogs.clj:9719` | MISSING: no matching shell action | MISSING: `/fork-session` local route |
-| `fork-at-turn` | `dialogs.clj:9724` | MISSING: no matching shell action | MISSING: `/fork-at-turn` local route |
+| `rename-session` | `dialogs.clj:9713` | PARTIAL: `keys-palette-session/palette-rename` matches the prompt; test a saved rename. | PARTIAL: `slash-rename` matches the prompt; test a saved rename. |
+| `fork-session` | `dialogs.clj:9719` | PARTIAL: `keys-palette-saved-fork` checks the saved fork and new tab; the notice is not checked. | PARTIAL: local route; test the new tab. |
+| `fork-at-turn` | `dialogs.clj:9724` | PARTIAL: `keys-palette-fork-transfer/palette-fork-at-turn` matches the picker; test a saved fork. | PARTIAL: `slash-fork-at-turn` matches the picker; test a saved fork. |
 | `session-metrics` | `dialogs.clj:9729` | MISSING: no matching shell action | MISSING: `/session-metrics` local route |
-| `export-session` | `dialogs.clj:9733` | MISSING: no matching shell action | Not a local alias |
-| `import-session` | `dialogs.clj:9738` | MISSING: no matching shell action | Not a local alias |
+| `export-session` | `dialogs.clj:9733` | PARTIAL: `keys-palette-fork-transfer/palette-export` matches the picker; test the saved file. | Not a local alias |
+| `import-session` | `dialogs.clj:9738` | PARTIAL: `keys-palette-fork-transfer/palette-import` matches the prompt; test a saved import and its project or group. | Not a local alias |
 | `archive-session` | `dialogs.clj:9742` | `shell/runtime.rs::command` → `session_action` | PARTIAL: `/archive-session` routes locally; no matching PTY proof |
-| `delete-session` | `dialogs.clj:9746` | `shell/runtime.rs::command` → `session_action` | PARTIAL: `/delete-session` routes locally; no matching PTY proof |
+| `delete-session` | `dialogs.clj:9746` | PARTIAL: `keys-palette-session/palette-delete` matches the confirmation; test a saved deletion. | PARTIAL: `slash-delete` matches the confirmation; test a saved deletion. |
 | `close-tab` | `dialogs.clj:9750` | `Message::ClosedSession` | PARTIAL: `/close-tab` routes locally; no matching PTY proof |
-| `group-new` | `dialogs.clj:9754` | MISSING: no matching shell action | MISSING: `/group-new` local route |
-| `group-rename` | `dialogs.clj:9758` | MISSING: no matching shell action | MISSING: `/group-rename` local route |
-| `group-recolour` | `dialogs.clj:9762` | MISSING: no matching shell action | MISSING: `/group-recolour` local route |
-| `group-archive` | `dialogs.clj:9766` | MISSING: no matching shell action | MISSING: `/group-archive` local route |
-| `group-delete` | `dialogs.clj:9770` | MISSING: no matching shell action | MISSING: `/group-delete` local route |
-| `search-open` | `dialogs.clj:9774` | `shell/runtime.rs::find_input` | DONE: `keys-slash/slash-find` and `slash-find-cleared` |
+| `group-new` | `dialogs.clj:9754` | DONE: `keys-palette-groups` opens both prompts and creates the group. | Routes through the same action. |
+| `group-rename` | `dialogs.clj:9758` | Uses the same prompt and write as the alias. | DONE: `keys-palette-groups/rename-group` and the saved rename. |
+| `group-recolour` | `dialogs.clj:9762` | Uses the same prompt and write as the alias. | DONE: `keys-palette-groups/recolour-group` and the saved colour. |
+| `group-archive` | `dialogs.clj:9766` | Uses the same write as the alias. | DONE: `keys-palette-groups` records archive and restore writes. |
+| `group-delete` | `dialogs.clj:9770` | Uses the same confirmation and write as the alias. | DONE: `keys-palette-groups` confirms the delete and shows the notice. |
+| `search-open` | `dialogs.clj:9774` | DONE: `keys-palette-conversation/palette-search` | DONE: `keys-slash/slash-find` and `slash-find-cleared` |
 | `pick-file` | `dialogs.clj:9778` | MISSING: no matching shell action | MISSING: `/pick-file` local route |
 | `toggle-voice-recording` | `dialogs.clj:9782` | `main.rs` → `App::voice_action` | PARTIAL: `/toggle-voice-recording` routes locally; no matching PTY proof |
 | `toggle-thinking-summary` | `dialogs.clj:9788` | MISSING: no matching shell action | MISSING: `/toggle-thinking-summary` local route |
-| `toggle-all-details` | `dialogs.clj:9793` | MISSING: no matching shell action | PARTIAL: `/toggle-all-details` routes locally; no matching PTY proof |
+| `toggle-all-details` | `dialogs.clj:9793` | DONE: `keys-palette-conversation/palette-fold` | DONE: `keys-palette-conversation/slash-fold` |
 | `toggle-detail-labels` | `dialogs.clj:9797` | MISSING: no matching shell action | MISSING: `/toggle-detail-labels` local route |
-| `settings` | `dialogs.clj:9801` | `shell/palette.rs` maps to `open-settings` | PARTIAL: `/settings` routes locally; no matching PTY proof |
+| `settings` | `dialogs.clj:9801` | `shell/palette.rs` maps to `open-settings` | DONE: `keys-palette-aliases/slash-settings` |
 | `session-settings` | `dialogs.clj:9802` | `shell/runtime.rs::command` → scoped settings | PARTIAL: `/session-settings` routes locally; no matching PTY proof |
 | `group-settings` | `dialogs.clj:9806` | `shell/runtime.rs::command` → scoped settings | PARTIAL: `/group-settings` routes locally; no matching PTY proof |
 | `project-settings` | `dialogs.clj:9810` | `shell/runtime.rs::command` → scoped settings | PARTIAL: `/project-settings` routes locally; no matching PTY proof |
 | `providers` | `dialogs.clj:9814` | `shell/runtime.rs::command` → settings | PARTIAL: `/providers` routes locally; no matching PTY proof |
 | `mcp` | `dialogs.clj:9818` | `shell/runtime.rs::command` → settings with MCP focus | PARTIAL: `/mcp` routes locally; no matching PTY proof |
 | `automations` | `dialogs.clj:9819` | MISSING: no matching shell action | MISSING: `/automations` local route |
-| `toggle-help` | `dialogs.clj:9823` | `shell/runtime.rs::open_help` | PARTIAL: `/toggle-help` routes locally; no matching PTY proof |
+| `toggle-help` | `dialogs.clj:9823` | `shell/runtime.rs::open_help` | DONE: `keys-palette-aliases/slash-help` |
 | `agent-team` | `screen.clj:1603` | PARTIAL: opens the timeline rather than the team inspector | Not a local alias |
 | `agent-parent` | `screen.clj:1609` | `agent_team/model.rs::breadcrumb` | Not a local alias |
 
@@ -142,6 +142,7 @@ list in `shell/palette.rs`; adding a row there does not add a dispatcher.
 | Top-level and nested local manifest commands; omit unavailable, hidden and non-leaf entries. | `screen.clj:1386–1446` | MISSING: TUI-local manifest fallback and local metadata merge. Do not copy extension names into the binary. |
 | `/workspace`, `/workspace list`; do not intercept `/workspace new`. | `screen.clj:1638–1657` | MISSING: exact-path navigator intent. |
 | Missing argument prompt, for example `/goal` and `/session-title`; pass explicit arguments to the engine. | `screen.clj:1659–1671` | MISSING: local missing-argument prompt. |
+| Extension run key dispatch | `screen.clj:543–585` | PARTIAL: `keys-extensions` runs the gateway binding and keeps the draft. The prefix hints are absent and the result notice differs in both themes. |
 | Slash filter, PgUp/PgDn, Enter complete and run, Tab completes. | `screen.clj:11579–11610`; `command_suggest.clj:79–89` | `composer/suggest.rs` filters the wire catalog. `composer.rs` handles page movement and completion. `state/session.rs::is_command` handles nested paths. |
 
 ## Sidebar

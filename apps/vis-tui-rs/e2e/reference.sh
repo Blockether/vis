@@ -43,7 +43,7 @@ done
 
 cd -- "$app"
 if [[ -z "$gateway" ]]; then
-  "$tuidiff" gateway replay "e2e/worlds/$mode.json" --port 0 >"$out/replay-$mode.log" 2>&1 &
+  "$tuidiff" gateway replay "${TUIDIFF_WORLD:-e2e/worlds/$mode.json}" --port 0 >"$out/replay-$mode.log" 2>&1 &
   server=$!
   for ((i=0; i<100; i++)); do
     if [[ -s "$out/replay-$mode.log" ]] && read -r marker gateway <"$out/replay-$mode.log" && [[ "$marker" = Gateway: ]]; then break; fi

@@ -20,7 +20,7 @@ use super::{
     Effect,
     browser::{self, BrowserHit, BrowserMsg, BrowserState},
     fork,
-    menu::{self, Dialog, MenuItem, Target},
+    menu::{self, Dialog, ImportPlace, MenuItem, Target},
     metrics::{self, MetricsMsg, MetricsState},
     model::{num, text},
     transfer,
@@ -216,6 +216,10 @@ pub enum Intent {
     Help(Vec<MenuItem>),
     SearchProject,
     SearchGroups,
+    ImportPlace {
+        path: String,
+        place: ImportPlace,
+    },
     AssignProject {
         target: Target,
     },
@@ -246,8 +250,7 @@ pub enum Outcome {
     },
     Import {
         path: String,
-        root: String,
-        group: Option<String>,
+        place: ImportPlace,
     },
     SearchProject(Option<String>),
     SearchGroups(BTreeSet<String>),
@@ -384,7 +387,7 @@ pub fn action(dialog: Dialog) -> Request {
                 .collect(),
             content("export"),
         ),
-        Dialog::Import { .. } => input(
+        Dialog::Import(_) => input(
             id,
             "Import session",
             "Session file",
@@ -396,6 +399,35 @@ pub fn action(dialog: Dialog) -> Request {
     Request {
         intent: Intent::Action(dialog),
         modal,
+    }
+}
+
+pub fn import_place(path: String, place: ImportPlace, groups: &[Value]) -> Request {
+    let mut items = vec![Item {
+        description: Some("In the project, in no group".into()),
+        ..item(Value::Null, "Sessions")
+    }];
+    for group in groups {
+        if let Some(id) = group["id"].as_str() {
+            items.push(item(id, format!("Group · {}", text(group, "name"))));
+        }
+    }
+    let selected = place
+        .group
+        .as_deref()
+        .and_then(|id| items.iter().position(|item| item.id.as_str() == Some(id)))
+        .unwrap_or(0);
+    Request {
+        modal: picker(
+            "navigator/import-place",
+            "Import session into…",
+            items,
+            PickerOptions {
+                selected,
+                ..content("import")
+            },
+        ),
+        intent: Intent::ImportPlace { path, place },
     }
 }
 
@@ -673,10 +705,15 @@ pub fn finish(intent: Intent, result: DialogResult) -> Vec<Outcome> {
                 format: format.id,
             }]
         }
-        (Intent::Action(Dialog::Import { root, group }), DialogResult::Text(path))
-            if !path.is_empty() =>
+        (Intent::Action(Dialog::Import(place)), DialogResult::Text(path))
+            if !path.trim().is_empty() =>
         {
-            vec![Outcome::Import { path, root, group }]
+            vec![Outcome::Import { path, place }]
+        }
+        (Intent::ImportPlace { path, mut place }, DialogResult::Item(item)) => {
+            place.group = item.id.as_str().map(str::to_owned);
+            place.choose = false;
+            vec![Outcome::Import { path, place }]
         }
         (Intent::Action(Dialog::FolderName { path }), DialogResult::Text(name))
             if !name.is_empty() =>

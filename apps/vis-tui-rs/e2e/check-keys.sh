@@ -8,13 +8,20 @@ out=$(mktemp -d "target/keys.XXXXXX")
 printf 'Captures: %s\n' "$out"
 tuidiff=${TUIDIFF_BIN:-target/debug/tuidiff}
 for name in "$@"; do
-  case "$name" in navigation|slash|sidebar) ;; *) exit 2 ;; esac
+  world=${TUIDIFF_WORLD:-e2e/worlds/session.json}
+  case "$name" in
+    navigation|slash|sidebar|palette-conversation|palette-session|palette-fork-transfer|palette-aliases) ;;
+    palette-saved-fork) world=${TUIDIFF_WORLD:-e2e/worlds/palette-saved-fork.json} ;;
+    palette-groups) world=${TUIDIFF_WORLD:-e2e/worlds/palette-groups.json} ;;
+    extensions) world=${TUIDIFF_WORLD:-e2e/worlds/extensions.json} ;;
+    *) exit 2 ;;
+  esac
   export TUIDIFF_SCENARIO="e2e/scenarios/keys-$name.tuid"
   for theme in dark light; do
     ref="$out/$name-$theme-reference"
     rust="$out/$name-$theme-rust"
-    ./e2e/reference.sh session "$theme" "$ref"
-    ./e2e/candidate.sh session "$theme" "$rust"
+    TUIDIFF_WORLD="$world" ./e2e/reference.sh session "$theme" "$ref"
+    TUIDIFF_WORLD="$world" ./e2e/candidate.sh session "$theme" "$rust"
     "$tuidiff" compare "$ref" "$rust"
   done
 done

@@ -105,8 +105,26 @@ impl Features for PromptView<'_> {
         hits: &mut HitMap,
         palette: &dyn Palette,
     ) -> Option<Position> {
-        self.runtime
-            .paint_layers(self.app, layout, buf, hits, palette, self.now_ms)
+        let cursor = self
+            .runtime
+            .paint_layers(self.app, layout, buf, hits, palette, self.now_ms);
+        let band = self.runtime.paint_prefix(self.app, layout, buf, palette);
+        if !band.is_empty() {
+            let dock = layout.area(Slot::Dock);
+            if !dock.is_empty() {
+                self.paint(
+                    Slot::Dock,
+                    Rect {
+                        y: band.y.saturating_sub(dock.height),
+                        ..dock
+                    },
+                    buf,
+                    hits,
+                    palette,
+                );
+            }
+        }
+        cursor
     }
     fn paint(
         &mut self,
@@ -432,6 +450,9 @@ pub fn draw(
     let body = geometry.layout.area(Slot::Transcript);
     if (host.session_picker || app.opened.is_none()) && !runtime.dialogs.is_active() {
         navigator::draw(frame, body, app);
+    }
+    if runtime.prompt.editor.prefix_group().is_some() {
+        geometry.cursor = None;
     }
     if let Some(cursor) = geometry.cursor {
         frame.set_cursor_position(cursor);

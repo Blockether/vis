@@ -5,6 +5,7 @@
             [clojure.java.shell :as shell]
             [clojure.string :as str]
             [com.blockether.vis.contract.activity :as activity]
+            [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.gateway.server :as gateway]
             [com.blockether.vis.internal.loop :as loop]
             [com.blockether.vis.internal.persistance.sqlite.core :as db]
@@ -76,7 +77,15 @@
                                  :runtime-id "python"
                                  :session-id scratch-session-id})]
 
-      (db/db-set-session-project! store sid (:id project)))))
+      (db/db-set-session-project! store sid (:id project)))
+    (:id project)))
+
+(defn- seed-groups!
+  [root]
+  (let [pid (seed! root)
+        store (loop/db-info)
+        group (db/db-create-session-group! store pid {:name "Sample group" :color "blue"})]
+    (db/db-set-session-group! store scratch-session-id (:id group))))
 
 (defn export!
   "Capture the production TUI in both themes. Run from the repository root."
@@ -109,6 +118,18 @@
     +
     ["dark" "light"]))
 
+(defn- seed-keybindings!
+  [root]
+  (seed! root)
+  (extension/register-extension!
+    {:ext/name "tuidiff-fixture-keys"
+     :ext/description "Check extension key handling in the TUI."
+     :ext/keybindings [{:key "z"
+                        :group "Proof"
+                        :label "Check the fixture"
+                        :run true
+                        :run-fn (fn [_] {"status" "ok" "title" "Fixture key ran"})}]}))
+
 (defn -main
   "Start the gateway on PORT. Use a new VIS_HOME for each world."
   [port world root]
@@ -121,7 +142,13 @@
     "sessions"
     (seed! (.getCanonicalPath (io/file root)))
 
-    (throw (ex-info "Use empty or sessions" {})))
+    "groups"
+    (seed-groups! (.getCanonicalPath (io/file root)))
+
+    "keybindings"
+    (seed-keybindings! (.getCanonicalPath (io/file root)))
+
+    (throw (ex-info "Use empty, sessions, groups or keybindings" {})))
   (let [{:keys [host port]} (gateway/start! {:port (parse-long port)})]
     (println (str "Gateway ready at http://" host ":" port))
     (flush)

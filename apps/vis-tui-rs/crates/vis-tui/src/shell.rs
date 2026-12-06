@@ -12,12 +12,15 @@ pub mod layout;
 pub mod model_keys;
 pub mod paint;
 mod palette;
+pub(crate) mod palette_action;
 pub mod paths;
+mod prefix;
 pub mod runtime;
 pub(crate) mod queue;
 mod settings_editor;
 mod surfaces;
 mod team_keys;
+mod transfer;
 pub(crate) mod viewport;
 
 use crate::composer::keymap::{BUILTIN, Keymap};
