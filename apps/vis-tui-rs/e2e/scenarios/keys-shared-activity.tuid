@@ -6,5 +6,6 @@ wait-text "Record 35" 15000
 wait-idle 500
 snap expanded
 keys C-x b z
+wait-text "Jump to fold" 15000
 wait-idle 500
 snap labels
