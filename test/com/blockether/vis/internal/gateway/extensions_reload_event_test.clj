@@ -1,5 +1,6 @@
 (ns com.blockether.vis.internal.gateway.extensions-reload-event-test
-  (:require [com.blockether.vis.internal.extension.package-catalog :as package-catalog]
+  (:require [com.blockether.vis.internal.gateway.replay-helpers :as replay]
+            [com.blockether.vis.internal.extension.package-catalog :as package-catalog]
             [com.blockether.vis.internal.gateway.event-check :as event-check]
             [com.blockether.vis.internal.gateway.journal :as journal]
             [com.blockether.vis.internal.gateway.server :as server]
@@ -32,7 +33,7 @@
               (expect (= [["extensions.reloaded" reload-id]]
                          (mapv (fn [[frame]] [(get frame "type") (get frame "reload_id")]) @frames)))
               (doseq [sid ["active" "idle"]]
-                (let [events (state/events-since sid 0)
+                (let [events (replay/events-since sid 0)
                       event (first events)]
                   (expect (= 1 (count events)))
                   (expect (= "extensions.reloaded" (get event "type")))

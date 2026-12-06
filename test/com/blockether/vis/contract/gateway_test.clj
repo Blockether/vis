@@ -146,7 +146,7 @@
                                              :client-min-gateway 1})))))
   (it "builds handshake and error response envelopes"
       (expect (=
-                {:protocol 23 :min-client 23 :min-gateway 22 :version "1.2.3" :build "abc123def456"}
+                {:protocol 24 :min-client 24 :min-gateway 24 :version "1.2.3" :build "abc123def456"}
                 (contract/handshake {:version "1.2.3" :build "abc123def456"})))
       (expect (= {"error" {"type" "invalid-request" "message" "replacement" "session_id" "s1"}}
                  (contract/error-body :mcp/invalid-request
@@ -174,16 +174,12 @@
                   "current_turn_id" "t1"
                   "is_live" true
                   "server_time_ms" 9
-                  "goal" nil
-                  "agent_name" "Ada"
-                  "latest_iteration" 4}
+                  "goal" nil}
                  (contract/subscription-ready-event {:session-id "s1"
                                                      :cursor 7
                                                      :current-turn-id "t1"
                                                      :is-live true
-                                                     :server-time-ms 9
-                                                     :agent-name "Ada"
-                                                     :latest-iteration 4})))))
+                                                     :server-time-ms 9})))))
 
 (defdescribe
   gateway-payload-schema-test

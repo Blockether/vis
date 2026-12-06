@@ -1,5 +1,6 @@
 (ns com.blockether.vis.internal.gateway.event-store-test
-  (:require [com.blockether.vis.contract.activity :as contract]
+  (:require [com.blockether.vis.internal.gateway.replay-helpers :as replay]
+            [com.blockether.vis.contract.activity :as contract]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.gateway.state :as state]
             [com.blockether.vis.internal.gateway.journal :as journal]
@@ -45,7 +46,7 @@
             (expect (= contract/page-byte-target (count (wire/json-str receipt))))
             (expect (some? (contract/from-wire receipt)))
             (append-legacy-activity! sid receipt)
-            (let [frame (first (:events (state/events-page sid 0 :full)))]
+            (let [frame (first (:events (state/events-page sid 0)))]
               (expect (= "block.activity" (get frame "type")))
               (expect (some? (contract/from-wire (get frame "activity"))))
               (expect (= (mapv #(get % "id") (get receipt "rows"))
@@ -57,9 +58,9 @@
                 second-frame (state/append-event! sid "block.output" {:output "end"})
                 size #(count (storage-codec/json-document %))
                 cap (+ (size first-frame) (size second-frame))
-                {:keys [descriptors]} (state/subscribe-replay! sid "bounded" (fn [_]) 0 :full)]
+                {:keys [descriptors]} (state/subscribe-replay! sid "bounded" (fn [_]) 0 (constantly true))]
             (binding [state/*replay-page-bytes* cap]
-              (doseq [result [(state/read-replay-page! sid descriptors) (state/events-page sid 0 :full)]]
+              (doseq [result [(state/read-replay-page! sid descriptors) (state/events-page sid 0)]]
                 (let [events (:events result)]
                   (expect (= ["block.activity" "block.output"] (mapv #(get % "type") events)))
                   (expect (<= (reduce + (map size events)) cap))
@@ -96,10 +97,10 @@
 
               (with-open [out (java.io.FileOutputStream. ^String file)]
                 (.write out ^bytes (storage-codec/encode legacy)))
-              (expect (= "Reading" (headline (first (state/events-since sid 0)))))
+              (expect (= "Reading" (headline (first (replay/events-since sid 0)))))
               (let [{:keys [descriptors]} (state/subscribe-replay! sid
                                                                    "activity" (fn [_])
-                                                                   0 :full)]
+                                                                   0 (constantly true))]
                 (expect (= "Reading"
                            (headline (first (:events (state/read-replay-page! sid descriptors)))))))
               (state/ingest-mirrored-event! sid
@@ -109,7 +110,7 @@
                                                 (assoc-in ["activity" "rows" 0 "state"] "failed")
                                                 (assoc-in ["activity" "rows" 0 "fallback"]
                                                           {"headline" "Reading"})))
-              (expect (= "Read failed" (headline (last (state/events-since sid 0))))))))))))
+              (expect (= "Read failed" (headline (last (replay/events-since sid 0))))))))))))
 
 (defdescribe reads-disk-and-deletes-rotated-files-test
              (it "reads disk and deletes rotated files"
@@ -123,12 +124,12 @@
 
                          (with-open [out (java.io.FileOutputStream. ^String file)]
                            (.write out ^bytes (storage-codec/encode altered)))
-                         (expect (= "disk value" (get (first (state/events-since sid 0)) "output")))
+                         (expect (= "disk value" (get (first (replay/events-since sid 0)) "output")))
                          (state/append-event! sid "block.output" {:output "second"})
                          (state/append-event! sid "block.output" {:output "third"})
                          (expect (not (.exists (java.io.File. ^String file))))
-                         (expect (= 1 (state/replay-floor sid)))
-                         (expect (= [2 3] (mapv #(get % "seq") (state/events-since sid 1))))))))))
+                         (expect (= 1 (replay/replay-floor sid)))
+                         (expect (= [2 3] (mapv #(get % "seq") (replay/events-since sid 1))))))))))
 
 (defdescribe failures-declare-gaps-test
              (it "failures declare gaps"
@@ -139,18 +140,18 @@
                        (with-redefs [archive/write-frozen! (fn [_]
                                                       (throw (java.io.IOException. "disk full")))]
                          (state/append-event! sid "block.output" {:output "lost"}))
-                       (expect (= 2 (state/replay-floor sid)))
-                       (expect (empty? (state/events-since sid 0)))
+                       (expect (= 2 (replay/replay-floor sid)))
+                       (expect (empty? (replay/events-since sid 0)))
                        (state/append-event! sid "block.output" {:output "third"})
                        (let [file (::store/file (first (get-in @registry [sid :events])))]
                          ;; A partial file must never turn into a silently shortened replay.
                          (spit file "partial")
-                         (expect (try (state/events-since sid 2)
+                         (expect (try (replay/events-since sid 2)
                                       false
                                       (catch clojure.lang.ExceptionInfo e
                                         (= ::state/replay-unavailable (:type (ex-data e))))))
-                         (expect (= 3 (state/replay-floor sid)))
-                         (expect (not (.exists (java.io.File. ^String file))))))))))
+                         (expect (= 2 (replay/replay-floor sid)))
+                         (expect (.exists (java.io.File. ^String file)))))))))
 
 (defdescribe deleted-archive-directory-test
              ;; Regression: a script erased the temporary directory of the user. Each larger frame then
@@ -168,7 +169,7 @@
                          (.delete directory)
                          (state/append-event! sid "block.output" {:output "second"})
                          (expect (= ["second"]
-                                    (mapv #(get % "output") (state/events-since sid 1))))))))))
+                                    (mapv #(get % "output") (replay/events-since sid 1))))))))))
 
 (defdescribe
   inline-frames-test
@@ -178,7 +179,7 @@
                        (with-redefs [archive/write-frozen! (fn [_]
                                                       (throw (java.io.IOException. "no file")))]
                          (state/append-event! sid "block.output" {:output "first"}))
-                       (expect (= ["first"] (mapv #(get % "output") (state/events-since sid 0))))
+                       (expect (= ["first"] (mapv #(get % "output") (replay/events-since sid 0))))
                        (expect (< start (store/inline-total)))
                        (state/append-event! sid "block.output" {:output "second"})
                        (state/append-event! sid "block.output" {:output "third"})
@@ -198,7 +199,7 @@
                  (with-replay (fn [sid registry]
                                 (binding [store/*max-bytes* 1]
                                   (state/append-event! sid "block.output" {:output "too large"}))
-                                (expect (= 1 (state/replay-floor sid)))
+                                (expect (= 1 (replay/replay-floor sid)))
                                 (expect (empty? (get-in @registry [sid :events])))
                                 (state/append-event! sid "block.output" {:output "replayed"})
                                 (let [observed
@@ -210,7 +211,7 @@
                                   (state/append-event! sid "block.output" {:output "live"})
                                   (expect (= [2 3] (mapv #(get % "seq") (concat replay @observed))))
                                   (expect (= "live"
-                                             (get (last (state/events-since sid 1)) "output"))))))))
+                                             (get (last (replay/events-since sid 1)) "output"))))))))
 
 (defdescribe
   publication-waits-for-disk-and-subscription-handoff-test
@@ -309,71 +310,20 @@
                                        (finally (state/remove-event-tap! tap-id))))))))
 
 (defdescribe
-  settled-turn-replay-test
-  (it
-    "replays a settled turn without its stream only to a rendering client"
-    (with-replay
-      (fn [sid registry]
-        (with-redefs-fn {#'state/EVENT_RING_MAX (delay 20)}
-          (fn []
-            (doseq [[type payload]
-                    [["turn.started" {:turn_id "settled"}]
-                     ["content.block.delta" {:turn_id "settled" :text "Seen" :offset 0}]
-                     ["content.block.delta" {:turn_id "settled" :text ", then more" :offset 4}]
-                     ["block.output" {:turn_id "settled" :output "form"}]
-                     ["chunk.response-parse" {:turn_id "settled"}]
-                     ["context.updated" {:turn_id "settled"}]
-                     ["turn.completed" {:turn_id "settled"}] ["block.output" {:output "unscoped"}]
-                     ["turn.started" {:turn_id "running"}]
-                     ["content.block.delta" {:turn_id "running" :text "Live" :offset 0}]]]
-              (state/append-event! sid type payload))
-            (let [frames
-                  #(mapv (juxt (fn [event]
-                                 (get event "type"))
-                               (fn [event]
-                                 (get event "turn_id")))
-                         %)
-
-                  resumed
-                  [["context.updated" "settled"] ["turn.completed" "settled"] ["block.output" nil]
-                   ["turn.started" "running"] ["content.block.delta" "running"]]]
-
-              ;; The client saw the turn start and its first delta, then left.
-              (expect (= resumed (frames (state/events-since sid 2 :settled))))
-              (expect (= resumed
-                         (frames (state/subscribe! sid
-                                                   "sink" (fn [_])
-                                                   2 :settled))))
-              (expect (= (into [["turn.started" "settled"]] resumed)
-                         (frames (state/events-since sid 0 :settled))))
-              ;; A cursor inside the running turn still gets every frame.
-              (expect (= [["content.block.delta" "running"]]
-                         (frames (state/events-since sid 9 :settled))))
-              ;; A client that follows the stream, such as an SDK poll whose window holds
-              ;; a turn's last frames and its terminal, gets every frame.
-              (expect (= 8 (count (state/events-since sid 2))))
-              (expect (= 8
-                         (count (state/subscribe! sid
-                                                  "follower" (fn [_])
-                                                  2 :full))))
-              ;; Only the read is filtered; the ring keeps every stored frame.
-              (expect (= 10 (count (get-in @registry [sid :events])))))))))))
-
-(defdescribe
   running-iteration-ring-flood-test
   (it "keeps the running iteration's prose and code when live view patches flood the ring"
       ;; Regression: a gh.watch form sent a view.patch about every 6 seconds for
       ;; 18 hours. The patches evicted the prose and code of the running iteration,
       ;; and a resumed app showed the previous iteration's prose as the latest one.
       (with-replay
-        (fn [sid registry]
+        (fn [sid _]
           (with-redefs-fn {#'state/EVENT_RING_MAX (delay 6)}
             (fn []
               (let [iteration-frames
                     (fn [iteration prose]
                       (let [block-id (str "t:assistant-prose:" iteration)]
                         [["content.block.started"
-                          {:turn_id "t" :block {:id block-id :type "prose"}}]
+                          {:turn_id "t" :iteration iteration :block {:id block-id :type "prose"}}]
                          ["content.block.delta"
                           {:turn_id "t"
                            :iteration iteration
@@ -389,13 +339,10 @@
                                           "view.patch"
                                           {:view_id "v" :kind "live" :patch {:seq %}})
 
-                    frames
-                    #(mapv (fn [event]
-                             [(get event "type") (get event "iteration") (get event "text")])
-                           (state/events-since sid 0))]
+                    snapshot
+                    #(replay/attachment-snapshot sid "sink")]
 
                 (state/append-event! sid "turn.started" {:turn_id "t"})
-                (swap! registry assoc-in [sid :current-turn] "t")
                 (doseq [[type payload] (concat
                                          (iteration-frames 1 "Old note.")
                                          [["block.output"
@@ -405,19 +352,14 @@
                   (state/append-event! sid type payload))
                 (dotimes [i 20]
                   (patch! i))
-                (expect (= [["content.block.started" nil nil]
-                            ["content.block.delta" 2 "I watch it until it ends."]
-                            ["block.started" 2 nil] ["view.patch" nil nil] ["view.patch" nil nil]
-                            ["view.patch" nil nil]]
-                           (frames)))
-                ;; A resume below the floor rewinds and must find the kept frames.
-                (expect (< 6 (state/replay-floor sid)))
-                ;; A settled turn has nothing to keep: the plain bound applies again.
-                (swap! registry assoc-in [sid :current-turn] nil)
-                (dotimes [i 3]
-                  (patch! i))
-                (expect (= (repeat 6 "view.patch")
-                           (mapv #(get % "type") (state/events-since sid 0)))))))))))
+                (expect (< 6 (replay/replay-floor sid)))
+                (let [head (snapshot)]
+                  (expect (= 2 (get-in head ["turn" "iteration"])))
+                  (expect (= [["turn.started" nil] ["content.block.started" nil]
+                              ["content.block.delta" "I watch it until it ends."] ["block.started" nil]]
+                             (mapv (juxt #(get % "type") #(get % "text")) (get-in head ["turn" "frames"])))))
+                (state/append-event! sid "turn.completed" {:turn_id "t"})
+                (expect (nil? (get (snapshot) "turn"))))))))))
 
 (defdescribe journal-receipt-handoff-test
   (it "allows same-session replay while the append waits for its journal receipt"
@@ -429,7 +371,7 @@
                           journal/await-write! (fn [done]
                                                  (expect (identical? receipt done))
                                                  (expect (not (Thread/holdsLock (store/lock-for sid))))
-                                                 (reset! replayed (state/events-page sid 0 :full))
+                                                 (reset! replayed (state/events-page sid 0))
                                                  true)]
               (state/append-event! sid "block.output" {:output "stored"}))
             (expect (= ["stored"] (mapv #(get % "output") (:events @replayed)))))))))
@@ -461,7 +403,7 @@
                         retained (vec (drop (count lost) ids))
                         load-ids (atom [])
                         read-event store/read-event
-                        poll #(state/events-page sid % :full)]
+                        poll #(state/events-page sid %)]
                     (case mode
                       :failed-write
                       (with-redefs [store/write-event! #(assoc % ::store/missing? true)]
@@ -470,9 +412,9 @@
                       :reused-cursor
                       (let [{:keys [descriptors through]}
                             (with-redefs [journal/hydrate! (fn [& _] (append! "at registration"))]
-                              (state/subscribe-replay! sid "sink" (fn [_]) floor :full))]
+                              (state/subscribe-replay! sid "sink" (fn [_]) (peek ids) (constantly true)))]
                         (expect (= (inc (peek ids)) through))
-                        (expect (= "at registration" (get (store/read-event (peek descriptors)) "output")))
+                        (expect (= "at registration" (get (peek (:events (state/read-replay-page! sid [(peek descriptors)]))) "output")))
                         (#'state/drop-session! sid)
                         (dotimes [_ through]
                           (append! "new"))
@@ -525,12 +467,11 @@
                                   (range 6 2006))})]
         (with-redefs-fn {#'state/session-entry entry}
           (fn []
-            (doseq [mode [:full :settled]]
-              (expect (= {:events [] :cursor 2005} (state/events-page sid 2005 mode)))
-              (doseq [[at reset-to] [[4 5] [2006 2005]]]
-                (let [{:keys [events cursor]} (state/events-page sid at mode)]
-                  (expect (= reset-to cursor (get (first events) "seq")))
-                  (expect (= "event.elided" (get (first events) "type"))))))
+            (expect (= {:events [] :cursor 2005} (state/events-page sid 2005)))
+            (doseq [[at reset-to] [[4 5] [2006 2005]]]
+              (let [{:keys [events cursor]} (state/events-page sid at)]
+                (expect (= reset-to cursor (get (first events) "seq")))
+                (expect (= "event.elided" (get (first events) "type")))))
             (expect (= {:events [] :cursor 2005} (state/task-events-since sid 2005)))
             (expect (nil? (state/task-events-since sid 4)))
             (expect (nil? (state/task-events-since sid 2006)))))
@@ -564,12 +505,12 @@
       (with-replay
         (fn [sid _]
           (state/append-event! sid "block.output" {:output "one"})
-          (let [{:keys [events cursor]} (state/events-page sid 99 :full)
+          (let [{:keys [events cursor]} (state/events-page sid 99)
                 marker (first events)]
-            (expect (= 1 cursor (get marker "cursor") (get marker "seq")))
+            (expect (= 1 cursor (get marker "seq")))
             (expect (= "event.elided" (get marker "type")))
             (expect (= "replay_unavailable" (get marker "reason")))
-            (expect (= {:events [] :cursor 1} (state/events-page sid cursor :full)))))))
+            (expect (= {:events [] :cursor 1} (state/events-page sid cursor)))))))
   (it "selects replay pages before loading their bodies"
       (with-replay
         (fn [sid _]
@@ -579,7 +520,7 @@
                 (state/append-event! sid "block.output" {:output text}))
               (let [loaded (atom [])
                     read-event store/read-event
-                    {:keys [descriptors]} (state/subscribe-replay! sid "sink" (fn [_]) 0 :full)]
+                    {:keys [descriptors]} (state/subscribe-replay! sid "sink" (fn [_]) 0 (constantly true))]
                 (with-redefs [store/read-event (fn [descriptor]
                                                  (swap! loaded conj (get descriptor "seq"))
                                                  (read-event descriptor))]

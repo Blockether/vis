@@ -780,8 +780,14 @@
               "in": "query",
               "schema": {
                 "oneOf": [
-                  {"type": "integer", "minimum": 1},
-                  {"type": "string", "const": "all"}
+                  {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  {
+                    "type": "string",
+                    "const": "all"
+                  }
                 ]
               },
               "description": "The maximum number of pages in one window, or all to read until the end of the window. Omit for one page."
@@ -2379,33 +2385,26 @@
       "path": "/v1/devices/actions/test"
     },
     {
+      "path": "/v1/attach",
       "audience": "sdk",
       "operations": {
         "get": {
+          "tag": "observation",
+          "extension": "background",
+          "section": "Events",
           "request": "none",
           "response": "sse",
+          "summary": "Open an attachment stream",
+          "description": "Sends stream.ready, then events for the sessions that this client attaches.",
           "parameters": [
             {
-              "name": "sids",
+              "name": "fleet",
               "in": "query",
               "schema": {
-                "type": "string"
+                "type": "boolean",
+                "default": false
               },
-              "description": "The sessions to carry, as `sid` or `sid:cursor`, separated by commas."
-            },
-            {
-              "name": "scope",
-              "in": "query",
-              "schema": {
-                "type": "string",
-                "enum": [
-                  "fleet",
-                  "both",
-                  "global",
-                  "session"
-                ]
-              },
-              "description": "The feed to carry: `session` for the named sessions, `fleet` for the fleet alone, `both` for both."
+              "description": "Also send machine-wide events."
             },
             {
               "name": "app_patches",
@@ -2424,6 +2423,85 @@
                 "const": "summary"
               },
               "description": "Send `summary` to reduce the event of a large app to its summary."
+            }
+          ],
+          "statuses": {
+            "200": {
+              "description": "One server-sent event stream."
+            }
+          }
+        }
+      }
+    },
+    {
+      "path": "/v1/attach/:stream_id",
+      "audience": "sdk",
+      "operations": {
+        "post": {
+          "tag": "observation",
+          "extension": "background",
+          "section": "Events",
+          "request": "json",
+          "response": "json",
+          "request_schema": "attach_request",
+          "response_schema": "attach_response",
+          "summary": "Change the sessions on an attachment stream",
+          "description": "Detaches the listed sessions first. Then attaches each requested session in order.",
+          "statuses": {
+            "200": {
+              "description": "The sessions attached, detached or not found."
+            },
+            "400": {
+              "schema": "error_response",
+              "description": "The body or an attach id is not valid."
+            },
+            "404": {
+              "schema": "error_response",
+              "description": "The attachment stream is closed or unknown."
+            },
+            "409": {
+              "schema": "error_response",
+              "description": "The request exceeds the session limit of the stream."
+            },
+            "413": {
+              "schema": "error_response",
+              "description": "The request exceeds the attachment control body limit."
+            }
+          }
+        }
+      }
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "get": {
+          "request": "none",
+          "response": "sse",
+          "parameters": [
+            {
+              "name": "sids",
+              "in": "query",
+              "schema": {
+                "type": "string"
+              },
+              "description": "One session id, with an optional nonnegative cursor: `sid` or `sid:cursor`."
+            },
+            {
+              "name": "replay",
+              "in": "query",
+              "schema": {
+                "type": "string",
+                "const": "full"
+              },
+              "description": "Return all stored events after the cursor."
+            },
+            {
+              "name": "Last-Event-ID",
+              "in": "header",
+              "schema": {
+                "type": "string"
+              },
+              "description": "An integer here takes precedence over the query cursor."
             },
             {
               "name": "topic",
@@ -2434,23 +2512,39 @@
               "description": "One event-bus pattern to carry instead of the session feeds."
             },
             {
+              "name": "scope",
+              "in": "query",
+              "schema": {
+                "type": "string",
+                "enum": [
+                  "global",
+                  "session"
+                ]
+              },
+              "description": "Scope of a bus subscription. Only used with `topic`."
+            },
+            {
               "name": "session",
               "in": "query",
               "schema": {
                 "type": "string",
                 "minLength": 1
               },
-              "description": "One session to carry, as a single id."
+              "description": "Session of a bus subscription. Only used with `topic`."
             }
           ],
           "tag": "observation",
           "extension": "background",
           "summary": "Stream gateway events",
-          "description": "Opens one server-sent event stream. `sids` carries several sessions on that stream, each with its own cursor. `scope=both` adds the machine-wide status changes, and `scope=fleet` carries the fleet feed alone. `topic` selects one event-bus pattern instead. The stream stays open until the client closes it.",
+          "description": "Streams the stored events of one session, then its live events. A cursor outside the stored range sends a gap marker at the head. Set `topic` instead of `sids` to stream signals from the event bus.",
           "section": "Events",
           "statuses": {
             "200": {
               "description": "One server-sent event stream."
+            },
+            "400": {
+              "schema": "error_response",
+              "description": "The stream parameters are not valid."
             }
           }
         },
@@ -4259,7 +4353,10 @@
             {
               "name": "include",
               "in": "query",
-              "schema": {"type": "string", "const": "resume"},
+              "schema": {
+                "type": "string",
+                "const": "resume"
+              },
               "description": "Set to `resume` to include the workspace and the event cursor. A compatible older gateway can omit `resume`."
             }
           ],
@@ -4297,7 +4394,10 @@
               "in": "query",
               "schema": {
                 "type": "string",
-                "enum": ["queued", "resume"]
+                "enum": [
+                  "queued",
+                  "resume"
+                ]
               },
               "description": "Set to `queued` for the queue or `resume` for the resume projection."
             }
@@ -5336,14 +5436,6 @@
           "response_schema": "session_events",
           "parameters": [
             {
-              "name": "snapshot",
-              "in": "query",
-              "description": "Set to `true` to return the current subscription state without replay.",
-              "schema": {
-                "type": "boolean"
-              }
-            },
-            {
               "name": "tasks",
               "in": "query",
               "schema": {
@@ -5360,19 +5452,6 @@
               "description": "The sequence number of the last event the client has seen."
             },
             {
-              "name": "replay",
-              "in": "query",
-              "schema": {
-                "type": "string",
-                "enum": [
-                  "full",
-                  "settled"
-                ],
-                "default": "settled"
-              },
-              "description": "Use `full` for every stored frame or `settled` for lifecycle frames of turns that have finished."
-            },
-            {
               "name": "Last-Event-ID",
               "in": "header",
               "schema": {
@@ -5383,11 +5462,15 @@
           ],
           "tag": "observation",
           "summary": "Replay session events",
-          "description": "Read a page of session events after a cursor, or request the current subscription state without replay. If `Last-Event-ID` is an integer, use it instead of `cursor`. If neither value is an integer, replay from 0. The next request can use the returned cursor.",
+          "description": "Read all stored event types after a cursor. An integer `Last-Event-ID` takes precedence over `cursor`. The default cursor is 0. Use the returned cursor to read the next page. Only the Task feed accepts a negative cursor.",
           "section": "Events",
           "statuses": {
             "200": {
               "description": "Events and the cursor to use for the next request."
+            },
+            "400": {
+              "schema": "error_response",
+              "description": "The cursor or replay parameters are not valid."
             }
           }
         }
@@ -6224,7 +6307,10 @@
             {
               "name": "attachments",
               "in": "query",
-              "schema": {"type": "string", "const": "descriptors"},
+              "schema": {
+                "type": "string",
+                "const": "descriptors"
+              },
               "description": "Set to `descriptors` to omit the bytes of user attachments."
             },
             {
@@ -6623,13 +6709,18 @@
             {
               "name": "before",
               "in": "query",
-              "schema": {"type": "integer", "minimum": 1},
+              "schema": {
+                "type": "integer",
+                "minimum": 1
+              },
               "description": "The iterations_offset from a transcript turn with trace_revision. Return the steps before this offset when the revision matches. Otherwise, return the full trace."
             },
             {
               "name": "trace_revision",
               "in": "query",
-              "schema": {"type": "string"},
+              "schema": {
+                "type": "string"
+              },
               "description": "The trace_revision from the same transcript turn as before."
             }
           ],
@@ -9108,7 +9199,8 @@
     "vid": "The live voice id.",
     "view-id": "The view id.",
     "voice-id": "The speech voice id.",
-    "watch-id": "The watch id."
+    "watch-id": "The watch id.",
+    "stream_id": "The private id sent in stream.ready."
   },
   "x-vis-sse-frame-max-bytes": 1048576,
   "x-vis-client-lease": {
@@ -9537,13 +9629,19 @@
           ]
         },
         "id": {
-          "type": ["string", "null"],
+          "type": [
+            "string",
+            "null"
+          ],
           "minLength": 1,
           "description": "The name used to attach to this bash process in the same session."
         },
         "allow_read_write": {
           "type": "array",
-          "items": {"type": "string", "minLength": 1},
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
           "description": "Absolute paths inside session scratch or the extension's declared writable grants. Only a jailed extension call can set these paths."
         },
         "timeout": {
@@ -9579,9 +9677,24 @@
           "type": "string",
           "minLength": 1
         },
-        "command": {"type": ["string", "null"]},
-        "cwd": {"type": ["string", "null"]},
-        "pid": {"type": ["integer", "null"]},
+        "command": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cwd": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pid": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "status": {
           "type": "string",
           "minLength": 1
@@ -9594,7 +9707,10 @@
           "description": "The process stopped because its deadline expired."
         },
         "timeout_secs": {
-          "type": ["number", "null"],
+          "type": [
+            "number",
+            "null"
+          ],
           "description": "The process deadline in seconds, when it expired."
         },
         "exit": {
@@ -9648,48 +9764,48 @@
         "id"
       ]
     },
-      "bash_log_page": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "minLength": 1
-          },
-          "status": {
-            "type": "string"
-          },
-          "out": {
-            "type": "string"
-          },
-          "stage": {
-            "type": "string"
-          },
-          "exit": {
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "offset": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "next_offset": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "is_eof": {
-            "type": "boolean"
-          }
+    "bash_log_page": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
         },
-        "required": [
-          "id",
-          "out",
-          "offset",
-          "next_offset",
-          "is_eof"
-        ]
+        "status": {
+          "type": "string"
+        },
+        "out": {
+          "type": "string"
+        },
+        "stage": {
+          "type": "string"
+        },
+        "exit": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "next_offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "is_eof": {
+          "type": "boolean"
+        }
       },
+      "required": [
+        "id",
+        "out",
+        "offset",
+        "next_offset",
+        "is_eof"
+      ]
+    },
     "sdk_bash_input": {
       "type": "object",
       "properties": {
@@ -10373,7 +10489,10 @@
       ]
     },
     "session_model_text": {
-      "type": ["string", "null"]
+      "type": [
+        "string",
+        "null"
+      ]
     },
     "session_model_pin_text": {
       "type": "string",
@@ -10429,10 +10548,11 @@
       "type": "object",
       "properties": {
         "request": {
-          "type": "string"
+          "type": "string",
+          "$ref": "#/$defs/turn_started_payload/properties/request"
         },
         "idempotency_key": {
-          "type": "string"
+          "$ref": "#/$defs/turn_started_payload/properties/idempotency_key"
         },
         "provider": {
           "type": "string"
@@ -10451,10 +10571,7 @@
           "type": "object"
         },
         "attachments": {
-          "type": "array",
-          "items": {
-            "type": "object"
-          }
+          "$ref": "#/$defs/turn_started_payload/properties/attachments"
         },
         "comments": {
           "type": "array",
@@ -10463,7 +10580,8 @@
           }
         },
         "display_request": {
-          "type": "string"
+          "type": "string",
+          "$ref": "#/$defs/turn_started_payload/properties/display_request"
         }
       }
     },
@@ -10471,7 +10589,8 @@
       "type": "object",
       "properties": {
         "request": {
-          "type": "string"
+          "type": "string",
+          "$ref": "#/$defs/turn_started_payload/properties/request"
         },
         "deliver": {
           "type": "string",
@@ -10579,7 +10698,10 @@
     },
     "decision_precision": {
       "type": "string",
-      "enum": ["fp32", "int8"],
+      "enum": [
+        "fp32",
+        "int8"
+      ],
       "default": "fp32"
     },
     "decision_request": {
@@ -11010,7 +11132,9 @@
       ],
       "properties": {
         "status": {
-          "enum": ["ok"]
+          "enum": [
+            "ok"
+          ]
         },
         "id": {
           "type": "string",
@@ -12728,15 +12852,15 @@
       "properties": {
         "protocol": {
           "type": "integer",
-          "const": 23
+          "const": 24
         },
         "min_client": {
           "type": "integer",
-          "const": 23
+          "const": 24
         },
         "min_gateway": {
           "type": "integer",
-          "const": 22
+          "const": 24
         },
         "version": {
           "type": [
@@ -13246,6 +13370,10 @@
           "x-vis-payload": "session_agent_name_updated_payload"
         },
         {
+          "const": "session.attached",
+          "x-vis-payload": "session_attached_payload"
+        },
+        {
           "const": "session.created",
           "x-vis-payload": "session_created_payload"
         },
@@ -13253,6 +13381,10 @@
           "const": "session.deleted",
           "x-vis-turn-wait-end": "session-deleted",
           "x-vis-payload": "session_deleted_payload"
+        },
+        {
+          "const": "session.detail",
+          "x-vis-payload": "session_detail_payload"
         },
         {
           "const": "session.goal_updated",
@@ -13287,6 +13419,10 @@
         {
           "const": "speech.invalidated",
           "x-vis-payload": "speech_invalidated_payload"
+        },
+        {
+          "const": "stream.ready",
+          "x-vis-payload": "stream_ready_payload"
         },
         {
           "const": "subscription.ready",
@@ -13456,15 +13592,18 @@
         },
         "seq": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 9223372036854775807
         },
         "ts": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 9223372036854775807
         },
         "session_id": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "maxLength": 1024
         },
         "type": {
           "$ref": "#/$defs/session_event_type"
@@ -13930,10 +14069,20 @@
         "access_review": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["id", "count"],
+          "required": [
+            "id",
+            "count"
+          ],
           "properties": {
-            "id": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
-            "count": {"type": "integer", "minimum": 1, "maximum": 256}
+            "id": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "count": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 256
+            }
           }
         }
       }
@@ -14301,7 +14450,9 @@
       "additionalProperties": false,
       "properties": {
         "format_version": {
-          "enum": [3]
+          "enum": [
+            3
+          ]
         },
         "vis_version": {
           "type": "string"
@@ -14961,19 +15112,23 @@
         },
         "author_session_id": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "maxLength": 1024
         },
         "source": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 1024
         },
         "title": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "maxLength": 1048576
         },
         "content": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 1048576
         },
         "reply_required": {
           "type": "boolean"
@@ -14999,7 +15154,10 @@
         "author_session_id",
         "source",
         "content"
-      ]
+      ],
+      "additionalProperties": {
+        "$ref": "#/$defs/turn_start_data"
+      }
     },
     "turn_council_entry": {
       "description": "One Council entry that a turn took.",
@@ -15015,19 +15173,23 @@
         },
         "author_session_id": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "maxLength": 1024
         },
         "source": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 1024
         },
         "title": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "maxLength": 1048576
         },
         "content": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 1048576
         },
         "reply_required": {
           "type": "boolean"
@@ -15046,7 +15208,10 @@
         "author_session_id",
         "source",
         "content"
-      ]
+      ],
+      "additionalProperties": {
+        "$ref": "#/$defs/turn_start_data"
+      }
     },
     "turn": {
       "type": "object",
@@ -15457,7 +15622,10 @@
       "type": "object",
       "properties": {
         "iterations": {
-          "type": ["array", "null"],
+          "type": [
+            "array",
+            "null"
+          ],
           "items": {
             "$ref": "#/$defs/transcript_iteration"
           }
@@ -15506,7 +15674,12 @@
     },
     "session_create_request": {
       "type": "object",
-      "not": {"required": ["client_extensions", "idempotency_key"]},
+      "not": {
+        "required": [
+          "client_extensions",
+          "idempotency_key"
+        ]
+      },
       "properties": {
         "client_extensions": {
           "$ref": "#/$defs/client_extensions",
@@ -15516,8 +15689,12 @@
           "$ref": "runtime.json#/$defs/runtime_id",
           "description": "Select an installed runtime for the lifetime of the session. Omit this field to use the workspace default. A retry with the same idempotency key keeps the first selection. Send this field when the gateway reports `session_runtime_selection: true`."
         },
-        "provider": {"$ref": "#/$defs/session_model_text"},
-        "model": {"$ref": "#/$defs/session_model_text"},
+        "provider": {
+          "$ref": "#/$defs/session_model_text"
+        },
+        "model": {
+          "$ref": "#/$defs/session_model_text"
+        },
         "root": {
           "type": "string",
           "description": "An existing folder on the gateway machine."
@@ -15542,16 +15719,27 @@
       },
       "anyOf": [
         {
-          "required": ["provider", "model"],
+          "required": [
+            "provider",
+            "model"
+          ],
           "properties": {
-            "provider": {"$ref": "#/$defs/session_model_pin_text"},
-            "model": {"$ref": "#/$defs/session_model_pin_text"}
+            "provider": {
+              "$ref": "#/$defs/session_model_pin_text"
+            },
+            "model": {
+              "$ref": "#/$defs/session_model_pin_text"
+            }
           }
         },
         {
           "properties": {
-            "provider": {"type": "null"},
-            "model": {"type": "null"}
+            "provider": {
+              "type": "null"
+            },
+            "model": {
+              "type": "null"
+            }
           }
         }
       ]
@@ -15725,6 +15913,30 @@
         "usage"
       ]
     },
+    "task_baseline": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/subscription_ready"
+        }
+      ],
+      "type": "object",
+      "properties": {
+        "tasks": {
+          "type": "array",
+          "items": {
+            "$ref": "task.json"
+          }
+        },
+        "tasks_seq": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "tasks",
+        "tasks_seq"
+      ]
+    },
     "session_events": {
       "type": "object",
       "properties": {
@@ -15740,7 +15952,7 @@
                 "$ref": "#/$defs/session_event"
               },
               {
-                "$ref": "#/$defs/subscription_ready"
+                "$ref": "#/$defs/task_baseline"
               }
             ]
           }
@@ -17103,7 +17315,10 @@
       "description": "The gateway status map. The engine adds fields.",
       "properties": {
         "status": {
-          "enum": ["running", "stopped"]
+          "enum": [
+            "running",
+            "stopped"
+          ]
         },
         "id": {
           "anyOf": [
@@ -17810,7 +18025,10 @@
           "minItems": 2,
           "maxItems": 2,
           "items": {
-            "type": ["integer", "null"],
+            "type": [
+              "integer",
+              "null"
+            ],
             "minimum": 0
           }
         },
@@ -17979,10 +18197,17 @@
                 "additionalProperties": {
                   "type": "object",
                   "properties": {
-                    "installed": {"type": "boolean"},
-                    "residency": {"type": "string"}
+                    "installed": {
+                      "type": "boolean"
+                    },
+                    "residency": {
+                      "type": "string"
+                    }
                   },
-                  "required": ["installed", "residency"]
+                  "required": [
+                    "installed",
+                    "residency"
+                  ]
                 }
               }
             },
@@ -20643,7 +20868,10 @@
           "minLength": 1
         },
         "change": {
-          "enum": ["measures", "words"]
+          "enum": [
+            "measures",
+            "words"
+          ]
         },
         "position": {
           "type": "integer",
@@ -20654,7 +20882,11 @@
           "minimum": 0
         }
       },
-      "required": ["turn_id", "attachment_id", "change"]
+      "required": [
+        "turn_id",
+        "attachment_id",
+        "change"
+      ]
     },
     "turn_started_payload": {
       "type": "object",
@@ -20663,7 +20895,8 @@
       "properties": {
         "turn_id": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "maxLength": 1024
         },
         "position": {
           "type": "integer",
@@ -20671,7 +20904,8 @@
         },
         "created_at": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 9223372036854775807
         },
         "request": {
           "type": [
@@ -20687,7 +20921,8 @@
         },
         "request_kind": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "maxLength": 1024
         },
         "council": {
           "anyOf": [
@@ -20701,7 +20936,8 @@
         },
         "started_at": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 9223372036854775807
         },
         "is_queued": {
           "type": "boolean"
@@ -20710,19 +20946,35 @@
           "type": "boolean"
         },
         "idempotency_key": {
+          "description": "A stored turn with a key above this limit omits the key from the start event only.",
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "maxLength": 1024
         },
         "attachments": {
           "type": "array",
           "items": {
-            "type": "object"
+            "type": "object",
+            "$ref": "#/$defs/turn_start_data"
           }
         }
       },
       "required": [
         "turn_id"
       ]
+    },
+    "turn_start_data": {
+      "description": "Bound nested metadata and allow inline bytes in the turn request. The start event omits base64 data.",
+      "maxLength": 134217728,
+      "propertyNames": {
+        "maxLength": 1024
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/turn_start_data"
+      },
+      "items": {
+        "$ref": "#/$defs/turn_start_data"
+      }
     },
     "view_close_payload": {
       "$ref": "view.json#/$defs/close_event"
@@ -20963,11 +21215,6 @@
         },
         "scope": {
           "const": "fleet"
-        },
-        "cursor": {
-          "type": "integer",
-          "minimum": 0,
-          "description": "If present, reset to this cursor. An omitted subscription.ready frame or a replay gap can set it."
         }
       },
       "required": [
@@ -20982,7 +21229,7 @@
         "audit_after_ms": {
           "type": "integer",
           "const": 300000,
-          "description": "Time before the next session metadata audit while this stream is current. The cursor covers replay. A gap, a state disagreement, or app resume requires immediate reconciliation. After an unavailable read, double the disconnected delay up to this value. This field is absent on older gateways; use the legacy live delay then."
+          "description": "Time between session metadata checks."
         },
         "cursor": {
           "type": "integer",
@@ -21010,48 +21257,7 @@
               "$ref": "#/$defs/session_goal"
             }
           ]
-        },
-        "agent_name": {
-          "type": "string"
-        },
-        "latest_iteration": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "tasks": {
-          "type": "array",
-          "description": "All session Task rows at tasks_seq. Ignore older Task events after this snapshot.",
-          "items": {
-            "$ref": "task.json"
-          }
-        },
-        "tasks_seq": {
-          "type": "integer",
-          "minimum": 0,
-          "description": "Sequence of the Task snapshot, independent of the replay cursor."
-        },
-        "agents": {
-          "type": "array",
-          "description": "Since protocol 22: the team rows of the session at the time of this frame. For a leader, each child that it started. For a subagent, each member of its team. Absent when the session has no team. A client replaces its team rows with these rows, then applies each session.team_updated after this frame.",
-          "items": {
-            "$ref": "agents.json#/$defs/agent"
-          }
-        },
-        "team_clocks": {
-          "type": "array",
-          "description": "The stored clock of each team of the session at the time of this frame: for a leader, one for each leader turn in which a child worked. For a subagent, the clock of its team. Absent when the session has no team. A client replaces its clocks with these clocks, then applies the team_clocks of each session.team_updated after this frame.",
-          "items": {
-            "$ref": "agents.json#/$defs/team_clock"
-          }
         }
-      },
-      "dependentRequired": {
-        "tasks": [
-          "tasks_seq"
-        ],
-        "tasks_seq": [
-          "tasks"
-        ]
       },
       "required": [
         "cursor",
@@ -22431,6 +22637,498 @@
         "value"
       ],
       "additionalProperties": false
+    },
+    "attach_session_id": {
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^[A-Fa-f0-9]{8}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{12}$"
+    },
+    "attach_id": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "attach_epoch": {
+      "type": "string",
+      "minLength": 1
+    },
+    "attach_stream_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "attach_selector": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "session_id": {
+          "$ref": "#/$defs/attach_session_id"
+        },
+        "attach_id": {
+          "$ref": "#/$defs/attach_id"
+        }
+      },
+      "required": [
+        "session_id",
+        "attach_id"
+      ]
+    },
+    "attach_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "session_id": {
+          "$ref": "#/$defs/attach_session_id"
+        },
+        "attach_id": {
+          "$ref": "#/$defs/attach_id"
+        },
+        "after": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "epoch": {
+          "$ref": "#/$defs/attach_epoch"
+        }
+      },
+      "required": [
+        "session_id",
+        "attach_id"
+      ],
+      "dependentRequired": {
+        "after": [
+          "epoch"
+        ],
+        "epoch": [
+          "after"
+        ]
+      }
+    },
+    "attach_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "attach": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/attach_entry"
+          }
+        },
+        "detach": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/attach_session_id"
+          }
+        }
+      },
+      "required": []
+    },
+    "attach_response": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "attached": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/attach_selector"
+          }
+        },
+        "detached": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/attach_session_id"
+          }
+        },
+        "missing": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/attach_session_id"
+          }
+        }
+      },
+      "required": [
+        "attached",
+        "detached",
+        "missing"
+      ]
+    },
+    "attach_turn": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "turn_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "iteration": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "is_truncated": {
+          "type": "boolean"
+        },
+        "frames": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/session_event"
+          },
+          "minItems": 1,
+          "maxItems": 512
+        }
+      },
+      "required": [
+        "turn_id",
+        "iteration",
+        "is_truncated",
+        "frames"
+      ]
+    },
+    "stream_ready_payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "stream_id": {
+          "$ref": "#/$defs/attach_stream_id"
+        },
+        "epoch": {
+          "$ref": "#/$defs/attach_epoch"
+        },
+        "server_time_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_sessions": {
+          "type": "integer",
+          "const": 32
+        }
+      },
+      "required": [
+        "stream_id",
+        "epoch",
+        "server_time_ms",
+        "max_sessions"
+      ]
+    },
+    "session_attached_payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "session_id": {
+          "$ref": "#/$defs/attach_session_id"
+        },
+        "attach_id": {
+          "$ref": "#/$defs/attach_id"
+        },
+        "epoch": {
+          "$ref": "#/$defs/attach_epoch"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reset": {
+          "type": "boolean"
+        },
+        "is_live": {
+          "type": "boolean"
+        },
+        "server_time_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "missed": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/session_event"
+          },
+          "maxItems": 512
+        },
+        "turn": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/attach_turn"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "session_id",
+        "attach_id",
+        "epoch",
+        "seq",
+        "reset",
+        "is_live",
+        "server_time_ms",
+        "turn"
+      ],
+      "if": {
+        "properties": {
+          "reset": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "missed"
+          ]
+        }
+      },
+      "else": {
+        "required": [
+          "missed"
+        ]
+      }
+    },
+    "session_detail_payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "session_id": {
+          "$ref": "#/$defs/attach_session_id"
+        },
+        "attach_id": {
+          "$ref": "#/$defs/attach_id"
+        },
+        "goal": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/session_goal"
+            }
+          ]
+        },
+        "agent_name": {
+          "type": "string"
+        },
+        "tasks": {
+          "type": "array",
+          "description": "All session Task rows at tasks_seq. Ignore older Task events after this snapshot.",
+          "items": {
+            "$ref": "task.json"
+          }
+        },
+        "tasks_seq": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Sequence of the Task snapshot, independent of the replay cursor."
+        },
+        "agents": {
+          "type": "array",
+          "description": "Since protocol 22: the team rows of the session at the time of this frame. For a leader, each child that it started. For a subagent, each member of its team. Absent when the session has no team. A client replaces its team rows with these rows, then applies each session.team_updated after this frame.",
+          "items": {
+            "$ref": "agents.json#/$defs/agent"
+          }
+        },
+        "team_clocks": {
+          "type": "array",
+          "description": "The stored clock of each team of the session at the time of this frame: for a leader, one for each leader turn in which a child worked. For a subagent, the clock of its team. Absent when the session has no team. A client replaces its clocks with these clocks, then applies the team_clocks of each session.team_updated after this frame.",
+          "items": {
+            "$ref": "agents.json#/$defs/team_clock"
+          }
+        }
+      },
+      "required": [
+        "session_id",
+        "attach_id",
+        "goal",
+        "tasks",
+        "tasks_seq",
+        "agents",
+        "team_clocks"
+      ]
+    },
+    "stream_ready": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "stream.ready"
+        },
+        "stream_id": {
+          "$ref": "#/$defs/attach_stream_id"
+        },
+        "epoch": {
+          "$ref": "#/$defs/attach_epoch"
+        },
+        "server_time_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_sessions": {
+          "type": "integer",
+          "const": 32
+        }
+      },
+      "required": [
+        "type",
+        "stream_id",
+        "epoch",
+        "server_time_ms",
+        "max_sessions"
+      ]
+    },
+    "session_attached": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "session.attached"
+        },
+        "session_id": {
+          "$ref": "#/$defs/attach_session_id"
+        },
+        "attach_id": {
+          "$ref": "#/$defs/attach_id"
+        },
+        "epoch": {
+          "$ref": "#/$defs/attach_epoch"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reset": {
+          "type": "boolean"
+        },
+        "is_live": {
+          "type": "boolean"
+        },
+        "server_time_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "missed": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/session_event"
+          },
+          "maxItems": 512
+        },
+        "turn": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/attach_turn"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "session_id",
+        "attach_id",
+        "epoch",
+        "seq",
+        "reset",
+        "is_live",
+        "server_time_ms",
+        "turn"
+      ],
+      "if": {
+        "properties": {
+          "reset": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "missed"
+          ]
+        }
+      },
+      "else": {
+        "required": [
+          "missed"
+        ]
+      }
+    },
+    "session_detail": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "session.detail"
+        },
+        "session_id": {
+          "$ref": "#/$defs/attach_session_id"
+        },
+        "attach_id": {
+          "$ref": "#/$defs/attach_id"
+        },
+        "goal": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/session_goal"
+            }
+          ]
+        },
+        "agent_name": {
+          "type": "string"
+        },
+        "tasks": {
+          "type": "array",
+          "description": "All session Task rows at tasks_seq. Ignore older Task events after this snapshot.",
+          "items": {
+            "$ref": "task.json"
+          }
+        },
+        "tasks_seq": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Sequence of the Task snapshot, independent of the replay cursor."
+        },
+        "agents": {
+          "type": "array",
+          "description": "Since protocol 22: the team rows of the session at the time of this frame. For a leader, each child that it started. For a subagent, each member of its team. Absent when the session has no team. A client replaces its team rows with these rows, then applies each session.team_updated after this frame.",
+          "items": {
+            "$ref": "agents.json#/$defs/agent"
+          }
+        },
+        "team_clocks": {
+          "type": "array",
+          "description": "The stored clock of each team of the session at the time of this frame: for a leader, one for each leader turn in which a child worked. For a subagent, the clock of its team. Absent when the session has no team. A client replaces its clocks with these clocks, then applies the team_clocks of each session.team_updated after this frame.",
+          "items": {
+            "$ref": "agents.json#/$defs/team_clock"
+          }
+        }
+      },
+      "required": [
+        "type",
+        "session_id",
+        "attach_id",
+        "goal",
+        "tasks",
+        "tasks_seq",
+        "agents",
+        "team_clocks"
+      ]
     }
+  },
+  "x-vis-attach-limits": {
+    "max_sessions": 32,
+    "max_step_bytes": 786432,
+    "max_seed_bytes": 65536,
+    "max_delta_text_bytes": 65536,
+    "max_step_keys": 512,
+    "max_frame_bytes": 262144,
+    "max_missed_events": 512,
+    "max_missed_bytes": 2097152,
+    "control_body_bytes": 65536,
+    "materialize_ms": 2000,
+    "materialize_reads": 2
   }
 }

@@ -1,5 +1,6 @@
 (ns com.blockether.vis.internal.gateway.retention-test
-  (:require [com.blockether.vis.internal.gateway.state :as state]
+  (:require [com.blockether.vis.internal.gateway.replay-helpers :as replay]
+            [com.blockether.vis.internal.gateway.state :as state]
             [com.blockether.vis.internal.gateway.journal :as journal]
             [com.blockether.vis.internal.gateway.turn-archive :as turn-archive]
             [com.blockether.vis.internal.persistance.core :as persistence]
@@ -360,6 +361,6 @@
                    (state/append-event! sid "block.output" {:turn_id "turn" :output payload}))
                  (expect (every? #(not (contains? % "output")) (mapcat :events (vals @registry))))
                  (doseq [sid sessions]
-                   (expect (= payload (get (first (state/events-since sid 0)) "output"))))
+                   (expect (= payload (get (first (replay/events-since sid 0)) "output"))))
                  (finally (doseq [sid sessions]
                             (#'state/drop-session! sid)))))))))

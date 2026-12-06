@@ -457,7 +457,7 @@
             (with-redefs-fn {#'state/registry (atom {sid {:next-seq 1}})
                              #'journal/floors (atom {})
                              #'state/fan-out!
-                             (fn [_ event]
+                             (fn [_ event _ _]
                                (when (= "notification" (get event "type"))
                                  (reset! requested (get event "seq"))
                                  ;; Start the reader at the first possible disconnect: the
@@ -468,7 +468,7 @@
                                    (fn []
                                      (try (#'state/ensure-session-entry! sid)
                                           (journal/hydrate! sid)
-                                          (reset! page (state/events-page sid @requested :full))
+                                          (reset! page (state/events-page sid @requested))
                                           (finally (#'state/drop-session! sid)))))))}
               #(state/append-event! sid "notification" {:text "Local" :level "info" :scope "session"}
                                     {:store? false :mirror? false}))

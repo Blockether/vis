@@ -528,6 +528,12 @@
   [op]
   (get (:implementation @sqlite) op))
 
+(defn delete-session-tree-with-fence!
+  "Delete the tree. Call `fence!` with its session IDs inside the write
+   transaction before the delete. The callback must not read the store."
+  [db-info id fence!]
+  ((backend-op :db-delete-session-tree!) db-info id fence!))
+
 (defn- forward
   "A `Store` op that forwards its call to the backend."
   [op]

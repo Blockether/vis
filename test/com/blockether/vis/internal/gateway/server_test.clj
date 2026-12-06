@@ -1,6 +1,7 @@
 (ns com.blockether.vis.internal.gateway.server-test
   (:require
-    [lazytest.core :refer [around-each defdescribe expect it set-ns-context! throws?]]
+    [com.blockether.vis.internal.gateway.replay-helpers :as replay]
+            [lazytest.core :refer [around-each defdescribe expect it set-ns-context! throws?]]
     [com.blockether.vis.internal.gateway.event-check :as event-check]
     [babashka.http-client :as http]
     [clojure.java.io :as io]
@@ -162,10 +163,9 @@
 
                    (with-redefs [state/session-exists? #(= sid %)
                                  state/events-page
-                                 (fn [id cursor replay]
+                                 (fn [id cursor]
                                    (expect (= sid id))
                                    (expect (= 0 cursor))
-                                   (expect (= :settled replay))
                                    {:events [event] :cursor 1})
 
                                  wire/->wire
@@ -176,14 +176,6 @@
                        (expect (= 200 (:status response)))
                        (expect (= "application/json" (get-in response [:headers "Content-Type"])))
                        (expect (= {"events" [event] "cursor" 1} (wire/parse-json (:body response)))))))))
-
-(defdescribe sse-replay-test
-             (it "replays settled turns by lifecycle unless the client asks for the full stream"
-                 (let [replay (rv 'sse-replay)]
-                   (expect (= :settled (replay {:query-params {}})))
-                   (expect (= :settled (replay {:query-params {"replay" "settled"}})))
-                   (expect (= :full (replay {:query-params {"replay" "full"}})))
-                   (expect (= :full (replay {:query-params {"replay" " full "}}))))))
 
 (defn- server-state [] instance/server-state)
 
@@ -2758,51 +2750,6 @@
           (expect (= origin (get-in authed [:headers "Access-Control-Allow-Origin"]))))))))
 
 (defdescribe
-  parse-multi-sids-parses-and-filters
-  (it
-    "sid[:cursor] comma list — cursor defaults to 0, only malformed UUIDs are dropped"
-    (let [sid-a
-          (java.util.UUID/randomUUID)
-
-          sid-b
-          (java.util.UUID/randomUUID)
-
-          a
-          (str sid-a)
-
-          b
-          (str sid-b)]
-
-      (with-redefs-fn {#'state/soul (fn [sid]
-                                      (contains? #{sid-a sid-b} sid))}
-        (fn []
-          (let [parse (rv 'parse-multi-sids)]
-            ;; sids are parsed to java.util.UUID — the registry's key type
-            ;; (path-sid parity). A string key registered a ghost registry
-            ;; entry: idle tabs would miss live queue and turn events.
-            (expect (= [[sid-a 10] [sid-b 0]]
-                       (parse {:query-params {"sids" (str a ":10, " b " , zzz:3")}})))
-            (expect (nil? (parse {:query-params {}})))
-            (expect (nil? (parse {:query-params {"sids" ""}})))
-            ;; unknown UUIDs survive parsing so reconnect can report their deletion
-            (let [missing (java.util.UUID/randomUUID)]
-              (expect (= [[missing 91]] (parse {:query-params {"sids" (str missing ":91")}}))))
-            ;; Last-Event-ID overrides the cursor for the SINGLE-sid case (native reconnect)
-            (expect (= [[sid-a 42]]
-                       (parse {:query-params {"sids" (str a ":0")}
-                               :headers {"last-event-id" "42"}})))
-            (expect (= [[sid-a 7]]
-                       (parse {:query-params {"sids" a} :headers {"last-event-id" "7"}})))
-            ;; Last-Event-ID is IGNORED for multi-sid (one header can't resume N per-session seqs)
-            (expect (= [[sid-a 10] [sid-b 0]]
-                       (parse {:query-params {"sids" (str a ":10," b)}
-                               :headers {"last-event-id" "42"}})))
-            ;; a non-numeric Last-Event-ID is ignored
-            (expect (= [[sid-a 3]]
-                       (parse {:query-params {"sids" (str a ":3")}
-                               :headers {"last-event-id" ""}})))))))))
-
-(defdescribe
   transcript-window-params-never-degrade-to-the-full-transcript
   (it
     "transcript window params never degrade to the full transcript"
@@ -2892,7 +2839,7 @@
               (expect (= [200 {"acknowledged" true}]
                          (request :post sid (str path "/acknowledge"))))
               (let [{:keys [tasks tasks-seq]} (task/at-publication-cursor sid #(state/current-seq sid))
-                    frames (state/events-since sid 0)]
+                    frames (replay/events-since sid 0)]
                 (expect (empty? tasks))
                 (expect (= tasks-seq (get (last frames) "seq")))
                 (expect (= ["task.started" "task.updated" "task.ended"] (mapv #(get % "type") frames)))
@@ -2942,68 +2889,11 @@
             handler (rv 'events-since-handler)]
         (with-redefs [state/session-exists? (constantly false)
                       state/soul (constantly nil)]
-          (doseq [query [{"cursor" "2"} {"tasks" "true"} {"snapshot" "true"}]]
+          (doseq [query [{"cursor" "2"} {"tasks" "true"}]]
             (let [response (handler {:path-params {:sid (str sid)} :query-params query})]
               (expect (= [404 "session-not-found"]
                          [(:status response)
                           (get-in (wire/parse-json (:body response)) ["error" "type"])]))))))))
-
-(defdescribe sse-reports-ahead-of-high-water-test
-  (it "reports the replay gap with the new cursor before sending more session events"
-      (let [sid (random-uuid)
-            out (java.io.ByteArrayOutputStream.)]
-        (with-server-state!
-          {}
-          (fn []
-            (with-redefs-fn {#'state/session-exists? #{sid}
-                             #'state/soul (constantly {"id" (str sid)})
-                             #'state/current-seq (constantly 8)
-                             #'state/replay-floor (constantly 0)
-                             #'state/running-turn-start-cursor (constantly nil)
-                             #'state/subscribe-replay! (constantly {:through 8 :floor 0 :descriptors []})
-                             #'state/unsubscribe! (constantly nil)
-                             (rv 'pump-sse!) (constantly nil)
-                             #'server/stop! (constantly nil)}
-              #(ring-protocols/write-body-to-stream ((rv 'multi-sse-body) [[sid 28]] false nil)
-                                                     {} out))))
-        (let [[ready gap] (sse-jobs (.toString out "UTF-8"))]
-          (expect (= ["subscription.ready" 8] ((juxt #(get % "type") #(get % "cursor")) ready)))
-          (expect (= ["event.elided" "replay_unavailable" "replay" 8 8]
-                     (mapv #(get gap %) ["type" "reason" "event_type" "seq" "cursor"]))))))
-  (it "keeps the replay gap when the high-water advances before registration"
-      (let [sid (random-uuid)
-            out (java.io.ByteArrayOutputStream.)
-            subscribe! state/subscribe-replay!
-            publish! (fn [stored? n]
-                       (dotimes [_ n]
-                         (state/append-event! sid "notification" {:text "Progress" :level :info :scope :session}
-                                               {:store? stored? :mirror? false})))]
-        (try
-          (with-server-state!
-            {}
-            (fn []
-              (with-redefs-fn {#'state/session-exists? #{sid}
-                               #'state/soul (constantly {"id" (str sid)})
-                               #'state/hydrate-foreign-turn! (constantly nil)
-                               #'journal/publish! (constantly nil)
-                               #'journal/next-seq! (fn [_ previous] (inc (long previous)))
-                               #'journal/sync-watching! (constantly nil)
-                               #'state/team-subscribed! (constantly nil)
-                               #'state/subscribe-replay! (fn [& args]
-                                                          (publish! true 22)
-                                                          (apply subscribe! args))
-                               (rv 'pump-sse!) (constantly nil)
-                               #'server/stop! (constantly nil)}
-                (fn []
-                  (publish! false 8)
-                  (ring-protocols/write-body-to-stream
-                    ((rv 'multi-sse-body) [[sid 28]] false nil false :full) {} out)))))
-          (let [[ready gap & replayed] (sse-jobs (.toString out "UTF-8"))]
-            (expect (= ["subscription.ready" 8] (mapv ready ["type" "cursor"])))
-            (expect (= ["event.elided" "replay_unavailable" "replay" 8 8]
-                       (mapv gap ["type" "reason" "event_type" "seq" "cursor"])))
-            (expect (= (vec (range 9 31)) (mapv #(get % "seq") replayed))))
-          (finally (#'state/drop-session! sid))))))
 
 (defdescribe task-settling-cancellation-test
   (it "reports an ended Task while normal settlement is still in progress"
@@ -3023,536 +2913,19 @@
             (task/sweep! sid :session-close)
             (journal/forget! sid))))))
 
-(defdescribe
-  multi-sse-reports-sessions-deleted-while-disconnected
-  (it
-    "multi sse reports sessions deleted while disconnected"
-    (let [missing
-          (java.util.UUID/randomUUID)
-
-          live
-          (java.util.UUID/randomUUID)
-
-          subscribed
-          (atom [])
-
-          out
-          (java.io.ByteArrayOutputStream.)]
-
-      (with-server-state! {}
-                          (fn []
-                            (with-redefs-fn {#'state/soul #(when (= live %) {"id" (str live)})
-                                             #'state/session-exists? #(= live %)
-                                             #'state/current-turn-id (constantly nil)
-                                             #'state/subscribe-replay! (fn [sid _ _ _ _]
-                                                                  (swap! subscribed conj sid)
-                                                                  [])
-                                             #'state/unsubscribe! (fn [& _])
-                                             #'server/pump-sse! (fn [& _])
-                                             #'server/stop! (fn [])}
-                              #(ring-protocols/write-body-to-stream
-                                 ((rv 'multi-sse-body) [[missing 900] [live 0]] false nil)
-                                 {}
-                                 out))))
-      (let [frames
-            (sse-jobs (.toString out "UTF-8"))
-
-            deleted
-            (first (filter #(= "session.deleted" (get % "type")) frames))]
-
-        (expect (= [live] @subscribed))
-        (expect (= (str missing) (get deleted "session_id")))
-        (expect (> (long (get deleted "seq" 0)) 900))
-        (expect (= ["session.deleted" "subscription.ready"] (mapv #(get % "type") frames)))))))
-
-(defdescribe multi-sse-reports-deletion-during-subscription
-             (it "multi sse reports deletion during subscription"
-                 (let [sid
-                       (java.util.UUID/randomUUID)
-
-                       present?
-                       (atom true)
-
-                       out
-                       (java.io.ByteArrayOutputStream.)]
-
-                   (with-server-state!
-                     {}
-                     (fn []
-                       (with-redefs-fn {#'state/soul #(when @present? {"id" (str %)})
-                                        #'state/session-exists? (fn [_]
-                                                                  @present?)
-                                        #'state/subscribe-replay! (fn [& _]
-                                                             (reset! present? false)
-                                                             [])
-                                        #'state/unsubscribe! (fn [& _])
-                                        #'server/pump-sse! (fn [& _])
-                                        #'server/stop! (fn [])}
-                         #(ring-protocols/write-body-to-stream
-                            ((rv 'multi-sse-body) [[sid 0]] false nil)
-                            {}
-                            out))))
-                   (expect (str/includes? (.toString out "UTF-8") "session.deleted"))
-                   (expect (not (str/includes? (.toString out "UTF-8") "subscription.ready"))))))
-
-(defdescribe
-  multi-sse-fans-many-sessions-down-one-stream
-  (it
-    "every listed session's events ride ONE connection, tagged by :session_id, deduped per session"
-    (with-redefs-fn {#'server/stop! (fn []
-                                      nil)
-                     #'state/soul (constantly {"id" "exists"})
-                     #'state/session-exists? (constantly true)}
-      (fn []
-        (with-server-state!
-          {}
-          (fn []
-            (let [multi-sse-body
-                  (rv 'multi-sse-body)
-
-                  write-body
-                  (requiring-resolve 'ring.core.protocols/write-body-to-stream)
-
-                  sid-a
-                  (str (java.util.UUID/randomUUID))
-
-                  sid-b
-                  (str (java.util.UUID/randomUUID))
-
-                  baos
-                  (java.io.ByteArrayOutputStream.)
-
-                  body
-                  (multi-sse-body [[sid-a 0] [sid-b 0]] false nil)
-
-                  fut
-                  (future (try (write-body body {} baos) (catch Throwable _ nil)))]
-
-              (expect (wait-until #(re-find #"subscription.ready"
-                                            (String. (.toByteArray baos) "UTF-8"))))
-              (state/append-event! sid-a "test.alpha" {:n 1})
-              (state/append-event! sid-b "test.beta" {:n 2})
-              (state/append-event! sid-a "test.alpha2" {:n 3})
-              (expect (wait-until #(re-find #"test.alpha2" (String. (.toByteArray baos) "UTF-8"))))
-              (future-cancel fut)
-              (let [s (String. (.toByteArray baos) "UTF-8")]
-                ;; both sessions surfaced on the single stream
-                (expect (re-find (re-pattern sid-a) s))
-                (expect (re-find (re-pattern sid-b) s))
-                (expect (re-find #"test.alpha2" s))
-                ;; per-session dedup keeps each session's own monotonic run
-                ;; Each session rides ONE subscription.ready control frame
-                ;; (carrying its :session_id in the JSON data) plus one frame per
-                ;; distinct event. The sid appears only in each frame's data, so its
-                ;; count is the reliable per-session dedup signal:
-                ;; sid-a: ready + test.alpha + test.alpha2 = 3; sid-b: ready + test.beta = 2.
-                (expect (re-find #"subscription.ready" s))
-                (expect (= 3 (count (re-seq (re-pattern sid-a) s))))
-                (expect (= 2 (count (re-seq (re-pattern sid-b) s))))))))))))
-
-(defdescribe multi-sse-resets-receipts-after-elision
-  (it "resends full Activity rows after either a fleet or a second session ready elision"
-      (doseq [source [:fleet :ready]]
-        (let [out (java.io.ByteArrayOutputStream.)
-              large (apply str (repeat (* 1024 1024) "a"))
-              receipt {"type" "block.activity" "session_id" "a" "seq" 1
-                       "turn_id" "t" "iteration" 1 "form_index" 0
-                       "activity" {"rows" [{"id" "r1"}]}}
-              sids (if (= source :ready) [["a" 0] ["b" 0]] [["a" 0]])]
-          (with-server-state!
-            {}
-            (fn []
-              (with-redefs-fn
-                {#'state/session-exists? (constantly true)
-                 #'state/soul (fn [sid] (cond-> {"id" sid} (= sid "b") (assoc "goal" large)))
-                 #'state/subscribe-replay! (fn [sid & _] {:descriptors (when (= sid "a") [receipt])})
-                 #'state/read-replay-page! (fn [_ rows] {:events rows})
-                 #'state/unsubscribe! (fn [& _])
-                 #'state/subscribe-fleet! (fn [& _])
-                 #'state/unsubscribe-fleet! (fn [& _])
-                 #'server/pump-sse! (fn [_ _ _ write!]
-                                      (when (= source :fleet)
-                                        (write! {"scope" "fleet" "type" "session.changed" "seq" 1
-                                                 "large" large}))
-                                      (write! (assoc receipt "seq" 2)))
-                 #'server/stop! (fn [& _])}
-                #(ring-protocols/write-body-to-stream
-                   ((rv 'multi-sse-body) sids false nil (= source :fleet)) {} out))))
-          (let [events (mapv (comp wire/parse-json #(subs % 6))
-                             (filter #(str/starts-with? % "data: ")
-                                     (str/split-lines (.toString out "UTF-8"))))
-                marker (some #(when (= "event.elided" (get % "type")) %) events)]
-            (expect (= (if (= source :ready) "subscription.ready" "session.changed")
-                       (get marker "event_type")))
-            (expect (= [{"id" "r1"}] (get-in (peek events) ["activity" "rows"]))
-                    (name source)))))))
-
 ;; Regression, reported in this Vis session: the only way a session list could
 ;; learn that a run had started or ended was to re-read its whole window on a
 ;; timer, so a phone paid a full window per tick to discover that nothing had
 ;; moved — and painted a stale row until the next tick.
-(defdescribe
-  fleet-scope-streams-status-deltas-instead-of-a-window
-  (it
-    "?scope=fleet opens ONE stream whose frames are single session status changes"
-    (with-server-state!
-      {}
-      (fn []
-        (let [sid
-              (str (java.util.UUID/randomUUID))
-
-              snapshot
-              (atom {})
-
-              baselines
-              ;; Observe the empty baseline before exercising a later transition;
-              ;; first-tick liveness has its own regression test.
-              (atom 0)
-
-              write-body
-              (requiring-resolve 'ring.core.protocols/write-body-to-stream)
-
-              handler
-              (rv 'multi-events-handler)]
-
-          (with-redefs-fn {#'server/stop! (fn []
-                                            nil)
-                           #'state/FLEET_POLL_MS 10
-                           #'state/fleet-snapshot (fn []
-                                                    (let [taken @snapshot]
-                                                      (swap! baselines inc)
-                                                      taken))}
-            (fn []
-              (let [response
-                    (handler {:query-params {"scope" "fleet"} :headers {}})
-
-                    baos
-                    (java.io.ByteArrayOutputStream.)
-
-                    text
-                    (fn []
-                      (String. (.toByteArray baos) "UTF-8"))
-
-                    frames
-                    ;; Parse only COMPLETE frames: the watcher writes while this
-                    ;; thread reads, and half a frame is not JSON.
-                    (fn []
-                      (let [written
-                            (text)
-
-                            end
-                            (str/last-index-of written "\n\n")]
-
-                        (if end (sse-jobs (subs written 0 (+ (long end) 2))) [])))
-
-                    mine
-                    ;; This machine may be running real sessions, and the watcher
-                    ;; reports the whole fleet — the test owns exactly one sid.
-                    (fn []
-                      (filterv #(= sid (get % "session_id")) (frames)))
-
-                    fut
-                    (future (try (write-body (:body response) {} baos) (catch Throwable _ nil)))]
-
-                (expect (= 200 (:status response)))
-                (expect (= "text/event-stream" (get-in response [:headers "Content-Type"])))
-                (expect (wait-until-slow #(seq (frames))))
-                ;; the ready frame names the scope, so a client knows to cold-read its window
-                (let [ready (first (frames))]
-                  (expect (= "subscription.ready" (get ready "type")))
-                  (expect (= "fleet" (get ready "scope"))))
-                (expect (wait-until-slow #(pos? @baselines)))
-                (reset! snapshot {sid {"is_live" true
-                                       "is_awaiting_input" false
-                                       "awaiting_input_count" 0
-                                       "current_turn_id" "t-1"}})
-                (expect (wait-until-slow #(seq (mine))))
-                (reset! snapshot {})
-                (expect (wait-until-slow #(some (fn [frame]
-                                                  (false? (get frame "is_live")))
-                                                (mine))))
-                (future-cancel fut)
-                (let [status-frames (mine)]
-                  ;; a frame is one session's state, not a row and not a window
-                  (expect (= ["session.status"] (distinct (map #(get % "type") status-frames))))
-                  (expect (= [true false] (mapv #(get % "is_live") status-frames)))
-                  (expect (= "t-1" (get (first status-frames) "current_turn_id")))
-                  (expect (nil? (get (last status-frames) "current_turn_id")))
-                  (expect (every? #(number? (get % "seq")) status-frames))))))))))
-  (it "without sids and without a scope the route still refuses"
-      (with-server-state!
-        {}
-        (fn []
-          (expect (= 400 (:status ((rv 'multi-events-handler) {:query-params {} :headers {}}))))))))
-
-(defdescribe
-  combined-event-stream-keeps-both-feeds-on-one-connection
-  (it "combined event stream keeps both feeds on one connection"
-      ;; Regression: three visible HTTP/1.1 tabs filled six event slots and stalled GETs.
-      (let [sid
-            (random-uuid)
-
-            subscribed
-            (atom [])
-
-            fleet-attached?
-            (atom false)
-
-            out
-            (java.io.ByteArrayOutputStream.)]
-
-        (with-server-state!
-          {}
-          (fn []
-            (with-redefs-fn {#'server/stop! (constantly nil)
-                             #'state/soul (fn [id]
-                                            (when (= sid id) {"id" (str sid)}))
-                             #'state/session-exists? #(= sid %)
-                             #'state/current-turn-id (constantly nil)
-                             #'state/current-seq (constantly 4)
-                             #'state/replay-floor (constantly 0)
-                             #'state/subscribe-replay!
-                             (fn [id _ sink cursor _]
-                               (swap! subscribed conj [id cursor])
-                                (sink {"schema" 1 "type" "turn.started" "session_id" (str id) "seq" 6})
-                               {:descriptors [{"schema" 1 "type" "block.output" "session_id" (str id) "seq" 5
-                                                 "text" (apply str (repeat 1050000 \x))}]
-                                 :through 5})
-                             #'state/read-replay-page! (fn [_ descriptors] {:events descriptors :remaining []})
-                             #'state/unsubscribe! (fn [& _])
-                             #'state/subscribe-fleet! (fn [_ sink]
-                                                        (reset! fleet-attached? true)
-                                                        (sink {"schema" 1
-                                                               "type" "session.status"
-                                                               "session_id" (str sid)
-                                                               "seq" 900
-                                                               "is_live" true}))
-                             #'state/unsubscribe-fleet! (fn [_]
-                                                          (reset! fleet-attached? false))
-                             (rv 'pump-sse!)
-                             (fn [_ queue _ write!]
-                               (loop []
-
-                                 (when-let [event (.poll ^java.util.concurrent.ArrayBlockingQueue
-                                                         queue)]
-                                   (write! event)
-                                   (recur))))}
-              (fn []
-                (let [response ((rv 'multi-events-handler)
-                                 {:query-params {"sids" (str sid ":4") "scope" "both"}
-                                  :headers {}})]
-                  (expect (= 200 (:status response)))
-                  (ring-protocols/write-body-to-stream (:body response) {} out))))))
-        (let [frames (sse-jobs (.toString out "UTF-8"))]
-          (expect (= [[sid 4]] @subscribed))
-          (expect (false? @fleet-attached?))
-          (expect (= ["subscription.ready" "event.elided" "subscription.ready" "turn.started" "session.status"]
-                     (mapv #(get % "type") frames)))
-          (expect (= [nil nil "fleet" nil "fleet"] (mapv #(get % "scope") frames)))
-          (expect (= 4 (get (first frames) "cursor")))
-          (expect (= ["4" "5" "6"] (mapv second (re-seq #"(?m)^id: (\d+)$" (.toString out "UTF-8")))))
-          (expect (= [5 0 6 900] (mapv #(get % "seq") (rest frames))))))))
-
-(defdescribe
-  fleet-ready-follows-subscription
-  (it "fleet ready follows subscription"
-      ;; Reconnecting clients resync on ready; changes from that instant must be queued.
-      (with-server-state!
-        {}
-        (fn []
-          (let [attached?
-                (atom false)
-
-                writes
-                (atom [])
-
-                out
-                (proxy [java.io.ByteArrayOutputStream] [] (flush [] (swap! writes conj @attached?)))
-
-                status
-                {"schema" 1
-                 "type" "session.status"
-                 "session_id" "goal-session"
-                 "seq" 1
-                 "is_live" true
-                 "current_turn_id" "goal-turn"}]
-
-            (with-redefs-fn {#'server/stop! (constantly nil)
-                             #'state/subscribe-fleet! (fn [_ sink]
-                                                        (reset! attached? true)
-                                                        (sink status))
-                             #'state/unsubscribe-fleet! (fn [_]
-                                                          (reset! attached? false))
-                             (rv 'pump-sse!)
-                             (fn [_ queue _ write!]
-                               (when-let [event (.poll ^java.util.concurrent.ArrayBlockingQueue
-                                                       queue)]
-                                 (write! event)))}
-              (fn []
-                (ring-protocols/write-body-to-stream ((rv 'fleet-sse-body) false nil false) {} out)
-                (expect (= [true true] @writes))
-                (expect (= ["subscription.ready" "session.status"]
-                           (mapv #(get % "type") (sse-jobs (.toString out "UTF-8")))))
-                (expect (false? @attached?)))))))))
-
 (defdescribe subscription-ready-metadata-audit
   (it "gives the metadata audit interval with the session cursor"
       (let [sid (str (random-uuid))]
-        (with-redefs [state/subscription-team (constantly {})
-                      state/current-turn-id (constantly nil)]
-          (let [frame ((rv 'ready-event) sid 9 [] {})]
+        (with-redefs [state/soul (constantly nil)]
+          (let [frame ((rv 'raw-ready) sid 9 nil)]
             (expect (document/valid-json? "gateway" "subscription_ready" frame))
             (expect (= 9 (get frame "cursor")))
             (expect (= 300000 (get frame "audit_after_ms"))))))))
 
-;; ── `subscription.ready` states the daemon's OWN turn, so a reconnect needs no probe ──
-;; A client that went dark cannot tell "nothing happened" from "I missed the
-;; terminal event": its cursor is accepted either way and the replay ring is
-;; process memory. The ready frame therefore carries the one fact only the daemon
-;; knows — the turn it is running for this session RIGHT NOW — before any replay.
-;; Agreement with what the client paints is a positive verdict for zero round
-;; trips; disagreement is proof of a gap and the client reconciles once.
-
-(defdescribe
-  subscription-ready-carries-the-daemons-current-turn
-  (it
-    "the ready frame names the running turn, and says so for an idle session"
-    (with-redefs-fn {#'server/stop! (fn []
-                                      nil)
-                     #'state/soul (constantly {"id" "exists"})
-                     #'state/session-exists? (constantly true)}
-      (fn []
-        (with-server-state!
-          {}
-          (fn []
-            (let [multi-sse-body
-                  (rv 'multi-sse-body)
-
-                  write-body
-                  (requiring-resolve 'ring.core.protocols/write-body-to-stream)
-
-                  sid-live
-                  (str (java.util.UUID/randomUUID))
-
-                  sid-idle
-                  (str (java.util.UUID/randomUUID))
-
-                  baos
-                  (java.io.ByteArrayOutputStream.)]
-
-              ;; A turn running in a SIBLING process is exactly the case a
-              ;; reconnecting client cannot resolve from its own stream; the registry
-              ;; mirrors it (`ingest-mirrored-event!`), so the ready frame can state it.
-              (try
-                (state/append-event! sid-live "test.seed" {:n 1})
-                (state/ingest-mirrored-event!
-                  sid-live
-                  true
-                  {"type" "turn.started" "turn_id" "t-live" "session_id" sid-live})
-                (let [body
-                      (multi-sse-body [[sid-live 0] [sid-idle 0]] false nil)
-
-                      fut
-                      (future (try (write-body body {} baos) (catch Throwable _ nil)))]
-
-                  (expect (wait-until #(= 2
-                                          (count (re-seq #"\"type\":\"subscription\.ready\""
-                                                         (String. (.toByteArray baos) "UTF-8"))))))
-                  (future-cancel fut)
-                  (let [s
-                        (String. (.toByteArray baos) "UTF-8")
-
-                        ;; Keyed by the session each frame is ABOUT. Matching the whole
-                        ;; body would pass even with the two verdicts swapped, since one
-                        ;; `true` and one `false` are on the wire either way.
-                        ready
-                        (into {}
-                              (keep (fn [line]
-                                      (when (re-find #"subscription\.ready" line)
-                                        (when-let [sid (second
-                                                         (re-find
-                                                           #"\"session_id\"\s*:\s*\"([^\"]+)\""
-                                                           line))]
-                                          [sid line]))))
-                              (re-seq #"data:.*" s))]
-
-                    (expect (= #{sid-live sid-idle} (set (keys ready))))
-                    ;; the live session's frame names the turn the daemon holds
-                    (expect (re-find #"\"current_turn_id\"\s*:\s*\"t-live\"" (get ready sid-live)))
-                    (expect (re-find #"\"is_live\"\s*:\s*true" (get ready sid-live)))
-                    ;; the idle session's frame is an explicit negative, not a silence
-                    ;; Without this a client cannot distinguish "no turn" from "old
-                    ;; daemon that never shipped the field" — and must probe blindly.
-                    (expect (re-find #"\"is_live\"\s*:\s*false" (get ready sid-idle)))
-                    (expect (nil? (re-find #"\"current_turn_id\"\s*:\s*\"" (get ready sid-idle))))))
-                ;; A mirrored turn left in the registry counts as running for later tests.
-                (finally (swap! @#'state/registry dissoc sid-live))))))))))
-
-;; Regression, issue reported in session 78b0c0b5-f5ba-453f-97ee-af0a85f72d25:
-;; a phone joining iteration 420 learned that position only after replaying the
-;; running turn from iteration 1, so its live ticker visibly counted through history.
-(defdescribe
-  subscription-ready-leads-running-replay-with-its-latest-iteration
-  (it
-    "the current position arrives before the journal frames it summarizes"
-    (with-redefs-fn {#'server/stop! (fn []
-                                      nil)
-                     #'state/soul (constantly {"id" "exists"})
-                     #'state/session-exists? (constantly true)}
-      (fn []
-        (with-server-state!
-          {}
-          (fn []
-            (let [multi-sse-body
-                  (rv 'multi-sse-body)
-
-                  write-body
-                  (requiring-resolve 'ring.core.protocols/write-body-to-stream)
-
-                  sid
-                  (str (java.util.UUID/randomUUID))
-
-                  baos
-                  (java.io.ByteArrayOutputStream.)]
-
-              (try (state/append-event! sid "test.seed" {:n 1})
-                   (state/append-event! sid "iteration.completed" {:turn-id "t-old" :iteration 900})
-                   (state/ingest-mirrored-event! sid
-                                                 true
-                                                 {"type" "turn.started"
-                                                  "turn_id" "t-live"
-                                                  "request" "keep working"
-                                                  "session_id" sid})
-                   (state/ingest-mirrored-event! sid
-                                                 true
-                                                 {"type" "iteration.completed"
-                                                  "turn_id" "t-live"
-                                                  "iteration" 420
-                                                  "session_id" sid})
-                   (let [body
-                         (multi-sse-body [[sid 0]] false nil)
-
-                         fut
-                         (future (try (write-body body {} baos) (catch Throwable _ nil)))]
-
-                     (expect (wait-until #(re-find #"iteration.completed"
-                                                   (String. (.toByteArray baos) "UTF-8"))))
-                     (future-cancel fut)
-                     (let [wire
-                           (String. (.toByteArray baos) "UTF-8")
-
-                           ready-at
-                           (.indexOf wire "subscription.ready")
-
-                           replay-at
-                           (.indexOf wire "turn.started")]
-
-                       (expect (<= 0 ready-at))
-                       (expect (< ready-at replay-at))
-                       (expect (re-find #"\"latest_iteration\"\s*:\s*420"
-                                        (subs wire ready-at replay-at)))))
-                   ;; A mirrored turn left in the registry counts as running for later tests.
-                   (finally (swap! @#'state/registry dissoc sid))))))))))
 
 ;; ── Resource rid rides the QUERY STRING, not a path segment (issue #14) ──
 ;; A resource id can embed an absolute path — an nREPL id is `nrepl:/Users/…/ws`.
@@ -5006,70 +4379,6 @@
                (deliver release :go)
                (expect (= "data: last" (read-frame)))))
            (finally (.stop ^org.eclipse.jetty.server.Server server))))))
-
-(defdescribe sse-cursor-clamps-a-client-ahead-of-the-gateway-counter
-             (it "sse cursor clamps a client ahead of the gateway counter"
-                 ;; A client keeps its replay cursor as a monotonic max across reconnects, but
-                 ;; the gateway's seq counter is per-process: a restarted daemon (or a session
-                 ;; entry seeded at zero) numbers BELOW what the app already saw. Serving that
-                 ;; stale cursor verbatim seeds the connection's `seq > last-seq` dedup guard
-                 ;; above every frame the next turn will ever emit — a connected, heartbeating
-                 ;; stream that silently delivers NOTHING until the app is killed.
-                 (let [resolve-cursor
-                       (rv 'resolve-sse-cursor)
-
-                       registry
-                       @(ns-resolve 'com.blockether.vis.internal.gateway.state 'registry)
-
-                       sid
-                       (java.util.UUID/randomUUID)]
-
-                   (swap! registry assoc (str sid) {:next-seq 12})
-                   (try
-                     ;; a cursor past the high-water resolves to the live tail
-                     (expect (= 12 (:cursor (resolve-cursor sid 5000))))
-                     ;; an in-range cursor is honoured verbatim
-                     (expect (= 5 (:cursor (resolve-cursor sid 5))))
-                     ;; the negative live-only sentinel is unchanged
-                     (expect (= 12 (:cursor (resolve-cursor sid -1))))
-                     (finally (swap! registry dissoc (str sid)))))))
-
-(defdescribe
-  sse-cursor-rewinds-a-client-below-the-replay-floor
-  (it "sse cursor rewinds a client below the replay floor"
-      ;; The replay ring is bounded, so ONE long turn evicts thousands of its own
-      ;; frames. A client that dropped out mid-turn was served the surviving TAIL
-      ;; verbatim: megabytes of deltas for blocks whose `content.block.started` had
-      ;; been evicted, a picture neither side could tell from a complete one, and a
-      ;; reconnect that answered the same partial ring again.
-      (let [resolve-cursor
-            (rv 'resolve-sse-cursor)
-
-            registry
-            @(ns-resolve 'com.blockether.vis.internal.gateway.state 'registry)
-
-            sid
-            (java.util.UUID/randomUUID)
-
-            idle-sid
-            (java.util.UUID/randomUUID)]
-
-        (swap! registry assoc
-          (str sid)
-          {:next-seq 900
-           :evicted-through 400
-           :current-turn "t-run"
-           :turns {"t-run" {:event_start_seq 120}}}
-          (str idle-sid)
-          {:next-seq 900 :evicted-through 400})
-        (try
-          ;; a cursor the ring already evicted replays the running turn whole
-          (expect (= 119 (:cursor (resolve-cursor sid 300))))
-          ;; a cursor still inside the ring is honoured verbatim
-          (expect (= 500 (:cursor (resolve-cursor sid 500))))
-          ;; with no turn running it resolves to the live tail, leaving history to the transcript
-          (expect (= 900 (:cursor (resolve-cursor idle-sid 300))))
-          (finally (swap! registry dissoc (str sid) (str idle-sid)))))))
 
 (defdescribe
   mcp-kill-start-and-oauth-routes-test
@@ -8758,6 +8067,14 @@
                        {"type" "content.block.delta" "result" {"view" "not a live close"}}]]
           (expect (= other (slim other)))))))
 
+(defn- attach-memory-stream!
+  "Attach one session to a test stream that has sent stream.ready."
+  [sid text]
+  (let [id (get (first (sse-jobs text)) "stream_id")]
+    (expect (= 200 (:status ((rv 'attach-control-handler)
+                             {:path-params {:stream_id id}
+                              :body (io/input-stream (.getBytes (wire/json-str {"attach" [{"session_id" sid "attach_id" 1}]}) "UTF-8"))}))))))
+
 (defdescribe
   live-close-canonical-shape-reaches-every-socket-test
   (it
@@ -8768,10 +8085,10 @@
                      #'state/session-exists? (constantly true)}
       (fn []
         (with-server-state!
-          {}
+          {:attach-epoch "test-epoch"}
           (fn []
-            (let [multi-sse-body
-                  (rv 'multi-sse-body)
+            (let [raw-sse-body
+                  (rv 'attach-sse-body)
 
                   write-body
                   (requiring-resolve 'ring.core.protocols/write-body-to-stream)
@@ -8788,13 +8105,15 @@
 
                   pumps
                   (mapv (fn [out]
-                          (future (try (write-body (multi-sse-body [[sid 0]] false nil) {} out)
+                          (future (try (write-body (raw-sse-body true false nil false identity nil) {} out)
                                        (catch Throwable _ nil))))
                         outputs)]
 
               (try (expect (wait-until #(every? (fn [out]
-                                                  (re-find #"subscription.ready" (text out)))
+                                                  (re-find #"stream.ready" (text out)))
                                                 outputs)))
+                   (doseq [out outputs]
+                     (attach-memory-stream! sid (text out)))
                    (state/append-event! sid
                                         "view.close"
                                         {:kind :live
@@ -8825,7 +8144,7 @@
                      #'state/session-exists? (constantly true)}
       (fn []
         (with-server-state!
-          {}
+          {:attach-epoch "test-epoch"}
           (fn []
             (let [write-body
                   (requiring-resolve 'ring.core.protocols/write-body-to-stream)
@@ -8867,10 +8186,11 @@
                      %)
 
                   pump
-                  (future (write-body ((rv 'multi-sse-body) [[sid 0]] false nil) {} out))]
+                  (future (write-body ((rv 'attach-sse-body) true false nil false identity nil) {} out))]
 
               (try (expect (wait-until-slow #(do (when (realized? pump) @pump)
-                                                (re-find #"subscription.ready" (text)))))
+                                                (re-find #"stream.ready" (text)))))
+                   (attach-memory-stream! sid (text))
                    (activity! whole)
                    (activity! settled)
                    (expect (wait-until-slow #(= 2 (count (activities (sse-jobs (text)))))))
@@ -10183,7 +9503,7 @@
               body-bytes
               (fn [gzip?]
                 (let [socket (java.io.ByteArrayOutputStream.)]
-                  (ring-protocols/write-body-to-stream ((rv 'fleet-sse-body) false nil gzip?)
+                  (ring-protocols/write-body-to-stream ((rv 'attach-sse-body) true false nil gzip? identity nil)
                                                        {}
                                                        socket)
                   (.toByteArray socket)))]
@@ -10213,12 +9533,11 @@
                 ;; The frames the client ends up holding are the frames the plain
                 ;; body writes. Only `subscription.ready`'s own clock differs
                 ;; between the two reads, so the comparison is on the frames.
-                (expect (= ["subscription.ready" "session.status"]
+                (expect (= ["stream.ready" "session.status"]
                            (mapv #(get % "type") (sse-jobs plain))))
-                (expect (= (mapv #(dissoc % "ts") (sse-jobs plain))
-                           (mapv #(dissoc % "ts") (sse-jobs decoded))))
-                (expect (= (str/replace plain #"\"ts\":\d+" "")
-                           (str/replace decoded #"\"ts\":\d+" ""))))))))))
+                (expect (= (mapv #(dissoc % "ts" "server_time_ms" "stream_id") (sse-jobs plain))
+                           (mapv #(dissoc % "ts" "server_time_ms" "stream_id") (sse-jobs decoded))))
+                (expect (= 2 (count (sse-jobs decoded)))))))))))
   ;; Negotiation is the route's job, so the handler must agree with the body it built.
   (it "answers the gzip header only for a client that advertised gzip"
       (with-server-state!
@@ -10229,7 +9548,7 @@
                            #'state/session-exists? (constantly true)}
             (fn []
               (let [handler
-                    (rv 'multi-events-handler)
+                    (rv 'attach-stream-handler)
 
                     sid
                     (str (java.util.UUID/randomUUID))

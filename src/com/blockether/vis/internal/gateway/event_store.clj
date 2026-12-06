@@ -57,23 +57,21 @@
         descriptor
         (cond-> (select-keys event ["schema" "seq" "ts" "type" "session_id" "turn_id" "view_id" "iteration" "form_index"])
           block-id
-          (assoc "block_id" block-id))]
+          (assoc "block_id" block-id))
+        decoded-size (volatile! nil)]
 
     (try (let [document (document-bytes event)
+               _ (vreset! decoded-size (alength document))
                ^bytes frozen (storage-codec/encode-document document)
                size (alength frozen)
-               decoded-size (alength document)]
-
+               descriptor (assoc descriptor ::bytes @decoded-size)]
            (if (and (<= size (long *inline-max-bytes*)) (claim-inline! size))
-             (assoc descriptor
-               ::frozen frozen
-               ::bytes decoded-size)
-             (assoc descriptor
-               ::file (archive/write-frozen! frozen)
-               ::bytes decoded-size)))
+             (assoc descriptor ::frozen frozen)
+             (assoc descriptor ::file (archive/write-frozen! frozen))))
          (catch Exception e
            (tel/log! {:level :error :id ::write-failed :data {:error-class (.getName (class e))}})
-           (assoc descriptor ::missing? true)))))
+           (cond-> (assoc descriptor ::missing? true)
+             @decoded-size (assoc ::bytes @decoded-size))))))
 
 (defn read-event
   [descriptor]

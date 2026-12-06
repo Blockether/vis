@@ -6899,9 +6899,9 @@
           "path": "/healthz",
           "headers":
           {
-            "x-vis-client-id": "fixture",
-            "x-vis-min-gateway-protocol": "22",
-            "x-vis-protocol": "23"
+            "accept": "*/*",
+            "content-type": "application/json",
+            "x-vis-protocol": "24"
           }
         },
         "response":
@@ -6919,21 +6919,21 @@
               "managed": false,
               "protocol":
               {
-                "protocol": 23,
-                "min_client": 23,
-                "build": "ac792eeed7b7",
+                "protocol": 24,
+                "min_client": 24,
+                "build": "18f66025426a",
                 "version": "dev",
-                "min_gateway": 22
+                "min_gateway": 24
               },
               "sse_clients": 0,
               "running_turns": 0,
               "host": null,
               "client_releases_total": 0,
-              "secret_match": false,
+              "secret_match": true,
               "id": "e7ac0786668e0ff0",
               "require_token": false,
-              "pid": 3131,
-              "clients": 1,
+              "pid": 48560,
+              "clients": 0,
               "speech_models":
               {
                 "bytes": 0,
@@ -6942,7 +6942,7 @@
                 "models": []
               },
               "status": "ok",
-              "client_leases": 1,
+              "client_leases": 0,
               "client_leases_reaped_total": 0,
               "port": null,
               "db": null,
@@ -7034,9 +7034,9 @@
           "path": "/openapi.json",
           "headers":
           {
-            "x-vis-client-id": "fixture",
-            "x-vis-min-gateway-protocol": "22",
-            "x-vis-protocol": "23"
+            "accept": "*/*",
+            "content-type": "application/json",
+            "x-vis-protocol": "24"
           }
         },
         "response":
@@ -7046,7 +7046,7 @@
           {
             "cache-control": "no-cache",
             "content-type": "application/json",
-            "etag": "\"e1946f15a3d1956c51a261247803ee6e\""
+            "etag": "\"32f08210dcbfaa3ae01c969c2c05b2cc\""
           },
           "body":
           {
@@ -7061,9 +7061,9 @@
                 }],
               "x-vis-protocol":
               {
-                "minimum_gateway": 22,
-                "minimum_client": 23,
-                "version": 23
+                "minimum_gateway": 24,
+                "minimum_client": 24,
+                "version": 24
               },
               "servers": [
                 {
@@ -7078,7 +7078,7 @@
                 },
                 "summary": "The HTTP API of a Vis gateway.",
                 "title": "Vis Gateway",
-                "version": "23",
+                "version": "24",
                 "description": "Each Vis client, the Python SDK included, uses this API: sessions and their turns, events, files, apps, voice, providers, automations and the gateway itself.\n\n`info.version` is the wire protocol version. A client sends its own protocol in the `x-vis-protocol` header. When the gateway cannot serve that protocol, it answers 426 with the protocol numbers that it accepts. The routes that report the identity of the gateway answer every protocol, so a client can always read the reason.\n\nThe response media type tells you how to read the body. The `x-vis-audience` of an operation tells who calls it: `public` needs no token, `sdk` is the client API and `administration` is local lifecycle and metrics."
               },
               "tags": [
@@ -11163,6 +11163,20 @@
                       {
                         "$ref": "#/components/responses/incompatible_protocol"
                       },
+                      "400":
+                      {
+                        "content":
+                        {
+                          "text/event-stream":
+                          {
+                            "schema":
+                            {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "description": "The stream parameters are not valid."
+                      },
                       "200":
                       {
                         "content":
@@ -11199,38 +11213,27 @@
                           "type": "string"
                         },
                         "name": "sids",
-                        "description": "The sessions to carry, as `sid` or `sid:cursor`, separated by commas.",
+                        "description": "One session id, with an optional nonnegative cursor: `sid` or `sid:cursor`.",
                         "in": "query"
                       },
                       {
                         "schema":
                         {
-                          "type": "string",
-                          "enum": ["fleet","both","global","session"]
-                        },
-                        "name": "scope",
-                        "description": "The feed to carry: `session` for the named sessions, `fleet` for the fleet alone, `both` for both.",
-                        "in": "query"
-                      },
-                      {
-                        "schema":
-                        {
-                          "const": "elided",
+                          "const": "full",
                           "type": "string"
                         },
-                        "name": "app_patches",
-                        "description": "Send `elided` to drop the payload of a large app patch.",
+                        "name": "replay",
+                        "description": "Return all stored events after the cursor.",
                         "in": "query"
                       },
                       {
                         "schema":
                         {
-                          "const": "summary",
                           "type": "string"
                         },
-                        "name": "app_opens",
-                        "description": "Send `summary` to reduce the event of a large app to its summary.",
-                        "in": "query"
+                        "name": "Last-Event-ID",
+                        "description": "An integer here takes precedence over the query cursor.",
+                        "in": "header"
                       },
                       {
                         "schema":
@@ -11244,11 +11247,21 @@
                       {
                         "schema":
                         {
+                          "type": "string",
+                          "enum": ["global","session"]
+                        },
+                        "name": "scope",
+                        "description": "Scope of a bus subscription. Only used with `topic`.",
+                        "in": "query"
+                      },
+                      {
+                        "schema":
+                        {
                           "minLength": 1,
                           "type": "string"
                         },
                         "name": "session",
-                        "description": "One session to carry, as a single id.",
+                        "description": "Session of a bus subscription. Only used with `topic`.",
                         "in": "query"
                       },
                       {
@@ -11257,7 +11270,7 @@
                       {
                         "$ref": "#/components/parameters/minimum_gateway_protocol"
                       }],
-                    "description": "Opens one server-sent event stream. `sids` carries several sessions on that stream, each with its own cursor. `scope=both` adds the machine-wide status changes, and `scope=fleet` carries the fleet feed alone. `topic` selects one event-bus pattern instead. The stream stays open until the client closes it."
+                    "description": "Streams the stored events of one session, then its live events. A cursor outside the stored range sends a gap marker at the head. Set `topic` instead of `sids` to stream signals from the event bus."
                   }
                 },
                 "/v1/sessions/{sid}/fs/actions/read":
@@ -16952,6 +16965,87 @@
                         "$ref": "#/components/parameters/minimum_gateway_protocol"
                       }],
                     "description": "Read the readiness of a watch on a global app. The call can wait up to 30 seconds; it returns an empty object if the watch stays pending. A readiness result consumes the watch."
+                  }
+                },
+                "/v1/attach":
+                {
+                  "get":
+                  {
+                    "x-vis-audience": "sdk",
+                    "operationId": "get_v1_attach",
+                    "responses":
+                    {
+                      "426":
+                      {
+                        "$ref": "#/components/responses/incompatible_protocol"
+                      },
+                      "200":
+                      {
+                        "content":
+                        {
+                          "text/event-stream":
+                          {
+                            "schema":
+                            {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "description": "One server-sent event stream."
+                      },
+                      "4XX":
+                      {
+                        "$ref": "#/components/responses/error"
+                      },
+                      "5XX":
+                      {
+                        "$ref": "#/components/responses/error"
+                      },
+                      "default":
+                      {
+                        "$ref": "#/components/responses/error"
+                      }
+                    },
+                    "tags": ["Events"],
+                    "summary": "Open an attachment stream",
+                    "parameters": [
+                      {
+                        "schema":
+                        {
+                          "type": "boolean",
+                          "default": false
+                        },
+                        "name": "fleet",
+                        "description": "Also send machine-wide events.",
+                        "in": "query"
+                      },
+                      {
+                        "schema":
+                        {
+                          "const": "elided",
+                          "type": "string"
+                        },
+                        "name": "app_patches",
+                        "description": "Send `elided` to drop the payload of a large app patch.",
+                        "in": "query"
+                      },
+                      {
+                        "schema":
+                        {
+                          "const": "summary",
+                          "type": "string"
+                        },
+                        "name": "app_opens",
+                        "description": "Send `summary` to reduce the event of a large app to its summary.",
+                        "in": "query"
+                      },
+                      {
+                        "$ref": "#/components/parameters/client_protocol"
+                      },
+                      {
+                        "$ref": "#/components/parameters/minimum_gateway_protocol"
+                      }],
+                    "description": "Sends stream.ready, then events for the sessions that this client attaches."
                   }
                 },
                 "/v1/sessions/{sid}/bash/{bash-id}":
@@ -23659,6 +23753,20 @@
                       {
                         "$ref": "#/components/responses/incompatible_protocol"
                       },
+                      "400":
+                      {
+                        "content":
+                        {
+                          "application/json":
+                          {
+                            "schema":
+                            {
+                              "$ref": "#/components/schemas/error_response"
+                            }
+                          }
+                        },
+                        "description": "The cursor or replay parameters are not valid."
+                      },
                       "200":
                       {
                         "content":
@@ -23694,15 +23802,6 @@
                         {
                           "type": "boolean"
                         },
-                        "name": "snapshot",
-                        "description": "Set to `true` to return the current subscription state without replay.",
-                        "in": "query"
-                      },
-                      {
-                        "schema":
-                        {
-                          "type": "boolean"
-                        },
                         "name": "tasks",
                         "description": "Set to `true` to replay Task events instead of the full session stream.",
                         "in": "query"
@@ -23714,17 +23813,6 @@
                         },
                         "name": "cursor",
                         "description": "The sequence number of the last event the client has seen.",
-                        "in": "query"
-                      },
-                      {
-                        "schema":
-                        {
-                          "type": "string",
-                          "default": "settled",
-                          "enum": ["full","settled"]
-                        },
-                        "name": "replay",
-                        "description": "Use `full` for every stored frame or `settled` for lifecycle frames of turns that have finished.",
                         "in": "query"
                       },
                       {
@@ -23742,7 +23830,7 @@
                       {
                         "$ref": "#/components/parameters/minimum_gateway_protocol"
                       }],
-                    "description": "Read a page of session events after a cursor, or request the current subscription state without replay. If `Last-Event-ID` is an integer, use it instead of `cursor`. If neither value is an integer, replay from 0. The next request can use the returned cursor."
+                    "description": "Read all stored event types after a cursor. An integer `Last-Event-ID` takes precedence over `cursor`. The default cursor is 0. Use the returned cursor to read the next page. Only the Task feed accepts a negative cursor."
                   }
                 },
                 "/v1/mcp/servers/{name}":
@@ -31049,6 +31137,138 @@
                     "description": "Read one entry in the Council group. An entry outside that group returns 404."
                   }
                 },
+                "/v1/attach/{stream_id}":
+                {
+                  "post":
+                  {
+                    "x-vis-audience": "sdk",
+                    "operationId": "post_v1_attach_stream_id",
+                    "responses":
+                    {
+                      "413":
+                      {
+                        "content":
+                        {
+                          "application/json":
+                          {
+                            "schema":
+                            {
+                              "$ref": "#/components/schemas/error_response"
+                            }
+                          }
+                        },
+                        "description": "The request exceeds the attachment control body limit."
+                      },
+                      "404":
+                      {
+                        "content":
+                        {
+                          "application/json":
+                          {
+                            "schema":
+                            {
+                              "$ref": "#/components/schemas/error_response"
+                            }
+                          }
+                        },
+                        "description": "The attachment stream is closed or unknown."
+                      },
+                      "426":
+                      {
+                        "$ref": "#/components/responses/incompatible_protocol"
+                      },
+                      "400":
+                      {
+                        "content":
+                        {
+                          "application/json":
+                          {
+                            "schema":
+                            {
+                              "$ref": "#/components/schemas/error_response"
+                            }
+                          }
+                        },
+                        "description": "The body or an attach id is not valid."
+                      },
+                      "200":
+                      {
+                        "content":
+                        {
+                          "application/json":
+                          {
+                            "schema":
+                            {
+                              "$ref": "#/components/schemas/attach_response"
+                            }
+                          }
+                        },
+                        "description": "The sessions attached, detached or not found."
+                      },
+                      "409":
+                      {
+                        "content":
+                        {
+                          "application/json":
+                          {
+                            "schema":
+                            {
+                              "$ref": "#/components/schemas/error_response"
+                            }
+                          }
+                        },
+                        "description": "The request exceeds the session limit of the stream."
+                      },
+                      "4XX":
+                      {
+                        "$ref": "#/components/responses/error"
+                      },
+                      "5XX":
+                      {
+                        "$ref": "#/components/responses/error"
+                      },
+                      "default":
+                      {
+                        "$ref": "#/components/responses/error"
+                      }
+                    },
+                    "tags": ["Events"],
+                    "summary": "Change the sessions on an attachment stream",
+                    "requestBody":
+                    {
+                      "content":
+                      {
+                        "application/json":
+                        {
+                          "schema":
+                          {
+                            "$ref": "#/components/schemas/attach_request"
+                          }
+                        }
+                      },
+                      "required": true
+                    },
+                    "parameters": [
+                      {
+                        "$ref": "#/components/parameters/client_protocol"
+                      },
+                      {
+                        "$ref": "#/components/parameters/minimum_gateway_protocol"
+                      }],
+                    "description": "Detaches the listed sessions first. Then attaches each requested session in order."
+                  },
+                  "parameters": [
+                    {
+                      "schema":
+                      {
+                        "type": "string"
+                      },
+                      "name": "stream_id",
+                      "required": true,
+                      "description": "The private id sent in stream.ready.",
+                      "in": "path"
+                    }]
+                },
                 "/v1/mcp/servers/{name}/actions/start":
                 {
                   "post":
@@ -32554,6 +32774,31 @@
                     "required": ["node_id","body"],
                     "type": "object",
                     "additionalProperties": false
+                  },
+                  "task_baseline":
+                  {
+                    "properties":
+                    {
+                      "tasks":
+                      {
+                        "items":
+                        {
+                          "$ref": "#/components/schemas/schema.task"
+                        },
+                        "type": "array"
+                      },
+                      "tasks_seq":
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "allOf": [
+                      {
+                        "$ref": "#/components/schemas/subscription_ready"
+                      }],
+                    "required": ["tasks","tasks_seq"],
+                    "type": "object"
                   },
                   "council_members":
                   {
@@ -34827,12 +35072,12 @@
                     {
                       "protocol":
                       {
-                        "const": 23,
+                        "const": 24,
                         "type": "integer"
                       },
                       "min_client":
                       {
-                        "const": 23,
+                        "const": 24,
                         "type": "integer"
                       },
                       "build":
@@ -34845,7 +35090,7 @@
                       },
                       "min_gateway":
                       {
-                        "const": 22,
+                        "const": 24,
                         "type": "integer"
                       }
                     },
@@ -35002,13 +35247,16 @@
                     {
                       "started_at":
                       {
+                        "maximum": 9223372036854775807,
                         "minimum": 0,
                         "type": "integer"
                       },
                       "idempotency_key":
                       {
                         "minLength": 1,
-                        "type": "string"
+                        "maxLength": 1024,
+                        "type": "string",
+                        "description": "A stored turn with a key above this limit omits the key from the start event only."
                       },
                       "position":
                       {
@@ -35036,6 +35284,7 @@
                       "request_kind":
                       {
                         "minLength": 1,
+                        "maxLength": 1024,
                         "type": "string"
                       },
                       "display_request":
@@ -35048,18 +35297,21 @@
                       },
                       "created_at":
                       {
+                        "maximum": 9223372036854775807,
                         "minimum": 0,
                         "type": "integer"
                       },
                       "turn_id":
                       {
                         "minLength": 1,
+                        "maxLength": 1024,
                         "type": "string"
                       },
                       "attachments":
                       {
                         "items":
                         {
+                          "$ref": "#/components/schemas/turn_start_data",
                           "type": "object"
                         },
                         "type": "array"
@@ -36125,6 +36377,38 @@
                       }],
                     "description": "The answer to one MCP request of a hosted MCP App view: the raw MCP result, or a JSON-RPC error that the host gives to the view."
                   },
+                  "attach_entry":
+                  {
+                    "properties":
+                    {
+                      "epoch":
+                      {
+                        "$ref": "#/components/schemas/attach_epoch"
+                      },
+                      "after":
+                      {
+                        "maximum": 9007199254740991,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "attach_id":
+                      {
+                        "$ref": "#/components/schemas/attach_id"
+                      },
+                      "session_id":
+                      {
+                        "$ref": "#/components/schemas/attach_session_id"
+                      }
+                    },
+                    "required": ["session_id","attach_id"],
+                    "type": "object",
+                    "additionalProperties": false,
+                    "dependentRequired":
+                    {
+                      "epoch": ["after"],
+                      "after": ["epoch"]
+                    }
+                  },
                   "turn_queue_edit":
                   {
                     "properties":
@@ -36137,6 +36421,7 @@
                       },
                       "request":
                       {
+                        "$ref": "#/components/schemas/turn_started_payload/properties/request",
                         "type": "string"
                       },
                       "deliver":
@@ -36355,6 +36640,12 @@
                     "required": ["model_ref"],
                     "type": "object"
                   },
+                  "attach_id":
+                  {
+                    "maximum": 9007199254740991,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
                   "file_open":
                   {
                     "properties":
@@ -36379,6 +36670,7 @@
                       "author_session_id":
                       {
                         "minLength": 1,
+                        "maxLength": 1024,
                         "type": "string"
                       },
                       "reply_required":
@@ -36400,19 +36692,26 @@
                       },
                       "content":
                       {
+                        "maxLength": 1048576,
                         "type": "string"
                       },
                       "title":
                       {
+                        "maxLength": 1048576,
                         "type": ["string","null"]
                       },
                       "source":
                       {
+                        "maxLength": 1024,
                         "type": "string"
                       }
                     },
                     "required": ["entry_id","thread_id","author_session_id","source","content"],
                     "type": "object",
+                    "additionalProperties":
+                    {
+                      "$ref": "#/components/schemas/turn_start_data"
+                    },
                     "description": "One Council entry that a turn took."
                   },
                   "client_call_attachments":
@@ -36427,6 +36726,11 @@
                     "type": "array",
                     "uniqueItems": true,
                     "description": "Staged upload IDs from the same session, in publication order."
+                  },
+                  "attach_epoch":
+                  {
+                    "minLength": 1,
+                    "type": "string"
                   },
                   "decision_model":
                   {
@@ -36677,7 +36981,7 @@
                       },
                       "idempotency_key":
                       {
-                        "type": "string"
+                        "$ref": "#/components/schemas/turn_started_payload/properties/idempotency_key"
                       },
                       "provider":
                       {
@@ -36693,10 +36997,12 @@
                       },
                       "request":
                       {
+                        "$ref": "#/components/schemas/turn_started_payload/properties/request",
                         "type": "string"
                       },
                       "display_request":
                       {
+                        "$ref": "#/components/schemas/turn_started_payload/properties/display_request",
                         "type": "string"
                       },
                       "reasoning_default":
@@ -36715,11 +37021,7 @@
                       },
                       "attachments":
                       {
-                        "items":
-                        {
-                          "type": "object"
-                        },
-                        "type": "array"
+                        "$ref": "#/components/schemas/turn_started_payload/properties/attachments"
                       }
                     },
                     "type": "object"
@@ -36925,6 +37227,39 @@
                         "description": "The status of a sign-in step, with the poll message and the sign-in lines."
                       }],
                     "description": "A provider sign-in step. `auth/start` answers the flow; `auth/poll` answers its verdict; `auth/complete`, `auth/cancel` and `logout` answer only a status."
+                  },
+                  "attach_turn":
+                  {
+                    "properties":
+                    {
+                      "frames":
+                      {
+                        "maxItems": 512,
+                        "minItems": 1,
+                        "items":
+                        {
+                          "$ref": "#/components/schemas/session_event"
+                        },
+                        "type": "array"
+                      },
+                      "iteration":
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "turn_id":
+                      {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "is_truncated":
+                      {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": ["turn_id","iteration","is_truncated","frames"],
+                    "type": "object",
+                    "additionalProperties": false
                   },
                   "sdk_view_watch_reply":
                   {
@@ -40524,7 +40859,7 @@
                               "$ref": "#/components/schemas/session_event"
                             },
                             {
-                              "$ref": "#/components/schemas/subscription_ready"
+                              "$ref": "#/components/schemas/task_baseline"
                             }]
                         },
                         "type": "array"
@@ -40677,6 +41012,10 @@
                         "const": "session.agent_name_updated"
                       },
                       {
+                        "x-vis-payload": "session_attached_payload",
+                        "const": "session.attached"
+                      },
+                      {
                         "x-vis-payload": "session_created_payload",
                         "const": "session.created"
                       },
@@ -40684,6 +41023,10 @@
                         "x-vis-payload": "session_deleted_payload",
                         "const": "session.deleted",
                         "x-vis-turn-wait-end": "session-deleted"
+                      },
+                      {
+                        "x-vis-payload": "session_detail_payload",
+                        "const": "session.detail"
                       },
                       {
                         "x-vis-payload": "session_goal_updated_payload",
@@ -40718,6 +41061,10 @@
                       {
                         "x-vis-payload": "speech_invalidated_payload",
                         "const": "speech.invalidated"
+                      },
+                      {
+                        "x-vis-payload": "stream_ready_payload",
+                        "const": "stream.ready"
                       },
                       {
                         "x-vis-payload": "subscription_ready_payload",
@@ -40848,11 +41195,13 @@
                     {
                       "seq":
                       {
+                        "maximum": 9223372036854775807,
                         "minimum": 0,
                         "type": "integer"
                       },
                       "ts":
                       {
+                        "maximum": 9223372036854775807,
                         "minimum": 0,
                         "type": "integer"
                       },
@@ -40868,6 +41217,7 @@
                       "session_id":
                       {
                         "minLength": 1,
+                        "maxLength": 1024,
                         "type": "string"
                       }
                     },
@@ -41348,42 +41698,41 @@
                     },
                     "title": "Inert Python extension symbol description"
                   },
+                  "stream_ready":
+                  {
+                    "properties":
+                    {
+                      "epoch":
+                      {
+                        "$ref": "#/components/schemas/attach_epoch"
+                      },
+                      "stream_id":
+                      {
+                        "$ref": "#/components/schemas/attach_stream_id"
+                      },
+                      "max_sessions":
+                      {
+                        "const": 32,
+                        "type": "integer"
+                      },
+                      "type":
+                      {
+                        "const": "stream.ready"
+                      },
+                      "server_time_ms":
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": ["type","stream_id","epoch","server_time_ms","max_sessions"],
+                    "type": "object",
+                    "additionalProperties": false
+                  },
                   "subscription_ready_payload":
                   {
                     "properties":
                     {
-                      "tasks":
-                      {
-                        "items":
-                        {
-                          "$ref": "#/components/schemas/schema.task"
-                        },
-                        "type": "array",
-                        "description": "All session Task rows at tasks_seq. Ignore older Task events after this snapshot."
-                      },
-                      "agents":
-                      {
-                        "items":
-                        {
-                          "$ref": "#/components/schemas/schema.agents/$defs/agent"
-                        },
-                        "type": "array",
-                        "description": "Since protocol 22: the team rows of the session at the time of this frame. For a leader, each child that it started. For a subagent, each member of its team. Absent when the session has no team. A client replaces its team rows with these rows, then applies each session.team_updated after this frame."
-                      },
-                      "latest_iteration":
-                      {
-                        "minimum": 0,
-                        "type": "integer"
-                      },
-                      "team_clocks":
-                      {
-                        "items":
-                        {
-                          "$ref": "#/components/schemas/schema.agents/$defs/team_clock"
-                        },
-                        "type": "array",
-                        "description": "The stored clock of each team of the session at the time of this frame: for a leader, one for each leader turn in which a child worked. For a subagent, the clock of its team. Absent when the session has no team. A client replaces its clocks with these clocks, then applies the team_clocks of each session.team_updated after this frame."
-                      },
                       "current_turn_id":
                       {
                         "type": ["string","null"]
@@ -41393,26 +41742,16 @@
                         "minimum": 0,
                         "type": "integer"
                       },
-                      "tasks_seq":
-                      {
-                        "minimum": 0,
-                        "type": "integer",
-                        "description": "Sequence of the Task snapshot, independent of the replay cursor."
-                      },
                       "server_time_ms":
                       {
                         "minimum": 0,
                         "type": "integer"
                       },
-                      "agent_name":
-                      {
-                        "type": "string"
-                      },
                       "audit_after_ms":
                       {
                         "const": 300000,
                         "type": "integer",
-                        "description": "Time before the next session metadata audit while this stream is current. The cursor covers replay. A gap, a state disagreement, or app resume requires immediate reconciliation. After an unavailable read, double the disconnected delay up to this value. This field is absent on older gateways; use the legacy live delay then."
+                        "description": "Time between session metadata checks."
                       },
                       "is_live":
                       {
@@ -41431,12 +41770,7 @@
                     },
                     "required": ["cursor","current_turn_id","is_live","server_time_ms","goal"],
                     "type": "object",
-                    "description": "The payload of subscription.ready: the fields after type and session_id.",
-                    "dependentRequired":
-                    {
-                      "tasks": ["tasks_seq"],
-                      "tasks_seq": ["tasks"]
-                    }
+                    "description": "The payload of subscription.ready: the fields after type and session_id."
                   },
                   "schema.runtime":
                   {
@@ -43881,6 +44215,12 @@
                     "required": ["status","engine"],
                     "type": "object"
                   },
+                  "attach_session_id":
+                  {
+                    "pattern": "^[A-Fa-f0-9]{8}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{12}$",
+                    "type": "string",
+                    "format": "uuid"
+                  },
                   "turn_queued_deleted_payload":
                   {
                     "properties":
@@ -43952,6 +44292,23 @@
                     },
                     "required": ["marker","reason"],
                     "type": "object"
+                  },
+                  "attach_selector":
+                  {
+                    "properties":
+                    {
+                      "attach_id":
+                      {
+                        "$ref": "#/components/schemas/attach_id"
+                      },
+                      "session_id":
+                      {
+                        "$ref": "#/components/schemas/attach_session_id"
+                      }
+                    },
+                    "required": ["session_id","attach_id"],
+                    "type": "object",
+                    "additionalProperties": false
                   },
                   "decision_models":
                   {
@@ -44113,6 +44470,138 @@
                     "additionalProperties": false,
                     "description": "The answer to a live voice close."
                   },
+                  "session_detail":
+                  {
+                    "properties":
+                    {
+                      "attach_id":
+                      {
+                        "$ref": "#/components/schemas/attach_id"
+                      },
+                      "tasks":
+                      {
+                        "items":
+                        {
+                          "$ref": "#/components/schemas/schema.task"
+                        },
+                        "type": "array",
+                        "description": "All session Task rows at tasks_seq. Ignore older Task events after this snapshot."
+                      },
+                      "agents":
+                      {
+                        "items":
+                        {
+                          "$ref": "#/components/schemas/schema.agents/$defs/agent"
+                        },
+                        "type": "array",
+                        "description": "Since protocol 22: the team rows of the session at the time of this frame. For a leader, each child that it started. For a subagent, each member of its team. Absent when the session has no team. A client replaces its team rows with these rows, then applies each session.team_updated after this frame."
+                      },
+                      "team_clocks":
+                      {
+                        "items":
+                        {
+                          "$ref": "#/components/schemas/schema.agents/$defs/team_clock"
+                        },
+                        "type": "array",
+                        "description": "The stored clock of each team of the session at the time of this frame: for a leader, one for each leader turn in which a child worked. For a subagent, the clock of its team. Absent when the session has no team. A client replaces its clocks with these clocks, then applies the team_clocks of each session.team_updated after this frame."
+                      },
+                      "type":
+                      {
+                        "const": "session.detail"
+                      },
+                      "tasks_seq":
+                      {
+                        "minimum": 0,
+                        "type": "integer",
+                        "description": "Sequence of the Task snapshot, independent of the replay cursor."
+                      },
+                      "agent_name":
+                      {
+                        "type": "string"
+                      },
+                      "session_id":
+                      {
+                        "$ref": "#/components/schemas/attach_session_id"
+                      },
+                      "goal":
+                      {
+                        "anyOf": [
+                          {
+                            "type": "null"
+                          },
+                          {
+                            "$ref": "#/components/schemas/session_goal"
+                          }]
+                      }
+                    },
+                    "required": ["type","session_id","attach_id","goal","tasks","tasks_seq","agents","team_clocks"],
+                    "type": "object",
+                    "additionalProperties": false
+                  },
+                  "session_detail_payload":
+                  {
+                    "properties":
+                    {
+                      "attach_id":
+                      {
+                        "$ref": "#/components/schemas/attach_id"
+                      },
+                      "tasks":
+                      {
+                        "items":
+                        {
+                          "$ref": "#/components/schemas/schema.task"
+                        },
+                        "type": "array",
+                        "description": "All session Task rows at tasks_seq. Ignore older Task events after this snapshot."
+                      },
+                      "agents":
+                      {
+                        "items":
+                        {
+                          "$ref": "#/components/schemas/schema.agents/$defs/agent"
+                        },
+                        "type": "array",
+                        "description": "Since protocol 22: the team rows of the session at the time of this frame. For a leader, each child that it started. For a subagent, each member of its team. Absent when the session has no team. A client replaces its team rows with these rows, then applies each session.team_updated after this frame."
+                      },
+                      "team_clocks":
+                      {
+                        "items":
+                        {
+                          "$ref": "#/components/schemas/schema.agents/$defs/team_clock"
+                        },
+                        "type": "array",
+                        "description": "The stored clock of each team of the session at the time of this frame: for a leader, one for each leader turn in which a child worked. For a subagent, the clock of its team. Absent when the session has no team. A client replaces its clocks with these clocks, then applies the team_clocks of each session.team_updated after this frame."
+                      },
+                      "tasks_seq":
+                      {
+                        "minimum": 0,
+                        "type": "integer",
+                        "description": "Sequence of the Task snapshot, independent of the replay cursor."
+                      },
+                      "agent_name":
+                      {
+                        "type": "string"
+                      },
+                      "session_id":
+                      {
+                        "$ref": "#/components/schemas/attach_session_id"
+                      },
+                      "goal":
+                      {
+                        "anyOf": [
+                          {
+                            "type": "null"
+                          },
+                          {
+                            "$ref": "#/components/schemas/session_goal"
+                          }]
+                      }
+                    },
+                    "required": ["session_id","attach_id","goal","tasks","tasks_seq","agents","team_clocks"],
+                    "type": "object",
+                    "additionalProperties": false
+                  },
                   "content_block_started_payload":
                   {
                     "properties":
@@ -44146,6 +44635,23 @@
                     "type": "object",
                     "additionalProperties": false,
                     "description": "The payload of content.block.started: a new block of the turn. A presentation block arrives complete and names its iteration."
+                  },
+                  "turn_start_data":
+                  {
+                    "maxLength": 134217728,
+                    "items":
+                    {
+                      "$ref": "#/components/schemas/turn_start_data"
+                    },
+                    "propertyNames":
+                    {
+                      "maxLength": 1024
+                    },
+                    "additionalProperties":
+                    {
+                      "$ref": "#/components/schemas/turn_start_data"
+                    },
+                    "description": "Bound nested metadata and allow inline bytes in the turn request. The start event omits base64 data."
                   },
                   "preview_image_bytes":
                   {
@@ -54316,6 +54822,31 @@
                         "x-vis-direction": "transcribe"
                       }]
                   },
+                  "attach_request":
+                  {
+                    "properties":
+                    {
+                      "detach":
+                      {
+                        "items":
+                        {
+                          "$ref": "#/components/schemas/attach_session_id"
+                        },
+                        "type": "array"
+                      },
+                      "attach":
+                      {
+                        "items":
+                        {
+                          "$ref": "#/components/schemas/attach_entry"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "required": [],
+                    "type": "object",
+                    "additionalProperties": false
+                  },
                   "router_patch":
                   {
                     "oneOf": [
@@ -57311,12 +57842,6 @@
                       {
                         "type": "string"
                       },
-                      "cursor":
-                      {
-                        "minimum": 0,
-                        "type": "integer",
-                        "description": "If present, reset to this cursor. An omitted subscription.ready frame or a replay gap can set it."
-                      },
                       "scope":
                       {
                         "const": "fleet"
@@ -57753,6 +58278,11 @@
                     },
                     "required": ["is_forgotten"],
                     "type": "object"
+                  },
+                  "attach_stream_id":
+                  {
+                    "minLength": 1,
+                    "type": "string"
                   },
                   "transcript":
                   {
@@ -58198,6 +58728,7 @@
                       "author_session_id":
                       {
                         "minLength": 1,
+                        "maxLength": 1024,
                         "type": "string"
                       },
                       "reply_required":
@@ -58218,10 +58749,12 @@
                       },
                       "content":
                       {
+                        "maxLength": 1048576,
                         "type": "string"
                       },
                       "title":
                       {
+                        "maxLength": 1048576,
                         "type": ["string","null"]
                       },
                       "entries":
@@ -58236,11 +58769,16 @@
                       },
                       "source":
                       {
+                        "maxLength": 1024,
                         "type": "string"
                       }
                     },
                     "required": ["entry_id","thread_id","author_session_id","source","content"],
                     "type": "object",
+                    "additionalProperties":
+                    {
+                      "$ref": "#/components/schemas/turn_start_data"
+                    },
                     "description": "The Council entry that started the turn. The note is plain text for display; content is the full entry."
                   },
                   "turn_execution_terminal_status":
@@ -59455,6 +59993,39 @@
                     "type": "object",
                     "additionalProperties": false
                   },
+                  "attach_response":
+                  {
+                    "properties":
+                    {
+                      "attached":
+                      {
+                        "items":
+                        {
+                          "$ref": "#/components/schemas/attach_selector"
+                        },
+                        "type": "array"
+                      },
+                      "detached":
+                      {
+                        "items":
+                        {
+                          "$ref": "#/components/schemas/attach_session_id"
+                        },
+                        "type": "array"
+                      },
+                      "missing":
+                      {
+                        "items":
+                        {
+                          "$ref": "#/components/schemas/attach_session_id"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "required": ["attached","detached","missing"],
+                    "type": "object",
+                    "additionalProperties": false
+                  },
                   "council_entry_page":
                   {
                     "$ref": "#/components/schemas/schema.council/$defs/entry_page"
@@ -59581,6 +60152,33 @@
                     },
                     "required": ["_pid","_producer","_store"],
                     "type": "object"
+                  },
+                  "stream_ready_payload":
+                  {
+                    "properties":
+                    {
+                      "epoch":
+                      {
+                        "$ref": "#/components/schemas/attach_epoch"
+                      },
+                      "stream_id":
+                      {
+                        "$ref": "#/components/schemas/attach_stream_id"
+                      },
+                      "max_sessions":
+                      {
+                        "const": 32,
+                        "type": "integer"
+                      },
+                      "server_time_ms":
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": ["stream_id","epoch","server_time_ms","max_sessions"],
+                    "type": "object",
+                    "additionalProperties": false
                   },
                   "schema.content":
                   {
@@ -61862,6 +62460,85 @@
                     },
                     "required": ["calls"],
                     "type": "object",
+                    "additionalProperties": false
+                  },
+                  "session_attached_payload":
+                  {
+                    "else":
+                    {
+                      "required": ["missed"]
+                    },
+                    "properties":
+                    {
+                      "seq":
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "epoch":
+                      {
+                        "$ref": "#/components/schemas/attach_epoch"
+                      },
+                      "attach_id":
+                      {
+                        "$ref": "#/components/schemas/attach_id"
+                      },
+                      "reset":
+                      {
+                        "type": "boolean"
+                      },
+                      "server_time_ms":
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "session_id":
+                      {
+                        "$ref": "#/components/schemas/attach_session_id"
+                      },
+                      "missed":
+                      {
+                        "maxItems": 512,
+                        "items":
+                        {
+                          "$ref": "#/components/schemas/session_event"
+                        },
+                        "type": "array"
+                      },
+                      "turn":
+                      {
+                        "anyOf": [
+                          {
+                            "$ref": "#/components/schemas/attach_turn"
+                          },
+                          {
+                            "type": "null"
+                          }]
+                      },
+                      "is_live":
+                      {
+                        "type": "boolean"
+                      }
+                    },
+                    "if":
+                    {
+                      "properties":
+                      {
+                        "reset":
+                        {
+                          "const": true
+                        }
+                      }
+                    },
+                    "required": ["session_id","attach_id","epoch","seq","reset","is_live","server_time_ms","turn"],
+                    "type": "object",
+                    "then":
+                    {
+                      "not":
+                      {
+                        "required": ["missed"]
+                      }
+                    },
                     "additionalProperties": false
                   },
                   "mcp_server":
@@ -65416,6 +66093,89 @@
                   {
                     "$ref": "#/components/schemas/schema.automations/$defs/secret_created"
                   },
+                  "session_attached":
+                  {
+                    "else":
+                    {
+                      "required": ["missed"]
+                    },
+                    "properties":
+                    {
+                      "seq":
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "epoch":
+                      {
+                        "$ref": "#/components/schemas/attach_epoch"
+                      },
+                      "attach_id":
+                      {
+                        "$ref": "#/components/schemas/attach_id"
+                      },
+                      "reset":
+                      {
+                        "type": "boolean"
+                      },
+                      "type":
+                      {
+                        "const": "session.attached"
+                      },
+                      "server_time_ms":
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "session_id":
+                      {
+                        "$ref": "#/components/schemas/attach_session_id"
+                      },
+                      "missed":
+                      {
+                        "maxItems": 512,
+                        "items":
+                        {
+                          "$ref": "#/components/schemas/session_event"
+                        },
+                        "type": "array"
+                      },
+                      "turn":
+                      {
+                        "anyOf": [
+                          {
+                            "$ref": "#/components/schemas/attach_turn"
+                          },
+                          {
+                            "type": "null"
+                          }]
+                      },
+                      "is_live":
+                      {
+                        "type": "boolean"
+                      }
+                    },
+                    "if":
+                    {
+                      "properties":
+                      {
+                        "reset":
+                        {
+                          "const": true
+                        }
+                      }
+                    },
+                    "required": ["type","session_id","attach_id","epoch","seq","reset","is_live","server_time_ms","turn"],
+                    "type": "object",
+                    "then":
+                    {
+                      "not":
+                      {
+                        "required": ["missed"]
+                      }
+                    },
+                    "additionalProperties": false
+                  },
                   "provider_flow":
                   {
                     "properties":
@@ -66011,6 +66771,98 @@
           {
             "json":
             {}
+          }
+        }
+      }],
+    "GET /v1/attach": [
+      {
+        "request":
+        {
+          "path": "/v1/attach",
+          "headers":
+          {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "x-vis-protocol": "24"
+          }
+        },
+        "response":
+        {
+          "status": 200,
+          "headers":
+          {
+            "content-type": "text/event-stream"
+          },
+          "body":
+          {
+            "events": [
+              {
+                "event": "stream.ready",
+                "data":
+                {
+                  "epoch": "test-epoch",
+                  "stream_id": "AAAAAAAAAAAAAAAAAAAAAA",
+                  "max_sessions": 32,
+                  "type": "stream.ready",
+                  "server_time_ms": 1796515288225
+                }
+              },
+              {
+                "event": "session.attached",
+                "data":
+                {
+                  "seq": 2,
+                  "epoch": "test-epoch",
+                  "attach_id": 1,
+                  "reset": true,
+                  "type": "session.attached",
+                  "server_time_ms": 1796515288305,
+                  "session_id": "c5c93a88-00dd-486f-af0b-6444a9c2edd3",
+                  "turn":
+                  {
+                    "frames": [
+                      {
+                        "seq": 1,
+                        "ts": 1796515288195,
+                        "schema": 1,
+                        "request": "Check the file.",
+                        "type": "turn.started",
+                        "session_id": "c5c93a88-00dd-486f-af0b-6444a9c2edd3",
+                        "turn_id": "first"
+                      },
+                      {
+                        "seq": 2,
+                        "progress": "provider-call",
+                        "ts": 1796515288211,
+                        "schema": 1,
+                        "iteration": 1,
+                        "type": "turn.progress",
+                        "session_id": "c5c93a88-00dd-486f-af0b-6444a9c2edd3",
+                        "turn_id": "first"
+                      }],
+                    "iteration": 1,
+                    "turn_id": "first",
+                    "is_truncated": false
+                  },
+                  "is_live": true
+                },
+                "id": "2"
+              },
+              {
+                "event": "session.detail",
+                "data":
+                {
+                  "attach_id": 1,
+                  "tasks": [],
+                  "agents": [],
+                  "team_clocks": [],
+                  "type": "session.detail",
+                  "tasks_seq": 2,
+                  "agent_name": "Vis",
+                  "session_id": "c5c93a88-00dd-486f-af0b-6444a9c2edd3",
+                  "goal": null
+                }
+              }]
           }
         }
       }],
@@ -75134,6 +75986,51 @@
             "json":
             {
               "watch_id": "e2ffd3fa-eb68-4517-9931-eb1699faf18b"
+            }
+          }
+        }
+      }],
+    "POST /v1/attach/:stream_id": [
+      {
+        "request":
+        {
+          "path": "/v1/attach/AAAAAAAAAAAAAAAAAAAAAA",
+          "headers":
+          {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "x-vis-protocol": "24"
+          },
+          "body":
+          {
+            "json":
+            {
+              "attach": [
+                {
+                  "attach_id": 1,
+                  "session_id": "c5c93a88-00dd-486f-af0b-6444a9c2edd3"
+                }]
+            }
+          }
+        },
+        "response":
+        {
+          "status": 200,
+          "headers":
+          {
+            "content-type": "application/json"
+          },
+          "body":
+          {
+            "json":
+            {
+              "attached": [
+                {
+                  "attach_id": 1,
+                  "session_id": "c5c93a88-00dd-486f-af0b-6444a9c2edd3"
+                }],
+              "detached": [],
+              "missing": []
             }
           }
         }
