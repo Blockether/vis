@@ -9,6 +9,8 @@ pub mod automations;
 mod catalog;
 #[path = "settings/config.rs"]
 pub mod config;
+#[path = "settings/extensions.rs"]
+pub mod extensions;
 #[path = "settings/mcp.rs"]
 pub mod mcp;
 #[path = "settings/oauth.rs"]
@@ -21,6 +23,8 @@ pub mod presets;
 pub mod provider;
 #[path = "settings/runtime.rs"]
 pub mod runtime;
+#[path = "settings/startup.rs"]
+pub mod startup;
 
 pub use catalog::{Button, Kind, Row};
 pub use paint::{hints, render};
@@ -98,6 +102,10 @@ pub enum Effect {
         expected: Option<Value>,
         secret: bool,
     },
+    ReloadExtensions {
+        target: Target,
+        session: Option<String>,
+    },
     SavePreference {
         key: String,
         value: Value,
@@ -112,6 +120,7 @@ impl std::fmt::Debug for Effect {
         f.write_str(match self {
             Self::ReadInventory { .. } => "ReadInventory",
             Self::ChangeSetting { .. } => "ChangeSetting",
+            Self::ReloadExtensions { .. } => "ReloadExtensions",
             Self::SavePreference { .. } => "SavePreference",
             Self::OpenEditor(_) => "OpenEditor",
             Self::Close => "Close",
@@ -771,6 +780,16 @@ fn editor(row: &Row, state: &SettingsState) -> Editor {
 }
 
 fn action(state: &mut SettingsState, row: &Row) -> Effect {
+    if row
+        .button
+        .as_ref()
+        .is_some_and(|button| button.id == "extensions-reload")
+    {
+        return Effect::ReloadExtensions {
+            target: state.target.clone(),
+            session: state.session.clone(),
+        };
+    }
     if row.locked.is_none() {
         if row.kind == Kind::Local
             && !matches!(

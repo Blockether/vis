@@ -1,6 +1,6 @@
 //! I/O for settings effects. The App runs this outside the reducer and paint loop.
 
-use super::{Editor, Effect, SettingsMsg, Target, config, provider};
+use super::{Editor, Effect, SettingsMsg, Target, config, extensions, provider};
 use serde_json::Value;
 use std::path::Path;
 use vis_tui_wire::{
@@ -10,6 +10,10 @@ use vis_tui_wire::{
 
 pub enum Reply {
     Inventory(Box<SettingsMsg>),
+    ExtensionsReloaded {
+        inventory: Box<SettingsMsg>,
+        report: extensions::Report,
+    },
     PreferenceSaved,
     Editor(Box<Editor>),
     Close,
@@ -25,6 +29,21 @@ pub async fn run(
 ) -> Result<Reply, Error> {
     match effect {
         Effect::ReadInventory { target, session } => Ok(load(client, target, session).await),
+        Effect::ReloadExtensions { target, session } => {
+            let result = client.reload_extensions(scope(&target)).await?;
+            let global = target.scope() == "global";
+            let inventory = load_inventory(client, target, session).await;
+            let (error, project) = match &inventory {
+                SettingsMsg::Loaded { catalog, .. } => (None, catalog.get("project_extensions")),
+                SettingsMsg::InventoryFailed { message, .. } => (Some(message.as_str()), None),
+                _ => (None, None),
+            };
+            let report = extensions::report(&result, global, error, project);
+            Ok(Reply::ExtensionsReloaded {
+                inventory: Box::new(inventory),
+                report,
+            })
+        }
         Effect::SavePreference { key, value } => {
             let home = home.to_path_buf();
             tokio::task::spawn_blocking(move || {
@@ -84,6 +103,10 @@ pub fn scope(target: &Target) -> Scope<'_> {
 }
 
 async fn load(client: &Client, target: Target, session: Option<String>) -> Reply {
+    Reply::Inventory(Box::new(load_inventory(client, target, session).await))
+}
+
+async fn load_inventory(client: &Client, target: Target, session: Option<String>) -> SettingsMsg {
     let scope = scope(&target);
     let machine = target.scope() == "global";
     let (catalog, mcp, router, agent) = tokio::join!(
@@ -104,7 +127,7 @@ async fn load(client: &Client, target: Target, session: Option<String>) -> Reply
             }
         },
     );
-    let msg = match catalog {
+    match catalog {
         Ok(catalog) => SettingsMsg::Loaded {
             target,
             session,
@@ -118,8 +141,16 @@ async fn load(client: &Client, target: Target, session: Option<String>) -> Reply
             session,
             message: error.to_string(),
         },
-    };
-    Reply::Inventory(Box::new(msg))
+    }
+}
+
+/// Get the current pin and the configured fleet for the owning session pane.
+pub async fn session_model_entries(client: &Client, session: &str) -> Vec<provider::ModelEntry> {
+    let (fleet, answer) = tokio::join!(
+        client.settings_router(Some(session), false),
+        client.session_model(session),
+    );
+    provider::session_model_entries(&fleet.unwrap_or_default(), &answer.unwrap_or_default())
 }
 
 /// Call only after explicit confirmation. Unknown replies leave the attempt on disk for reuse.

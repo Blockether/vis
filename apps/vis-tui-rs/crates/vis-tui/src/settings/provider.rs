@@ -229,6 +229,51 @@ pub struct ModelPick {
     pub model: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModelEntry {
+    pub label: String,
+    pub choice: Option<ModelPick>,
+    pub current: bool,
+}
+
+/// Use the pin, not the effective router default, to mark the current row.
+pub fn session_model_entries(fleet: &Value, answer: &Value) -> Vec<ModelEntry> {
+    let pinned = &answer["model"];
+    let current_provider = text(pinned, "provider");
+    let current_model = text(pinned, "model");
+    let mut items = vec![ModelEntry {
+        label: "* router default".into(),
+        choice: None,
+        current: current_provider.is_empty() && current_model.is_empty(),
+    }];
+    for provider in list(fleet, "providers") {
+        let id = text(provider, "id");
+        if id.is_empty() {
+            continue;
+        }
+        let models = if provider["model_details"].is_array() {
+            list(provider, "model_details")
+        } else {
+            list(provider, "models")
+        };
+        for model in models
+            .iter()
+            .map(model_name)
+            .filter(|name| !name.is_empty())
+        {
+            items.push(ModelEntry {
+                label: format!("{} / {model}", display(provider)),
+                choice: Some(ModelPick {
+                    provider: id.into(),
+                    model: model.into(),
+                }),
+                current: current_provider == id && current_model == model,
+            });
+        }
+    }
+    items
+}
+
 pub fn session_choice(answer: &Value) -> Option<ModelPick> {
     let current = &answer["model"];
     let value = if text(current, "model").is_empty() {
@@ -363,6 +408,37 @@ mod tests {
                 .map(|a| a.key)
                 .collect::<String>(),
             "dftsx"
+        );
+    }
+
+    #[test]
+    fn session_model_menu_marks_only_the_pin_and_returns_reset_as_its_own_choice() {
+        let fleet = json!({"providers":[{"id":"test-provider","label":"Test provider","models":["fallback"],"model_details":[{"name":"model-alpha"},{"name":"model-beta"}]}]});
+        let unpinned =
+            json!({"model":null,"default":{"provider":"test-provider","model":"model-alpha"}});
+        let rows = session_model_entries(&fleet, &unpinned);
+        assert_eq!(
+            rows.iter()
+                .map(|item| item.label.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "* router default",
+                "Test provider / model-alpha",
+                "Test provider / model-beta"
+            ]
+        );
+        assert!(rows[0].current);
+        assert!(rows[0].choice.is_none());
+        assert!(!rows[1].current);
+        assert_eq!(session_choice(&unpinned), rows[1].choice);
+        let pinned = json!({"model":{"provider":"test-provider","model":"model-beta"},"default":unpinned["default"]});
+        let rows = session_model_entries(&fleet, &pinned);
+        assert_eq!(rows.iter().filter(|item| item.current).count(), 1);
+        assert!(rows[2].current);
+        let pick = rows[2].choice.as_ref().unwrap();
+        assert_eq!(
+            (&*pick.provider, &*pick.model),
+            ("test-provider", "model-beta")
         );
     }
 
