@@ -30,7 +30,7 @@ paste "~/Downloads/Vis Artifacts/audit-the-sample-0d3140a1.json"
 keys Enter
 wait-text "Imported session" 15000
 wait-text "In the sessions of the project" 15000
-snap imported-atif 2 110 "#055e021e" 6 5 "In the sessions of the project" 15 3 "Sample result"
+snap imported-atif 2 110 "#c494bb1d" 6 5 "In the sessions of the project" 15 3 "Sample result"
 tick 12000
 wait-gone "Imported session"
-snap imported-tab 2 110 "#055e021e" 15 3 "Sample result"
+snap imported-tab 2 110 "#c494bb1d" 15 3 "Sample result"
