@@ -29,19 +29,9 @@
           (view/patch-live! id [{:op :set :node-id "receipt" :text text}])))
       (recur cursor))))
 
-(defn -main
-  [port mode-or-root & [arg]]
-  (when-not (seq (System/getenv "VIS_HOME"))
-    (throw (ex-info "Set VIS_HOME to an empty temporary folder" {})))
-  (@(requiring-resolve 'com.blockether.vis.tui.golden.tuidiff/seed!)
-   (.getCanonicalPath (io/file (or arg mode-or-root))))
-  (let [mode
-        (when arg mode-or-root)
-
-        {:keys [host port]}
-        (gateway/start! {:port (parse-long port)})
-
-        {:keys [id]}
+(defn- open-reports!
+  [mode]
+  (let [{:keys [id]}
         (open-app!
           "Report board"
           "chat"
@@ -74,6 +64,20 @@
     (open-app! "Hidden report"
                "off"
                [{:id "body" :type :paragraph :text "The hidden report is ready."}])
+    id))
+
+(defn -main
+  [port mode-or-root & [arg]]
+  (when-not (seq (System/getenv "VIS_HOME"))
+    (throw (ex-info "Set VIS_HOME to an empty temporary folder" {})))
+  (@(requiring-resolve 'com.blockether.vis.tui.golden.tuidiff/seed!)
+   (.getCanonicalPath (io/file (or arg mode-or-root))))
+  (let [mode (when arg mode-or-root)
+        {:keys [host port]} (gateway/start! {:port (parse-long port)})
+        id (if (= mode "contact")
+             (:id (open-app! "Contact card" "chat"
+                             [{:id "handle" :type :plaintext :label "Contact handle"}]))
+             (open-reports! mode))]
     (println (str "Gateway ready at http://" host ":" port))
     (flush)
     (if (= mode "actions") (watch-actions! id) @(promise))))
