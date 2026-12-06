@@ -214,7 +214,7 @@ resolve outside the shared verb registry.
 | Background: arrows, x, Enter, Esc, `C-x b b/s` | `background_popover.clj:125` | PARTIAL: `team-dock` compares opening the popover and the stop-all confirmation. A separate probe did not match the team chip behind the popover and did not record a task cancellation. |
 | Confirm: y/n, arrows, Tab, Enter, Esc | `dialogs.clj:3234` | `keys-other/confirm-backspace` and `confirm-navigation` compare the confirm dialog and cancel; `dialogs/generic.rs` owns the keys. |
 | Settings: F1, arrows, page keys, Home/End, Enter, Backspace and text | `dialogs.clj:6553` | `settings/dialog.rs`, `shell/runtime.rs::overlay_input` and settings field dialogs |
-| Navigator and picker: arrows, page keys, Enter, Esc, Backspace; scope and direct row keys | `dialogs.clj:2249,8771` | PARTIAL: `navigator/browser.rs`, `dialogs/picker.rs`, and `shell/runtime.rs::overlay_input`; compare direct row keys and scopes in the binary. |
+| Navigator and picker: arrows, page keys, Enter, Esc, Backspace; scope and direct row keys | `dialogs.clj:2249,8771`; `screen.clj:12338` | PARTIAL: `keys-navigator-input` compares archive scope, the empty-session toggle, query edits, page keys, and the selected-row delete prompt in both themes. Project and group scope dialogs and the other direct row commands still need replays. |
 | Transient band: declared item key, arrows/Enter when provided, Esc/C-g | `input.clj:1063`; `dialogs.clj:3234` | `dialogs/transient.rs`; shell prefix dispatch is separate in `composer/keymap.rs` |
 
 ## Mouse and clipboard

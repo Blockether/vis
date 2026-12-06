@@ -59,6 +59,11 @@ impl Runtime {
         {
             dialogs::update(&mut self.dialogs, DialogsMsg::Close(DialogResult::Closed));
         }
+        if let Some(top) = self.dialogs.top_mut()
+            && top.id == modal::BROWSER_ID
+        {
+            top.title = self.browser.title().into();
+        }
         let mut input = self.navigator_effects(effects);
         input.repaint = true;
         input

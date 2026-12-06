@@ -190,6 +190,9 @@ impl DialogsState {
     pub fn top(&self) -> Option<&Modal> {
         self.stack.last()
     }
+    pub fn top_mut(&mut self) -> Option<&mut Modal> {
+        self.stack.last_mut()
+    }
     pub fn is_active(&self) -> bool {
         !self.stack.is_empty()
     }
