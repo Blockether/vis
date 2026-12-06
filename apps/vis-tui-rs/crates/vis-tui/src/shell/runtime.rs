@@ -29,6 +29,7 @@ use crate::{
 pub struct Runtime {
     pub prompt: Prompt,
     pub local_command_session: Option<String>,
+    pub(super) refused_keybindings: Vec<(serde_json::Value, &'static str)>,
     pub(super) attachment_picker: Option<super::attachments::PickerSession>,
     pub dialogs: DialogsState,
     pub browser: BrowserState,
@@ -133,6 +134,27 @@ impl Runtime {
             self.background = Background::default();
         }
         self.sync_layers(app, now);
+        let keymap = self.prompt.editor.keymap();
+        if self.refused_keybindings != keymap.refused
+            && let Some(text) = keymap.refusal_notice()
+        {
+            use crate::agent_team::notifications::{Level, Notice};
+            self.refused_keybindings.clone_from(&keymap.refused);
+            self.team.notifications.push(
+                Notice {
+                    id: format!("refused-keybindings:{now}"),
+                    text,
+                    level: Level::Warn,
+                    ttl_ms: Some(3000),
+                    ..Notice::default()
+                },
+                now as i64,
+            );
+            self.team.notifications.show(
+                app.active_session().map(|session| session.id.clone()),
+                now as i64,
+            );
+        }
         // The reference leaves the completed alias visible until its dialog closes.
         if self.dialogs.top().is_none()
             && let Some(id) = self.local_command_session.take()
@@ -741,6 +763,11 @@ impl Runtime {
                 });
             }
             "session-apps" => {
+                if app.fleet_apps.views().next().is_some()
+                    && sid.is_none_or(|sid| self.session_app_count(sid) == 0)
+                {
+                    return self.pick_global_app(app, self.global_app.now_ms);
+                }
                 if let Some(sid) = sid {
                     input.requests.push(Feature::SessionAppList(sid.into()));
                 }

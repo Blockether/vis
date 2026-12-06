@@ -13,6 +13,7 @@ pub(crate) mod live_keys;
 pub mod paint;
 mod palette;
 pub mod paths;
+mod prefix;
 mod queue;
 pub mod runtime;
 pub(crate) mod session_apps;

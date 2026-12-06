@@ -3,6 +3,7 @@
   (:require [charred.api :as json]
             [clojure.java.io :as io]
             [com.blockether.vis.contract.activity :as activity]
+            [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.gateway.server :as gateway]
             [com.blockether.vis.internal.loop :as loop]
             [com.blockether.vis.internal.persistance.sqlite.core :as db]
@@ -71,7 +72,24 @@
                                  :runtime-id "python"
                                  :session-id scratch-session-id})]
 
-      (db/db-set-session-project! store sid (:id project)))))
+      (db/db-set-session-project! store sid (:id project)))
+    project))
+
+(defn- seed-key-rules!
+  [root]
+  (seed! root)
+  (let [binding (fn [key group label title]
+                  {:key key :group group :label label :run true
+                   :run-fn (fn [_] {"status" "ok" "title" title})})]
+    (extension/register-extension!
+      {:ext/name "tuidiff-fixture-key-rules"
+       :ext/description "Check extension key resolution."
+       :ext/keybindings [(binding "z" "Proof" "Lower case action" "Lower case ran")
+                         (binding "Z" "pRoOf" "Upper case action" "Upper case ran")
+                         (binding "a" "PROOF" "Lower fallback action" "Lower fallback ran")
+                         (binding "z" "PROOF" "Refused collision" "Collision ran")
+                         (binding "g" "Proof" "Refused abort" "Abort ran")
+                         (binding "2" "Proof" "Refused digit" "Digit ran")]})))
 
 (defn -main
   "Start the gateway on PORT. Use a new VIS_HOME for each world."
@@ -85,7 +103,10 @@
     "sessions"
     (seed! (.getCanonicalPath (io/file root)))
 
-    (throw (ex-info "Use empty or sessions" {})))
+    "key-rules"
+    (seed-key-rules! (.getCanonicalPath (io/file root)))
+
+    (throw (ex-info "Use empty, sessions or key-rules" {})))
   (let [{:keys [host port]} (gateway/start! {:port (parse-long port)})]
     (println (str "Gateway ready at http://" host ":" port))
     (flush)

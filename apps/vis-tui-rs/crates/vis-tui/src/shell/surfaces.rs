@@ -340,8 +340,7 @@ impl Runtime {
                         id: format!("binding:{sid}:{now}"),
                         text,
                         level,
-                        session_id: Some(sid),
-                        ttl_ms: Some(level.ttl()),
+                        ttl_ms: Some(3000),
                         ..Notice::default()
                     },
                     now as i64,
