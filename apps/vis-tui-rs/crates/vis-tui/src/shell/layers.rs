@@ -140,6 +140,7 @@ impl Runtime {
     }
 
     pub fn open_background(&mut self, confirm: bool) -> Input {
+        self.background_prefix = None;
         if self.team.popover.open && !confirm {
             return self.background_input(background::Input::Toggle);
         }
@@ -161,17 +162,49 @@ impl Runtime {
             return None;
         }
         let key = match event {
-            Event::Key(key) => match key.code {
-                KeyCode::Up => background::Input::Up,
-                KeyCode::Down => background::Input::Down,
-                KeyCode::Enter => background::Input::Open,
-                KeyCode::Esc => background::Input::Escape,
-                KeyCode::Delete | KeyCode::Backspace => background::Input::Stop,
-                KeyCode::Char('g') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                    background::Input::Escape
+            Event::Key(key) => {
+                use crate::composer::keymap::{self, Action};
+                let mut prefix = self.background_prefix.take();
+                if key.code == KeyCode::Char(keymap::prefix())
+                    && key.modifiers == KeyModifiers::CONTROL
+                {
+                    self.background_prefix = Some(None);
+                    return Some(Input::default());
                 }
-                _ => return None,
-            },
+                if let KeyCode::Char(ch) = key.code
+                    && key.modifiers.is_empty()
+                    && let Some(group) = prefix.take()
+                {
+                    let keymap = self.prompt.editor.keymap();
+                    if group.is_none()
+                        && let Some(group) = keymap.group(ch)
+                    {
+                        self.background_prefix = Some(Some(group));
+                        return Some(Input::default());
+                    }
+                    if let Some(binding) = keymap.lookup(group.as_ref(), ch)
+                        && let Action::Verb(verb) = &binding.action
+                    {
+                        if verb == "background-tasks" {
+                            return Some(self.open_background(false));
+                        }
+                        if verb == "background-stop-all" {
+                            return Some(self.open_background(true));
+                        }
+                    }
+                }
+                match key.code {
+                    KeyCode::Up => background::Input::Up,
+                    KeyCode::Down => background::Input::Down,
+                    KeyCode::Enter => background::Input::Open,
+                    KeyCode::Esc => background::Input::Escape,
+                    KeyCode::Char('x') if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                        background::Input::Stop
+                    }
+                    _ => return Some(Input::default()),
+                }
+            }
+            Event::Paste(_) => return Some(Input::default()),
             Event::Mouse(mouse) if mouse.kind == MouseEventKind::Down(MouseButton::Left) => {
                 background::Input::Press {
                     x: mouse.column.into(),

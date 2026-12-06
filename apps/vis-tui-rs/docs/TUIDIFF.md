@@ -179,4 +179,3 @@ clock. Gateway replay delays, PTY deadlines, and network I/O still use real time
 The harness sets `VIS_TUI_CLOCK` to a private directory. It publishes the
 current epoch milliseconds in `now-ms`; the client writes `painted-ms` after
 the frame goes to the terminal. The variable is not needed in a normal run.
-

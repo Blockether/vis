@@ -54,6 +54,7 @@ pub struct Runtime {
     pub agents: Vec<Agent>,
     pub clocks: Vec<TeamClock>,
     pub background: Background,
+    pub(super) background_prefix: Option<Option<crate::composer::keymap::Group>>,
     pub background_geometry: Option<agent_team::background::Geometry>,
     pub media: MediaState,
     pub show_details: bool,
