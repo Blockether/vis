@@ -272,12 +272,12 @@ impl Runtime {
                 .keymap()
                 .chord("open-newest-image")
                 .unwrap_or_else(|| "C-x a o".into());
-            self.info_notice(
+            self.global_info_notice(
                 &format!("This terminal cannot show pictures. Press {key} to open the newest one."),
                 3000,
             );
         } else {
-            self.info_notice("No pictures in this session", 2000);
+            self.global_info_notice("No pictures in this session", 2000);
         }
         Input {
             repaint: true,
@@ -431,7 +431,9 @@ fn session_pictures(
                     turn.content
                         .iter()
                         .filter(|_| !sent_only)
-                        .filter_map(|row| row["text"].as_str()),
+                        .filter_map(|row| {
+                            row["markdown"].as_str().or_else(|| row["text"].as_str())
+                        }),
                 )
                 .flat_map(markdown_pictures)
         })
