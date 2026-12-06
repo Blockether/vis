@@ -101,11 +101,13 @@
                                                      (when-let [{:keys [left inner-w] :as area} @bounds]
                                                        (let [{:keys [content-top content-h]} (dialogs/dialog-layout area)]
                                                          (swap! grids conj
-                                                                (#'grid/raw-grid
+                                                                (if (:full opts)
+                                                                  (grid/screen->grid screen opts)
+                                                                  (#'grid/raw-grid
                                                                   (TerminalSize. (int inner-w) (int content-h))
                                                                   #(.getBackCharacter screen (int (+ left 1 %1))
                                                                                             (int (+ content-top %2)))
-                                                                  opts))))
+                                                                  opts)))))
                                                      (refresh screen))})
                    #(dialogs/settings-dialog! screen
                                               (if router {:theme-name :auto :show-code true :summarize-steps true} {})
@@ -211,7 +213,32 @@
       (* 2 (count model-walks) (count shared/built-in-themes))
       (finally (theme/apply-theme! before)))))
 
+(defn- export-settings-host! [out-dir]
+  (let [before @theme/active-theme-id
+        groups (subvec (groups) 0 3)
+        walkthroughs [["providers" "Providers" [:down] fleet]
+                       ["no-provider" "Providers" [] {"providers" []}]
+                       ["search" nil (vec "reasoning") fleet]]]
+    (try
+      (doseq [id (sort (keys shared/built-in-themes))
+              [walk focus actions router] walkthroughs
+              cols [40 100]
+              :let [stem (str walk "-" cols "-" id)
+                    input (io/file out-dir "host" "inputs" (str stem ".json"))
+                    opts {:id (str "settings/host/" stem) :theme id :palette (palette id) :full true
+                          :source {:renderer "com.blockether.vis.tui.dialogs/settings-dialog!"
+                                   :input (str "golden/settings/host/inputs/" stem ".json")}}]]
+        (theme/apply-theme! id)
+        (let [grid (capture! cols 34 groups focus actions opts router)]
+          (io/make-parents input)
+          (spit input (str (json/write-json-str {:focus focus :keys (mapv #(if (keyword? %) (name %) (str %)) actions)
+                                                 :indent theme/settings-option-indent :groups groups
+                                                 :router router :agent sample-agent :servers servers}) "\n"))
+          (grid/write-grid! (io/file out-dir "host" (str stem ".json")) grid)))
+      (* 2 (count walkthroughs) (count shared/built-in-themes))
+      (finally (theme/apply-theme! before)))))
+
 (defn export!
-  "Write the settings list and session model oracle grids and inputs."
+  "Write the settings content and full dialog grids with their wire inputs."
   [out-dir]
-  (+ (export-settings! out-dir) (export-session-model! out-dir)))
+  (+ (export-settings! out-dir) (export-session-model! out-dir) (export-settings-host! out-dir)))

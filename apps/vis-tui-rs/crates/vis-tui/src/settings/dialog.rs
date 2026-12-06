@@ -1,8 +1,9 @@
 //! Settings surfaces carried by the shared dialog stack.
 
-use super::{SettingsMsg, SettingsState, provider, render};
+use super::{SettingsMsg, SettingsState, hints, provider, render};
 use crate::dialogs::{
     Dialog, DialogResult, Effect, Item, Key, Layout, Modal, Picker, PickerOptions, PointerKind,
+    render_hint_bar,
 };
 use ratatui::{buffer::Buffer, layout::Position};
 use serde_json::{Value, json};
@@ -26,6 +27,16 @@ pub fn paint(
         return None;
     }
     render(layout.content, buffer, state, palette);
+    // Join the settings query rule to the two sides of the common frame.
+    if layout.content.height >= 2 {
+        let y = layout.content.y + 1;
+        for (x, glyph) in [(layout.left(), "├"), (layout.bounds.right() - 1, "┤")] {
+            if let Some(cell) = buffer.cell_mut((x, y)) {
+                cell.set_symbol(glyph);
+            }
+        }
+    }
+    render_hint_bar(layout, buffer, palette, hints(layout.inner()));
     let cursor = state.cursor();
     Some(Position::new(
         layout.content.x.saturating_add(cursor.x),

@@ -6,7 +6,12 @@ mod dialogs;
 #[path = "../src/settings.rs"]
 mod settings;
 
-use ratatui::{Terminal, backend::TestBackend, layout::Position, style::Style};
+use ratatui::{
+    Terminal,
+    backend::TestBackend,
+    layout::{Position, Rect},
+    style::Style,
+};
 use serde_json::{Value, json};
 use settings::{Editor, Effect, SettingsMsg, SettingsState, Target, update};
 use vis_tui_grid::{Grid, assert_grid};
@@ -323,4 +328,100 @@ fn session_model_grid_walks() {
     }
     assert_eq!(paths.len(), 80);
     println!("{}/{} session model grids match", paths.len(), paths.len());
+}
+
+#[test]
+fn full_settings_dialog_grid_walks() {
+    use dialogs::{DialogsMsg, DialogsState, Key};
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../golden/settings/host");
+    let mut paths: Vec<_> = std::fs::read_dir(&root)
+        .expect("Exported Settings host grids")
+        .map(|entry| entry.unwrap().path())
+        .filter(|p| p.extension().and_then(|ext| ext.to_str()) == Some("json"))
+        .collect();
+    paths.sort();
+    for path in &paths {
+        let grid: Grid = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let input: Value = serde_json::from_slice(
+            &std::fs::read(root.join("inputs").join(path.file_name().unwrap())).unwrap(),
+        )
+        .unwrap();
+        let theme = Theme::by_id(&grid.theme).unwrap();
+        let (cols, rows) = (
+            u16::try_from(grid.cols).unwrap(),
+            u16::try_from(grid.rows).unwrap(),
+        );
+        let area = Rect::new(0, 0, cols, rows);
+        let mut host = DialogsState::default();
+        host.metrics = dialogs::Metrics::from(theme);
+        let mut settings = SettingsState::default();
+        settings.preferences = settings::config::defaults();
+        let target = Target::default();
+        update(
+            &mut settings,
+            SettingsMsg::Open {
+                target: target.clone(),
+                session: None,
+                focus: input["focus"].as_str().map(str::to_owned),
+            },
+        );
+        let modal = settings::dialog::settings(&settings);
+        let layout = dialogs::measure_dialog(area, modal.host, host.metrics);
+        dialogs::update(&mut host, DialogsMsg::Resize(area));
+        dialogs::update(&mut host, DialogsMsg::Open(modal));
+        update(
+            &mut settings,
+            SettingsMsg::Resize {
+                width: layout.content.width,
+                height: layout.content.height,
+                indent: u16::try_from(input["indent"].as_u64().unwrap()).unwrap(),
+            },
+        );
+        update(
+            &mut settings,
+            SettingsMsg::Loaded {
+                target,
+                session: None,
+                catalog: json!({"groups":input["groups"]}),
+                router: Some(Ok(input["router"].clone())),
+                mcp: Ok(input["servers"].clone()),
+                agent: Some(input["agent"].clone()),
+            },
+        );
+        for k in input["keys"].as_array().unwrap() {
+            let key = match k.as_str().unwrap() {
+                "down" => Key::Down,
+                ch => Key::from(ch.chars().next().unwrap()),
+            };
+            let effects = dialogs::update(&mut host, DialogsMsg::Key(key));
+            let [dialogs::Effect::CustomKey { id, key }] = effects.as_slice() else {
+                panic!("No custom key")
+            };
+            assert_eq!(id, settings::dialog::SETTINGS_ID);
+            let message = settings::dialog::input(layout, key.clone()).unwrap();
+            assert!(update(&mut settings, message).is_empty());
+        }
+        let mut terminal = Terminal::new(TestBackend::new(cols, rows)).unwrap();
+        terminal
+            .draw(|frame| {
+                dialogs::render_with(
+                    area,
+                    frame.buffer_mut(),
+                    &host,
+                    theme,
+                    |modal, layout, buffer, palette| {
+                        assert_eq!(modal.id, settings::dialog::SETTINGS_ID);
+                        settings::dialog::paint(layout, buffer, &settings, palette)
+                    },
+                );
+            })
+            .unwrap();
+        assert_grid(terminal.backend().buffer(), path);
+    }
+    assert_eq!(paths.len(), 60);
+    println!(
+        "{}/{} complete settings dialogs match",
+        paths.len(),
+        paths.len()
+    );
 }
