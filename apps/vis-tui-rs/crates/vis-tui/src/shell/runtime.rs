@@ -621,18 +621,6 @@ impl Runtime {
                 }
                 return input;
             }
-            "queue-edit" | "queue-send-all-now" => {
-                return sid.map_or(input, |sid| {
-                    super::queue::action(
-                        sid,
-                        if verb == "queue-edit" {
-                            crate::state::QueueMsg::SelectNewest
-                        } else {
-                            crate::state::QueueMsg::SendNow
-                        },
-                    )
-                });
-            }
             "close-tab" => {
                 input.messages.push(Message::ClosedSession);
                 None
