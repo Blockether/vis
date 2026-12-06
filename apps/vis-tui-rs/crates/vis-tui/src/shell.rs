@@ -11,6 +11,7 @@ pub mod paint;
 mod palette;
 pub(crate) mod palette_action;
 pub mod paths;
+mod prefix;
 pub mod runtime;
 mod settings_editor;
 mod surfaces;

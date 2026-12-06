@@ -2,8 +2,15 @@
 wait-text "Scratch pad" 120000
 wait-idle 500
 keys "Keep this draft."
-# Check the action result. Prefix hints are a separate open display gap.
-keys C-x e p z
+keys C-x
+wait-text "vis commands" 15000
+snap prefix-root
+keys e
+wait-text "Proof…" 15000
+snap prefix-extensions
+keys p
+wait-text "Check the fixture" 15000
+snap prefix-proof
+keys z
 wait-text "Fixture key ran" 15000
-wait-idle 250
 snap run-extension-binding
