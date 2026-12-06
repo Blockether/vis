@@ -31,7 +31,7 @@ vis-tui-width.workspace = true
 vis-tui-text.workspace = true
 vis-tui-syntax.workspace = true
 vis-tui-mermaid.workspace = true
-time = { workspace = true, features = ["parsing"] }
+time = { workspace = true, features = ["parsing", "local-offset"] }
 sha2.workspace = true
 cpal.workspace = true
 symphonia.workspace = true

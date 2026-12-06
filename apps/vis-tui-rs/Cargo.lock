@@ -3015,6 +3015,7 @@ dependencies = [
  "serde",
  "serde_json",
  "shell-words",
+ "tempfile",
  "tiny_http",
  "unicode-width",
 ]

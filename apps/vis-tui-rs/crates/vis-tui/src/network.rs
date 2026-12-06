@@ -5,6 +5,7 @@ use crate::state::{
 };
 use crate::{
     cli::{Launch, version},
+    clock::{now_ms, wall_ms},
     live_views, media, navigator, settings,
     voice::{VoiceEffect, VoiceRuntime},
 };
@@ -16,7 +17,7 @@ use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
     sync::{Arc, OnceLock},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 use tokio::{
     sync::{mpsc, oneshot, watch},
@@ -304,7 +305,7 @@ fn create_key() -> String {
     format!(
         "tui:{}-{}-{}",
         std::process::id(),
-        now_ms(),
+        wall_ms(),
         SERIAL.fetch_add(1, Ordering::Relaxed)
     )
 }
@@ -400,13 +401,6 @@ fn recent_session(rows: &[vis_tui_wire::model::Session]) -> Option<&str> {
             )
         })
         .map(|row| row.id.as_str())
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64
 }
 
 async fn serve(

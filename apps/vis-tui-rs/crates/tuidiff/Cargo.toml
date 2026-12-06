@@ -14,6 +14,7 @@ reqwest = { workspace = true, features = ["blocking"] }
 serde.workspace = true
 serde_json.workspace = true
 shell-words.workspace = true
+tempfile.workspace = true
 tiny_http.workspace = true
 unicode-width.workspace = true
 

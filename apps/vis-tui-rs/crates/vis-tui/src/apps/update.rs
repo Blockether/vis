@@ -76,7 +76,7 @@ pub fn update(state: &mut AppsState, msg: AppsMsg) -> Vec<Effect> {
             reconcile(state);
         }
         AppsMsg::Tick(now) => state.now_ms = now,
-        AppsMsg::LocalTimeOffset(offset) => state.utc_offset_seconds = offset,
+        AppsMsg::LocalTimeOffset(offset) => state.utc_offset_seconds = Some(offset),
         AppsMsg::Saved { request, outcome } => saved(state, request, &outcome),
         AppsMsg::Sent { request, outcome } => sent(state, request, &outcome),
         AppsMsg::SendKey(key) => send(state, key, &mut effects),

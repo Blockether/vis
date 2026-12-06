@@ -13,7 +13,9 @@
             [com.blockether.vis.tui.primitives :as p]
             [com.blockether.vis.tui.shared-theme :as shared]
             [com.blockether.vis.tui.theme :as theme])
-  (:import [com.googlecode.lanterna.screen Screen]))
+  (:import [com.googlecode.lanterna.screen Screen]
+           [java.time Instant]
+           [java.util TimeZone]))
 
 (defn- fixture [name]
   (json/read-json (slurp (io/resource (str "vis-contract/fixtures/" name ".json")))))
@@ -81,6 +83,16 @@
     (io/make-parents file)
     (spit file (str (json/write-json-str (wire/->wire input) :escape-slash false) "\n"))))
 
+(defn- log-clock-cases []
+  (let [original (TimeZone/getDefault)]
+    (try
+      (vec (for [zone ["Europe/Warsaw" "America/Los_Angeles"]
+                 :let [_ (TimeZone/setDefault (TimeZone/getTimeZone ^String zone))]
+                 stamp ["2025-01-15T00:12:34.567Z" "2025-07-15T00:12:34.567Z"]
+                 :let [entry {:at (.toEpochMilli (Instant/parse stamp)) :message "Log entry"}]]
+             {:zone zone :entry entry :text (log/entry-text entry 80)}))
+      (finally (TimeZone/setDefault original)))))
+
 (defn export!
   "Write the app grids, wire inputs and width corpus. Return the grid count."
   [out-dir]
@@ -91,6 +103,7 @@
                      [(str name "-" cols "-" i) {:surface-type surface-type :view view :cols cols :rows 24 :keys keys}]))
         ids (sort (keys shared/built-in-themes))]
     (try
+      (write-input! out-dir "log-clock" (log-clock-cases))
       (doseq [[name input] cases]
         (write-input! out-dir name (update input :keys #(mapv str %))))
       (write-input! out-dir "cell-width" (mapv (fn [s] {:text s :width (p/display-width s)})

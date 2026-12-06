@@ -141,18 +141,31 @@ fn drag_edge_scroll(area: Rect, row: u16) -> Option<TranscriptMsg> {
 
 impl Runtime {
     pub fn sync(&mut self, app: &App, now: u64) -> Vec<Message> {
+        self.navigator.now_ms = now as i64;
         self.prompt.sync(app);
         let mut messages = Vec::new();
         if let Some(session) = app.active_session() {
             (self.agents, self.clocks) =
                 model::wire_rows(&session.team.agents, &session.team.clocks);
-            self.background = Background::from_wire(
-                &session.id,
-                session.tasks.rows.iter(),
-                self.agents.iter().filter(|a| a.active()).count(),
-                &session.tasks.pending,
-                session.views.live.keys(),
-            );
+            if !self.agents.is_empty() {
+                self.team.docks.entry(session.id.clone()).or_default();
+            }
+            self.background = if model::breadcrumb(&session.id, &self.agents).is_some() {
+                Background::default()
+            } else {
+                Background::from_wire(
+                    &session.id,
+                    session.tasks.shown(now),
+                    session
+                        .tasks
+                        .rows
+                        .iter()
+                        .filter(|task| task["kind"] == "subagent")
+                        .count(),
+                    &session.tasks.pending,
+                    session.views.live.keys(),
+                )
+            };
             // Do not store layout in the application reducer.
             let state = self.transcript.entry(session.id.clone()).or_default();
             transcript::update(state, TranscriptMsg::Clock(now));
@@ -829,6 +842,8 @@ fn team_open(effects: Vec<agent_team::Effect>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+    use vis_tui_wire::{events::Signal, model::Session};
 
     #[test]
     fn find_owns_emacs_keys_and_clears_on_abort() {
@@ -952,5 +967,34 @@ mod tests {
                 .contains("words to copy")
         );
         assert!(runtime.transcript["sid"].selection.is_none());
+    }
+
+    #[test]
+    fn ready_team_gets_a_folded_dock_and_only_task_rows_count_for_stop_all() {
+        let mut app = App::new(None);
+        app.reduce(Message::Opened(Session {
+            id: "parent".into(),
+            channel: None,
+            title: None,
+            agent_name: String::new(),
+            turn_count: 0,
+            status: "idle".into(),
+            live: false,
+            modified_at: None,
+            runtime_id: None,
+        }));
+        let ready = json!({
+            "type": "subscription.ready", "session_id": "parent", "cursor": 1,
+            "agents": [{"session_id":"child", "team_id":"turn", "status":"running"}],
+            "tasks": [
+                {"id":"t1", "session_id":"parent", "state":"running", "kind":"bash", "detached":true},
+                {"id":"t2", "session_id":"parent", "state":"running", "kind":"bash", "started_at":900}
+            ]
+        });
+        app.reduce(crate::state::ingress::message(Signal::Event(ready), 1000));
+        let mut runtime = Runtime::default();
+        runtime.sync(&app, 1000);
+        assert_eq!(runtime.team.docks["parent"].mode, dock::Mode::Folded);
+        assert_eq!(runtime.background.stop_scope(), "Stop 1 task?");
     }
 }

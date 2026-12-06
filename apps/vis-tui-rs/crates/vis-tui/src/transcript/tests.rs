@@ -845,3 +845,20 @@ fn live_body_throttle_keeps_the_spinner_fresh_and_expires() {
     throttle.apply(251, 0, &late, &mut unthrottled);
     assert_ne!(late[0].iterations, unthrottled[0].iterations);
 }
+
+#[test]
+fn image_fences_paint_file_cards_in_text_terminals() {
+    use super::{
+        Target,
+        prose::{LayoutKind, rows},
+    };
+    let source =
+        "````vis-image\n[Image #1: sample.png]\n/tmp/sample.png\nimage/png\n1x1\n72 B\n````";
+    let rows = rows(source, 60, 0, LayoutKind::Answer);
+    assert_eq!(rows.len(), 3);
+    assert!(rows[0].text().starts_with('┌'));
+    assert!(rows[1].text().contains("sample.png   PNG · 1x1 · 72 B"));
+    assert!(rows[1].text().ends_with("Open  │"));
+    assert!(matches!(&rows[1].hits[..], [(_, _, Target::Path(name))] if name == "/tmp/sample.png"));
+    assert!(!rows.iter().any(|row| row.text().contains("/tmp/")));
+}

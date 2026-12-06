@@ -124,6 +124,7 @@ impl Prompt {
                 self.editor.editor.set_caret(cursor, false);
             }
         }
+        self.editor.turn_running = session.is_some_and(|s| s.active_turn.is_some());
         self.editor.commands = session
             .and_then(|s| s.slashes["commands"].as_array())
             .cloned()
@@ -238,6 +239,34 @@ mod tests {
 
     fn press(prompt: &mut Prompt, code: KeyCode, modifiers: KeyModifiers) -> Input {
         prompt.input(Event::Key(KeyEvent::new(code, modifiers)), 1)
+    }
+
+    #[test]
+    fn abort_and_ctrl_c_stop_a_turn_without_clearing_a_dirty_prompt() {
+        let mut prompt = Prompt {
+            session: Some("current".into()),
+            ..Prompt::default()
+        };
+        let _ = prompt.input(Event::Paste("keep this draft".into()), 1);
+        prompt.editor.turn_running = true;
+        for (code, modifier) in [
+            (KeyCode::Esc, KeyModifiers::NONE),
+            (KeyCode::Char('c'), KeyModifiers::CONTROL),
+        ] {
+            assert!(matches!(
+                press(&mut prompt, code, modifier).messages.as_slice(),
+                [Message::Session {
+                    action: SessionMsg::Cancel { .. },
+                    ..
+                }]
+            ));
+            assert_eq!(prompt.editor.editor.text(), "keep this draft");
+        }
+        prompt.editor.turn_running = false;
+        let input = press(&mut prompt, KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert!(!input.quit);
+        assert!(prompt.editor.editor.is_empty());
+        assert!(press(&mut prompt, KeyCode::Char('c'), KeyModifiers::CONTROL).quit);
     }
 
     #[test]

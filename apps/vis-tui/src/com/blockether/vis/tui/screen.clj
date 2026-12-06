@@ -4,6 +4,7 @@
     [com.blockether.vis.contract.config :as contract-config]
     [com.blockether.vis.contract.gateway :as gateway-contract]
     [com.blockether.vis.tui.client :as vis]
+    [com.blockether.vis.tui.clock :as clock]
     [com.blockether.vis.tui.artifact-inspector :as artifact-inspector]
     [com.blockether.vis.tui.attachments :as attachments]
     [com.blockether.vis.tui.attachment-intake :as attachment-intake]
@@ -171,7 +172,7 @@
      :cancelling? (boolean (:cancelling? db))
      :background-loading? (boolean (state/any-background-loading? db))
      :turn-age-ms (when-let [started (:turn-start-ms db)]
-                    (max 0 (- (System/currentTimeMillis) (long started))))
+                    (max 0 (- (clock/now-ms) (long started))))
      :progress? (some? (:progress db))
      :progress-iterations (count (get-in db [:progress :iterations]))
      :open-views (count (remove lv/settled? (:live-views db)))
@@ -5026,7 +5027,7 @@
                                    (viewer-panes db)
                                    band-content-top
                                    composer-h
-                                   (System/currentTimeMillis))]
+                                   now-ms)]
           (state/dispatch [:live-view-painted (:view-id geom) geom])
           ;; The frame that painted the log asks for the record page it is still
           ;; missing; the page that lands repaints and asks for the next one.
@@ -5177,7 +5178,7 @@
                cols (.getColumns size)
                rows (.getRows size)]
 
-           (render-frame! screen cols rows @state/app-db (System/currentTimeMillis))))
+           (render-frame! screen cols rows @state/app-db (clock/now-ms))))
        (catch Throwable _ nil)))
 
 (defn- open-settings-modal!
@@ -6532,7 +6533,10 @@
          false
 
          last-ease-ms
-         0]
+         0
+
+         painted-clock
+         (volatile! nil)]
 
     (let [db
           @state/app-db
@@ -6609,6 +6613,12 @@
                         now-ms
                         (System/currentTimeMillis)
 
+                        test-ms
+                        (clock/test-ms)
+
+                        clock-tick?
+                        (and test-ms (not= test-ms @painted-clock))
+
                         loading?
                         (boolean (:loading? db))
 
@@ -6651,18 +6661,21 @@
                         (.hovered interactions/hit-map)
 
                         path
-                        (choose-frame-path (frame-change-flags {:last-db last-db
-                                                                :db db
-                                                                :last-layout last-layout
-                                                                :last-hover last-hover
-                                                                :current-hover current-hover
-                                                                :cols cols
-                                                                :same-size? same-size?
-                                                                :animate? animate?
-                                                                :loading? loading?
-                                                                :scroll-anim? scroll-anim?
-                                                                :overlay-open? overlay-open?
-                                                                :was-blocked? was-blocked?}))]
+                        (if clock-tick?
+                          :full
+                          (choose-frame-path
+                            (frame-change-flags {:last-db last-db
+                                                 :db db
+                                                 :last-layout last-layout
+                                                 :last-hover last-hover
+                                                 :current-hover current-hover
+                                                 :cols cols
+                                                 :same-size? same-size?
+                                                 :animate? animate?
+                                                 :loading? loading?
+                                                 :scroll-anim? scroll-anim?
+                                                 :overlay-open? overlay-open?
+                                                 :was-blocked? was-blocked?})))]
 
                     (if (and (not (:shutdown? db))
                              (not (:dialog-open? db))
@@ -6670,9 +6683,15 @@
                                  (not= last-cols cols)
                                  (not= last-rows rows)
                                  animate?
+                                 clock-tick?
                                  was-blocked?))
-                      (let [[layout publish-layout?]
-                            (paint-frame! screen path cols rows db now-ms last-layout)]
+                      (let [frame-ms (or test-ms now-ms)
+                            [layout publish-layout?]
+                            (binding [clock/*frame-ms* test-ms]
+                              (paint-frame! screen path cols rows db frame-ms last-layout))]
+                        (when clock-tick?
+                          (clock/painted! test-ms)
+                          (vreset! painted-clock test-ms))
                         (reset! painted-frame {:screen screen :version (:render-version db)})
                         ;; Publish layout back to app-db without bumping the version (see
                         ;; no-render-bump-events).
@@ -6725,10 +6744,12 @@
 
                 (when (= v-now version)
                   (try (.wait ^Object state/render-monitor
-                              (long (park-wait-ms @state/app-db
-                                                  loading?
-                                                  (- (System/currentTimeMillis)
-                                                     (long new-ease-ms)))))
+                              (long (if @painted-clock
+                                      32
+                                      (park-wait-ms @state/app-db
+                                                    loading?
+                                                    (- (System/currentTimeMillis)
+                                                       (long new-ease-ms))))))
                        (catch InterruptedException _ nil))))))
           (recur (if rendered? version last-v)
                  (long (or new-cols last-cols))
@@ -6738,7 +6759,8 @@
                  rendered-layout
                  rendered-hover
                  (boolean new-was-blocked?)
-                 (long new-ease-ms)))))))
+                 (long new-ease-ms)
+                 painted-clock))))))
 
 (defn- start-render-thread!
   "Spawn the render thread. Daemon so the JVM can still exit even if a bug traps

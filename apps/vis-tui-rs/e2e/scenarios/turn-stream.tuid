@@ -1,0 +1,27 @@
+# Send a prompt. Capture two streaming phases, the tool block, and the final reply.
+clock 1796527199999
+wait-text "Scratch pad" 240000
+wait-text "No git" 60000
+tick 1
+keys "Show the sample result"
+wait-text "Show the sample result" 60000
+keys Enter
+wait-text "THINKING" 60000
+tick 210
+snap thinking
+release 1
+wait-text "The sample adds two and two." 60000
+tick 3100
+snap prose
+release 2
+wait-text "RAW EXECUTION" 60000
+wait-text "C-g / Esc cancel" 60000
+tick 3400
+snap tool
+tick 1690
+release 3
+wait-text "1.2k→240" 60000
+keys C-x b j
+wait-text "sample.png" 60000
+tick 1
+snap complete
