@@ -1,0 +1,14 @@
+# Open the canvas map from the transcript without opening the side panel.
+clock 1800000000000
+wait-text "The report board is ready." 240000
+sleep 2800
+keys F4
+wait-text "0 fit" 15000
+sleep 400
+snap transcript-map
+keys Right Tab
+sleep 400
+snap transcript-map-card
+keys Esc Esc
+sleep 500
+snap transcript-map-closed

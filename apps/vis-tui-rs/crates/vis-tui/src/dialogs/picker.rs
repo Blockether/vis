@@ -245,7 +245,7 @@ impl Picker {
         self.scroll = scroll;
     }
 
-    pub(super) fn render(
+    pub(crate) fn render(
         &self,
         area: Rect,
         buffer: &mut Buffer,

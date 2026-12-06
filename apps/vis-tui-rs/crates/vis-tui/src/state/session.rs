@@ -414,6 +414,13 @@ impl SessionState {
                 );
             }
             SessionMsg::Cancel { now_ms } => self.cancel(now_ms, out),
+            SessionMsg::TaskStopPending { id, pending } => {
+                if pending && self.tasks.rows.iter().any(|row| row["id"] == id) {
+                    self.tasks.pending.insert(id);
+                } else {
+                    self.tasks.pending.remove(&id);
+                }
+            }
             SessionMsg::CancelTask(id) => self.cancel_task(id, out),
             SessionMsg::StopAllTasks(mut ids) => {
                 ids.extend(
@@ -450,6 +457,9 @@ impl SessionState {
         let durable = matches!(
             msg,
             QueueMsg::ToggleDelivery(_)
+                | QueueMsg::ToggleDeliveryFor(_)
+                | QueueMsg::DeliverSelected(_)
+                | QueueMsg::SetFocusedDelivery(_)
                 | QueueMsg::SendNow
                 | QueueMsg::Edit(_)
                 | QueueMsg::EditSelected

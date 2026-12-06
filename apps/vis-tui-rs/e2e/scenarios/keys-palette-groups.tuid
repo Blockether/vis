@@ -5,6 +5,7 @@ wait-idle 500
 keys C-x p
 wait-text "Command Palette" 15000
 keys "New Group"
+wait-gone "Rename Group" 15000
 wait-text "Create a group in this session's project" 15000
 keys Enter
 wait-text "Group name" 15000

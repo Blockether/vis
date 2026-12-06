@@ -1,0 +1,23 @@
+# Send all queued prompts at the next iteration boundary.
+clock 1796527199999
+wait-text "Scratch pad" 240000
+wait-text "No git" 60000
+tick 1
+keys "Wait for a stop"
+wait-text "Wait for a stop" 60000
+keys Enter
+wait-text "THINKING" 60000
+keys "Save this for later" Enter
+wait-text "QUEUED · 1" 60000
+wait-text "Send (C-x q 1)" 60000
+tick 654
+keys C-x b z
+wait-text "Jump to fold" 15000
+sleep 550
+snap queue-label-notice
+tick 4200
+sleep 550
+snap queue-labels
+keys Esc
+sleep 550
+snap queue-labels-cancelled

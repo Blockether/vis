@@ -145,6 +145,10 @@ pub enum SessionMsg {
     },
     CancelTask(String),
     StopAllTasks(Vec<String>),
+    TaskStopPending {
+        id: String,
+        pending: bool,
+    },
     RestoreOwnedQueue,
     ReadOlder,
     ToggleThinkingSummary,

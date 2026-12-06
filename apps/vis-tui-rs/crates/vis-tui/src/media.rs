@@ -329,6 +329,32 @@ pub enum OpenMedia {
     Failed,
 }
 
+/// Recreate the selected draft attachment in a private directory for the viewer.
+/// Keep the directory until the TUI ends so the viewer can read the file.
+pub async fn open_staged_row(row: Value) -> Option<tempfile::TempDir> {
+    let (dir, path, reveal) = tokio::task::spawn_blocking(move || {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        use std::path::Path;
+
+        let filename = Path::new(row["filename"].as_str()?).file_name()?;
+        let reveal = attachments::file_manager_artifact(
+            row["media_type"].as_str().unwrap_or_default(),
+            filename.to_str()?,
+        );
+        let dir = tempfile::Builder::new()
+            .prefix("vis-attachment-")
+            .tempdir()
+            .ok()?;
+        let path = dir.path().join(filename);
+        std::fs::write(&path, STANDARD.decode(row["base64"].as_str()?).ok()?).ok()?;
+        Some((dir, path, reveal))
+    })
+    .await
+    .ok()??;
+    external_opener::open_local(&path, reveal).await.ok()?;
+    Some(dir)
+}
+
 /// The returned file belongs to the caller. Keep it until playback or the TUI ends.
 pub async fn open_media(workspace: &std::path::Path, node: &Value, before: bool) -> OpenMedia {
     let source = if before { &node["before"] } else { node };
@@ -476,6 +502,32 @@ pub fn render_rows(area: Rect, buf: &mut Buffer, rows: &[MediaRow], palette: &dy
     }
 }
 
+/// Open the exact bytes that the person staged, even if the source moved.
+pub async fn open_staged_attachment(
+    filename: &str,
+    bytes: Vec<u8>,
+    reveal: bool,
+) -> anyhow::Result<()> {
+    let directory = tempfile::Builder::new()
+        .prefix("vis-attachment-")
+        .tempdir()?;
+    let path = directory.path().join(artifact_basename(filename));
+    tokio::fs::write(&path, bytes).await?;
+    external_opener::open_local(&path, reveal)
+        .await
+        .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+    let _persisted = directory.keep();
+    Ok(())
+}
+
+fn artifact_basename(filename: &str) -> &str {
+    filename
+        .rsplit(['/', '\\'])
+        .next()
+        .filter(|s| !matches!(*s, "" | "." | ".."))
+        .unwrap_or("artifact.bin")
+}
+
 /// Save the selected artifact under its basename in a new private directory.
 /// The result belongs to the caller, including when a temporary parent is used.
 pub async fn materialize_artifact(
@@ -487,12 +539,7 @@ pub async fn materialize_artifact(
     let source = row
         .attachment(session)
         .ok_or_else(|| anyhow::anyhow!("Missing artifact address"))?;
-    let basename = row
-        .filename
-        .rsplit(['/', '\\'])
-        .next()
-        .filter(|s| !matches!(*s, "" | "." | ".."))
-        .unwrap_or("artifact.bin");
+    let basename = artifact_basename(&row.filename);
     let directory = if let Some(parent) = parent {
         tokio::fs::create_dir_all(parent).await?;
         tempfile::Builder::new()

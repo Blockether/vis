@@ -52,6 +52,22 @@ fn fleet_safety_poll_waits_for_a_ready_sidebar_and_reads_on_draft_changes() {
     assert_eq!(poll(&mut rail, 63_000, &["s1"]).len(), 2);
 }
 
+#[test]
+fn failed_project_load_shows_retry_and_keeps_rows() {
+    let mut rail = NavigatorState {
+        loading: true,
+        projects: vec![serde_json::json!({"id":"saved"})],
+        ..NavigatorState::default()
+    };
+    update(
+        &mut rail,
+        NavigatorMsg::Wire(Reply::Projects, Err("gateway HTTP 502".into())),
+    );
+    assert!(!rail.loading);
+    assert_eq!(rail.error.as_deref(), Some("Load failed · r retry"));
+    assert_eq!(rail.projects[0]["id"], "saved");
+}
+
 #[derive(Deserialize)]
 struct RailInput {
     cols: u16,

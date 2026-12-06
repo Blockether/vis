@@ -7,6 +7,8 @@ snap staged-drop
 send-hex 1b 5b 32 30 30 7e 1b 5b 32 30 31 7e
 wait-text "[IMAGE #2]" 10000
 wait-idle 600
+mouse click 34 8
+wait-idle 600
 mouse click 34 113
 wait-idle 650
 snap removed-clipboard

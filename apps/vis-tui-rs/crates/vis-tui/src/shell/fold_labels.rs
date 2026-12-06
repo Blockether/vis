@@ -1,7 +1,7 @@
 //! Keep a jump key bound to the same fold while the transcript changes.
 
 use crossterm::event::{Event, KeyCode, KeyModifiers};
-use ratatui::buffer::Buffer;
+use ratatui::{buffer::Buffer, layout::Rect};
 use vis_tui_theme::Palette;
 
 use super::{
@@ -10,6 +10,7 @@ use super::{
     runtime::{Input, Runtime},
 };
 use crate::{
+    composer::queue::Control,
     dialogs::{self, Dialog, DialogResult, DialogsMsg, Modal, TextInput},
     state::App,
     transcript::{Hit, Target, TranscriptMsg},
@@ -63,6 +64,45 @@ pub(crate) fn register_transcript_hit(hits: &mut HitMap, session: &str, hit: Hit
         bounds: hit.bounds,
         disclosure,
         action: Action::Transcript(hit.target),
+        enabled: true,
+    });
+}
+
+pub(crate) fn register_queue(hits: &mut HitMap, bounds: Rect, session: &str, control: Control) {
+    let (action, disclosure) = match control {
+        Control::Send {
+            session_id,
+            turn_id,
+            ..
+        } => (
+            Action::QueueSend {
+                session: session_id.clone(),
+                turn: turn_id.clone(),
+            },
+            Some(Disclosure::QueueSend {
+                session: session_id,
+                turn: turn_id,
+            }),
+        ),
+        Control::SendAll { session_id } => (
+            Action::QueueSendAll {
+                session: session_id.clone(),
+            },
+            Some(Disclosure::QueueSendAll {
+                session: session_id,
+            }),
+        ),
+        Control::Edit => (
+            Action::QueueEdit {
+                session: session.into(),
+            },
+            None,
+        ),
+    };
+    hits.push(Region {
+        bounds,
+        action,
+        disclosure,
         enabled: true,
     });
 }

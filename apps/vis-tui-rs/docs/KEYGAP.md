@@ -25,6 +25,13 @@ its chords. In Rust, `composer/keymap.rs` resolves the same contract.
 The table checks that a resolved action reaches a handler. The band openers
 are separate from the actions within the bands.
 
+Run `bash e2e/check-keys-shared-files.sh` to compare six frames per theme:
+empty session metrics, the file picker, an explicit path, the staged file,
+the attachment inspector, and removal. The gateway world comes from a test
+gateway. The script does not open a system file viewer. The `keys-shared-chords`
+scenario compares five more frames per theme: the empty team inspector and
+four states of the disclosure labels.
+
 | Band | Clojure contract | Rust route |
 |---|---|---|
 | `C-x s` (session) | `keymap.json:14` | `composer/keymap.rs` prefix band |
@@ -35,7 +42,7 @@ are separate from the actions within the bands.
 | `C-x v` (voice) | `keymap.json:44` | `composer/keymap.rs` prefix band |
 | `C-x q` (queue) | `keymap.json:50` | `composer/keymap.rs` prefix band |
 | `C-x t` (agents) | `keymap.json:56` | `composer/keymap.rs` prefix band |
-| `C-x e` (extensions) | `keymap.json:62` | PARTIAL: the shell loads session bindings; test the extension band with a recorded session |
+| `C-x e` (extensions) | `keymap.json:62` | DONE: `keys-extensions` checks the extension band, a request, and the notice in both themes (68dcbd932) |
 
 | Key | Action | Clojure contract | Rust route |
 |---|---|---|---|
@@ -45,31 +52,31 @@ are separate from the actions within the bands.
 | `C-x s r` | `rename-session` | `keymap.json:94` | `shell/runtime.rs::command` → `session_action` |
 | `C-x s d` | `delete-session` | `keymap.json:101` | `shell/runtime.rs::command` → `session_action` |
 | `C-x s a` | `archive-session` | `keymap.json:109` | `shell/runtime.rs::command` → `session_action` |
-| `C-x s f` | `fork-session` | `keymap.json:116` | MISSING: no matching shell action |
-| `C-x s t` | `fork-at-turn` | `keymap.json:124` | MISSING: no matching shell action |
-| `C-x s m` | `session-group` | `keymap.json:132` | PARTIAL: fetches groups for the current project and opens a single-session move picker; commit proof is open |
-| `C-x s u` | `session-metrics` | `keymap.json:140` | PARTIAL: uses the sidebar metrics route and queries the current session; compare metric rows |
-| `C-x s e` | `export-session` | `keymap.json:147` | MISSING: no matching shell action |
-| `C-x s i` | `import-session` | `keymap.json:155` | MISSING: no matching shell action |
-| `C-x g n` | `group-new` | `keymap.json:162` | MISSING: no matching shell action |
-| `C-x g r` | `group-rename` | `keymap.json:170` | MISSING: no matching shell action |
-| `C-x g c` | `group-recolour` | `keymap.json:178` | MISSING: no matching shell action |
+| `C-x s f` | `fork-session` | `keymap.json:116` | DONE: `keys-shared-fork/saved-fork` opens the saved fork with the gateway response in both themes |
+| `C-x s t` | `fork-at-turn` | `keymap.json:124` | DONE: `keys-shared-transfer/fork-turn-picker` and `fork-turn-saved` compare selection and the opened copy in both themes |
+| `C-x s m` | `session-group` | `keymap.json:132` | DONE: `keys-shared-move` compares the group list, filter and saved remove and move effects in both themes |
+| `C-x s u` | `session-metrics` | `keymap.json:140` | DONE: `keys-shared-files/metrics` and `keys-shared-metrics/measured-usage` match loading-free empty and measured usage in both themes |
+| `C-x s e` | `export-session` | `keymap.json:147` | DONE: `keys-shared-transfer/export-format` and `export-saved` compare the picker and saved result in both themes; the runner compares snapshot bytes |
+| `C-x s i` | `import-session` | `keymap.json:155` | DONE: `keys-shared-import` exports and imports a saved ATIF through both chords, opens the imported tab in its project, and checks the file bytes in both themes |
+| `C-x g n` | `group-new` | `keymap.json:162` | DONE: `keys-shared-groups/group-created` checks the saved action in both themes |
+| `C-x g r` | `group-rename` | `keymap.json:170` | DONE: `keys-shared-groups/rename-group` checks the saved action in both themes |
+| `C-x g c` | `group-recolour` | `keymap.json:178` | DONE: `keys-shared-groups/recolour-group` checks the saved action in both themes |
 | `C-x g s` | `group-settings` | `keymap.json:186` | `shell/runtime.rs::command` → scoped settings |
-| `C-x g a` | `group-archive` | `keymap.json:194` | MISSING: no matching shell action |
-| `C-x g d` | `group-delete` | `keymap.json:202` | MISSING: no matching shell action |
-| `C-x m m` | `cycle-model` | `keymap.json:210` | PARTIAL: proof to run after integration; `keys-shared-model` checks the default and the next configured provider model in both themes |
+| `C-x g a` | `group-archive` | `keymap.json:194` | DONE: `keys-shared-groups/archive-group` and `restore-group` checks the saved action in both themes |
+| `C-x g d` | `group-delete` | `keymap.json:202` | DONE: `keys-shared-groups/group-deleted` checks the saved action in both themes |
+| `C-x m m` | `cycle-model` | `keymap.json:210` | DONE: `keys-shared-model` checks the default and the next configured provider model in both themes |
 | `C-x m c` | `pick-model` | `keymap.json:217` | `network.rs::Feature::Models` |
 | `C-x m r` | `pick-reasoning` | `keymap.json:224` | DIFFERENT by intent: `apps/vis-tui/src/com/blockether/vis/tui/state.clj:8010`; `keys-shared-model-settings` checks that the Rust chip reflects the saved simplified level in both themes; the detailed picker still needs a replay |
-| `C-x m f` | `cycle-codex-speed` | `keymap.json:231` | PARTIAL: writes speed at session scope for Codex; requires a provider replay |
-| `C-x m l` | `cycle-verbosity` | `keymap.json:240` | PARTIAL: writes verbosity at session scope only when the model supports it; requires a provider replay |
+| `C-x m f` | `cycle-codex-speed` | `keymap.json:231` | DONE: `keys-shared-codex` matches normal, fast and ultrafast in both themes, with two recorded session changes from a configured Codex route. |
+| `C-x m l` | `cycle-verbosity` | `keymap.json:240` | DIFFERENT by intent: `apps/vis-tui/src/com/blockether/vis/tui/state.clj:8010`; `keys-shared-verbosity` checks low and the saved medium chip in both themes; the reference keeps showing low |
 | `C-x m t` | `toggle-thinking-summary` | `keymap.json:247` | DIFFERENT by intent: `apps/vis-tui/src/com/blockether/vis/tui/state.clj:8010`; `keys-shared-model-settings` checks the Rust chip changes from summarized to omitted after a saved toggle in both themes |
 | `C-x m p` | `providers` | `keymap.json:254` | `shell/runtime.rs::command` → settings |
 | `C-x b f` | `search-open` | `keymap.json:261` | DONE: `keys-slash/chord-find` |
 | `C-x b j` | `recenter` | `keymap.json:268` | `TranscriptMsg::Latest` |
 | `C-x b z` | `toggle-detail-labels` | `keymap.json:275` | DONE: `keys-shared-chords` and `keys-shared-queue-labels` match labels, cancel and selection. `keys-shared-activity` reads both pages through operation 35. `keys-shared-live-badges` matches the digest and recorded receipt before and after labels in both themes. |
 | `C-x b Z` | `toggle-zen-mode` | `keymap.json:283` | `shell/runtime.rs::command` |
-| `C-x b p` | `live-panel` | `keymap.json:291` | PARTIAL: guard and toggle implemented; keygap4 owns panel input and app routing |
-| `C-x b o` | `session-apps` | `keymap.json:299` | PARTIAL: keygap4 routes `session-apps`; compare the picker and its placements after integration |
+| `C-x b p` | `live-panel` | `keymap.json:291` | DONE: `keys-shared-live-panel` matches the selected side app before hide and after restore, and the footer while hidden, in both themes; integration `live-canvas` covers live view patches |
+| `C-x b o` | `session-apps` | `keymap.json:299` | DONE: `keys-session-apps` checks this chord, app choices and placements in both themes |
 | `C-x b w` | `switch-project` | `keymap.json:307` | `shell/runtime.rs::command` → `navigator_input` |
 | `C-x b a` | `toggle-agent-dock` | `keymap.json:314` | `agent_team::update` |
 | `C-x b l` | `toggle-agent-timeline` | `keymap.json:321` | `agent_team::update` |
@@ -82,9 +89,9 @@ are separate from the actions within the bands.
 | `C-x a p` | `play-recording` | `keymap.json:376` | `voice::recording_input` |
 | `C-x v v` | `toggle-voice-recording` | `keymap.json:385` | `main.rs` → `App::voice_action` |
 | `C-x v c` | `toggle-voice-conversation` | `keymap.json:392` | `main.rs` → `App::voice_action` |
-| `C-x q s` | `queue-send-all-now` | `keymap.json:400` | MISSING: `QueueMsg::SendNow` exists but `C-x q s` does not dispatch it |
-| `C-x q e` | `queue-edit` | `keymap.json:408` | MISSING: `C-x q e` does not enter queue focus; numbered chords route separately |
-| `C-x t t` | `agent-team` | `keymap.json:416` | PARTIAL: `keys-shared-chords/team-inspector` in both themes; child selection and refresh need a populated team |
+| `C-x q s` | `queue-send-all-now` | `keymap.json:400` | DONE: `keys-shared-queue` matches the queued and next-iteration screens in both themes; recorded send-now marks the queued turn |
+| `C-x q e` | `queue-edit` | `keymap.json:408` | DONE: `keys-queue/queue-focus`, `queue-mark` and `queue-blur` compare focus and return in both themes (ae933e4ed and 590aaeecf) |
+| `C-x t t` | `agent-team` | `keymap.json:416` | DONE: `keys-shared-team` compares the populated list, refresh, filter, child and return in both themes |
 | `C-x t b` | `agent-parent` | `keymap.json:425` | `agent_team/model.rs::breadcrumb` |
 
 ## Palette and slash commands
@@ -216,52 +223,55 @@ resolve outside the shared verb registry.
 | Keys or input | Reference | Rust route |
 |---|---|---|
 | `C-x p`, `C-x C-p`, `M-x` | `input.clj:586,1063` | DONE: `keys-navigation/prefix-palette`, `control-palette`, and `meta-palette` |
-| `C-x Tab` / reverse Tab | `input.clj:1063` | `shell/runtime.rs::command` → `TranscriptMsg::SetAll` |
-| `C-x s Backspace/Delete` | `input.clj:1038` | `composer/keymap.rs` → `session_action` |
-| `C-x q 1`–`9`, `C-x t 1`–`9` | `input.clj:1038` | PARTIAL: `shell/compose.rs` edits queue row; verify marking and ordering. `shell/surfaces.rs::open_agent` opens team row. |
-| Extension chords, subgroups, case, collisions and reserved keys | `keymap.clj:1–489`; `input.clj:1038`; `screen.clj:10854–11504` | PARTIAL: loads and runs the session bindings; `bare_keybinding_command_sends_no_draft_attachments_or_pastes` checks the request. Need a PTY replay with extension bindings. |
-| `C-c`: clear draft, or exit if empty | `input.clj:1141` | `composer.rs::input` → quit or edit |
+| `C-x Tab` / reverse Tab | `input.clj:1063` | DONE: `keys-other/reverse-tab-details` and `tab-details` compare fold and scroll. |
+| `C-x s Backspace/Delete` | `input.clj:1038` | DONE: `keys-other/confirm-backspace` and `confirm-navigation`. |
+| `C-x q 1`–`9`, `C-x t 1`–`9` | `input.clj:1038` | DONE: `keys-queue-direct/queue-number` compares queue slot 2 and its Unsend affordance. `team-dock/team-child` compares team slot 1. Both routes use the same path for each numbered slot. |
+| Extension chords, subgroups, case, collisions and reserved keys | `keymap.clj:1–489`; `input.clj:1038`; `screen.clj:10854–11504` | DONE: `keys-extensions` compares a real extension handler and the prefix subgroups. `keys-extension-rules` compares the collision and reserved-key notice, the accepted bindings, and the receipts for exact upper case, first lower-case binding, and lower-case fallback in both themes. |
+| `C-c`: clear draft, or exit if empty | `input.clj:1141` | DONE: `keys-other/clear-draft` compares draft clearing. `abort_and_ctrl_c_stop_a_turn_without_clearing_a_dirty_prompt` checks the exit signal for an empty draft, which has no screen effect. |
 | `C-g` / Esc: cancel active mode; otherwise clear draft or interrupt | `input.clj:78,1141`; `screen.clj:11686–11708` | `terminal.rs::normalize_abort` → current owner; `composer.rs` for draft/turn |
 | `C-o`: cycle visible areas | `screen.clj:11702–11709` | `shell.rs::update` |
 | `C-l`, `M->`, `C-End`; `M-<`; PgUp/PgDn, `M-v`/`C-v` | `input.clj:1141` | `composer.rs` → `shell/runtime.rs::command` for transcript recenter, endpoints and viewport-relative paging |
 | `C-a/e/b/f/p/n/k/u/w/d/t`, `M-b/f` and Option-arrows | `input.clj:1141`; Lanterna `TextEditKeymap` | `composer/editor.rs`, `terminal/input.rs`; physical Option sequences still need a terminal test |
 | Enter; Shift/Alt+Enter; Backspace/Delete; arrows; Home/End; history Up/Down | `input.clj:1141` | `composer.rs` and `composer/editor.rs` |
 | Alt+Shift+Up/Down: session navigator | `input.clj:1141` | DONE: `keys-navigation/alternate-navigator-up` and `alternate-navigator-down` |
-| Tab/reverse Tab: suggestions or contextual focus | `screen.clj:10854–11504`; `human_input.clj:556` | PARTIAL: `composer.rs` owns slash completion; contextual focus depends on the active surface. |
-| Attachment focus: arrows, Tab/reverse Tab, Enter, Delete/Backspace, Esc | `screen.clj:11628–11637` | PARTIAL: `composer.rs` has focus navigation and deletion; the shell drops `InspectAttachment` from Enter. |
-| Find: Enter / `C-n`, `C-p`, `M-c`, Backspace, text, paste, Esc | `screen.clj:11545–11570` | `shell/runtime.rs::find_input`; `find_owns_emacs_keys_and_clears_on_abort` |
-| F3: live controls; F4: transcript map | `screen.clj:11720–11743` | MISSING: global routes. `apps/update.rs` can toggle its own app map; that is not the transcript map. |
-| Queue focus: arrows, Shift+arrows or `K/J`, Enter, Backspace/Delete, Esc, Space, `s/l/u` | `input.clj:1141`; `screen.clj:10854–11504` | PARTIAL: `composer/queue.rs` and state queue reducers do not prove shell focus and mutation parity. |
-| Ask: Esc, Enter, C-Enter/M-Enter/C-s, Tab/reverse Tab, arrows, Home/End, page keys, Backspace/Delete | `human_input.clj:556` | PARTIAL: `live_views/form.rs` has input logic; whole-form priority and submit/cancel need PTY coverage. |
-| Viewer and board: arrows, Tab, Enter, Esc; log search: Enter/Esc and page keys; stop note owns text | `screen.clj:1187,1302,3285,11714–11738` | PARTIAL: live components and mouse routes in `shell/surfaces.rs`; no full keyboard dispatch. |
-| App map: h/j/k/l, arrows, +/=/-, 0/Home, r/End, Tab/reverse Tab, Enter, F4/Esc | `app_surface.clj:1022` | PARTIAL: `apps/update.rs` has map key routes; production app focus is not proved. |
-| App log: arrows, Home/End, f, Enter, Esc | `app_log.clj:146` | PARTIAL: `apps/log.rs::key`; production app focus is not proved. |
-| App/menu commands and node options: app chords, arrows, Home/End, Tab/reverse Tab, Enter, Esc | `app_surface.clj:1293` | PARTIAL: `apps/update.rs`; production dispatch is not proved. |
-| Background: arrows, x, Enter, Esc, `C-x b b/s` | `background_popover.clj:125` | `shell/surfaces.rs::background_event` → background reducer |
-| Confirm: y/n, arrows, Tab, Enter, Esc | `dialogs.clj:3234` | `dialogs/generic.rs` and `shell/runtime.rs::overlay_input` |
+| Tab/reverse Tab: suggestions or contextual focus | `screen.clj:10854–11504`; `human_input.clj:556` | DONE: `keys-slash-focus` compares Tab completion without execution and a separate Enter to run. `keys-slash-multiple` compares moving down and back with reverse Tab. `keys-ask` and `keys-session-apps` compare contextual focus. |
+| Attachment focus: arrows, Tab/reverse Tab, Enter, Delete/Backspace, Esc | `screen.clj:11175,11353,11628–11637`; `dialogs.clj:9778` | DONE: No keyboard command enters the staged rail. The focus action is not in the palette. `keys-shared-files/inspector` checks that `C-x a i` opens the artifact inspector when a file is staged. |
+| Find: Enter / `C-n`, `C-p`, `M-c`, Backspace, text, paste, Esc | `screen.clj:11545–11570` | DONE: `keys-other/find-query`, `find-keys`, and `find-closed` compare typing, navigation, case, and abort; `find_owns_emacs_keys_and_clears_on_abort` checks paste. |
+| F3: live controls; F4: transcript map | `screen.clj:11720–11743` | DONE: `keys-viewer-controls` compares the mounted F3 picker, selecting the log control with Down, and closing the picker and viewer with Escape. `keys-transcript-map` compares F4 in the transcript, pan, card focus, and two consecutive Escape keys. Both checks use both themes. |
+| Queue focus: arrows, Shift+arrows or `K/J`, Enter, Backspace/Delete, Esc, Space, `s/l/u` | `input.clj:1141`; `screen.clj:10854–11504` | DONE: `keys-queue` compares focus, mark and blur. `keys-queue-mutations` compares both delivery modes, moving with `K`, removing, undoing the removal, and editing a queued row with Enter. The removed row moves back to the draft. The gateway applies each recorded update after its matching request. Both themes match. |
+| Ask: Esc, Enter, C-Enter/M-Enter/C-s, Tab/reverse Tab, arrows, Home/End, page keys, Backspace/Delete | `human_input.clj:556` | DONE: `keys-ask` compares validation, editing and moving focus, Enter in a multiline field, submission with M-Enter, and cancellation in both themes. C-Enter and M-Enter use the same submit route. |
+| Viewer and board: arrows, Tab, Enter, Esc; log search: Enter/Esc and page keys; stop note owns text | `screen.clj:1293,10928,11714–11760`; `input.clj:78,1152–1179` | DONE: `error-live-view` checks opening a Task viewer and log search. `keys-viewer-board` checks Shift+Right moving the selected issue, and compares Escape and C-g closing the viewer in both themes. C-c exits with status 0 when the draft is empty. Stop note: N/A. Escape and C-g reach viewer close before the stop action, and C-c becomes quit with an empty draft. The note has no reachable keyboard path in the reference. |
+| App map: h/j/k/l, arrows, +/=/-, 0/Home, r/End, Tab/reverse Tab, Enter, F4/Esc | `app_surface.clj:1022` | DONE: `keys-session-apps` compares map pan, zoom, card focus, reset, close with F4 or Esc, and the card comment editor opened with Enter. It does not submit a comment or select a card. |
+| App log: arrows, Home/End, f, Enter, Esc | `app_log.clj:146` | DONE: `keys-session-apps` compares the log, row navigation, detail expansion, filter, and close. |
+| App/menu commands and node options: app chords, arrows, Home/End, Tab/reverse Tab, Enter, Esc | `app_surface.clj:1293` | DONE: `keys-session-apps` compares the app key picker, node menus, and the Open app log action. `keys-app-actions` checks the session-scoped shortcut and nested menu action. Each receipt depends on its recorded gateway POST. |
+| Background: arrows, x, Enter, Esc, `C-x b b/s` | `background_popover.clj:125` | DONE: `team-dock` checks the stop-all confirmation. `keys-background-input` compares opening the popover, arrow selection, `x`, and Escape in both themes. Only the selected task receives a cancel request. `keys-viewer-controls` checks Enter from the popover. |
+| Confirm: y/n, arrows, Tab, Enter, Esc | `dialogs.clj:3234` | `keys-other/confirm-backspace` and `confirm-navigation` compare the confirm dialog and cancel; `dialogs/generic.rs` owns the keys. |
 | Settings: F1, arrows, page keys, Home/End, Enter, Backspace and text | `dialogs.clj:6553` | `settings/dialog.rs`, `shell/runtime.rs::overlay_input` and settings field dialogs |
-| Navigator and picker: arrows, page keys, Enter, Esc, Backspace; scope and direct row keys | `dialogs.clj:2249,8771` | PARTIAL: `navigator/browser.rs`, `dialogs/picker.rs`, and `shell/runtime.rs::overlay_input`; compare direct row keys and scopes in the binary. |
+| Navigator and picker: arrows, page keys, Enter, Esc, Backspace; scope and direct row keys | `dialogs.clj:2249,8771`; `screen.clj:12338` | DONE: Both themes match `keys-navigator-input` (archive scope, empty rows, query edits, pages and delete prompt), `keys-navigator-scopes` (project and group filters and C-x export), `keys-navigator-row-actions` (move pickers and C-s star), `keys-navigator-move-rows` (move to a group, cancel the project picker, and move to another project), and `keys-navigator-fork-new` (fork with C-f and start a session in the active group with C-n). The replay requires the matching group in the create request. |
+| contract follow-up (lead owns): `session_create_request` lacks `group_id` | `gateway/server/sessions.clj:157`; `gateway.json` | The gateway accepts this field. The Rust client sends it from the create adapter until the schema includes it. |
 | Transient band: declared item key, arrows/Enter when provided, Esc/C-g | `input.clj:1063`; `dialogs.clj:3234` | `dialogs/transient.rs`; shell prefix dispatch is separate in `composer/keymap.rs` |
 
 ## Mouse and clipboard
 
 | Input or target | Reference | Rust route |
 |---|---|---|
-| Move / hover / leave | `screen.clj:10820–10831` | PARTIAL: Hit maps exist. The chat-link hover repaint and leave are not proved. |
-| Wheel: transcript, overlays, live pane, dock; preserve axis and modifiers; momentum | `screen.clj:10623–10631,11744–11760` | PARTIAL: Shell wheel routes exist. Axis, modifiers, coalescing, and momentum are not proved. |
+| Move / hover / leave | `screen.clj:10820–10831` | DONE for chat links: `keys-mouse-link.tuid` matches rest, hover, leave and click in both themes. The no-browser opener records the same URL once per click. |
+| Wheel: transcript, overlays, live pane, dock; preserve axis and modifiers; momentum | `screen.clj:10623–10631,11744–11760` | DONE: `keys-mouse-transcript.tuid` matches ignored horizontal input and vertical Control/Shift input. `keys-mouse-modal.tuid` covers browser and help. `check-mouse-dock.sh` and `check-mouse-wheel-viewer.sh` cover overflow in the agent table and live viewer. `check-mouse-wheel-burst.sh` matches cancellation and the reversal from one up step to three Control-down steps in one write. Both themes match. |
 | Scrollbar track press, thumb drag with grip offset | `screen.clj:10591–10603,10741–10750` | DONE: `term-scrollbar.tuid` matches the bottom frame, a track jump to the top, and a thumb drag back to the bottom. |
-| Transcript click, double-click, drag, edge auto-scroll and release | `screen.clj:1975–2013,10212–10285,10493–10533,10765–10792`; `selection.clj:168–209` | PARTIAL: `term-mouse-selection.tuid` and `term-wrapped-selection.tuid` match four frames and the exact copied bytes. Single-click bubble copy and edge auto-scroll remain open. |
-| Link, image, file, table and artifact | `screen.clj:10009,10288` | PARTIAL: `TranscriptMsg::Activate` → `OpenTarget` for links/paths; not all media and table targets are wired. |
-| Tabs, copy ID, fork, help/tasks/search, limits/model/reasoning/thinking, latest | `screen.clj:10315–10421,10751–10792,10832–10851` | PARTIAL: Some hit actions, including reasoning and thinking, are not handled. No reference tab-strip drag route; project and session picker reorder uses keys (`screen.clj:12424–12450`). |
-| Attachment remove/inspect, queue send/send-all/edit, toast close/next/link, agent toggle/timeline/open | `screen.clj:10009,10288` | PARTIAL: `shell/runtime.rs::click` and `shell/surfaces.rs`; queue click routes and exact attachment targeting need work. |
-| Activity disclosure, copy, page/search and preview controls | `screen.clj:10009,10288` | PARTIAL: `TranscriptMsg::Activate` handles some targets; no complete live hit inventory. |
-| Live pane, apps, Ask, pan/zoom and controls | `screen.clj:10536,11711–11718`; `human_input.clj:556` | PARTIAL: `shell/surfaces.rs::live_click` and app components; no complete production route. |
+| Transcript click, double-click, drag, edge auto-scroll and release | `screen.clj:1975–2013,10212–10285,10493–10533,10765–10792`; `selection.clj:168–209` | PARTIAL: `term-mouse-selection.tuid` and `term-wrapped-selection.tuid` match four frames and copied bytes. `keys-mouse-transcript.tuid` matches plain bubble copy and edge auto-scroll in both themes. `keys-mouse-trace-copy.tuid` adds an expanded execution, result, Activity and answer. Run rail and other trace shapes still need proof. |
+| Link, image, file, table and artifact | `screen.clj:10009,10288,10337–10501` | DONE: `check-mouse-link.sh` matches link hover and the exact URL sent to the opener. `check-mouse-table.sh` matches preview, unpaired release, sort and close. A paired click does not open the table in the reference. `check-keys-shared-produced-file.sh mouse` and `check-keys-shared-images.sh saved-mouse` match both themes and open the exact file and PNG bytes once. |
+| Tabs, copy ID, fork, help/tasks/search, limits/model/reasoning/thinking, latest | `screen.clj:10315–10421,10751–10792,10832–10851` | PARTIAL: `keys-mouse-transcript.tuid` matches click and release-only copy of the marked session ID in both themes. `keys-mouse-search.tuid` matches the next, previous and close buttons in both themes. `keys-mouse-latest.tuid` matches the return to the last answer in both themes. Tabs, fork, help/tasks and footer picker targets still need proof. |
+| Tab-strip drag reorder | `screen.clj:10536–10852` | N/A: `chat-mouse-key!` handles scrollbar and selection drag, not tab-strip reorder. Project and session picker reorder uses keys (`screen.clj:12424–12450`). |
+| Attachment remove/inspect, queue send/send-all/edit, toast close/next/link, agent toggle/timeline/open | `screen.clj:10009,10356–10366` | DONE: `check-attachment-paste.sh` proves removal and opens only the second staged row’s bytes. `check-mouse-queue.sh` matches edit, send one and send all in both themes. `check-mouse-dock.sh` matches expansion, the timeline switch and opening an agent session. `check-mouse-toasts.sh` matches paging, dismissal and the exact URL sent to the opener. |
+| Activity disclosure, copy, page/search and preview controls | `screen.clj:10009,10288` | PARTIAL: `e2e/check-mouse-controls.sh` matches a clicked operation fold and the full 1,013-byte clipboard payload from the Activity header in both themes. Retained-history paging, search and preview controls still need proof. |
+| Live pane, apps, Ask, pan/zoom and controls | `screen.clj:3052,10536,11711–11718`; `human_input.clj:556` | DONE: `keys-mouse-live.tuid` matches the live panel group fold and reopen. `check-mouse-map.sh` matches the app map, Control-wheel zoom, Shift-wheel pan and held drag. `check-mouse-ask.sh` confirms that pointer presses on Submit and Cancel do not send an answer, and that Enter submits. Both themes match. |
 | Sidebar focus, fold, select, scroll and row actions | `screen.clj:9310,10288` | PARTIAL: The navigator reducer has pointer handlers. Not all live row actions are proved against the reference. |
-| Modal click, wheel, range, scroll, drag or close | `dialogs.clj:567,2249,6553,8771` | PARTIAL: `shell/runtime.rs::overlay_input` and `dialogs` pointer reducer; no complete range/drag coverage. |
-| Background task rows and stop-all | `background_popover.clj:125`; `screen.clj:9857` | PARTIAL: `shell/surfaces.rs::background_event`; outside input and release-only fallback not proved. |
-| Bracketed paste, fragmented bytes, multiline, and paste in fields | `screen.clj:11762–11803,7626–7630,7759–7766`; `input.clj:1000` | PARTIAL: Five frames match in `term-paste-resize.tuid`, `term-fragmented-paste.tuid`, and `term-dialog-paste.tuid`. Split payload bytes and the session filter work. Split markers differ in the reference; other dialog fields are not proved. |
-| Large text paste: collapsed placeholder, expansion, sequence and preview | `input.clj:671–728,747–782,808–828`; `screen.clj:3377` | PARTIAL: `term-paste-sequence.tuid` matches two numbered placeholders. Submit expansion and the transcript preview need a PTY replay. |
-| Empty bracketed paste: image on native clipboard; paths to staged files | `screen.clj:11762–11803`; `input.clj:425–513`; `attachment_intake.clj:18–92` | PARTIAL: `e2e/check-attachment-paste.sh` matches helper order, quoted relative PNG drop, and the frame after pointer removal. Clipboard staging uses different filenames. Video and other roots are open. Person decides: this host has no Wayland, X11, or Windows clipboard session. |
+| Modal click, wheel, range, scroll, drag or close | `dialogs.clj:2215–2234,7156–7208,9371–9406` | DONE: `e2e/check-mouse-controls.sh` matches browser and help wheel input and pointer close. `e2e/check-mouse-browser-track.sh` matches track jump and thumb drag. `e2e/check-mouse-settings.sh` matches thumb drag, section selection and close. Both themes match. The generic picker has no pointer range selection. |
+| Background task rows and stop-all | `background_popover.clj:125–175`; `state.clj:4221–4236` | DONE for the pointer controls: `e2e/check-mouse-background.sh` matches ten frames for row selection, confirmation and outside dismissal. A release over the covered session ID does not copy it. `e2e/check-mouse-background-stop.sh` matches two more frames and records one cancel POST for the selected task and one for the remaining task. |
+| Bracketed paste, fragmented payload, multiline, and paste in fields | `screen.clj:11784–11820`; `dialogs.clj:567,9455`; `app_surface.clj:2867–2876` | PARTIAL: Five frames match in `term-paste-resize.tuid`, `term-fragmented-paste.tuid`, and `term-dialog-paste.tuid`. Split payload bytes and the session filter work. `keys-mouse-search.tuid` proves that bracketed paste updates the draft while Find owns typed keys. App input fields and the project rail add field still need proof. |
+| Bracketed paste markers split across PTY writes | Lanterna `InputDecoder.java:215–216`; `screen.clj:11784–11789` | DIFFERENT by intent: `e2e/check-split-paste.sh` proves the reference inserts `200~Fragment201~` after its CSI timeout. The Rust decoder retains the partial CSI and inserts only `Fragment`. |
+| Large text paste: collapsed placeholder, expansion, sequence and preview | `input.clj:671–728,747–782,808–828`; `screen.clj:3377` | DONE: `term-paste-sequence.tuid` and `keys-mouse-large-paste.tuid` match two numbered placeholders. `e2e/check-large-paste.sh` compares the expanded agent text and fenced display text for every POST attempt, including a literal marker, dollar sign, and backslash. `e2e/check-paste-preview.sh` matches four saved transcript frames and the copied body in each theme. |
+| Empty bracketed paste: image on native clipboard; paths to staged files | `screen.clj:11784–11808`; `input.clj:425–513`; `attachment_intake.clj:18–92` | DONE for terminal admission: `e2e/check-attachment-paste.sh` matches helper order, a quoted relative PNG, an external `file://` MP4 with dimensions, and a quoted `../` PDF. A staged clipboard PNG has a random `vis-clip-<number>.png` name in both clients. Pointer opens carry the exact PNG and MP4 bytes. Person decides: this host has no Wayland, X11, or Windows clipboard session. |
 | Native copy, then OSC 52 (plain, tmux dual write, screen chunks) | `input.clj:313–404` | DONE for the emitted bytes: `e2e/check-clipboard.sh` matches helper order, payload, and the exact OSC data in four PTY cases. Person decides: it does not exercise a live desktop clipboard or multiplexer configuration. |
 
 ## Terminal input, capability and resize

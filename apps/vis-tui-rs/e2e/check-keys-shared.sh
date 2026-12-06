@@ -2,7 +2,7 @@
 set -euo pipefail
 
 cd -- "$(dirname -- "$0")/.."
-if [[ $# -eq 0 ]]; then set -- groups fork team transfer move metrics import queue model model-settings new; fi
+if [[ $# -eq 0 ]]; then set -- groups fork team transfer move metrics import queue queue-labels model model-settings verbosity codex new live-panel; fi
 mkdir -p target
 out=$(mktemp -d "target/keys-shared.XXXXXX")
 printf 'Captures: %s\n' "$out"
@@ -10,6 +10,7 @@ tuidiff=${TUIDIFF_BIN:-$PWD/target/debug/tuidiff}
 for scene in "$@"; do
   mode=session
   candidate_world=
+  cols=${TUIDIFF_COLS:-120}
   workspace=${TUIDIFF_WORKSPACE:-/tmp/tuidiff-slice/project}
   case "$scene" in
     groups) world=e2e/worlds/palette-groups.json ;;
@@ -21,10 +22,14 @@ for scene in "$@"; do
     metrics) world=e2e/worlds/keys-shared-metrics.json
       workspace=${TUIDIFF_TRANSFER_WORKSPACE:-/tmp/tuidiff-shared-sessions/project} ;;
     import) world=e2e/worlds/palette-import.json ;;
-    model|model-settings|new)
+    codex) world=e2e/worlds/keys-shared-codex.json
+      workspace=${TUIDIFF_TRANSFER_WORKSPACE:-/tmp/tuidiff-shared-sessions/project}; cols=160 ;;
+    model|model-settings|verbosity|new)
       world="e2e/worlds/keys-shared-${scene%-settings}.json"
       workspace=${TUIDIFF_TRANSFER_WORKSPACE:-/tmp/tuidiff-shared-sessions/project} ;;
-    queue) world=e2e/worlds/keys-shared-queue.json
+    live-panel) world=e2e/worlds/keys-session-apps.json
+      workspace=/tmp/tuidiff-keys-apps/project ;;
+    queue|queue-labels) world=e2e/worlds/keys-shared-queue.json
       workspace=${TUIDIFF_TURN_WORKSPACE:-/tmp/tuidiff-turn/project} ;;
     transfer) world=e2e/worlds/keys-shared-transfer.json
       workspace=${TUIDIFF_TRANSFER_WORKSPACE:-/tmp/tuidiff-shared-sessions/project} ;;
@@ -33,9 +38,9 @@ for scene in "$@"; do
   export TUIDIFF_WORLD="$world"
   export TUIDIFF_SCENARIO="e2e/scenarios/keys-shared-$scene.tuid"
   for theme in dark light; do
-    if [[ "$scene" == model-settings ]]; then
+    if [[ "$scene" == model-settings || "$scene" == verbosity ]]; then
       for client in reference candidate; do
-        TUIDIFF_COLS=160 TUIDIFF_SCENARIO="e2e/scenarios/keys-shared-model-settings-$client.tuid" \
+        TUIDIFF_COLS=160 TUIDIFF_SCENARIO="e2e/scenarios/keys-shared-$scene-$client.tuid" \
           TUIDIFF_WORKSPACE="$workspace" "./e2e/$client.sh" "$mode" "$theme" "$out/$scene-$theme-$client"
       done
       # The reference does not refresh these chips after the settings change.
@@ -63,8 +68,8 @@ for scene in "$@"; do
       file="home/Downloads/Vis Artifacts/audit-the-sample-0d3140a1.json"
       cmp -- "$out/$scene-$theme-reference/$file" "$out/$scene-$theme-candidate/$file"
     else
-      TUIDIFF_WORKSPACE="$workspace" ./e2e/reference.sh "$mode" "$theme" "$out/$scene-$theme-reference"
-      TUIDIFF_WORLD="${candidate_world:-$world}" TUIDIFF_WORKSPACE="$workspace" \
+      TUIDIFF_COLS="$cols" TUIDIFF_WORKSPACE="$workspace" ./e2e/reference.sh "$mode" "$theme" "$out/$scene-$theme-reference"
+      TUIDIFF_WORLD="${candidate_world:-$world}" TUIDIFF_COLS="$cols" TUIDIFF_WORKSPACE="$workspace" \
         ./e2e/candidate.sh "$mode" "$theme" "$out/$scene-$theme-candidate"
     fi
     "$tuidiff" compare "$out/$scene-$theme-reference" "$out/$scene-$theme-candidate"

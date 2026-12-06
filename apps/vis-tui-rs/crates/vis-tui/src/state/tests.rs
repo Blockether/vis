@@ -474,6 +474,52 @@ fn queue_move_echo_keeps_selection_during_a_burst() {
 }
 
 #[test]
+fn queue_focus_sets_delivery_for_marked_messages_and_skips_commands() {
+    let mut app = open();
+    for (turn_id, text) in [("a", "one"), ("b", "!run"), ("c", "three")] {
+        push(
+            &mut app,
+            json!({"type":"turn.queued","turn_id":turn_id,"request":text}),
+            0,
+        );
+    }
+    for msg in [
+        QueueMsg::SelectNewest,
+        QueueMsg::ToggleSelection,
+        QueueMsg::FocusIndex(1),
+        QueueMsg::ToggleSelection,
+    ] {
+        scoped(&mut app, SessionMsg::Queue(msg));
+    }
+    let update = scoped(
+        &mut app,
+        SessionMsg::Queue(QueueMsg::SetFocusedDelivery(Delivery::NextIteration)),
+    );
+    assert!(
+        matches!(request(&update), SessionRequest::Queue(QueueCommand::Deliver { turn_id, delivery: Delivery::NextIteration }) if turn_id == "c")
+    );
+    assert!(session(&app).queue.selected_keys().is_empty());
+    let update = scoped(&mut app, SessionMsg::Queue(QueueMsg::SendNow));
+    assert_eq!(
+        request(&update),
+        SessionRequest::Queue(QueueCommand::SendNow)
+    );
+    assert_eq!(
+        session(&app)
+            .queue
+            .rows
+            .iter()
+            .map(|row| row.delivery)
+            .collect::<Vec<_>>(),
+        [
+            Delivery::NextIteration,
+            Delivery::TurnEnd,
+            Delivery::NextIteration
+        ]
+    );
+}
+
+#[test]
 fn queue_delivery_refusal_rolls_back_the_mark() {
     let mut app = open();
     push(
@@ -1402,6 +1448,33 @@ fn a_resume_with_idle_queued_rows_requests_a_drain() {
 }
 
 #[test]
+fn bare_keybinding_command_sends_no_draft_attachments_or_pastes() {
+    let mut app = open();
+    let draft = Draft {
+        text: "Unsent draft".into(),
+        attachments: vec![json!({"id":"a", "filename":"image.png"})],
+        pastes: [("[PASTE #1]".into(), "draft paste".into())].into(),
+        ..Draft::default()
+    };
+    scoped(&mut app, SessionMsg::SetDraft(draft.clone()));
+    let update = scoped(
+        &mut app,
+        SessionMsg::SubmitCommand {
+            text: "/reload".into(),
+            client_id: "binding-1".into(),
+            now_ms: 5,
+        },
+    );
+    let SessionRequest::Submit { row, .. } = request(&update) else {
+        panic!("expected a submit request");
+    };
+    assert_eq!(queue::request_body(&row)["request"], "/reload");
+    assert!(row.draft.attachments.is_empty());
+    assert!(row.draft.pastes.is_empty());
+    assert_eq!(session(&app).draft, draft);
+}
+
+#[test]
 fn a_tab_holds_its_canonical_workspace_before_it_paints() {
     let mut app = App::new(None);
     let workspace = json!({"id":"ws", "root":"/project", "git":{"is_workspace":false}});
@@ -1623,31 +1696,4 @@ fn submit_refusal_does_not_repeat_the_write_or_hide_gateway_text() {
     assert_eq!(turn.request, "send this");
     assert_eq!(turn.status, TurnStatus::Failed);
     assert_eq!(turn.content[0]["message"], "Check the selected model.");
-}
-
-#[test]
-fn bare_keybinding_command_sends_no_draft_attachments_or_pastes() {
-    let mut app = open();
-    let draft = Draft {
-        text: "Unsent draft".into(),
-        attachments: vec![json!({"id":"a", "filename":"image.png"})],
-        pastes: [("[PASTE #1]".into(), "draft paste".into())].into(),
-        ..Draft::default()
-    };
-    scoped(&mut app, SessionMsg::SetDraft(draft.clone()));
-    let update = scoped(
-        &mut app,
-        SessionMsg::SubmitCommand {
-            text: "/reload".into(),
-            client_id: "binding-1".into(),
-            now_ms: 5,
-        },
-    );
-    let SessionRequest::Submit { row, .. } = request(&update) else {
-        panic!("expected a submit request");
-    };
-    assert_eq!(queue::request_body(&row)["request"], "/reload");
-    assert!(row.draft.attachments.is_empty());
-    assert!(row.draft.pastes.is_empty());
-    assert_eq!(session(&app).draft, draft);
 }

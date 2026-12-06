@@ -39,6 +39,7 @@ use crate::{
 pub struct Runtime {
     pub prompt: Prompt,
     pub local_command_session: Option<String>,
+    pub(super) refused_keybindings: Vec<(serde_json::Value, &'static str)>,
     pub(super) palette: super::palette_action::State,
     pub dialogs: DialogsState,
     pub browser: BrowserState,
@@ -59,24 +60,31 @@ pub struct Runtime {
     pub help_prefix: bool,
     pub transcript: BTreeMap<String, TranscriptState>,
     scrollbar_grip: Option<u16>,
+    pub(super) transcript_wheel: WheelMomentum,
+    pub(super) live_wheel: WheelMomentum,
+    pub(super) dock_wheel: WheelMomentum,
     selection_press: Option<(String, u16, Instant)>,
     selection_line: bool,
     pub team: AgentTeamState,
     pub seen_notices: BTreeSet<String>,
     pub live: BTreeMap<String, LiveViewsState>,
     pub live_panel: bool,
+    pub(crate) session_app: Option<super::session_apps::SessionApp>,
+    pub(super) live_control: Option<super::live_keys::LiveControl>,
     pub global_app: crate::apps::AppsState,
     pub(super) log_search_request: u64,
     pub live_band_area: Option<Rect>,
     pub agents: Vec<Agent>,
     pub clocks: Vec<TeamClock>,
     pub background: Background,
+    pub(super) background_prefix: Option<Option<crate::composer::keymap::Group>>,
     pub(super) task_log: Option<(crate::network::TaskLog, Option<std::time::Instant>)>,
     pub background_geometry: Option<agent_team::background::Geometry>,
     pub media: MediaState,
-    pub(super) artifact_request_id: u64,
-    inspector_session: Option<String>,
+    pub(super) background_agents: Vec<String>,
     pub cell_size: crate::media::terminal_image::Pixels,
+    pub(super) inspector_session: Option<String>,
+    pub(super) artifact_request_id: u64,
     pub native_images: bool,
     pub gallery: Option<media::gallery::Gallery>,
     pub(super) file_picker: Option<super::attachment_keys::FilePicker>,
@@ -87,6 +95,7 @@ pub struct Runtime {
     pub(super) fold_labels: Option<Vec<(char, super::hit::Disclosure, Action)>>,
     pub(super) activity_search: Option<(String, String)>,
     pub zen: bool,
+    pub(super) staged_previews: Vec<tempfile::TempDir>,
 }
 
 #[derive(Default)]
@@ -97,6 +106,7 @@ pub struct Input {
     pub copy: Option<String>,
     pub command: Option<(String, bool)>,
     pub sidebar_command: Option<SidebarCommand>,
+    pub focus: Option<super::Focus>,
     pub repaint: bool,
 }
 
@@ -107,8 +117,43 @@ impl Input {
         self.open = next.open.or(self.open.take());
         self.copy = next.copy.or(self.copy.take());
         self.command = next.command.or(self.command.take());
+        self.focus = next.focus.or(self.focus.take());
         self.sidebar_command = next.sidebar_command.or(self.sidebar_command.take());
         self.repaint |= next.repaint;
+    }
+}
+
+#[derive(Default)]
+pub(super) struct WheelMomentum(Option<(i32, Instant)>);
+
+impl WheelMomentum {
+    /// A short sign reversal is a trackpad tail, not a new gesture.
+    pub(super) fn step(&mut self, kind: MouseEventKind, count: i32, now: Instant) -> Option<i32> {
+        let raw = match kind {
+            MouseEventKind::ScrollUp => -count,
+            MouseEventKind::ScrollDown => count,
+            _ => return None,
+        };
+        let held = self.0.map_or(0, |(old, last)| {
+            let elapsed = now.duration_since(last).as_millis().min(150) as i32;
+            if elapsed == 150 {
+                0
+            } else {
+                // Match Math.round, including ties towards positive infinity.
+                let scaled = (old * (150 - elapsed) + 75).div_euclid(150);
+                if scaled == 0 { old.signum() } else { scaled }
+            }
+        });
+        let sum = held + raw;
+        let effective = if held == 0 || raw.signum() == held.signum() {
+            raw
+        } else if sum != 0 && sum.signum() != held.signum() {
+            sum
+        } else {
+            return None;
+        };
+        self.0 = Some((sum.clamp(-12, 12), now));
+        Some(effective)
     }
 }
 
@@ -192,6 +237,15 @@ impl Runtime {
             if !self.agents.is_empty() {
                 self.team.docks.entry(session.id.clone()).or_default();
             }
+            self.background_agents = session
+                .tasks
+                .rows
+                .iter()
+                .filter(|row| row["kind"] == "subagent" && row["cancel_reason"].is_null())
+                .filter_map(|row| row["id"].as_str())
+                .filter(|id| !session.tasks.pending.contains(*id))
+                .map(str::to_owned)
+                .collect();
             self.background = if model::breadcrumb(&session.id, &self.agents).is_some() {
                 Background::default()
             } else {
@@ -212,14 +266,36 @@ impl Runtime {
             let state = self.transcript.entry(session.id.clone()).or_default();
             transcript::update(state, TranscriptMsg::Clock(now));
             for effect in state.sync(session) {
-                Self::transcript_effect(&mut input, &session.id, effect);
+                self.transcript_effect(&mut input, &session.id, effect);
             }
         } else {
             self.agents.clear();
             self.clocks.clear();
             self.background = Background::default();
+            self.background_agents.clear();
         }
         self.sync_layers(app, now);
+        let keymap = self.prompt.editor.keymap();
+        if self.refused_keybindings != keymap.refused
+            && let Some(text) = keymap.refusal_notice()
+        {
+            use crate::agent_team::notifications::{Level, Notice};
+            self.refused_keybindings.clone_from(&keymap.refused);
+            self.team.notifications.push(
+                Notice {
+                    id: format!("refused-keybindings:{now}"),
+                    text,
+                    level: Level::Warn,
+                    ttl_ms: Some(3000),
+                    ..Notice::default()
+                },
+                now as i64,
+            );
+            self.team.notifications.show(
+                app.active_session().map(|session| session.id.clone()),
+                now as i64,
+            );
+        }
         input.messages.extend(self.sync_global_app(app, now));
         // The reference leaves a completed alias visible behind a modal dialog.
         // Help is a screen toggle, so it clears the alias as soon as it opens.
@@ -267,7 +343,7 @@ impl Runtime {
                 now: now as i64,
                 max_lines: None,
                 chords,
-                axis_marks: &|_| Vec::new(),
+                axis_marks: &crate::live_views::time_axis::axis_marks,
             },
         }
     }
@@ -336,9 +412,27 @@ impl Runtime {
         );
     }
 
-    pub fn overlay_input(&mut self, event: Event) -> Input {
+    pub fn overlay_input(&mut self, event: Event, now: u64) -> Input {
+        self.overlay_input_counted(event, 1, now)
+    }
+
+    pub fn overlay_input_counted(&mut self, event: Event, count: i32, now: u64) -> Input {
         if self.global_app.view.is_some() && !self.dialogs.is_active() {
-            return self.global_app_input(event);
+            return self.global_app_input(event, count);
+        }
+        if self
+            .dialogs
+            .top()
+            .is_some_and(|m| m.id == super::session_apps::ID)
+        {
+            return self.session_app_input(event, count);
+        }
+        if count > 1 {
+            let mut input = Input::default();
+            for _ in 0..count {
+                input.merge(self.overlay_input(event.clone(), now));
+            }
+            return input;
         }
         if self
             .dialogs
@@ -406,7 +500,14 @@ impl Runtime {
                         id,
                         result: dialogs::DialogResult::Item(item),
                     } if id == "palette" => {
-                        input.command = item.id.as_str().map(|verb| (verb.to_owned(), false));
+                        if item.id == "focus-attachments" {
+                            crate::composer::update(
+                                &mut self.prompt.editor,
+                                crate::composer::ComposerMsg::FocusAttachments,
+                            );
+                        } else {
+                            input.command = item.id.as_str().map(|verb| (verb.to_owned(), false));
+                        }
                     }
                     dialogs::Effect::QueryChanged { id, query }
                         if id == super::attachment_keys::ID =>
@@ -479,6 +580,22 @@ impl Runtime {
             _ => {}
         }
         *scroll = (*scroll).min(self.help_max);
+    }
+
+    pub fn open_staged_attachment(&self, id: &str) -> Input {
+        let Some(item) = self
+            .prompt
+            .editor
+            .attachments
+            .iter()
+            .find(|item| item.id == id)
+        else {
+            return Input::default();
+        };
+        Input {
+            requests: vec![Feature::OpenStagedFile(item.clone())],
+            ..Input::default()
+        }
     }
 
     pub fn inspect(&mut self, app: &App) -> Input {
@@ -662,12 +779,17 @@ impl Runtime {
             ..Input::default()
         };
         for effect in transcript::update(state, msg) {
-            Self::transcript_effect(&mut input, sid, effect);
+            self.transcript_effect(&mut input, sid, effect);
         }
         input
     }
 
-    pub(super) fn transcript_effect(input: &mut Input, sid: &str, effect: TranscriptEffect) {
+    pub(super) fn transcript_effect(
+        &mut self,
+        input: &mut Input,
+        sid: &str,
+        effect: TranscriptEffect,
+    ) {
         match effect {
             TranscriptEffect::ReadBefore { .. } => input.messages.push(Message::Session {
                 id: sid.into(),
@@ -695,6 +817,21 @@ impl Runtime {
             }),
             TranscriptEffect::OpenLink { url, .. } | TranscriptEffect::OpenPath(url) => {
                 input.requests.push(Feature::OpenTarget(url))
+            }
+            TranscriptEffect::OpenTable { title, csv } => {
+                if !self.dialogs.is_active() {
+                    dialogs::update(
+                        &mut self.dialogs,
+                        DialogsMsg::Open(Modal::new(
+                            "transcript-table",
+                            title.as_ref(),
+                            Dialog::Table(dialogs::Table::from_csv(&csv)),
+                        )),
+                    );
+                }
+            }
+            TranscriptEffect::OpenSavedPicture(path) => {
+                input.requests.push(Feature::OpenSessionImage(path))
             }
             TranscriptEffect::Fork { session, turn } => input.requests.push(Feature::Mutate(
                 vis_tui_wire::navigator::Mutation::ForkSession {
@@ -754,14 +891,21 @@ impl Runtime {
                 query.push(*ch);
                 TranscriptMsg::FindQuery(query)
             }
-            Event::Paste(text) => TranscriptMsg::FindQuery(format!("{}{text}", state.find.query)),
+            // Bracketed paste owns the composer draft, even while Find owns keys.
+            Event::Paste(_) => return None,
             Event::Key(_) => return Some(Input::default()),
             _ => return None,
         };
         Some(self.apply_transcript(sid, message))
     }
 
-    pub fn transcript_mouse(&mut self, sid: &str, area: Rect, mouse: MouseEvent) -> Input {
+    pub fn transcript_mouse(
+        &mut self,
+        sid: &str,
+        area: Rect,
+        mouse: MouseEvent,
+        wheel_count: i32,
+    ) -> Input {
         let Some(state) = self.transcript.get(sid) else {
             return Input::default();
         };
@@ -792,7 +936,9 @@ impl Runtime {
         } else {
             self.scrollbar_grip = None;
         }
-        let area = content(area);
+        let track = area;
+        let area = content(track);
+        let pos = Position::new(mouse.column, mouse.row);
         let point = state.document_point(
             area,
             Position::new(
@@ -806,8 +952,20 @@ impl Runtime {
         );
         let wheel = transcript::wheel_step(area.height.into());
         let msg = match mouse.kind {
-            MouseEventKind::ScrollUp => TranscriptMsg::ScrollUp(wheel),
-            MouseEventKind::ScrollDown => TranscriptMsg::ScrollDown(wheel),
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
+                let Some(delta) =
+                    self.transcript_wheel
+                        .step(mouse.kind, wheel_count, Instant::now())
+                else {
+                    return Input::default();
+                };
+                let amount = wheel * delta.unsigned_abs() as usize;
+                if delta < 0 {
+                    TranscriptMsg::ScrollUp(amount)
+                } else {
+                    TranscriptMsg::ScrollDown(amount)
+                }
+            }
             MouseEventKind::Down(MouseButton::Left) => {
                 let now = Instant::now();
                 let control = mouse.modifiers.contains(KeyModifiers::CONTROL);
@@ -835,7 +993,15 @@ impl Runtime {
                 let scroll = state
                     .selection
                     .filter(|s| s.anchor.row != point.row && state.bottom() > 0)
-                    .and_then(|_| drag_edge_scroll(area, mouse.row));
+                    .and_then(|_| {
+                        drag_edge_scroll(
+                            Rect {
+                                height: area.height,
+                                ..track
+                            },
+                            mouse.row,
+                        )
+                    });
                 let mut out = self.apply_transcript(sid, TranscriptMsg::ExtendSelection(point));
                 if let Some(scroll) = scroll {
                     out.merge(self.apply_transcript(sid, scroll));
@@ -843,10 +1009,17 @@ impl Runtime {
                 return out;
             }
             MouseEventKind::Up(MouseButton::Left) => {
-                if !std::mem::take(&mut self.selection_line)
-                    && state.selection.is_some()
-                    && area.contains(Position::new(mouse.column, mouse.row))
-                {
+                let line = std::mem::take(&mut self.selection_line);
+                let simple = state.selection.is_none_or(|s| s.anchor == point);
+                if !line && simple {
+                    let copy = (area.contains(pos) && pos.x > area.x)
+                        .then(|| state.copy_bubble(point))
+                        .flatten();
+                    let mut out = self.apply_transcript(sid, TranscriptMsg::ClearSelection);
+                    out.copy = copy;
+                    return out;
+                }
+                if !line && state.selection.is_some() {
                     self.apply_transcript(sid, TranscriptMsg::ExtendSelection(point));
                 }
                 TranscriptMsg::EndSelection
@@ -889,17 +1062,7 @@ impl Runtime {
                 self.open_palette(app);
                 None
             }
-            "queue-send-all-now" => {
-                if let Some(id) = sid {
-                    input.messages.push(Message::Session {
-                        id: id.into(),
-                        action: SessionMsg::Queue(crate::state::QueueMsg::SendNow),
-                    });
-                }
-                None
-            }
             "show-sessions" => return self.open_browser(app),
-            "session-apps" => return self.pick_global_app(app, self.global_app.now_ms),
             "automations" => return self.open_automations(),
             "switch-project" => {
                 let height = host.frame.layout.area(super::layout::Slot::Overlay).height;
@@ -957,6 +1120,29 @@ impl Runtime {
                         "mcp" => Some("MCP servers".into()),
                         _ => None,
                     },
+                });
+            }
+            "session-apps" => {
+                if app.fleet_apps.marker(0).is_some()
+                    && sid.is_none_or(|sid| self.session_app_count(sid) == 0)
+                {
+                    return self.pick_global_app(app, self.global_app.now_ms);
+                }
+                if let Some(sid) = sid {
+                    input.requests.push(Feature::SessionAppList(sid.into()));
+                }
+                return input;
+            }
+            "queue-edit" | "queue-send-all-now" => {
+                return sid.map_or(input, |sid| {
+                    super::queue::action(
+                        sid,
+                        if verb == "queue-edit" {
+                            crate::state::QueueMsg::SelectNewest
+                        } else {
+                            crate::state::QueueMsg::SendNow
+                        },
+                    )
                 });
             }
             "close-tab" => {
@@ -1028,12 +1214,16 @@ impl Runtime {
                 Some(TranscriptMsg::SetAll(self.show_details))
             }
             "live-panel" => {
-                if !sid.and_then(|id| self.live.get(id)).is_some_and(|state| {
-                    state
-                        .panes
-                        .iter()
-                        .any(|pane| pane.placement() == "panel" && !pane.dormant())
-                }) {
+                let has_panel = sid.is_some_and(|id| {
+                    self.has_session_app_panel(id)
+                        || self.live.get(id).is_some_and(|state| {
+                            state
+                                .panes
+                                .iter()
+                                .any(|pane| pane.placement() == "panel" && !pane.dormant())
+                        })
+                });
+                if !has_panel {
                     self.info_notice("No view uses the side panel in this session.", 4000);
                     return input;
                 }
@@ -1092,7 +1282,31 @@ impl Runtime {
                     return self.live_click(sid, id, action);
                 }
             }
-            Action::InspectAttachment(_) => return self.inspect(app),
+            Action::InspectAttachment(id) => {
+                if let Some(row) = app.active_session().and_then(|session| {
+                    session
+                        .draft
+                        .attachments
+                        .iter()
+                        .find(|row| row["id"].as_str() == Some(&id))
+                }) {
+                    input
+                        .requests
+                        .push(Feature::OpenStagedAttachment(row.clone()));
+                }
+            }
+            Action::QueueSend { session, turn } => {
+                return super::queue::action(
+                    &session,
+                    crate::state::QueueMsg::ToggleDeliveryFor(turn),
+                );
+            }
+            Action::QueueSendAll { session } => {
+                return super::queue::action(&session, crate::state::QueueMsg::SendNow);
+            }
+            Action::QueueEdit { session } => {
+                return super::queue::action(&session, crate::state::QueueMsg::SelectNewest);
+            }
             Action::Model => input.command = Some(("pick-model".into(), false)),
             Action::Reasoning => input.command = Some(("pick-reasoning".into(), false)),
             Action::ThinkingSummary => {
@@ -1224,7 +1438,7 @@ mod tests {
     }
 
     #[test]
-    fn transcript_mouse_copies_a_drag_but_not_one_cell() {
+    fn transcript_mouse_copies_source_on_click_and_cells_on_drag() {
         let mut runtime = Runtime::default();
         let mut state = TranscriptState::default();
         transcript::update(
@@ -1273,13 +1487,15 @@ mod tests {
                     row,
                     modifiers: KeyModifiers::NONE,
                 },
+                1,
             )
         };
         mouse(MouseEventKind::Down(MouseButton::Left), 2);
-        assert!(
+        assert_eq!(
             mouse(MouseEventKind::Up(MouseButton::Left), 2)
                 .copy
-                .is_none()
+                .as_deref(),
+            Some("words to copy"),
         );
         assert!(mouse(MouseEventKind::Down(MouseButton::Left), 4).repaint);
         mouse(MouseEventKind::Drag(MouseButton::Left), 32);

@@ -329,6 +329,11 @@ mod tests {
             Step::WaitText("Notice".into(), false, Duration::from_secs(2))
         );
         assert_eq!(
+            step(&["wait-exit", "0", "3000"]).unwrap(),
+            Step::WaitExit(0, Duration::from_secs(3))
+        );
+        assert!(step(&["wait-exit", "-1", "3000"]).is_err());
+        assert_eq!(
             step(&["resize", "120", "40"]).unwrap(),
             Step::Resize(120, 40)
         );

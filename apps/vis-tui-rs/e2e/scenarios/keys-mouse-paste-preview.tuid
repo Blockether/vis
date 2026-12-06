@@ -1,0 +1,19 @@
+# Toggle one disclosure, copy its body, and close it again.
+wait-text "Sample result" 120000
+wait-text "▸ [Pasted #2: 1 line, 90B]" 12000
+wait-idle 500
+snap paste-collapsed
+mouse click 8 12
+mouse move 36 1
+wait-text "Alpha" 12000
+wait-idle 500
+snap paste-expanded
+mouse click 11 10
+mouse move 36 1
+wait-idle 500
+snap paste-copied
+mouse click 8 12
+mouse move 36 1
+wait-text "▸ [Pasted #1: 2 lines, 37B]" 12000
+wait-idle 500
+snap paste-closed

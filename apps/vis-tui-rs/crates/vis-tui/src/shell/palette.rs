@@ -238,15 +238,36 @@ pub(super) fn slash_aliases(map: &Keymap, has_turns: bool, thinking_summary: boo
             let verb = item.id.as_str()?;
             let name = match verb {
                 "open-settings" => "settings",
-                "show-sessions" | "new-session" | "rename-session" | "archive-session"
-                | "delete-session" | "close-tab" | "search-open" | "pick-file" | "toggle-voice-recording"
-                | "toggle-all-details" | "toggle-detail-labels" | "toggle-thinking-summary" | "session-settings" | "group-settings"
-                | "project-settings" | "providers" | "mcp" | "automations" | "toggle-help"
-                | "fork-session" | "fork-at-turn" | "session-metrics" | "group-new" | "group-rename"
-                | "group-recolour" | "group-archive" | "group-delete" => verb,
+                "show-sessions"
+                | "new-session"
+                | "rename-session"
+                | "archive-session"
+                | "delete-session"
+                | "close-tab"
+                | "search-open"
+                | "pick-file"
+                | "toggle-voice-recording"
+                | "toggle-all-details"
+                | "toggle-detail-labels"
+                | "toggle-thinking-summary"
+                | "session-settings"
+                | "group-settings"
+                | "project-settings"
+                | "providers"
+                | "mcp"
+                | "automations"
+                | "toggle-help"
+                | "fork-session"
+                | "fork-at-turn"
+                | "session-metrics"
+                | "group-new"
+                | "group-rename"
+                | "group-recolour"
+                | "group-archive"
+                | "group-delete" => verb,
                 _ => return None,
             };
-            Some(json!({"name": name, "label": item.label, "doc": item.description, "local_verb": verb}))
+            Some(json!({"name": name, "label": item.label, "local_verb": verb}))
         })
         .collect()
 }

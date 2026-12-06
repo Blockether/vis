@@ -10,6 +10,7 @@ snap move-picker
 keys End Enter
 wait-gone "Move session to group…"
 wait-text "Removed session from group"
+# The reference repaints while a notice is active. Wait for a clock frame.
 tick 1
 wait-text "Removed session from group"
 snap move-removed

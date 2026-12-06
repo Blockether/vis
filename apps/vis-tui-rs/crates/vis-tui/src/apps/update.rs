@@ -1,8 +1,9 @@
 //! Foreground app transitions. The host executes all returned effects.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers as Mod};
+use crossterm::event::{
+    KeyCode, KeyEvent, KeyEventKind, KeyModifiers as Mod, MouseButton, MouseEventKind,
+};
 use serde_json::{Value, json};
-use vis_tui_width::width;
 
 use super::{
     AppsMsg, AppsState, Effect, Focus, Geometry, Outcome, Placement, ReviewEditor, Save, Send,
@@ -42,6 +43,7 @@ pub fn update(state: &mut AppsState, msg: AppsMsg) -> Vec<Effect> {
                         now_ms: state.now_ms,
                         request: state.request,
                         utc_offset_seconds: state.utc_offset_seconds,
+                        log_in_chat: state.log_in_chat,
                         placement,
                         ..AppsState::default()
                     };
@@ -69,6 +71,17 @@ pub fn update(state: &mut AppsState, msg: AppsMsg) -> Vec<Effect> {
                 reconcile(state);
             }
         }
+        AppsMsg::OpenCanvasMap(id) => {
+            let geom = geometry(state.area, state);
+            if let Some(node) = state
+                .view
+                .as_ref()
+                .and_then(|view| find_node(view, &id))
+                .filter(|n| n["type"] == "canvas")
+            {
+                state.map = Some(map::initial(node, None, map::size(&geom)));
+            }
+        }
         AppsMsg::Close => close(state, &mut effects),
         AppsMsg::Resize { area, metrics } => {
             state.area = area;
@@ -94,6 +107,35 @@ pub fn update(state: &mut AppsState, msg: AppsMsg) -> Vec<Effect> {
                 key_event(state, key, &mut effects);
                 reconcile(state);
             }
+        }
+        AppsMsg::Pointer(mouse, count) => {
+            let map_open = state.map.is_some() && state.log.is_none();
+            if map_open
+                && state.editor.is_none()
+                && state.key_menu.is_none()
+                && state.search.is_none()
+                && let Some(area) = paint::hits(state.area, state)
+                    .into_iter()
+                    .find(|hit| hit.kind == HitKind::Map)
+                    .map(|hit| hit.area)
+                && let Some(map) = &mut state.map
+                && let Some(node) = state
+                    .view
+                    .as_ref()
+                    .and_then(|view| find_node(view, &map.node_id))
+                && map::pointer(map, node, area, mouse, count)
+            {
+                return effects;
+            }
+            let next = match mouse.kind {
+                MouseEventKind::Down(MouseButton::Left) => {
+                    AppsMsg::Click(ratatui::layout::Position::new(mouse.column, mouse.row))
+                }
+                MouseEventKind::ScrollUp if !map_open => AppsMsg::Scroll(-3 * count as isize),
+                MouseEventKind::ScrollDown if !map_open => AppsMsg::Scroll(3 * count as isize),
+                _ => return effects,
+            };
+            return update(state, next);
         }
         AppsMsg::Click(at) => {
             if let Some(hit) = paint::hits(state.area, state)
@@ -801,6 +843,7 @@ fn menu_stops(node: &Value) -> impl Iterator<Item = usize> {
 }
 
 fn menu_key(state: &mut AppsState, key: KeyCode, effects: &mut Vec<Effect>) {
+    let nested = state.menu.len() > 1;
     let Some((id, at)) = state.menu.last_mut() else {
         return;
     };
@@ -809,16 +852,22 @@ fn menu_key(state: &mut AppsState, key: KeyCode, effects: &mut Vec<Effect>) {
         return;
     };
     let stops: Vec<_> = menu_stops(menu).collect();
+    if stops.is_empty() {
+        return;
+    }
     let pos = stops.iter().position(|i| i == at).unwrap_or_default();
     match key {
-        KeyCode::Esc | KeyCode::Left => {
+        KeyCode::Esc => {
+            state.menu.pop();
+        }
+        KeyCode::Left if nested => {
             state.menu.pop();
         }
         KeyCode::Up | KeyCode::Down | KeyCode::Home | KeyCode::End => {
             let last = stops.len().saturating_sub(1);
             let pos = match key {
-                KeyCode::Up => pos.saturating_sub(1),
-                KeyCode::Down => (pos + 1).min(last),
+                KeyCode::Up => (pos + last) % stops.len(),
+                KeyCode::Down => (pos + 1) % stops.len(),
                 KeyCode::Home => 0,
                 _ => last,
             };
@@ -826,14 +875,14 @@ fn menu_key(state: &mut AppsState, key: KeyCode, effects: &mut Vec<Effect>) {
                 *at = *i;
             }
         }
-        KeyCode::Enter | KeyCode::Right => {
+        KeyCode::Enter | KeyCode::Right | KeyCode::Char(' ') => {
             if let Some(node) = items(menu, "children").get(*at) {
                 let id = text(node, "id").to_owned();
                 if text(node, "type") == "menu" {
                     if let Some(i) = menu_stops(node).next() {
                         state.menu.push((id, i));
                     }
-                } else if key == KeyCode::Enter {
+                } else if key != KeyCode::Right {
                     state.menu.clear();
                     press_node(state, &id, effects);
                 }
@@ -970,6 +1019,9 @@ fn key_event(state: &mut AppsState, key: KeyEvent, effects: &mut Vec<Effect>) {
     if state.key_menu.is_some() {
         key_menu_event(state, key, &geom, effects);
         return;
+    }
+    if geom.form_id.is_none() {
+        state.notice = None;
     }
     if key.modifiers.contains(Mod::CONTROL) {
         match key.code {
@@ -1120,101 +1172,199 @@ fn surface_key(state: &mut AppsState, key: KeyCode, geom: &Geometry, effects: &m
     }
 }
 
+fn key_hint(name: &str) -> &str {
+    match name {
+        "ArrowUp" => "↑",
+        "ArrowDown" => "↓",
+        "ArrowLeft" => "←",
+        "ArrowRight" => "→",
+        "PageUp" => "PgUp",
+        "PageDown" => "PgDn",
+        "Backspace" => "Bksp",
+        "Delete" => "Del",
+        _ => name,
+    }
+}
+
+fn key_code(name: &str) -> KeyCode {
+    match name {
+        "Space" => KeyCode::Char(' '),
+        "Enter" => KeyCode::Enter,
+        "Escape" => KeyCode::Esc,
+        "ArrowUp" => KeyCode::Up,
+        "ArrowDown" => KeyCode::Down,
+        "ArrowLeft" => KeyCode::Left,
+        "ArrowRight" => KeyCode::Right,
+        "PageUp" => KeyCode::PageUp,
+        "PageDown" => KeyCode::PageDown,
+        "Home" => KeyCode::Home,
+        "End" => KeyCode::End,
+        "Backspace" => KeyCode::Backspace,
+        "Delete" => KeyCode::Delete,
+        "Tab" => KeyCode::Tab,
+        _ if name.chars().count() == 1 => KeyCode::Char(name.chars().next().unwrap()),
+        _ => KeyCode::Null,
+    }
+}
+
+fn capitalized(label: &str) -> String {
+    let mut chars = label.chars();
+    let Some(first) = chars.next() else {
+        return String::new();
+    };
+    first.to_uppercase().chain(chars).collect()
+}
+
 pub(super) fn key_menu(
     state: &AppsState,
     geom: &Geometry,
 ) -> Vec<(String, String, KeyCode, Option<Value>)> {
-    let mut keys = Vec::new();
     let view = state.view.as_ref().unwrap();
-    for key in &geom.shortcut {
-        let name = text(key, "key");
-        let label = text(key, "label");
-        let node = find_node(view, text(key, "node_id"));
-        let label = if !label.is_empty() {
-            label
-        } else if let Some(node) = node {
-            text(node, "label")
-        } else {
-            text(key, "action")
-        };
-        let code = if width(name) == 1 {
-            KeyCode::Char(name.chars().next().unwrap())
-        } else {
-            KeyCode::Null
-        };
-        keys.push((name.into(), label.into(), code, Some(key.clone())));
+    let status = Status::from_wire(view);
+    let mut keys = Vec::new();
+    if !status.read_only() && status != Status::Stale {
+        for key in items(view, "shortcuts") {
+            let name = text(key, "key");
+            let node = find_node(view, text(key, "node_id"));
+            if node.is_some_and(|node| text(node, "type") == "button" && flag(node, "is_disabled"))
+            {
+                continue;
+            }
+            let label = [
+                text(key, "label"),
+                node.map_or("", |node| text(node, "label")),
+                text(key, "action"),
+                text(key, "node_id"),
+            ]
+            .into_iter()
+            .find(|label| !label.is_empty())
+            .unwrap_or_default();
+            keys.push((
+                key_hint(name).into(),
+                capitalized(label),
+                key_code(name),
+                Some(key.clone()),
+            ));
+        }
     }
-    let has_diff = geom.rows.iter().any(|r| {
+    let section = |label: &str| (String::new(), label.into(), KeyCode::Null, None);
+    let surface = |name: &str, label: &str| {
+        let glyph = key_hint(name);
+        let prefix = if !status.read_only()
+            && items(view, "shortcuts")
+                .iter()
+                .any(|key| text(key, "key") == name)
+        {
+            "C-x "
+        } else {
+            ""
+        };
+        let extra = if name == "/" { ", C-f" } else { "" };
+        (
+            format!("{prefix}{glyph}{extra}"),
+            capitalized(label),
+            key_code(name),
+            None,
+        )
+    };
+    keys.push(section("Pane"));
+    let enter = paint::enter_label(geom, state, view).unwrap_or("press selected control");
+    for (name, label) in [
+        ("ArrowUp", "Previous row"),
+        ("ArrowDown", "Next row"),
+        ("PageUp", "Previous page"),
+        ("PageDown", "Next page"),
+        ("Home", "First row"),
+        ("End", "Last row"),
+        ("ArrowLeft", "Fold file"),
+        ("ArrowRight", "Expand file"),
+        ("Enter", enter),
+        ("/", "Find code"),
+        ("r", "Reload"),
+    ] {
+        keys.push(surface(name, label));
+    }
+    if !state.diff.wrap {
+        keys.push(surface("<", "Scroll code left"));
+        keys.push(surface(">", "Scroll code right"));
+    }
+    if !status.read_only() {
+        keys.push(surface("s", "Send review"));
+    }
+    if !items(view, "log").is_empty() {
+        keys.push(surface("l", "Open app log"));
+    }
+    let close = if state.placement == Placement::Chat {
+        "Back to chat"
+    } else {
+        "Close app"
+    };
+    keys.push(surface("Escape", close));
+    if geom.rows.iter().any(|r| {
         r.review()
             .is_some_and(|r| r.kind.code() || r.kind == Kind::Split)
-    });
-    let mut add = |code: char, label: &str| {
-        let hint = if geom
-            .shortcut
-            .iter()
-            .any(|s| text(s, "key") == code.to_string())
-        {
-            format!("C-x {code}")
-        } else {
-            code.to_string()
-        };
-        keys.push((hint, label.into(), KeyCode::Char(code), None));
-    };
-    if has_diff {
-        add(
-            'u',
-            if state.diff.unified {
-                "Diff: stacked"
-            } else {
-                "Diff: split"
-            },
-        );
-        add(
-            'w',
-            if state.diff.wrap {
-                "Wrap: on"
-            } else {
-                "Wrap: off"
-            },
-        );
-        if !state.diff.wrap {
-            add('<', "Scroll left");
-            add('>', "Scroll right");
+    }) {
+        keys.push(section("Diff"));
+        for (name, label) in [
+            (
+                "u",
+                if state.diff.unified {
+                    "Diff: stacked"
+                } else {
+                    "Diff: split"
+                },
+            ),
+            (
+                "w",
+                if state.diff.wrap {
+                    "Wrap: on"
+                } else {
+                    "Wrap: off"
+                },
+            ),
+            (
+                "f",
+                if state.diff.file_list {
+                    "Files: on"
+                } else {
+                    "Files: off"
+                },
+            ),
+            (
+                "t",
+                if state.diff.hide_tests {
+                    "Tests: hidden"
+                } else {
+                    "Tests: shown"
+                },
+            ),
+            (
+                "i",
+                if state.diff.hide_whitespace {
+                    "Whitespace-only files: hidden"
+                } else {
+                    "Whitespace-only files: shown"
+                },
+            ),
+            ("a", "Fold / expand all files"),
+            ("c", "Copy file path"),
+            (
+                "Tab",
+                if state.side == Side::Old {
+                    "Comment side: left"
+                } else {
+                    "Comment side: right"
+                },
+            ),
+        ] {
+            keys.push(surface(name, label));
         }
-        add(
-            'f',
-            if state.diff.file_list {
-                "Hide file list"
-            } else {
-                "Show file list"
-            },
-        );
-        add(
-            't',
-            if state.diff.hide_tests {
-                "Show tests"
-            } else {
-                "Hide tests"
-            },
-        );
-        add(
-            'i',
-            if state.diff.hide_whitespace {
-                "Show whitespace changes"
-            } else {
-                "Hide whitespace changes"
-            },
-        );
-        add('a', "Fold or expand every file");
-        add('c', "Copy path");
-    }
-    add('/', "Find");
-    add('s', "Send");
-    add('r', "Reload");
-    if !items(view, "log").is_empty() {
-        add('l', "Log");
     }
     keys
+}
+
+pub(super) fn menu_section(entry: &(String, String, KeyCode, Option<Value>)) -> bool {
+    entry.2 == KeyCode::Null && entry.3.is_none()
 }
 
 fn key_menu_event(
@@ -1243,24 +1393,40 @@ fn key_menu_event(
     }
     let prefixed = std::mem::take(&mut state.prefix);
     let keys = key_menu(state, geom);
+    let choices: Vec<_> = keys
+        .iter()
+        .enumerate()
+        .filter(|(_, key)| !menu_section(key))
+        .collect();
     let at = state.key_menu.unwrap_or_default();
-    let last = keys.len().saturating_sub(1);
+    let pos = choices
+        .iter()
+        .position(|(i, _)| *i >= at)
+        .unwrap_or_default();
+    let last = choices.len().saturating_sub(1);
     let next = match key.code {
-        KeyCode::Up => Some(at.saturating_sub(1)),
-        KeyCode::Down => Some((at + 1).min(last)),
+        KeyCode::Up => Some(pos.saturating_sub(1)),
+        KeyCode::Down => Some((pos + 1).min(last)),
+        KeyCode::PageUp => Some(pos.saturating_sub(geom.list_height)),
+        KeyCode::PageDown => Some((pos + geom.list_height).min(last)),
         KeyCode::Home => Some(0),
         KeyCode::End => Some(last),
         _ => None,
     };
     if let Some(next) = next {
-        state.key_menu = Some(next);
+        state.key_menu = choices.get(next).map(|(i, _)| *i);
         return;
     }
     let choice = if key.code == KeyCode::Enter {
-        keys.get(at)
+        choices.get(pos).map(|(_, choice)| *choice)
     } else {
-        keys.iter()
-            .find(|(hint, _, code, _)| *code == key.code && prefixed == hint.starts_with("C-x "))
+        keys.iter().find(|(hint, _, code, shortcut)| {
+            *code == key.code
+                && !ctrl
+                && !key.modifiers.contains(Mod::ALT)
+                && (shortcut.is_some() || matches!(code, KeyCode::Char(_)))
+                && prefixed == hint.starts_with("C-x ")
+        })
     };
     if let Some((_, _, code, shortcut)) = choice {
         state.key_menu = None;

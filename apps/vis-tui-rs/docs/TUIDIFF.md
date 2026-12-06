@@ -50,7 +50,7 @@ contains only ASCII letters, digits, hyphens, and underscores.
 | `wait-gone "text" [timeout-ms]` | Wait for text to disappear. First wait for it to appear if it can belong to a frame that has not painted yet. |
 | `wait-at ROW COL "text" [timeout-ms]` | Wait for text to start at a one-based cell. A negative row counts from the bottom. |
 | `wait-idle MS` | Wait until the PTY gives no output for `MS`, starting at this step. |
-| `wait-exit CODE MS` | At the end of the script, check the child exit code and read all PTY output. |
+| `wait-exit CODE MS` | Wait up to `MS` for the child to exit with `CODE`. This must be the last step. An exit-only script can omit snapshots. |
 | `keys C-x h` | Send a sequence of keys. Quote a token to type it literally. |
 | `paste "text"` | Send text in bracketed-paste mode if the app enabled it. |
 | `mouse click ROW COL` | Press and release the left button at one-based coordinates. |

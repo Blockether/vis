@@ -128,7 +128,7 @@ pub(super) fn host(area: Rect, state: &AppsState, log: bool) -> HostOptions {
     HostOptions {
         content_width: Some(state.metrics.default_width(area.width)),
         content_height: Some(height),
-        region: (!log).then_some(Region { anchor_row: None }),
+        region: (!log || state.log_in_chat).then_some(Region { anchor_row: None }),
         ..HostOptions::default()
     }
 }
@@ -255,6 +255,14 @@ fn live_rows(state: &AppsState, node: &Value, cols: usize) -> Vec<Entry> {
     pane.disclosures.clone_from(&state.disclosures);
     if text(node, "type") == "canvas" {
         pane.expanded.insert(text(node, "id").into());
+        // In an app, a card that does not select starts a comment instead.
+        if !state
+            .view
+            .as_ref()
+            .is_some_and(|view| flag(view, "is_transient"))
+        {
+            pane.view["nodes"][0]["is_selectable"] = true.into();
+        }
     }
     layout::plan(&pane, cols, state.now_ms as i64)
         .rows

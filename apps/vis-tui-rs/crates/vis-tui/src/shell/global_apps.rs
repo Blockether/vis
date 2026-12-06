@@ -7,8 +7,7 @@ use crate::{
     network::{Feature, FleetAction},
     state::{App, Message},
 };
-use crossterm::event::{Event, KeyEventKind, MouseButton, MouseEventKind};
-use ratatui::layout::Position;
+use crossterm::event::{Event, KeyEventKind};
 use serde_json::{Value, json};
 
 pub(super) const PICKER: &str = "global-app-picker";
@@ -71,18 +70,11 @@ impl Runtime {
         })
     }
 
-    pub(super) fn global_app_input(&mut self, event: Event) -> Input {
+    pub(super) fn global_app_input(&mut self, event: Event, count: i32) -> Input {
         let msg = match event {
             Event::Key(key) if key.kind != KeyEventKind::Release => AppsMsg::Key(key),
             Event::Paste(text) => AppsMsg::Paste(text),
-            Event::Mouse(mouse) => match mouse.kind {
-                MouseEventKind::Down(MouseButton::Left) => {
-                    AppsMsg::Click(Position::new(mouse.column, mouse.row))
-                }
-                MouseEventKind::ScrollUp => AppsMsg::Scroll(-3),
-                MouseEventKind::ScrollDown => AppsMsg::Scroll(3),
-                _ => return Input::default(),
-            },
+            Event::Mouse(mouse) => AppsMsg::Pointer(mouse, count),
             _ => return Input::default(),
         };
         self.update_global_app(msg)
@@ -252,10 +244,10 @@ mod tests {
         ));
         runtime.command(&app, &mut Default::default(), "session-apps", false);
         assert_eq!(runtime.dialogs.top().unwrap().id, PICKER);
-        let input = runtime.overlay_input(Event::Key(KeyEvent::new(
-            KeyCode::Enter,
-            KeyModifiers::NONE,
-        )));
+        let input = runtime.overlay_input(
+            Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            0,
+        );
         assert!(
             matches!(input.messages.as_slice(), [Message::ReadFleetApp { id, whole: true,.. }] if id == "global")
         );

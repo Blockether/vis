@@ -1,0 +1,21 @@
+wait-text "Scratch pad" 120000
+wait-text "2 apps" 15000
+keys C-x b o
+wait-text "Opens in the side panel" 15000
+keys Enter
+wait-text "Read sample" 15000
+keys F4
+wait-text "C-wheel zoom" 15000
+sleep 550
+snap map-rest
+send-hex 1b 5b 3c 38 30 3b 35 35 3b 31 38 4d
+sleep 550
+snap map-zoom
+send-hex 1b 5b 3c 36 39 3b 35 35 3b 31 38 4d
+sleep 550
+snap map-shift-wheel
+send-hex 1b 5b 3c 30 3b 35 35 3b 31 38 4d
+send-hex 1b 5b 3c 33 32 3b 32 35 3b 31 38 4d
+send-hex 1b 5b 3c 30 3b 32 35 3b 31 38 6d
+sleep 550
+snap map-drag

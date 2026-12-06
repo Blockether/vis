@@ -68,7 +68,13 @@ impl Runtime {
 
     fn prefix_show(&self, app: &App, tag: &str) -> bool {
         if tag == "has-apps" {
-            return app.fleet_apps.marker().is_some();
+            return app
+                .fleet_apps
+                .marker(
+                    app.active_session()
+                        .map_or(0, |s| self.session_app_count(&s.id)),
+                )
+                .is_some();
         }
         let Some(session) = app.active_session() else {
             return false;
