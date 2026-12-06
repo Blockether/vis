@@ -13,6 +13,7 @@ other languages, use the [OpenAPI document](index.md#build-in-any-language).
 - **Your program must start work and wait for the answer.** [Create a session](#create-a-session).
   Then [send a message and wait](#send-a-message-and-wait).
 - **Your program must show progress while Vis works.** [Follow progress](#follow-progress).
+- **Your client must show the live state of open sessions.** [Attach to live sessions](#attach-to-live-sessions).
 - **Your program must show running Tasks or stop one Task.** [Track Tasks](#track-tasks).
 - **A turn waits for a person.** [Answer a form](#answer-a-form).
 - **A session must stop using some tools, or use them again.**
@@ -443,8 +444,23 @@ def watch_turn(session, turn):
     return turn.wait(timeout=300)
 ```
 
-`Session.events` replays events after a cursor. If you only need the result, use `Session.run`
-without an event loop in your script.
+`Session.events` follows the raw event log of one session. If you only need the result, use
+`Session.run` without an event loop in your script.
+
+### Read the raw event log over HTTP
+
+Use `GET /v1/events?sids=<sid>:<cursor>` for one session. The cursor is a nonnegative integer and
+defaults to `0` when you give only the session ID. An integer `Last-Event-ID` header takes
+precedence. `replay=full` is the only replay option.
+
+The gateway sends `subscription.ready`, then all stored events after the cursor, then live events.
+If the cursor is outside the stored range, `subscription.ready` gives the current head as `cursor`.
+Next comes `event.elided` with `event_type` set to `replay`, `reason` set to `replay_unavailable`,
+and `seq` set to the head. The gateway also sends this gap marker if a stored event is unreadable.
+On a gap, read the stored state that your program needs.
+
+For a one-shot turn, read `GET /v1/sessions/:sid/seq` before you submit the turn. Follow events
+from that sequence number. If you see a gap, read the stored turn row.
 
 ### Stop following events
 
@@ -541,12 +557,9 @@ be running.
 
 ### Follow Task events
 
-Follow the [session event stream](#follow-progress) to keep a running list. On `subscription.ready`
-with `tasks`, replace that session's list with those rows and save `tasks_seq`. Ignore Task events
-with `seq` at or before `tasks_seq`. Keep using `cursor` to replay other events.
-
-Read `tasks`, `tasks_seq`, and `task` from `event.data`, and `seq` from `event.seq`. Apply each
-`task` row in `seq` order:
+To follow the full Task list, read `tasks` and `tasks_seq` from `session.detail` on the
+[attachment stream](#attach-to-live-sessions). Replace the list at `tasks_seq` and ignore older
+Task events. Apply each later `task` row in `seq` order:
 
 | Event | Update to a running list |
 |---|---|
@@ -556,6 +569,85 @@ Read `tasks`, `tasks_seq`, and `task` from `event.data`, and `seq` from `event.s
 
 A stop request sets `cancel_reason` in `task.updated` while the Task is still `running`. Read the
 final state from `task.ended`.
+
+For polling, use `GET /v1/sessions/:sid/events-since?tasks=true&cursor=-1` to read a Task baseline.
+The baseline record gives `tasks` and `tasks_seq`. Use the response's `cursor` to poll for Task
+ends. Without `tasks=true`, the route reads all stored event types and requires a nonnegative
+cursor.
+
+## Attach to live sessions
+
+The terminal and Companion use one server-sent event stream per client. Open `GET /v1/attach` and
+wait for `stream.ready`. The frame gives `stream_id`, `epoch`, `server_time_ms`, and `max_sessions`.
+The gateway allows 32 sessions per stream. The stream requires gateway protocol 24. A gateway
+rejects an incompatible client with `426`.
+
+| Query field | Value |
+|---|---|
+| `fleet` | Set to `true` to receive machine-wide updates such as session status. The default is `false`. |
+| `app_patches` | Set to `elided` to omit the payload of a large app patch. |
+| `app_opens` | Set to `summary` to receive only the summary of a large app. |
+
+### Change the sessions on the stream
+
+Send `POST /v1/attach/:stream_id` with the ID from `stream.ready`. Authenticate the request and
+keep the ID secret. The ID is valid only while the stream stays open. If the opener has a client
+ID, the control request must use that client ID.
+
+| Field | Value |
+|---|---|
+| `detach` | Session IDs to remove. The gateway applies these first. |
+| `attach` | Objects with `session_id` and a positive `attach_id`. Put the open session first. |
+| `after`, `epoch` | Optional pair in each `attach` object. Send them only if you have a complete snapshot and have applied live events through `after`. |
+
+Use a new `attach_id` greater than every ID already used on this stream. Sending the current ID
+again for the same attached session does nothing. Omit a list if you have no changes for it. Keep
+the body at or below 64 KiB. Do not list a session twice in `attach` or in both lists. The gateway
+validates the request before it applies the changes.
+
+| Status | Result |
+|---|---|
+| `200` | `attached` lists session and attach ID pairs. `detached` and `missing` list session IDs. |
+| `400` | The request is invalid. |
+| `404` | The stream is closed or unknown. Open a new stream. |
+| `409` | The request exceeds `max_sessions` from `stream.ready`. |
+
+### Apply the snapshot and live events
+
+`session.attached` gives the snapshot at `seq` before the gateway sends later live events. `turn`
+is `null` if no turn runs. Otherwise `turn.frames` holds the state of the open iteration. Apply
+those frames without sounds, notifications, or navigation. Keep earlier iterations that you
+already have. After the first render, read missing earlier iterations from
+`GET /v1/sessions/:sid/turns/:tid/trace`.
+
+If `turn.is_truncated` is true, the snapshot omits some data. A large turn start can omit parts of
+the request. Read the stored turn for the full request. A long text field keeps its newest text
+until `iteration.completed` supplies the full text.
+
+The gateway sets `reset:false` only when `epoch` matches and `after` is in the stored range. The
+missed events must be readable and fit the limits of 512 events and 2 MiB. The whole encoded
+snapshot must also fit in 1 MiB. `missed` gives events in order and excludes turn stream frames
+such as content deltas. Apply `missed` as live events before you apply the open iteration.
+
+On `reset:true`, `missed` is absent. Clear the live state, apply the snapshot, and start separate
+reads for session metadata, queue, transcript tail, views, forms, and the open app. Use each
+record's revision to merge the answer with live updates. On a live `event.elided` with reason
+`frame_size`, read the affected record, such as the stored turn or view.
+
+Drop live frames for a detached session or one waiting for its snapshot, except `session.deleted`.
+Accept `session.attached` and `session.detail` only for the current `attach_id`. After the snapshot,
+ignore live session events at or below the last applied `seq`. Do not apply this rule to fleet
+events or attachment frames.
+
+`session.detail` arrives separately with the goal, Tasks, and team. Live events can arrive before
+it. Use `tasks_seq` and the team clocks to keep newer updates.
+
+After a disconnect, open a new stream and attach the sessions you still need. Put the open session
+first and send `after` and `epoch` for sessions with complete state. Keep those values in memory.
+
+Companion keeps the open session and up to seven recent sessions attached. It detaches a recent
+session after five minutes idle. The terminal keeps the current tab and recent open tabs attached,
+up to `max_sessions`. Both clients use fleet events for other sessions.
 
 ## Answer a form
 
