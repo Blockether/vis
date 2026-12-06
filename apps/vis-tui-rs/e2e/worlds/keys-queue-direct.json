@@ -579,9 +579,8 @@
           },
           {
             "at_ms": 402,
-            "after_request": 3,
-            "data": "event: turn.queued.updated\n",
-            "after_step": 4
+            "after_request": 7,
+            "data": "event: turn.queued.updated\n"
           },
           {
             "at_ms": 405,
@@ -990,9 +989,8 @@
           },
           {
             "at_ms": 326,
-            "after_request": 3,
-            "data": "event: turn.queued.updated\n",
-            "after_step": 4
+            "after_request": 7,
+            "data": "event: turn.queued.updated\n"
           },
           {
             "at_ms": 392,
@@ -1219,6 +1217,7 @@
         "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/turns/f5977f89-798e-4cc1-a527-8365b42c23af",
         "body": "{\"deliver\":\"next_iteration\"}"
       },
+      "trigger": 7,
       "response": {
         "status": 200,
         "headers": [
