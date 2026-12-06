@@ -205,7 +205,10 @@ impl Runtime {
 
     pub(super) fn attachment_admission(&mut self, admission: Admission) -> Input {
         let mut input = Input {
-            messages: self.prompt.accept_attachments(admission.added).messages,
+            messages: self
+                .prompt
+                .add_files(admission.added, crate::clock::now_ms())
+                .messages,
             repaint: true,
             ..Input::default()
         };

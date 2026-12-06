@@ -219,6 +219,7 @@ impl Features for PromptView<'_> {
                 let session = self.app.active_session()?;
                 let state = self.runtime.transcript.get_mut(&session.id)?;
                 let content = viewport::content(area);
+                state.set_native_images(self.runtime.native_images);
                 transcript::update(
                     state,
                     TranscriptMsg::Resize {
@@ -340,6 +341,20 @@ impl Features for PromptView<'_> {
                             }
                             "media" => {
                                 media::render(layout.content, buf, &runtime.media, palette);
+                                if modal.host.content_height.is_some()
+                                    && let media::Surface::Inspector(inspector) =
+                                        &runtime.media.surface
+                                {
+                                    let mut hints =
+                                        vec![("↑/↓", "move"), ("Enter", "read"), ("o", "external")];
+                                    if inspector.rows.iter().any(|row| {
+                                        row.source == media::artifact_inspector::Source::Staged
+                                    }) {
+                                        hints.push(("Del", "remove"));
+                                    }
+                                    hints.push(("Esc", "close"));
+                                    dialogs::render_hint_bar(layout, buf, palette, &hints);
+                                }
                                 None
                             }
                             _ => None,
@@ -492,13 +507,12 @@ pub fn draw(
             limits,
             git: session.and_then(|s| serde_json::from_value(s.workspace["git"].clone()).ok()),
             background_tasks: runtime.background.rows.len(),
-            apps_marker: session.and_then(|session| {
-                let count = runtime.session_app_count(&session.id);
-                (count > 0 && !runtime.has_session_app_panel(&session.id)).then(|| {
-                    let noun = if count == 1 { "app" } else { "apps" };
-                    format!("{count} {noun} C-x b o")
+            apps_marker: (!session.is_some_and(|s| runtime.has_session_app_panel(&s.id)))
+                .then(|| {
+                    app.fleet_apps
+                        .marker(session.map_or(0, |s| runtime.session_app_count(&s.id)))
                 })
-            }),
+                .flatten(),
             usage: session.map_or_else(Usage::default, |session| session_usage(&session.turns)),
             ..Footer::default()
         },
@@ -623,6 +637,8 @@ mod voice_tests {
             status: "idle".into(),
             live: false,
             modified_at: None,
+            created_at: None,
+            favorite_rank: None,
             runtime_id: None,
         }));
         let mut runtime = Runtime::default();
@@ -679,4 +695,23 @@ mod voice_tests {
         assert!(!runtime.dialogs.is_active());
         assert!(app.voice.picker().is_none());
     }
+}
+
+/// Place native graphics over transcript cells, below a separate modal surface.
+pub fn native_images<'a>(
+    app: &'a App,
+    host: &ShellState,
+    runtime: &Runtime,
+) -> (&'a str, Vec<media::native::InlineImage>) {
+    if runtime.dialogs.is_active() || host.session_picker {
+        return ("", Vec::new());
+    }
+    let Some(session) = app.active_session() else {
+        return ("", Vec::new());
+    };
+    let Some(state) = runtime.transcript.get(&session.id) else {
+        return ("", Vec::new());
+    };
+    let area = viewport::content(host.frame.layout.area(Slot::Transcript));
+    (&session.id, transcript::inline_images(area, state))
 }

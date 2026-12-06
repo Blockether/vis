@@ -16,7 +16,7 @@ use crate::{
     },
     dialogs::{self, Dialog, DialogsMsg, Modal},
     live_views::{self, LiveViewsMsg, form::FormKey, layout::Control, model, paint},
-    media::{self, MediaMsg, terminal_image::Pixels},
+    media::{self, MediaMsg},
     network::Feature,
     state::{App, Message, SessionMsg, SessionState},
 };
@@ -642,7 +642,7 @@ impl Runtime {
             MediaMsg::PreparePicture {
                 node,
                 cols: self.dialogs.area.width,
-                cell: Pixels::default(),
+                cell: self.cell_size,
             },
         )
         .into_iter()
@@ -928,6 +928,8 @@ mod tests {
             status: "idle".into(),
             live: false,
             modified_at: None,
+            created_at: None,
+            favorite_rank: None,
             runtime_id: None,
         });
         session.views.apply(ViewMsg::Open {

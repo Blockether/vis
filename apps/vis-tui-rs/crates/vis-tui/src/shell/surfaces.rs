@@ -449,35 +449,6 @@ impl Runtime {
                     Input::default()
                 }
             }
-            FeatureReply::SessionArtifacts { sid, result } => {
-                if self.inspector_sid.as_deref() != Some(&sid)
-                    || !self
-                        .dialogs
-                        .top()
-                        .is_some_and(|dialog| dialog.id == "media")
-                    || app.active_session().is_none_or(|session| session.id != sid)
-                {
-                    return Input::default();
-                }
-                if let crate::media::Surface::Inspector(inspector) = &mut self.media.surface {
-                    match result {
-                        Ok(produced) => {
-                            inspector
-                                .rows
-                                .extend(crate::media::artifact_inspector::inspector_rows(
-                                    &[],
-                                    &[],
-                                    &produced,
-                                ))
-                        }
-                        Err(_) => inspector.error = Some("Artifact index unavailable".into()),
-                    }
-                }
-                Input {
-                    repaint: true,
-                    ..Input::default()
-                }
-            }
             FeatureReply::LocalNotice(message) => Input {
                 messages: vec![message],
                 repaint: true,
@@ -675,7 +646,7 @@ impl Runtime {
                     .active_session()
                     .is_some_and(|session| session.id == sid) =>
             {
-                self.session_app_list(&sid, result, now)
+                self.session_app_list(app, &sid, result, now)
             }
             FeatureReply::SessionAppRead { sid, id, result } => {
                 self.session_app_read(&sid, &id, result)
@@ -758,6 +729,56 @@ impl Runtime {
                     input.repaint = true;
                 }
                 input
+            }
+            FeatureReply::Artifacts {
+                sid,
+                request_id,
+                result,
+            } if request_id == self.artifact_request_id
+                && app
+                    .active_session()
+                    .is_some_and(|session| session.id == sid) =>
+            {
+                self.show_inspector(app, result);
+                Input {
+                    repaint: true,
+                    ..Input::default()
+                }
+            }
+            FeatureReply::ArtifactOpened { sid, result } => {
+                use crate::agent_team::notifications::{Level, Notice};
+                let (text, level) = match result {
+                    Ok(None) => return Input::default(),
+                    Ok(Some((path, shown))) => {
+                        let path = path.to_string_lossy();
+                        let location =
+                            super::paths::abbreviate_home(&path, &super::paths::user_home());
+                        if shown {
+                            (format!("Saved to {location}"), Level::Info)
+                        } else {
+                            (
+                                format!("Saved to {location}. No file manager could show it."),
+                                Level::Warn,
+                            )
+                        }
+                    }
+                    Err(message) => (message.into(), Level::Warn),
+                };
+                let now = crate::clock::now_ms() as i64;
+                self.team.notifications.push(
+                    Notice {
+                        id: format!("artifact-{now}-{sid}"),
+                        text,
+                        level,
+                        ttl_ms: Some(level.ttl()),
+                        ..Notice::default()
+                    },
+                    now,
+                );
+                Input {
+                    repaint: true,
+                    ..Input::default()
+                }
             }
             FeatureReply::Media(Some(message)) => {
                 crate::media::update(&mut self.media, message);
@@ -867,6 +888,8 @@ mod tests {
             status: "idle".into(),
             live: false,
             modified_at: None,
+            created_at: None,
+            favorite_rank: None,
             runtime_id: None,
         });
         let mut runtime = Runtime::default();

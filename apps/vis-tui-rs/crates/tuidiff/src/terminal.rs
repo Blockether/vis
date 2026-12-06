@@ -58,6 +58,8 @@ impl FromStr for Theme {
 struct Size {
     cols: u16,
     rows: u16,
+    cell_width: u16,
+    cell_height: u16,
 }
 
 impl Size {
@@ -67,15 +69,30 @@ impl Size {
             (2..=1024).contains(&cols) && (1..=1024).contains(&rows),
             "size must be 2..1024 columns and 1..1024 rows"
         );
-        Ok(Self { cols, rows })
+        Ok(Self {
+            cols,
+            rows,
+            cell_width: 8,
+            cell_height: 16,
+        })
+    }
+
+    fn cell_pixels(mut self, width: u16, height: u16) -> Result<Self> {
+        ensure!(
+            (1..=63).contains(&width) && (1..=63).contains(&height),
+            "cell size must be 1..63 pixels"
+        );
+        self.cell_width = width;
+        self.cell_height = height;
+        Ok(self)
     }
 
     fn pty(self) -> PtySize {
         PtySize {
             rows: self.rows,
             cols: self.cols,
-            pixel_width: 8 * self.cols,
-            pixel_height: 16 * self.rows,
+            pixel_width: self.cell_width * self.cols,
+            pixel_height: self.cell_height * self.rows,
         }
     }
 }
@@ -106,6 +123,7 @@ struct Screen {
     events: Receiver<Event>,
     size: Size,
     theme: Theme,
+    default_colors: bool,
 }
 
 impl Screen {
@@ -125,6 +143,7 @@ impl Screen {
             events,
             size,
             theme,
+            default_colors: true,
         }
     }
 
@@ -134,14 +153,15 @@ impl Screen {
         while let Ok(event) = self.events.try_recv() {
             let reply = match event {
                 Event::PtyWrite(reply) => Some(reply),
-                Event::ColorRequest(index, reply) => self.term.colors()[index]
+                Event::ColorRequest(index, reply) if self.default_colors => self.term.colors()
+                    [index]
                     .or_else(|| self.theme.color(index))
                     .map(|rgb| reply(rgb)),
                 Event::TextAreaSizeRequest(reply) => Some(reply(WindowSize {
                     num_lines: self.size.rows,
                     num_cols: self.size.cols,
-                    cell_width: 8,
-                    cell_height: 16,
+                    cell_width: self.size.cell_width,
+                    cell_height: self.size.cell_height,
                 })),
                 _ => None,
             };
@@ -157,6 +177,8 @@ pub struct Terminal {
     input: Box<dyn Write + Send>,
     output: Receiver<io::Result<Vec<u8>>>,
     child: Box<dyn Child + Send + Sync>,
+    raw: Option<io::BufWriter<std::fs::File>>,
+    closed: bool,
     last_output: Instant,
 }
 
@@ -169,7 +191,11 @@ impl Terminal {
         vars: &[(&str, &str)],
         cwd: Option<&Path>,
     ) -> Result<Self> {
-        let size = Size::new(cols, rows)?;
+        let mut size = Size::new(cols, rows)?;
+        if let Ok(pixels) = std::env::var("TUIDIFF_CELL_PIXELS") {
+            let (width, height) = pixels.split_once('x').context("expected cell pixels WxH")?;
+            size = size.cell_pixels(width.parse()?, height.parse()?)?;
+        }
         let pair = native_pty_system().openpty(size.pty())?;
         let mut cmd = CommandBuilder::new(&command[0]);
         cmd.args(&command[1..]);
@@ -203,14 +229,37 @@ impl Terminal {
                 }
             }
         });
+        let mut screen = Screen::new(size, theme);
+        screen.default_colors = std::env::var_os("TUIDIFF_NO_COLOR_REPLY").is_none();
         Ok(Self {
-            screen: Screen::new(size, theme),
+            screen,
             pty: pair.master,
             input,
             output,
             child,
+            raw: None,
+            closed: false,
             last_output: Instant::now(),
         })
+    }
+
+    pub fn capture_raw(&mut self, path: &Path) -> Result<()> {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        self.raw = Some(io::BufWriter::new(options.open(path)?));
+        Ok(())
+    }
+
+    pub fn flush_raw(&mut self) -> Result<()> {
+        if let Some(raw) = &mut self.raw {
+            raw.flush().context("flush raw PTY capture")?;
+        }
+        Ok(())
     }
 
     pub fn theme(&self) -> Theme {
@@ -226,18 +275,31 @@ impl Terminal {
         &self.screen.term.grid()[Line(i32::from(row))][Column(col.into())]
     }
 
-    fn send(&mut self, bytes: &[u8]) -> Result<()> {
+    pub(crate) fn send(&mut self, bytes: &[u8]) -> Result<()> {
         self.input.write_all(bytes).context("write to PTY")?;
         self.input.flush().context("flush PTY")
     }
 
     fn recv(&mut self, until: Instant) -> Result<bool> {
+        let received = self.read_output(until)?;
+        ensure!(
+            !self.closed,
+            "PTY closed (child status: {:?})",
+            self.child.try_wait()?
+        );
+        Ok(received)
+    }
+
+    fn read_output(&mut self, until: Instant) -> Result<bool> {
         match self
             .output
             .recv_timeout(until.saturating_duration_since(Instant::now()))
         {
             Ok(Ok(bytes)) => {
                 self.last_output = Instant::now();
+                if let Some(raw) = &mut self.raw {
+                    raw.write_all(&bytes).context("write raw PTY capture")?;
+                }
                 for reply in self.screen.process(&bytes) {
                     self.send(reply.as_bytes())?;
                 }
@@ -245,7 +307,29 @@ impl Terminal {
             }
             Err(RecvTimeoutError::Timeout) => Ok(false),
             Ok(Err(err)) if err.raw_os_error() != Some(5) => Err(err).context("read PTY"),
-            _ => bail!("PTY closed (child status: {:?})", self.child.try_wait()?),
+            _ => {
+                self.closed = true;
+                Ok(false)
+            }
+        }
+    }
+
+    pub fn wait_exit(&mut self, code: u32, timeout: Duration) -> Result<()> {
+        let until = Instant::now() + timeout;
+        loop {
+            if self.closed {
+                if let Some(status) = self.child.try_wait()? {
+                    ensure!(
+                        status.exit_code() == code && status.signal().is_none(),
+                        "expected exit {code}, got {status}"
+                    );
+                    return Ok(());
+                }
+                thread::sleep(Duration::from_millis(5));
+            } else {
+                self.read_output(until)?;
+            }
+            ensure!(Instant::now() < until, "child did not exit in {timeout:?}");
         }
     }
 
@@ -257,31 +341,6 @@ impl Terminal {
             }
         }
         Ok(())
-    }
-
-    pub fn wait_exit(&mut self, code: u32, timeout: Duration) -> Result<()> {
-        let until = Instant::now() + timeout;
-        loop {
-            if let Some(status) = self.child.try_wait()? {
-                ensure!(
-                    status.exit_code() == code && status.signal().is_none(),
-                    "expected exit {code}, got {status:?}"
-                );
-                return Ok(());
-            }
-            let wait = until.saturating_duration_since(Instant::now());
-            ensure!(!wait.is_zero(), "child did not exit in {timeout:?}");
-            let wait = wait.min(Duration::from_millis(20));
-            match self.output.recv_timeout(wait) {
-                Ok(Ok(bytes)) => {
-                    for reply in self.screen.process(&bytes) {
-                        self.send(reply.as_bytes())?;
-                    }
-                }
-                Err(RecvTimeoutError::Timeout) => {}
-                _ => thread::sleep(wait),
-            }
-        }
     }
 
     pub fn plain(&self) -> String {
@@ -305,17 +364,20 @@ impl Terminal {
         text
     }
 
-    pub fn wait_text(&mut self, text: &str, timeout: Duration) -> Result<()> {
+    pub fn wait_text(&mut self, text: &str, timeout: Duration, present: bool) -> Result<()> {
         let until = Instant::now() + timeout;
         loop {
-            if self.plain().contains(text) {
+            if self.plain().contains(text) == present {
                 return Ok(());
             }
             if !self.recv(until)? || Instant::now() >= until {
                 break;
             }
         }
-        bail!("did not find {text:?} in {timeout:?}")
+        if present {
+            bail!("did not find {text:?} in {timeout:?}");
+        }
+        bail!("{text:?} did not disappear in {timeout:?}")
     }
 
     pub fn wait_idle(&mut self, quiet: Duration) -> Result<()> {
@@ -370,12 +432,13 @@ impl Terminal {
             "mouse reporting is disabled"
         );
         let button = match op {
-            "click" => 0,
+            "click" | "press" | "release" => 0,
+            "drag" => 32,
+            "move" => 35,
             "wheel-up" => 64,
             _ => 65,
         };
-        let pressed = mouse_bytes(mode, button, row, col, false)?;
-        self.send(&pressed)?;
+        self.send(&mouse_bytes(mode, button, row, col, op == "release")?)?;
         if op == "click" {
             self.send(&mouse_bytes(mode, button, row, col, true)?)?;
         }
@@ -383,7 +446,8 @@ impl Terminal {
     }
 
     pub fn resize(&mut self, cols: u16, rows: u16) -> Result<()> {
-        let size = Size::new(cols, rows)?;
+        let size = Size::new(cols, rows)?
+            .cell_pixels(self.screen.size.cell_width, self.screen.size.cell_height)?;
         self.pty.resize(size.pty())?;
         self.screen.term.resize(size);
         self.screen.size = size;

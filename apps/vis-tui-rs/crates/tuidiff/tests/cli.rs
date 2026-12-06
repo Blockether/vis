@@ -169,6 +169,7 @@ fn a_world_replays_real_http_and_streams_sse_before_upstream_closes() {
 
 #[cfg(unix)]
 fn capture(script: &Path, out: &Path, word: &str) {
+    fs::create_dir(out).unwrap();
     let result = cli()
         .args([
             "run", "--cols", "30", "--rows", "5", "--theme", "light", "--script",
@@ -176,6 +177,8 @@ fn capture(script: &Path, out: &Path, word: &str) {
         .arg(script)
         .arg("--out")
         .arg(out)
+        .arg("--raw")
+        .arg(out.join("terminal.raw"))
         .args([
             "--env",
             &format!("WORD={word}"),
@@ -187,6 +190,7 @@ fn capture(script: &Path, out: &Path, word: &str) {
             printf '\033[?1049h\033[2J\033[1;1H\033[38;2;12;34;56mReady'
             IFS= read -r line
             printf '\033[2;1H%s %s %s' "$line" "$WORD" "$(stty size)"
+            printf '\033_Ga=t,f=100;fixture\033\\'
             IFS= read -r ignored
         "#,
         ])
@@ -216,6 +220,9 @@ fn captures_a_pty_twice_and_reports_real_cell_differences() {
             .unwrap()
             .contains("hello world 6 40")
     );
+    let output = fs::read(a.join("terminal.raw")).unwrap();
+    let image = b"\x1b_Ga=t,f=100;fixture\x1b\\";
+    assert!(output.windows(image.len()).any(|bytes| bytes == image));
     let same = cli().arg("compare").arg(&a).arg(&b).output().unwrap();
     assert!(same.status.success());
     assert!(
@@ -235,4 +242,29 @@ fn captures_a_pty_twice_and_reports_real_cell_differences() {
             .unwrap()
             .contains("row 2 col 7")
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn checks_child_status_and_drains_output_after_exit() {
+    let scratch = Scratch::new();
+    let script = scratch.0.join("exit.tuid");
+    let raw = scratch.0.join("exit.raw");
+    fs::write(&script, "wait-exit 2 5000\n").unwrap();
+    let output = cli()
+        .args(["run", "--cols", "30", "--rows", "5", "--script"])
+        .arg(&script)
+        .arg("--out")
+        .arg(&scratch.0)
+        .arg("--raw")
+        .arg(&raw)
+        .args(["--", "sh", "-c", "printf 'last output'; exit 2"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(fs::read(raw).unwrap(), b"last output");
 }

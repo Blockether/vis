@@ -10,13 +10,17 @@ wait-text "Send (C-x q 1)" 15000
 keys "Second queued report" Enter
 release 3
 wait-text "Send (C-x q 2)" 15000
-keys C-x q 2
-release 4
+keys C-x q
+wait-text "send row 1-9" 15000
+keys 2
 wait-text "Unsend (C-x q 2)" 15000
+release 4
 sleep 500
 tick 100
 snap queue-number
-keys C-x q e
+keys C-x q
+wait-text "send row 1-9" 15000
+keys e
 wait-text "Space mark" 5000
 keys 2 K
 release 5

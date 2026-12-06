@@ -870,7 +870,7 @@ fn apply_reply(
                         .expanded
                         .retain(|pid| state.projects.iter().any(|p| text(p, "id") == pid));
                 }
-                Err(error) => state.error = Some(error),
+                Err(_) => state.error = Some("Load failed · r retry".into()),
             }
         }
         Reply::Overview => {

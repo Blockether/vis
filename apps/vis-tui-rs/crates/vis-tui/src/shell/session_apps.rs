@@ -52,6 +52,7 @@ fn pane_view(pane: &Pane, transient: bool) -> Value {
 impl Runtime {
     pub(super) fn session_app_list(
         &mut self,
+        app: &crate::state::App,
         sid: &str,
         result: Result<Value, String>,
         now: u64,
@@ -61,6 +62,7 @@ impl Runtime {
         }
         let data = match result {
             Ok(data) => data,
+            Err(_) if app.fleet_apps.marker(0).is_some() => return self.pick_global_app(app, now),
             Err(_) => {
                 self.notify_session_app(sid, "Could not read the apps.", now);
                 return Input {
@@ -70,16 +72,22 @@ impl Runtime {
             }
         };
         let views = data.as_array().map(Vec::as_slice).unwrap_or_default();
-        let items: Vec<_> = apps::picker_items(views, &[])
+        let global: Vec<_> = app.fleet_apps.views().cloned().collect();
+        let items: Vec<_> = apps::picker_items(views, &global)
             .into_iter()
             .filter_map(|row| {
-                let view = views.iter().find(|view| view["id"] == row.id)?;
+                let value = if row.placement == Placement::Global {
+                    serde_json::json!({"view": app.fleet_apps.view(&row.id)?})
+                } else {
+                    let view = views.iter().find(|view| view["id"] == row.id)?;
+                    serde_json::json!({"sid": sid, "view": view})
+                };
                 Some(Item {
                     id: row.id.into(),
                     label: row.label,
                     hint: Some(row.hint),
                     description: Some(row.description.into()),
-                    value: serde_json::json!({"sid": sid, "view": view}),
+                    value,
                     ..Item::default()
                 })
             })
@@ -128,10 +136,12 @@ impl Runtime {
         let DialogResult::Item(item) = result else {
             return Input::default();
         };
-        let Some(sid) = item.value["sid"].as_str() else {
-            return Input::default();
-        };
-        self.open_session_app_view(sid, item.value["view"].clone())
+        let view = item.value["view"].clone();
+        if let Some(sid) = item.value["sid"].as_str() {
+            self.open_session_app_view(sid, view)
+        } else {
+            self.choose_global_app(view)
+        }
     }
 
     pub(super) fn session_app_read(
@@ -456,6 +466,27 @@ mod tests {
     use super::*;
     use crossterm::event::{KeyEvent, KeyModifiers};
     use serde_json::json;
+
+    #[test]
+    fn app_picker_keeps_both_scopes_in_reference_order() {
+        let mut runtime = Runtime::default();
+        let mut app = crate::state::App::new(None);
+        app.fleet_apps
+            .loaded(json!([{"id":"fleet", "title":"A fleet app"}]));
+        runtime.session_app_list(
+            &app,
+            "sid",
+            Ok(json!([{"id":"session", "title":"Z session app"}])),
+            0,
+        );
+        let Dialog::Picker(picker) = &runtime.dialogs.top().unwrap().dialog else {
+            panic!("expected app picker");
+        };
+        assert_eq!(picker.items.len(), 2);
+        assert_eq!(picker.items[0].value["sid"], "sid");
+        assert_eq!(picker.items[1].value["view"]["id"], "fleet");
+        assert!(picker.items[1].value["sid"].is_null());
+    }
 
     #[test]
     fn selected_app_actions_preserve_session_id_and_refusals() {

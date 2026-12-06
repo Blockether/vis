@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::{env, path::Path};
 
 const USAGE: &str = "Usage:
-  tuidiff run --cols C --rows R --script FILE --out DIR [--theme dark|light] [--cwd DIR] [--env K=V]... -- COMMAND...
+  tuidiff run --cols C --rows R --script FILE --out DIR [--theme dark|light] [--cwd DIR] [--raw FILE] [--env K=V]... -- COMMAND...
   tuidiff compare DIR_A DIR_B
   tuidiff gateway record --upstream URL --token TOKEN --out FILE --port P
   tuidiff gateway replay FILE --port P [--timing]";
@@ -46,7 +46,7 @@ fn run(args: Vec<String>) -> Result<()> {
     let opts = options(
         args[..split].iter().cloned().collect(),
         &[
-            "--cols", "--rows", "--script", "--out", "--env", "--theme", "--cwd",
+            "--cols", "--rows", "--script", "--out", "--env", "--theme", "--cwd", "--raw",
         ],
         &["--env"],
     )?;
@@ -85,7 +85,12 @@ fn run(args: Vec<String>) -> Result<()> {
     }
     let cwd = get("--cwd").map(Path::new);
     let mut terminal = terminal::Terminal::spawn(cols, rows, theme, command, &vars, cwd)?;
-    script.execute(&mut terminal, out, clock.as_mut())
+    if let Some(path) = get("--raw") {
+        terminal.capture_raw(Path::new(path))?;
+    }
+    let result = script.execute(&mut terminal, out, clock.as_mut());
+    let flush = terminal.flush_raw();
+    result.and(flush)
 }
 
 fn gateway(mut args: VecDeque<String>) -> Result<()> {

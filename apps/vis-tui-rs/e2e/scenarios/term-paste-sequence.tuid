@@ -1,0 +1,12 @@
+# Long and multiline pastes have distinct labels in the draft.
+wait-text "Scratch pad" 120000
+wait-idle 700
+send-hex 1b 5b 32 30 30 7e 41 6c 70 68 61 0a 42 65 74 61 1b 5b 32 30 31 7e
+wait-text "[Pasted #1: 2 lines, 10B]" 15000
+wait-idle 500
+snap first-paste-placeholder
+keys " and "
+paste "Monday Tuesday Wednesday Thursday Friday Saturday Sunday Monday Tuesday Wednesday Thursday"
+wait-text "[Pasted #2: 1 line, 90B]" 15000
+wait-idle 500
+snap second-paste-placeholder

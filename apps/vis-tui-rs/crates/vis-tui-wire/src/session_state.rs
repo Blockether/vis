@@ -299,6 +299,28 @@ impl Client {
         Ok((summary, data))
     }
 
+    pub async fn resolve_saved_session_id(&self, id: &str) -> Result<Option<String>, Error> {
+        let id = id.trim();
+        match id.chars().count() {
+            0 => Ok(None),
+            36 => Ok(Some(id.into())),
+            _ => {
+                let request = self
+                    .request(Method::GET, "/v1/sessions")
+                    .query(&[("limit", "2"), ("id_prefix", id)]);
+                let page: SessionList = self.json(request, READ_WAIT).await?;
+                Ok((page.sessions.len() == 1).then(|| page.sessions[0].id.clone()))
+            }
+        }
+    }
+
+    pub async fn set_saved_session_tools(&self, id: &str, tools: &[String]) -> Result<(), Error> {
+        let req = self
+            .request(Method::PATCH, &path(id, ""))
+            .json(&serde_json::json!({"tools": tools}));
+        self.json::<Value>(req, READ_WAIT).await.map(|_| ())
+    }
+
     pub async fn state_recent_sessions(&self) -> Result<SessionList, Error> {
         let req = self
             .request(Method::GET, "/v1/sessions/actions/search")

@@ -179,6 +179,10 @@ pub enum InspectorAction {
 }
 
 impl InspectorState {
+    pub fn line_count(&self) -> usize {
+        lines(&self.rows).len()
+    }
+
     pub fn reconcile(&mut self, height: u16) {
         self.selected = self.selected.min(self.rows.len().saturating_sub(1));
         let lines = lines(&self.rows);

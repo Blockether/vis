@@ -45,6 +45,15 @@ impl Runtime {
     }
 
     fn prefix_show(&self, app: &App, tag: &str) -> bool {
+        if tag == "has-apps" {
+            return app
+                .fleet_apps
+                .marker(
+                    app.active_session()
+                        .map_or(0, |s| self.session_app_count(&s.id)),
+                )
+                .is_some();
+        }
         let Some(session) = app.active_session() else {
             return false;
         };
@@ -84,7 +93,6 @@ impl Runtime {
                 .live
                 .get(&session.id)
                 .is_some_and(|l| l.panes.iter().any(|p| p.placement() == "panel")),
-            "has-apps" => false,
             "has-background" => !self.background.rows.is_empty() || self.background.agent_count > 0,
             "has-images" => images(),
             "image-viewer" => {

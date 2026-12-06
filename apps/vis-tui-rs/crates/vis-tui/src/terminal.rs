@@ -3,9 +3,8 @@
 use crossterm::{
     cursor::{Hide, Show},
     event::{
-        DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste,
-        EnableFocusChange, EnableMouseCapture, KeyboardEnhancementFlags,
-        PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+        DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+        KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
     },
     execute,
     terminal::{
@@ -13,7 +12,8 @@ use crossterm::{
         disable_raw_mode, enable_raw_mode,
     },
 };
-use ratatui::{Terminal, backend::CrosstermBackend};
+use ratatui::Terminal;
+mod width;
 use std::{
     io::{self, Write},
     panic,
@@ -23,11 +23,13 @@ use std::{
     },
 };
 use vis_tui_theme::{Theme, system};
+use width::{Policy, TerminalBackend};
 
 static ACTIVE: AtomicU8 = AtomicU8::new(0);
 static INSTALL_HOOK: Once = Once::new();
 const KITTY: u8 = 1;
 const WIN32: u8 = 2;
+const UNICODE: u8 = 4;
 
 pub struct Surface;
 
@@ -36,7 +38,7 @@ type RawOut = std::fs::File;
 #[cfg(not(unix))]
 type RawOut = io::Stdout;
 type Out = io::BufWriter<RawOut>;
-pub type Tui = Terminal<CrosstermBackend<Out>>;
+pub type Tui = Terminal<TerminalBackend<Out>>;
 
 #[cfg(unix)]
 fn output() -> io::Result<RawOut> {
@@ -56,7 +58,10 @@ fn clean() {
         let _ = out.write_all(system::DISABLE_REPORTS.as_bytes());
         let _ = system::reset_colors(&mut out);
         let _ = out.write_all(b"\x1b[>4m");
-        if modes == KITTY {
+        if modes & UNICODE != 0 {
+            let _ = out.write_all(b"\x1b[?2027l");
+        }
+        if modes & KITTY != 0 {
             let _ = execute!(out, PopKeyboardEnhancementFlags);
         } else {
             let _ = out.write_all(b"\x1b[?9001l");
@@ -64,7 +69,6 @@ fn clean() {
         let _ = execute!(
             out,
             EndSynchronizedUpdate,
-            DisableFocusChange,
             DisableBracketedPaste,
             DisableMouseCapture,
             LeaveAlternateScreen,
@@ -100,7 +104,6 @@ impl Surface {
             EnterAlternateScreen,
             EnableMouseCapture,
             EnableBracketedPaste,
-            EnableFocusChange,
             Hide
         )?;
         out.write_all(b"\x1b[>4;1m")?;
@@ -118,17 +121,38 @@ impl Surface {
         out.flush()?;
         Ok((
             guard,
-            Terminal::new(CrosstermBackend::new(io::BufWriter::with_capacity(
+            Terminal::new(TerminalBackend::new(io::BufWriter::with_capacity(
                 65_536, out,
             )))?,
         ))
     }
 }
 
-pub fn paint(terminal: &mut Tui, paint: impl FnOnce(&mut ratatui::Frame<'_>)) -> io::Result<()> {
+pub fn paint(
+    terminal: &mut Tui,
+    full: bool,
+    paint: impl FnOnce(&mut ratatui::Frame<'_>),
+) -> io::Result<()> {
     use crossterm::queue;
     queue!(terminal.backend_mut(), BeginSynchronizedUpdate, Hide)?;
-    let painted = terminal.draw(paint).map(|_| ());
+    let painted = (|| {
+        if full {
+            use crossterm::terminal::{Clear, ClearType};
+            // Ratatui's clear reads the cursor with a second terminal reader.
+            // Our input task owns replies. Clear and invalidate the diff here.
+            queue!(terminal.backend_mut(), Clear(ClearType::All))?;
+            terminal.swap_buffers();
+        }
+        let other_widths = terminal.backend_mut().uses_other_widths();
+        terminal
+            .draw(|frame| {
+                paint(frame);
+                if other_widths {
+                    width::mark_widths(frame.buffer_mut());
+                }
+            })
+            .map(|_| ())
+    })();
     let end = execute!(terminal.backend_mut(), EndSynchronizedUpdate);
     painted.and(end)
 }
@@ -146,6 +170,46 @@ pub fn set_theme(
 mod input;
 pub use input::{Input, InputEvent};
 
+use crate::media::terminal_image::{self, Pixels, Protocol};
+
+const CELL_QUERY: &[u8] = b"\x1b[16t\x1b[14t\x1b[18t";
+
+#[derive(Default)]
+pub struct CellReports {
+    direct: Option<Pixels>,
+    area: Option<Pixels>,
+    grid: Option<Pixels>,
+}
+
+impl CellReports {
+    pub fn report(&mut self, kind: u8, value: Pixels) -> Option<Pixels> {
+        match kind {
+            4 => self.area = Some(value),
+            6 => self.direct = Some(value),
+            8 => self.grid = Some(value),
+            _ => return None,
+        }
+        self.direct.or_else(|| {
+            let (area, grid) = (self.area?, self.grid?);
+            let (width, height) = (area.width / grid.width, area.height / grid.height);
+            (width != 0 && height != 0).then_some(Pixels { width, height })
+        })
+    }
+}
+
+pub fn image_protocol() -> Protocol {
+    terminal_image::detect(|key| std::env::var(key).ok())
+}
+
+pub fn query_cell_size(terminal: &mut Tui) -> io::Result<()> {
+    terminal.backend_mut().write_all(CELL_QUERY)?;
+    terminal.backend_mut().flush()
+}
+
+pub fn force_full_frame() -> bool {
+    std::env::var_os("VIS_FORCE_FULL_FRAME").is_some()
+}
+
 /// The reference gives every key consumer the same Escape for Ctrl+G.
 pub fn normalize_abort(mut event: crossterm::event::Event) -> crossterm::event::Event {
     use crossterm::event::{Event, KeyCode, KeyModifiers};
@@ -159,34 +223,25 @@ pub fn normalize_abort(mut event: crossterm::event::Event) -> crossterm::event::
     event
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
-
-    #[test]
-    fn normalizes_abort_without_treating_paste_as_keys() {
-        assert_eq!(
-            normalize_abort(Event::Key(KeyEvent::new(
-                KeyCode::Char('G'),
-                KeyModifiers::CONTROL | KeyModifiers::ALT
-            ))),
-            Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
-        );
-        let paste = Event::Paste("\x07".into());
-        assert_eq!(normalize_abort(paste.clone()), paste);
-    }
-}
-
 /// Query on the same reader as the event loop so input typed at startup stays queued.
 pub async fn probe_theme(
     terminal: &mut Tui,
     input: &mut Input,
+    graphics: bool,
+    cells: &mut CellReports,
+    size: &mut Pixels,
 ) -> io::Result<Option<system::Report>> {
     use std::{collections::VecDeque, time::Duration};
     use tokio::time::{Instant, timeout_at};
+    let mut width = Policy::from_env();
     terminal.backend_mut().write_all(system::QUERY.as_bytes())?;
-    terminal.backend_mut().flush()?;
+    input.width_reports(true);
+    width.query(terminal.backend_mut())?;
+    if graphics {
+        query_cell_size(terminal)?;
+    } else {
+        terminal.backend_mut().flush()?;
+    }
     let deadline = Instant::now() + Duration::from_millis(150);
     let mut queued = VecDeque::new();
     let mut report = None;
@@ -194,14 +249,37 @@ pub async fn probe_theme(
         match event? {
             Some(InputEvent::Scheme(dsr @ system::Report::Dsr(_))) => {
                 report = Some(dsr);
-                break;
+                if !graphics && width.complete() {
+                    break;
+                }
             }
-            Some(InputEvent::Scheme(background)) => report = Some(background),
+            Some(InputEvent::Scheme(background))
+                if !matches!(report, Some(system::Report::Dsr(_))) =>
+            {
+                report = Some(background)
+            }
+            Some(InputEvent::Scheme(_)) => {}
+            Some(InputEvent::Width(reply)) => {
+                width.report(reply);
+                if !graphics && width.complete() && matches!(report, Some(system::Report::Dsr(_))) {
+                    break;
+                }
+            }
+            Some(InputEvent::Window(kind, value)) => {
+                if let Some(new) = cells.report(kind, value) {
+                    *size = new;
+                }
+            }
             Some(event) if queued.len() < 1024 => queued.push_back(event),
             _ => break,
         }
     }
+    input.width_reports(false);
     input.prepend(queued);
+    if width.apply(terminal.backend_mut())? {
+        ACTIVE.fetch_or(UNICODE, Ordering::AcqRel);
+    }
+    terminal.backend_mut().flush()?;
     Ok(report)
 }
 
@@ -216,6 +294,61 @@ pub fn set_report_mode(terminal: &mut Tui, auto: bool) -> io::Result<()> {
 }
 
 pub fn query_background(terminal: &mut Tui) -> io::Result<()> {
-    terminal.backend_mut().write_all(b"\x1b]11;?\x1b\\")?;
+    terminal.backend_mut().write_all(system::QUERY.as_bytes())?;
     terminal.backend_mut().flush()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+
+    #[test]
+    fn cell_reports_prefer_direct_measurements_and_pair_fallback_in_any_order() {
+        let mut reports = CellReports::default();
+        let grid = Pixels {
+            width: 120,
+            height: 40,
+        };
+        let area = Pixels {
+            width: 1200,
+            height: 800,
+        };
+        let direct = Pixels {
+            width: 12,
+            height: 24,
+        };
+        assert_eq!(reports.report(8, grid), None);
+        assert_eq!(
+            reports.report(4, area),
+            Some(Pixels {
+                width: 10,
+                height: 20
+            })
+        );
+        assert_eq!(reports.report(6, direct), Some(direct));
+        assert_eq!(reports.report(8, grid), Some(direct));
+        let mut reports = CellReports::default();
+        assert_eq!(reports.report(4, area), None);
+        assert_eq!(
+            reports.report(8, grid),
+            Some(Pixels {
+                width: 10,
+                height: 20
+            })
+        );
+    }
+
+    #[test]
+    fn normalizes_abort_without_treating_paste_as_keys() {
+        assert_eq!(
+            normalize_abort(Event::Key(KeyEvent::new(
+                KeyCode::Char('G'),
+                KeyModifiers::CONTROL | KeyModifiers::ALT
+            ))),
+            Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
+        );
+        let paste = Event::Paste("\x07".into());
+        assert_eq!(normalize_abort(paste.clone()), paste);
+    }
 }

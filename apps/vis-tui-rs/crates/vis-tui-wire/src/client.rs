@@ -308,19 +308,13 @@ impl Client {
         &self,
         body: &SessionCreateRequest,
     ) -> Result<SessionCreated, Error> {
-        self.create_session_in_group(body, None).await
+        let body = serde_json::to_value(body).map_err(|_| Error::Decode)?;
+        self.create_session_with_launch(&body).await
     }
 
-    pub async fn create_session_in_group(
-        &self,
-        body: &SessionCreateRequest,
-        group: Option<&str>,
-    ) -> Result<SessionCreated, Error> {
-        let mut body = serde_json::to_value(body).map_err(|_| Error::Decode)?;
-        // The gateway accepts this field before it enters the create schema.
-        if let Some(group) = group {
-            body["group_id"] = group.into();
-        }
+    /// The reference sends launch filters and group IDs before the shared request type declares them.
+    pub async fn create_session_with_launch(&self, body: &Value) -> Result<SessionCreated, Error> {
+        let mut body = body.clone();
         let proposed = body
             .as_object_mut()
             .and_then(|object| object.remove("idempotency_key"));

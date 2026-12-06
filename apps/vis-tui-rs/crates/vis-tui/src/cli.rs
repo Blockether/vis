@@ -41,6 +41,15 @@ pub struct Launch {
     pub open_tools: Option<Vec<String>>,
 }
 
+impl Launch {
+    pub fn requires_fresh_session(&self) -> bool {
+        self.runtime_id.is_some()
+            || self.sources.is_some()
+            || self.extensions.is_some()
+            || self.tools.is_some()
+    }
+}
+
 fn flag_value(
     args: &mut impl Iterator<Item = String>,
     flag: &str,
