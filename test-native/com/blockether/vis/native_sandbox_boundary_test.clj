@@ -29,7 +29,8 @@
            "assert await probe.echo() == 'default!'\n"
            "assert (await probe.mapping({'payload': 'unchanged'}))['payload'] == 'unchanged'\n"
            "assert (await probe.mapping(payload={'x': 1}))['x'] == 1\n"
-           "assert await gather(probe.echo(value='a'), probe.echo(value='b')) == ['a!', 'b!']\n"
+           "async def echo(value):\n    return await probe.echo(value=value)\n"
+           "assert await asyncio.gather(echo('a'), echo('b')) == ['a!', 'b!']\n"
            "assert await asyncio.to_thread(probe.echo, value='thread') == 'thread!'\n"
            "print('NATIVE_KEYWORDS_READY')\n"
            ;; #207: execute the owned-process and capture boundary in the image.

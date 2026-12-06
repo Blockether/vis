@@ -5,6 +5,7 @@
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.extension.approval :as approval]
             [com.blockether.vis.internal.foundation.shell :as shell]
+            [com.blockether.vis.internal.gateway.runtime :as build]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.runtime.packages :as packages]
@@ -208,10 +209,15 @@
                                                          (constantly {:destination-policy-fn
                                                                       destination-policy-fn}))))
               policy (jail/runtime-worker-policy base-policy locations locations)
-              environment (merge (:environment loose-access)
-                                 {"PATH" (or (when loose-access (program-path! dir programs)) "")
-                                  "VIS_EXTENSION_EXECUTABLES" (wire/json-str programs)
-                                  "TMPDIR" (str dir)})
+              environment (cond-> (merge (:environment loose-access)
+                                          {"PATH" (or (when loose-access (program-path! dir programs)) "")
+                                           "VIS_EXTENSION_EXECUTABLES" (wire/json-str programs)
+                                           "TMPDIR" (str dir)})
+                            source-directory
+                            (assoc "VIS_HOST_BUILD"
+                              (wire/json-str {:version (build/release-version)
+                                              :revision (build/release-sha)
+                                              :sdk_version (build/sdk-version)})))
               child (jail/spawn-worker! argv
                                  (or (:cwd workspace-access) (:runtime-dir descriptor))
                                  policy

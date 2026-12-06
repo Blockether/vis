@@ -5,7 +5,6 @@
             [clojure.string :as str]
             [com.blockether.vis.native-binary-test :as native]
             [com.blockether.vis.native-speech-startup-test :as startup]
-            [com.blockether.vis.internal.util :as util]
             [lazytest.core :refer [defdescribe expect it]])
   (:import [com.sun.net.httpserver HttpServer]
            [java.io File]
@@ -158,14 +157,11 @@
 
 (defdescribe
   native-editable-sdk-startup-test
-  ;; #194/#196: both the injected SDK and managed extension contexts must survive refresh.
+  ;; #194/#196 and #462: loose entries use the bundled SDK and public build metadata.
   (it
-    "registers extensions from an editable cwd without installing another SDK"
-    (let [home
+    "registers both loose extensions from an editable cwd without writing beside them"
+    (let [^File home
           (#'native/temp-dir "vis-native-editable-sdk-")
-
-          binary
-          (#'native/require-binary)
 
           entries
           (doto (io/file home ".vis/extensions") .mkdirs)
@@ -176,75 +172,89 @@
           names
           ["editable-sdk-first" "editable-sdk-second"]
 
-          markers
-          (mapv #(io/file entries (str % ".loaded")) names)]
+          sdk
+          (#'native/installed-sdk-dir home)
 
-      (try (spit (io/file home "vis.yml") "{}\n")
-           (spit (io/file packages "cwd.pth") (str (.getCanonicalPath home) "\n"))
-           (let [metadata (io/file packages "editable-0.0.1.dist-info/direct_url.json")]
-             (io/make-parents metadata)
-             (spit metadata
-                   (str "{\"dir_info\":{\"editable\":true},\"url\":"
-                        (pr-str (str (.toURI (.getCanonicalFile home))))
-                        "}")))
-           (doseq [name names]
-             (spit
-               (io/file entries (str name ".py"))
-               (str
-                 "import hashlib, package_paths, re, sys\nfrom pathlib import Path\n"
-                 "assert hashlib.sha256(Path(package_paths.__file__).read_bytes()).hexdigest() == "
-                 (pr-str (util/sha256-hex (slurp (io/resource "vis-python/package_paths.py"))))
-                 ", package_paths.__file__\n"
-                 "from blockether import vis\n" "assert VIS_VERSION != 'dev'\n"
-                 "# A release bundles VIS_VERSION; any other build bundles a dev release.\n"
-                 "major, minor, patch = map(int, VIS_VERSION.split('.'))\n"
-                 "dev = rf'{major}\\.{minor}\\.{patch + 1}\\.dev[0-9]+(\\+dirty)?'\n"
-                 "sdk = VIS_PYTHON_SDK_VERSION\n"
-                 "assert sdk == VIS_VERSION or re.fullmatch(dev, sdk), sdk\n"
-                 "assert re.fullmatch(r'[0-9a-f]{40}(-dirty)?', VIS_SHA_RELEASE)\n"
-                 "assert VIS_PYTHON_RUNTIME_VERSION == "
-                 (pr-str (str/trim (slurp (io/resource "vis-python-runtime/VERSION"))))
-                 "\n" "assert '__vis_registration__' not in globals()\n"
-                 "assert '__vis_host_live__' not in globals()\n"
-                 "contexts = getattr(package_paths, '_test_extension_contexts', [])\n"
-                 "contexts.append(sys.modules[__name__])\n"
-                 "package_paths._test_extension_contexts = contexts\n"
-                 "assert all(sys.modules.get(ctx.__name__) is ctx for ctx in contexts)\n"
-                 "assert all(ctx.VIS_VERSION == VIS_VERSION for ctx in contexts)\n"
-                 "ext = vis.Extension(name=" (pr-str name)
-                 ", description='Native editable SDK fixture')\n"
-                 "Path(__file__).with_suffix('.loaded').write_text('registered')\n")))
-           (let [port
-                 (with-open [socket (ServerSocket. 0)]
-                   (.getLocalPort socket))
+          runtime-version
+          (get (json/read-json (slurp (io/file sdk "../../../vis-runtime.json"))) "version")
 
-                 [^Process gateway gateway-log]
-                 (#'startup/start-native!
-                  home
-                  binary
-                  "gateway"
-                  ["gateway" "start" "--host" "127.0.0.1" "--port" (str port) "--require-token"])]
+          code
+          "print(await editable_sdk_first(), await editable_sdk_second())\n"
 
-             (try (let [registered?
-                        (loop [remaining 300]
-                          (cond (not (.isAlive gateway)) false
-                                (every? #(.isFile ^File %) markers) true
-                                (zero? remaining) false
-                                :else (do (Thread/sleep 50) (recur (dec remaining)))))
+          calls
+          (atom 0)
 
-                        errors
-                        (->> (cons gateway-log
-                                   (filter #(and (.isFile ^File %)
-                                                 (str/ends-with? (.getName ^File %) ".log"))
-                                           (file-seq (io/file home ".vis/logs"))))
-                             (mapcat #(str/split-lines (slurp %)))
-                             (filter #(re-find #"(?i)error|exception|failed" %))
-                             (take-last 20)
-                             (str/join "\n"))]
+          stream
+          @#'native/stream-body
 
-                    (expect registered? (str "native SDK registration did not complete\n" errors))
-                    (expect (#'startup/listening? port))
-                    (doseq [marker markers]
-                      (expect (= "registered" (slurp marker)))))
-                  (finally (when (.isAlive gateway) (#'native/kill-tree! gateway)))))
-           (finally (#'native/delete-tree! home))))))
+          whole
+          @#'native/whole-body]
+
+      (try
+        (spit (io/file home "vis.yml") "{}\n")
+        (spit (io/file packages "cwd.pth") (str (.getCanonicalPath home) "\n"))
+        (let [metadata
+              (io/file packages "editable-0.0.1.dist-info/direct_url.json")]
+
+          (io/make-parents metadata)
+          (spit metadata
+                (json/write-json-str {:dir_info {:editable true}
+                                      :url (str (.toURI (.getCanonicalFile home)))}))
+          (doseq [root [home entries]
+                  :let [shadow (io/file root "blockether/vis/__init__.py")]]
+            (io/make-parents shadow)
+            (spit shadow "raise AssertionError('An import root shadowed the bundled SDK')\n")))
+        (doseq [name names]
+          (spit
+            (io/file entries (str name ".py"))
+            (str
+              "import re\nfrom pathlib import Path\nfrom blockether import vis\n"
+              "assert Path(vis.__file__).parent == Path("
+              (json/write-json-str sdk :escape-slash false)
+              ")\n"
+              "major, minor, patch = map(int, VIS_VERSION.split('.'))\n"
+              "dev = rf'{major}\\.{minor}\\.{patch + 1}\\.dev[0-9]+(\\+dirty)?'\n"
+              "assert VIS_PYTHON_SDK_VERSION == VIS_VERSION or re.fullmatch(dev, VIS_PYTHON_SDK_VERSION)\n"
+              "assert re.fullmatch(r'[0-9a-f]{40}(-dirty)?', VIS_SHA_RELEASE)\n"
+              "assert VIS_PYTHON_RUNTIME_VERSION == "
+              (pr-str runtime-version)
+              "\n"
+              "assert '__vis_registration__' not in globals()\n"
+              "assert '__vis_host_live__' not in globals()\n"
+              "ext = vis.Extension(name="
+              (pr-str name)
+              ", description='Native editable SDK fixture')\n"
+              "def verify() -> str:\n"
+              "    '''Show that the loose extension reached tool registration.'''\n"
+              "    return "
+              (pr-str name)
+              "\n"
+              "ext.tool(verify, name="
+              (pr-str (str/replace name "-" "_"))
+              ")\n")))
+        (let [respond (fn [stream? text]
+                        (if (= 1 (swap! calls inc))
+                          (#'native/python-tool-body code 1 stream?)
+                          ((if stream? stream whole) text)))]
+          (with-redefs-fn {#'native/stream-body #(respond true %)
+                           #'native/whole-body #(respond false %)}
+            (fn []
+              (let [{:keys [server asked port]} (#'native/start-stub-provider! "Registration done")]
+                (try (#'native/overlay! home port)
+                     (let [{:keys [finished? exit output]}
+                           (#'native/run-binary
+                            home
+                            [(.getAbsolutePath ^File (#'native/require-binary))
+                             (str "-Duser.home=" (.getAbsolutePath home)) "--db"
+                             (.getAbsolutePath (io/file home "sessions")) "-p" "--raw"
+                             "Verify both editable extensions."]
+                            180)
+                           tools (#'native/provider-result-messages @asked)]
+
+                       (expect finished? output)
+                       (expect (= 0 exit) output)
+                       (expect (some #(str/includes? % "editable-sdk-first editable-sdk-second")
+                                     tools)
+                               (str output "\nTool results: " (pr-str tools))))
+                     (finally (.stop ^HttpServer server 0)))))))
+        (finally (#'native/delete-tree! home))))))

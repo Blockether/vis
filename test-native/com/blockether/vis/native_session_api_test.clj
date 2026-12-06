@@ -373,7 +373,7 @@
               (expect (str/includes? output "E3 1 1") log)
               ;; E12 needs two finished children; E7 adds none.
               (expect (str/includes? output "E12 2 ['completed', 'completed']") output)
-              (expect (str/includes? output "E7 True PermissionDenied 2") output)
+              (expect (str/includes? output "E7 True NoCall 2") output)
               (expect (= 2 (count (children sid))))
               ;; E8: a model block cannot create or list a session through the SDK.
               (let [before

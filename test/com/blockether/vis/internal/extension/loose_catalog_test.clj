@@ -85,19 +85,27 @@
                                 "default_is_none" false
                                 "type" {"kind" "generic" "name" "list"
                                         "arguments" [{"kind" "scalar" "name" "str"}]}}]}
-            contract {"version" 1 "name" "pages" "tag" "observation"
-                      "description" "Read pages." "signature" "()" "parameters" []
-                      "returns" returns}
+            parameter {"name" "limit" "kind" "positional_only" "required" false
+                       "has_default" true "default_is_none" false "default_source" "10"
+                       "type" {"kind" "scalar" "name" "int"}}
+            contract {"version" 1 "name" "search.pages" "tag" "observation"
+                      "description" "Read pages." "signature" "(limit=10, /)"
+                      "parameters" [parameter] "returns" returns}
             spec (#'worker/registry-spec
                    {:origin :discovered
                     :contract {"name" "fixture" "description" "A fixture."
-                               "tools" [{"id" "pages" "doc" "Read pages." "parameters" []
-                                         "result" true "contract" contract}]}})
+                               "groups" [{"namespace" "search" "methods" [{"id" "pages" "doc" "Read pages."
+                                                                   "parameters" [{"name" "limit" "required" false}]
+                                                                   "result" true "contract" contract}]}]}})
             tool (first (extension/ext-symbols spec))
-            binding (catalog/session-binding (assoc spec ::catalog/package true) tool
-                                             (extension/sandbox-binding spec 'pages) identity)]
+            binding (catalog/session-binding (assoc spec ::catalog/package true :ext/origin :discovered) tool
+                                             (extension/sandbox-binding spec 'search/pages) vector)]
         (expect (document/valid? "symbol" "callable" contract))
-        (expect (= returns (get-in binding [:public-contract "returns"]))))))
+        (expect (= "search/pages" (:id binding)))
+        (expect (= returns (get-in binding [:public-contract "returns"])))
+        (expect (= {"declared_signature" true "parameters" [(dissoc parameter "type" "default_source")]}
+                   (:contract binding)))
+        (expect (= [{"limit" 2}] ((:handler binding) {"limit" 2}))))))
 
 (defdescribe
   loose-discovery

@@ -47,7 +47,11 @@ for kind in ("none", "mapping", "text", "set", "lazy", "subclass"):
     try:
         await sequence_probe_invalid(kind)
     except (TypeError, RuntimeError) as error:
-        assert "must contain a built-in list or tuple" in str(error), str(error)
+        # A package call does not disclose private messages from its extension worker.
+        if hasattr(error, "vis_data"):
+            assert error.vis_data["code"] == "tool_failed", str(error)
+        else:
+            assert "must contain a built-in list or tuple" in str(error), str(error)
     else:
         raise AssertionError("Invalid sequence field accepted")
 
