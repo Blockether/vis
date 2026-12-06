@@ -14,6 +14,7 @@ for name in "$@"; do
     palette-fold-labels) ;;
     palette-team|palette-tools) world=${TUIDIFF_WORLD:-e2e/worlds/palette-tools.json} ;;
     palette-settings) world=${TUIDIFF_WORLD:-e2e/worlds/palette-settings.json} ;;
+    palette-group-settings) world=${TUIDIFF_WORLD:-e2e/worlds/palette-group-settings.json} ;;
     palette-saved-fork) world=${TUIDIFF_WORLD:-e2e/worlds/palette-saved-fork.json} ;;
     extensions) world=${TUIDIFF_WORLD:-e2e/worlds/extensions.json} ;;
     *) exit 2 ;;

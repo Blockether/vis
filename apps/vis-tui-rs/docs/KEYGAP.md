@@ -120,7 +120,7 @@ list in `shell/palette.rs`; adding a row there does not add a dispatcher.
 | `toggle-detail-labels` | `dialogs.clj:9797` | DONE: `keys-palette-fold-labels/palette-labels` and `palette-fold-selected` | DONE: `keys-palette-fold-labels/slash-labels` and `slash-labels-cancelled` |
 | `settings` | `dialogs.clj:9801` | `shell/palette.rs` maps to `open-settings` | DONE: `keys-palette-aliases/slash-settings` |
 | `session-settings` | `dialogs.clj:9802` | DONE: `keys-palette-settings/palette-session-settings` | DONE: `keys-palette-settings/slash-session-settings` |
-| `group-settings` | `dialogs.clj:9806` | DONE: `keys-palette-settings/palette-group-no-group` | DONE: `keys-palette-settings/slash-group-settings-no-group`. The fixture has no group. |
+| `group-settings` | `dialogs.clj:9806` | DONE: `keys-palette-group-settings/palette-group-settings` and `keys-palette-settings/palette-group-no-group` | DONE: `keys-palette-group-settings/slash-group-settings` and `keys-palette-settings/slash-group-settings-no-group`. |
 | `project-settings` | `dialogs.clj:9810` | DONE: `keys-palette-settings/palette-project` | DONE: `keys-palette-settings/slash-project-settings` |
 | `providers` | `dialogs.clj:9814` | DONE: `keys-palette-settings/palette-providers` | DONE: `keys-palette-settings/slash-providers` |
 | `mcp` | `dialogs.clj:9818` | DONE: `keys-palette-settings/palette-mcp` | DONE: `keys-palette-settings/slash-mcp` |
@@ -133,7 +133,7 @@ list in `shell/palette.rs`; adding a row there does not add a dispatcher.
 |---|---|---|
 | Session extension and built-in commands from the gateway (names vary by session). | `client.clj:653`; `screen.clj:1453–1596` | DONE: The gateway owns the catalog. `reload_discards_old_catalog_and_ignores_out_of_order_replies` tests a reload, a nested name, and a late reply. |
 | Top-level and nested local manifest commands; omit unavailable, hidden and non-leaf entries. | `screen.clj:1386–1446` | N/A: `client.clj` reads `slash-cache*`, but does not write to it. There are no local manifest rows to merge. |
-| `/workspace`, `/workspace list`; do not intercept `/workspace new`. | `screen.clj:1638–1657` | N/A: The empty local manifest exposes no navigator intent. Forward the text to the gateway. |
+| `/workspace`, `/workspace list`; do not intercept `/workspace new`. | `screen.clj:1638–1657` | N/A: The empty local manifest exposes no navigator intent. Both clients sent the same workspace inputs to the gateway. |
 | Missing argument prompt, for example `/goal` and `/session-title`; pass explicit arguments to the engine. | `screen.clj:1659–1671` | N/A: The empty local manifest exposes no argument prompt. With the slash token complete, the editor forwards the text with its arguments. `commands_without_local_intent_keep_the_text_for_gateway_submission` checks the draft and submit route. |
 | Extension run key dispatch | `screen.clj:543–585` | DONE: `keys-extensions` runs the gateway binding and keeps the draft. The prefix hints and result notice match in both themes (`68dcbd932`). |
 | Slash filter, PgUp/PgDn, Enter complete and run, Tab completes. | `screen.clj:11579–11610`; `command_suggest.clj:79–89` | `composer/suggest.rs` filters the wire catalog. `composer.rs` handles page movement and completion. `state/session.rs::is_command` handles nested paths. |
