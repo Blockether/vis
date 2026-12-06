@@ -46,3 +46,8 @@ wait-text "QUEUED · 2" 15000
 sleep 500
 tick 100
 snap queue-undo
+wait-text "Space mark" 15000
+keys 2 Enter
+sleep 1500
+tick 100
+snap queue-edit
