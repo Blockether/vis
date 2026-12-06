@@ -181,6 +181,7 @@ pub struct SessionState {
     gap_epoch: u64,
     accepted: BTreeSet<String>,
     cold_seq: Option<u64>,
+    cold_missed_turn: Option<u64>,
     automatic_recovery: bool,
     cold_remaining: u8,
     cold_views: ColdViews,
@@ -255,6 +256,7 @@ impl SessionState {
             gap_epoch: 0,
             accepted: BTreeSet::new(),
             cold_seq: None,
+            cold_missed_turn: None,
             automatic_recovery: false,
             cold_remaining: 0,
             cold_views: ColdViews::default(),
@@ -837,6 +839,7 @@ impl SessionState {
         self.team.begin_attach(changed_epoch);
         self.text = TextBlocks::default();
         self.cold_pending = frame["reset"] == true;
+        self.cold_missed_turn = None;
         self.cold_remaining = if self.cold_pending { COLD_PARTS } else { 0 };
         self.cold_views = ColdViews {
             revision: self.views.revision,
@@ -885,6 +888,9 @@ impl SessionState {
         {
             let generation = active.generation;
             if id.is_none() {
+                if self.cold_pending {
+                    self.cold_missed_turn = Some(generation);
+                }
                 // A direct submit may still be queued. Only the stored row can
                 // tell it apart from a turn that ended while disconnected.
                 self.send(
@@ -1644,12 +1650,12 @@ impl SessionState {
             let mut turn = Turn::from_wire(&row, status);
             let id = turn.id.as_deref();
             let client_id = turn.client_id.as_deref();
-            if self
+            if let Some(active) = self
                 .active_turn
                 .as_ref()
-                .is_some_and(|a| a.turn.matches(id, client_id))
+                .filter(|a| a.turn.matches(id, client_id))
             {
-                if older || !self.cold_pending {
+                if older || self.cold_missed_turn != Some(active.generation) {
                     continue;
                 }
                 // A cold transcript can prove a missed terminal even if the
@@ -1827,6 +1833,7 @@ impl SessionState {
 
     fn finish_cold_baseline(&mut self, out: &mut Update) {
         self.cold_pending = false;
+        self.cold_missed_turn = None;
         if let Some(seq) = self.cold_seq.take() {
             self.recover_held_turns(seq, out);
             let views = self
