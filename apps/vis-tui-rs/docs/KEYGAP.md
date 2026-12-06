@@ -194,7 +194,7 @@ resolve outside the shared verb registry.
 | `C-x s Backspace/Delete` | `input.clj:1038` | DONE: `keys-other/confirm-backspace` and `confirm-navigation`. |
 | `C-x q 1`–`9`, `C-x t 1`–`9` | `input.clj:1038` | PARTIAL: `shell/compose.rs` routes the queue numbers and `shell/surfaces.rs::open_agent` opens team rows. Compare the direct number keys in a world that records delivery and team selection. |
 | Extension chords, subgroups, case, collisions and reserved keys | `keymap.clj:1–489`; `input.clj:1038`; `screen.clj:10854–11504` | PARTIAL: loads and runs the session bindings; `bare_keybinding_command_sends_no_draft_attachments_or_pastes` checks the request. Need a PTY replay with extension bindings. |
-| `C-c`: clear draft, or exit if empty | `input.clj:1141` | PARTIAL: `keys-other/clear-draft` compares draft clearing. Exit with an empty draft still needs a PTY check. |
+| `C-c`: clear draft, or exit if empty | `input.clj:1141` | DONE: `keys-other/clear-draft` compares draft clearing. `abort_and_ctrl_c_stop_a_turn_without_clearing_a_dirty_prompt` checks the exit signal for an empty draft, which has no screen effect. |
 | `C-g` / Esc: cancel active mode; otherwise clear draft or interrupt | `input.clj:78,1141`; `screen.clj:11686–11708` | `terminal.rs::normalize_abort` → current owner; `composer.rs` for draft/turn |
 | `C-o`: cycle visible areas | `screen.clj:11702–11709` | `shell.rs::update` |
 | `C-l`, `M->`, `C-End`; `M-<`; PgUp/PgDn, `M-v`/`C-v` | `input.clj:1141` | `composer.rs` → `shell/runtime.rs::command` for transcript recenter, endpoints and viewport-relative paging |
