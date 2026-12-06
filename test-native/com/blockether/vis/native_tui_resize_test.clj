@@ -13,7 +13,7 @@
            (java.net InetSocketAddress)
            (java.lang ProcessBuilder$Redirect ProcessHandle)
            (java.util UUID)
-           (java.util.concurrent LinkedBlockingQueue TimeUnit)))
+           (java.util.concurrent CountDownLatch LinkedBlockingQueue TimeUnit)))
 
 (defn- image-attachments
   []
@@ -85,7 +85,7 @@
     {"attached" attached "detached" (vec detach) "missing" []}))
 
 (defn- start-gateway-stub!
-  [& [slow-model? requests clipboard? images prose?]]
+  [& [model-gate requests clipboard? images prose?]]
   (let [server
         (HttpServer/create (InetSocketAddress. "127.0.0.1" 0) 0)
 
@@ -105,9 +105,18 @@
                               (slurp (.getRequestBody exchange)))]
 
                 (when requests (swap! requests conj [method path request]))
-                (when (and slow-model? (= "PATCH" method) (str/ends-with? path "/model"))
-                  (Thread/sleep 5000))
+                (when (and model-gate (= "PATCH" method) (str/ends-with? path "/model"))
+                  (.countDown ^CountDownLatch (:started model-gate))
+                  (.await ^CountDownLatch (:finished model-gate) 20 TimeUnit/SECONDS))
                 (cond
+                  (and model-gate (= "GET" method) (= "/test/model-patch" path))
+                  (.sendResponseHeaders exchange
+                                        (if (.await ^CountDownLatch (:started model-gate)
+                                                    8 TimeUnit/SECONDS)
+                                          204
+                                          504)
+                                        -1)
+
                   (and (= "GET" method) (= "/v1/attach" path))
                   (stream-attach! exchange streams)
 
@@ -210,8 +219,11 @@
       (let [requests
             (atom [])
 
+            model-gate
+            (when model-key {:started (CountDownLatch. 1) :finished (CountDownLatch. 1)})
+
             server
-            (start-gateway-stub! (some? model-key)
+            (start-gateway-stub! model-gate
                                  requests
                                  clipboard?
                                  (when (= "images" mode) (image-attachments))
@@ -261,7 +273,8 @@
                              (.destroyForcibly child)))
                          (.destroyForcibly process)
                          (.waitFor process 5 TimeUnit/SECONDS)))))
-          (finally (.stop server 0)
+          (finally (when model-gate (.countDown ^CountDownLatch (:finished model-gate)))
+                   (.stop server 0)
                    (.shutdownNow ^java.util.concurrent.ExecutorService (.getExecutor server))))))))
 
 (defdescribe native-tui-resize-test

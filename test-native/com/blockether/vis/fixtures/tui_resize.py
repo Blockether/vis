@@ -14,7 +14,9 @@ import sys
 import tempfile
 import termios
 import time
+import urllib.request
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 
@@ -181,12 +183,20 @@ def check_resize(binary, home, gateway, mode=None):
         return expected in output
 
     def await_bottom(
-        timeout, highlighting=False, text=None, copied=None, background=None, idle=False
+        timeout,
+        highlighting=False,
+        text=None,
+        copied=None,
+        background=None,
+        idle=False,
+        ready=None,
     ):
         nonlocal pending, cursor_row, cursor_col, output
         deadline = time.monotonic() + timeout
         seen_rows = set()
         while time.monotonic() < deadline:
+            if ready is not None and ready.done():
+                return ready.result()
             if (
                 background is not None
                 and b"\x1b]11;rgb:" + background + b"\x07" in output
@@ -243,11 +253,14 @@ def check_resize(binary, home, gateway, mode=None):
                 and not highlighting
                 and background is None
                 and not idle
+                and ready is None
                 and rows in seen_rows
             ):
                 return
         if idle:
             return
+        if ready is not None:
+            raise AssertionError("The gateway did not receive the model PATCH.")
         if background is not None:
             sent_backgrounds = re.findall(rb"\x1b]11;rgb:([^\x07]+)\x07", output)
             raise AssertionError(
@@ -521,6 +534,13 @@ def check_resize(binary, home, gateway, mode=None):
             if model_key == "c":
                 await_bottom(8, text=b"Session model")
                 os.write(master, b"\x1b[B\r")
+            # Keep the PATCH open until the test ends. Check input only after it starts.
+            def wait_for_patch():
+                with urllib.request.urlopen(f"http://{gateway}/test/model-patch", timeout=10):
+                    pass
+
+            with ThreadPoolExecutor(max_workers=1) as worker:
+                await_bottom(10, ready=worker.submit(wait_for_patch))
             os.write(master, b"responsive-marker")
             await_bottom(2, text=b"responsive-marker")
             print(
