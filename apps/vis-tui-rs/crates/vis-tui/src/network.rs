@@ -50,6 +50,12 @@ pub enum Feature {
     Mutate(vis_tui_wire::navigator::Mutation),
     Settings(settings::Effect, Option<String>),
     Models(String),
+    PickFiles {
+        sid: String,
+        root: std::path::PathBuf,
+    },
+    AttachFiles(crate::shell::attachment_keys::Selection),
+    OpenSessionImage(std::path::PathBuf),
     RunKeybinding {
         sid: String,
         extension: String,
@@ -102,11 +108,6 @@ pub enum Feature {
         sid: String,
         row: media::artifact_inspector::Row,
     },
-    AttachmentPicker {
-        sid: String,
-        workspace: std::path::PathBuf,
-    },
-    StageAttachments(super::shell::attachments::Stage),
     OpenMcpApp {
         sid: String,
         iteration: String,
@@ -147,6 +148,14 @@ pub enum FeatureReply {
     Automations(crate::shell::automations::Reply),
     Settings(Result<settings::runtime::Reply, String>),
     Models(String, Vec<settings::provider::ModelEntry>),
+    FilePicker {
+        sid: String,
+        result: Option<crate::shell::attachment_keys::FilePicker>,
+    },
+    FilesAttached {
+        sid: String,
+        result: crate::composer::attachments::Admission,
+    },
     Keybinding {
         sid: String,
         label: String,
@@ -196,8 +205,6 @@ pub enum FeatureReply {
         sid: String,
         result: Result<Option<(std::path::PathBuf, bool)>, &'static str>,
     },
-    AttachmentPicker(String, Option<super::shell::attachments::PickerSession>),
-    StagedAttachments(String, crate::composer::attachments::Admission),
     LocalNotice(Message),
     Media(Option<media::MediaMsg>),
 }
@@ -226,6 +233,18 @@ impl Feature {
                     .await
                     .map_err(error),
             ),
+            Self::PickFiles { sid, root } => {
+                let result = crate::shell::attachment_keys::load(client, &sid, root).await;
+                FeatureReply::FilePicker { sid, result }
+            }
+            Self::OpenSessionImage(path) => {
+                FeatureReply::Written(crate::shell::attachment_keys::open_picture(path).await)
+            }
+            Self::AttachFiles(selection) => {
+                let sid = selection.sid.clone();
+                let result = selection.admit().await;
+                FeatureReply::FilesAttached { sid, result }
+            }
             Self::Models(sid) => {
                 let entries = settings::runtime::session_model_entries(client, &sid).await;
                 FeatureReply::Models(sid, entries)
@@ -422,39 +441,6 @@ impl Feature {
                 let downloads = crate::shell::paths::saved_artifacts_dir();
                 let result = media::open_artifact(client, &sid, &row, downloads).await;
                 FeatureReply::ArtifactOpened { sid, result }
-            }
-            Self::AttachmentPicker { sid, workspace } => {
-                let picker = match client.capabilities().await {
-                    Ok(capabilities) => {
-                        let paths = client
-                            .suggest_files(&sid, "", 1000)
-                            .await
-                            .unwrap_or_default()
-                            .into_iter()
-                            .map(|row| row.name)
-                            .collect();
-                        let held_sid = sid.clone();
-                        tokio::task::spawn_blocking(move || {
-                            super::shell::attachments::PickerSession::new(
-                                held_sid,
-                                workspace,
-                                &capabilities,
-                                paths,
-                            )
-                        })
-                        .await
-                        .ok()
-                    }
-                    Err(_) => None,
-                };
-                FeatureReply::AttachmentPicker(sid, picker)
-            }
-            Self::StageAttachments(stage) => {
-                let sid = stage.picker.sid.clone();
-                let admission = tokio::task::spawn_blocking(move || stage.run())
-                    .await
-                    .unwrap_or_default();
-                FeatureReply::StagedAttachments(sid, admission)
             }
             Self::ReorderProjectSession { id, delta } => {
                 let reordered = client.reorder_project_session(&id, delta).await;

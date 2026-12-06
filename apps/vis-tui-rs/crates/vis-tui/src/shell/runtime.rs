@@ -20,7 +20,7 @@ use crate::{
     },
     dialogs::{self, Dialog, DialogsMsg, DialogsState, Key, Modal, Painted, Pointer},
     live_views::LiveViewsState,
-    media::{self, MediaMsg, MediaState, artifact_inspector::InspectorMsg},
+    media::{self, MediaMsg, MediaState},
     navigator::{NavigatorState, browser::BrowserState, modal::Intent},
     network::Feature,
     settings::{SettingsState, startup},
@@ -31,7 +31,6 @@ use crate::{
 #[derive(Default)]
 pub struct Runtime {
     pub prompt: Prompt,
-    pub(super) attachment_picker: Option<super::attachments::PickerSession>,
     pub dialogs: DialogsState,
     pub browser: BrowserState,
     pub navigator: NavigatorState,
@@ -70,6 +69,7 @@ pub struct Runtime {
     inspector_session: Option<String>,
     pub cell_size: crate::media::terminal_image::Pixels,
     pub native_images: bool,
+    pub(super) file_picker: Option<super::attachment_keys::FilePicker>,
     pub show_details: bool,
     pub(super) automation: super::automations::State,
     pub(super) now_ms: u64,
@@ -375,14 +375,9 @@ impl Runtime {
                         input.command = item.id.as_str().map(str::to_owned);
                     }
                     dialogs::Effect::QueryChanged { id, query }
-                        if id == super::attachments::PICKER =>
+                        if id == super::attachment_keys::ID =>
                     {
-                        input.merge(self.attachment_query(query));
-                    }
-                    dialogs::Effect::Finished { id, result }
-                        if id == super::attachments::PICKER =>
-                    {
-                        input.merge(self.attachment_selection(result));
+                        self.attachment_query(query);
                     }
                     dialogs::Effect::CustomKey { id, key } if id == "help" => self.help_key(key),
                     dialogs::Effect::CustomKey { id, key } if id == "media" => {
@@ -395,6 +390,7 @@ impl Runtime {
                         self.task_log = None;
                     }
                     dialogs::Effect::Finished { id, .. } if id == "media" => {
+                        self.inspector_session = None;
                         media::update(&mut self.media, MediaMsg::Close);
                     }
                     dialogs::Effect::CustomKey { id, key } => {
@@ -898,8 +894,9 @@ impl Runtime {
                 }
                 None
             }
-            "pick-file" => return self.pick_attachments(app),
-            "focus-attachments" | "view-images" | "open-newest-image" => return self.inspect(app),
+            "pick-file" => return self.pick_files(session),
+            "focus-attachments" => return self.inspect(app),
+            "view-images" | "open-newest-image" => return self.image_key(session, verb),
             "toggle-zen-mode" => {
                 self.zen = !self.zen;
                 None
@@ -981,6 +978,7 @@ impl Runtime {
         match action {
             Action::Help => self.open_help(),
             Action::Background => return self.open_background(false),
+            Action::Queue(action) => return self.queue_click(app, action),
             Action::Toast { id, action } => return self.toast_input(&id, action, now),
             Action::Live { id, action } => {
                 if let Some(sid) = sid {

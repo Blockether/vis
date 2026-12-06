@@ -442,6 +442,9 @@ impl Runtime {
     }
 
     pub fn finish_dialog(&mut self, id: &str, result: DialogResult) -> Input {
+        if id == super::attachment_keys::ID {
+            return self.finish_file_picker(result);
+        }
         if id == super::team_picker::ID {
             return self.finish_agent_team(result);
         }
@@ -528,26 +531,6 @@ impl Runtime {
     pub fn feature_reply(&mut self, app: &App, reply: FeatureReply, now: u64) -> Input {
         use navigator::Reply;
         match reply {
-            FeatureReply::AttachmentPicker(sid, picker) => {
-                if app
-                    .active_session()
-                    .is_some_and(|session| session.id == sid)
-                {
-                    self.attachment_picker_reply(picker)
-                } else {
-                    Input::default()
-                }
-            }
-            FeatureReply::StagedAttachments(sid, admission) => {
-                if app
-                    .active_session()
-                    .is_some_and(|session| session.id == sid)
-                {
-                    self.attachment_admission(admission)
-                } else {
-                    Input::default()
-                }
-            }
             FeatureReply::LocalNotice(message) => Input {
                 messages: vec![message],
                 repaint: true,
@@ -654,6 +637,10 @@ impl Runtime {
                     repaint: true,
                     ..Input::default()
                 }
+            }
+            FeatureReply::FilePicker { sid, result } => self.show_file_picker(app, &sid, result),
+            FeatureReply::FilesAttached { sid, result } => {
+                self.files_attached(app, &sid, result, now)
             }
             FeatureReply::Models(sid, entries) => {
                 dialogs::update(

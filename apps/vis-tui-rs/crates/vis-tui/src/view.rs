@@ -318,6 +318,18 @@ impl Features for PromptView<'_> {
                                 settings::dialog::paint(layout, buf, &runtime.settings, palette)
                             }
                             "media" => {
+                                if let media::Surface::Inspector(inspector) = &runtime.media.surface
+                                {
+                                    let mut hints =
+                                        vec![("↑/↓", "move"), ("Enter", "read"), ("o", "external")];
+                                    if inspector.rows.iter().any(|row| {
+                                        row.source == media::artifact_inspector::Source::Staged
+                                    }) {
+                                        hints.push(("Del", "remove"));
+                                    }
+                                    hints.push(("Esc", "close"));
+                                    dialogs::render_hint_bar(layout, buf, palette, &hints);
+                                }
                                 media::render(layout.content, buf, &runtime.media, palette);
                                 if modal.host.content_height.is_some()
                                     && let media::Surface::Inspector(inspector) =
