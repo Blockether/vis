@@ -30,6 +30,7 @@ pub enum Action {
     Row(Control),
     Minimize,
     Restore,
+    OpenViewer,
     Close,
     Fold,
     Tab(String),
@@ -895,7 +896,7 @@ pub fn inline(area: Rect, buffer: &mut Buffer, pane: &Pane, palette: &dyn Palett
     Some(Hit {
         area: rect(col, y, sw),
         id: pane.id().into(),
-        action: Action::Close,
+        action: Action::OpenViewer,
     })
 }
 

@@ -474,6 +474,7 @@ impl Runtime {
             paint::Action::Restore | paint::Action::Row(Control::Restore) => {
                 LiveViewsMsg::Restore(id)
             }
+            paint::Action::OpenViewer => LiveViewsMsg::OpenViewer(id),
             paint::Action::Close => {
                 if state
                     .panes
@@ -918,5 +919,20 @@ mod tests {
         let result = pane.settlement.as_ref().unwrap();
         assert_eq!(result.reason, "complete");
         assert_eq!(result.artifact_id.as_deref(), Some("a"));
+
+        let area = Rect::new(0, 0, 80, 1);
+        let palette = vis_tui_theme::Theme::all().next().unwrap();
+        let hit = paint::inline(area, &mut Buffer::empty(area), pane, palette).unwrap();
+        runtime.live_click("session", hit.id, hit.action);
+        let pane = &runtime.live["session"].panes[0];
+        assert!(pane.viewer);
+        assert!(!pane.dormant());
+        runtime.live_click("session", "v".into(), paint::Action::Close);
+        let pane = &runtime.live["session"].panes[0];
+        assert!(pane.dormant());
+        assert_eq!(
+            pane.settlement.as_ref().unwrap().artifact_id.as_deref(),
+            Some("a")
+        );
     }
 }
