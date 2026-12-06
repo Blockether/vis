@@ -53,7 +53,8 @@ pub struct Client {
     http: reqwest::Client,
     target: Target,
     version: &'static str,
-    lease: OnceCell<String>,
+    lease: Mutex<Option<String>>,
+    lease_registration: tokio::sync::Mutex<()>,
     etags: Mutex<HashMap<Url, (HeaderValue, Value)>>,
     capabilities: OnceCell<Value>,
     unanswered_creates: Mutex<HashMap<String, Value>>,
@@ -74,7 +75,8 @@ impl Client {
             http,
             target,
             version,
-            lease: OnceCell::new(),
+            lease: Mutex::default(),
+            lease_registration: tokio::sync::Mutex::default(),
             etags: Mutex::default(),
             capabilities: OnceCell::new(),
             unanswered_creates: Mutex::default(),
@@ -128,7 +130,7 @@ impl Client {
                 .header("X-Vis-Client-Pid", std::process::id())
                 .header("Accept-Encoding", "identity");
         }
-        if let Some(id) = self.lease.get() {
+        if let Some(id) = self.lease.lock().unwrap().as_ref() {
             req = req.header("X-Vis-Client-Id", id);
         }
         req
@@ -248,35 +250,51 @@ impl Client {
         Ok(health)
     }
 
-    pub(crate) async fn ensure_lease(&self) -> Result<&str, Error> {
-        Ok(self
-            .lease
-            .get_or_try_init(|| async {
-                let body = ClientLeaseRequest {
-                    kind: Some("tui-client".into()),
-                    pid: self
-                        .target
-                        .is_local()
-                        .then(|| i64::from(std::process::id())),
-                    name: None,
-                };
-                let lease: ClientLease = self
-                    .json(
-                        self.request(Method::POST, "/v1/clients").json(&body),
-                        COLD_WAIT,
-                    )
-                    .await?;
-                if lease.client_id.is_empty() {
-                    return Err(Error::NoLease);
-                }
-                Ok(lease.client_id)
-            })
-            .await?)
+    pub(crate) async fn ensure_lease(&self) -> Result<(), Error> {
+        let _registration = self.lease_registration.lock().await;
+        if self.lease.lock().unwrap().is_some() {
+            return Ok(());
+        }
+        let body = ClientLeaseRequest {
+            kind: Some("tui-client".into()),
+            pid: self
+                .target
+                .is_local()
+                .then(|| i64::from(std::process::id())),
+            name: None,
+        };
+        let lease: ClientLease = self
+            .json(
+                self.request(Method::POST, "/v1/clients").json(&body),
+                COLD_WAIT,
+            )
+            .await?;
+        if lease.client_id.is_empty() {
+            return Err(Error::NoLease);
+        }
+        *self.lease.lock().unwrap() = Some(lease.client_id);
+        Ok(())
+    }
+
+    pub(crate) fn forget_unknown_lease(&self, response: &Response) -> bool {
+        let Some(rejected) = response
+            .headers()
+            .get(UNKNOWN_LEASE_HEADER)
+            .and_then(|header| header.to_str().ok())
+        else {
+            return false;
+        };
+        let mut lease = self.lease.lock().unwrap();
+        if lease.as_deref() == Some(rejected) {
+            *lease = None;
+        }
+        true
     }
 
     pub async fn release(&self) -> Result<(), Error> {
-        if let Some(id) = self.lease.get() {
-            let path = format!("/v1/clients/{}", encoded(id));
+        let lease = self.lease.lock().unwrap().clone();
+        if let Some(id) = lease {
+            let path = format!("/v1/clients/{}", encoded(&id));
             let _: ClientRelease = self
                 .json(self.request(Method::DELETE, &path), READ_WAIT)
                 .await?;

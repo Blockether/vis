@@ -57,7 +57,7 @@ impl LiveProgress {
                     received_ms: p.received_ms,
                 }),
             agent: agent.into(),
-            steps: turn.trace.len(),
+            steps: last.map_or(0, |entry| entry.position.saturating_add(1)),
             cancelling,
             retry: last.and_then(|entry| entry.error.clone()),
             fallback,
@@ -285,5 +285,29 @@ fn wait_clock(ms: u64) -> String {
         format!("{s}s")
     } else {
         format!("{}m {}s", s / 60, s % 60)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::{TurnStatus, iteration::IterationEntry};
+
+    #[test]
+    fn a_running_snapshot_names_the_iteration_instead_of_counting_rows() {
+        let mut turn = Turn::from_wire(&serde_json::json!({"turn_id":"t"}), TurnStatus::Running);
+        turn.trace.push(IterationEntry {
+            position: 2,
+            progress: Some(crate::state::iteration::Progress {
+                phase: ProgressPhase::RunningBlock,
+                data: Value::Null,
+                received_ms: 0,
+            }),
+            ..IterationEntry::default()
+        });
+        assert_eq!(
+            LiveProgress::turn(&turn, "Vis", false).phase(),
+            "Vis is running code (iter 3)"
+        );
     }
 }

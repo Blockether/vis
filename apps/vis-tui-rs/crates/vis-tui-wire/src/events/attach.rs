@@ -673,6 +673,10 @@ async fn one_feed(
             }),
         );
     }
+    // A restarted gateway can accept HTTP but close this SSE before stream.ready.
+    if client.forget_unknown_lease(&response) {
+        return Err(Error::Unavailable);
+    }
     let mut reader = Reader::new(response);
     let ready = timeout(OPEN_WAIT, reader.next())
         .await
@@ -1057,6 +1061,7 @@ mod tests {
     }
 
     mod attach_control_reconnect;
+    mod recovery_wire;
 
     #[test]
     fn replacements_use_a_higher_id_without_a_detach() {

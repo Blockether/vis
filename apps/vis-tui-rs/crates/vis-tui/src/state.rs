@@ -646,11 +646,6 @@ impl App {
             }
             return;
         }
-        if self.tab_count() >= 8 {
-            self.status = "Too many open tabs".into();
-            out.repaint = true;
-            return;
-        }
         self.next_epoch = self.next_epoch.wrapping_add(1);
         let model = self
             .models

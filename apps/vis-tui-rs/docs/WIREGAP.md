@@ -225,8 +225,11 @@ or a session notice; silent best-effort reads and writes are called out below.
 one stream ID and session limit in `stream.ready`. The client sends the active
 tab first and keeps other open tabs in order of last use. A replacement uses
 a higher attach ID without a detach. Fleet data does not advance a session
-sequence. A failed control write, including HTTP 413, closes the connection.
-The next connection reads the advertised limit again.
+sequence. A control refusal (HTTP 400, 409, or 413) retries on the same
+stream with a higher attach ID. A missing stream (HTTP 404) opens a new one.
+If the gateway rejects the client lease before `stream.ready`, the client
+gets a new lease and opens a new stream. The next connection reads the
+advertised limit again.
 
 The reducer applies the missed rows and the snapshot at sequence S before
 later events. It folds paint deltas in batches of at most 80 ms. Lifecycle

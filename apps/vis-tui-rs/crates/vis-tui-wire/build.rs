@@ -223,6 +223,14 @@ fn main() {
         .as_str()
         .unwrap();
     writeln!(output, "pub const HEALTH_OK: &str = {health_ok:?};").unwrap();
+    let unknown_lease = gateway["x-vis-client-lease"]["unknown_header"]
+        .as_str()
+        .unwrap();
+    writeln!(
+        output,
+        "pub const UNKNOWN_LEASE_HEADER: &str = {unknown_lease:?};"
+    )
+    .unwrap();
     let terminals: Vec<_> = gateway["$defs"]["session_event_type"]["oneOf"]
         .as_array()
         .unwrap()

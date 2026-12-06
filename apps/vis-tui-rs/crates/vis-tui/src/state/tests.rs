@@ -1593,8 +1593,155 @@ fn the_transcript_keeps_gateway_window_order_when_positions_repeat() {
 }
 
 #[test]
-fn a_cold_read_parks_trace_only_for_rows_in_the_mirror() {
+fn elided_queue_rows_and_starts_use_separate_recovery_paths() {
     let mut app = open();
+    snapshot(
+        &mut app,
+        1,
+        json!({"epoch":"same","seq":5,"reset":false,"missed":[],"turn":null}),
+    );
+    let queue_mark = |app: &mut App, kind: &str, seq| {
+        push(
+            app,
+            json!({"type":"event.elided","reason":"frame_size","event_type":kind,"turn_id":"queued","seq":seq}),
+            seq * 100,
+        )
+    };
+    for (kind, seq, expected) in [("turn.queued", 6, 1), ("turn.queued.deleted", 7, 0)] {
+        let mark = queue_mark(&mut app, kind, seq);
+        assert!(mark.effects.iter().any(|e| matches!(
+            e,
+            Effect::Applied(Ack {
+                resume: ResumeStatus::Blocked,
+                ..
+            })
+        )));
+        let read = request(&mark);
+        assert!(matches!(&read, SessionRequest::Repair(base) if base.queue_only));
+        let rows = if expected == 1 {
+            json!([{"turn_id":"queued","request":"Full stored request"}])
+        } else {
+            json!([])
+        };
+        let out = reply(&mut app, read, Ok(json!({"turns":rows})), seq * 100 + 1);
+        assert_eq!(session(&app).queue.rows.len(), expected);
+        assert!(out.effects.iter().any(|e| matches!(
+            e,
+            Effect::Applied(Ack {
+                resume: ResumeStatus::Ready,
+                ..
+            })
+        )));
+    }
+    let mark = push(
+        &mut app,
+        json!({"type":"event.elided","reason":"frame_size","event_type":"turn.started","turn_id":"running","seq":8}),
+        800,
+    );
+    assert!(mark.effects.iter().any(|e| matches!(
+        e,
+        Effect::Applied(Ack {
+            resume: ResumeStatus::Recover,
+            ..
+        })
+    )));
+    assert!(
+        !mark
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::Session { .. }))
+    );
+    let cold = snapshot(
+        &mut app,
+        2,
+        json!({"epoch":"same","seq":9,"reset":true,"turn":{
+            "turn_id":"running","iteration":1,"is_truncated":false,"frames":[
+                {"type":"turn.started","seq":8,"turn_id":"running","request":"Stored start"},
+                {"type":"turn.progress","seq":9,"turn_id":"running","iteration":1,"progress":"running-block"}
+            ]
+        }}),
+    );
+    assert_eq!(
+        session(&app).active_turn.as_ref().unwrap().turn.request,
+        "Stored start"
+    );
+    assert!(cold.effects.iter().any(|effect| matches!(
+        effect,
+        Effect::Session { request: SessionRequest::Repair(base), .. } if !base.queue_only
+    )));
+}
+
+#[test]
+fn a_sibling_start_with_equal_words_does_not_claim_a_local_submit() {
+    let mut app = open();
+    snapshot(
+        &mut app,
+        1,
+        json!({"epoch":"same","seq":5,"reset":false,"missed":[],"turn":null}),
+    );
+    draft(&mut app, "Same words");
+    let submit = request(&scoped(
+        &mut app,
+        SessionMsg::Submit {
+            client_id: "mine".into(),
+            now_ms: 110,
+        },
+    ));
+    push(
+        &mut app,
+        json!({"type":"turn.started","turn_id":"sibling","idempotency_key":"theirs","request":"Same words","seq":6}),
+        120,
+    );
+    assert!(
+        session(&app)
+            .active_turn
+            .as_ref()
+            .unwrap()
+            .turn
+            .id
+            .is_none()
+    );
+    reply(
+        &mut app,
+        submit,
+        Ok(json!({"turn_id":"local","status":"running"})),
+        130,
+    );
+    assert_eq!(
+        session(&app)
+            .active_turn
+            .as_ref()
+            .unwrap()
+            .turn
+            .id
+            .as_deref(),
+        Some("local")
+    );
+}
+
+#[test]
+fn a_cold_read_parks_trace_only_for_rows_in_the_mirror() {
+    check_parked_read("iteration.completed");
+}
+
+#[test]
+fn a_cold_read_requests_an_elided_terminal_only_for_a_held_row() {
+    check_parked_read("turn.completed");
+}
+
+fn check_parked_read(kind: &str) {
+    let mut app = open();
+    reply(
+        &mut app,
+        SessionRequest::History {
+            offset: 0,
+            limit: 1,
+        },
+        Ok(json!({"turns":[
+            {"turn_id":"in-window","status":"completed","request":"Held row"}
+        ]})),
+        1,
+    );
     snapshot(
         &mut app,
         1,
@@ -1603,7 +1750,7 @@ fn a_cold_read_parks_trace_only_for_rows_in_the_mirror() {
     for (seq, id) in [(6, "in-window"), (7, "out-of-window")] {
         let gap = push(
             &mut app,
-            json!({"type":"event.elided","event_type":"iteration.completed","turn_id":id,"seq":seq}),
+            json!({"type":"event.elided","event_type":kind,"turn_id":id,"seq":seq}),
             100,
         );
         assert!(gap.effects.iter().any(|e| matches!(
@@ -1633,9 +1780,7 @@ fn a_cold_read_parks_trace_only_for_rows_in_the_mirror() {
     let complete = reply(
         &mut app,
         baseline,
-        Ok(json!({"history":{"turns":[
-        {"turn_id":"in-window","status":"completed","request":"Held row"}
-    ]}, "queue":{"turns":[]}, "live":[],"apps":[], "input":[]})),
+        Ok(json!({"history":{"turns":[]}, "queue":{"turns":[]}, "live":[],"apps":[], "input":[]})),
         200,
     );
     assert!(complete.effects.iter().any(|e| matches!(
@@ -2061,4 +2206,100 @@ fn submit_refusal_does_not_repeat_the_write_or_hide_gateway_text() {
         turn.content[0]["message"],
         "ERROR: Check the selected model."
     );
+}
+
+#[test]
+fn a_saved_tab_opens_past_the_new_tab_limit() {
+    let mut app = App::new(None);
+    for i in 1..=24 {
+        app.reduce(Message::Opened(row(&format!("saved-{i}"))));
+    }
+    let update = app.reduce(Message::Opened(row("saved-25")));
+    assert_eq!(app.tabs().count(), 25);
+    assert_eq!(app.active_session().unwrap().id, "saved-25");
+    assert!(
+        update
+            .effects
+            .iter()
+            .rev()
+            .find_map(|effect| match effect {
+                Effect::Subscribe(watches) =>
+                    Some(watches.len() == 25 && watches[0].session == "saved-25"),
+                _ => None,
+            })
+            .unwrap()
+    );
+}
+
+#[test]
+fn older_history_reads_from_the_oldest_offset_down_to_explicit_zero() {
+    let mut app = open();
+    let make_page = |offset, limit| {
+        json!({
+            "turns": (offset..offset + limit).map(|i| json!({
+                "turn_id": format!("turn-{i}"), "request": format!("Prompt {i:03}"),
+                "status":"completed"
+            })).collect::<Vec<_>>(),
+            "offset": offset, "has_more": offset > 0, "total":96
+        })
+    };
+    let start = snapshot(
+        &mut app,
+        1,
+        json!({"epoch":"same","seq":0,"reset":true,"turn":null}),
+    );
+    let repair = start
+        .effects
+        .into_iter()
+        .find_map(|effect| match effect {
+            Effect::Session {
+                request: request @ SessionRequest::Repair(_),
+                ..
+            } => Some(request),
+            _ => None,
+        })
+        .unwrap();
+    reply(
+        &mut app,
+        repair,
+        Ok(json!({
+            "history":make_page(86,10),"queue":{"turns":[]},"live":[],"input":[],"apps":[]
+        })),
+        100,
+    );
+    let older = |app: &mut App| {
+        scoped(app, SessionMsg::ReadOlder)
+            .effects
+            .into_iter()
+            .find_map(|effect| match effect {
+                Effect::Session {
+                    request: request @ SessionRequest::History { .. },
+                    ..
+                } => Some(request),
+                _ => None,
+            })
+    };
+    for (offset, limit) in [
+        (76, 10),
+        (66, 10),
+        (56, 10),
+        (46, 10),
+        (36, 10),
+        (26, 10),
+        (16, 10),
+        (6, 10),
+        (0, 6),
+    ] {
+        let request = older(&mut app).unwrap();
+        assert!(
+            matches!(request, SessionRequest::History { offset: got, limit: take } if got == offset && take == limit),
+            "{request:?}"
+        );
+        reply(&mut app, request, Ok(make_page(offset, limit)), 101);
+    }
+    assert!(older(&mut app).is_none());
+    let turns = session(&app).transcript_turns();
+    assert_eq!(turns.len(), 96);
+    assert_eq!(turns.first().unwrap().request, "Prompt 000");
+    assert_eq!(turns.last().unwrap().request, "Prompt 095");
 }

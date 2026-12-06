@@ -1267,7 +1267,7 @@ async fn read_or_write(
             let (history, queue, live, input, apps) = tokio::join!(
                 part(
                     base.needs(RepairPart::History),
-                    client.state_transcript(id, 0, 10)
+                    client.state_transcript(id, None, 10)
                 ),
                 part(base.needs(RepairPart::Queue), client.state_queued_turns(id)),
                 part(base.needs(RepairPart::Live), client.state_views(id, false)),
@@ -1277,7 +1277,7 @@ async fn read_or_write(
             Ok(json!({"history":history, "queue":queue, "live":live, "input":input, "apps":apps}))
         }
         SessionRequest::History { offset, limit } => {
-            client.state_transcript(id, *offset, *limit).await
+            client.state_transcript(id, Some(*offset), *limit).await
         }
         SessionRequest::Submit { row, .. } => client.state_submit(id, &request_body(row)).await,
         SessionRequest::Queue(command) => match command {

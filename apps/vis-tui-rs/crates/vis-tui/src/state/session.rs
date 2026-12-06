@@ -140,7 +140,7 @@ pub struct SessionState {
     earlier_reading: bool,
     truncated_step: Option<usize>,
     last_stream_ms: Option<u64>,
-    offset: u64,
+    oldest_offset: Option<u64>,
     history_loaded: bool,
     limits_revision: BTreeMap<String, u64>,
     limits_poll: Option<(String, u64)>,
@@ -212,7 +212,7 @@ impl SessionState {
             earlier_reading: false,
             truncated_step: None,
             last_stream_ms: None,
-            offset: 0,
+            oldest_offset: None,
             history_loaded: false,
             limits_revision: BTreeMap::new(),
             limits_poll: None,
@@ -503,13 +503,17 @@ impl SessionState {
             }
             SessionMsg::RestoreOwnedQueue => self.restore_owned_queue(out),
             SessionMsg::ReadOlder => {
-                if self.has_older && !self.reading_older {
+                if self.has_older
+                    && !self.reading_older
+                    && let Some(oldest) = self.oldest_offset.filter(|offset| *offset > 0)
+                {
                     self.reading_older = true;
+                    let limit = HISTORY_PAGE_SIZE.min(oldest);
                     self.send(
                         out,
                         SessionRequest::History {
-                            offset: self.offset,
-                            limit: HISTORY_PAGE_SIZE,
+                            offset: oldest - limit,
+                            limit,
                         },
                     );
                 }
@@ -1439,12 +1443,10 @@ impl SessionState {
                 self.history_loaded = true;
             }
         }
-        if older || !self.history_loaded || self.offset == 0 {
-            self.has_older = page["has_more"] == true;
-            self.offset = page["offset"]
-                .as_u64()
-                .unwrap_or_default()
-                .saturating_add(rows.len() as u64);
+        if older || self.oldest_offset.is_none() {
+            let offset = page["offset"].as_u64().unwrap_or_default();
+            self.oldest_offset = Some(offset);
+            self.has_older = offset > 0 && page["has_more"] == true;
         }
         let was_blocked = self.resume_blocked();
         let mut window = Vec::new();

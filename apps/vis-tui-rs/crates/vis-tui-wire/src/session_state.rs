@@ -336,14 +336,14 @@ impl Client {
     pub async fn state_transcript(
         &self,
         id: &str,
-        offset: u64,
+        offset: Option<u64>,
         limit: u64,
     ) -> Result<Value, Error> {
         let mut req = self
             .request(Method::GET, &path(id, "/transcript"))
             .query(&[("limit", limit)])
             .query(&[("attachments", "descriptors")]);
-        if offset != 0 {
+        if let Some(offset) = offset {
             req = req.query(&[("offset", offset)]);
         }
         self.json(req, READ_WAIT).await
