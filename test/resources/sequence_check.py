@@ -18,7 +18,9 @@ for as_list in (False, True):
         _ = r.methods
     except AttributeError as error:
         assert "PageList has no field 'methods'" in str(error), str(error)
-        assert "Shape: {results: list[2], total: int}" in str(error), str(error)
+        _, marker, shape = str(error).partition("Shape: {")
+        assert marker and shape.endswith("}"), str(error)
+        assert set(shape[:-1].split(", ")) == {"results: list[2]", "total: int"}, str(error)
     else:
         raise AssertionError("Unknown attribute allowed")
     try:
