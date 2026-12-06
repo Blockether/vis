@@ -9,6 +9,7 @@ pub(crate) mod layers;
 pub mod layout;
 pub mod paint;
 mod palette;
+pub(crate) mod palette_action;
 pub mod paths;
 pub mod runtime;
 mod settings_editor;

@@ -202,7 +202,7 @@ impl Runtime {
         input
     }
 
-    fn open_navigator_modal(&mut self, request: modal::Request) {
+    pub(super) fn open_navigator_modal(&mut self, request: modal::Request) {
         self.navigator_intents
             .insert(request.modal.id.clone(), request.intent);
         dialogs::update(&mut self.dialogs, DialogsMsg::Open(request.modal));
@@ -256,6 +256,7 @@ impl Runtime {
     pub fn feature_reply(&mut self, app: &App, reply: FeatureReply, now: u64) -> Input {
         use navigator::Reply;
         match reply {
+            FeatureReply::Palette(reply) => self.palette_reply(app, reply),
             FeatureReply::Keybinding { sid, label, result } => {
                 use crate::agent_team::notifications::{Level, Notice};
                 let (text, level) = match result {

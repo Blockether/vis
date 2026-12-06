@@ -98,25 +98,25 @@ list in `shell/palette.rs`; adding a row there does not add a dispatcher.
 |---|---|---|---|
 | `show-sessions` | `dialogs.clj:9711` | `shell/surfaces.rs::open_browser` | PARTIAL: `/show-sessions` routes locally; no matching PTY proof |
 | `new-session` | `dialogs.clj:9712` | PARTIAL: `network.rs::Feature::CreateSession`; verify startup options and project scope | PARTIAL: `/new-session` routes locally; no matching PTY proof |
-| `rename-session` | `dialogs.clj:9713` | `shell/runtime.rs::command` → `session_action` | PARTIAL: `/rename-session` routes locally; no matching PTY proof |
+| `rename-session` | `dialogs.clj:9713` | PARTIAL: `keys-palette-session/palette-rename` matches the prompt; test a saved rename. | PARTIAL: `slash-rename` matches the prompt; test a saved rename. |
 | `fork-session` | `dialogs.clj:9719` | MISSING: no matching shell action | MISSING: `/fork-session` local route |
 | `fork-at-turn` | `dialogs.clj:9724` | MISSING: no matching shell action | MISSING: `/fork-at-turn` local route |
 | `session-metrics` | `dialogs.clj:9729` | MISSING: no matching shell action | MISSING: `/session-metrics` local route |
 | `export-session` | `dialogs.clj:9733` | MISSING: no matching shell action | Not a local alias |
 | `import-session` | `dialogs.clj:9738` | MISSING: no matching shell action | Not a local alias |
 | `archive-session` | `dialogs.clj:9742` | `shell/runtime.rs::command` → `session_action` | PARTIAL: `/archive-session` routes locally; no matching PTY proof |
-| `delete-session` | `dialogs.clj:9746` | `shell/runtime.rs::command` → `session_action` | PARTIAL: `/delete-session` routes locally; no matching PTY proof |
+| `delete-session` | `dialogs.clj:9746` | PARTIAL: `keys-palette-session/palette-delete` matches the confirmation; test a saved deletion. | PARTIAL: `slash-delete` matches the confirmation; test a saved deletion. |
 | `close-tab` | `dialogs.clj:9750` | `Message::ClosedSession` | PARTIAL: `/close-tab` routes locally; no matching PTY proof |
 | `group-new` | `dialogs.clj:9754` | MISSING: no matching shell action | MISSING: `/group-new` local route |
 | `group-rename` | `dialogs.clj:9758` | MISSING: no matching shell action | MISSING: `/group-rename` local route |
 | `group-recolour` | `dialogs.clj:9762` | MISSING: no matching shell action | MISSING: `/group-recolour` local route |
 | `group-archive` | `dialogs.clj:9766` | MISSING: no matching shell action | MISSING: `/group-archive` local route |
 | `group-delete` | `dialogs.clj:9770` | MISSING: no matching shell action | MISSING: `/group-delete` local route |
-| `search-open` | `dialogs.clj:9774` | `shell/runtime.rs::find_input` | DONE: `keys-slash/slash-find` and `slash-find-cleared` |
+| `search-open` | `dialogs.clj:9774` | DONE: `keys-palette-conversation/palette-search` | DONE: `keys-slash/slash-find` and `slash-find-cleared` |
 | `pick-file` | `dialogs.clj:9778` | MISSING: no matching shell action | MISSING: `/pick-file` local route |
 | `toggle-voice-recording` | `dialogs.clj:9782` | `main.rs` → `App::voice_action` | PARTIAL: `/toggle-voice-recording` routes locally; no matching PTY proof |
 | `toggle-thinking-summary` | `dialogs.clj:9788` | MISSING: no matching shell action | MISSING: `/toggle-thinking-summary` local route |
-| `toggle-all-details` | `dialogs.clj:9793` | MISSING: no matching shell action | PARTIAL: `/toggle-all-details` routes locally; no matching PTY proof |
+| `toggle-all-details` | `dialogs.clj:9793` | DONE: `keys-palette-conversation/palette-fold` | DONE: `keys-palette-conversation/slash-fold` |
 | `toggle-detail-labels` | `dialogs.clj:9797` | MISSING: no matching shell action | MISSING: `/toggle-detail-labels` local route |
 | `settings` | `dialogs.clj:9801` | `shell/palette.rs` maps to `open-settings` | PARTIAL: `/settings` routes locally; no matching PTY proof |
 | `session-settings` | `dialogs.clj:9802` | `shell/runtime.rs::command` → scoped settings | PARTIAL: `/session-settings` routes locally; no matching PTY proof |

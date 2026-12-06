@@ -38,6 +38,7 @@ pub enum Request {
 pub enum Feature {
     Navigation(vis_tui_wire::navigator::Query, navigator::Reply),
     BrowserCatalog,
+    Palette(crate::shell::palette_action::Read),
     Mutate(vis_tui_wire::navigator::Mutation),
     Settings(settings::Effect, Option<String>),
     Models(String),
@@ -89,6 +90,7 @@ pub enum Feature {
 pub enum FeatureReply {
     Navigation(navigator::Reply, Result<Value, String>),
     BrowserCatalog(Result<Value, String>),
+    Palette(crate::shell::palette_action::Reply),
     Settings(Result<settings::runtime::Reply, String>),
     Models(String, Vec<settings::provider::ModelEntry>),
     Keybinding {
@@ -129,6 +131,7 @@ impl Feature {
             Self::Navigation(query, reply) => {
                 FeatureReply::Navigation(reply, client.navigator_query(&query).await.map_err(error))
             }
+            Self::Palette(request) => FeatureReply::Palette(request.run(client).await),
             Self::BrowserCatalog => FeatureReply::BrowserCatalog(
                 client
                     .navigator_query(&vis_tui_wire::navigator::Query::Projects { catalog: true })

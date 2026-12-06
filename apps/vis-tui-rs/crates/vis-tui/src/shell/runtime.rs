@@ -29,6 +29,7 @@ use crate::{
 pub struct Runtime {
     pub prompt: Prompt,
     pub local_command_session: Option<String>,
+    pub(super) palette: super::palette_action::State,
     pub dialogs: DialogsState,
     pub browser: BrowserState,
     pub navigator: NavigatorState,
@@ -112,6 +113,7 @@ impl Runtime {
         self.sync_layers(app, now);
         // The reference leaves the completed alias visible until its dialog closes.
         if self.dialogs.top().is_none()
+            && !self.palette.waiting()
             && let Some(id) = self.local_command_session.take()
         {
             self.prompt.clear_local_command(&id);
@@ -546,6 +548,9 @@ impl Runtime {
     }
 
     pub fn command(&mut self, app: &App, host: &mut super::ShellState, verb: &str) -> Input {
+        if let Some(input) = self.palette_action(app, verb) {
+            return input;
+        }
         let session = app.active_session();
         let sid = session.map(|s| s.id.as_str());
         let visible = usize::from(
@@ -625,7 +630,7 @@ impl Runtime {
                 input.requests.push(Feature::CreateSession);
                 None
             }
-            "delete-session" | "rename-session" | "archive-session" => {
+            "delete-session" | "archive-session" => {
                 return session.map_or(input, |session| self.session_action(session, verb));
             }
             "pick-model" => {

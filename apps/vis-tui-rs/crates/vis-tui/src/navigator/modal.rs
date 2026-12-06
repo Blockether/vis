@@ -320,7 +320,7 @@ pub fn action(dialog: Dialog) -> Request {
         Dialog::Rename { target, current } => match target {
             Target::Project(_) => input(id, "Rename project", "Project name", current, &[]),
             Target::Group { .. } => input(id, "Rename group", "Group name", current, &[]),
-            Target::Session { .. } => input(id, "Rename session", "Session title", current, &[]),
+            Target::Session { .. } => input(id, "Rename session", "Session name", current, &[]),
         },
         Dialog::NewGroup { .. } => input(
             id,
