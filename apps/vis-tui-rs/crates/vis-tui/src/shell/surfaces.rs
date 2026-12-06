@@ -414,7 +414,7 @@ impl Runtime {
                     );
                 }
             }
-            "delete-session" => self.open_navigator_modal(modal::action(Dialog::Delete {
+            "delete-session" => self.open_palette_modal(modal::action(Dialog::Delete {
                 targets: vec![target],
                 label: "this session".into(),
             })),
@@ -422,16 +422,20 @@ impl Runtime {
                 target,
                 current: session.summary.title.clone().unwrap_or_default(),
             })),
-            "archive-session" => input.requests.push(Feature::Mutate(Mutation::EditSession {
-                id: session.id.clone(),
-                edit: serde_json::json!({"archived": !session.archived}),
-            })),
+            "archive-session" => {
+                input
+                    .requests
+                    .push(super::palette_action::mutate(Mutation::EditSession {
+                        id: session.id.clone(),
+                        edit: serde_json::json!({"archived": !session.archived}),
+                    }))
+            }
             _ => {}
         }
         input
     }
 
-    fn open_navigator_modal(&mut self, request: modal::Request) {
+    pub(super) fn open_navigator_modal(&mut self, request: modal::Request) {
         self.open_navigator_modal_in(request, None);
     }
 
@@ -513,10 +517,16 @@ impl Runtime {
             return self.settings_input(SettingsMsg::Escape);
         }
         let mut input = Input::default();
+        let palette = self.palette.take_modal(id);
         if let Some((intent, region)) = self.navigator_intents.remove(id) {
             for outcome in modal::finish(intent, result) {
                 match outcome {
-                    Outcome::Mutate(mutation) => input.requests.push(Feature::Mutate(mutation)),
+                    Outcome::Mutate(mutation) => input.requests.push(if palette {
+                        super::palette_action::mutate(mutation)
+                    } else {
+                        Feature::Mutate(mutation)
+                    }),
+                    Outcome::Show(next) if palette => self.open_palette_modal(*next),
                     Outcome::Show(next) => self.open_navigator_modal_in(*next, region),
                     Outcome::MoveSidebarSessions {
                         project,
@@ -551,13 +561,26 @@ impl Runtime {
                         });
                     }
                     Outcome::SidebarCommand(command) => input.sidebar_command = Some(command),
+                    Outcome::Import { path, place } => input.requests.push(Feature::Palette(
+                        super::palette_action::Request::Import { path, place },
+                    )),
+                    Outcome::Export {
+                        session,
+                        format,
+                        file_name,
+                    } => input.requests.push(Feature::Palette(
+                        super::palette_action::Request::Export {
+                            session,
+                            format,
+                            file_name,
+                        },
+                    )),
                     Outcome::SearchProject(project) => {
                         input.merge(self.browser_input(BrowserMsg::Project(project)))
                     }
                     Outcome::SearchGroups(groups) => {
                         input.merge(self.browser_input(BrowserMsg::Groups(groups)))
                     }
-                    _ => {}
                 }
             }
         }
@@ -567,6 +590,7 @@ impl Runtime {
     pub fn feature_reply(&mut self, app: &App, reply: FeatureReply, now: u64) -> Input {
         use navigator::Reply;
         match reply {
+            FeatureReply::Palette(reply) => self.palette_reply(app, reply, now),
             FeatureReply::Keybinding { sid, label, result } => {
                 use crate::agent_team::notifications::{Level, Notice};
                 let (text, level) = match result {
@@ -599,8 +623,7 @@ impl Runtime {
                         id: format!("binding:{sid}:{now}"),
                         text,
                         level,
-                        session_id: Some(sid),
-                        ttl_ms: Some(level.ttl()),
+                        ttl_ms: Some(3000),
                         ..Notice::default()
                     },
                     now as i64,
@@ -1069,7 +1092,7 @@ mod tests {
         runtime.session_action(&session, "delete-session");
         assert!(
             matches!(runtime.overlay_input(event(KeyCode::Enter)).requests.as_slice(),
-            [Feature::Mutate(Mutation::DeleteSession { id })] if id == "saved")
+            [Feature::Palette(super::super::palette_action::Request::Mutate(Mutation::DeleteSession { id }))] if id == "saved")
         );
     }
 }

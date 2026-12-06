@@ -43,7 +43,7 @@ done
 
 cd -- "$app"
 if [[ -z "$gateway" ]]; then
-  "$tuidiff" gateway replay "e2e/worlds/$mode.json" --port 0 >"$out/replay-$mode.log" 2>&1 &
+  "$tuidiff" gateway replay "${TUIDIFF_WORLD:-e2e/worlds/$mode.json}" --port 0 >"$out/replay-$mode.log" 2>&1 &
   server=$!
   for ((i=0; i<100; i++)); do
     if [[ -s "$out/replay-$mode.log" ]] && read -r marker gateway <"$out/replay-$mode.log" && [[ "$marker" = Gateway: ]]; then break; fi
@@ -54,8 +54,14 @@ if [[ -z "$gateway" ]]; then
   [[ -n "$gateway" ]] || { cat "$out/replay-$mode.log" >&2; exit 1; }
 fi
 
+artifact_env=() java_home=()
+if [[ ${TUIDIFF_SAVE_ARTIFACTS:-0} = 1 ]]; then
+  mkdir -p -- "$out/home"
+  artifact_env=(--env "HOME=$out/home" --env "XDG_CONFIG_HOME=$out/home/.config")
+  java_home=("-Duser.home=$out/home")
+fi
 TZ=UTC "$tuidiff" run --cols 120 --rows 40 --theme "$theme" --cwd "$workspace" \
-  --env "VIS_HOME=$private" --env VIS_TUI_LOCAL_GATEWAY= \
+  --env "VIS_HOME=$private" --env VIS_TUI_LOCAL_GATEWAY= ${artifact_env[@]+"${artifact_env[@]}"} \
   --script "${TUIDIFF_SCENARIO:-e2e/scenarios/$mode.tuid}" --out "$out" -- \
-  java -XX:TieredStopAtLevel=1 --enable-native-access=ALL-UNNAMED -cp "$classpath" \
+  java ${java_home[@]+"${java_home[@]}"} -XX:TieredStopAtLevel=1 --enable-native-access=ALL-UNNAMED -cp "$classpath" \
   clojure.main -m com.blockether.vis.tui.main --gateway "$gateway" --gateway-token fixture ${args[@]+"${args[@]}"}

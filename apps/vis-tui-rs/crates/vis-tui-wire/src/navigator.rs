@@ -352,6 +352,13 @@ impl Client {
         self.navigator_json(req, WRITE_TIMEOUT).await
     }
 
+    pub async fn navigator_groups_including_archived(&self, project: &str) -> Result<Value, Error> {
+        let req = self
+            .request(Method::GET, "/v1/session-groups")
+            .query(&[("project", project), ("archived", "include")]);
+        self.navigator_json(req, READ_TIMEOUT).await
+    }
+
     pub async fn navigator_export(
         &self,
         session: &str,
@@ -375,12 +382,13 @@ impl Client {
         root: Option<&str>,
         group: Option<&str>,
         key: Option<&str>,
-        data: Vec<u8>,
+        file: tokio::fs::File,
     ) -> Result<Value, Error> {
+        let body = reqwest::Body::wrap_stream(tokio_util::io::ReaderStream::new(file));
         let req = self
             .request(Method::POST, "/v1/sessions/actions/import")
             .header("Content-Type", "application/octet-stream")
-            .body(data);
+            .body(body);
         self.navigator_json(
             optional(
                 optional(optional(req, "root", root), "group_id", group),

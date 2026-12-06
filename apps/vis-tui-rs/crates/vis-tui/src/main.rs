@@ -178,8 +178,11 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
             let sid = app.active_session().map(|session| session.id.as_str());
             let scrolling = sid.and_then(|id| runtime.transcript.get(id)).is_some_and(|state| state.scroll.animating(state.bottom()));
             let message = tokio::select! {
-                _ = animation.tick(), if scrolling => {
-                    if let Some(sid) = sid { runtime.apply_transcript(sid, TranscriptMsg::Tick); repaint = true; }
+                _ = animation.tick(), if scrolling || runtime.team.notifications.is_timed() => {
+                    if scrolling && let Some(sid) = sid {
+                        runtime.apply_transcript(sid, TranscriptMsg::Tick);
+                    }
+                    repaint = true;
                     None
                 }
                 signal = signals.recv() => break Ok(signal),
