@@ -14,6 +14,7 @@ for name in "$@"; do
     navigation|slash|sidebar|palette-conversation|palette-session|palette-fork-transfer|palette-aliases) ;;
     palette-saved-fork|palette-close-tab) world=${TUIDIFF_WORLD:-e2e/worlds/palette-saved-fork.json} ;;
     palette-groups) world=${TUIDIFF_WORLD:-e2e/worlds/palette-groups.json} ;;
+    palette-lifecycle) world=${TUIDIFF_WORLD:-e2e/worlds/palette-lifecycle.json} ;;
     palette-rename) world=${TUIDIFF_WORLD:-e2e/worlds/palette-rename.json} ;;
     palette-import)
       world=${TUIDIFF_WORLD:-e2e/worlds/palette-import.json}

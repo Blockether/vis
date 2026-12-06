@@ -442,11 +442,15 @@ impl App {
                 out.effects.push(Effect::ReleaseSession(id.into()));
             }
             if self.opened.as_ref().is_some_and(|s| s.id == id) {
-                if let Some(next) = self
-                    .tabs
-                    .get(pos.min(self.tabs.len().saturating_sub(1)))
-                    .cloned()
-                {
+                let next = if delete {
+                    let project = &self.models[id].project_id;
+                    self.tabs
+                        .iter()
+                        .find(|tab| &self.models[*tab].project_id == project)
+                } else {
+                    self.tabs.get(pos.min(self.tabs.len().saturating_sub(1)))
+                };
+                if let Some(next) = next.cloned() {
                     self.activate(&next, out);
                 } else {
                     self.opened = None;

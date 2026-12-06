@@ -43,6 +43,7 @@ contains only ASCII letters, digits, hyphens, and underscores.
 | Step | Effect |
 | --- | --- |
 | `wait-text "text" [timeout-ms]` | Wait for exact visible text. The default timeout is 60 seconds. |
+| `wait-gone "text" [timeout-ms]` | Wait until the text is no longer visible. The default timeout is 60 seconds. |
 | `wait-idle MS` | Wait until the PTY gives no output for `MS`, starting at this step. |
 | `keys C-x h` | Send a sequence of keys. Quote a token to type it literally. |
 | `paste "text"` | Send text in bracketed-paste mode if the app enabled it. |

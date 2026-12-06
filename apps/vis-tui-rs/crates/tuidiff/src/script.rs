@@ -10,7 +10,7 @@ use std::{
 
 #[derive(Debug, PartialEq, Eq)]
 enum Step {
-    WaitText(String, Duration),
+    WaitText(String, Duration, bool),
     WaitIdle(Duration),
     Keys(Vec<String>),
     Paste(String),
@@ -33,8 +33,14 @@ fn duration(value: &str) -> Result<Duration> {
 
 fn step(fields: &[&str]) -> Result<Step> {
     Ok(match fields {
-        ["wait-text", text] => Step::WaitText((*text).to_owned(), Duration::from_secs(60)),
-        ["wait-text", text, timeout] => Step::WaitText((*text).to_owned(), duration(timeout)?),
+        [op @ ("wait-text" | "wait-gone"), text] => Step::WaitText(
+            (*text).to_owned(),
+            Duration::from_secs(60),
+            *op == "wait-text",
+        ),
+        [op @ ("wait-text" | "wait-gone"), text, timeout] => {
+            Step::WaitText((*text).to_owned(), duration(timeout)?, *op == "wait-text")
+        }
         ["wait-idle", ms] => Step::WaitIdle(duration(ms)?),
         ["keys", more @ ..] if !more.is_empty() => {
             Step::Keys(more.iter().map(|s| (*s).into()).collect())
@@ -101,7 +107,9 @@ impl Script {
         fs::create_dir_all(out)?;
         for (line, step) in &self.steps {
             let result = match step {
-                Step::WaitText(text, timeout) => terminal.wait_text(text, *timeout),
+                Step::WaitText(text, timeout, present) => {
+                    terminal.wait_text(text, *timeout, *present)
+                }
                 Step::WaitIdle(quiet) => terminal.wait_idle(*quiet),
                 Step::Keys(keys) => terminal.keys(keys),
                 Step::Paste(text) => terminal.paste(text),
@@ -183,6 +191,10 @@ mod tests {
     fn script_checks_arguments_and_snapshot_names() {
         assert!(step(&["snap", "../outside"]).is_err());
         assert!(step(&["wait-idle", "-1"]).is_err());
+        assert_eq!(
+            step(&["wait-gone", "Notice", "2000"]).unwrap(),
+            Step::WaitText("Notice".into(), Duration::from_secs(2), false)
+        );
         assert_eq!(
             step(&["resize", "120", "40"]).unwrap(),
             Step::Resize(120, 40)
