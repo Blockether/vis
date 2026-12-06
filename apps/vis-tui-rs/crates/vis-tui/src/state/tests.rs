@@ -11,6 +11,8 @@ fn row(id: &str) -> Session {
         status: "idle".into(),
         live: false,
         modified_at: None,
+        created_at: None,
+        favorite_rank: None,
         runtime_id: None,
     }
 }

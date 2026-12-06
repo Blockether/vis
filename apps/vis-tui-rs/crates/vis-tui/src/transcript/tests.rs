@@ -531,6 +531,8 @@ fn session(id: &str) -> SessionState {
         status: "idle".into(),
         live: false,
         modified_at: None,
+        created_at: None,
+        favorite_rank: None,
         runtime_id: None,
     })
 }

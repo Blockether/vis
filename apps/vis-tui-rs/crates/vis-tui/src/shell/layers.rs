@@ -791,6 +791,8 @@ mod tests {
             status: "idle".into(),
             live: false,
             modified_at: None,
+            created_at: None,
+            favorite_rank: None,
             runtime_id: None,
         });
         session.views.apply(ViewMsg::Open {
