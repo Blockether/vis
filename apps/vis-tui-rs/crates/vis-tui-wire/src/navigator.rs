@@ -93,6 +93,14 @@ pub enum Mutation {
         name: String,
         root: String,
     },
+    EnsureProject {
+        root: String,
+        name: Option<String>,
+    },
+    ReorderProjectSessions {
+        id: String,
+        ordered_ids: Vec<String>,
+    },
     EditProject {
         id: String,
         edit: Value,
@@ -250,7 +258,14 @@ impl Client {
             Query::Usage { session } => get(&path("sessions", session, "/usage")),
             Query::Recent { session } => get(&path("sessions", session, "/forks")),
         };
-        self.navigator_json(req, READ_TIMEOUT).await
+        if matches!(
+            query,
+            Query::Overview { .. } | Query::Sessions(_) | Query::Groups { .. }
+        ) {
+            self.revalidated_json(req, READ_TIMEOUT).await
+        } else {
+            self.navigator_json(req, READ_TIMEOUT).await
+        }
     }
 
     pub async fn navigator_mutation(&self, mutation: &Mutation) -> Result<Value, Error> {
@@ -258,12 +273,25 @@ impl Client {
             Mutation::CreateProject { name, root } => self
                 .request(Method::POST, "/v1/projects")
                 .json(&json!({"name": name, "root": root})),
+            Mutation::EnsureProject { root, name } => {
+                let mut body = json!({"root": root});
+                if let Some(name) = name.as_ref().filter(|s| !s.is_empty()) {
+                    body["name"] = json!(name);
+                }
+                self.request(Method::POST, "/v1/projects/actions/ensure")
+                    .json(&body)
+            }
+            Mutation::ReorderProjectSessions { id, ordered_ids } => self
+                .request(Method::PATCH, &path("projects", id, "/sessions"))
+                .json(&json!({"order": ordered_ids})),
             Mutation::EditProject { id, edit } => self
                 .request(Method::PATCH, &path("projects", id, ""))
                 .json(edit),
-            Mutation::DeleteProject { id, recursive } => self
-                .request(Method::DELETE, &path("projects", id, ""))
-                .query(&[("is_recursive", recursive)]),
+            Mutation::DeleteProject { id, recursive } => optional(
+                self.request(Method::DELETE, &path("projects", id, "")),
+                "is_recursive",
+                recursive.then_some(true),
+            ),
             Mutation::CreateGroup {
                 project,
                 root,

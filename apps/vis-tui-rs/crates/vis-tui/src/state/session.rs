@@ -258,6 +258,9 @@ impl SessionState {
             let row = json!({"turn_id":turn_id, "request":data["running_request"], "request_kind":data["running_request_kind"], "council":data["running_council"], "started_at":data["running_started_at"], "position":data["running_position"], "created_at":data["running_created_at"], "idempotency_key":data["resume"]["running_client_id"]});
             self.start(Turn::from_wire(&row, TurnStatus::Running), now, out);
         }
+        if self.active_turn.is_none() && !self.queue.rows.is_empty() {
+            self.send(out, SessionRequest::DrainIdle);
+        }
         self.refresh_extensions(out);
         self.read_repair(now, false, data["resume"].is_object(), out);
     }
@@ -508,7 +511,11 @@ impl SessionState {
     }
 
     fn cancel(&mut self, now: u64, out: &mut Update) {
+        if self.agent_is_subagent {
+            return;
+        }
         let Some(active) = &mut self.active_turn else {
+            self.send(out, SessionRequest::CancelDetached);
             return;
         };
         if active.cancelling_since_ms.is_some() {
@@ -521,6 +528,19 @@ impl SessionState {
                 out,
                 SessionRequest::Cancel {
                     turn_id: id,
+                    generation,
+                },
+            );
+        } else if let Some(owner_key) = active
+            .turn
+            .client_id
+            .clone()
+            .filter(|id| self.queue.owns(Some(id)))
+        {
+            self.send(
+                out,
+                SessionRequest::CancelCurrent {
+                    owner_key,
                     generation,
                 },
             );
@@ -1132,10 +1152,48 @@ impl SessionState {
                                 },
                             );
                         }
-                        _ => {} // A transport failure leaves the cancel retry armed.
+                        Err(error) => {
+                            if let Some(active) = &mut self.active_turn {
+                                active.cancelling_since_ms = None;
+                            }
+                            self.notice = Some(error);
+                        }
+                        _ => {}
                     }
                 }
             }
+            SessionRequest::CancelCurrent { generation, .. } => {
+                if let Some(active) = &mut self.active_turn
+                    && active.generation == generation
+                {
+                    match result {
+                        Ok(data) if data["status"] == "cancelling" => {
+                            if let Some(id) = string(&data["turn_id"]) {
+                                // The owner key already proved this is our turn. The receipt gives its id.
+                                active.turn.id = Some(id.clone());
+                                self.response(
+                                    SessionRequest::Cancel {
+                                        turn_id: id,
+                                        generation,
+                                    },
+                                    Ok(data),
+                                    now,
+                                    out,
+                                );
+                            }
+                        }
+                        result => {
+                            active.cancelling_since_ms = None;
+                            self.notice = Some(
+                                result
+                                    .err()
+                                    .unwrap_or_else(|| "The turn could not be cancelled.".into()),
+                            );
+                        }
+                    }
+                }
+            }
+            SessionRequest::CancelDetached | SessionRequest::DrainIdle => {}
             SessionRequest::Turn { turn_id, purpose } => {
                 self.turn_read(&turn_id, purpose, result, now, out)
             }

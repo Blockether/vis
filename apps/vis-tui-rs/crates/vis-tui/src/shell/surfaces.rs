@@ -458,7 +458,12 @@ impl Runtime {
                     ..Input::default()
                 }
             }
-            FeatureReply::TaskLog(Err(message))
+            FeatureReply::ActivityExport(Ok(text)) => Input {
+                copy: Some(text),
+                ..Input::default()
+            },
+            FeatureReply::ActivityExport(Err(message))
+            | FeatureReply::TaskLog(Err(message))
             | FeatureReply::Written(Err(message))
             | FeatureReply::Settings(Err(message)) => {
                 self.settings_editor(settings::Editor::Message {

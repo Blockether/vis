@@ -273,6 +273,10 @@ pub enum Effect {
         first: String,
     },
     Copy(String),
+    ExportActivity {
+        id: String,
+        revision: Option<u64>,
+    },
     OpenLink {
         url: String,
         user: bool,
@@ -469,14 +473,27 @@ impl TranscriptState {
         self.read_in_flight = true;
         Some(Effect::ReadBefore { first })
     }
-    fn activity_copy(&self, node: &str) -> Option<String> {
+    fn activity_copy(&self, node: &str) -> Option<Effect> {
         let (position, form) = node.rsplit_once(':')?;
         let (bubble, iteration) = position.rsplit_once(':')?;
         let ordinal = |s: &str| s.parse::<usize>().ok()?.checked_sub(1);
         let entry = self.messages.iter().find(|msg| msg.id == bubble)?;
         let step = entry.iterations.get(ordinal(iteration)?)?;
         let form = list(step, "forms").get(ordinal(form)?)?;
-        Some(activity_copy::copy_text(list(&form["activity"], "rows")))
+        let activity = &form["activity"];
+        let history = &activity["history"];
+        Some(
+            if let Some(id) = history["id"].as_str().filter(|id| !id.is_empty()) {
+                Effect::ExportActivity {
+                    id: id.into(),
+                    revision: history["revision"].as_u64(),
+                }
+            } else {
+                Effect::Copy(clean_copied_text(&activity_copy::copy_text(list(
+                    activity, "rows",
+                ))))
+            },
+        )
     }
     fn find_move(&mut self, action: FindAction) {
         match action {
@@ -626,8 +643,8 @@ pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
             }
             Target::Copy(text) => effects.push(Effect::Copy(clean_copied_text(&text))),
             Target::CopyActivity(node) => {
-                if let Some(text) = state.activity_copy(&node) {
-                    effects.push(Effect::Copy(clean_copied_text(&text)));
+                if let Some(effect) = state.activity_copy(&node) {
+                    effects.push(effect);
                 }
             }
             Target::Link { url, user } => effects.push(Effect::OpenLink { url, user }),

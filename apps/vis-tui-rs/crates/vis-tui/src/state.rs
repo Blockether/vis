@@ -50,6 +50,7 @@ pub enum Message {
     Scheme(Scheme),
     Move(i32),
     Resize,
+    SettingsChanged,
     StreamConnected,
     StreamDisconnected,
     Gateway {
@@ -117,6 +118,12 @@ pub enum SessionRequest {
         turn_id: String,
         generation: u64,
     },
+    CancelCurrent {
+        owner_key: String,
+        generation: u64,
+    },
+    CancelDetached,
+    DrainIdle,
     Turn {
         turn_id: String,
         purpose: TurnRead,
@@ -277,7 +284,7 @@ impl App {
                 self.selected = target;
             }
             Message::Resize => out.repaint = true,
-            Message::StreamConnected => {}
+            Message::SettingsChanged | Message::StreamConnected => {}
             Message::StreamDisconnected => {
                 for id in &self.tabs {
                     if let Some(session) = self.models.get_mut(id) {

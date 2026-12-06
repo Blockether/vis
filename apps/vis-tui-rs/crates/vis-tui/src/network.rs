@@ -49,6 +49,11 @@ pub enum Feature {
         after: u64,
         revision: Option<u64>,
     },
+    ExportActivity {
+        sid: String,
+        id: String,
+        revision: Option<u64>,
+    },
     CancelTask {
         sid: String,
         id: String,
@@ -90,6 +95,7 @@ pub enum FeatureReply {
         page: Result<Value, String>,
     },
     TaskLog(Result<Value, String>),
+    ActivityExport(Result<String, String>),
     LiveRepair {
         sid: String,
         id: String,
@@ -159,6 +165,14 @@ impl Feature {
                     revision,
                     page,
                 }
+            }
+            Self::ExportActivity { sid, id, revision } => {
+                use vis_tui_wire::ActivityExport;
+                FeatureReply::ActivityExport(match client.state_activity_export(&sid, &id, revision).await {
+                    Ok(ActivityExport::Complete(text)) if !text.trim().is_empty() => Ok(text),
+                    Ok(ActivityExport::Changed) => Err("Activity changed while copying — show it again from the first operation, then copy".into()),
+                    _ => Err("Could not copy the whole Activity history — press copy again to retry".into()),
+                })
             }
             Self::CancelTask { sid, id } => {
                 FeatureReply::Written(client.state_cancel_task(&sid, &id).await.map_err(error))
@@ -379,7 +393,10 @@ async fn serve(
             let message = tokio::select! {
                 signal = fleet_signals.recv() => match signal {
                     Some(Signal::Connected) => { refresh = true; None }
-                    Some(Signal::Event(event)) => { refresh |= ingress::refresh_fleet(&event); None }
+                    Some(Signal::Event(event)) => {
+                        refresh |= ingress::refresh_fleet(&event);
+                        (event["type"] == "settings.changed").then_some(Message::SettingsChanged)
+                    }
                     Some(Signal::Disconnected) => None,
                     None => break,
                 },
@@ -411,7 +428,7 @@ async fn serve(
                     }
                     Some(Request::Effect(effect)) => {
                         let writes_gateway = matches!(effect, Effect::ReleaseSession(_) | Effect::MarkSessionRead(_) | Effect::Session {
-                            request: SessionRequest::Submit {..} | SessionRequest::Queue(_) | SessionRequest::Cancel {..}, ..
+                            request: SessionRequest::Submit {..} | SessionRequest::Queue(_) | SessionRequest::Cancel {..} | SessionRequest::CancelCurrent {..} | SessionRequest::CancelDetached | SessionRequest::DrainIdle, ..
                         });
                         if writes_gateway { waiting.push_back(effect); } else { reads.push(execute(client, effect)); }
                         None
@@ -506,7 +523,29 @@ async fn read_or_write(
             QueueCommand::SendNow => client.state_queue_send_now(id).await,
             QueueCommand::Enqueue(row) => client.state_submit(id, &request_body(row)).await,
         },
-        SessionRequest::Cancel { turn_id, .. } => client.state_cancel(id, turn_id).await,
+        SessionRequest::Cancel { turn_id, .. } => {
+            retry_cancel(|| client.state_cancel(id, turn_id)).await
+        }
+        SessionRequest::CancelCurrent { owner_key, .. } => {
+            retry_cancel(|| client.state_cancel_current(id, owner_key)).await
+        }
+        SessionRequest::CancelDetached => {
+            let rows = client.state_turns(id).await?;
+            let turn = rows["turns"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find_map(|turn| {
+                    matches!(turn["status"].as_str(), Some("running" | "streaming"))
+                        .then(|| turn["turn_id"].as_str())
+                        .flatten()
+                });
+            match turn {
+                Some(turn) => retry_cancel(|| client.state_cancel(id, turn)).await,
+                None => Ok(Value::Null),
+            }
+        }
+        SessionRequest::DrainIdle => client.state_drain_idle(id).await,
         SessionRequest::Turn { turn_id, purpose } => match purpose {
             TurnRead::Trace { .. } => client.state_trace(id, turn_id).await,
             _ => {
@@ -531,4 +570,16 @@ async fn read_or_write(
         SessionRequest::RefreshModel { .. } => client.state_session_model(id).await,
         SessionRequest::Slashes => client.state_slashes(id).await,
     }
+}
+
+async fn retry_cancel<F: Future<Output = Result<Value, Error>>>(
+    mut send: impl FnMut() -> F,
+) -> Result<Value, Error> {
+    for delay in [200, 400] {
+        match send().await {
+            Err(Error::Transport { .. }) => tokio::time::sleep(Duration::from_millis(delay)).await,
+            result => return result,
+        }
+    }
+    send().await
 }
