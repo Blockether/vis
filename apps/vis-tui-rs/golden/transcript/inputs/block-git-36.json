@@ -1,0 +1,24 @@
+{
+  "id": "block-git",
+  "iterations": [
+    {
+      "code": "(git/status)\n(git/add \".\")\n(git/commit! \"msg\")\n(git/push!)",
+      "forms": [
+        {
+          "code": "(git/status)\n(git/add \".\")\n(git/commit! \"msg\")\n(git/push!)",
+          "duration_ms": 100,
+          "error": null,
+          "is_success": true,
+          "position": 0,
+          "scope": "t6/i1/f1",
+          "src": "(git/status)\n(git/add \".\")\n(git/commit! \"msg\")\n(git/push!)",
+          "stdout": "STATUS  3 files\nADD  .\nCOMMIT  1 file\nPUSH  main",
+          "tag": "mutation"
+        }],
+      "position": 0
+    }],
+  "open": true,
+  "role": "assistant",
+  "text": "",
+  "width": 36
+}

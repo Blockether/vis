@@ -62,6 +62,15 @@ fn boot_and_exit(signal: Option<&str>, exit_code: u32) {
     let mut output = Vec::new();
     let mut answered = false;
     let mut stopped = false;
+    let mut light_reply_at = None;
+    let mut resize_at = None;
+    use ratatui::style::Color;
+    use vis_tui_theme::{AUTO_ID, Theme, system::Scheme};
+    let Color::Rgb(r, g, b) = Theme::resolve(Some(AUTO_ID), Scheme::Light).color("terminal-bg")
+    else {
+        unreachable!("built-in themes have concrete background colors");
+    };
+    let light_sgr = format!(";48;2;{r};{g};{b}m");
     let deadline = Instant::now() + Duration::from_secs(8);
     loop {
         let wait = deadline.saturating_duration_since(Instant::now());
@@ -69,7 +78,10 @@ fn boot_and_exit(signal: Option<&str>, exit_code: u32) {
             Ok(data) => data,
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                panic!("terminal did not stop; sent exit: {stopped}; OSC reply: {answered}")
+                panic!(
+                    "terminal did not stop; sent exit: {stopped}; OSC reply: {answered}; light reply: {light_reply_at:?}; resize: {resize_at:?}; expected SGR: {light_sgr:?}; tail: {:?}",
+                    String::from_utf8_lossy(&output[output.len().saturating_sub(900)..])
+                )
             }
         };
         output.extend(data);
@@ -78,7 +90,44 @@ fn boot_and_exit(signal: Option<&str>, exit_code: u32) {
             input.flush().unwrap();
             answered = true;
         }
-        if !stopped && contains(&output, b"\x1b[?2026h") && contains(&output, b"\x1b[?2026l") {
+        let painted = contains(&output, b"\x1b[?2026h") && contains(&output, b"\x1b[?2026l");
+        if signal.is_none() && painted {
+            if light_reply_at.is_none() {
+                let offset =
+                    |mark: &[u8]| output.windows(mark.len()).position(|s| s == mark).unwrap();
+                let hide = offset(b"\x1b[?25l");
+                let cell = offset(b"Connecting to the gateway");
+                let show = offset(b"\x1b[?25h");
+                assert!(
+                    hide < cell && cell < show,
+                    "the caret was visible while cells changed"
+                );
+                input.write_all(b"\x1b]11;rgb:ffff/ffff/ffff\x07").unwrap();
+                input.flush().unwrap();
+                light_reply_at = Some(output.len());
+                continue;
+            }
+            let start = light_reply_at.unwrap();
+            if resize_at.is_none() {
+                if !contains(&output[start..], light_sgr.as_bytes()) {
+                    continue;
+                }
+                pair.master
+                    .resize(PtySize {
+                        rows: 24,
+                        cols: 120,
+                        pixel_width: 0,
+                        pixel_height: 0,
+                    })
+                    .unwrap();
+                resize_at = Some(output.len());
+                continue;
+            }
+            if !contains(&output[resize_at.unwrap()..], b"\x1b[2J") {
+                continue;
+            }
+        }
+        if !stopped && painted {
             if let Some(signal) = signal {
                 let pid = child.0.process_id().unwrap().to_string();
                 assert!(

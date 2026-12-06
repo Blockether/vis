@@ -1,0 +1,18 @@
+{
+  "block":
+  {
+    "badges": [
+      {
+        "id": "pg",
+        "label": "needs postgres \u00d72",
+        "tone": "warn"
+      },
+      {
+        "id": "win",
+        "label": "win32 only"
+      }],
+    "type": "badge"
+  },
+  "id": "rich-badges",
+  "width": 96
+}

@@ -1,3 +1,14 @@
-//! Shared terminal client models.
+//! Terminal client views and foreground state.
 
+pub mod agent_team;
+pub mod cli;
+pub mod composer;
+pub mod diagnostic;
+pub mod navigator;
+pub mod network;
+pub mod shell;
 pub mod state;
+pub mod terminal;
+pub mod transcript;
+pub mod view;
+pub mod voice;
