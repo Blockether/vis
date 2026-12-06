@@ -353,7 +353,13 @@ fn assistant_body(
         rows.push(Row::band(cols, ink(vis_tui_text::ANSWER, inherited)));
     }
     if !bubble.text.trim().is_empty() {
-        rows.extend(prose::rows(&bubble.text, cols, 0, LayoutKind::Answer));
+        // The reference leaves three more cells beside traced answers.
+        let kind = if bubble.iterations.is_empty() {
+            LayoutKind::Answer
+        } else {
+            LayoutKind::TracedAnswer
+        };
+        rows.extend(prose::rows(&bubble.text, cols, 0, kind));
     }
     if has_trace && !bubble.text.trim().is_empty() {
         rows.push(Row::band(cols, vis_tui_text::ANSWER));

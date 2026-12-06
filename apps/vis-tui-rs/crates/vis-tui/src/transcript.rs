@@ -308,6 +308,7 @@ pub struct TranscriptState {
     pub scroll: Scroll,
     pub find: Find,
     pub selection: Option<Selection>,
+    line_selection: Option<std::ops::Range<usize>>,
     live_body: LiveBodyThrottle,
 }
 
@@ -385,6 +386,64 @@ impl TranscriptState {
             col: usize::from(pos.x.saturating_sub(area.x)).saturating_sub(1),
         }
     }
+    fn select_line(&mut self, point: Point) {
+        let Some(hit) = self.lines.get(point.row) else {
+            return;
+        };
+        let (left, width) = (usize::from(hit.selection.0), usize::from(hit.selection.1));
+        let cols = left..left + width;
+        if !cols.contains(&point.col) {
+            return;
+        }
+        // Rebuild wrap groups from adjacent visible text, as screen.clj does.
+        let continues = |a, b| {
+            let (Some(a), Some(b)) = (self.lines.get(a), self.lines.get(b)) else {
+                return false;
+            };
+            if a.selection != hit.selection || b.selection != hit.selection {
+                return false;
+            }
+            let tail = take_columns(&a.text(), left, cols.end);
+            let head = take_columns(&b.text(), left, cols.end);
+            !head.is_empty()
+                && !tail.is_empty()
+                && vis_tui_text::width(&tail)
+                    + 1
+                    + vis_tui_text::width(head.split(' ').next().unwrap_or_default())
+                    > width
+        };
+        let top = self.scroll.displayed(self.bottom());
+        let after = top.saturating_add(self.rows);
+        let mut start = point.row;
+        let mut end = point.row;
+        while start > top && continues(start - 1, start) {
+            start -= 1;
+        }
+        while end + 1 < after && continues(end, end + 1) {
+            end += 1;
+        }
+        self.selection = Some(Selection {
+            anchor: Point {
+                row: start,
+                col: cols.start,
+            },
+            focus: Point {
+                row: end,
+                col: cols.end - 1,
+            },
+        });
+        self.line_selection = Some(cols);
+    }
+
+    fn selection_range(&self, row: usize, columns: usize) -> Option<std::ops::Range<usize>> {
+        let mut range = self.selection?.range(row, columns)?;
+        if let Some(cols) = &self.line_selection {
+            range.start = range.start.max(cols.start);
+            range.end = range.end.min(cols.end);
+        }
+        (!range.is_empty()).then_some(range)
+    }
+
     pub fn copy_selection(&self) -> Option<String> {
         let selection = self.selection?;
         let (lo, hi) = selection.ordered();
@@ -394,7 +453,7 @@ impl TranscriptState {
             .lines
             .window(start..end)
             .filter_map(|(i, row)| {
-                let range = selection.range(i, self.cols.saturating_sub(4))?;
+                let range = self.selection_range(i, self.cols.saturating_sub(4))?;
                 Some(take_columns(&row.text(), range.start, range.end))
             })
             .collect::<Vec<_>>()
@@ -640,6 +699,7 @@ pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
         }
         TranscriptMsg::Find(action) => state.find_move(action),
         TranscriptMsg::BeginSelection(point) => {
+            state.line_selection = None;
             state.selection = Some(Selection {
                 anchor: point,
                 focus: point,
@@ -650,23 +710,7 @@ pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
                 sel.focus = point;
             }
         }
-        TranscriptMsg::SelectLine(point) => {
-            if let Some(row) = state.lines.get(point.row) {
-                let size = vis_tui_text::width(&row.text());
-                if point.col < size {
-                    state.selection = Some(Selection {
-                        anchor: Point {
-                            row: point.row,
-                            col: 0,
-                        },
-                        focus: Point {
-                            row: point.row,
-                            col: size - 1,
-                        },
-                    });
-                }
-            }
-        }
+        TranscriptMsg::SelectLine(point) => state.select_line(point),
         TranscriptMsg::EndSelection => {
             if state.selection.is_some_and(|s| s.anchor != s.focus)
                 && let Some(text) = state.copy_selection().filter(|s| !s.trim().is_empty())
@@ -674,8 +718,12 @@ pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
                 effects.push(Effect::Copy(text));
             }
             state.selection = None;
+            state.line_selection = None;
         }
-        TranscriptMsg::ClearSelection => state.selection = None,
+        TranscriptMsg::ClearSelection => {
+            state.selection = None;
+            state.line_selection = None;
+        }
         TranscriptMsg::Activate(target) => match target {
             Target::Toggle(key) => {
                 let value = !state.folds.open(&key, false);
@@ -746,10 +794,7 @@ fn render_view(
     }
     for (screen, (doc, row)) in visible(state).enumerate() {
         Painter::new(area, buffer, palette).row_at_time(x, y + screen, row, state.clock_ms);
-        if let Some(range) = state
-            .selection
-            .and_then(|s| s.range(doc, usize::from(area.width).saturating_sub(4)))
-        {
+        if let Some(range) = state.selection_range(doc, usize::from(area.width).saturating_sub(4)) {
             for col in range {
                 if let Some(cell) = buffer.cell_mut((x as u16 + col as u16, area.y + screen as u16))
                 {
