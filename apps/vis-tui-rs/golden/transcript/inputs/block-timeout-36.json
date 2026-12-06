@@ -1,0 +1,25 @@
+{
+  "id": "block-timeout",
+  "iterations": [
+    {
+      "code": "(slow-tool)",
+      "forms": [
+        {
+          "code": "(slow-tool)",
+          "duration_ms": 100,
+          "error": null,
+          "is_success": true,
+          "position": 0,
+          "scope": "t5/i1/f1",
+          "src": "(slow-tool)",
+          "stdout": "SLOW  running",
+          "tag": "observation"
+        }],
+      "position": 0,
+      "status": "timeout"
+    }],
+  "open": true,
+  "role": "assistant",
+  "text": "",
+  "width": 36
+}

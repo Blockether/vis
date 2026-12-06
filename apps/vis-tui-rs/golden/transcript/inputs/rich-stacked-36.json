@@ -1,0 +1,19 @@
+{
+  "block":
+  {
+    "rows": [
+      {
+        "label": "actual",
+        "text": "false",
+        "tone": "error"
+      },
+      {
+        "label": "only in second argument",
+        "text": "abc",
+        "tone": "ok"
+      }],
+    "type": "compare"
+  },
+  "id": "rich-stacked",
+  "width": 36
+}

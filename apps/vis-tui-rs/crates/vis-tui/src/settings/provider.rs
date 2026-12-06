@@ -1,0 +1,511 @@
+//! Provider and model projections and durable reset attempts.
+
+use super::{
+    Button, Kind, Row,
+    catalog::{text, value_text},
+    config,
+    presets::list,
+};
+use serde_json::{Value, json};
+use std::{
+    io,
+    path::Path,
+    sync::atomic::{AtomicU64, Ordering},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+pub fn model_name(value: &Value) -> &str {
+    value.as_str().unwrap_or_else(|| text(value, "name"))
+}
+
+fn display(entry: &Value) -> &str {
+    ["label", "display_name", "id"]
+        .into_iter()
+        .map(|key| text(entry, key))
+        .find(|v| !v.is_empty())
+        .unwrap_or_default()
+}
+
+pub fn rows(fleet: &Value) -> Vec<Row> {
+    let providers = list(fleet, "providers");
+    let default = text(fleet, "default_provider");
+    let implied = providers
+        .iter()
+        .find(|p| list(p, "models").iter().any(|m| !model_name(m).is_empty()));
+    let default = if providers
+        .iter()
+        .any(|p| text(p, "id") == default && !list(p, "models").is_empty())
+    {
+        default
+    } else {
+        implied.map_or(default, |p| text(p, "id"))
+    };
+    let scoped_fallback = text(fleet, "fallback_provider");
+    providers
+        .iter()
+        .map(|p| {
+            let id = text(p, "id");
+            let mut row = Row::new(Kind::Provider, id, display(p));
+            let status = &p["status"];
+            let mut parts = Vec::new();
+            let first = list(p, "models").first().map_or("", model_name);
+            let tagged = |tag: &str, model: &str| {
+                if model.is_empty() {
+                    tag.to_owned()
+                } else {
+                    format!("{tag} → {model}")
+                }
+            };
+            if id == default {
+                let chosen = text(fleet, "default_model");
+                parts.push(tagged(
+                    "default",
+                    if chosen.is_empty() || text(fleet, "default_provider") != id {
+                        first
+                    } else {
+                        chosen
+                    },
+                ));
+            }
+            if id == scoped_fallback {
+                parts.push(tagged("fallback", text(fleet, "fallback_model")));
+            }
+            let verdict = match text(status, "auth_state") {
+                "verified" if p["auth_kind"] == "none" => "local, reachable",
+                "verified" => "verified",
+                "rejected" => "credentials rejected",
+                "degraded" => "live check unavailable",
+                _ if status["is_authenticated"] == true => "saved, not verified",
+                _ => "not signed in",
+            };
+            parts.push(verdict.into());
+            if !first.is_empty() {
+                parts.push(first.into());
+            }
+            row.description = parts.join(" · ");
+            row.data = p.clone();
+            if let Some(data) = row.data.as_object_mut() {
+                // Only keep the inventory fields the UI uses.
+                data.retain(|name, _| {
+                    matches!(
+                        name.as_str(),
+                        "id" | "label"
+                            | "display_name"
+                            | "models"
+                            | "auth_kind"
+                            | "is_managed"
+                            | "status"
+                    )
+                });
+            }
+            row
+        })
+        .collect()
+}
+
+pub fn section(fleet: Option<&Value>, error: Option<&str>) -> Vec<Row> {
+    let mut section = Row::new(Kind::Section, "providers", "Providers");
+    section.button = Some(Button {
+        id: "provider-add".into(),
+        label: "Add provider".into(),
+        description: "Sign in and configure a new one".into(),
+    });
+    let mut out = vec![section];
+    if let Some(fleet) = fleet {
+        out.extend(rows(fleet));
+    }
+    if let Some(error) = error {
+        let mut note = Row::new(Kind::Info, "", "Providers unavailable");
+        note.description = error.into();
+        note.bad = true;
+        out.push(note);
+    } else if out.len() == 1 {
+        let (title, details) = if fleet.is_none() {
+            ("Loading providers…", "Reading the fleet from the gateway")
+        } else {
+            (
+                "No providers yet",
+                "Add one with Add provider above, or declare them under providers: in vis.yml.",
+            )
+        };
+        let mut note = Row::new(Kind::Info, "", title);
+        note.description = details.into();
+        out.push(note);
+    }
+    out
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verb {
+    Default,
+    Fallback,
+    ClearFallback,
+    Thinking,
+    Authenticate,
+    Status,
+    ResetLimits,
+    Remove,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Action {
+    pub id: Verb,
+    pub key: char,
+    pub group: &'static str,
+    pub label: String,
+}
+
+pub fn actions(
+    entry: &Value,
+    primary: bool,
+    fallback: bool,
+    available_resets: Option<u64>,
+) -> Vec<Action> {
+    use Verb::*;
+    let status = &entry["status"];
+    let authenticated = status["is_authenticated"] == true;
+    let managed = entry["is_managed"] == true;
+    let auth_kind = text(entry, "auth_kind");
+    let mut out = Vec::new();
+    let routes = "Routing";
+    let account = "Account";
+    let mut add = |id, key, group, label: &str| {
+        out.push(Action {
+            id,
+            key,
+            group,
+            label: label.into(),
+        })
+    };
+    add(Default, 'd', routes, "Set as Default...");
+    if !primary {
+        add(Fallback, 'f', routes, "Set as Fallback...");
+    }
+    if fallback {
+        add(ClearFallback, 'c', routes, "Clear Fallback");
+    }
+    add(Thinking, 't', routes, "Set Thinking Level...");
+    if auth_kind != "none" && (!managed || auth_kind == "oauth") {
+        let label = if status["auth_state"] == "rejected" {
+            "Connect"
+        } else if authenticated {
+            "Re-authenticate"
+        } else {
+            "Authenticate"
+        };
+        add(Authenticate, 'a', account, label);
+    }
+    add(Status, 's', account, "Show Status + Limits");
+    if authenticated && entry["id"] == "openai-codex" {
+        let label = available_resets.map_or_else(
+            || "Reset limits... (check availability)".to_owned(),
+            |n| format!("Reset limits... ({n} available)"),
+        );
+        add(ResetLimits, 'r', account, &label);
+    }
+    add(Remove, 'x', account, "Remove Provider");
+    out
+}
+
+pub fn model_options<'a>(
+    remote: &'a Value,
+    preferred: &[Value],
+    show_all: bool,
+) -> (Vec<&'a str>, bool) {
+    let (mut front, back): (Vec<_>, Vec<_>) = list(remote, "models")
+        .iter()
+        .filter_map(Value::as_str)
+        .partition(|model| preferred.iter().any(|p| model_name(p) == *model));
+    front.extend(back);
+    (
+        front,
+        !show_all && remote["hidden_count"].as_u64().unwrap_or(0) > 0,
+    )
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModelPick {
+    pub provider: String,
+    pub model: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModelEntry {
+    pub label: String,
+    pub choice: Option<ModelPick>,
+    pub current: bool,
+}
+
+/// Use the pin, not the effective router default, to mark the current row.
+pub fn session_model_entries(fleet: &Value, answer: &Value) -> Vec<ModelEntry> {
+    let pinned = &answer["model"];
+    let current_provider = text(pinned, "provider");
+    let current_model = text(pinned, "model");
+    let mut items = vec![ModelEntry {
+        label: "* router default".into(),
+        choice: None,
+        current: current_provider.is_empty() && current_model.is_empty(),
+    }];
+    for provider in list(fleet, "providers") {
+        let id = text(provider, "id");
+        if id.is_empty() {
+            continue;
+        }
+        let models = if provider["model_details"].is_array() {
+            list(provider, "model_details")
+        } else {
+            list(provider, "models")
+        };
+        for model in models
+            .iter()
+            .map(model_name)
+            .filter(|name| !name.is_empty())
+        {
+            items.push(ModelEntry {
+                label: format!("{} / {model}", display(provider)),
+                choice: Some(ModelPick {
+                    provider: id.into(),
+                    model: model.into(),
+                }),
+                current: current_provider == id && current_model == model,
+            });
+        }
+    }
+    items
+}
+
+pub fn session_choice(answer: &Value) -> Option<ModelPick> {
+    let current = &answer["model"];
+    let value = if text(current, "model").is_empty() {
+        &answer["default"]
+    } else {
+        current
+    };
+    let model = text(value, "model");
+    (!model.is_empty()).then(|| ModelPick {
+        provider: text(value, "provider").into(),
+        model: model.into(),
+    })
+}
+
+pub enum ModelEdit {
+    Add(ModelPick),
+    Default(usize),
+    Remove(usize),
+}
+
+pub fn change_models(value: &Value, action: ModelEdit) -> Option<Value> {
+    let mut rows = value.as_array().cloned().unwrap_or_default();
+    match action {
+        ModelEdit::Add(pick) => {
+            let row = json!({"provider":pick.provider,"model":pick.model});
+            if rows.contains(&row) {
+                return None;
+            }
+            rows.push(row);
+        }
+        ModelEdit::Default(index) if index > 0 && index < rows.len() => {
+            let row = rows.remove(index);
+            rows.insert(0, row);
+        }
+        ModelEdit::Remove(index) if index < rows.len() => {
+            rows.remove(index);
+        }
+        _ => return None,
+    }
+    Some(Value::Array(rows))
+}
+
+pub fn reset_title(outcome: &Value) -> Option<&'static str> {
+    Some(match text(outcome, "outcome") {
+        "reset" => "Limits reset; task not resent.",
+        "nothing_to_reset" => "Nothing to reset; no reset used.",
+        "no_credit" => "No resets available; none used.",
+        "already_redeemed" => "Already processed; no additional reset used.",
+        _ => return None,
+    })
+}
+
+const ATTEMPTS: &str = "provider_reset_attempts";
+static NEXT_RESET: AtomicU64 = AtomicU64::new(0);
+
+pub fn pending_reset(home: &Path, gateway: &str, provider: &str, account: &str) -> bool {
+    config::load_raw(home)
+        .get(ATTEMPTS)
+        .is_some_and(|v| v[gateway][provider][account].is_string())
+}
+
+pub fn reset_attempt(
+    home: &Path,
+    gateway: &str,
+    provider: &str,
+    account: &str,
+) -> io::Result<String> {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let prefs = config::update(home, |prefs| {
+        let value = prefs.entry(ATTEMPTS).or_insert(Value::Null);
+        if !value.is_object() {
+            *value = json!({});
+        }
+        if !value[gateway].is_object() {
+            value[gateway] = json!({});
+        }
+        if !value[gateway][provider].is_object() {
+            value[gateway][provider] = json!({});
+        }
+        if !value[gateway][provider][account].is_string() {
+            let n = NEXT_RESET.fetch_add(1, Ordering::Relaxed);
+            value[gateway][provider][account] =
+                json!(format!("tui-rust-{}-{now}-{n}", std::process::id()));
+        }
+    })?;
+    Ok(value_text(&prefs[ATTEMPTS][gateway][provider][account]))
+}
+
+pub fn finish_reset(
+    home: &Path,
+    gateway: &str,
+    provider: &str,
+    account: &str,
+    attempt: &str,
+) -> io::Result<()> {
+    config::update(home, |prefs| {
+        if let Some(accounts) = prefs
+            .get_mut(ATTEMPTS)
+            .and_then(|v| v.get_mut(gateway))
+            .and_then(|v| v.get_mut(provider))
+            .and_then(Value::as_object_mut)
+            && accounts.get(account).and_then(Value::as_str) == Some(attempt)
+        {
+            accounts.remove(account);
+        }
+    })
+    .map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn commands_avoid_invalid_fallbacks_and_gate_resets_to_signed_in_codex() {
+        let p = json!({"id":"openai-codex","auth_kind":"oauth","status":{"is_authenticated":true}});
+        let keys = |primary, fallback, credits| {
+            actions(&p, primary, fallback, credits)
+                .iter()
+                .map(|a| a.key)
+                .collect::<String>()
+        };
+        assert_eq!(keys(true, false, Some(2)), "dtasrx");
+        assert_eq!(keys(false, true, None), "dfctasrx");
+        let p = json!({"id":"other","is_managed":true,"status":{"is_authenticated":true}});
+        assert_eq!(
+            actions(&p, false, false, None)
+                .iter()
+                .map(|a| a.key)
+                .collect::<String>(),
+            "dftsx"
+        );
+    }
+
+    #[test]
+    fn session_model_menu_marks_only_the_pin_and_returns_reset_as_its_own_choice() {
+        let fleet = json!({"providers":[{"id":"test-provider","label":"Test provider","models":["fallback"],"model_details":[{"name":"model-alpha"},{"name":"model-beta"}]}]});
+        let unpinned =
+            json!({"model":null,"default":{"provider":"test-provider","model":"model-alpha"}});
+        let rows = session_model_entries(&fleet, &unpinned);
+        assert_eq!(
+            rows.iter()
+                .map(|item| item.label.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "* router default",
+                "Test provider / model-alpha",
+                "Test provider / model-beta"
+            ]
+        );
+        assert!(rows[0].current);
+        assert!(rows[0].choice.is_none());
+        assert!(!rows[1].current);
+        assert_eq!(session_choice(&unpinned), rows[1].choice);
+        let pinned = json!({"model":{"provider":"test-provider","model":"model-beta"},"default":unpinned["default"]});
+        let rows = session_model_entries(&fleet, &pinned);
+        assert_eq!(rows.iter().filter(|item| item.current).count(), 1);
+        assert!(rows[2].current);
+        let pick = rows[2].choice.as_ref().unwrap();
+        assert_eq!(
+            (&*pick.provider, &*pick.model),
+            ("test-provider", "model-beta")
+        );
+    }
+
+    #[test]
+    fn setting_models_can_promote_and_remove_rows_without_writing_duplicates() {
+        let fixture: Value = serde_json::from_str(include_str!("../../../../../../packages/vis-contract/resources/vis-contract/fixtures/setting-models.json")).unwrap();
+        let value = &fixture["row"]["value"];
+        let p = |provider: &str, model: &str| ModelPick {
+            provider: provider.into(),
+            model: model.into(),
+        };
+        assert_eq!(
+            change_models(value, ModelEdit::Add(p("anthropic", "claude-opus-4-1"))).unwrap(),
+            fixture["write"]["value"]
+        );
+        assert_eq!(
+            change_models(value, ModelEdit::Default(1)).unwrap(),
+            json!([value[1], value[0]])
+        );
+        let remaining = change_models(value, ModelEdit::Remove(0)).unwrap();
+        assert_eq!(
+            change_models(&remaining, ModelEdit::Remove(0)).unwrap(),
+            fixture["clear_write"]["value"]
+        );
+        assert!(change_models(value, ModelEdit::Add(p("openai", "gpt-5"))).is_none());
+    }
+
+    #[test]
+    fn an_unknown_reset_is_retried_with_the_same_durable_attempt() {
+        let home = std::env::temp_dir().join(format!(
+            "tui-reset-{}-{}",
+            std::process::id(),
+            NEXT_RESET.fetch_add(1, Ordering::Relaxed)
+        ));
+        let first = reset_attempt(&home, "gateway-a", "openai-codex", "account-1").unwrap();
+        assert_eq!(
+            reset_attempt(&home, "gateway-a", "openai-codex", "account-1").unwrap(),
+            first
+        );
+        assert!(!pending_reset(
+            &home,
+            "gateway-b",
+            "openai-codex",
+            "account-1"
+        ));
+        assert!(reset_title(&json!({"outcome":"unknown"})).is_none());
+        finish_reset(
+            &home,
+            "gateway-a",
+            "openai-codex",
+            "account-1",
+            "old-attempt",
+        )
+        .unwrap();
+        assert!(pending_reset(
+            &home,
+            "gateway-a",
+            "openai-codex",
+            "account-1"
+        ));
+        finish_reset(&home, "gateway-a", "openai-codex", "account-1", &first).unwrap();
+        assert!(!pending_reset(
+            &home,
+            "gateway-a",
+            "openai-codex",
+            "account-1"
+        ));
+        std::fs::remove_dir_all(home).unwrap();
+    }
+}

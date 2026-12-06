@@ -4,6 +4,7 @@ mod client;
 pub mod composer;
 pub mod events;
 mod session_state;
+pub mod settings;
 pub mod target;
 mod voice;
 

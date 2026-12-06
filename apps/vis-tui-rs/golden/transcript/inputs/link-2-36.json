@@ -1,0 +1,6 @@
+{
+  "id": "link-2",
+  "role": "user",
+  "text": "Is it https://a.example/x? Or https://b.example/y, or https://c.example/z! See https://d.example/w: and https://e.example/v;",
+  "width": 36
+}

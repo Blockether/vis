@@ -1,0 +1,23 @@
+{
+  "id": "block-value",
+  "iterations": [
+    {
+      "forms": [
+        {
+          "code": "(+ 1 2)",
+          "duration_ms": 1,
+          "error": null,
+          "is_success": true,
+          "render_segments": null,
+          "result_kind": "value",
+          "scope": "t1/i1/f1",
+          "src": "(+ 1 2)",
+          "stdout": null
+        }],
+      "position": 0
+    }],
+  "open": true,
+  "role": "assistant",
+  "text": "",
+  "width": 96
+}

@@ -1,0 +1,34 @@
+{
+  "id": "block-merged",
+  "iterations": [
+    {
+      "forms": [
+        {
+          "code": "(git/status)",
+          "duration_ms": 100,
+          "error": null,
+          "is_success": true,
+          "position": 0,
+          "scope": "t8/i1/f1",
+          "src": "(git/status)",
+          "stdout": "STATUS  3 files",
+          "tag": "observation"
+        },
+        {
+          "code": "(git/add \".\")",
+          "duration_ms": 100,
+          "error": null,
+          "is_success": true,
+          "position": 0,
+          "scope": "t8/i1/f2",
+          "src": "(git/add \".\")",
+          "stdout": "ADD  .",
+          "tag": "mutation"
+        }],
+      "position": 0
+    }],
+  "open": true,
+  "role": "assistant",
+  "text": "",
+  "width": 96
+}

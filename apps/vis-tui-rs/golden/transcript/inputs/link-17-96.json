@@ -1,0 +1,6 @@
+{
+  "id": "link-17",
+  "role": "user",
+  "text": "Not file://host/share/a.mp3 and not file:relative.mp3",
+  "width": 96
+}
