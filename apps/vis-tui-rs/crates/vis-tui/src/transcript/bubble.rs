@@ -711,7 +711,13 @@ fn result_band(
         rows.push(Row::band(cols, fill));
     }
     let mut row = Row::band(cols, style);
-    let at = row.push(2, label, bold(style));
+    let mut at = row.push(2, label, bold(style));
+    if !open {
+        let count = lines.iter().filter(|line| !line.trim().is_empty()).count();
+        if count > 0 {
+            at = row.push(at, format!("  +{count} more"), style);
+        }
+    }
     row.push(at, if open { " ▾" } else { " ▸" }, style);
     row.hit(2, cols.saturating_sub(4), Target::Toggle(key));
     rows.push(row);

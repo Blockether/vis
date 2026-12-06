@@ -103,8 +103,11 @@ impl Features for PromptView<'_> {
         hits: &mut HitMap,
         palette: &dyn Palette,
     ) -> Option<Position> {
-        self.runtime
-            .paint_layers(self.app, layout, buf, hits, palette, self.now_ms)
+        let cursor = self
+            .runtime
+            .paint_layers(self.app, layout, buf, hits, palette, self.now_ms);
+        self.runtime.paint_fold_labels(buf, hits, palette);
+        cursor
     }
     fn paint(
         &mut self,
@@ -150,7 +153,7 @@ impl Features for PromptView<'_> {
                     bar.paint(buf, palette);
                 }
                 for hit in transcript::body_hits(content, state) {
-                    hits.register(hit.bounds, Action::Transcript(hit.target));
+                    shell::register_transcript_hit(hits, &session.id, hit);
                 }
                 if let Some(count) = state.remaining_message_count() {
                     let keymap = self.runtime.prompt.editor.keymap();

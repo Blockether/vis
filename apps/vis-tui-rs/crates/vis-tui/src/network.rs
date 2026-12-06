@@ -39,6 +39,8 @@ pub enum Feature {
     Navigation(vis_tui_wire::navigator::Query, navigator::Reply),
     BrowserCatalog,
     Palette(crate::shell::palette_action::Request),
+    AttachPicker(crate::shell::attachment_picker::Request),
+    Automations(crate::shell::automations::Request),
     Mutate(vis_tui_wire::navigator::Mutation),
     Settings(settings::Effect, Option<String>),
     Models(String),
@@ -91,6 +93,8 @@ pub enum FeatureReply {
     Navigation(navigator::Reply, Result<Value, String>),
     BrowserCatalog(Result<Value, String>),
     Palette(crate::shell::palette_action::Reply),
+    AttachPicker(crate::shell::attachment_picker::Reply),
+    Automations(crate::shell::automations::Reply),
     Settings(Result<settings::runtime::Reply, String>),
     Models(String, Vec<settings::provider::ModelEntry>),
     Keybinding {
@@ -132,6 +136,8 @@ impl Feature {
                 FeatureReply::Navigation(reply, client.navigator_query(&query).await.map_err(error))
             }
             Self::Palette(request) => FeatureReply::Palette(request.run(client).await),
+            Self::AttachPicker(request) => FeatureReply::AttachPicker(request.run(client).await),
+            Self::Automations(request) => FeatureReply::Automations(request.run(client).await),
             Self::BrowserCatalog => FeatureReply::BrowserCatalog(
                 client
                     .navigator_query(&vis_tui_wire::navigator::Query::Projects { catalog: true })
@@ -458,7 +464,7 @@ async fn serve(
                     }
                     Some(Request::Effect(effect)) => {
                         let writes_gateway = matches!(effect, Effect::ReleaseSession(_) | Effect::MarkSessionRead(_) | Effect::Session {
-                            request: SessionRequest::Submit {..} | SessionRequest::Queue(_) | SessionRequest::Cancel {..} | SessionRequest::CancelCurrent {..} | SessionRequest::CancelDetached | SessionRequest::DrainIdle, ..
+                            request: SessionRequest::Submit {..} | SessionRequest::Queue(_) | SessionRequest::Cancel {..} | SessionRequest::CancelCurrent {..} | SessionRequest::CancelDetached | SessionRequest::DrainIdle | SessionRequest::ToggleThinkingSummary, ..
                         });
                         if writes_gateway { waiting.push_back(effect); } else { reads.push(execute(client, effect)); }
                         None
@@ -597,8 +603,24 @@ async fn read_or_write(
         SessionRequest::ProviderLimits { provider, .. } => {
             client.state_provider_limits(id, provider).await
         }
-        SessionRequest::RefreshModel { .. } => client.state_session_model(id).await,
-        SessionRequest::Slashes => client.state_slashes(id).await,
+        SessionRequest::RefreshModel { .. } => {
+            settings::runtime::read_session_model(client, id).await
+        }
+        SessionRequest::Subagents { .. } => {
+            client
+                .setting(settings::runtime::session_scope(id), "subagents")
+                .await
+        }
+        SessionRequest::ToggleThinkingSummary => {
+            client
+                .change_setting(
+                    settings::runtime::session_scope(id),
+                    "thinking_summary",
+                    vis_tui_wire::settings::SettingWrite::Toggle,
+                )
+                .await
+        }
+        SessionRequest::Slashes { .. } => client.state_slashes(id).await,
         SessionRequest::Keybindings { .. } => {
             client.session_keybindings(id).await.map(Value::Array)
         }

@@ -135,6 +135,7 @@ impl Prompt {
         self.editor.commands = super::palette::slash_aliases(
             self.editor.keymap(),
             session.is_some_and(|s| !s.turns.is_empty()),
+            session.is_some_and(crate::state::SessionState::thinking_summary_available),
         );
         self.local_commands = self.editor.commands.len();
         if let Some(commands) = session.and_then(|s| s.slashes["commands"].as_array()) {

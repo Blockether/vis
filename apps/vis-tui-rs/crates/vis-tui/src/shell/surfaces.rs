@@ -108,6 +108,8 @@ impl Runtime {
                     .push(Feature::Settings(effect, self.settings.session.clone())),
             }
         }
+        self.dialogs
+            .set_title(settings::dialog::SETTINGS_ID, self.settings.title());
         input
     }
 
@@ -225,6 +227,15 @@ impl Runtime {
     }
 
     pub fn finish_dialog(&mut self, id: &str, result: DialogResult) -> Input {
+        if id == super::team_picker::ID {
+            return self.finish_agent_team(result);
+        }
+        if super::automations::owns(id) {
+            return self.finish_automation(id, result);
+        }
+        if id == super::attachment_picker::ID {
+            return self.finish_attachment_picker(result);
+        }
         if id == super::settings_editor::ID {
             return self.finish_settings_editor(result);
         }
@@ -271,6 +282,8 @@ impl Runtime {
         use navigator::Reply;
         match reply {
             FeatureReply::Palette(reply) => self.palette_reply(app, reply, now),
+            FeatureReply::AttachPicker(reply) => self.attachment_picker_reply(app, reply),
+            FeatureReply::Automations(reply) => self.automation_reply(reply),
             FeatureReply::Keybinding { sid, label, result } => {
                 use crate::agent_team::notifications::{Level, Notice};
                 let (text, level) = match result {

@@ -190,6 +190,11 @@ impl DialogsState {
     pub fn top(&self) -> Option<&Modal> {
         self.stack.last()
     }
+    pub fn set_title(&mut self, id: &str, title: String) {
+        if let Some(modal) = self.stack.iter_mut().rfind(|modal| modal.id == id) {
+            modal.title = title;
+        }
+    }
     pub fn is_active(&self) -> bool {
         !self.stack.is_empty()
     }
