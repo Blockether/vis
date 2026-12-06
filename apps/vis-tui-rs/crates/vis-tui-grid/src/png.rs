@@ -6,6 +6,9 @@ use image::{Rgb, RgbImage};
 
 use crate::{Cell, Color, Grid, compare};
 
+mod capture;
+pub use capture::write_capture_png;
+
 const MONO: &[u8] = include_bytes!("../assets/NotoSansMono-Regular.ttf");
 const COL_W: u32 = 10;
 const ROW_H: u32 = 19;

@@ -981,6 +981,44 @@ pub fn inline_images(area: Rect, state: &TranscriptState) -> Vec<InlineImage> {
     images
 }
 
+/// A transcript excerpt with two leading rows and no live scroll controls.
+/// Development galleries use the same layout and painter as the full transcript.
+#[doc(hidden)]
+pub fn render_excerpt(
+    area: Rect,
+    buffer: &mut Buffer,
+    bubble: &Bubble,
+    disclosure: &Disclosure,
+    palette: &dyn Palette,
+) {
+    let answer_band = palette.color("answer-bg") != palette.color("terminal-bg");
+    let rows = bubble::layout(
+        bubble,
+        usize::from(area.width).saturating_sub(4),
+        disclosure,
+        answer_band,
+        false,
+    );
+    let mut painter = Painter::new(area, buffer, palette);
+    for y in 0..usize::from(area.height) {
+        painter.fill(
+            usize::from(area.x),
+            usize::from(area.y) + y,
+            usize::from(area.width),
+            PAPER,
+        );
+    }
+    for (i, row) in rows.iter().enumerate() {
+        painter.visible_row(
+            usize::from(area.x) + 1,
+            usize::from(area.y) + i + 2,
+            row,
+            0,
+            false,
+        );
+    }
+}
+
 pub fn render(area: Rect, buffer: &mut Buffer, state: &TranscriptState, palette: &dyn Palette) {
     render_view(area, buffer, state, palette, true);
 }

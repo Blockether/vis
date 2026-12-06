@@ -99,33 +99,22 @@ close during recording stays open on replay.
 
 ## Reference runs
 
-From the repository root, prepare the dependencies for the clients and gateway:
+Start with `cargo build --locked -p tuidiff -p vis-tui` in `apps/vis-tui-rs`.
+Replay the checked-in scenarios on Rust:
 
 ```sh
-clojure -X:deps prep
-clojure -T:build jail-prebuild
-(cd apps/vis-tui && clojure -X:deps prep)
-(cd apps/vis-tui-rs && cargo build -p tuidiff)
-```
-
-From `apps/vis-tui-rs`, run both scenarios twice and compare the screens:
-
-```sh
+export TUIDIFF_WORKSPACE="$TMPDIR/tuidiff-workspace"
 for theme in dark light; do
-  for run in 1 2; do
-    ./e2e/reference.sh empty "$theme" "target/reference-$theme-$run"
-    ./e2e/reference.sh session "$theme" "target/reference-$theme-$run"
-  done
-  target/debug/tuidiff compare "target/reference-$theme-1" "target/reference-$theme-2"
+  ./e2e/candidate.sh empty "$theme" "target/candidate-empty-$theme"
+  ./e2e/candidate.sh session "$theme" "target/candidate-session-$theme"
 done
 ```
 
-Run `bin/export-goldens` from `apps/vis-tui-rs` to export the checked-in JSON and text files.
-The PTY export uses the replay worlds. It does not start the engine.
-
-The exporter counts 12 screens. Each screen comes from the production TUI
-running in the PTY, not a component mock. The TUI resolves its theme before
-it writes cell colors. The snapshots do not use theme roles.
+The Clojure exporter, reference gateway recorder, and old client are in the
+[pinned worktree](REFERENCE.md). Set `VIS_TUI_REFERENCE_ROOT` to that worktree
+for current replay scripts that compare both clients. Use `tuidiff compare`
+on the reference and candidate output directories. The PTY fixture set has
+12 original screens. Both clients use the gateway replay, not the live engine.
 
 The empty world has no saved sessions or providers. The app opens provider
 settings before it can create a session. The session world starts in the saved
@@ -134,26 +123,12 @@ with Markdown, a code fence and Activity. It also opens keyboard help and
 settings. The Activity data comes from the engine's `activity-shell.json`
 fixture. The scripts do not start a turn.
 
-To record a new world, first start a real gateway from the repository root
-with an empty test state directory:
+To record a new world for comparison with the old client, follow the recording
+steps in `docs/TUIDIFF.md` in the pinned worktree. Replay an existing world
+before you record new data. The checked-in worlds use
+`/private/tmp/tuidiff-slice/project` as their canonical workspace. Set
+`TUIDIFF_WORKSPACE` to a writable scratch directory for the candidate run.
 
-```sh
-export VIS_HOME=$(mktemp -d)
-mkdir -p /tmp/tuidiff-slice/project
-clojure -J-XX:TieredStopAtLevel=1 -J--enable-preview -J--enable-native-access=ALL-UNNAMED \
-  -Sdeps '{:paths ["src" "resources" "target/vis-jail" "test" "apps/vis-tui/test"]}' \
-  -M -m com.blockether.vis.tui.golden.tuidiff 17383 sessions /tmp/tuidiff-slice/project
-```
-
-Use `empty` instead of `sessions` to start with an empty database. The empty
-world uses the test runtime adapter and has no providers. In a separate shell,
-start `gateway record` with the token from this test gateway's `gateway.token`
-file. Run `./e2e/reference.sh session dark target/record http://127.0.0.1:17387`
-(or `empty` for the empty world) while recording. Take a new recording for a
-new protocol or canonical workspace path. The checked-in worlds use
-`/private/tmp/tuidiff-slice/project`, the macOS canonical path for the
-default workspace. `TUIDIFF_WORKSPACE` can select a different path for
-a new recording and its replay.
 
 The `palette-saved-fork` world uses the `sessions` fixture and
 `keys-palette-saved-fork.tuid`. It records the fork mutation and the new
@@ -252,19 +227,9 @@ TUIDIFF_SCENARIO=e2e/scenarios/live-motion-wall.tuid \
   ./e2e/candidate.sh live-motion dark target/candidate-live-motion-wall
 ```
 
-To regenerate the team, navigation, and live view goldens, run the exporter
-from `apps/vis-tui`:
-
-```sh
-clojure -Sdeps '{:paths ["test"]}' -J-XX:TieredStopAtLevel=1 -M -e \
-  "(require 'com.blockether.vis.tui.golden.e2e-team) \
-   (println (com.blockether.vis.tui.golden.e2e-team/export! \
-             \"../vis-tui-rs/golden/e2e_team\")) \
-   (shutdown-agents)"
-```
-
-The exporter writes the frames to the `e2e` directory next to `e2e_team`.
-The navigator records a page-up, a filter, and the transcript search.
+To regenerate old team, navigation, and live view goldens, use the
+[pinned exporter](REFERENCE.md). The navigator records a page-up, a
+filter, and the transcript search.
 
 ## Turn runs
 
@@ -279,13 +244,12 @@ The fixed clock lets each client paint a known elapsed time.
 From `apps/vis-tui-rs`, run:
 
 ```sh
-CARGO_BUILD_JOBS=4 nice -n 10 cargo build -p tuidiff -p vis-tui
-./e2e/turn-proof.sh target/turn-proof
+cargo build --locked -p tuidiff -p vis-tui
+./e2e/turn.sh candidate turn-stream dark target/candidate-turn-stream
 ```
 
-The proof captures 32 frames per run. It compares both clients with their own
-rerun and with each other. `bin/export-goldens OUT` writes the reference turn
-frames to `OUT/e2e/turn`.
+For the 32-frame comparison across both clients, use the turn proof in the
+pinned worktree. Its exporter writes the reference frames to `OUT/e2e/turn`.
 
 ## Queue read failure at reconnect
 

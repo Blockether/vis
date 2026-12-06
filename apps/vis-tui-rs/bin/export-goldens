@@ -1,22 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
-app=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-[[ $# -le 1 ]] || { printf 'Usage: %s [OUT]\n' "$0" >&2; exit 2; }
-out=${1:-"$app/golden"}
-[[ "$out" = /* ]] || out="$PWD/$out"
-export TZ=${TZ:-UTC}
-jdk=$("$app/../../bin/require-graalvm" --export)
-eval "$jdk"
-mkdir -p "$out"
-cp -R "$app/fixtures/." "$out/"
-cd "$app/../vis-tui"
-clojure -X:deps prep
-(
-  cd "$app/../.."
-  clojure -X:deps prep
-  clojure -J-XX:TieredStopAtLevel=1 -J--enable-preview -J--enable-native-access=ALL-UNNAMED \
-    -Sdeps '{:aliases {:golden {:extra-paths ["test"]}}}' \
-    -M:golden -m com.blockether.vis.internal.view.golden-live-view "$out/live_views/inputs/accepted-patches.json"
-)
-exec clojure -J-XX:TieredStopAtLevel=1 -Sdeps '{:aliases {:golden {:main-opts ["-m" "com.blockether.vis.tui.golden.export"]}}}' \
-  -M:test:golden "$out"
+[[ $# == 1 ]] || { printf 'Usage: %s OUT\n' "$0" >&2; exit 2; }
+reference=${VIS_TUI_REFERENCE_ROOT:-}
+pin=b300b6221b5b0376515b8cca38e6f85f9dc3dda2
+if [[ -z "$reference" || $(git -C "$reference" rev-parse HEAD 2>/dev/null) != "$pin" ]]; then
+  printf 'Set VIS_TUI_REFERENCE_ROOT to the worktree in docs/REFERENCE.md.\n' >&2
+  exit 1
+fi
+exec "$reference/apps/vis-tui-rs/bin/export-goldens" "$1"

@@ -32,17 +32,10 @@ One JSON file per captured screen or component paint, under `golden/<slice>/<id>
 
 ## Export and compare
 
-From `apps/vis-tui-rs`, run `bin/export-goldens`. It finds the exporters on
-the Clojure test path and prints the count from each one. An exporter has a
-public `export!` function. It takes an output directory and returns a count.
-
-Build the PTY harness first with `cargo build -p tuidiff`. Run
-`bin/check-goldens` to export into an empty directory and compare each file
-with `golden/`. Run `TZ=Europe/Warsaw bin/check-goldens` to check that the
-export does not depend on the caller's time zone. The syntax and text source
-fixtures are under `fixtures/` and are copied into each export. The Mermaid
-export in this command writes the checked-in smoke set. See
-`golden/mermaid/NOTES.md` for the full corpus.
+Run `cargo test --locked --workspace` from `apps/vis-tui-rs` to compare Rust
+paint with the checked-in reference. Use the [pinned reference worktree](REFERENCE.md)
+to make a fresh export. The syntax and text source fixtures are under
+`fixtures/`. See `golden/mermaid/NOTES.md` for the full Mermaid corpus.
 
 The live view patch inputs come from the engine's accepted patches for the
 shared `live-view-checks.json` cases. The engine checks its answer against

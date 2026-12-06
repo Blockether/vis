@@ -190,11 +190,6 @@ impl<'a> Painter<'a> {
     }
 
     #[cfg(test)]
-    pub fn row(&mut self, x: usize, y: usize, row: &Row) {
-        self.row_at_time(x, y, row, 0);
-    }
-
-    #[cfg(test)]
     pub fn row_at_time(&mut self, x: usize, y: usize, row: &Row, now: u64) {
         self.visible_row(x, y, row, now, false);
     }

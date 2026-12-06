@@ -22,22 +22,10 @@ legacy display code, not by the Clojure TUI. This crate does not format Python.
 
 ## Reference comparison
 
-From `apps/vis-tui`:
-
-```sh
-clojure -X:deps prep
-clojure -Sdeps '{:paths ["src" "resources" "test"]}' -M -e \
-  '(require (quote com.blockether.vis.tui.golden.syntax)) (com.blockether.vis.tui.golden.syntax/export! "../vis-tui-rs/golden/syntax")'
-```
-
-The exporter writes the ANSI text, SGR spans and the foreground and background
-of each run. It reads the TUI painter's theme and SGR rules. These runs precede
-terminal cell layout. For Python it also reads the reference lexer's token
-arrays. Do not edit the output by hand.
-
-Use the same Clojure classpath to call `export-unicode!` with
-`"../vis-tui-rs/crates/vis-tui-syntax/src/unicode_ranges.rs"` to update the
-Unicode table. Use the GraalVM CE release from `bin/require-graalvm`.
+The reference exporter writes ANSI text, SGR spans, and the colors for each
+run before cell layout. It also writes lexical token arrays. For the
+exporter, Unicode range table, and Java benchmark commands, see `docs/SYNTAX.md`
+in the [pinned reference worktree](REFERENCE.md). Do not edit the output by hand.
 
 From `apps/vis-tui-rs`:
 
@@ -46,8 +34,7 @@ cargo test -p vis-tui-syntax -- --nocapture
 cargo test --release -p vis-tui-syntax --test golden benchmark -- --ignored --nocapture
 ```
 
-For the Java comparison, use `benchmark!` in place of `export!`, with `500` as
-the last argument. Each test loads the same inputs once and warms up before it
+Each benchmark loads the inputs once and warms up before it
 measures ANSI generation. Neither measurement includes paint, JVM startup or
 file I/O.
 

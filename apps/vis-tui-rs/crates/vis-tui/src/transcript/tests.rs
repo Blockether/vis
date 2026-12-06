@@ -1,4 +1,7 @@
 use super::*;
+#[path = "../../tests/support/activity_fixture.rs"]
+mod activity_fixture;
+use activity_fixture::gallery_body;
 use ratatui::{Terminal, backend::TestBackend, style::Color};
 use serde_json::json;
 use std::{
@@ -25,76 +28,6 @@ fn gallery_fixture(name: &str) -> Value {
     read_value(&path(&format!(
         "../../../../packages/vis-contract/resources/vis-contract/fixtures/{name}.json"
     )))
-}
-
-fn activity_bubble(family: &str, input: &Value) -> Bubble {
-    let mut bubble = Bubble::assistant(family, "");
-    let trace = if family == "nesting" {
-        input["format_activity_args"][1].clone()
-    } else {
-        let entries = input.as_array().unwrap();
-        let mut rows: Vec<_> = entries
-            .iter()
-            .flat_map(|x| list(&x["projection"], "rows"))
-            .cloned()
-            .collect();
-        for (i, row) in rows.iter_mut().enumerate() {
-            row["sequence"] = json!(i + 1);
-        }
-        let code = entries
-            .iter()
-            .map(|x| {
-                if family == "shell" {
-                    format!(
-                        "run({})",
-                        serde_json::to_string(text(x, "command")).unwrap()
-                    )
-                } else {
-                    format!("{}(...)", text(x, "operation"))
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        json!([{"forms":[{"code":code,"stdout":"","duration_ms":1200,"activity":{"state":"succeeded","rows":rows}}]}])
-    };
-    bubble.iterations = trace.as_array().unwrap().clone();
-    bubble
-}
-
-fn gallery_body(
-    family: &str,
-    id: &str,
-    input: &Value,
-    area: Rect,
-    b: &mut Buffer,
-    palette: &dyn Palette,
-) {
-    let mut folds = Disclosure::default();
-    if id.ends_with("-open") || family == "nesting" {
-        folds.set_all(true);
-    } else {
-        folds.set(format!("{family}:1:digest"), true);
-        folds.set(format!("{family}:1:1:#band"), true);
-        if family == "shell" {
-            let first = &input[0]["projection"]["rows"][0];
-            folds.set(format!("shell:1:1:{}#group", text(first, "id")), true);
-        }
-    }
-    let answer_band = palette.color("answer-bg") != palette.color("terminal-bg");
-    let rows = bubble::layout(
-        &activity_bubble(family, input),
-        usize::from(area.width) - 4,
-        &folds,
-        answer_band,
-        false,
-    );
-    let mut p = Painter::new(area, b, palette);
-    for y in 0..usize::from(area.height) {
-        p.fill(0, y, usize::from(area.width), PAPER);
-    }
-    for (i, row) in rows.iter().enumerate() {
-        p.row(1, i + 2, row);
-    }
 }
 
 fn compare_cases(ids: &[&str], family: &str) {

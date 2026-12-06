@@ -20,7 +20,13 @@ gateway=${4:-}
 if [[ $# -ge 5 ]]; then args=("${@:5}"); fi
 
 app=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
-ref="$app/../vis-tui"
+reference=${VIS_TUI_REFERENCE_ROOT:-}
+pin=b300b6221b5b0376515b8cca38e6f85f9dc3dda2
+if [[ -z "$reference" || $(git -C "$reference" rev-parse HEAD 2>/dev/null) != "$pin" ]]; then
+  printf 'Set VIS_TUI_REFERENCE_ROOT to the worktree in docs/REFERENCE.md.\n' >&2
+  exit 1
+fi
+ref="$reference/apps/vis-tui"
 tuidiff=${TUIDIFF_BIN:-"$app/target/debug/tuidiff"}
 workspace=${TUIDIFF_WORKSPACE:-/tmp/tuidiff-slice/project}
 [[ -x "$tuidiff" ]] || { printf 'Build tuidiff with cargo build -p tuidiff.\n' >&2; exit 1; }
