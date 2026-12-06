@@ -236,7 +236,7 @@ pub(super) fn slash_aliases(map: &Keymap, has_turns: bool) -> Vec<Value> {
                 | "delete-session" | "close-tab" | "search-open" | "toggle-voice-recording"
                 | "toggle-all-details" | "session-settings" | "group-settings"
                 | "project-settings" | "providers" | "mcp" | "toggle-help"
-                | "fork-session" | "fork-at-turn" | "group-new" | "group-rename"
+                | "fork-session" | "fork-at-turn" | "session-metrics" | "group-new" | "group-rename"
                 | "group-recolour" | "group-archive" | "group-delete" => verb,
                 _ => return None,
             };

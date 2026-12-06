@@ -743,6 +743,19 @@ impl Runtime {
     }
 
     pub fn resize_surfaces(&mut self, area: Rect) {
+        if let Some((_, state)) = &self.metrics
+            && let Some(top) = self
+                .dialogs
+                .top_mut()
+                .filter(|top| top.id == modal::METRICS_ID)
+        {
+            use navigator::metrics::{content_height, content_width};
+            let width = top
+                .columns
+                .map_or(area.width, |(_, width)| width.min(area.width));
+            top.host.content_width = Some(usize::from(content_width(width)));
+            top.host.content_height = Some(usize::from(content_height(state, width, area.height)));
+        }
         let metrics = self.dialogs.metrics;
         modal::resize_browser(&mut self.browser, area, metrics);
         let state = &mut self.settings;
