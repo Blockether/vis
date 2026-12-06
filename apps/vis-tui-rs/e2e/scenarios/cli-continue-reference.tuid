@@ -1,0 +1,2 @@
+# The reference tries a fresh POST, even when saved rows exist.
+wait-exit 2 120000

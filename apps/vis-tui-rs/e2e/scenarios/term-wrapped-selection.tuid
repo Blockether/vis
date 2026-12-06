@@ -1,0 +1,11 @@
+# Double-click the first painted row of a logical line that wraps.
+wait-text "Sample result" 120000
+wait-idle 700
+mouse click 18 10
+sleep 75
+mouse press 18 10
+wait-idle 200
+snap line-selected
+mouse release 18 10
+wait-idle 500
+snap line-released

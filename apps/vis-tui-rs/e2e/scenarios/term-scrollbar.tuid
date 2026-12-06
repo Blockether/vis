@@ -1,0 +1,18 @@
+# Jump to the top with a track press, then drag the thumb to the bottom.
+wait-text "Sample result" 120000
+wait-idle 700
+resize 120 17
+wait-idle 700
+snap track-at-bottom
+mouse press 5 119
+sleep 75
+mouse release 5 119
+wait-idle 750
+snap track-at-top
+mouse press 5 119
+sleep 75
+mouse drag 11 119
+sleep 75
+mouse release 11 119
+wait-idle 750
+snap thumb-drag

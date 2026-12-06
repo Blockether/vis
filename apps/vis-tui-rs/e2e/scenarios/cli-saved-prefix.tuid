@@ -1,0 +1,4 @@
+# A unique short prefix opens the saved scratch session.
+wait-text "Scratch pad" 120000
+wait-idle 700
+snap saved-prefix

@@ -1,0 +1,9 @@
+# Split the paste payload across PTY writes, including a literal newline.
+wait-text "Scratch pad" 120000
+wait-idle 700
+send-hex 1b 5b 32 30 30 7e 46 69 72 73 74 20 6c 69 6e 65 0a
+sleep 75
+send-hex 53 65 63 6f 6e 64 20 6c 69 6e 65 1b 5b 32 30 31 7e
+wait-text "Pasted #1" 15000
+wait-idle 500
+snap multiline-paste
