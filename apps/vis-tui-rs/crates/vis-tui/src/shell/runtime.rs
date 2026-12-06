@@ -489,7 +489,8 @@ impl Runtime {
                 query.push(*ch);
                 TranscriptMsg::FindQuery(query)
             }
-            Event::Paste(text) => TranscriptMsg::FindQuery(format!("{}{text}", state.find.query)),
+            // Bracketed paste owns the composer draft, even while Find owns keys.
+            Event::Paste(_) => return None,
             Event::Key(_) => return Some(Input::default()),
             _ => return None,
         };

@@ -14,10 +14,14 @@ done
 unset TMUX STY
 export PATH="$out/bin:$PATH" TUIDIFF_RAW_OUTPUT=1
 for theme in dark light; do
-  for surface in activity modal; do
+  for surface in activity modal search; do
     export TUIDIFF_SCENARIO="$PWD/e2e/scenarios/keys-mouse-$surface.tuid"
+    args=()
+    if [[ "$surface" = search ]]; then
+      args=('' --session-id 0d3140a1-36fd-4e2f-a014-d0264ca9e0aa)
+    fi
     for client in reference candidate; do
-      e2e/"$client.sh" session "$theme" "$out/$theme-$surface-$client"
+      e2e/"$client.sh" session "$theme" "$out/$theme-$surface-$client" ${args[@]+"${args[@]}"}
     done
     "$tuidiff" compare "$out/$theme-$surface-reference" "$out/$theme-$surface-candidate"
   done

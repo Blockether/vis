@@ -834,19 +834,30 @@ fn render_view(
     }
     if state.find.active {
         let top = state.scroll.displayed(state.bottom());
-        for (i, (point, w)) in state.find.matches.iter().enumerate() {
+        let current = state
+            .find
+            .matches
+            .get(state.find.index)
+            .and_then(|(point, _)| state.lines.bubble_at(point.row))
+            .map(|(index, _)| index);
+        let accent = palette
+            .color("header-active-tab-accent")
+            .unwrap_or_default();
+        let ink = palette.color("dialog-bg").unwrap_or_default();
+        for (point, w) in &state.find.matches {
             if point.row < top || point.row - top >= usize::from(area.height) {
                 continue;
             }
-            let style = if state.find.index == i {
-                Modifier::REVERSED | Modifier::BOLD
-            } else {
-                Modifier::REVERSED
-            };
+            let active = state.lines.bubble_at(point.row).map(|(index, _)| index) == current;
             for c in point.col..point.col.saturating_add(*w) {
                 if let Some(cell) = buffer.cell_mut(((x + c) as u16, (y + point.row - top) as u16))
                 {
-                    cell.modifier.insert(style);
+                    if active {
+                        cell.fg = ink;
+                        cell.bg = accent;
+                    } else {
+                        cell.modifier.insert(Modifier::REVERSED);
+                    }
                 }
             }
         }
