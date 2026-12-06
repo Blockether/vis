@@ -1,4 +1,5 @@
 # A real extension runs its key handler without sending or clearing the draft.
+clock 1796527200000
 wait-text "Scratch pad" 120000
 wait-idle 500
 keys "Keep this draft."
@@ -13,4 +14,5 @@ wait-text "Check the fixture" 15000
 snap prefix-proof
 keys z
 wait-text "Fixture key ran" 15000
+tick 250
 snap run-extension-binding

@@ -716,7 +716,7 @@ impl Runtime {
                         id: format!("binding:{sid}:{now}"),
                         text,
                         level,
-                        ttl_ms: Some(3000),
+                        ttl_ms: Some(level.ttl()),
                         ..Notice::default()
                     },
                     now as i64,
