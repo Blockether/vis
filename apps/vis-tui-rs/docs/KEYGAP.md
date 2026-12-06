@@ -40,15 +40,15 @@ are separate from the actions within the bands.
 | Key | Action | Clojure contract | Rust route |
 |---|---|---|---|
 | `C-x h` | `toggle-help` | `keymap.json:74` | `shell/runtime.rs::open_help` |
-| `C-x s n` | `new-session` | `keymap.json:80` | PARTIAL: `network.rs::Feature::CreateSession`; verify startup options and project scope |
+| `C-x s n` | `new-session` | `keymap.json:80` | PARTIAL: carries launch options and the active project or group; requires a creation replay |
 | `C-x s s` | `show-sessions` | `keymap.json:87` | `shell/surfaces.rs::open_browser` |
 | `C-x s r` | `rename-session` | `keymap.json:94` | `shell/runtime.rs::command` → `session_action` |
 | `C-x s d` | `delete-session` | `keymap.json:101` | `shell/runtime.rs::command` → `session_action` |
 | `C-x s a` | `archive-session` | `keymap.json:109` | `shell/runtime.rs::command` → `session_action` |
 | `C-x s f` | `fork-session` | `keymap.json:116` | MISSING: no matching shell action |
 | `C-x s t` | `fork-at-turn` | `keymap.json:124` | MISSING: no matching shell action |
-| `C-x s m` | `session-group` | `keymap.json:132` | MISSING: no matching shell action |
-| `C-x s u` | `session-metrics` | `keymap.json:140` | MISSING: no matching shell action |
+| `C-x s m` | `session-group` | `keymap.json:132` | PARTIAL: fetches groups for the current project and opens a single-session move picker; commit proof is open |
+| `C-x s u` | `session-metrics` | `keymap.json:140` | PARTIAL: uses the sidebar metrics route and queries the current session; compare metric rows |
 | `C-x s e` | `export-session` | `keymap.json:147` | MISSING: no matching shell action |
 | `C-x s i` | `import-session` | `keymap.json:155` | MISSING: no matching shell action |
 | `C-x g n` | `group-new` | `keymap.json:162` | MISSING: no matching shell action |
@@ -57,19 +57,19 @@ are separate from the actions within the bands.
 | `C-x g s` | `group-settings` | `keymap.json:186` | `shell/runtime.rs::command` → scoped settings |
 | `C-x g a` | `group-archive` | `keymap.json:194` | MISSING: no matching shell action |
 | `C-x g d` | `group-delete` | `keymap.json:202` | MISSING: no matching shell action |
-| `C-x m m` | `cycle-model` | `keymap.json:210` | MISSING: no matching shell action |
+| `C-x m m` | `cycle-model` | `keymap.json:210` | PARTIAL: reads the session route and cycles its configured models; requires a provider replay |
 | `C-x m c` | `pick-model` | `keymap.json:217` | `network.rs::Feature::Models` |
-| `C-x m r` | `pick-reasoning` | `keymap.json:224` | MISSING: no matching shell action |
-| `C-x m f` | `cycle-codex-speed` | `keymap.json:231` | MISSING: no matching shell action |
-| `C-x m l` | `cycle-verbosity` | `keymap.json:240` | MISSING: no matching shell action |
-| `C-x m t` | `toggle-thinking-summary` | `keymap.json:247` | MISSING: no matching shell action |
+| `C-x m r` | `pick-reasoning` | `keymap.json:224` | PARTIAL: cycles simplified levels or opens the detailed choices; requires a provider replay |
+| `C-x m f` | `cycle-codex-speed` | `keymap.json:231` | PARTIAL: writes speed at session scope for Codex; requires a provider replay |
+| `C-x m l` | `cycle-verbosity` | `keymap.json:240` | PARTIAL: writes verbosity at session scope only when the model supports it; requires a provider replay |
+| `C-x m t` | `toggle-thinking-summary` | `keymap.json:247` | PARTIAL: writes the session setting only when the model supports it; requires a provider replay |
 | `C-x m p` | `providers` | `keymap.json:254` | `shell/runtime.rs::command` → settings |
 | `C-x b f` | `search-open` | `keymap.json:261` | DONE: `keys-slash/chord-find` |
 | `C-x b j` | `recenter` | `keymap.json:268` | `TranscriptMsg::Latest` |
-| `C-x b z` | `toggle-detail-labels` | `keymap.json:275` | MISSING: no matching shell action |
+| `C-x b z` | `toggle-detail-labels` | `keymap.json:275` | PARTIAL: `keys-shared-chords/disclosure-labels` and `label-cancel` in both themes; activation, live cards and notice frames still open |
 | `C-x b Z` | `toggle-zen-mode` | `keymap.json:283` | `shell/runtime.rs::command` |
-| `C-x b p` | `live-panel` | `keymap.json:291` | PARTIAL: `shell/runtime.rs::command` toggles panel; no full keyboard routing |
-| `C-x b o` | `session-apps` | `keymap.json:299` | MISSING: no matching shell action |
+| `C-x b p` | `live-panel` | `keymap.json:291` | PARTIAL: guard and toggle implemented; keygap4 owns panel input and app routing |
+| `C-x b o` | `session-apps` | `keymap.json:299` | PARTIAL: keygap4 routes `session-apps`; compare the picker and its placements after integration |
 | `C-x b w` | `switch-project` | `keymap.json:307` | `shell/runtime.rs::command` → `navigator_input` |
 | `C-x b a` | `toggle-agent-dock` | `keymap.json:314` | `agent_team::update` |
 | `C-x b l` | `toggle-agent-timeline` | `keymap.json:321` | `agent_team::update` |
@@ -84,7 +84,7 @@ are separate from the actions within the bands.
 | `C-x v c` | `toggle-voice-conversation` | `keymap.json:392` | `main.rs` → `App::voice_action` |
 | `C-x q s` | `queue-send-all-now` | `keymap.json:400` | MISSING: `QueueMsg::SendNow` exists but `C-x q s` does not dispatch it |
 | `C-x q e` | `queue-edit` | `keymap.json:408` | MISSING: `C-x q e` does not enter queue focus; numbered chords route separately |
-| `C-x t t` | `agent-team` | `keymap.json:416` | PARTIAL: opens the timeline rather than the team inspector |
+| `C-x t t` | `agent-team` | `keymap.json:416` | PARTIAL: `keys-shared-chords/team-inspector` in both themes; child selection and refresh need a populated team |
 | `C-x t b` | `agent-parent` | `keymap.json:425` | `agent_team/model.rs::breadcrumb` |
 
 ## Palette and slash commands

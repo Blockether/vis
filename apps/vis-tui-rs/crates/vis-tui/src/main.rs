@@ -231,7 +231,13 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                             Some(Message::Scheme(new.scheme()))
                         } else { None }
                     }
-                    Some(terminal::InputEvent::Terminal(event)) => if let Some(picks) = voice::recording_input(
+                    Some(terminal::InputEvent::Terminal(event)) => if let Some(change) = runtime.detail_label_event(&app, &host.frame.hits, &event, clock_ms()) {
+                        features.extend(change.requests);
+                        inputs.extend(change.messages);
+                        if let Some(id) = change.open { action = Some(network::Request::Open(id)); }
+                        repaint |= change.repaint;
+                        None
+                    } else if let Some(picks) = voice::recording_input(
                         &mut runtime.dialogs,
                         host.frame.dialog,
                         &event,
@@ -387,7 +393,9 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                 }
             }
             repaint |= voice::sync_recording_modal(&mut runtime.dialogs, app.voice.picker());
-            for message in runtime.sync(&app, clock_ms()) {
+            let now = clock_ms();
+            repaint |= runtime.team.notifications.has_expired(now as i64);
+            for message in runtime.sync(&app, now) {
                 let update = app.reduce(message);
                 repaint |= update.repaint;
                 for effect in update.effects {

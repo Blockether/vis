@@ -314,6 +314,27 @@ impl Runtime {
             id: session.id.clone(),
         };
         match verb {
+            "session-group" => {
+                if let Some(project) = session.project_id.as_ref().filter(|id| !id.is_empty()) {
+                    input.requests.push(Feature::Navigation(
+                        vis_tui_wire::navigator::Query::Groups {
+                            project: project.clone(),
+                            archived: false,
+                            limit: None,
+                            offset: 0,
+                        },
+                        navigator::Reply::MoveGroups {
+                            project: project.clone(),
+                            session: session.id.clone(),
+                        },
+                    ));
+                } else {
+                    self.info_notice(
+                        "Add this session to a project first - groups live inside one",
+                        4000,
+                    );
+                }
+            }
             "delete-session" => self.open_navigator_modal(modal::action(Dialog::Delete {
                 targets: vec![target],
                 label: "this session".into(),
@@ -364,6 +385,12 @@ impl Runtime {
     }
 
     pub fn finish_dialog(&mut self, id: &str, result: DialogResult) -> Input {
+        if let Some(sid) = id.strip_prefix(super::team_keys::PREFIX) {
+            return self.finish_team_key(sid, result);
+        }
+        if id.starts_with(super::model_keys::REASONING_PREFIX) {
+            return self.finish_model_key(id, result);
+        }
         if id == modal::METRICS_ID {
             self.metrics = None;
             return Input::default();
@@ -491,6 +518,31 @@ impl Runtime {
                 generation,
                 result,
             }),
+            FeatureReply::Navigation(Reply::MoveGroups { project, session }, result) => {
+                if !self.dialogs.is_active()
+                    && app.active_session().is_some_and(|s| s.id == session)
+                {
+                    let groups = result
+                        .as_ref()
+                        .ok()
+                        .and_then(|row| row["groups"].as_array())
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|row| {
+                            Some((row["id"].as_str()?.into(), row["name"].as_str()?.into()))
+                        })
+                        .collect();
+                    self.open_navigator_modal(modal::action(navigator::menu::Dialog::Move {
+                        project,
+                        sessions: vec![session],
+                        groups,
+                    }));
+                }
+                Input {
+                    repaint: true,
+                    ..Input::default()
+                }
+            }
             FeatureReply::Navigation(reply, result) => {
                 self.navigator_input(navigator::NavigatorMsg::Wire(reply, result))
             }
@@ -523,6 +575,8 @@ impl Runtime {
                     ..Input::default()
                 }
             }
+            FeatureReply::ModelKey { sid, result } => self.model_key_reply(app, sid, result),
+            FeatureReply::TeamEnabled { sid, enabled } => self.team_key_reply(app, &sid, enabled),
             FeatureReply::Models(sid, entries) => {
                 dialogs::update(
                     &mut self.dialogs,

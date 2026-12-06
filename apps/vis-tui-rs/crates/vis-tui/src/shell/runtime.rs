@@ -33,6 +33,7 @@ pub struct Runtime {
     pub browser: BrowserState,
     pub navigator: NavigatorState,
     pub launch: crate::cli::Launch,
+    pub model_settings: BTreeMap<String, BTreeMap<String, serde_json::Value>>,
     pub navigator_intents: BTreeMap<String, Intent>,
     pub metrics: Option<(String, crate::navigator::metrics::MetricsState)>,
     pub settings: SettingsState,
@@ -57,6 +58,7 @@ pub struct Runtime {
     pub background_geometry: Option<agent_team::background::Geometry>,
     pub media: MediaState,
     pub show_details: bool,
+    pub detail_labels: Vec<(char, super::hit::Region)>,
     pub zen: bool,
 }
 
@@ -629,7 +631,7 @@ impl Runtime {
                 None
             }
             "new-session" => return self.new_session_here(session),
-            "delete-session" | "rename-session" | "archive-session" => {
+            "delete-session" | "rename-session" | "archive-session" | "session-group" => {
                 return session.map_or(input, |session| self.session_action(session, verb));
             }
             "session-metrics" => {
@@ -645,6 +647,11 @@ impl Runtime {
                 }
                 None
             }
+            "cycle-model"
+            | "pick-reasoning"
+            | "cycle-codex-speed"
+            | "cycle-verbosity"
+            | "toggle-thinking-summary" => return self.model_key(sid, verb),
             "pick-model" => {
                 if let Some(sid) = sid {
                     input.requests.push(Feature::Models(sid.into()));
@@ -664,11 +671,24 @@ impl Runtime {
             "scroll-to-top" => Some(TranscriptMsg::Top),
             "scroll-up" => Some(TranscriptMsg::ScrollUp(step)),
             "scroll-down" => Some(TranscriptMsg::ScrollDown(step)),
+            "toggle-detail-labels" => {
+                self.toggle_detail_labels(&host.frame.hits);
+                None
+            }
             "toggle-all-details" => {
                 self.show_details = !self.show_details;
                 Some(TranscriptMsg::SetAll(self.show_details))
             }
             "live-panel" => {
+                if !sid.and_then(|id| self.live.get(id)).is_some_and(|state| {
+                    state
+                        .panes
+                        .iter()
+                        .any(|pane| pane.placement() == "panel" && !pane.dormant())
+                }) {
+                    self.info_notice("No view uses the side panel in this session.", 4000);
+                    return input;
+                }
                 self.live_panel = !self.live_panel;
                 host.focus = if self.live_panel {
                     super::Focus::Panel
@@ -686,7 +706,8 @@ impl Runtime {
                     .map(|b| b.parent_id);
                 None
             }
-            "toggle-agent-dock" | "toggle-agent-timeline" | "agent-team" => {
+            "agent-team" => return sid.map_or(input, |sid| self.team_key(sid)),
+            "toggle-agent-dock" | "toggle-agent-timeline" => {
                 if let Some(sid) = sid {
                     let msg = if verb == "toggle-agent-dock" {
                         AgentTeamMsg::ToggleDock { sid }

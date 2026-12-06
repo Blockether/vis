@@ -5,14 +5,17 @@ pub mod footer;
 pub mod header;
 pub mod help;
 pub mod hit;
+pub mod labels;
 pub(crate) mod layers;
 pub mod layout;
+pub mod model_keys;
 pub mod paint;
 mod palette;
 pub mod paths;
 pub mod runtime;
 mod settings_editor;
 mod surfaces;
+mod team_keys;
 pub(crate) mod viewport;
 
 use crate::composer::keymap::{BUILTIN, Keymap};

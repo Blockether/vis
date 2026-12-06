@@ -121,6 +121,12 @@ pub struct Notifications {
 }
 
 impl Notifications {
+    pub fn has_expired(&self, now: i64) -> bool {
+        self.entries
+            .iter()
+            .any(|entry| entry.remaining(now) == Some(0))
+    }
+
     pub fn tick(&mut self, now: i64) {
         self.entries.retain(|entry| entry.remaining(now) != Some(0));
     }

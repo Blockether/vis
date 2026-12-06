@@ -41,6 +41,11 @@ pub enum Feature {
     Mutate(vis_tui_wire::navigator::Mutation),
     Settings(settings::Effect, Option<String>),
     Models(String),
+    TeamEnabled(String),
+    ModelKey {
+        sid: String,
+        key: crate::shell::model_keys::ModelKey,
+    },
     RunKeybinding {
         sid: String,
         extension: String,
@@ -100,6 +105,14 @@ pub enum FeatureReply {
     BrowserCatalog(Result<Value, String>),
     Settings(Result<settings::runtime::Reply, String>),
     Models(String, Vec<settings::provider::ModelEntry>),
+    TeamEnabled {
+        sid: String,
+        enabled: bool,
+    },
+    ModelKey {
+        sid: String,
+        result: Result<crate::shell::model_keys::ResultRow, String>,
+    },
     Keybinding {
         sid: String,
         label: String,
@@ -158,6 +171,21 @@ impl Feature {
                     .await
                     .map_err(error),
             ),
+            Self::ModelKey { sid, key } => {
+                let result = key.run(client, &sid).await.map_err(error);
+                FeatureReply::ModelKey { sid, result }
+            }
+            Self::TeamEnabled(sid) => {
+                let scope = vis_tui_wire::settings::Scope {
+                    name: "session",
+                    target_id: Some(&sid),
+                };
+                let enabled = client
+                    .setting(scope, "subagents")
+                    .await
+                    .is_ok_and(|row| row["enabled"] == true);
+                FeatureReply::TeamEnabled { sid, enabled }
+            }
             Self::Models(sid) => {
                 let entries = settings::runtime::session_model_entries(client, &sid).await;
                 FeatureReply::Models(sid, entries)

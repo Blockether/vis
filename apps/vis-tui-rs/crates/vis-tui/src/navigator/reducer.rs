@@ -40,6 +40,7 @@ pub enum Reply {
     Directory { generation: u64 },
     Metrics { session: String },
     ForkPoints { session: String },
+    MoveGroups { project: String, session: String },
     BrowserPage { generation: u64 },
     BrowserPreview { session: String, generation: u64 },
 }
