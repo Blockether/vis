@@ -19,16 +19,7 @@ mod unix {
     use crossterm::event::{
         KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
     };
-    use std::{
-        fs::File,
-        io::Read,
-        sync::{
-            Arc,
-            atomic::{AtomicBool, Ordering},
-        },
-        thread,
-        time::Duration,
-    };
+    use std::{fs::File, io::Read, os::unix::net::UnixStream, thread, time::Duration};
     use tokio::{
         signal::unix::{Signal, SignalKind, signal},
         sync::mpsc,
@@ -44,7 +35,7 @@ mod unix {
 
     pub struct Input {
         bytes: mpsc::Receiver<io::Result<Vec<u8>>>,
-        stop: Arc<AtomicBool>,
+        stop: Option<UnixStream>,
         worker: Option<thread::JoinHandle<()>>,
         resize: Signal,
         decoder: Decoder,
@@ -61,14 +52,13 @@ mod unix {
             )?);
             let resize = signal(SignalKind::window_change())?;
             let (send, bytes) = mpsc::channel(16);
-            let stop = Arc::new(AtomicBool::new(false));
-            let flag = stop.clone();
+            let (stop, closed) = UnixStream::pair()?;
             let worker = thread::Builder::new()
                 .name("vis-tty".into())
-                .spawn(move || read(file, &send, &flag))?;
+                .spawn(move || read(file, &send, &closed))?;
             Ok(Self {
                 bytes,
-                stop,
+                stop: Some(stop),
                 worker: Some(worker),
                 resize,
                 decoder: Decoder::default(),
@@ -155,7 +145,7 @@ mod unix {
 
     impl Drop for Input {
         fn drop(&mut self) {
-            self.stop.store(true, Ordering::Release);
+            self.stop.take();
             self.bytes.close();
             if let Some(worker) = self.worker.take() {
                 let _ = worker.join();
@@ -163,19 +153,50 @@ mod unix {
         }
     }
 
-    fn read(mut file: File, output: &mpsc::Sender<io::Result<Vec<u8>>>, stop: &AtomicBool) {
-        use rustix::event::{PollFd, PollFlags, Timespec, poll};
-        let timeout = Timespec {
-            tv_sec: 0,
-            tv_nsec: 150_000_000,
-        };
+    #[cfg(target_vendor = "apple")]
+    fn wait_readable(file: &File, closed: &UnixStream) -> io::Result<bool> {
+        use nix::sys::select::{FD_SETSIZE, FdSet, select};
+        use std::os::fd::{AsFd, AsRawFd};
+
+        // Darwin poll reports POLLNVAL on /dev/tty, even when read works.
+        // Use select on the controlling tty, not on redirected standard input.
+        if [file.as_raw_fd(), closed.as_raw_fd()]
+            .into_iter()
+            .any(|fd| fd >= FD_SETSIZE as i32)
+        {
+            return Err(io::Error::other("TTY descriptor is too large for select"));
+        }
+        let mut fds = FdSet::new();
+        fds.insert(file.as_fd());
+        fds.insert(closed.as_fd());
+        select(None, &mut fds, None, None, None).map_err(io::Error::from)?;
+        Ok(!fds.contains(closed.as_fd()))
+    }
+
+    #[cfg(not(target_vendor = "apple"))]
+    fn wait_readable(file: &File, closed: &UnixStream) -> io::Result<bool> {
+        use rustix::event::{PollFd, PollFlags, poll};
+        let mut fds = [
+            PollFd::new(file, PollFlags::IN),
+            PollFd::new(closed, PollFlags::IN),
+        ];
+        poll(&mut fds, None)?;
+        if fds[0].revents().contains(PollFlags::NVAL) {
+            return Err(rustix::io::Errno::BADF.into());
+        }
+        Ok(fds[1].revents().is_empty())
+    }
+
+    fn read(mut file: File, output: &mpsc::Sender<io::Result<Vec<u8>>>, closed: &UnixStream) {
         let mut bytes = [0; 4096];
-        while !stop.load(Ordering::Acquire) {
-            match poll(&mut [PollFd::new(&file, PollFlags::IN)], Some(&timeout)) {
-                Ok(0) | Err(rustix::io::Errno::INTR) => continue,
-                Ok(_) => {}
+        loop {
+            // Closing the peer wakes the reader, even with no tty input.
+            match wait_readable(&file, closed) {
+                Ok(false) => break,
+                Ok(true) => {}
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
                 Err(error) => {
-                    let _ = output.blocking_send(Err(error.into()));
+                    let _ = output.blocking_send(Err(error));
                     break;
                 }
             }

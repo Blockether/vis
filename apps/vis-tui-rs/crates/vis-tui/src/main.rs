@@ -8,7 +8,7 @@ use std::{
 };
 use tokio::{
     sync::{mpsc, oneshot},
-    time::{sleep, timeout},
+    time::{Instant, sleep, sleep_until, timeout},
 };
 use vis_tui::{
     cli::{self, Command, Options},
@@ -177,7 +177,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
         requests_in,
         shutdown,
     ));
-    let detector = if auto && report.is_none() {
+    let mut detector = if auto && report.is_none() {
         Some(tokio::spawn(async move {
             loop {
                 if let Some(scheme) = system::detect(|key| std::env::var(key).ok()).await
@@ -193,11 +193,11 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
     };
     let mut theme_poll = tokio::time::interval(Duration::from_secs(3));
     theme_poll.tick().await;
-    let mut animation = tokio::time::interval(Duration::from_millis(32));
-    let mut live_animation = tokio::time::interval(Duration::from_millis(80));
-    let mut team_animation = tokio::time::interval(Duration::from_secs(1));
-    live_animation.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    team_animation.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let test_clock = clock::test_enabled();
+    let mut test_ticks = tokio::time::interval(Duration::from_millis(32));
+    test_ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut painted_at = Instant::now();
+    let mut scroll_at = painted_at;
     let result: Result<(u8, Option<String>)> = async {
         loop {
             let mut action = None;
@@ -207,26 +207,65 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
             let mut sync_theme = false;
             let sid = app.active_session().map(|session| session.id.as_str());
             let scrolling = sid.and_then(|id| runtime.transcript.get(id)).is_some_and(|state| state.scroll.animating(state.bottom()));
-            let (live_moves, team_moves) = sid.map_or((false, false), |id| {
-                runtime.visible_motion(id, clock::wall_ms())
+            let now = clock_ms();
+            let at = Instant::now();
+            // Use the last paint to allow a final frame if a scene just stopped moving.
+            let (live_moves, team_moves) = sid.filter(|_| !test_clock && runtime.global_app.view.is_none()).map_or((false, false), |id| {
+                runtime.visible_motion(id, painted_ms)
             });
+            let turn_moves = !test_clock
+                && !runtime.dialogs.is_active()
+                && runtime.global_app.view.is_none()
+                && app.active_session().is_some_and(|session| session.is_loading());
+            let paint_delay = if test_clock {
+                None
+            } else if runtime.team.notifications.is_timed() {
+                Some(32)
+            } else if turn_moves || live_moves {
+                // Match the reference live redraw cadence and use its wall-clock frame index.
+                Some(80)
+            } else if team_moves {
+                Some(1000)
+            } else {
+                None
+            };
+            let app_due = app.next_tick_ms(now);
+            let sidebar_due = runtime.sidebar_deadline(&app, now);
+            let at_clock = |due: u64| {
+                (!test_clock || due <= now).then(|| at + Duration::from_millis(due.saturating_sub(now)))
+            };
             let message = tokio::select! {
                 _ = native.ready(), if native.preparing() => { repaint = true; None }
-                _ = live_animation.tick(), if live_moves && !clock::test_enabled() => {
+                _ = wait_until(paint_delay.map(|ms| painted_at + Duration::from_millis(ms))) => {
                     repaint = true;
                     None
                 }
-                _ = team_animation.tick(), if (team_moves || runtime.team.notifications.is_timed()) && !clock::test_enabled() => {
-                    repaint = team_moves;
+                _ = sleep_until(scroll_at), if scrolling && !test_clock => {
+                    scroll_at = Instant::now() + Duration::from_millis(32);
+                    if let Some(sid) = sid {
+                        runtime.apply_transcript(sid, TranscriptMsg::Tick);
+                        repaint = true;
+                    }
                     None
                 }
-                _ = animation.tick(), if scrolling || clock::test_enabled() || runtime.team.notifications.is_timed() => {
-                    repaint = (clock::test_enabled() && clock_ms() != painted_ms)
-                        || (!clock::test_enabled() && runtime.team.notifications.is_timed());
+                _ = test_ticks.tick(), if test_clock => {
+                    repaint = clock_ms() != painted_ms;
                     if scrolling && let Some(sid) = sid {
                         runtime.apply_transcript(sid, TranscriptMsg::Tick);
                         repaint = true;
                     }
+                    if !repaint { continue; }
+                    None
+                }
+                _ = wait_until(app_due.and_then(at_clock)) => Some(Message::Tick(clock_ms())),
+                _ = wait_until(sidebar_due.and_then(at_clock)) => {
+                    let change = runtime.fleet_sidebar_tick(&app, clock_ms());
+                    features.extend(change.requests);
+                    repaint |= change.repaint;
+                    None
+                }
+                _ = wait_until(runtime.task_log_deadline().map(Instant::from_std)) => {
+                    features.extend(runtime.poll_task_log(false));
                     None
                 }
                 signal = signals.recv() => break Ok((signal, None)),
@@ -235,8 +274,10 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                     None
                 },
                 Some(reply) = feature_replies.recv() => {
+                    let now = clock_ms();
+                    runtime.sample_clock(now);
                     let created = matches!(reply, network::FeatureReply::Created(Ok(_), None));
-                    let change = runtime.feature_reply(&app, reply, clock_ms());
+                    let change = runtime.feature_reply(&app, reply, now);
                     if let Some(text) = change.copy { copy_to_terminal(&mut clipboard, tty.backend_mut(), &text, &log).await; }
                     inputs.extend(change.messages);
                     features.extend(change.requests);
@@ -248,13 +289,6 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                 }
                 message = messages.recv(), if !messages.is_closed() => match message {
                     Some(Message::Scheme(_)) if report.is_some() => None,
-                    Some(Message::Tick(now)) => {
-                        features.extend(runtime.poll_task_log(false));
-                        let change = runtime.fleet_sidebar_tick(&app, now);
-                        features.extend(change.requests);
-                        repaint |= change.repaint;
-                        Some(Message::Tick(now))
-                    }
                     Some(Message::FleetGap) => {
                         let change = runtime.fleet_gap();
                         features.extend(change.requests);
@@ -282,7 +316,9 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                     }
                     message => message,
                 },
-                event = input.next() => match event?.map(|event| match event {
+                event = input.next() => {
+                    runtime.sample_clock(clock_ms());
+                    match event?.map(|event| match event {
                     terminal::InputEvent::Terminal(event) if !runtime.dialogs.top().is_some_and(|modal| modal.id == vis_tui::navigator::modal::BROWSER_ID) => (terminal::InputEvent::Terminal(terminal::normalize_abort(event)), 1),
                     terminal::InputEvent::Wheel(mouse, count) => (terminal::InputEvent::Terminal(Event::Mouse(mouse)), count),
                     event => (event, 1),
@@ -304,6 +340,9 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                 sync_theme = true;
                             }
                             report = Some(new);
+                            if let Some(detector) = detector.take() {
+                                detector.abort();
+                            }
                             Some(Message::Scheme(new.scheme()))
                         } else { None }
                     }
@@ -474,6 +513,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                         }
                         message
                     }
+                    }
                 },
             };
             if let Some(action) = action { let _ = requests.try_send(action); }
@@ -483,7 +523,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
             }
             let old_theme = app.theme().name.as_str();
             for message in inputs.into_iter().chain(message) {
-                let update = app.reduce(message);
+                let update = app.reduce_at(message, Some(clock_ms()));
                 repaint |= update.repaint;
                 for effect in update.effects {
                     if requests.send(network::Request::Effect(effect)).await.is_err() { break; }
@@ -523,6 +563,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
             if repaint {
                 log.detail("Update visible state");
                 paint(&mut tty, &app, &mut host, &mut runtime, full_frame, now)?;
+                painted_at = Instant::now();
                 if let Some(session) = app.active_session()
                     && let Some(state) = runtime.transcript.get_mut(&session.id)
                     && let Some(picture) = state.next_visible_picture(session)
@@ -581,6 +622,14 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
         );
     }
     Ok(code)
+}
+
+async fn wait_until(due: Option<Instant>) {
+    if let Some(due) = due {
+        sleep_until(due).await;
+    } else {
+        std::future::pending().await
+    }
 }
 
 fn paint(

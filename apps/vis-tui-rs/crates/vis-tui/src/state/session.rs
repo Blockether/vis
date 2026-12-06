@@ -1328,16 +1328,69 @@ impl SessionState {
         self.send(out, SessionRequest::ProviderLimits { provider, revision });
     }
 
-    pub(crate) fn tick(&mut self, now: u64, out: &mut Update) {
-        if self.focused
-            && let Some(provider) = self.model.as_ref().and_then(|m| string(&m["provider"]))
-            && self.limits_poll.as_ref().is_none_or(|(last, when)| {
-                last != &provider || now.saturating_sub(*when) >= LIMITS_REFRESH_MS
-            })
-        {
-            self.read_provider_limits(provider, now, out);
+    fn limits_deadline(&self, now: u64) -> Option<(&str, u64)> {
+        let provider = self.model.as_ref()?.get("provider")?.as_str()?;
+        self.focused.then(|| {
+            let at = self.limits_poll.as_ref().map_or(now, |(last, when)| {
+                if last == provider {
+                    when.saturating_add(LIMITS_REFRESH_MS)
+                } else {
+                    now
+                }
+            });
+            (provider, at)
+        })
+    }
+
+    fn repair_deadline(&self) -> Option<u64> {
+        self.repair_requested_at
+            .filter(|_| self.repair_in_flight.is_none())
+    }
+
+    fn probe_deadline(&self, active: &ActiveTurn) -> Option<u64> {
+        if active.watching || active.turn.id.is_none() {
+            return None;
         }
-        if self.repair_requested_at.is_some_and(|at| now >= at) && self.repair_in_flight.is_none() {
+        Some(
+            active
+                .local_started_ms
+                .saturating_add(PROBE_ARM_MS)
+                .max(
+                    self.last_stream_ms
+                        .map_or(0, |at| at.saturating_add(STREAM_SILENCE_MS)),
+                )
+                .max(
+                    active
+                        .last_probe_ms
+                        .map_or(0, |at| at.saturating_add(PROBE_SPACING_MS)),
+                ),
+        )
+    }
+
+    pub(super) fn next_tick_ms(&self, now: u64) -> Option<u64> {
+        let turn = self.active_turn.as_ref().and_then(|active| {
+            if let Some(since) = active.cancelling_since_ms {
+                Some(since.saturating_add(CANCEL_RETRY_MS))
+            } else {
+                self.probe_deadline(active)
+            }
+        });
+        self.pending
+            .iter()
+            .map(|pending| pending.deadline)
+            .chain(turn)
+            .chain(self.repair_deadline())
+            .chain(self.limits_deadline(now).map(|(_, at)| at))
+            .min()
+    }
+
+    pub(crate) fn tick(&mut self, now: u64, out: &mut Update) {
+        if let Some((provider, at)) = self.limits_deadline(now)
+            && now >= at
+        {
+            self.read_provider_limits(provider.to_owned(), now, out);
+        }
+        if self.repair_deadline().is_some_and(|at| now >= at) {
             self.request_repair(now, false, out);
         }
         let mut i = 0;
@@ -1350,6 +1403,11 @@ impl SessionState {
                 i += 1;
             }
         }
+        let probe_due = self
+            .active_turn
+            .as_ref()
+            .and_then(|active| self.probe_deadline(active))
+            .is_some_and(|at| now >= at);
         if let Some(active) = &mut self.active_turn {
             let generation = active.generation;
             if let Some(since) = active.cancelling_since_ms {
@@ -1378,16 +1436,7 @@ impl SessionState {
                         self.send(out, request);
                     }
                 }
-            } else if !active.watching
-                && let Some(id) = active.turn.id.clone()
-                && now.saturating_sub(active.local_started_ms) >= PROBE_ARM_MS
-                && self
-                    .last_stream_ms
-                    .is_none_or(|last| now.saturating_sub(last) >= STREAM_SILENCE_MS)
-                && active
-                    .last_probe_ms
-                    .is_none_or(|last| now.saturating_sub(last) >= PROBE_SPACING_MS)
-            {
+            } else if probe_due && let Some(id) = active.turn.id.clone() {
                 active.last_probe_ms = Some(now);
                 self.send(
                     out,

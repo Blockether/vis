@@ -48,7 +48,6 @@ pub struct Runtime {
     pub launch: crate::cli::Launch,
     pub model_settings: BTreeMap<String, BTreeMap<String, serde_json::Value>>,
     pub navigator_intents: BTreeMap<String, (Intent, Option<dialogs::Region>)>,
-    pub(super) navigator_tick_ms: Option<u64>,
     pub metrics: Option<(String, crate::navigator::metrics::MetricsState)>,
     pub settings: SettingsState,
     pub(super) settings_edit: Option<super::settings_editor::Intent>,
@@ -226,9 +225,14 @@ impl Runtime {
         self.launch = launch;
     }
 
-    pub fn sync(&mut self, app: &App, now: u64) -> Input {
+    pub fn sample_clock(&mut self, now: u64) {
         self.navigator.now_ms = now as i64;
+        self.global_app.now_ms = now;
         self.now_ms = now;
+    }
+
+    pub fn sync(&mut self, app: &App, now: u64) -> Input {
+        self.sample_clock(now);
         self.prompt.sync(app);
         self.sync_navigator(app, now);
         let mut input = Input::default();

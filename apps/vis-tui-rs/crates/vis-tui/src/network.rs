@@ -925,8 +925,6 @@ async fn serve(
         let mut tools = launch.open_tools.take();
         let mut initial = Some((startup.open, startup.recent));
         let launch = &launch;
-        let mut timer = tokio::time::interval(Duration::from_millis(250));
-        timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut reads = FuturesUnordered::new();
         let mut turn_reads = FuturesUnordered::new();
         let mut watches: BTreeMap<String, (TurnWatch, AbortHandle)> = BTreeMap::new();
@@ -1022,7 +1020,6 @@ async fn serve(
                     Some(signal) => Some(ingress::message(signal, now_ms())),
                     None => break,
                 },
-                _ = timer.tick() => Some(Message::Tick(now_ms())),
                 message = voice_in.recv() => message.map(Message::Voice),
                 _ = features.next(), if !features.is_empty() => None,
                 result = reads.next(), if !reads.is_empty() => result.flatten(),

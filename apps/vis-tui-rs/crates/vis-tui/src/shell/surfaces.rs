@@ -82,14 +82,17 @@ impl Runtime {
         input
     }
 
+    pub fn sidebar_deadline(&self, app: &App, now: u64) -> Option<u64> {
+        self.navigator
+            .safety_poll_deadline(now, app.dirty_session_ids())
+    }
+
+    pub fn task_log_deadline(&self) -> Option<std::time::Instant> {
+        self.dialogs.top().filter(|modal| modal.id == "task-log")?;
+        self.task_log.as_ref()?.1
+    }
+
     pub fn fleet_sidebar_tick(&mut self, app: &App, now: u64) -> Input {
-        if self
-            .navigator_tick_ms
-            .is_some_and(|last| now.saturating_sub(last) < 1_000)
-        {
-            return Input::default();
-        }
-        self.navigator_tick_ms = Some(now);
         let dirty = app.dirty_session_ids().map(str::to_owned).collect();
         let effects = navigator::update(
             &mut self.navigator,

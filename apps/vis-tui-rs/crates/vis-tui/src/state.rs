@@ -378,8 +378,24 @@ impl App {
         self.reduce(message).repaint
     }
 
+    /// The next retry, deferred commit, refresh, or voice clock change.
+    pub fn next_tick_ms(&self, now: u64) -> Option<u64> {
+        self.tabs()
+            .filter_map(|session| session.next_tick_ms(now))
+            .chain(self.voice.next_tick_ms())
+            .min()
+    }
+
     pub fn reduce(&mut self, message: Message) -> Update {
+        self.reduce_at(message, None)
+    }
+
+    pub fn reduce_at(&mut self, message: Message, now: Option<u64>) -> Update {
         let mut out = Update::default();
+        if let Some(now) = now.filter(|_| !matches!(message, Message::Tick(_))) {
+            // Voice events set deadlines relative to their arrival, even after a long idle.
+            self.apply_voice(VoiceMsg::Tick(now), &mut out);
+        }
         match message {
             Message::Sessions(sessions) => self.set_sessions(sessions, &mut out),
             Message::Opened(session) => self.open(session, 0, Value::Null, 0, true, &mut out),

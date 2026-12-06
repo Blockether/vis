@@ -46,5 +46,8 @@ vis-tui-grid.workspace = true
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, features = ["process"] }
 
+[target.'cfg(target_vendor = "apple")'.dependencies]
+nix.workspace = true
+
 [target.'cfg(unix)'.dev-dependencies]
 portable-pty.workspace = true

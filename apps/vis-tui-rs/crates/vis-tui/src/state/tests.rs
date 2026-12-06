@@ -798,6 +798,11 @@ fn repair_cannot_restore_a_closed_view_or_a_drained_queue_row() {
 }
 
 #[test]
+fn a_quiet_session_without_a_provider_has_no_deadline() {
+    assert_eq!(open().next_tick_ms(17_000), None);
+}
+
+#[test]
 fn liveness_ignores_a_fresh_stream_then_reads_one_turn_after_silence() {
     let mut app = open();
     push(
@@ -812,6 +817,7 @@ fn liveness_ignores_a_fresh_stream_then_reads_one_turn_after_silence() {
     );
     assert!(app.reduce(Message::Tick(10_999)).effects.is_empty());
     assert!(app.reduce(Message::Tick(16_999)).effects.is_empty());
+    assert_eq!(app.next_tick_ms(16_999), Some(17_000));
     let probe = request(&app.reduce(Message::Tick(17_000)));
     assert!(
         matches!(probe, SessionRequest::Turn { ref turn_id, purpose: TurnRead::Probe { .. } } if turn_id == "active")
@@ -845,6 +851,7 @@ fn limits_poll_starts_for_the_active_provider_and_keeps_the_report_on_refresh() 
     );
     reply(&mut app, first, Ok(json!({"status":"ok"})), 1001);
     assert!(app.reduce(Message::Tick(60_999)).effects.is_empty());
+    assert_eq!(app.next_tick_ms(60_999), Some(61_000));
     let refresh = request(&app.reduce(Message::Tick(61_000)));
     reply(&mut app, refresh, Err("offline".into()), 61_001);
     assert_eq!(session(&app).provider_limits["p"]["status"], "ok");
@@ -1536,6 +1543,7 @@ fn terminal_cancel_refusal_probes_without_showing_an_error() {
     );
     assert!(failed.effects.is_empty());
     assert!(session(&app).cancelling());
+    assert_eq!(app.next_tick_ms(8000), Some(8001));
     let retry = app.reduce(Message::Tick(8001));
     assert!(matches!(request(&retry), SessionRequest::Cancel { .. }));
     let refused = reply(

@@ -3083,6 +3083,7 @@ dependencies = [
  "crossterm",
  "futures",
  "image",
+ "nix 0.32.0",
  "portable-pty",
  "pulldown-cmark",
  "ratatui",

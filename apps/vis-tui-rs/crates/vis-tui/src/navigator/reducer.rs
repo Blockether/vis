@@ -138,6 +138,40 @@ fn next_generation(state: &mut NavigatorState) -> u64 {
     state.generation
 }
 
+impl NavigatorState {
+    fn ready_for_safety_poll(&self) -> bool {
+        self.open
+            && !self.loading
+            && self.folder.is_none()
+            && self.search.is_none()
+            && self.removing.is_none()
+            && self
+                .pages
+                .iter()
+                .flat_map(|pages| pages.values())
+                .all(|page| !page.loading)
+    }
+
+    pub(crate) fn safety_poll_deadline<'a>(
+        &self,
+        now: u64,
+        dirty: impl Iterator<Item = &'a str>,
+    ) -> Option<u64> {
+        self.ready_for_safety_poll().then(|| {
+            self.last_safety_poll
+                .as_ref()
+                .map_or(now, |(last, previous)| {
+                    let delay = if previous.iter().map(String::as_str).eq(dirty) {
+                        60_000
+                    } else {
+                        0
+                    };
+                    last.saturating_add(delay)
+                })
+        })
+    }
+}
+
 pub(super) fn dirty_ids(state: &NavigatorState) -> Vec<String> {
     if let Some(dirty) = &state.local_dirty {
         return dirty.clone();
@@ -1181,24 +1215,9 @@ pub fn update(state: &mut NavigatorState, msg: NavigatorMsg) -> Vec<Effect> {
             return effects;
         }
         NavigatorMsg::SafetyPoll { now, dirty } => {
-            let due = state
-                .last_safety_poll
-                .as_ref()
-                .is_none_or(|(last, previous)| {
-                    now.saturating_sub(*last) >= 60_000 || previous != &dirty
-                });
+            let due = state.safety_poll_deadline(now, dirty.iter().map(String::as_str));
             state.local_dirty = Some(dirty);
-            let ready = state.open
-                && !state.loading
-                && state.folder.is_none()
-                && state.search.is_none()
-                && state.removing.is_none()
-                && state
-                    .pages
-                    .iter()
-                    .flat_map(|pages| pages.values())
-                    .all(|page| !page.loading);
-            if ready && due {
+            if due.is_some_and(|at| now >= at) {
                 state.last_safety_poll = Some((now, dirty_ids(state)));
                 return refresh_with_windows(state, state.height);
             }
