@@ -343,6 +343,7 @@ pub fn draw(
             thinking_summary: model_row.and_then(|row| row["thinking_summary"].as_bool()),
             speed: model_text("speed"),
             limits,
+            git: session.and_then(|s| serde_json::from_value(s.workspace["git"].clone()).ok()),
             background_tasks: runtime.background.rows.len(),
             apps_marker: app.fleet_apps.marker(),
             ..Footer::default()

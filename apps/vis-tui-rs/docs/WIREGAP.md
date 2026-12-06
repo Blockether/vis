@@ -54,7 +54,7 @@ or a session notice; silent best-effort reads and writes are called out below.
 | PUT `/v1/sessions/:sid/group` | `client.clj:1013` | `navigator.rs:330` | Sends nullable `group_id` as JSON. |
 | PUT `/v1/sessions/:sid/read` | `client.clj:1019` | `session_state.rs:386` | Sends `{}`. Rust ignores the read receipt and any error in the background task. |
 | POST `/v1/sessions/:sid/release` | `client.clj:1026` | `session_state.rs:396` | No request body. Rust ignores release failures on close. |
-| GET `/v1/sessions/:sid/workspace` | `client.clj:1419` | `session_state.rs:27` | Transport only. The Rust shell does not read the canonical workspace before it builds a tab. |
+| GET `/v1/sessions/:sid/workspace` | `client.clj:1419` | `session_state.rs:52`, `network.rs:309` | Reads the workspace if the session answer has none, before opening the tab (`screen.clj:11919` and `:7590`). Keeps canonical workspace data for the tab; read failure does not stop opening. |
 | GET `/v1/sessions/:sid/usage` | `client.clj:441` | `navigator.rs:258` | Both request usage on demand. Rust hands the response and error to the navigator instead of the reference phase wrapper. |
 | GET `/v1/sessions/:sid/forks` | `client.clj:1424` | `navigator.rs:257` | Rust keeps the wire turn rows. The fork UI assigns the displayed position. |
 | POST `/v1/sessions/:sid/forks` | `client.clj:1439` | `navigator.rs:336` | Sends `through_turn_id` only for a partial fork; opens the returned session. |

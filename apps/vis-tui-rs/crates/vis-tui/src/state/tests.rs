@@ -1210,3 +1210,17 @@ fn a_resume_with_idle_queued_rows_requests_a_drain() {
         }
     )));
 }
+
+#[test]
+fn a_tab_holds_its_canonical_workspace_before_it_paints() {
+    let mut app = App::new(None);
+    let workspace = json!({"id":"ws", "root":"/project", "git":{"is_workspace":false}});
+    app.reduce(Message::OpenedAt {
+        session: row("s"),
+        cursor: 0,
+        data: json!({"workspace":workspace}),
+        now_ms: 0,
+    });
+    let session = app.active_session().unwrap();
+    assert_eq!(session.workspace, workspace);
+}

@@ -321,12 +321,19 @@ pub async fn run(
 
 async fn open_session(client: &Client, id: &str, messages: &mpsc::Sender<Message>) -> bool {
     let message = match client.session_detail(id).await {
-        Ok((session, data)) => Message::OpenedAt {
-            session,
-            cursor: data["resume"]["cursor"].as_i64().unwrap_or_default(),
-            data,
-            now_ms: now_ms(),
-        },
+        Ok((session, mut data)) => {
+            if data.get("workspace").is_none()
+                && let Ok(workspace) = client.session_workspace(&session.id).await
+            {
+                data["workspace"] = workspace;
+            }
+            Message::OpenedAt {
+                session,
+                cursor: data["resume"]["cursor"].as_i64().unwrap_or_default(),
+                data,
+                now_ms: now_ms(),
+            }
+        }
         Err(error) => Message::GatewayError(error.to_string()),
     };
     messages.send(message).await.is_ok()

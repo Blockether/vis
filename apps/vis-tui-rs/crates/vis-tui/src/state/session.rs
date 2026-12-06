@@ -57,6 +57,7 @@ pub struct SessionState {
     pub model: Option<Value>,
     pub provider_limits: BTreeMap<String, Value>,
     pub slashes: Value,
+    pub workspace: Value,
     pub notice: Option<String>,
     pub turns: Vec<Turn>,
     pub has_older: bool,
@@ -107,6 +108,7 @@ impl SessionState {
             model: None,
             provider_limits: BTreeMap::new(),
             slashes: Value::Null,
+            workspace: Value::Null,
             notice: None,
             turns: Vec::new(),
             has_older: false,
@@ -231,6 +233,9 @@ impl SessionState {
 
     pub(crate) fn open(&mut self, data: Value, known_archived: bool, now: u64, out: &mut Update) {
         self.metadata(&data);
+        if let Some(workspace) = data.get("workspace") {
+            self.workspace = workspace.clone();
+        }
         if known_archived {
             self.set_group_archived(true);
         }
