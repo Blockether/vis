@@ -17,7 +17,7 @@ use crate::{
     },
     dialogs::{self, Dialog, DialogsMsg, DialogsState, Key, Modal, Painted, Pointer},
     live_views::LiveViewsState,
-    media::{self, MediaMsg, MediaState, artifact_inspector::InspectorMsg},
+    media::{self, MediaMsg, MediaState},
     navigator::{NavigatorState, browser::BrowserState, modal::Intent},
     network::Feature,
     settings::{SettingsState, startup},
@@ -57,6 +57,8 @@ pub struct Runtime {
     pub background: Background,
     pub background_geometry: Option<agent_team::background::Geometry>,
     pub media: MediaState,
+    pub(super) inspector_session: Option<String>,
+    pub(super) file_picker: Option<super::attachment_keys::FilePicker>,
     pub show_details: bool,
     pub detail_labels: Vec<(char, super::hit::Region)>,
     pub zen: bool,
@@ -228,7 +230,7 @@ impl Runtime {
         );
     }
 
-    pub fn overlay_input(&mut self, event: Event) -> Input {
+    pub fn overlay_input(&mut self, event: Event, now: u64) -> Input {
         if self
             .dialogs
             .top()
@@ -287,9 +289,17 @@ impl Runtime {
                     } if id == "palette" => {
                         input.command = item.id.as_str().map(str::to_owned);
                     }
+                    dialogs::Effect::QueryChanged { id, query }
+                        if id == super::attachment_keys::ID =>
+                    {
+                        self.attachment_query(query);
+                    }
                     dialogs::Effect::CustomKey { id, key } if id == "help" => self.help_key(key),
-                    dialogs::Effect::CustomKey { id, key } if id == "media" => self.media_key(key),
+                    dialogs::Effect::CustomKey { id, key } if id == "media" => {
+                        input.merge(self.media_key(key, now))
+                    }
                     dialogs::Effect::Finished { id, .. } if id == "media" => {
+                        self.inspector_session = None;
                         media::update(&mut self.media, MediaMsg::Close);
                     }
                     dialogs::Effect::CustomKey { id, key } => {
@@ -338,57 +348,6 @@ impl Runtime {
             _ => {}
         }
         *scroll = (*scroll).min(self.help_max);
-    }
-
-    pub fn inspect(&mut self, app: &App) {
-        let Some(session) = app.active_session() else {
-            return;
-        };
-        let sent = session
-            .turns
-            .iter()
-            .flat_map(|t| t.attachments.iter().cloned())
-            .collect();
-        media::update(
-            &mut self.media,
-            MediaMsg::ShowInspector {
-                staged: session.draft.attachments.clone(),
-                sent,
-                produced: Vec::new(),
-                error: None,
-            },
-        );
-        dialogs::update(
-            &mut self.dialogs,
-            DialogsMsg::Open(Modal::new("media", "Attachments", Dialog::Custom)),
-        );
-    }
-
-    fn media_key(&mut self, key: Key) {
-        let message = match key {
-            Key::Up => InspectorMsg::Up,
-            Key::Down => InspectorMsg::Down,
-            Key::PageUp => InspectorMsg::PageUp,
-            Key::PageDown => InspectorMsg::PageDown,
-            Key::Home => InspectorMsg::Home,
-            Key::End => InspectorMsg::End,
-            Key::Escape => {
-                dialogs::update(
-                    &mut self.dialogs,
-                    DialogsMsg::Close(dialogs::DialogResult::Closed),
-                );
-                media::update(&mut self.media, MediaMsg::Close);
-                return;
-            }
-            _ => return,
-        };
-        media::update(
-            &mut self.media,
-            MediaMsg::Inspector {
-                msg: message,
-                height: self.painted.footprint.height,
-            },
-        );
     }
 
     pub fn apply_transcript(&mut self, sid: &str, msg: TranscriptMsg) -> Input {
@@ -658,10 +617,10 @@ impl Runtime {
                 }
                 None
             }
-            "focus-attachments" | "view-images" | "open-newest-image" => {
-                self.inspect(app);
-                None
-            }
+            "pick-file" => return self.pick_files(session),
+            "focus-attachments" => return self.inspect(session),
+            "view-images" | "open-newest-image" => return self.image_key(session, verb),
+            "queue-edit" | "queue-send-all-now" => return self.queue_command(app, verb),
             "toggle-zen-mode" => {
                 self.zen = !self.zen;
                 None
@@ -669,7 +628,6 @@ impl Runtime {
             "search-open" => Some(TranscriptMsg::OpenFind),
             "recenter" | "scroll-to-bottom" => Some(TranscriptMsg::Latest),
             "scroll-to-top" => Some(TranscriptMsg::Top),
-            "queue-edit" | "queue-send-all-now" => return self.queue_command(app, verb),
             "scroll-up" => Some(TranscriptMsg::ScrollUp(step)),
             "scroll-down" => Some(TranscriptMsg::ScrollDown(step)),
             "toggle-detail-labels" => {
@@ -739,14 +697,14 @@ impl Runtime {
         match action {
             Action::Help => self.open_help(),
             Action::Background => return self.open_background(false),
+            Action::Queue(action) => return self.queue_click(app, action),
             Action::Toast { id, action } => return self.toast_input(&id, action, now),
             Action::Live { id, action } => {
                 if let Some(sid) = sid {
                     return self.live_click(sid, id, action);
                 }
             }
-            Action::InspectAttachment(_) => self.inspect(app),
-            Action::Queue(action) => return self.queue_click(app, action),
+            Action::InspectAttachment(_) => return self.inspect(app.active_session()),
             Action::Model => input.command = Some("pick-model".into()),
             Action::Reasoning => input.command = Some("pick-reasoning".into()),
             Action::ThinkingSummary => input.command = Some("toggle-thinking-summary".into()),

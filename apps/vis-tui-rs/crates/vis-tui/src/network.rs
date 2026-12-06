@@ -42,6 +42,17 @@ pub enum Feature {
     Settings(settings::Effect, Option<String>),
     Models(String),
     TeamEnabled(String),
+    PickFiles {
+        sid: String,
+        root: std::path::PathBuf,
+    },
+    AttachFiles(crate::shell::attachment_keys::Selection),
+    AttachmentIndex(String),
+    OpenArtifact {
+        sid: String,
+        row: media::artifact_inspector::Row,
+    },
+    OpenSessionImage(std::path::PathBuf),
     ModelKey {
         sid: String,
         key: crate::shell::model_keys::ModelKey,
@@ -105,6 +116,15 @@ pub enum FeatureReply {
     BrowserCatalog(Result<Value, String>),
     Settings(Result<settings::runtime::Reply, String>),
     Models(String, Vec<settings::provider::ModelEntry>),
+    AttachmentIndex(String, Result<Vec<Value>, String>),
+    FilePicker {
+        sid: String,
+        result: Option<crate::shell::attachment_keys::FilePicker>,
+    },
+    FilesAttached {
+        sid: String,
+        result: crate::composer::attachments::Admission,
+    },
     TeamEnabled {
         sid: String,
         enabled: bool,
@@ -174,6 +194,32 @@ impl Feature {
             Self::ModelKey { sid, key } => {
                 let result = key.run(client, &sid).await.map_err(error);
                 FeatureReply::ModelKey { sid, result }
+            }
+            Self::PickFiles { sid, root } => {
+                let result = crate::shell::attachment_keys::load(client, &sid, root).await;
+                FeatureReply::FilePicker { sid, result }
+            }
+            Self::OpenArtifact { sid, row } => {
+                let result = match media::materialize_artifact(client, &sid, &row, None).await {
+                    Ok(path) => media::external_opener::open_local(&path, false)
+                        .await
+                        .map(|_| Value::Null)
+                        .map_err(|_| "Cannot open the artifact.".into()),
+                    Err(_) => Err("Cannot read the artifact.".into()),
+                };
+                FeatureReply::Written(result)
+            }
+            Self::OpenSessionImage(path) => {
+                FeatureReply::Written(crate::shell::attachment_keys::open_picture(path).await)
+            }
+            Self::AttachmentIndex(sid) => {
+                let result = client.session_artifacts(&sid).await.map_err(error);
+                FeatureReply::AttachmentIndex(sid, result)
+            }
+            Self::AttachFiles(selection) => {
+                let sid = selection.sid.clone();
+                let result = selection.admit().await;
+                FeatureReply::FilesAttached { sid, result }
             }
             Self::TeamEnabled(sid) => {
                 let scope = vis_tui_wire::settings::Scope {

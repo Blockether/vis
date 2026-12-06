@@ -385,6 +385,9 @@ impl Runtime {
     }
 
     pub fn finish_dialog(&mut self, id: &str, result: DialogResult) -> Input {
+        if id == super::attachment_keys::ID {
+            return self.finish_file_picker(result);
+        }
         if let Some(sid) = id.strip_prefix(super::team_keys::PREFIX) {
             return self.finish_team_key(sid, result);
         }
@@ -577,6 +580,11 @@ impl Runtime {
             }
             FeatureReply::ModelKey { sid, result } => self.model_key_reply(app, sid, result),
             FeatureReply::TeamEnabled { sid, enabled } => self.team_key_reply(app, &sid, enabled),
+            FeatureReply::AttachmentIndex(sid, result) => self.show_inspector(app, &sid, result),
+            FeatureReply::FilePicker { sid, result } => self.show_file_picker(app, &sid, result),
+            FeatureReply::FilesAttached { sid, result } => {
+                self.files_attached(app, &sid, result, now)
+            }
             FeatureReply::Models(sid, entries) => {
                 dialogs::update(
                     &mut self.dialogs,
@@ -815,7 +823,7 @@ mod tests {
         assert_eq!(runtime.dialogs.top().unwrap().title, "Delete session");
         assert!(
             runtime
-                .overlay_input(event(KeyCode::Esc))
+                .overlay_input(event(KeyCode::Esc), 0)
                 .requests
                 .is_empty()
         );
@@ -823,7 +831,7 @@ mod tests {
 
         runtime.session_action(&session, "delete-session");
         assert!(
-            matches!(runtime.overlay_input(event(KeyCode::Enter)).requests.as_slice(),
+            matches!(runtime.overlay_input(event(KeyCode::Enter), 0).requests.as_slice(),
             [Feature::Mutate(Mutation::DeleteSession { id })] if id == "saved")
         );
     }
