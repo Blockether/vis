@@ -880,6 +880,15 @@ impl Runtime {
                 self.open_palette(app);
                 None
             }
+            "queue-send-all-now" => {
+                if let Some(id) = sid {
+                    input.messages.push(Message::Session {
+                        id: id.into(),
+                        action: SessionMsg::Queue(crate::state::QueueMsg::SendNow),
+                    });
+                }
+                None
+            }
             "show-sessions" => return self.open_browser(app),
             "session-apps" => return self.pick_global_app(app, self.global_app.now_ms),
             "automations" => return self.open_automations(),
