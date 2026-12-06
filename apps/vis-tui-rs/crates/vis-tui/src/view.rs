@@ -136,6 +136,17 @@ impl Features for PromptView<'_> {
         hits: &mut HitMap,
         palette: &dyn Palette,
     ) -> Option<Position> {
+        let prompt = layout.area(Slot::Composer);
+        if self.shown && !prompt.is_empty() {
+            let y = layout.area(Slot::HeaderGap).bottom();
+            let suggestions = self.runtime.prompt.editor.suggestions();
+            composer::render_suggestions(
+                Rect::new(prompt.x, y, prompt.width, prompt.y.saturating_sub(y)),
+                buf,
+                &suggestions,
+                palette,
+            );
+        }
         self.runtime
             .paint_layers(self.app, layout, buf, hits, palette, self.now_ms)
     }
