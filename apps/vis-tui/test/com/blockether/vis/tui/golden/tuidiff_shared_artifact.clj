@@ -33,6 +33,7 @@
                                               :media-type "text/plain" :base64 note}]})
                       (db/db-update-session-turn!
                         store turn-id {:status :done
+                                       :duration-ms 5
                                        :content [{:type "prose" :markdown "The note is ready."}]})
                       project-id))]
       (fixture/-main port "groups" root))))
