@@ -66,7 +66,7 @@ are separate from the actions within the bands.
 | `C-x m p` | `providers` | `keymap.json:254` | `shell/runtime.rs::command` → settings |
 | `C-x b f` | `search-open` | `keymap.json:261` | DONE: `keys-slash/chord-find` |
 | `C-x b j` | `recenter` | `keymap.json:268` | `TranscriptMsg::Latest` |
-| `C-x b z` | `toggle-detail-labels` | `keymap.json:275` | MISSING: no matching shell action |
+| `C-x b z` | `toggle-detail-labels` | `keymap.json:275` | PARTIAL: `keys-shared-chords` and `keys-shared-queue-labels` match labels, cancel and selection. `keys-shared-activity` reads both pages before it shows operation 35, and compares labels. Live artifact badges still need a check. |
 | `C-x b Z` | `toggle-zen-mode` | `keymap.json:283` | `shell/runtime.rs::command` |
 | `C-x b p` | `live-panel` | `keymap.json:291` | PARTIAL: `shell/runtime.rs::command` toggles panel; no full keyboard routing |
 | `C-x b o` | `session-apps` | `keymap.json:299` | MISSING: no matching shell action |

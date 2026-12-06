@@ -23,6 +23,8 @@ pub(super) const fn ink(base: Style, fg: &'static str) -> Style {
 #[derive(Clone, Debug)]
 pub(super) struct Row {
     pub fill: Option<(usize, usize, Style)>,
+    pub activity_ink_carry: bool,
+    pub source_width: Option<std::num::NonZeroU16>,
     pub runs: Vec<(usize, StyledRun)>,
     pub hits: Vec<(usize, usize, Target)>,
     /// Left column and width of the copyable content lane. Zero width excludes chrome.
@@ -36,6 +38,8 @@ impl Row {
     pub fn new() -> Self {
         Self {
             fill: None,
+            activity_ink_carry: false,
+            source_width: None,
             runs: Vec::new(),
             hits: Vec::new(),
             selection: (0, 0),
@@ -182,8 +186,19 @@ impl<'a> Painter<'a> {
         self.row_at_time(x, y, row, 0);
     }
 
+    #[cfg(test)]
     pub fn row_at_time(&mut self, x: usize, y: usize, row: &Row, now: u64) {
+        self.visible_row(x, y, row, now, false);
+    }
+
+    pub fn visible_row(&mut self, x: usize, y: usize, row: &Row, now: u64, clipped: bool) {
         if let Some((col, cols, style)) = row.fill {
+            // A clipped Activity band has no preceding heading to supply its ink.
+            let style = if clipped && row.activity_ink_carry {
+                ink(style, CODE.fg)
+            } else {
+                style
+            };
             self.fill(x + col, y, cols, style);
         }
         for (col, run) in &row.runs {

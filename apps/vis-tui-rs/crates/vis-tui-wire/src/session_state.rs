@@ -3,7 +3,7 @@
 use crate::{
     Client, Error,
     client::{READ_WAIT, encoded},
-    model::{Session, SessionList},
+    model::{ACTIVITY_PAGE_ROWS, Session, SessionList},
 };
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
@@ -184,15 +184,20 @@ impl Client {
         activity: &str,
         after: u64,
         revision: Option<u64>,
+        query: Option<&str>,
     ) -> Result<Value, Error> {
         let mut req = self
             .request(
                 Method::GET,
                 &path(sid, &format!("/activity/{}", encoded(activity))),
             )
-            .query(&[("after", after)]);
+            .query(&[("after", after)])
+            .query(&[("limit", ACTIVITY_PAGE_ROWS)]);
         if let Some(revision) = revision {
             req = req.query(&[("revision", revision)]);
+        }
+        if let Some(query) = query {
+            req = req.query(&[("q", query)]);
         }
         self.json(req, READ_WAIT).await
     }

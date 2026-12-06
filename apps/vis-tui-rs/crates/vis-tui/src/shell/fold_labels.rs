@@ -10,9 +10,12 @@ use super::{
     runtime::{Input, Runtime},
 };
 use crate::{
+    dialogs::{self, Dialog, DialogResult, DialogsMsg, Modal, TextInput},
     state::App,
-    transcript::{Hit, Target},
+    transcript::{Hit, Target, TranscriptMsg},
 };
+
+pub(super) const SEARCH_ACTIVITY: &str = "activity/search";
 
 type Labels = Vec<(char, Disclosure, Action)>;
 
@@ -33,6 +36,8 @@ pub(crate) fn register_transcript_hit(hits: &mut HitMap, session: &str, hit: Hit
             history: id.clone(),
             after: Some(after.to_string()),
         }),
+        Target::ActivitySearch(id) => Some(Disclosure::ActivitySearch { session: session.into(), history: id.clone() }),
+        Target::ClearActivitySearch(id) => Some(Disclosure::ActivityPage { session: session.into(), history: id.clone(), after: Some("0".into()) }),
         Target::Path(url) => Some(Disclosure::File {
             session: session.into(),
             url: url.clone(),
@@ -87,5 +92,33 @@ impl Runtime {
             repaint: true,
             ..Input::default()
         })
+    }
+
+    pub(super) fn prompt_activity_search(&mut self, sid: &str, id: String) -> Input {
+        let mut field = TextInput::new("Text", "");
+        field
+            .body
+            .push("Searches every retained operation of this Activity.".into());
+        self.activity_search = Some((sid.into(), id));
+        dialogs::update(
+            &mut self.dialogs,
+            DialogsMsg::Open(Modal::new(
+                SEARCH_ACTIVITY,
+                "Search Activity",
+                Dialog::Input(field),
+            )),
+        );
+        Input {
+            repaint: true,
+            ..Input::default()
+        }
+    }
+
+    pub(super) fn finish_activity_search(&mut self, result: DialogResult) -> Input {
+        let intent = self.activity_search.take();
+        let (Some((sid, id)), DialogResult::Text(query)) = (intent, result) else {
+            return Input::default();
+        };
+        self.apply_transcript(&sid, TranscriptMsg::SearchActivity { id, query })
     }
 }
