@@ -1,4 +1,6 @@
 wait-text "The note is ready." 120000
+wait-text "saved.png" 30000
+wait-text "note.txt" 30000
 wait-idle 500
 snap start
 keys C-x a i

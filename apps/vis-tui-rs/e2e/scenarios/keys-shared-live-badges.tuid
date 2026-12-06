@@ -1,14 +1,26 @@
+# Keep each notice visible for its snapshot, then expire it before the receipt.
+clock 1796527200000
 wait-text "The ledger was recorded." 120000
 wait-idle 500
 snap digest
-keys C-x b z
-wait-idle 700
+keys C-x b
+wait-text "C-x b — View" 15000
+keys z
+wait-text "Jump to fold" 15000
+wait-idle 500
 snap badges
 keys a
-wait-idle 400
-keys C-x b j
+keys C-x b
+wait-text "C-x b — View" 15000
+keys j
+wait-text "LIVE Ledger" 15000
+tick 4100
+wait-gone "Jump to fold" 15000
 wait-idle 500
 snap receipt
-keys C-x b z
+keys C-x b
+wait-text "C-x b — View" 15000
+keys z
+wait-text "Jump to fold" 15000
 wait-idle 500
 snap receipt-badges

@@ -21,6 +21,9 @@ keys Tab " note"
 wait-text "draft note" 15000
 wait-idle 500
 snap tab-to-composer
-keys C-x b w
+keys C-x b
+wait-text "C-x b — View" 15000
+keys w
+wait-gone "│ Projects" 15000
 wait-idle 500
 snap hidden
