@@ -484,7 +484,10 @@ mod tests {
         );
         let esc = Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert_eq!(
-            runtime.session_app_panel_input("sid", &esc).unwrap().focus,
+            runtime
+                .session_app_panel_input_counted("sid", &esc, 1)
+                .unwrap()
+                .focus,
             Some(Focus::Chat)
         );
         assert!(runtime.has_session_app_panel("sid"));

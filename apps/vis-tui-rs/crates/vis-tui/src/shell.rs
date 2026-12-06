@@ -36,7 +36,7 @@ use ratatui::{
     layout::{Position, Rect},
     style::Color,
 };
-use vis_tui_theme::{Palette, mix_color};
+use vis_tui_theme::Palette;
 use vis_tui_width::width;
 
 use footer::Footer;
@@ -482,9 +482,6 @@ pub fn render(
                 }
             }
         }
-        if !layout.panel.is_empty() {
-            fade_panel_focus(buf, area, &layout, state.focus, palette);
-        }
         cursor = features
             .foreground(&layout, buf, &mut hits, palette)
             .or(cursor);
@@ -506,41 +503,6 @@ pub fn render(
         overlay_active: overlay,
         sidebar_active: side,
         panel_active: panel_open,
-    }
-}
-
-fn fade_panel_focus(
-    buf: &mut Buffer,
-    area: Rect,
-    layout: &Layout,
-    focus: Focus,
-    palette: &dyn Palette,
-) {
-    let terminal = palette.color("terminal-bg").unwrap_or_default();
-    let text = palette.color("text-fg").unwrap_or_default();
-    for pos in area.intersection(buf.area).positions() {
-        let owner = if layout.sidebar.contains(pos) {
-            Focus::Sidebar
-        } else if layout.panel.contains(pos) {
-            Focus::Panel
-        } else {
-            Focus::Chat
-        };
-        if owner != focus {
-            let cell = &mut buf[pos];
-            let bg = if cell.bg == Color::Reset {
-                terminal
-            } else {
-                cell.bg
-            };
-            let fg = if cell.fg == Color::Reset {
-                text
-            } else {
-                cell.fg
-            };
-            cell.fg = mix_color(fg, bg, 0.45);
-            cell.bg = mix_color(bg, terminal, 0.25);
-        }
     }
 }
 

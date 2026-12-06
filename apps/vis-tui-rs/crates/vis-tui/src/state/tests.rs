@@ -396,7 +396,7 @@ fn queue_focus_sets_delivery_for_marked_messages_and_skips_commands() {
     for msg in [
         QueueMsg::SelectNewest,
         QueueMsg::ToggleSelection,
-        QueueMsg::Select(1),
+        QueueMsg::FocusIndex(1),
         QueueMsg::ToggleSelection,
     ] {
         scoped(&mut app, SessionMsg::Queue(msg));

@@ -244,10 +244,10 @@ mod tests {
         ));
         runtime.command(&app, &mut Default::default(), "session-apps");
         assert_eq!(runtime.dialogs.top().unwrap().id, PICKER);
-        let input = runtime.overlay_input(Event::Key(KeyEvent::new(
-            KeyCode::Enter,
-            KeyModifiers::NONE,
-        )));
+        let input = runtime.overlay_input(
+            Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            0,
+        );
         assert!(
             matches!(input.messages.as_slice(), [Message::ReadFleetApp { id, whole: true,.. }] if id == "global")
         );

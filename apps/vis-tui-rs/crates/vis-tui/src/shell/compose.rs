@@ -328,10 +328,8 @@ mod tests {
             .inspect_attachment
             .unwrap();
         assert_eq!(id, "second");
-        let runtime = crate::shell::runtime::Runtime {
-            prompt,
-            ..Default::default()
-        };
+        let mut runtime = crate::shell::runtime::Runtime::default();
+        runtime.prompt = prompt;
         let requests = runtime.open_staged_attachment(&id).requests;
         assert!(
             matches!(requests.as_slice(), [crate::network::Feature::OpenStagedFile(item)]
