@@ -1,4 +1,4 @@
-//! Interaction state for the selected session app. The live pane owns the view.
+//! Interaction state for the selected session app.
 
 use crossterm::event::{Event, KeyCode};
 use ratatui::{
@@ -364,6 +364,17 @@ impl Runtime {
                         input.merge(self.session_app_effects(sid, effects));
                     }
                 }
+                Effect::EditField(node) => {
+                    if let Some(view) = self
+                        .session_app
+                        .as_ref()
+                        .filter(|app| app.sid == sid)
+                        .and_then(|app| app.state.view.as_ref())
+                        .and_then(|view| view["id"].as_str())
+                    {
+                        self.edit_app_text(Some(sid), view.into(), &node);
+                    }
+                }
                 Effect::Copy(text) => input.copy = Some(text),
                 Effect::OpenLink(link) => input.requests.push(Feature::OpenTarget(link)),
                 Effect::Media { node, .. } => input.requests.push(Feature::OpenMedia {
@@ -410,7 +421,21 @@ impl Runtime {
                     .unwrap_or_default();
                 app.state.notice = Some(format!("{label} ✓"));
             }
+            let ahead = outcome["is_accepted"] == true
+                && outcome["seq"].as_u64()
+                    > app
+                        .state
+                        .view
+                        .as_ref()
+                        .and_then(|view| view["seq"].as_u64());
             Input {
+                requests: ahead
+                    .then(|| Feature::SessionAppRead {
+                        sid: sid.into(),
+                        id: id.into(),
+                    })
+                    .into_iter()
+                    .collect(),
                 repaint: true,
                 ..Input::default()
             }
@@ -450,7 +475,7 @@ impl Runtime {
     }
 }
 
-fn write(sid: &str, id: String, body: Value, receipt: Option<(u64, bool)>) -> Feature {
+pub(super) fn write(sid: &str, id: String, body: Value, receipt: Option<(u64, bool)>) -> Feature {
     Feature::SessionAppWrite {
         sid: sid.into(),
         id,
@@ -464,6 +489,39 @@ mod tests {
     use super::*;
     use crossterm::event::{KeyEvent, KeyModifiers};
     use serde_json::json;
+
+    #[test]
+    fn accepted_session_action_reads_a_newer_view() {
+        let mut runtime = Runtime::default();
+        let view = json!({"id":"app", "seq":1, "is_summary":true});
+        runtime
+            .live
+            .entry("sid".into())
+            .or_default()
+            .panes
+            .push(Pane::opened(view.clone()));
+        runtime.start_session_app("sid", view, Placement::Sidebar, None);
+        let input =
+            runtime.session_app_written("sid", "app", None, json!({"is_accepted":true,"seq":1}));
+        assert!(input.requests.is_empty());
+        let input =
+            runtime.session_app_written("sid", "app", None, json!({"is_accepted":true,"seq":2}));
+        assert!(
+            matches!(input.requests.as_slice(), [Feature::SessionAppRead {sid, id}] if sid == "sid" && id == "app")
+        );
+        let saved = json!({"id":"app", "seq":2, "nodes":[{"id":"handle","type":"plaintext","value":"saved"}]});
+        runtime.session_app_read("sid", "app", Ok(json!({"view":saved})));
+        runtime.session_app_read(
+            "sid",
+            "app",
+            Ok(json!({"view":{"id":"app", "seq":1, "nodes":[]}})),
+        );
+        assert_eq!(runtime.live["sid"].panes[0].view["seq"], 2);
+        assert_eq!(
+            runtime.live["sid"].panes[0].view["nodes"][0]["value"],
+            "saved"
+        );
+    }
 
     #[test]
     fn app_picker_keeps_both_scopes_in_reference_order() {

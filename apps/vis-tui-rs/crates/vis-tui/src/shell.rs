@@ -1,5 +1,6 @@
 //! Compose terminal chrome and route input through the last complete frame.
 
+pub(crate) mod app_field;
 pub(crate) mod attachment_keys;
 pub(crate) mod automations;
 pub mod compose;
@@ -19,7 +20,7 @@ pub(crate) use fold_labels::{register_queue, register_transcript_hit};
 pub(crate) mod palette_action;
 pub mod paths;
 mod prefix;
-mod queue;
+pub(crate) mod queue;
 pub mod runtime;
 pub(crate) mod session_apps;
 mod settings_editor;
@@ -235,6 +236,16 @@ pub fn update(state: &mut ShellState, message: ShellMsg) -> Vec<Effect> {
                     effects.push(Effect::Repaint);
                 }
             }
+            if slot == Slot::Sidebar
+                && matches!(
+                    mouse.kind,
+                    MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+                )
+                && state.focus != Focus::Sidebar
+            {
+                state.focus = Focus::Sidebar;
+                effects.push(Effect::Repaint);
+            }
             effects.push(Effect::Input(slot, Event::Mouse(mouse)));
             effects
         }
@@ -309,6 +320,10 @@ pub trait Features {
     fn shows(&self, _slot: Slot) -> bool {
         false
     }
+    fn overlay_preserves_panes(&self) -> bool {
+        false
+    }
+
     fn sidebar_overlay(&self) -> bool {
         false
     }
@@ -350,7 +365,9 @@ pub fn render(
     let side = features.shows(Slot::Sidebar);
     let panel_open = features.shows(Slot::Panel);
     let overlay = features.shows(Slot::Overlay);
-    let sidebar_overlay = overlay && features.sidebar_overlay();
+    let preserve_panes = overlay && features.overlay_preserves_panes();
+    let show_panes = !overlay || preserve_panes;
+    let sidebar_overlay = overlay && (preserve_panes || features.sidebar_overlay());
     let rail = if side && (!overlay || sidebar_overlay) {
         features.size(Slot::Sidebar, area)
     } else {
@@ -362,7 +379,7 @@ pub fn render(
         area.width.saturating_sub(rail),
         area.height,
     );
-    let panel_width = if panel_open && !overlay {
+    let panel_width = if panel_open && show_panes {
         features.size(Slot::Panel, available).min(available.width)
     } else {
         0

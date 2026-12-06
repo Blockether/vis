@@ -5,3 +5,15 @@ mouse click 18 10
 mouse move 36 1
 wait-idle 500
 snap trace-bubble-copied
+# A second press on the same row selects its line, even if the pointer moves.
+mouse click 18 10
+sleep 75
+mouse press 18 12
+wait-idle 500
+snap trace-line-selected
+mouse drag 19 14
+wait-idle 500
+snap trace-line-drag-ignored
+mouse release 19 14
+wait-idle 500
+snap trace-line-released

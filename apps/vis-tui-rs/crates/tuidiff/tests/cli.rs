@@ -114,19 +114,17 @@ fn a_world_replays_real_http_and_streams_sse_before_upstream_closes() {
         "--out",
         world,
     ]);
-    assert_eq!(
-        client
-            .get(format!("{}/items?b=1&a=2", record.host))
-            .send()
-            .unwrap()
-            .text()
-            .unwrap(),
-        "items"
-    );
+    let reply = client
+        .get(format!("{}/items?b=1&a=2", record.host))
+        .send()
+        .unwrap();
+    assert_eq!(reply.headers()["connection"], "close");
+    assert_eq!(reply.text().unwrap(), "items");
     let mut res = client
         .get(format!("{}/events", record.host))
         .send()
         .unwrap();
+    assert_eq!(res.headers()["connection"], "close");
     let mut first = [0; 10];
     res.read_exact(&mut first).unwrap();
     assert_eq!(&first, b"data: 1\n\n\n");
