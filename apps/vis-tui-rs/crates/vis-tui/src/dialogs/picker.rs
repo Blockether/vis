@@ -90,7 +90,6 @@ impl Display<'_> {
 
 struct Geometry<'a> {
     host: HostOptions,
-    frame: Layout,
     list: Rect,
     rows: Vec<Display<'a>>,
     hints: Vec<Chord<'a>>,
@@ -220,7 +219,6 @@ impl Picker {
         }
         Geometry {
             host,
-            frame,
             list,
             rows,
             hints,

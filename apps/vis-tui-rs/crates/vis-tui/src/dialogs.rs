@@ -398,6 +398,21 @@ pub fn render(
     render_with(area, buffer, state, palette, |_, _, _, _| None)
 }
 
+/// Draw the common hint bar for a feature-owned dialog.
+pub fn render_hint_bar(
+    layout: Layout,
+    buffer: &mut Buffer,
+    palette: &dyn Palette,
+    hints: &[Chord<'_>],
+) {
+    chrome::Paint::new(buffer, layout.bounds, palette).hint_bar(
+        layout.left(),
+        layout.hint_row,
+        layout.inner(),
+        hints,
+    );
+}
+
 /// Paint a mixed generic and feature-owned stack. The callback paints custom content
 /// after its chrome and returns its cursor. It is not called for generic layers.
 pub fn render_with(

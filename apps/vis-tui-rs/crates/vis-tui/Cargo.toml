@@ -32,7 +32,7 @@ vis-tui-width.workspace = true
 vis-tui-text.workspace = true
 vis-tui-syntax.workspace = true
 vis-tui-mermaid.workspace = true
-time.workspace = true
+time = { workspace = true, features = ["parsing"] }
 sha2.workspace = true
 zip.workspace = true
 
