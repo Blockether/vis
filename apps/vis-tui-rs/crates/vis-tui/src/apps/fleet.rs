@@ -6,7 +6,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Default)]
-pub struct FleetApps(BTreeMap<String, Held>);
+pub struct FleetApps(BTreeMap<String, Held>, BTreeMap<String, Option<u64>>);
 
 #[derive(Debug, PartialEq)]
 struct Held {
@@ -42,6 +42,28 @@ impl FleetApps {
 
     pub fn needs_read(&self, id: &str) -> bool {
         self.0.get(id).is_some_and(|held| held.behind.is_some())
+    }
+
+    pub fn begin_read(&mut self, id: &str, now: u64) -> bool {
+        if self
+            .1
+            .get(id)
+            .is_some_and(|last| last.is_none_or(|last| now.saturating_sub(last) < 2000))
+        {
+            return false;
+        }
+        self.1.insert(id.into(), None);
+        true
+    }
+
+    pub fn finish_read(&mut self, id: &str, view: Option<Value>, now: u64) -> bool {
+        if let Some(view) = view.filter(|view| view["id"] == id) {
+            self.1.remove(id);
+            self.mount(view)
+        } else {
+            self.1.insert(id.into(), Some(now));
+            false
+        }
     }
 
     pub fn loaded(&mut self, data: Value) {

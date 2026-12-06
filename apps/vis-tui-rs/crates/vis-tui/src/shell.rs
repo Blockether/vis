@@ -2,6 +2,7 @@
 
 pub mod compose;
 pub mod footer;
+mod global_apps;
 pub mod header;
 pub mod help;
 pub mod hit;

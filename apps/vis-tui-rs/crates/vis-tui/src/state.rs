@@ -54,6 +54,20 @@ pub enum Message {
     StreamConnected,
     FleetAppsLoaded(Value),
     FleetAppFrame(Value),
+    LocalNotice {
+        text: String,
+        now_ms: u64,
+    },
+    ReadFleetApp {
+        id: String,
+        now_ms: u64,
+        whole: bool,
+    },
+    FleetAppRead {
+        id: String,
+        view: Option<Value>,
+        now_ms: u64,
+    },
     StreamDisconnected,
     Gateway {
         event: Event,
@@ -98,6 +112,10 @@ pub enum Effect {
     ReleaseSession(String),
     MarkSessionRead(String),
     RefreshFleetApps,
+    ReadFleetApp {
+        id: String,
+        held: Option<Value>,
+    },
     Session {
         id: String,
         epoch: u64,
@@ -295,6 +313,25 @@ impl App {
                 out.repaint = true;
             }
             Message::FleetAppFrame(frame) => out.repaint = self.fleet_apps.frame(frame),
+            Message::LocalNotice { text, now_ms } => {
+                if self.notices.len() == 64 {
+                    self.notices.pop_front();
+                }
+                self.notices.push_back(serde_json::json!({"id": format!("local-{now_ms}"), "text": text, "level":"info"}));
+                out.repaint = true;
+            }
+            Message::ReadFleetApp { id, now_ms, whole } => {
+                if self.fleet_apps.begin_read(&id, now_ms) {
+                    let held = (!whole)
+                        .then(|| self.fleet_apps.view(&id))
+                        .flatten()
+                        .cloned();
+                    out.effects.push(Effect::ReadFleetApp { id, held });
+                }
+            }
+            Message::FleetAppRead { id, view, now_ms } => {
+                out.repaint = self.fleet_apps.finish_read(&id, view, now_ms);
+            }
             Message::StreamDisconnected => {
                 for id in &self.tabs {
                     if let Some(session) = self.models.get_mut(id) {

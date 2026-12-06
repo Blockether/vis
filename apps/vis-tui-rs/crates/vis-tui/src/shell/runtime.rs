@@ -46,6 +46,7 @@ pub struct Runtime {
     pub seen_notices: BTreeSet<String>,
     pub live: BTreeMap<String, LiveViewsState>,
     pub live_panel: bool,
+    pub global_app: crate::apps::AppsState,
     pub(super) log_search_request: u64,
     pub live_band_area: Option<Rect>,
     pub agents: Vec<Agent>,
@@ -109,6 +110,7 @@ impl Runtime {
             self.background = Background::default();
         }
         self.sync_layers(app, now);
+        messages.extend(self.sync_global_app(app, now));
         messages
     }
 
@@ -174,6 +176,9 @@ impl Runtime {
     }
 
     pub fn overlay_input(&mut self, event: Event) -> Input {
+        if self.global_app.view.is_some() && !self.dialogs.is_active() {
+            return self.global_app_input(event);
+        }
         if self
             .dialogs
             .top()
@@ -226,6 +231,12 @@ impl Runtime {
                     continue;
                 }
                 match effect {
+                    dialogs::Effect::Finished {
+                        id,
+                        result: dialogs::DialogResult::Item(item),
+                    } if id == super::global_apps::PICKER => {
+                        input.merge(self.choose_global_app(item.value));
+                    }
                     dialogs::Effect::Finished {
                         id,
                         result: dialogs::DialogResult::Item(item),
@@ -489,6 +500,7 @@ impl Runtime {
                 None
             }
             "show-sessions" => return self.open_browser(app),
+            "session-apps" => return self.pick_global_app(app, self.global_app.now_ms),
             "switch-project" => {
                 let height = host.frame.layout.area(super::layout::Slot::Overlay).height;
                 let msg = if self.navigator.open {

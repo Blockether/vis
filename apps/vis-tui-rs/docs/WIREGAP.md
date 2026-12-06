@@ -13,9 +13,6 @@ A listed call site is not proof of interactive parity.
 - Decide whether to remove the artifact revision action or add the missing
   gateway write and its schema. The reference client constructs the request,
   but the gateway in this checkout cannot accept it.
-- Connect the global app store to fleet events and to app reads and actions.
-  Session app handlers do not handle fleet app events. This is a Rust gap, not
-  an absent gateway function.
 - Wire the transport-only methods into their reference UI paths and verify the
   remaining differences below. Do not treat this audit as a cutover pass.
 
@@ -111,8 +108,8 @@ or a session notice; silent best-effort reads and writes are called out below.
 | GET `/v1/sessions/:sid/views/live/:view-id/log` | `client.clj:1626` | `session_state.rs:201` | Rust sends `node`, `from`, and `query`, but does not send the reference page `limit`. It shows “Cannot search the log” on failure. |
 | POST `/v1/sessions/:sid/views/:view-id/actions` | `client.clj:1610`, `client.clj:1640` | `session_state.rs:184` | The normal view action sends the operator action map. The separate app action API preserves a refused body but is not connected to attached app editors. |
 | GET `/v1/apps` | `client.clj:1569` | `apps.rs:12`, `network.rs:395` | Reads global app summaries on fleet connect and after fleet elision, as in `screen.clj:3213`. Keeps held bodies; drops entries absent from the returned list. |
-| GET `/v1/apps/:view-id` | `client.clj:1556` | `apps.rs:29` | Transport only. Supports full and delta responses; no global surface issues the read. |
-| POST `/v1/apps/:view-id/actions` | `client.clj:1621` | `apps.rs:43` | Transport only. Retains the refusal and only accepts a true receipt on 200; no global app operator action is dispatched. |
+| GET `/v1/apps/:view-id` | `client.clj:1556` | `apps.rs:29`, `network.rs:625` | The global app overlay reads a summary or repairs a gap; tries a delta from the held seq, then reads the whole view if the delta does not fit (`app_surface.clj:2639`). Failed gap reads wait 2000 ms. |
+| POST `/v1/apps/:view-id/actions` | `client.clj:1621` | `apps.rs:43`, `shell/global_apps.rs:69` | The Apps picker opens a global overlay with no session. Connect, controls, draft, and submit actions carry the same receipt and refusal data as `app_surface.clj:2697` and `:2899`. |
 | POST `/v1/web/launches` | `client.clj:1154` | `apps.rs:68` | Transport only. Builds a one-use launch URL with a fragment. The MCP attachment open action does not call it. |
 | GET `/v1/settings` | `client.clj:585` | `settings.rs:234` | Rust sends channel and context for inventory; the global default scope can be absent, rather than explicit. |
 | POST `/v1/settings` | `client.clj:553`, `client.clj:560`, `client.clj:574`, `client.clj:580` | `settings.rs:247` | Sends `id`, scope, optional target, and action/value. Secret write failures show fixed text and cannot echo the submitted value. |

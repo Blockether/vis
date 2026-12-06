@@ -256,6 +256,9 @@ impl Runtime {
     pub fn feature_reply(&mut self, app: &App, reply: FeatureReply) -> Input {
         use navigator::Reply;
         match reply {
+            FeatureReply::FleetAppAction { id, kind, outcome } => {
+                self.global_action_reply(id, kind, outcome)
+            }
             FeatureReply::BrowserCatalog(Ok(value)) => self.browser_input(BrowserMsg::Catalog {
                 projects: value["projects"].as_array().cloned().unwrap_or_default(),
                 groups: value["session_groups"]

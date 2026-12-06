@@ -54,6 +54,11 @@ pub enum Feature {
         id: String,
         revision: Option<u64>,
     },
+    FleetAppAction {
+        id: String,
+        kind: FleetAction,
+        body: Value,
+    },
     CancelTask {
         sid: String,
         id: String,
@@ -79,7 +84,20 @@ pub enum Feature {
     Media(media::Effect),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FleetAction {
+    Connect,
+    Run,
+    Save(u64),
+    Send(u64),
+}
+
 pub enum FeatureReply {
+    FleetAppAction {
+        id: String,
+        kind: FleetAction,
+        outcome: Value,
+    },
     Navigation(navigator::Reply, Result<Value, String>),
     BrowserCatalog(Result<Value, String>),
     Settings(Result<settings::runtime::Reply, String>),
@@ -173,6 +191,10 @@ impl Feature {
                     Ok(ActivityExport::Changed) => Err("Activity changed while copying — show it again from the first operation, then copy".into()),
                     _ => Err("Could not copy the whole Activity history — press copy again to retry".into()),
                 })
+            }
+            Self::FleetAppAction { id, kind, body } => {
+                let outcome = client.app_action(None, &id, &body).await;
+                FeatureReply::FleetAppAction { id, kind, outcome }
             }
             Self::CancelTask { sid, id } => {
                 FeatureReply::Written(client.state_cancel_task(&sid, &id).await.map_err(error))
@@ -466,6 +488,14 @@ async fn execute(client: &Client, effect: Effect) -> Option<Message> {
             .await
             .ok()
             .map(Message::FleetAppsLoaded),
+        Effect::ReadFleetApp { id, held } => {
+            let view = read_fleet_app(client, &id, held.as_ref()).await;
+            Some(Message::FleetAppRead {
+                id,
+                view,
+                now_ms: now_ms(),
+            })
+        }
         Effect::ReleaseSession(id) => {
             let _ = client.state_release_session(&id).await;
             None
@@ -599,4 +629,26 @@ async fn retry_cancel<F: Future<Output = Result<Value, Error>>>(
         }
     }
     send().await
+}
+
+async fn read_fleet_app(client: &Client, id: &str, held: Option<&Value>) -> Option<Value> {
+    if let Some(held) = held.filter(|held| held["is_summary"] != true) {
+        let answer = client
+            .app_read(None, id, Some(held["seq"].as_i64().unwrap_or_default()))
+            .await
+            .ok()?;
+        if let Some(patches) = answer["patches"].as_array() {
+            if let Ok(view) = crate::live_views::model::caught_up(held, patches) {
+                return Some(view);
+            }
+        } else {
+            return answer.get("view").cloned();
+        }
+    }
+    client
+        .app_read(None, id, None)
+        .await
+        .ok()?
+        .get("view")
+        .cloned()
 }

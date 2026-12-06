@@ -84,7 +84,9 @@ impl Features for PromptView<'_> {
     }
     fn shows(&self, slot: Slot) -> bool {
         match slot {
-            Slot::Overlay => self.runtime.dialogs.is_active(),
+            Slot::Overlay => {
+                self.runtime.dialogs.is_active() || self.runtime.global_app.view.is_some()
+            }
             Slot::Sidebar => self.runtime.navigator.open,
             Slot::Panel => self.runtime.live_panel,
             Slot::Dock => self
@@ -188,6 +190,12 @@ impl Features for PromptView<'_> {
             Slot::Overlay => {
                 let runtime = &mut self.runtime;
                 let metrics = runtime.dialogs.metrics;
+                if runtime.global_app.view.is_some() && !runtime.dialogs.is_active() {
+                    use crate::apps::{self, AppsMsg};
+                    apps::update(&mut runtime.global_app, AppsMsg::Resize { area, metrics });
+                    apps::render(area, buf, &runtime.global_app, palette);
+                    return apps::cursor(area, &runtime.global_app);
+                }
                 let help_on_top = runtime.dialogs.top().is_some_and(|m| m.id == "help");
                 let painted = if help_on_top {
                     let sections = shell::help::sections(runtime.prompt.editor.keymap());
@@ -362,7 +370,10 @@ pub fn draw(
     );
     geometry.dialog = runtime.dialogs.is_active().then_some(runtime.painted);
     let body = geometry.layout.area(Slot::Transcript);
-    if (host.session_picker || app.opened.is_none()) && !runtime.dialogs.is_active() {
+    if (host.session_picker || app.opened.is_none())
+        && !runtime.dialogs.is_active()
+        && runtime.global_app.view.is_none()
+    {
         navigator::draw(frame, body, app);
     }
     if let Some(cursor) = geometry.cursor {
