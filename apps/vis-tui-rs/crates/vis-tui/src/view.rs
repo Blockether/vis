@@ -472,6 +472,13 @@ pub fn draw(
             speed: setting_text("codex_fast_mode").or_else(|| model_text("speed")),
             limits,
             background_tasks: runtime.background.rows.len(),
+            apps_marker: session.and_then(|session| {
+                let count = runtime.session_app_count(&session.id);
+                (count > 0 && !runtime.has_session_app_panel(&session.id)).then(|| {
+                    let noun = if count == 1 { "app" } else { "apps" };
+                    format!("{count} {noun} C-x b o")
+                })
+            }),
             usage: session.map_or_else(Usage::default, |session| session_usage(&session.turns)),
             ..Footer::default()
         },

@@ -536,7 +536,7 @@ pub fn band(
     };
     let panes: Vec<_> = panes
         .iter()
-        .filter(|p| !p.dormant() && p.placement() != "panel")
+        .filter(|p| !p.dormant() && !matches!(p.placement(), "panel" | "attachment"))
         .collect();
     let Some((&front, others)) = panes.split_last() else {
         return PaintResult::default();

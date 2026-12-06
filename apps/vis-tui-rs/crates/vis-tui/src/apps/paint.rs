@@ -516,9 +516,6 @@ fn enter_label(geom: &Geometry, state: &AppsState, view: &Value) -> Option<&'sta
             _ => diff::target(view, r, state.side).map(|_| "comment"),
         };
     }
-    if !geom.stops.iter().any(|(i, _)| *i == state.selected) {
-        return None;
-    }
     if state.focus.is_none()
         && matches!(row, Entry::Live(r) if matches!(r.body, Body::Columns { .. }))
     {
@@ -527,6 +524,17 @@ fn enter_label(geom: &Geometry, state: &AppsState, view: &Value) -> Option<&'sta
     Some(match row.controls().get(cell) {
         Some(Control::Expand(_)) => "fold or expand",
         Some(Control::Edit(_)) => "edit",
+        Some(Control::Select { node, .. }) => {
+            if let Some(canvas) = find_node(view, node).filter(|n| text(n, "type") == "canvas") {
+                if flag(canvas, "is_selectable") {
+                    "select"
+                } else {
+                    "new thread"
+                }
+            } else {
+                "press"
+            }
+        }
         Some(Control::OpenMedia { play: true, .. }) => "play",
         Some(Control::OpenMedia { .. }) => "open",
         _ => "press",
@@ -1051,6 +1059,10 @@ pub fn render(area: Rect, buffer: &mut Buffer, state: &AppsState, palette: &dyn 
     let Some(view) = &state.view else {
         return;
     };
+    if state.log.is_some() {
+        render_log(area, buffer, state, palette);
+        return;
+    }
     let geom = geometry(area, state);
     if geom.form_id.is_some() {
         let mut background = state.clone();
@@ -1068,7 +1080,4 @@ pub fn render(area: Rect, buffer: &mut Buffer, state: &AppsState, palette: &dyn 
         paint_app(area, buffer, &background, palette, &parent_geom, view);
     }
     paint_app(area, buffer, state, palette, &geom, view);
-    if state.log.is_some() {
-        render_log(area, buffer, state, palette);
-    }
 }
