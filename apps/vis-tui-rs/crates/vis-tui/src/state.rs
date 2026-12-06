@@ -23,7 +23,10 @@ use ingress::{Event, EventAction};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use vis_tui_theme::{Scheme, Theme};
-use vis_tui_wire::model::Session;
+use vis_tui_wire::{
+    events::{Ack, Stamp, Watch},
+    model::Session,
+};
 
 pub type Msg = Message;
 pub type AppState = App;
@@ -34,9 +37,7 @@ pub enum Message {
     Opened(Session),
     OpenedAt {
         session: Session,
-        cursor: i64,
         data: Value,
-        now_ms: u64,
     },
     ClosedSession,
     Close(String),
@@ -76,16 +77,7 @@ pub enum Message {
         now_ms: u64,
     },
     StreamDisconnected,
-    WatchedFrame {
-        watch: TurnWatch,
-        raw: Value,
-        now_ms: u64,
-    },
-    WatchedResult {
-        watch: TurnWatch,
-        result: Result<Value, vis_tui_wire::events::WaitError>,
-        now_ms: u64,
-    },
+    AttachFrames(Vec<(Stamp, Value, u64)>),
     Gateway {
         event: Event,
         now_ms: u64,
@@ -125,20 +117,10 @@ pub enum SessionMsg {
     RequestRepair { now_ms: u64 },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TurnWatch {
-    pub session: String,
-    pub epoch: u64,
-    pub generation: u64,
-    pub turn: String,
-    pub direct_submit: bool,
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
-    WatchTurn(TurnWatch),
-    StopWatching(TurnWatch),
-    Subscribe(BTreeMap<String, i64>),
+    Subscribe(Vec<Watch>),
+    Applied(Ack),
     ReleaseSession(String),
     MarkSessionRead(String),
     RefreshFleetApps,
@@ -212,7 +194,8 @@ pub enum SessionRequest {
 pub enum TurnRead {
     Probe { generation: u64 },
     Terminal { generation: u64 },
-    Trace { generation: u64 },
+    Earlier { generation: u64, before: usize },
+    Seed { generation: u64 },
 }
 
 #[derive(Clone, Debug, Default)]
@@ -241,6 +224,7 @@ pub struct App {
     archived_groups: BTreeSet<String>,
     reload_seen: VecDeque<String>,
     next_epoch: u64,
+    recent_tabs: Vec<String>,
 }
 
 impl App {
@@ -261,6 +245,7 @@ impl App {
             archived_groups: BTreeSet::new(),
             reload_seen: VecDeque::new(),
             next_epoch: 0,
+            recent_tabs: Vec::new(),
         }
     }
 
@@ -296,13 +281,8 @@ impl App {
         let mut out = Update::default();
         match message {
             Message::Sessions(sessions) => self.set_sessions(sessions, &mut out),
-            Message::Opened(session) => self.open(session, 0, Value::Null, 0, &mut out),
-            Message::OpenedAt {
-                session,
-                cursor,
-                data,
-                now_ms,
-            } => self.open(session, cursor, data, now_ms, &mut out),
+            Message::Opened(session) => self.open(session, Value::Null, &mut out),
+            Message::OpenedAt { session, data } => self.open(session, data, &mut out),
             Message::ClosedSession => {
                 if let Some(id) = self.opened.as_ref().map(|session| session.id.clone()) {
                     self.close(&id, false, &mut out);
@@ -394,38 +374,9 @@ impl App {
                     }
                 }
             }
-            Message::WatchedFrame { watch, raw, now_ms } => {
-                if self.tabs.contains(&watch.session)
-                    && self
-                        .models
-                        .get(&watch.session)
-                        .is_some_and(|s| s.owns_watch(&watch))
-                {
-                    let event = ingress::decode(raw, now_ms);
-                    // The dedicated stream starts from zero, not the mirror's
-                    // cursor. Never let a ready/elision rewind on one stream
-                    // replace the other stream's cursor.
-                    if event.rewind {
-                        if let Some(model) = self.models.get_mut(&watch.session) {
-                            model.event(event.action, event.seq, event.rewind, now_ms, &mut out);
-                        }
-                    } else {
-                        self.gateway(event, now_ms, &mut out);
-                    }
-                }
-            }
-            Message::WatchedResult {
-                watch,
-                result,
-                now_ms,
-            } => {
-                if self.tabs.contains(&watch.session)
-                    && let Some(model) = self
-                        .models
-                        .get_mut(&watch.session)
-                        .filter(|s| s.owns_watch(&watch))
-                {
-                    model.watched_result(watch, result, now_ms, &mut out);
+            Message::AttachFrames(frames) => {
+                for (stamp, frame, now) in frames {
+                    self.attach_frame(stamp, frame, now, &mut out);
                 }
             }
             Message::Gateway { event, now_ms } => self.gateway(event, now_ms, &mut out),
@@ -478,7 +429,7 @@ impl App {
         self.sync_opened();
     }
 
-    fn open(&mut self, row: Session, cursor: i64, data: Value, now_ms: u64, out: &mut Update) {
+    fn open(&mut self, row: Session, data: Value, out: &mut Update) {
         let id = row.id.clone();
         if self.tabs.contains(&id) {
             self.activate(&id, out);
@@ -496,11 +447,11 @@ impl App {
             .or_insert_with(|| SessionState::new(row.clone()));
         model.summary = row;
         model.epoch = self.next_epoch;
-        model.cursor = cursor;
+        model.cursor = -1;
         let known_archived = data["group_id"]
             .as_str()
             .is_some_and(|g| self.archived_groups.contains(g));
-        model.open(data, known_archived, now_ms, out);
+        model.open(data, known_archived, out);
         let project_id = model.project_id.clone();
         let after_project = project_id.as_deref().and_then(|project| {
             self.tabs
@@ -513,7 +464,6 @@ impl App {
             self.tabs.push(id.clone());
         }
         self.activate(&id, out);
-        self.subscriptions(out);
     }
 
     fn activate(&mut self, id: &str, out: &mut Update) {
@@ -531,6 +481,9 @@ impl App {
             let workspace = voice::workspace(model);
             self.apply_voice(VoiceMsg::SetActive(Some(workspace)), out);
             out.effects.push(Effect::MarkSessionRead(id.into()));
+            self.recent_tabs.retain(|tab| tab != id);
+            self.recent_tabs.insert(0, id.into());
+            self.subscriptions(out);
         }
     }
 
@@ -545,6 +498,7 @@ impl App {
     fn close(&mut self, id: &str, delete: bool, out: &mut Update) {
         if let Some(pos) = self.tabs.iter().position(|tab| tab == id) {
             self.tabs.remove(pos);
+            self.recent_tabs.retain(|tab| tab != id);
             if let Some(model) = self.models.get(id) {
                 let workspace = voice::workspace(model);
                 self.apply_voice(VoiceMsg::CloseWorkspace(workspace), out);
@@ -590,9 +544,12 @@ impl App {
 
     fn subscriptions(&self, out: &mut Update) {
         out.effects.push(Effect::Subscribe(
-            self.tabs
+            self.recent_tabs
                 .iter()
-                .map(|id| (id.clone(), self.models[id].cursor))
+                .map(|id| Watch {
+                    session: id.clone(),
+                    token: self.models[id].epoch,
+                })
                 .collect(),
         ));
     }
@@ -609,6 +566,45 @@ impl App {
         }
         self.notices.push_back(notice);
         true
+    }
+
+    fn attach_frame(&mut self, stamp: Stamp, mut frame: Value, now: u64, out: &mut Update) {
+        let Some(id) = frame["session_id"].as_str().map(str::to_owned) else {
+            return;
+        };
+        let Some(model) = self
+            .models
+            .get_mut(&id)
+            .filter(|m| m.epoch == stamp.token && self.tabs.contains(&id))
+        else {
+            return;
+        };
+        let seq = frame["seq"].as_u64();
+        match frame["type"].as_str() {
+            Some("session.attached") => {
+                // A snapshot and its missed events become visible together.
+                let missed = frame.get_mut("missed").map(Value::take);
+                model.begin_attach(stamp, &frame);
+                for event in missed
+                    .and_then(|v| v.as_array().cloned())
+                    .unwrap_or_default()
+                {
+                    self.gateway(ingress::decode(event, now), now, out);
+                }
+                if let Some(model) = self.models.get_mut(&id) {
+                    model.apply_snapshot(frame, now, out);
+                }
+            }
+            _ => self.gateway(ingress::decode(frame, now), now, out),
+        }
+        if seq.is_some() {
+            out.effects.push(Effect::Applied(Ack {
+                session: id,
+                stamp,
+                seq,
+                cold_ready: false,
+            }));
+        }
     }
 
     fn gateway(&mut self, event: Event, now_ms: u64, out: &mut Update) {
@@ -650,7 +646,7 @@ impl App {
                     }
                 }
             }
-            action => model.event(action, event.seq, event.rewind, now_ms, out),
+            action => model.event(action, event.seq, now_ms, out),
         }
     }
 }

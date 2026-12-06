@@ -580,7 +580,8 @@ async fn artifact_download_streams_and_does_not_replace_files() {
         .unwrap()
         .to_owned();
     let server = tokio::spawn(async move {
-        let health = json!({"id":"mock", "status":"ok", "protocol":fixture["GET /v1/admin/status"]["protocol"]});
+        use vis_tui_wire::model::{MIN_CLIENT_PROTOCOL, MIN_GATEWAY_PROTOCOL, PROTOCOL};
+        let health = json!({"id":"mock", "status":"ok", "protocol":json!({"protocol":PROTOCOL, "min_client":MIN_CLIENT_PROTOCOL, "min_gateway":MIN_GATEWAY_PROTOCOL, "version":null, "build":null})});
         for (request, response) in [
             ("GET /healthz", Some(health)),
             (

@@ -2,7 +2,10 @@ use super::recordings::{RecordingCache, persisted_recordings, produced_recording
 use serde_json::{Value, json};
 use std::{path::PathBuf, thread, time::Duration};
 use tiny_http::{Header, Method, Response, Server};
-use vis_tui_wire::{Client, Target, VoiceOptions};
+use vis_tui_wire::{
+    Client, Target, VoiceOptions,
+    model::{MIN_CLIENT_PROTOCOL, MIN_GATEWAY_PROTOCOL, PROTOCOL},
+};
 
 const GATEWAY: &str = include_str!(
     "../../../../../../packages/vis-contract/resources/vis-contract/fixtures/gateway-answers.json"
@@ -60,7 +63,7 @@ fn serve(steps: Vec<Step>) -> (Target, thread::JoinHandle<()>) {
     let fixture = serde_json::from_str::<Value>(GATEWAY).unwrap();
     let lease = fixture["answers"]["POST /v1/clients"].clone();
     let id = lease["client_id"].as_str().unwrap().to_owned();
-    let protocol = fixture["answers"]["GET /v1/admin/status"]["protocol"].clone();
+    let protocol = json!({"protocol":PROTOCOL, "min_client":MIN_CLIENT_PROTOCOL, "min_gateway":MIN_GATEWAY_PROTOCOL, "version":null, "build":null});
     let start = [
         Step::json(
             Method::Get,

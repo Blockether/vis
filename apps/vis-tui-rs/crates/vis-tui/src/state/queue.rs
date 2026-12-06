@@ -116,6 +116,13 @@ pub struct QueueState {
 }
 
 impl QueueState {
+    pub(crate) fn reset_mirror(&mut self) {
+        self.rows.retain(|row| row.turn_id.is_none());
+        self.paused = None;
+        self.moves.clear();
+        self.changed.clear();
+    }
+
     pub fn selected_keys(&self) -> &BTreeSet<String> {
         &self.selected
     }

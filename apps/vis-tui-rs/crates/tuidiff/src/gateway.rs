@@ -80,7 +80,14 @@ impl Bytes {
 }
 
 impl Key {
+    fn attach_control(&self) -> bool {
+        self.method == "POST" && self.path.starts_with("/v1/attach/")
+    }
+
     fn triggers_stream(&self) -> bool {
+        if self.attach_control() {
+            return true;
+        }
         let Some(tail) = self.path.strip_prefix("/v1/sessions/") else {
             return false;
         };
@@ -281,32 +288,12 @@ fn serve(port: u16, handle: impl Fn(Request) + Send + Sync + 'static) -> Result<
     Ok(())
 }
 
-fn handle(
-    mut request: Request,
-    replay: bool,
-    f: impl FnOnce(Incoming) -> Result<(Reply, Box<dyn Read + Send>)>,
-) {
+fn handle(mut request: Request, f: impl FnOnce(Incoming) -> Result<(Reply, Box<dyn Read + Send>)>) {
     let result = Incoming::read(&mut request).and_then(f);
     let result = match result {
         Ok((reply, reader)) => match reply.body {
-            Body::Sse { .. } => stream(request, reply.status, reply.headers, reader, replay),
-            Body::Http { data } if replay => {
-                replay_http(request, reply.status, reply.headers, data.as_slice())
-            }
-            Body::Http { data } => {
-                let headers = reply
-                    .headers
-                    .into_iter()
-                    .filter_map(|(name, value)| Header::from_bytes(name, value).ok())
-                    .collect();
-                request.respond(Response::new(
-                    StatusCode(reply.status),
-                    headers,
-                    reader,
-                    Some(data.as_slice().len()),
-                    None,
-                ))
-            }
+            Body::Sse { .. } => stream(request, reply.status, reply.headers, reader),
+            Body::Http { data } => send_http(request, reply.status, reply.headers, data.as_slice()),
         },
         Err(err) => {
             eprintln!("Gateway: {err:#}");
@@ -318,9 +305,9 @@ fn handle(
     }
 }
 
-// Do not reuse a replay connection for concurrent reads and an open stream.
-// The recorder forwards to a gateway, which does not have this constraint.
-fn replay_http(
+// Use a fresh connection for each request. An open SSE response must not block
+// a control POST or another read on the same tiny_http connection.
+fn send_http(
     request: Request,
     status: u16,
     headers: Vec<(String, String)>,
@@ -362,16 +349,12 @@ fn stream(
     status: u16,
     headers: Vec<(String, String)>,
     mut reader: Box<dyn Read + Send>,
-    replay: bool,
 ) -> io::Result<()> {
     let mut writer = request.into_writer();
     write!(
         writer,
-        "HTTP/1.1 {status} \r\nTransfer-Encoding: chunked\r\n"
+        "HTTP/1.1 {status} \r\nTransfer-Encoding: chunked\r\nConnection: close\r\n"
     )?;
-    if replay {
-        writer.write_all(b"Connection: close\r\n")?;
-    }
     write_headers(&mut writer, headers)?;
     writer.flush()?;
     let mut buf = [0; 8192];
@@ -391,6 +374,7 @@ struct Recording {
     path: PathBuf,
     world: World,
     trigger: Option<(u64, Instant)>,
+    capabilities: HashMap<String, String>,
 }
 
 type Recorder = Arc<Mutex<Recording>>;
@@ -433,6 +417,7 @@ impl Read for SseRecord {
         }
         self.closed = line.is_empty();
         extend_record(&self.record, |record| {
+            let stored = fixture_frame(&line, self.index, &mut record.capabilities);
             let (after_request, anchor) = record
                 .trigger
                 .map_or((None, self.started), |(id, at)| (Some(id), at));
@@ -445,7 +430,7 @@ impl Read for SseRecord {
                         after_request,
                         after_step: None,
                         at_ms: u64::try_from(anchor.elapsed().as_millis()).unwrap_or(u64::MAX),
-                        data: line.clone().into(),
+                        data: stored.into(),
                     });
                 }
             }
@@ -455,8 +440,24 @@ impl Read for SseRecord {
     }
 }
 
+// Keep the real capability in memory. Persist only the matching fixture ID.
+fn fixture_frame(line: &[u8], index: usize, capabilities: &mut HashMap<String, String>) -> Vec<u8> {
+    if let Some(data) = line.strip_prefix(b"data:")
+        && let Ok(mut frame) = serde_json::from_slice::<serde_json::Value>(data)
+        && frame["type"] == "stream.ready"
+        && let Some(capability) = frame["stream_id"].as_str()
+    {
+        let fixture_id = format!("fixture-stream-{index}");
+        capabilities.insert(capability.to_owned(), fixture_id.clone());
+        frame["stream_id"] = fixture_id.into();
+        format!("data: {frame}\n").into_bytes()
+    } else {
+        line.to_vec()
+    }
+}
+
 fn forward(
-    incoming: Incoming,
+    mut incoming: Incoming,
     upstream: &Url,
     token: &header::HeaderValue,
     client: &Client,
@@ -465,6 +466,21 @@ fn forward(
     let mut url = upstream.clone();
     url.set_path(incoming.url.path());
     url.set_query(incoming.url.query());
+    if incoming.key.attach_control() {
+        let state = record
+            .lock()
+            .map_err(|_| anyhow::anyhow!("recording lock failed"))?;
+        let suffix = incoming
+            .key
+            .path
+            .strip_prefix("/v1/attach/")
+            .unwrap_or_default();
+        let key = state
+            .capabilities
+            .get(suffix)
+            .map_or("unknown-stream", String::as_str);
+        incoming.key.path = format!("/v1/attach/{key}");
+    }
     let mut req = client
         .request(incoming.key.method.parse::<reqwest::Method>()?, url)
         .header(header::AUTHORIZATION, token.clone());
@@ -588,9 +604,10 @@ pub fn record(port: u16, upstream: &str, token: &str, path: &Path) -> Result<()>
         path: path.to_owned(),
         world: state,
         trigger: None,
+        capabilities: HashMap::new(),
     }));
     serve(port, move |request| {
-        handle(request, false, |req| {
+        handle(request, |req| {
             forward(req, &upstream, &token, &client, &record)
         })
     })
@@ -778,7 +795,7 @@ pub fn replay(port: u16, path: &Path, timing: bool) -> Result<()> {
     let map = Mutex::new(map);
     let timeline = Arc::new(ReplayTimeline::default());
     serve(port, move |request| {
-        handle(request, true, |req| {
+        handle(request, |req| {
             let live_key = req.key.retry_key();
             let key = req.key.for_replay(&workspaces);
             let Captured {
@@ -820,6 +837,32 @@ pub fn replay(port: u16, path: &Path, timing: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn records_a_fixture_stream_id_instead_of_the_capability() {
+        let mut capabilities = HashMap::new();
+        let stored = fixture_frame(
+            br#"data: {"type":"stream.ready","epoch":"example","stream_id":"example-capability"}"#,
+            4,
+            &mut capabilities,
+        );
+        let data: serde_json::Value = serde_json::from_slice(&stored[5..]).unwrap();
+        assert_eq!(data["stream_id"], "fixture-stream-4");
+        assert_eq!(capabilities["example-capability"], "fixture-stream-4");
+        assert_eq!(
+            fixture_frame(b": ping\r\n", 4, &mut capabilities),
+            b": ping\r\n"
+        );
+        assert!(
+            Key::new(
+                "POST",
+                &Url::parse("http://localhost/v1/attach/fixture-stream-4").unwrap(),
+                b"{}",
+                &[]
+            )
+            .triggers_stream()
+        );
+    }
 
     #[test]
     fn matches_query_and_object_body_without_losing_repeated_values() {

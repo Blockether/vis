@@ -2,28 +2,23 @@
 //! names and field layout of gateway events; the reader stays in `vis-tui-wire`.
 
 use super::{
-    Message, TurnStatus, ViewMsg,
+    TurnStatus, ViewMsg,
     iteration::{self, Chunk, Progress, ProgressPhase, string},
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use vis_tui_wire::events::Signal;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Event {
     pub session_id: String,
     pub seq: Option<i64>,
-    pub cursor: Option<i64>,
-    pub rewind: bool,
     pub action: EventAction,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum EventAction {
-    Ready(Value),
-    Elided {
-        turn_id: Option<String>,
-    },
+    Detail(Value),
+    Elided(Value),
     TurnStarted(Value),
     TurnTerminal {
         data: Value,
@@ -39,7 +34,7 @@ pub enum EventAction {
     QueuePaused(Option<Value>),
     Activity {
         turn_id: Option<String>,
-        position: usize,
+        position: Option<usize>,
         delta: IterationDelta,
         metadata: Value,
     },
@@ -86,18 +81,6 @@ pub enum TextKind {
     Content,
 }
 
-/// The byte stream and resume cursor are owned by `vis-tui-wire::events`.
-pub fn message(signal: Signal, now_ms: u64) -> Message {
-    match signal {
-        Signal::Connected => Message::StreamConnected,
-        Signal::Disconnected => Message::StreamDisconnected,
-        Signal::Event(raw) => Message::Gateway {
-            event: decode(raw, now_ms),
-            now_ms,
-        },
-    }
-}
-
 pub fn refresh_fleet(event: &Value) -> bool {
     matches!(
         event["type"].as_str(),
@@ -116,9 +99,6 @@ pub fn decode(raw: Value, now_ms: u64) -> Event {
     Event {
         session_id: string(&raw["session_id"]).unwrap_or_default(),
         seq: raw["seq"].as_i64(),
-        cursor: raw["cursor"].as_i64(),
-        rewind: raw["is_repair"] == true
-            || (raw["type"] == "event.elided" && raw["reason"] == "replay_unavailable"),
         action,
     }
 }
@@ -127,8 +107,8 @@ fn action(raw: &Value, now_ms: u64) -> EventAction {
     let turn_id = string(&raw["turn_id"]);
     let kind = raw["type"].as_str().unwrap_or_default();
     match kind {
-        "subscription.ready" => EventAction::Ready(raw.clone()),
-        "event.elided" => EventAction::Elided { turn_id },
+        "session.detail" => EventAction::Detail(raw.clone()),
+        "event.elided" => EventAction::Elided(raw.clone()),
         "turn.started" => EventAction::TurnStarted(raw.clone()),
         "turn.completed" | "turn.failed" | "turn.cancelled" => EventAction::TurnTerminal {
             data: raw.clone(),
@@ -218,8 +198,7 @@ fn action(raw: &Value, now_ms: u64) -> EventAction {
             if let Some(delta) = delta(kind, raw, now_ms) {
                 let position = raw["iteration"]
                     .as_u64()
-                    .and_then(|n| usize::try_from(n.saturating_sub(1)).ok())
-                    .unwrap_or_default();
+                    .and_then(|n| usize::try_from(n.saturating_sub(1)).ok());
                 EventAction::Activity {
                     turn_id,
                     position,
@@ -386,7 +365,12 @@ pub(crate) struct TextBlocks(BTreeMap<String, (usize, Vec<u16>)>);
 impl TextBlocks {
     pub fn apply(&mut self, delta: IterationDelta) -> Option<Chunk> {
         match delta {
-            IterationDelta::Chunk(chunk) => Some(chunk),
+            IterationDelta::Chunk(chunk) => {
+                if matches!(chunk, Chunk::Retry { .. }) {
+                    self.0.clear();
+                }
+                Some(chunk)
+            }
             IterationDelta::TextDone(block) => {
                 self.0.remove(&block);
                 None

@@ -39,9 +39,17 @@ fn a_closed_draft_remains_scoped_to_its_session() {
 fn ready_and_team_changes_need_no_team_read() {
     let mut app = App::new(None);
     app.reduce(Message::Opened(row("leader")));
-    let update = app.reduce(ingress::message(vis_tui_wire::events::Signal::Event(json!({"type":"subscription.ready","session_id":"leader","agents":[{"session_id":"a","status":"running","task":"Work","activity":"Read"}]})), 10));
+    let update = event(
+        &mut app,
+        json!({"type":"session.detail","session_id":"leader","agents":[{"session_id":"a","status":"running","task":"Work","activity":"Read"}]}),
+        10,
+    );
     assert!(update.effects.is_empty());
-    app.reduce(ingress::message(vis_tui_wire::events::Signal::Event(json!({"type":"session.team_updated","session_id":"leader","changes":[{"session_id":"a","status":"completed","activity":null}]})), 11));
+    event(
+        &mut app,
+        json!({"type":"session.team_updated","session_id":"leader","changes":[{"session_id":"a","status":"completed","activity":null}]}),
+        11,
+    );
     assert_eq!(
         app.active_session().unwrap().team.agents,
         [json!({"session_id":"a","status":"completed","task":"Work"})]
@@ -63,10 +71,25 @@ fn scoped(app: &mut App, action: SessionMsg) -> Update {
 
 fn push(app: &mut App, mut data: Value, now_ms: u64) -> Update {
     data["session_id"] = json!("s");
-    app.reduce(ingress::message(
-        vis_tui_wire::events::Signal::Event(data),
+    event(app, data, now_ms)
+}
+
+fn event(app: &mut App, raw: Value, now_ms: u64) -> Update {
+    app.reduce(Message::Gateway {
+        event: ingress::decode(raw, now_ms),
         now_ms,
-    ))
+    })
+}
+
+fn snapshot(app: &mut App, stream: u64, mut frame: Value) -> Update {
+    frame["type"] = json!("session.attached");
+    frame["session_id"] = json!("s");
+    let stamp = Stamp {
+        stream,
+        attach: 1,
+        token: session(app).epoch,
+    };
+    app.reduce(Message::AttachFrames(vec![(stamp, frame, 100)]))
 }
 
 fn reply(
@@ -130,7 +153,12 @@ fn dirty_membership_uses_words_or_attachments_not_unused_paste_memory() {
 #[test]
 fn epoch_blocks_a_hydration_read_after_close_and_reopen() {
     let mut app = App::new(None);
-    let old = app.reduce(Message::Opened(row("s")));
+    app.reduce(Message::Opened(row("s")));
+    let old = snapshot(
+        &mut app,
+        1,
+        json!({"epoch":"first","seq":0,"reset":true,"turn":null}),
+    );
     let old_epoch = session(&app).epoch;
     draft(&mut app, "first draft");
     app.reduce(Message::ClosedSession);
@@ -615,7 +643,12 @@ fn input_view_events_keep_the_form_out_of_the_live_panes() {
 #[test]
 fn repair_cannot_restore_a_closed_view_or_a_drained_queue_row() {
     let mut app = App::new(None);
-    let initial = app.reduce(Message::Opened(row("s")));
+    app.reduce(Message::Opened(row("s")));
+    let initial = snapshot(
+        &mut app,
+        1,
+        json!({"epoch":"first","seq":0,"reset":true,"turn":null}),
+    );
     let repair = initial
         .effects
         .into_iter()
@@ -729,43 +762,49 @@ fn ready_replaces_team_and_disconnect_marks_it_stale() {
     let mut app = open();
     push(
         &mut app,
-        json!({"type":"subscription.ready","cursor":10,"agents":[{"session_id":"c1","status":"running"}]}),
+        json!({"type":"session.detail","cursor":10,"agents":[{"session_id":"c1","status":"running"}]}),
         10,
     );
     app.reduce(Message::StreamDisconnected);
     assert!(session(&app).team.stale);
-    push(
-        &mut app,
-        json!({"type":"subscription.ready","cursor":11}),
-        11,
-    );
+    push(&mut app, json!({"type":"session.detail","cursor":11}), 11);
     assert!(!session(&app).team.stale);
     assert!(session(&app).team.agents.is_empty());
 }
 
 #[test]
-fn stream_cursor_accepts_explicit_rewind_but_ignores_replay() {
+fn a_resume_applies_missed_rows_once_then_uses_the_snapshot_head() {
     let mut app = open();
     push(
         &mut app,
         json!({"type":"turn.queued","seq":7,"turn_id":"q","request":"recent"}),
         0,
     );
+    snapshot(
+        &mut app,
+        2,
+        json!({"epoch":"e1","seq":11,"reset":false,"turn":null,"missed":[
+            {"type":"turn.queued.updated","session_id":"s","seq":6,"turn_id":"q","request":"old"},
+            {"type":"turn.queued.updated","session_id":"s","seq":9,"turn_id":"q","request":"missed"}
+        ]}),
+    );
+    assert_eq!(session(&app).cursor, 11);
     push(
         &mut app,
-        json!({"type":"turn.queued.updated","seq":6,"turn_id":"q","request":"old"}),
+        json!({"type":"turn.queued.updated","seq":10,"turn_id":"q","request":"duplicate"}),
         1,
     );
-    assert_eq!(session(&app).queue.rows[0].draft.text, "recent");
-    push(
+    assert_eq!(session(&app).queue.rows[0].draft.text, "missed");
+    snapshot(
         &mut app,
-        json!({"type":"event.elided","reason":"replay_unavailable","cursor":2,"seq":12}),
-        2,
+        3,
+        json!({"epoch":"e2","seq":2,"reset":true,"turn":null}),
     );
     assert_eq!(session(&app).cursor, 2);
+    assert!(session(&app).queue.rows.is_empty());
     push(
         &mut app,
-        json!({"type":"turn.queued.updated","seq":3,"turn_id":"q","request":"new era"}),
+        json!({"type":"turn.queued","seq":3,"turn_id":"q","request":"new era"}),
         3,
     );
     assert_eq!(session(&app).queue.rows[0].draft.text, "new era");
@@ -973,9 +1012,7 @@ fn only_successful_human_answers_mark_background_tabs_unread() {
         let mut app = App::new(None);
         app.reduce(Message::OpenedAt {
             session: row("s"),
-            cursor: 0,
             data: json!({"agent":{"role":role}}),
-            now_ms: 0,
         });
         app.reduce(Message::Opened(row("foreground")));
         push(
@@ -992,7 +1029,7 @@ fn only_successful_human_answers_mark_background_tabs_unread() {
         assert!(!out.effects.contains(&Effect::MarkSessionRead("s".into())));
         let out = app.reduce(Message::Activate("s".into()));
         assert!(!session(&app).unread);
-        assert_eq!(out.effects, [Effect::MarkSessionRead("s".into())]);
+        assert!(out.effects.contains(&Effect::MarkSessionRead("s".into())));
     }
 }
 
@@ -1030,7 +1067,7 @@ fn pushed_team_clock_replaces_the_clock_of_the_same_turn() {
     let mut app = open();
     push(
         &mut app,
-        json!({"type":"subscription.ready","team_clocks":[{"turn_id":"t","spent_ms":20},{"turn_id":"other","spent_ms":99}]}),
+        json!({"type":"session.detail","team_clocks":[{"turn_id":"t","spent_ms":20},{"turn_id":"other","spent_ms":99}]}),
         1,
     );
     push(
@@ -1074,7 +1111,12 @@ fn queue_repair_removes_missing_rows_and_respects_authoritative_order() {
 #[test]
 fn late_history_page_cannot_duplicate_or_overwrite_a_live_turn() {
     let mut app = App::new(None);
-    let initial = app.reduce(Message::Opened(row("s")));
+    app.reduce(Message::Opened(row("s")));
+    let initial = snapshot(
+        &mut app,
+        1,
+        json!({"epoch":"first","seq":0,"reset":true,"turn":null}),
+    );
     let repair = initial
         .effects
         .into_iter()
@@ -1119,55 +1161,56 @@ fn late_history_page_cannot_duplicate_or_overwrite_a_live_turn() {
 }
 
 #[test]
-fn a_rewind_during_bootstrap_discards_the_old_snapshot_and_repairs_again() {
-    let mut app = App::new(None);
-    let initial = app.reduce(Message::Opened(row("s")));
-    let old = initial
-        .effects
-        .into_iter()
-        .find_map(|effect| match effect {
-            Effect::Session {
-                request: request @ SessionRequest::Repair(_),
-                ..
-            } => Some(request),
-            _ => None,
-        })
-        .unwrap();
-    let rewind = push(
+fn a_new_reset_rejects_an_older_read_and_acknowledges_only_complete_state() {
+    let mut app = open();
+    let first = snapshot(
         &mut app,
-        json!({"type":"subscription.ready","is_repair":true,"cursor":2,"agents":[{"session_id":"new","status":"running"}]}),
         1,
+        json!({"epoch":"e1","seq":5,"reset":true,"turn":null}),
     );
-    assert!(rewind.effects.is_empty());
-    let next = reply(
+    let second = snapshot(
         &mut app,
-        old,
-        Ok(json!({"ready":{"agents":[{"session_id":"stale","status":"completed"}]}})),
         2,
+        json!({"epoch":"e2","seq":2,"reset":true,"turn":null}),
     );
-    assert_eq!(
-        session(&app).team.agents,
-        [json!({"session_id":"new","status":"running"})]
+    let read = |out: Update| {
+        out.effects
+            .into_iter()
+            .find_map(|effect| match effect {
+                Effect::Session {
+                    request: request @ SessionRequest::Repair(_),
+                    ..
+                } => Some(request),
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert!(
+        reply(
+            &mut app,
+            read(first),
+            Ok(json!({"queue":{"turns":[{"turn_id":"old","request":"stale"}]}})),
+            101
+        )
+        .effects
+        .is_empty()
     );
-    let fresh = request(&next);
-    assert!(matches!(
-        fresh,
-        SessionRequest::Repair(RepairBaseline {
-            cursor: 2,
-            bootstrap: false,
+    assert!(session(&app).queue.rows.is_empty());
+    let out = reply(
+        &mut app,
+        read(second),
+        Ok(json!({"queue":{"turns":[{"turn_id":"new","request":"fresh"}]}})),
+        102,
+    );
+    assert_eq!(session(&app).queue.rows[0].draft.text, "fresh");
+    assert!(out.effects.iter().any(|e| matches!(
+        e,
+        Effect::Applied(Ack {
+            stamp: Stamp { stream: 2, .. },
+            cold_ready: true,
             ..
         })
-    ));
-    reply(
-        &mut app,
-        fresh,
-        Ok(json!({"ready":{"agents":[{"session_id":"new","status":"completed"}]}})),
-        3,
-    );
-    assert_eq!(
-        session(&app).team.agents,
-        [json!({"session_id":"new","status":"completed"})]
-    );
+    )));
 }
 
 fn voice_message(app: &mut App, verb: &str) -> Update {
@@ -1299,7 +1342,7 @@ fn escape_before_started_cancels_the_locally_owned_submit() {
 #[test]
 fn a_resume_with_idle_queued_rows_requests_a_drain() {
     let mut app = App::new(None);
-    let update = app.reduce(Message::OpenedAt { session: row("s"), cursor: 7, data: json!({"resume":{"queued_turns":[{"turn_id":"head", "status":"queued", "request":"next"}]}}), now_ms: 0 });
+    let update = app.reduce(Message::OpenedAt { session: row("s"), data: json!({"resume":{"queued_turns":[{"turn_id":"head", "status":"queued", "request":"next"}]}}) });
     assert!(update.effects.iter().any(|effect| matches!(
         effect,
         Effect::Session {
@@ -1315,9 +1358,7 @@ fn a_tab_holds_its_canonical_workspace_before_it_paints() {
     let workspace = json!({"id":"ws", "root":"/project", "git":{"is_workspace":false}});
     app.reduce(Message::OpenedAt {
         session: row("s"),
-        cursor: 0,
         data: json!({"workspace":workspace}),
-        now_ms: 0,
     });
     let session = app.active_session().unwrap();
     assert_eq!(session.workspace, workspace);
@@ -1398,7 +1439,7 @@ fn replayed_turn_start_keeps_the_first_local_clock() {
     push(&mut app, first.clone(), 1000);
     push(
         &mut app,
-        json!({"type":"subscription.ready", "cursor":0,
+        json!({"type":"session.detail", "cursor":0,
         "current_turn_id":"t", "is_live":true, "is_repair":true}),
         1050,
     );
@@ -1424,15 +1465,7 @@ fn first_submit_waits_even_when_the_gateway_queues_it() {
         Ok(json!({"turn_id":"t", "status":"queued"})),
         20,
     );
-    let watch = ack
-        .effects
-        .into_iter()
-        .find_map(|effect| match effect {
-            Effect::WatchTurn(watch) => Some(watch),
-            _ => None,
-        })
-        .expect("queued direct submit starts a blocking wait");
-    assert!(watch.direct_submit);
+    assert!(ack.effects.is_empty());
     push(
         &mut app,
         json!({"type":"turn.queued", "turn_id":"t", "request":"send now", "seq":1}),
@@ -1442,74 +1475,69 @@ fn first_submit_waits_even_when_the_gateway_queues_it() {
     assert!(session(&app).is_loading());
     let start = json!({"session_id":"s", "type":"turn.started", "turn_id":"t", "seq":2,
         "started_at":20, "ts":30});
-    app.reduce(Message::WatchedFrame {
-        watch: watch.clone(),
-        raw: start,
-        now_ms: 40,
-    });
+    push(&mut app, start, 40);
     assert_eq!(
         session(&app).active_turn.as_ref().unwrap().local_started_ms,
         30
     );
-    app.reduce(Message::WatchedResult {
-        watch,
-        result: Ok(json!({"turn_id":"t", "status":"completed", "content":[{"type":"prose","markdown":"answer"}]})),
-        now_ms: 50,
-    });
+    push(
+        &mut app,
+        json!({"type":"turn.completed", "turn_id":"t", "seq":3, "content":[{"type":"prose","markdown":"answer"}]}),
+        50,
+    );
     assert!(!session(&app).is_loading());
     assert_eq!(session(&app).turns[0].request, "send now");
     assert_eq!(session(&app).turns[0].content[0]["markdown"], "answer");
 }
 
 #[test]
-fn blocking_turn_restarts_only_while_the_same_tab_owns_it() {
-    use vis_tui_wire::events::WaitError;
+fn the_attach_seed_replaces_the_open_step_and_retains_earlier_steps() {
     let mut app = open();
-    draft(&mut app, "send now");
-    let submit = request(&scoped(
-        &mut app,
-        SessionMsg::Submit {
-            client_id: "mine".into(),
-            now_ms: 1,
-        },
-    ));
-    let sent = reply(
-        &mut app,
-        submit,
-        Ok(json!({"turn_id":"t", "status":"streaming"})),
-        2,
-    );
-    let watch = sent
-        .effects
-        .iter()
-        .find_map(|effect| match effect {
-            Effect::WatchTurn(watch) => Some(watch.clone()),
-            _ => None,
-        })
-        .expect("submit owns a blocking turn");
     push(
         &mut app,
-        json!({"type":"turn.completed","turn_id":"t","seq":2}),
-        3,
+        json!({"type":"turn.started","turn_id":"t","seq":1,"request":"work"}),
+        80,
     );
-    assert!(
-        session(&app).is_loading(),
-        "the dedicated reader owns this terminal result"
+    push(
+        &mut app,
+        json!({"type":"iteration.completed","turn_id":"t","seq":2,"iteration":1,"thinking":"earlier","done":true}),
+        81,
     );
-    let exhausted = |watch: TurnWatch| Message::WatchedResult {
-        watch,
-        result: Err(WaitError::Disconnected),
-        now_ms: 4,
-    };
-    assert_eq!(
-        app.reduce(exhausted(watch.clone())).effects,
-        vec![Effect::WatchTurn(watch.clone())]
+    push(
+        &mut app,
+        json!({"type":"content.block.delta","turn_id":"t","seq":3,"iteration":2,"block_id":"b","field":"text","offset":0,"text":"old"}),
+        82,
     );
-    let result = app.reduce(Message::WatchedResult { watch: watch.clone(),
-        result: Ok(json!({"turn_id":"t","status":"completed","content":[{"type":"prose","markdown":"answer"}]})), now_ms: 5 });
-    assert!(result.repaint);
-    assert_eq!(session(&app).turns[0].content[0]["markdown"], "answer");
-    assert!(app.reduce(exhausted(watch)).effects.is_empty());
+    let out = snapshot(
+        &mut app,
+        1,
+        json!({"epoch":"e1","seq":6,"reset":true,"turn":{"turn_id":"t","iteration":2,"is_truncated":true,"frames":[
+            {"type":"turn.started","session_id":"s","seq":1,"turn_id":"t","request":"work"},
+            {"type":"notification","session_id":"s","seq":4,"text":"not an effect"},
+            {"type":"content.block.delta","session_id":"s","seq":5,"turn_id":"t","iteration":2,"block_id":"b","field":"text","offset":40,"text":"seed"}
+        ]}}),
+    );
+    let entries = session(&app).active_turn.as_ref().unwrap().trace.entries();
+    assert_eq!(entries[0].thinking.as_deref(), Some("earlier"));
+    assert_eq!(entries[1].thinking.as_deref(), Some("seed"));
+    assert!(app.notices.is_empty());
+    assert!(out.effects.iter().any(|e| matches!(
+        e,
+        Effect::Session {
+            request: SessionRequest::Turn {
+                purpose: TurnRead::Seed { .. },
+                ..
+            },
+            ..
+        }
+    )));
+    push(
+        &mut app,
+        json!({"type":"content.block.delta","turn_id":"t","seq":7,"iteration":2,"block_id":"b","field":"text","offset":44,"text":" and live"}),
+        103,
+    );
+    let entries = session(&app).active_turn.as_ref().unwrap().trace.entries();
+    assert_eq!(entries[1].thinking.as_deref(), Some("seed and live"));
 }
 
 #[test]

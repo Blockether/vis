@@ -12,6 +12,10 @@ const FORM_LIMIT: usize = 256;
 pub(super) struct Receipts(HashMap<Form, Rows>);
 
 impl Receipts {
+    pub fn forget(&mut self, sid: &str) {
+        self.0.retain(|[session, ..], _| session != sid);
+    }
+
     pub fn decode(&mut self, event: &mut Value) {
         let kind = event["type"].as_str().unwrap_or_default();
         if kind == "block.activity" && event["activity"].is_object() {

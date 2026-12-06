@@ -1,7 +1,7 @@
 //! Network effects for the first screen. This module never draws to the TTY.
 
 use crate::state::{
-    Effect, Message, QueueCommand, SessionRequest, TurnRead, TurnWatch, ingress, request_body,
+    Effect, Message, QueueCommand, SessionRequest, TurnRead, ingress, request_body,
 };
 use crate::{
     cli::version,
@@ -11,7 +11,6 @@ use crate::{
 };
 use futures::{
     StreamExt,
-    future::{AbortHandle, Abortable},
     stream::{FuturesOrdered, FuturesUnordered},
 };
 use serde_json::{Value, json};
@@ -26,7 +25,7 @@ use tokio::{
 };
 use vis_tui_wire::{
     Client, Error, Target,
-    events::{self, Signal, Subscription},
+    events::{self, Signal},
 };
 
 pub enum Request {
@@ -467,12 +466,7 @@ async fn open_session(client: &Client, id: &str, messages: &mpsc::Sender<Message
             {
                 data["workspace"] = workspace;
             }
-            Message::OpenedAt {
-                session,
-                cursor: data["resume"]["cursor"].as_i64().unwrap_or_default(),
-                data,
-                now_ms: now_ms(),
-            }
+            Message::OpenedAt { session, data }
         }
         Err(error) => Message::GatewayError(error.to_string()),
     };
@@ -486,12 +480,11 @@ async fn serve(
     messages: &mpsc::Sender<Message>,
     requests: &mut mpsc::Receiver<Request>,
 ) {
-    let (_fleet, fleet_feed) = watch::channel(Subscription::Fleet);
-    let (sub, session_feed) = watch::channel(Subscription::Off);
-    let (fleet_events, mut fleet_signals) = mpsc::channel(32);
-    let (session_events, mut session_signals) = mpsc::channel(32);
-    let fleet_listener = events::run(client, fleet_feed, fleet_events);
-    let session_listener = events::run(client, session_feed, session_events);
+    let (sub, wanted) = watch::channel(Vec::new());
+    let (events, mut signals) = mpsc::channel(32);
+    let (applied, acknowledgements) = mpsc::unbounded_channel();
+    let listener = events::run(client, wanted, acknowledgements, events);
+    let (attached, readiness) = watch::channel(BTreeMap::new());
     let dispatcher = async {
         let voice = VoiceRuntime::default();
         let (voice_out, mut voice_in) = mpsc::unbounded_channel();
@@ -501,8 +494,9 @@ async fn serve(
         let mut timer = tokio::time::interval(Duration::from_millis(250));
         timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut reads = FuturesUnordered::new();
-        let mut turn_reads = FuturesUnordered::new();
-        let mut watches: BTreeMap<String, (TurnWatch, AbortHandle)> = BTreeMap::new();
+        let mut frames = Vec::new();
+        let mut next_paint = tokio::time::Instant::now();
+        let batch = Duration::from_millis(80);
         let mut features = FuturesUnordered::new();
         let mut writes = FuturesOrdered::new();
         // Only one mutation runs at once. FuturesOrdered orders *outputs*
@@ -552,52 +546,67 @@ async fn serve(
             if writes.is_empty()
                 && let Some(effect) = waiting.pop_front()
             {
-                writes.push_back(execute(client, effect));
+                writes.push_back(write_when_attached(client, effect, readiness.clone()));
             }
             let message = tokio::select! {
-                signal = fleet_signals.recv() => match signal {
+                signal = signals.recv() => match signal {
                     Some(Signal::Connected) => {
                         refresh = true;
                         reads.push(execute(client, Effect::RefreshFleetApps));
-                        None
+                        Some(Message::StreamConnected)
                     }
-                    Some(Signal::Event(event)) => {
+                    Some(Signal::Fleet(event)) => {
                         refresh |= ingress::refresh_fleet(&event);
                         match event["type"].as_str() {
                             Some("event.elided") => {
-                                if event["scope"] == "fleet" {
-                                    reads.push(execute(client, Effect::RefreshFleetApps));
-                                }
+                                reads.push(execute(client, Effect::RefreshFleetApps));
                                 Some(Message::FleetGap)
                             }
                             Some("settings.changed") => Some(Message::SettingsChanged),
                             Some("view.open" | "view.patch" | "view.close") => Some(Message::FleetAppFrame(event)),
+                            Some("session.deleted" | "session.title_updated" | "extensions.reloaded") => Some(Message::Gateway { event: ingress::decode(event, now_ms()), now_ms: now_ms() }),
                             _ => None,
                         }
                     }
-                    Some(Signal::Disconnected) => None,
+                    Some(Signal::Missing(tab)) => {
+                        attached.send_modify(|rows| { rows.insert(tab.session, (tab.token, false)); });
+                        None
+                    }
+                    Some(Signal::Session { stamp, frame }) => {
+                        if let Some(id) = frame["session_id"].as_str() {
+                            match frame["type"].as_str() {
+                                Some("session.attached") => attached.send_modify(|rows| { rows.insert(id.to_owned(), (stamp.token, true)); }),
+                                Some("session.deleted") => attached.send_modify(|rows| { rows.insert(id.to_owned(), (stamp.token, false)); }),
+                                _ => {}
+                            }
+                        }
+                        let delta = frame["type"] == "content.block.delta";
+                        if frame["type"] == "session.attached" || frame["type"] == "session.deleted" {
+                            frames.retain(|(previous, _, _)| *previous != stamp);
+                        }
+                        frames.push((stamp, frame, now_ms()));
+                        if !delta || frames.len() >= 128 || tokio::time::Instant::now() >= next_paint {
+                            next_paint = tokio::time::Instant::now() + batch;
+                            Some(Message::AttachFrames(std::mem::take(&mut frames)))
+                        } else {
+                            None
+                        }
+                    }
+                    Some(Signal::Disconnected) => {
+                        attached.send_modify(BTreeMap::clear);
+                        if !frames.is_empty() && messages.send(Message::AttachFrames(std::mem::take(&mut frames))).await.is_err() { break; }
+                        Some(Message::StreamDisconnected)
+                    }
                     None => break,
                 },
-                signal = session_signals.recv() => match signal {
-                    Some(signal) => Some(ingress::message(signal, now_ms())),
-                    None => break,
-                },
+                () = tokio::time::sleep_until(next_paint), if !frames.is_empty() => {
+                    next_paint = tokio::time::Instant::now() + batch;
+                    Some(Message::AttachFrames(std::mem::take(&mut frames)))
+                }
                 _ = timer.tick() => Some(Message::Tick(now_ms())),
                 message = voice_in.recv() => message.map(Message::Voice),
                 _ = features.next(), if !features.is_empty() => None,
                 result = reads.next(), if !reads.is_empty() => result.flatten(),
-                result = turn_reads.next(), if !turn_reads.is_empty() => {
-                    match result {
-                        Some(Ok((watch, result))) => {
-                            let watch: TurnWatch = watch;
-                            watches.get(&watch.session).is_some_and(|(active, _)| active == &watch).then(|| {
-                                watches.remove(&watch.session);
-                                Message::WatchedResult { watch, result, now_ms: now_ms() }
-                            })
-                        }
-                        _ => None,
-                    }
-                },
                 result = writes.next(), if !writes.is_empty() => result.flatten(),
                 request = requests.recv() => match request {
                     Some(Request::Refresh) => { refresh = true; None }
@@ -611,30 +620,15 @@ async fn serve(
                         voice.run(effect, client.clone(), move |message| { let _ = out.send(message); });
                         None
                     }
-                    Some(Request::Effect(Effect::WatchTurn(watch))) => {
-                        let (stop, registration) = AbortHandle::new_pair();
-                        if let Some((_, previous)) = watches.insert(watch.session.clone(), (watch.clone(), stop)) {
-                            previous.abort();
-                        }
-                        turn_reads.push(Abortable::new(watch_turn(client, messages, watch), registration));
-                        None
-                    }
-                    Some(Request::Effect(Effect::StopWatching(watch))) => {
-                        if watches.get(&watch.session).is_some_and(|(active, _)| active == &watch)
-                            && let Some((_, stop)) = watches.remove(&watch.session)
-                        {
-                            stop.abort();
-                        }
-                        None
-                    }
                     Some(Request::Effect(Effect::Subscribe(ids))) => {
-                        watches.retain(|id, (_, stop)| {
-                            let keep = ids.contains_key(id);
-                            if !keep { stop.abort(); }
-                            keep
+                        attached.send_modify(|rows| rows.retain(|id, (token, _)| ids.iter().any(|w| w.session == *id && w.token == *token)));
+                        let _ = sub.send_if_modified(|old| {
+                            if *old == ids { false } else { *old = ids; true }
                         });
-                        if ids.is_empty() { let _ = sub.send(Subscription::Off); }
-                        else { let _ = sub.send(Subscription::Sessions(ids)); }
+                        None
+                    }
+                    Some(Request::Effect(Effect::Applied(ack))) => {
+                        let _ = applied.send(ack);
                         None
                     }
                     Some(Request::Effect(effect)) => {
@@ -654,33 +648,49 @@ async fn serve(
             }
         }
     };
-    tokio::select! { () = dispatcher => {}, () = fleet_listener => {}, () = session_listener => {} }
+    tokio::select! { () = dispatcher => {}, () = listener => {} }
 }
 
-async fn watch_turn(
+async fn write_when_attached(
     client: &Client,
-    messages: &mpsc::Sender<Message>,
-    watch: TurnWatch,
-) -> (TurnWatch, Result<Value, events::WaitError>) {
-    let mut result = events::wait_for_turn(client, &watch.session, &watch.turn, |raw| {
-        let watch = watch.clone();
-        async move {
-            let _ = messages
-                .send(Message::WatchedFrame {
-                    watch,
-                    raw,
-                    now_ms: now_ms(),
-                })
-                .await;
-        }
-    })
-    .await;
-    if watch.direct_submit
-        && let Ok(row) = &mut result
+    effect: Effect,
+    mut readiness: watch::Receiver<BTreeMap<String, (u64, bool)>>,
+) -> Option<Message> {
+    if let Effect::Session {
+        id,
+        epoch,
+        request: request @ SessionRequest::Submit { .. },
+    } = &effect
     {
-        read_terminal_trace(client, &watch.session, &watch.turn, row).await;
+        let wait = async {
+            loop {
+                if let Some((_, ready)) = readiness
+                    .borrow_and_update()
+                    .get(id)
+                    .filter(|(token, _)| token == epoch)
+                    .copied()
+                {
+                    return ready;
+                }
+                if readiness.changed().await.is_err() {
+                    return false;
+                }
+            }
+        };
+        if !timeout(Duration::from_secs(30), wait)
+            .await
+            .unwrap_or(false)
+        {
+            return Some(Message::Response {
+                id: id.clone(),
+                epoch: *epoch,
+                request: request.clone(),
+                result: Err("The session tab is not attached.".into()),
+                now_ms: now_ms(),
+            });
+        }
     }
-    (watch, result)
+    execute(client, effect).await
 }
 
 async fn read_terminal_trace(client: &Client, session: &str, id: &str, row: &mut Value) {
@@ -696,7 +706,7 @@ async fn read_terminal_trace(client: &Client, session: &str, id: &str, row: &mut
 
 async fn execute(client: &Client, effect: Effect) -> Option<Message> {
     match effect {
-        Effect::Subscribe(_) | Effect::WatchTurn(_) | Effect::StopWatching(_) => None,
+        Effect::Subscribe(_) | Effect::Applied(_) => None,
         Effect::RefreshFleetApps => client
             .global_apps()
             .await
@@ -739,27 +749,17 @@ async fn read_or_write(
     request: &SessionRequest,
 ) -> Result<Value, Error> {
     match request {
-        SessionRequest::Repair(base) if base.bootstrap => {
-            let (history, live, input) = tokio::join!(
-                client.state_transcript(id, 0, 10),
-                client.state_views(id, false),
-                client.state_views(id, true),
-            );
-            Ok(
-                json!({"history":history?, "live":live.unwrap_or_default(), "input":input.unwrap_or_default()}),
-            )
-        }
         SessionRequest::Repair(_) => {
-            let (ready, history, queue, live, input) = tokio::join!(
-                client.state_ready(id),
+            let (history, queue, live, input, apps) = tokio::join!(
                 client.state_transcript(id, 0, 10),
                 client.state_queued_turns(id),
                 client.state_views(id, false),
                 client.state_views(id, true),
+                client.state_app_summaries(id),
             );
-            Ok(
-                json!({"ready":ready.unwrap_or_default(), "history":history?, "queue":queue.unwrap_or_default(), "live":live.unwrap_or_default(), "input":input.unwrap_or_default()}),
-            )
+            let mut live = live?.as_array().cloned().ok_or(Error::Decode)?;
+            live.extend(apps?.as_array().cloned().ok_or(Error::Decode)?);
+            Ok(json!({"history":history?, "queue":queue?, "live":live, "input":input?}))
         }
         SessionRequest::History { offset, limit } => {
             client.state_transcript(id, *offset, *limit).await
@@ -822,7 +822,8 @@ async fn read_or_write(
         }
         SessionRequest::DrainIdle => client.state_drain_idle(id).await,
         SessionRequest::Turn { turn_id, purpose } => match purpose {
-            TurnRead::Trace { .. } => client.state_trace(id, turn_id).await,
+            TurnRead::Earlier { .. } => client.state_trace(id, turn_id).await,
+            TurnRead::Seed { .. } => client.state_turn(id, turn_id).await,
             _ => {
                 let mut row = client.state_turn(id, turn_id).await?;
                 read_terminal_trace(client, id, turn_id, &mut row).await;

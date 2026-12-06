@@ -1,6 +1,8 @@
 # Rust TUI wire audit
 
-This audit lists the 125 HTTP operations and 49 SSE event types in [WIRE.md](WIRE.md).
+This audit starts from the inventory in [WIRE.md](WIRE.md). The attach v2
+port uses Vis protocol 24 and `vis-contract` at
+`1ea43262d71404cad9d53ba274931627ea266af0`.
 The Clojure paths start at `apps/vis-tui/src/com/blockether/vis/tui/`. Rust
 paths are in `crates/vis-tui-wire/src/` except `ingress.rs` (`crates/vis-tui/src/state/`)
 and `network.rs` (`crates/vis-tui/src/`). Shared query and body schemas are linked
@@ -43,12 +45,13 @@ or a session notice; silent best-effort reads and writes are called out below.
 | DELETE `/v1/clients/:cid` | `client.clj:294` | `client.rs:273` | Both ignore failure on shutdown. Rust waits at most two seconds in the network task. |
 | GET `/v1/capabilities` | `client.clj:452` | `client.rs`, `network.rs`, `shell/attachments.rs` | C-x a a reads and holds successful capabilities, filters the Attach Files list and checks selection against the advertised limits (`screen.clj:3333–3338`, `:3394–3425`). Paste and drop input parity: keygap2 (a29). |
 | GET `/v1/runtimes` | `client.clj:617` | `client.rs:318` | Treat a 404 as an empty catalog. Omit unavailable runtimes. |
-| GET `/v1/events` | `client.clj:1978`, `client.clj:2393`, `client.clj:2530` | `events.rs:119` | See [Stream differences](#stream-differences). |
+| GET `/v1/attach` | `client.clj` | `events/attach.rs` | Opens one SSE connection for fleet and session data. |
+| POST `/v1/attach/:stream_id` | `client.clj` | `events/attach.rs` | Updates the set of sessions on that connection. |
 | GET `/v1/sessions` | `client.clj:729`, `client.clj:742` | `navigator.rs:202` | Rust revalidates the page using an ETag. Its window query has no `id_prefix`; startup prefix resolution only searches the returned first window. |
 | POST `/v1/sessions` | `client.clj:627` | `client.rs` | Use the cold timeout. A repeated create with the same options reuses an unanswered key once (`client.clj:627–651`). Rust always asks to include resume. |
 | GET `/v1/sessions/actions/search` | `client.clj:789` | `navigator.rs:219` | Rust sends `q`, `limit` and available scope filters. The startup read does not send `channel=tui` and filters its first 50 rows locally. |
 | POST `/v1/sessions/actions/import` | `client.clj:2173` | `navigator.rs:368` | Root, group and retry key are query values; sends `application/octet-stream`. Rust accepts buffered bytes rather than streaming from a file. |
-| GET `/v1/sessions/:sid` | `client.clj:688` | `session_state.rs:221` | Rust requests `include=resume` when opening a tab, and uses the returned cursor. |
+| GET `/v1/sessions/:sid` | `client.clj:688` | `session_state.rs:221` | Rust requests `include=resume` for workspace and queue data. The attach snapshot sets the event sequence. |
 | PATCH `/v1/sessions/:sid` | `client.clj:900`, `client.clj:905`, `client.clj:912`, `client.clj:917`, `client.clj:923` | `navigator.rs:327` | Rust sends edit objects from the navigator. The tools edit is not connected to a shell control. |
 | DELETE `/v1/sessions/:sid` | `client.clj:834` | `navigator.rs:333` | Accepts empty success; navigator clears the local session row. |
 | PUT `/v1/sessions/:sid/group` | `client.clj:1013` | `navigator.rs:330` | Sends nullable `group_id` as JSON. |
@@ -72,8 +75,7 @@ or a session notice; silent best-effort reads and writes are called out below.
 | POST `/v1/session-groups` | `client.clj:971` | `navigator.rs:295` | Uses `name`, project ID or root, and optional color. The Rust group form does not supply all optional group fields. |
 | PATCH `/v1/session-groups/:gid` | `client.clj:988` | `navigator.rs:313` | Sends the group edit map; the navigator shows a write failure. |
 | DELETE `/v1/session-groups/:gid` | `client.clj:1003` | `navigator.rs:316` | Sends `sessions=delete` only when deleting members as well. |
-| GET `/v1/sessions/:sid/seq` | `client.clj:1958` | `client.rs:298` | Rust can read the sequence; the startup reader uses the resume cursor from the session detail instead. |
-| GET `/v1/sessions/:sid/events-since` | `client.clj:1960` | `session_state.rs:263` | Sends `snapshot=true` and takes the first event for repair. |
+| GET `/v1/sessions/:sid/seq` | `client.clj:1958` | `client.rs:298` | The wire client can read the sequence. The TUI uses the attach snapshot instead. |
 | GET `/v1/sessions/:sid/turns` | `client.clj:1049`, `client.clj:1044` | `session_state.rs:256` | Uses `status=queued` for the queue mirror. Detached cancel uses an unfiltered read and selects a running or streaming turn by ID. It does not show a notification, as in the reference. |
 | POST `/v1/sessions/:sid/turns` | `client.clj:1450` | `session_state.rs`, `state/session.rs` | Send one submit with a stable key. Preserve the gateway failure text instead of retrying a refused submit (`client.clj:1450–1453`, `:2703–2716`; `state.clj:8282–8294`). Rust keeps an unaccepted draft and shows a notice, not an error block. |
 | GET `/v1/sessions/:sid/turns/:tid` | `client.clj:1038` | `session_state.rs:299` | Rust reads the stored turn for liveness/terminal repair. Owner long-poll and its 202/204 response variants are not used by either direct `get-turn` call. |
@@ -192,7 +194,6 @@ or a session notice; silent best-effort reads and writes are called out below.
 | `session.team_updated` | `chat.clj:1502` | `ingress.rs:177` | Merges team rows and clocks. |
 | `session.title_updated` | `chat.clj:1456` | `ingress.rs:106` | Updates the open tab title and refreshes the list. |
 | `settings.changed` | `screen.clj:8278` | `network.rs:398` | Rereads an open settings inventory. The reference also invalidates its settings cache when settings are closed. |
-| `subscription.ready` | `chat.clj:1559` | `ingress.rs:130` | Seeds queue, task and team state and repairs a gap or inconsistent turn with bounded reads. |
 | `event.elided` | `chat.clj:1555` | `ingress.rs:109` | Clears the Activity decode cache and asks for session repair. Fleet gaps refresh the session list and the global app list. |
 | `task.started` | `chat.clj:1496` | `ingress.rs:178` | Adds the active task row. |
 | `task.updated` | `chat.clj:1496` | `ingress.rs:178` | Updates the task row by sequence. |
@@ -207,8 +208,8 @@ or a session notice; silent best-effort reads and writes are called out below.
 | `turn.queued.updated` | `chat.clj:1310` | `ingress.rs:143` | Updates queued row delivery and content. |
 | `turn.queued.moved` | `chat.clj:1325` | `ingress.rs:151` | Reorders rows from the received position list. |
 | `turn.queued.deleted` | `chat.clj:1329` | `ingress.rs:144` | Drops the queued row; the reducer can restore a local draft. |
-| `turn.queued.drained` | `chat.clj:1350` | `ingress.rs:144` | Drops the drained row. The blocking wait continues until the turn runs or settles. |
-| `turn.queued.sent` | `chat.clj:1356` | `events/blocking.rs`, `ingress.rs:144` | Drops the sent row. For its own turn, the blocking stream resolves a sent receipt. |
+| `turn.queued.drained` | `chat.clj:1350` | `ingress.rs:144` | Drops the drained row. The attach stream reports when the turn runs or settles. |
+| `turn.queued.sent` | `chat.clj:1356` | `ingress.rs:144` | Drops the sent row. |
 | `turn.started` | `chat.clj:1385` | `ingress.rs:132` | Binds the active turn and removes its queue row. |
 | `view.close` | `chat.clj:1534` | `ingress.rs:208`, `apps/fleet.rs:109` | Removes a closed fleet app from the footer count but keeps it readable, as in `state.clj:4712`. Session Ask and live pane close remain separate. |
 | `view.open` | `chat.clj:1513` | `ingress.rs:183`, `apps/fleet.rs:109` | Opens session Ask or live pane. A fleet live view without a session mounts in the global store (`screen.clj:3235`, `state.clj:4699`). |
@@ -216,63 +217,23 @@ or a session notice; silent best-effort reads and writes are called out below.
 | `speech.job` | `client.clj:2241` | `voice.rs:94` | Handles `speech.job` on the separate job stream; an elided frame requests the stored job. |
 | `voice.job` | `client.clj:2241` | `voice.rs:94` | Handles `voice.job` on the separate job stream with the same repair rule. |
 | `gateway.connected` | `client.clj:2571` | `events.rs:139` | Fleet connection refreshes the session list and reads the global app list. The safety poll is separate. |
-| `gateway.disconnected` | `client.clj:2448` | `events.rs:75` | Local lost signal marks the team stream down; resume uses the last delivered cursor. |
+| `gateway.disconnected` | `client.clj:2448` | `events.rs:75` | Local lost signal marks the team stream down; resume uses the last applied sequence. |
 
-## Stream differences
+## Attach v2
 
-`vis-tui-wire::events` owns `/v1/events`, cursors, Activity receipt expansion
-and the frame decoder. The fleet connection has no replay cursor. The session
-connection has one cursor per subscribed session. Both use a 60-second idle
-limit and a 250 ms stepped reconnect delay up to 5 seconds. Rust advances the
-cursor after enqueueing a decoded event, not after applying it in the foreground
-reducer. An explicit rewind from ready or elision can move the cursor back and
-sets a repair marker. Rust keeps the same connection when only the initial
-cursor of an already attached session changes.
+`vis-tui-wire::events` owns the stream and update requests. The gateway gives
+one stream ID and session limit in `stream.ready`. The client sends the active
+tab first and keeps other open tabs in order of last use. A replacement uses
+a higher attach ID without a detach. Fleet data does not advance a session
+sequence. A failed control write, including HTTP 413, closes the connection.
+The next connection reads the advertised limit again.
 
-A direct submit and an attach to a running turn have a separate blocking
-stream. It starts at zero and retries EOF, idle or failed HTTP five times with
-250, 500, 750, 1000 and 1250 ms delays. Each retry uses the last delivered
-cursor. The blocking reader checks the saved turn after an elision or a ready
-frame that rewound or names a different current turn. When the retry budget
-ends, the tab that still owns the turn starts a new wait at zero. The session
-mirror continues to receive background events during the wait.
-
-A direct submit that starts queued keeps its answer placeholder and opens the
-same blocking reader at zero. It does not show a second row in the queue.
-Open: the reader acknowledges delivery when its message enters the reducer
-queue, not when the reducer applies it.
-
-Fleet repair refreshes global apps and the open project and session windows.
-The sidebar checks once a second and rereads when it is ready, and either a
-minute passed since the last full poll or the set of sessions with drafts
-changed. The Rust pager does not yet retain the reference's partial count and
-move hints between full polls.
-
-## Error presentation
-
-A refused turn submit keeps the gateway text in the failed answer and restores
-the draft only if the editor is still empty. Activity export refusal uses an
-error toast. Log search keeps the current page with an inline retry message.
-Task output failure opens the full task log with a read error. A refused form
-stays open. The form shows field validation in place, or a fixed submit or cancel
-failure toast. The toast does not include the answer or the HTTP error body.
-
-Open: settings, media, navigator and startup errors still need a reference
-review. The reference has a view-interrupt failure toast, but Esc closes the
-explicit viewer before it reaches the handler that arms the stop. The live view
-replay proves the close path, not an interrupt request or its error toast.
-
-## Attach v2 boundary
-
-Do not change the protocol here. The later port can replace the `/v1/events`
-request builder and the reconnect/cursor policy in `vis-tui-wire::events` with
-`GET /v1/attach` and `POST /v1/attach/:stream_id`. It also changes the cursor
-seed now passed from `session_detail` to `network::open_session`, and bootstrap
-and repair that depend on the ready envelope, including `state::ingress` and
-`state::session`. The speech job routes continue to use the frame decoder but
-are not session attach subscriptions. Update contract handshake projections and
-re-record end-to-end worlds against protocol 24. Paint code must not know the
-attach ID, route, or sequence semantics.
+The reducer applies the missed rows and the snapshot at sequence S before
+later events. It folds paint deltas in batches of at most 80 ms. Lifecycle
+events flush the batch. A reset reads the queue, views and stored history.
+The client resumes from an applied sequence only after the required reads
+succeed. It does not open a second stream for a submit or a running turn.
+Voice and speech job streams share the frame decoder but do not use attach.
 
 ## What the tests establish
 
@@ -303,21 +264,14 @@ done
 
 ### Turn reconnect replay
 
-The reconnect world uses events and a saved reply from the recorded turn
-stream. The tab opens during the turn. The mirror stays open at `:5` and does
-not send a terminal event. The separate stream starts at `:0`, returns a
-start and closes. Only the retry at `:1` returns the terminal event and lets
-the client read the saved answer. Compare the settled transcript in dark and
-light. Use the fleet replay commands above with `reconnect.json` and
-`reconnect.tuid` in place of the fleet files.
+The reconnect scenario opens a tab during a turn and checks the saved answer
+after the stream closes and the client attaches again. The queued scenario
+checks the pending message before the same stream reports the start. These
+legacy replay worlds need new captures before they can prove attach v2 parity.
 
 ### Direct submit queued before it starts
 
-`turn-queued` uses the recorded turn stream. The POST first returns a queued
-row. The mirror starts at cursor five and receives a queued event but no
-start or completion. The blocking reader starts at zero; a script gate
-holds the start until after the pending snapshot. The final snapshot checks
-the saved answer and its Activity. Compare five snapshots per theme:
+Compare five snapshots per theme after the world is recorded again:
 
 ```sh
 out=$(mktemp -d)

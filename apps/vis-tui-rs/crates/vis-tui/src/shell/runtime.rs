@@ -777,7 +777,7 @@ mod artifact_tests {
 mod tests {
     use super::*;
     use serde_json::json;
-    use vis_tui_wire::{events::Signal, model::Session};
+    use vis_tui_wire::model::Session;
 
     #[test]
     fn ready_team_gets_a_folded_dock_and_only_task_rows_count_for_stop_all() {
@@ -794,14 +794,17 @@ mod tests {
             runtime_id: None,
         }));
         let ready = json!({
-            "type": "subscription.ready", "session_id": "parent", "cursor": 1,
+            "type": "session.detail", "session_id": "parent",
             "agents": [{"session_id":"child", "team_id":"turn", "status":"running"}],
             "tasks": [
                 {"id":"t1", "session_id":"parent", "state":"running", "kind":"bash", "detached":true},
                 {"id":"t2", "session_id":"parent", "state":"running", "kind":"bash", "started_at":900}
             ]
         });
-        app.reduce(crate::state::ingress::message(Signal::Event(ready), 1000));
+        app.reduce(Message::Gateway {
+            event: crate::state::ingress::decode(ready, 1000),
+            now_ms: 1000,
+        });
         let mut runtime = Runtime::default();
         runtime.sync(&app, 1000);
         assert_eq!(runtime.team.docks["parent"].mode, dock::Mode::Folded);

@@ -329,15 +329,12 @@ impl Client {
         self.json(req, READ_WAIT).await
     }
 
-    pub async fn state_ready(&self, id: &str) -> Result<Value, Error> {
-        let data: Value = self
-            .json(
-                self.request(Method::GET, &path(id, "/events-since"))
-                    .query(&[("snapshot", true)]),
-                READ_WAIT,
-            )
-            .await?;
-        Ok(data["events"][0].clone())
+    pub async fn state_app_summaries(&self, id: &str) -> Result<Value, Error> {
+        let req = self
+            .request(Method::GET, &path(id, "/views/live"))
+            .query(&[("placement", "attachment"), ("summary", "true")]);
+        let data: Value = self.json(req, READ_WAIT).await?;
+        Ok(data["views"].clone())
     }
 
     pub async fn state_views(&self, id: &str, input: bool) -> Result<Value, Error> {
