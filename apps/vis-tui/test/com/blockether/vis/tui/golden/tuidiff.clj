@@ -23,7 +23,7 @@
 (def ^:private scratch-session-id "c55b6250-1526-4b99-88a5-45eb99d89f51")
 
 (defn- seed!
-  [root]
+  [root & [cost-usd]]
   (let [store
         (loop/db-info)
 
@@ -62,6 +62,7 @@
                             {:session-turn-id tid
                              :code code
                              :duration-ms 1200
+                             :cost-usd cost-usd
                              :forms
                              [{:tag :observation :src code :stdout "4" :activity projection}]})
     (db/db-update-session-turn!
@@ -198,6 +199,9 @@
 
     "sessions"
     (seed! (.getCanonicalPath (io/file root)))
+
+    "metrics"
+    (seed! (.getCanonicalPath (io/file root)) 0.045)
 
     "search-scopes"
     (seed-search-scopes! (.getCanonicalPath (io/file root)))
