@@ -45,6 +45,8 @@ pub enum ResumeStatus {
     Unchanged,
     Ready,
     Blocked,
+    /// A known gap needs a cold snapshot unless a read proves it first.
+    Recover,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -52,6 +54,8 @@ pub enum Signal {
     Connected,
     Disconnected,
     Missing(Watch),
+    NotLive(Watch),
+    Blocked(&'static str),
     Fleet(Value),
     Session { stamp: Stamp, frame: Value },
 }
@@ -61,17 +65,99 @@ struct Resume {
     epoch: String,
     seq: Option<u64>,
     ready: bool,
+    blocked_at: Option<u64>,
+    stamp: Option<Stamp>,
+    delivered: u64,
 }
 
-enum Phase {
-    Attaching,
-    Attached { delivered: u64 },
-    Missing,
-}
-
-struct Remote {
+#[derive(Clone, Copy)]
+struct Active {
     stamp: Stamp,
-    phase: Phase,
+    delivered: u64,
+}
+
+struct Attempt {
+    stamp: Stamp,
+    sent: Instant,
+    deadline: Option<Instant>,
+    possible_before: bool,
+    recovery: bool,
+}
+
+#[derive(Default)]
+struct Remote {
+    token: u64,
+    wanted: bool,
+    possible: bool,
+    live: bool,
+    missing: bool,
+    boundary: u64,
+    active: Option<Active>,
+    attempt: Option<Attempt>,
+    retry: Option<Instant>,
+    recover: Option<Instant>,
+    retry_recovery: bool,
+    failures: u32,
+    unknowns: u32,
+    misses: u32,
+}
+
+#[derive(Clone, Copy)]
+enum Failure {
+    Refused,
+    Unknown,
+    Timeout,
+    Deadline,
+}
+
+impl Failure {
+    fn refused(self) -> bool {
+        matches!(self, Self::Refused)
+    }
+}
+
+fn backoff(failures: u32) -> Duration {
+    Duration::from_millis((250 << failures.min(5)).min(5000))
+}
+
+fn snapshot_wait(unknowns: u32) -> Duration {
+    Duration::from_secs(if unknowns == 0 { 70 } else { 120 })
+}
+
+impl Remote {
+    fn mark_not_live(&mut self, sid: &str) -> Signal {
+        self.live = false;
+        Signal::NotLive(Watch {
+            session: sid.into(),
+            token: self.token,
+        })
+    }
+
+    fn fail(&mut self, now: Instant, failure: Failure) {
+        let pending = self.attempt.as_mut().expect("an attempt failed");
+        pending.deadline = None;
+        self.misses = if matches!(failure, Failure::Deadline) {
+            self.misses + 1
+        } else {
+            0
+        };
+        self.unknowns = if failure.refused() {
+            0
+        } else {
+            self.unknowns.saturating_add(1)
+        };
+        let mut due = now + backoff(self.failures);
+        if matches!(failure, Failure::Timeout) {
+            due = due.max(pending.sent + snapshot_wait(self.unknowns));
+        }
+        self.retry_recovery = failure.refused() && pending.recovery && self.live;
+        if failure.refused() {
+            self.possible = pending.possible_before;
+            self.attempt = None;
+        }
+        self.failures = self.failures.saturating_add(1);
+        self.retry = Some(due);
+    }
 }
 
 struct Feed {
@@ -81,6 +167,8 @@ struct Feed {
     remote: BTreeMap<String, Remote>,
     forms: Receipts,
     epoch: Option<String>,
+    detach_retry: Option<Instant>,
+    detach_failures: u32,
 }
 
 type Held = BTreeMap<(String, u64), Resume>;
@@ -94,34 +182,84 @@ impl Feed {
             remote: BTreeMap::new(),
             forms: Receipts::default(),
             epoch: None,
+            detach_retry: None,
+            detach_failures: 0,
         }
     }
 
-    fn plan(&mut self, wanted: &[Watch], held: &mut Held) -> AttachRequest {
+    fn observe(&mut self, wanted: &[Watch], held: &mut Held, now: Instant) {
         held.retain(|(session, token), _| {
             wanted
                 .iter()
                 .any(|w| w.session == *session && w.token == *token)
         });
         let wanted = &wanted[..wanted.len().min(self.limit)];
-        let mut detach = Vec::new();
         self.remote.retain(|sid, remote| {
-            let keep = wanted.iter().any(|w| w.session == *sid);
-            if !keep && !matches!(remote.phase, Phase::Missing) {
-                detach.push(sid.clone());
+            if !wanted.iter().any(|w| w.session == *sid) {
+                remote.wanted = false;
+                remote.attempt = None;
+                remote.retry = None;
+                remote.recover = None;
+                remote.live = false;
+                self.forms.forget(sid);
+                return remote.possible;
             }
-            keep
+            true
         });
-        for sid in &detach {
-            self.forms.forget(sid);
-        }
-        let mut attach = Vec::new();
         for w in wanted {
-            if self
-                .remote
-                .get(&w.session)
-                .is_some_and(|r| r.stamp.token == w.token)
-            {
+            let remote = self.remote.entry(w.session.clone()).or_default();
+            if !remote.wanted || remote.token != w.token {
+                remote.wanted = true;
+                remote.token = w.token;
+                remote.live = false;
+                remote.missing = false;
+                remote.attempt = None;
+                remote.retry = Some(now);
+                remote.recover = None;
+                remote.retry_recovery = false;
+                remote.failures = 0;
+                remote.unknowns = 0;
+                remote.misses = 0;
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn plan(&mut self, wanted: &[Watch], held: &mut Held) -> AttachRequest {
+        let now = Instant::now();
+        self.observe(wanted, held, now);
+        self.plan_at(wanted, held, now)
+    }
+
+    fn plan_at(&mut self, wanted: &[Watch], held: &Held, now: Instant) -> AttachRequest {
+        let ready = |r: &Remote| r.wanted && r.retry.or(r.recover).is_some_and(|due| due <= now);
+        let detach = if self.detach_retry.is_none_or(|due| due <= now) {
+            self.remote
+                .iter()
+                .filter(|(_, r)| !r.wanted && r.possible)
+                .map(|(sid, _)| sid.clone())
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        // Healthy watches and detaches do not wait behind unknown watches.
+        // A failed batch splits into one request for each unproved session.
+        let ordinary = self.remote.values().any(|r| ready(r) && r.unknowns == 0);
+        let alone = if ordinary || !detach.is_empty() {
+            None
+        } else {
+            self.remote
+                .iter()
+                .filter(|(_, r)| ready(r) && r.unknowns > 0)
+                .min_by_key(|(_, r)| r.retry)
+                .map(|(sid, _)| sid.clone())
+        };
+        let mut attach = Vec::new();
+        for w in wanted.iter().take(self.limit) {
+            let Some(remote) = self.remote.get_mut(&w.session) else {
+                continue;
+            };
+            if !ready(remote) || (remote.unknowns > 0 && alone.as_ref() != Some(&w.session)) {
                 continue;
             }
             self.next_id += 1;
@@ -139,13 +277,17 @@ impl Feed {
                 after: resume.and_then(|r| r.seq),
                 epoch: resume.map(|r| r.epoch.clone()),
             });
-            self.remote.insert(
-                w.session.clone(),
-                Remote {
-                    stamp,
-                    phase: Phase::Attaching,
-                },
-            );
+            remote.attempt = Some(Attempt {
+                stamp,
+                sent: now,
+                deadline: Some(now + snapshot_wait(remote.unknowns)),
+                possible_before: remote.possible,
+                recovery: remote.recover.is_some() || remote.retry_recovery,
+            });
+            remote.possible = true;
+            remote.retry = None;
+            remote.recover = None;
+            remote.retry_recovery = false;
         }
         AttachRequest {
             attach: Some(attach),
@@ -153,106 +295,287 @@ impl Feed {
         }
     }
 
-    fn acknowledge(&self, ack: Ack, held: &mut Held) {
-        let Some(remote) = self
-            .remote
-            .get(&ack.session)
-            .filter(|r| r.stamp == ack.stamp)
+    fn due(&self, pending: bool, stopped: bool) -> Option<Instant> {
+        if stopped {
+            return None;
+        }
+        let mut due = if !pending && self.remote.values().any(|r| !r.wanted && r.possible) {
+            Some(self.detach_retry.unwrap_or_else(Instant::now))
+        } else {
+            None
+        };
+        for remote in self.remote.values().filter(|r| r.wanted) {
+            for next in [
+                remote.attempt.as_ref().and_then(|p| p.deadline),
+                (!pending)
+                    .then_some(remote.retry.or(remote.recover))
+                    .flatten(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                due = Some(due.map_or(next, |old| old.min(next)));
+            }
+        }
+        due
+    }
+
+    fn expire(&mut self, now: Instant, signals: &mut Vec<Signal>) -> bool {
+        let mut reopen = false;
+        for (sid, remote) in self.remote.iter_mut().filter(|(_, r)| r.wanted) {
+            if remote
+                .attempt
+                .as_ref()
+                .and_then(|p| p.deadline)
+                .is_some_and(|end| end <= now)
+            {
+                remote.fail(now, Failure::Deadline);
+                signals.push(remote.mark_not_live(sid));
+                reopen |= remote.misses >= 3;
+            }
+        }
+        reopen
+    }
+
+    fn finish(&mut self, plan: &AttachRequest, result: Control, now: Instant) -> Vec<Signal> {
+        let mut signals = Vec::new();
+        if let Some(detach) = plan.detach.as_ref().filter(|batch| !batch.is_empty()) {
+            if matches!(result, Control::Accepted(_)) {
+                for sid in detach {
+                    if let Some(remote) = self.remote.get_mut(sid) {
+                        remote.possible = false;
+                        remote.active = None;
+                    }
+                }
+                self.detach_retry = None;
+                self.detach_failures = 0;
+            } else {
+                self.detach_retry = Some(now + backoff(self.detach_failures));
+                self.detach_failures = self.detach_failures.saturating_add(1);
+            }
+        }
+        for entry in plan.attach.iter().flatten() {
+            let sid = &entry.session_id;
+            let Some(remote) = self.remote.get_mut(sid) else {
+                continue;
+            };
+            if remote
+                .attempt
+                .as_ref()
+                .is_none_or(|p| p.stamp.attach != entry.attach_id)
+            {
+                continue; // Snapshot proof, or the watch was retired or replaced.
+            }
+            match &result {
+                Control::Accepted(missing) if missing.contains(sid) => {
+                    remote.possible = false;
+                    remote.active = None;
+                    remote.attempt = None;
+                    remote.retry = None;
+                    remote.recover = None;
+                    remote.live = false;
+                    remote.missing = true;
+                    signals.push(Signal::Missing(Watch {
+                        session: sid.clone(),
+                        token: remote.token,
+                    }));
+                }
+                Control::Failed(failure) => {
+                    remote.fail(now, *failure);
+                    if !failure.refused() || !remote.live {
+                        signals.push(remote.mark_not_live(sid));
+                    }
+                }
+                _ => {}
+            }
+        }
+        signals
+    }
+
+    fn acknowledge(&mut self, ack: Ack, held: &mut Held) {
+        let Some(resume) = held
+            .get_mut(&(ack.session.clone(), ack.stamp.token))
+            .filter(|resume| resume.stamp == Some(ack.stamp))
         else {
             return;
         };
-        let Phase::Attached { delivered } = remote.phase else {
-            return;
-        };
-        let Some(resume) = held.get_mut(&(ack.session, ack.stamp.token)) else {
-            return;
-        };
-        if ack.seq.is_some_and(|seq| seq <= delivered) {
+        if ack.seq.is_some_and(|seq| seq <= resume.delivered) {
             resume.seq = resume.seq.max(ack.seq);
         }
+        let remote = self
+            .remote
+            .get_mut(&ack.session)
+            .filter(|r| r.active.is_some_and(|a| a.stamp == ack.stamp));
         match ack.resume {
             ResumeStatus::Unchanged => {}
-            ResumeStatus::Ready => resume.ready = true,
+            ResumeStatus::Ready => {
+                if resume.blocked_at.is_none_or(|blocked| {
+                    ack.seq
+                        .is_some_and(|seq| seq >= blocked && seq <= resume.delivered)
+                }) {
+                    resume.ready = true;
+                    resume.blocked_at = None;
+                    if let Some(remote) = remote {
+                        remote.recover = None;
+                        if remote.retry_recovery {
+                            remote.retry = None;
+                            remote.retry_recovery = false;
+                        }
+                    }
+                }
+            }
             ResumeStatus::Blocked => resume.ready = false,
+            ResumeStatus::Recover => {
+                resume.ready = false;
+                if let Some(remote) =
+                    remote.filter(|r| r.wanted && r.attempt.is_none() && r.retry.is_none())
+                {
+                    remote
+                        .recover
+                        .get_or_insert_with(|| Instant::now() + backoff(0));
+                }
+            }
         }
-    }
-
-    fn missing(&mut self, reply: AttachResponse) -> Vec<Watch> {
-        reply
-            .missing
-            .into_iter()
-            .filter_map(|sid| {
-                let remote = self.remote.get_mut(&sid)?;
-                remote.phase = Phase::Missing;
-                Some(Watch {
-                    session: sid,
-                    token: remote.stamp.token,
-                })
-            })
-            .collect()
     }
 
     fn frame(&mut self, mut frame: Value, held: &mut Held) -> Option<Signal> {
         if frame["scope"] == "fleet" {
             return Some(Signal::Fleet(frame));
         }
-        let sid = frame["session_id"].as_str()?;
-        let remote = self.remote.get_mut(sid)?;
-        let matches = frame["attach_id"].as_u64() == Some(remote.stamp.attach);
-        match frame["type"].as_str()? {
-            "session.deleted" => {}
-            "session.attached" if matches && matches!(remote.phase, Phase::Attaching) => {
-                let delivered = frame["seq"].as_u64()?;
-                let epoch = frame["epoch"].as_str()?.to_owned();
-                if self
-                    .epoch
-                    .as_ref()
-                    .is_some_and(|expected| *expected != epoch)
-                {
+        let sid = frame["session_id"].as_str()?.to_owned();
+        let remote = self
+            .remote
+            .get_mut(&sid)
+            .filter(|r| r.wanted && !r.missing)?;
+        let kind = frame["type"].as_str()?;
+        let id = frame["attach_id"].as_u64();
+        let stamp = if kind == "session.attached" {
+            let id = id?;
+            let active_id = remote.active.map_or(0, |a| a.stamp.attach);
+            if id <= active_id || id < remote.boundary {
+                return None;
+            }
+            let delivered = frame["seq"].as_u64()?;
+            let epoch = frame["epoch"].as_str()?.to_owned();
+            if self
+                .epoch
+                .as_ref()
+                .is_some_and(|expected| *expected != epoch)
+            {
+                return None;
+            }
+            let reset = frame["reset"].as_bool()?;
+            if reset == frame["missed"].is_array() || frame.get("turn").is_none() {
+                return None;
+            }
+            let Some(pending) = remote.attempt.as_ref().filter(|p| p.stamp.attach == id) else {
+                remote.boundary = id;
+                return remote.active.is_some().then(|| remote.mark_not_live(&sid));
+            };
+            let stamp = pending.stamp;
+            let key = (sid.clone(), stamp.token);
+            let applied = held
+                .get(&key)
+                .filter(|old| old.epoch == epoch)
+                .and_then(|old| old.seq);
+            if let Some(missed) = frame.get_mut("missed").and_then(Value::as_array_mut) {
+                missed.retain(|item| {
+                    item["seq"]
+                        .as_u64()
+                        .is_none_or(|seq| applied.is_none_or(|old| seq > old))
+                });
+            }
+            let blocked_at = frame["missed"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|item| item["type"] == "event.elided")
+                .filter_map(|item| item["seq"].as_u64())
+                .max();
+            self.forms.forget(&sid);
+            held.insert(
+                key,
+                Resume {
+                    epoch,
+                    seq: if reset { None } else { applied },
+                    ready: !reset && blocked_at.is_none(),
+                    blocked_at,
+                    stamp: Some(stamp),
+                    delivered,
+                },
+            );
+            remote.active = Some(Active { stamp, delivered });
+            remote.attempt = None;
+            remote.retry = None;
+            remote.boundary = id;
+            remote.live = true;
+            remote.failures = 0;
+            remote.misses = 0;
+            remote.unknowns = 0;
+            if let Some(frames) = frame["turn"]
+                .get_mut("frames")
+                .and_then(Value::as_array_mut)
+            {
+                for seed in frames {
+                    self.forms.decode(seed);
+                }
+            }
+            stamp
+        } else if kind == "session.deleted" {
+            if remote.boundary > remote.active.map_or(0, |a| a.stamp.attach) {
+                return None;
+            }
+            remote
+                .attempt
+                .as_ref()
+                .map(|p| p.stamp)
+                .or(remote.active.map(|a| a.stamp))?
+        } else {
+            let active = remote.active.as_mut()?;
+            if remote.boundary > active.stamp.attach {
+                return None;
+            }
+            if kind == "session.detail" {
+                if id != Some(active.stamp.attach) {
                     return None;
                 }
-                let reset = frame["reset"].as_bool()?;
-                if reset == frame["missed"].is_array() || frame.get("turn").is_none() {
+            } else {
+                let seq = frame["seq"].as_u64()?;
+                if seq <= active.delivered {
                     return None;
                 }
-                self.forms.forget(sid);
-                held.insert(
-                    (sid.to_owned(), remote.stamp.token),
-                    Resume {
-                        epoch,
-                        seq: None,
-                        ready: !reset,
-                    },
-                );
-                remote.phase = Phase::Attached { delivered };
-                if let Some(frames) = frame["turn"]
-                    .get_mut("frames")
-                    .and_then(Value::as_array_mut)
-                {
-                    for seed in frames {
-                        self.forms.decode(seed);
+                active.delivered = seq;
+                if let Some(resume) = held.get_mut(&(sid.clone(), active.stamp.token)) {
+                    resume.delivered = seq;
+                    if kind == "event.elided" {
+                        resume.ready = false;
+                        resume.blocked_at = Some(seq);
                     }
                 }
-            }
-            "session.detail" if matches && matches!(remote.phase, Phase::Attached { .. }) => {}
-            "session.attached" | "session.detail" => return None,
-            _ => {
-                let Phase::Attached { delivered } = &mut remote.phase else {
-                    return None;
-                };
-                let seq = frame["seq"].as_u64()?;
-                if seq <= *delivered {
-                    return None;
-                }
-                *delivered = seq;
                 self.forms.decode(&mut frame);
             }
-        }
-        Some(Signal::Session {
-            stamp: remote.stamp,
-            frame,
-        })
+            active.stamp
+        };
+        Some(Signal::Session { stamp, frame })
     }
+}
+
+const AUTH: &str = "The gateway refused authentication. Check the gateway token and permissions.";
+const UPGRADE: &str = "The gateway protocol is incompatible. Update Vis and the gateway.";
+
+fn blocked(status: StatusCode) -> Option<&'static str> {
+    match status.as_u16() {
+        401 | 403 => Some(AUTH),
+        426 => Some(UPGRADE),
+        _ => None,
+    }
+}
+
+enum Control {
+    Accepted(Vec<String>),
+    Failed(Failure),
+    Reopen,
+    Blocked(&'static str),
 }
 
 /// Run one fleet and session stream. Tab changes send controls, not new GETs.
@@ -260,6 +583,7 @@ pub async fn run(
     client: &Client,
     mut wanted: watch::Receiver<Vec<Watch>>,
     mut ack: mpsc::UnboundedReceiver<Ack>,
+    mut resync: watch::Receiver<u64>,
     out: mpsc::Sender<Signal>,
 ) {
     let mut held = Held::new();
@@ -269,17 +593,38 @@ pub async fn run(
     loop {
         generation += 1;
         let started = Instant::now();
-        tokio::select! {
+        let result = tokio::select! {
             () = out.closed() => return,
-            _ = one_feed(client, generation, &mut feed, &mut wanted, &mut ack, &mut held, &out) => {},
-        }
+            result = one_feed(client, generation, &mut feed, &mut wanted, &mut ack, &mut held, &out, &mut resync) => result,
+        };
         if out.send(Signal::Disconnected).await.is_err() {
             return;
+        }
+        let block = match result {
+            Err(Error::Status { status, .. }) => blocked(status),
+            Err(Error::Protocol) => Some(UPGRADE),
+            _ => None,
+        };
+        if let Some(message) = block {
+            resync.borrow_and_update();
+            if out.send(Signal::Blocked(message)).await.is_err() {
+                return;
+            }
+            loop {
+                tokio::select! {
+                    () = out.closed() => return,
+                    update = resync.changed() => { if update.is_err() { return; } break; }
+                    applied = ack.recv() => match applied {
+                        Some(applied) => feed.acknowledge(applied, &mut held),
+                        None => return,
+                    },
+                }
+            }
         }
         if started.elapsed() > Duration::from_secs(5) {
             attempt = 0;
         }
-        let delay = sleep(Duration::from_millis((attempt + 1) * 250));
+        let delay = sleep(backoff(attempt));
         tokio::pin!(delay);
         loop {
             tokio::select! {
@@ -291,10 +636,11 @@ pub async fn run(
                 },
             }
         }
-        attempt = (attempt + 1).min(19);
+        attempt = (attempt + 1).min(5);
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn one_feed(
     client: &Client,
     generation: u64,
@@ -303,6 +649,7 @@ async fn one_feed(
     ack: &mut mpsc::UnboundedReceiver<Ack>,
     held: &mut Held,
     out: &mpsc::Sender<Signal>,
+    resync: &mut watch::Receiver<u64>,
 ) -> Result<(), Error> {
     client.ensure_lease().await?;
     let req = client
@@ -317,7 +664,14 @@ async fn one_feed(
         .await
         .map_err(|_| Error::Unavailable)??;
     if response.status() != StatusCode::OK {
-        return Err(Error::Unavailable);
+        let status = response.status();
+        return Err(
+            blocked(status).map_or(Error::Unavailable, |message| Error::Status {
+                status,
+                code: None,
+                message: message.into(),
+            }),
+        );
     }
     let mut reader = Reader::new(response);
     let ready = timeout(OPEN_WAIT, reader.next())
@@ -334,50 +688,80 @@ async fn one_feed(
     out.send(Signal::Connected)
         .await
         .map_err(|_| Error::Unavailable)?;
-    // The reducer may finish a read while the next stream is opening. Apply
-    // those acknowledgments to the old generation before it loses its stamps.
+    // Keep acknowledgments from the previous stream until the next is ready.
     while let Ok(applied) = ack.try_recv() {
         feed.acknowledge(applied, held);
     }
     *feed = Feed::new(generation, limit);
     feed.epoch = Some(ready.epoch);
-    let mut changed = true;
     let mut pending = None;
+    let mut stopped = false;
+    let mut reading = true;
+    resync.borrow_and_update();
     let result = loop {
-        if changed && pending.is_none() {
-            let plan = feed.plan(&wanted.borrow_and_update(), held);
-            changed = false;
-            if plan.attach.as_ref().is_some_and(|v| !v.is_empty())
-                || plan.detach.as_ref().is_some_and(|v| !v.is_empty())
-            {
-                pending = Some(Box::pin(control(client, &ready.stream_id, plan)));
+        let now = Instant::now();
+        let current = wanted.borrow_and_update().clone();
+        feed.observe(&current, held, now);
+        while let Ok(applied) = ack.try_recv() {
+            feed.acknowledge(applied, held);
+        }
+        if !stopped {
+            let mut notices = Vec::new();
+            let reopen = feed.expire(now, &mut notices);
+            for signal in notices {
+                out.send(signal).await.map_err(|_| Error::Unavailable)?;
+            }
+            if reopen {
+                break Err(Error::Unavailable);
+            }
+            if pending.is_none() {
+                let plan = feed.plan_at(&current, held, now);
+                if plan.attach.as_ref().is_some_and(|v| !v.is_empty())
+                    || plan.detach.as_ref().is_some_and(|v| !v.is_empty())
+                {
+                    pending = Some(Box::pin(control(client, &ready.stream_id, plan)));
+                }
             }
         }
+        let due = feed.due(pending.is_some(), stopped);
         tokio::select! {
             applied = ack.recv() => match applied {
                 Some(applied) => feed.acknowledge(applied, held),
                 None => break Ok(()),
             },
-            update = wanted.changed() => {
+            update = wanted.changed() => { if update.is_err() { break Ok(()); } },
+            update = resync.changed() => {
                 if update.is_err() { break Ok(()); }
-                changed = true;
+                if stopped { break Err(Error::Unavailable); }
             },
+            () = async { tokio::time::sleep_until(due.unwrap()).await }, if due.is_some() => {},
             reply = async { pending.as_mut().unwrap().await }, if pending.is_some() => {
                 pending = None;
-                match reply {
-                    Ok(reply) => {
-                        for missing in feed.missing(reply) {
-                            if out.send(Signal::Missing(missing)).await.is_err() { break; }
+                let (plan, result) = reply;
+                match result {
+                    Control::Reopen => break Err(Error::Unavailable),
+                    Control::Blocked(message) => {
+                        stopped = true;
+                        resync.borrow_and_update();
+                        for (sid, remote) in feed.remote.iter_mut().filter(|(_, r)| r.wanted) {
+                            out.send(remote.mark_not_live(sid)).await.map_err(|_| Error::Unavailable)?;
                         }
-                    },
-                    Err(err) => break Err(err),
+                        out.send(Signal::Blocked(message)).await.map_err(|_| Error::Unavailable)?;
+                    }
+                    _ => {
+                        for signal in feed.finish(&plan, result, Instant::now()) {
+                            out.send(signal).await.map_err(|_| Error::Unavailable)?;
+                        }
+                    }
                 }
             },
-            frame = reader.next() => {
-                let frame = match frame { Ok(frame) => frame, Err(err) => break Err(err) };
-                if let Some(signal) = feed.frame(frame, held)
-                    && out.send(signal).await.is_err()
-                {
+            frame = reader.next(), if reading => {
+                let frame = match frame {
+                    Ok(frame) => frame,
+                    Err(_) if stopped => { reading = false; continue; }
+                    Err(err) => break Err(err),
+                };
+                if let Some(signal) = feed.frame(frame, held) && out.send(signal).await.is_err() {
                     break Ok(());
                 }
             },
@@ -393,11 +777,15 @@ async fn control(
     client: &Client,
     stream_id: &str,
     plan: AttachRequest,
-) -> Result<AttachResponse, Error> {
-    let body = serde_json::to_vec(&plan).map_err(|_| Error::Decode)?;
-    if body.len() > ATTACH_CONTROL_MAX_BYTES {
-        return Err(Error::Unavailable);
-    }
+) -> (AttachRequest, Control) {
+    let result = match serde_json::to_vec(&plan) {
+        Ok(body) if body.len() <= ATTACH_CONTROL_MAX_BYTES => post(client, stream_id, body).await,
+        _ => Control::Failed(Failure::Refused),
+    };
+    (plan, result)
+}
+
+async fn post(client: &Client, stream_id: &str, body: Vec<u8>) -> Control {
     let req = client
         .request(
             Method::POST,
@@ -406,13 +794,30 @@ async fn control(
         .header("Content-Type", "application/json")
         .timeout(OPEN_WAIT)
         .body(body);
-    let response = client.raw(req).await?;
-    // Any refused control (including 404, 409 and 413) invalidates the plan.
-    // Do not surface the URL or body of this request.
-    if response.status() != StatusCode::OK {
-        return Err(Error::Unavailable);
+    let response = match req.send().await {
+        Ok(response) => response,
+        Err(err) if err.is_timeout() => return Control::Failed(Failure::Timeout),
+        Err(_) => return Control::Failed(Failure::Unknown),
+    };
+    let status = response.status();
+    if let Some(message) = blocked(status) {
+        return Control::Blocked(message);
     }
-    response.json().await.map_err(|_| Error::Decode)
+    match status.as_u16() {
+        400 | 409 | 413 => Control::Failed(Failure::Refused),
+        404 => Control::Reopen,
+        _ if status.is_success() => {
+            // Even if we cannot decode the body, the snapshot must prove the
+            // registration. An unreadable reply cannot prove a missing session.
+            let missing = response
+                .json::<AttachResponse>()
+                .await
+                .ok()
+                .map_or_else(Vec::new, |reply| reply.missing);
+            Control::Accepted(missing)
+        }
+        _ => Control::Failed(Failure::Unknown),
+    }
 }
 
 struct Reader {
@@ -470,7 +875,22 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn refused_control_reopens_one_stream_with_the_last_applied_sequence() {
+    async fn missing_stream_reopens_one_stream_with_the_last_applied_sequence() {
+        run_control_reconnect("404 Not Found", None).await;
+    }
+
+    #[tokio::test]
+    async fn clears_the_access_stop_on_explicit_resync_and_attaches_again() {
+        for (status, message) in [
+            ("401 Unauthorized", AUTH),
+            ("403 Forbidden", AUTH),
+            ("426 Upgrade Required", UPGRADE),
+        ] {
+            run_control_reconnect(status, Some(message)).await;
+        }
+    }
+
+    async fn run_control_reconnect(status: &str, stop: Option<&'static str>) {
         use crate::{
             Target,
             model::{MIN_CLIENT_PROTOCOL, MIN_GATEWAY_PROTOCOL, PROTOCOL},
@@ -545,6 +965,8 @@ mod tests {
         let (ack_tx, ack) = mpsc::unbounded_channel();
         let (out, mut rx) = mpsc::channel(16);
         let (change, changed) = tokio::sync::oneshot::channel();
+        let (resync, retry) = watch::channel(0);
+        let (quiet, quiet_done) = tokio::sync::oneshot::channel();
         let mock = async {
             let (health, _) = accept(&server, "GET /healthz ").await;
             reply(health, "200 OK", json!({"status":"ok","id":"fixture","protocol":{"protocol":PROTOCOL,"min_client":MIN_CLIENT_PROTOCOL,"min_gateway":MIN_GATEWAY_PROTOCOL,"version":null,"build":null}})).await;
@@ -574,7 +996,16 @@ mod tests {
                 plan,
                 json!({"attach":[{"session_id":OTHER,"attach_id":2}],"detach":[]})
             );
-            reply(control, "413 Payload Too Large", json!({})).await;
+            reply(control, status, json!({})).await;
+            if stop.is_some() {
+                assert!(
+                    timeout(Duration::from_millis(300), server.accept())
+                        .await
+                        .is_err(),
+                    "no automatic retry after an access stop"
+                );
+                quiet.send(()).unwrap();
+            }
             let _next = stream(&server, "fixture-next").await;
             let (control, plan) = accept(&server, "POST /v1/attach/fixture-next ").await;
             assert_eq!(
@@ -590,7 +1021,7 @@ mod tests {
         };
         let client = async {
             let client = Client::connect(target, "test").await.unwrap();
-            run(&client, wanted, ack, out).await;
+            run(&client, wanted, ack, retry, out).await;
         };
         let reducer = async {
             assert_eq!(rx.recv().await, Some(Signal::Connected));
@@ -607,6 +1038,13 @@ mod tests {
                 .unwrap();
             tabs.send(vec![tab(SID, 1), tab(OTHER, 2)]).unwrap();
             change.send(()).unwrap();
+            if let Some(message) = stop {
+                assert!(matches!(rx.recv().await, Some(Signal::NotLive(_))));
+                assert!(matches!(rx.recv().await, Some(Signal::NotLive(_))));
+                assert_eq!(rx.recv().await, Some(Signal::Blocked(message)));
+                quiet_done.await.unwrap();
+                resync.send(1).unwrap();
+            }
             assert_eq!(rx.recv().await, Some(Signal::Disconnected));
             assert_eq!(rx.recv().await, Some(Signal::Connected));
             rx
@@ -617,6 +1055,8 @@ mod tests {
             tokio::select! { () = proof => {}, () = &mut client => panic!("the feed stopped too early") };
         }).await.unwrap();
     }
+
+    mod attach_control_reconnect;
 
     #[test]
     fn replacements_use_a_higher_id_without_a_detach() {
@@ -717,6 +1157,7 @@ mod tests {
                         epoch: req["epoch"].as_str().unwrap().into(),
                         seq: Some(after),
                         ready: true,
+                        ..Resume::default()
                     },
                 );
             }
@@ -756,8 +1197,12 @@ mod tests {
             let wanted = [tab(SID, 9)];
             assert_eq!(
                 next.plan(&wanted, &mut held).attach.unwrap()[0].after,
-                None,
-                "no applied state yet"
+                if snapshot["reset"] == true {
+                    None
+                } else {
+                    req["after"].as_u64()
+                },
+                "only previously applied state can be resumed"
             );
             feed.acknowledge(
                 Ack {

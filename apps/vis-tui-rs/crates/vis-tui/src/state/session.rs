@@ -9,7 +9,7 @@ use super::{
     },
 };
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use vis_tui_wire::{
     events::{Ack, ResumeStatus, Stamp},
     model::Session,
@@ -19,12 +19,39 @@ const HISTORY_PAGE_SIZE: u64 = 10;
 const REPAIR_RETRY_MS: u64 = 500;
 const LIMITS_REFRESH_MS: u64 = 60_000;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RepairPart {
+    Queue = 1,
+    History = 2,
+    Live = 4,
+    Apps = 8,
+    Input = 16,
+}
+
+const COLD_PARTS: u8 = 31;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+struct ColdViews {
+    revision: u64,
+    live: Vec<Value>,
+    apps: Vec<Value>,
+    input: Vec<Value>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RepairBaseline {
     pub token: u64,
     pub queue: u64,
-    pub views: u64,
+    parts: u8,
+    epoch: u64,
+    seen: i64,
     pub queue_only: bool,
+}
+
+impl RepairBaseline {
+    pub fn needs(&self, part: RepairPart) -> bool {
+        self.parts & part as u8 != 0
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -35,10 +62,31 @@ struct PendingTerminal {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+struct Gap {
+    kind: String,
+    turn: Option<String>,
+    parked: bool,
+}
+
+impl Gap {
+    fn trace(&self) -> bool {
+        vis_tui_wire::model::TURN_STREAM_EVENTS.contains(&self.kind.as_str())
+            || vis_tui_wire::model::TERMINAL_TURN_EVENTS.contains(&self.kind.as_str())
+    }
+
+    fn queue(&self) -> bool {
+        self.kind == "turn.queued"
+            || self.kind.starts_with("turn.queued.")
+            || self.kind.starts_with("queue.")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct SessionState {
     pub id: String,
     pub unread: bool,
     pub(crate) focused: bool,
+    attach_not_live: bool,
     agent_is_subagent: bool,
     pub summary: Session,
     pub epoch: u64,
@@ -75,6 +123,14 @@ pub struct SessionState {
     repair_in_flight: Option<u64>,
     repair_retry: Option<(u64, bool)>,
     queue_unconfirmed: bool,
+    repair_failures: u8,
+    gaps: BTreeMap<(u64, u64), Gap>,
+    gap_epoch: u64,
+    accepted: BTreeSet<String>,
+    cold_seq: Option<u64>,
+    cold_remaining: u8,
+    cold_views: ColdViews,
+    trace_reads: BTreeSet<String>,
     stamp: Option<Stamp>,
     attach_epoch: Option<String>,
     cold_pending: bool,
@@ -104,6 +160,7 @@ impl SessionState {
             id: summary.id.clone(),
             unread: false,
             focused: false,
+            attach_not_live: false,
             agent_is_subagent: false,
             summary,
             epoch: 0,
@@ -138,6 +195,14 @@ impl SessionState {
             repair_in_flight: None,
             repair_retry: None,
             queue_unconfirmed: false,
+            repair_failures: 0,
+            gaps: BTreeMap::new(),
+            gap_epoch: 0,
+            accepted: BTreeSet::new(),
+            cold_seq: None,
+            cold_remaining: 0,
+            cold_views: ColdViews::default(),
+            trace_reads: BTreeSet::new(),
             stamp: None,
             attach_epoch: None,
             cold_pending: false,
@@ -231,12 +296,6 @@ impl SessionState {
             turn.started_ms = Some(active.local_started_ms);
             turns.push(turn);
         }
-        turns.sort_by_key(|turn| {
-            (
-                turn.position.unwrap_or(u64::MAX),
-                turn.created_ms.unwrap_or(u64::MAX),
-            )
-        });
         turns
     }
 
@@ -697,29 +756,54 @@ impl SessionState {
         }
     }
 
+    pub(super) fn mark_not_live(&mut self) {
+        self.attach_not_live = true;
+        self.team.stale = true;
+        self.repair_in_flight = None;
+        self.repair_retry = None;
+    }
+
     pub(crate) fn begin_attach(&mut self, stamp: Stamp, frame: &Value) {
         let epoch = string(&frame["epoch"]);
         let changed_epoch = self.attach_epoch != epoch;
         self.attach_epoch = epoch;
         self.stamp = Some(stamp);
+        self.attach_not_live = false;
         self.agent_name_changed = false;
         self.tasks.begin_attach(changed_epoch);
         self.team.begin_attach(changed_epoch);
         self.text = TextBlocks::default();
         self.cold_pending = frame["reset"] == true;
+        self.cold_remaining = if self.cold_pending { COLD_PARTS } else { 0 };
+        self.cold_views = ColdViews {
+            revision: self.views.revision,
+            ..ColdViews::default()
+        };
+        self.cold_seq = if self.cold_pending {
+            frame["seq"].as_u64()
+        } else {
+            None
+        };
+        self.repair_failures = 0;
+        self.repair_in_flight = None;
+        self.repair_retry = None;
+        self.trace_reads.clear();
+        if changed_epoch {
+            self.cursor = -1;
+            // Sequence numbers from the previous epoch are not comparable.
+            self.gap_epoch = self.gap_epoch.wrapping_add(1);
+        }
         if self.cold_pending {
             self.queue.reset_mirror();
             self.views
                 .live
                 .retain(|_, view| view.data["is_closed"] == true);
             self.views.input.clear();
-            self.repair_in_flight = None;
-            self.repair_retry = None;
         }
     }
 
     pub(crate) fn apply_snapshot(&mut self, mut frame: Value, now: u64, out: &mut Update) {
-        self.cursor = frame["seq"].as_i64().unwrap_or(-1);
+        self.cursor = self.cursor.max(frame["seq"].as_i64().unwrap_or(-1));
         self.last_stream_ms = Some(now);
         let turn = &mut frame["turn"];
         let id = string(&turn["turn_id"]);
@@ -777,6 +861,7 @@ impl SessionState {
                 // execute queue effects from a replayed turn lifecycle event.
                 match event.action {
                     EventAction::TurnStarted(data) => {
+                        self.prove_turn(&data, TurnStatus::Running, false);
                         self.start(Turn::from_wire(&data, TurnStatus::Running), now, out)
                     }
                     EventAction::Activity { .. } | EventAction::Metadata(_) => {
@@ -814,8 +899,12 @@ impl SessionState {
         if self.cold_pending {
             self.refresh_extensions(out);
             self.request_repair(false, out);
-        } else if self.queue_unconfirmed {
-            self.resume_status(ResumeStatus::Blocked, out);
+        } else {
+            self.retry_parked(out);
+            if self.needs_queue_repair() {
+                self.request_repair(true, out);
+            }
+            self.update_resume(out);
         }
         out.repaint = true;
     }
@@ -856,10 +945,12 @@ impl SessionState {
         now: u64,
         out: &mut Update,
     ) {
+        let was_blocked = self.resume_blocked();
         match action {
             EventAction::Detail(data) => self.detail(&data),
             EventAction::Elided(data) => self.elided(&data, out),
             EventAction::TurnStarted(data) => {
+                self.prove_turn(&data, TurnStatus::Running, false);
                 if self.active_turn.as_ref().and_then(|a| a.turn.id.as_deref())
                     != data["turn_id"].as_str()
                 {
@@ -872,14 +963,19 @@ impl SessionState {
                 self.start(Turn::from_wire(&data, TurnStatus::Running), now, out)
             }
             EventAction::TurnTerminal { data, status } => {
+                self.prove_turn(&data, status, false);
                 self.terminal(Turn::from_wire(&data, status), now, out)
             }
-            EventAction::Queued(data) => self.queued(&data, out),
+            EventAction::Queued(data) => {
+                self.prove_turn(&data, TurnStatus::Queued, false);
+                self.queued(&data, out);
+            }
             EventAction::QueueRemoved {
                 turn_id,
                 data,
                 restore,
             } => {
+                self.prove_turn(&json!({"turn_id":turn_id}), TurnStatus::Cancelled, false);
                 self.queue_deletes.remove(&turn_id);
                 if let Some(mut row) = self.queue.remove(&turn_id)
                     && restore
@@ -977,6 +1073,9 @@ impl SessionState {
             | EventAction::Reload(_)
             | EventAction::Notice(_) => return,
         }
+        if was_blocked && !self.resume_blocked() {
+            self.update_resume(out);
+        }
         out.repaint = true;
     }
 
@@ -1029,7 +1128,9 @@ impl SessionState {
     }
 
     fn detail(&mut self, data: &Value) {
+        let not_live = self.attach_not_live;
         self.team.ready(data);
+        self.team.stale = not_live;
         self.tasks.ready(&self.id, data, false);
         if !self.agent_name_changed
             && let Some(name) = string(&data["agent_name"])
@@ -1039,36 +1140,89 @@ impl SessionState {
         self.goal = string(&data["goal"]);
     }
 
-    fn elided(&mut self, data: &Value, out: &mut Update) {
-        if data["reason"] != "frame_size" {
+    fn needs_queue_repair(&self) -> bool {
+        self.queue_unconfirmed || !self.accepted.is_empty() || self.gaps.values().any(Gap::queue)
+    }
+
+    fn resume_blocked(&self) -> bool {
+        self.cold_pending || self.queue_unconfirmed || self.gaps.values().any(|gap| !gap.parked)
+    }
+
+    fn update_resume(&self, out: &mut Update) {
+        self.resume_status(
+            if self.resume_blocked() {
+                ResumeStatus::Blocked
+            } else {
+                ResumeStatus::Ready
+            },
+            out,
+        );
+    }
+
+    fn prove_turn(&mut self, data: &Value, status: TurnStatus, stored: bool) {
+        let Some(id) = data["turn_id"].as_str().or_else(|| data["id"].as_str()) else {
             return;
+        };
+        self.accepted.remove(id);
+        self.gaps.retain(|_, gap| {
+            if gap.turn.as_deref() != Some(id) {
+                return true;
+            }
+            if gap.queue() {
+                let removed = matches!(
+                    gap.kind.as_str(),
+                    "turn.queued.deleted" | "turn.queued.drained" | "turn.queued.sent"
+                );
+                return removed && status == TurnStatus::Queued;
+            }
+            if gap.kind == "turn.started" {
+                return !(stored || status != TurnStatus::Queued);
+            }
+            let trace = vis_tui_wire::model::TURN_STREAM_EVENTS.contains(&gap.kind.as_str());
+            !(gap.trace()
+                && stored
+                && status.is_terminal()
+                && (!trace || data["iterations"].is_array()))
+        });
+    }
+
+    fn elided(&mut self, data: &Value, out: &mut Update) {
+        let Some(seq) = data["seq"].as_u64() else {
+            return;
+        };
+        let kind = data["event_type"].as_str().unwrap_or_default().to_owned();
+        let gap = Gap {
+            kind,
+            turn: string(&data["turn_id"]),
+            parked: false,
+        };
+        let queue = gap.queue();
+        self.gaps.insert((self.gap_epoch, seq), gap);
+        if queue {
+            self.resume_status(ResumeStatus::Blocked, out);
+            self.request_repair(!self.cold_pending, out);
+        } else {
+            self.resume_status(ResumeStatus::Recover, out);
         }
-        let event = data["event_type"].as_str().unwrap_or_default();
-        if let Some(view) = string(&data["view_id"]).filter(|_| event.starts_with("view.")) {
-            self.send(
-                out,
-                SessionRequest::View {
-                    id: view,
-                    since: -1,
-                    revision: self.views.revision,
-                },
-            );
-        } else if let Some(turn_id) = string(&data["turn_id"]) {
-            let generation = self
-                .active_turn
-                .as_ref()
-                .filter(|a| a.turn.id.as_ref() == Some(&turn_id))
-                .map_or(0, |a| a.generation);
-            if vis_tui_wire::model::TERMINAL_TURN_EVENTS.contains(&event) {
+    }
+
+    fn retry_parked(&mut self, out: &mut Update) {
+        let Some(stamp) = self.stamp else { return };
+        let ids = self
+            .gaps
+            .values()
+            .filter(|gap| gap.parked)
+            .filter_map(|gap| gap.turn.clone())
+            .collect::<BTreeSet<_>>();
+        for id in ids.into_iter().take(3) {
+            if self.trace_reads.insert(id.clone()) {
                 self.send(
                     out,
                     SessionRequest::Turn {
-                        turn_id,
-                        purpose: TurnRead::Probe { generation },
+                        turn_id: id,
+                        purpose: TurnRead::Recovery { stamp },
                     },
                 );
-            } else if vis_tui_wire::model::TURN_STREAM_EVENTS.contains(&event) && generation != 0 {
-                self.truncated_step = Some(self.open_step);
             }
         }
     }
@@ -1222,12 +1376,6 @@ impl SessionState {
             turn.finish_content();
             self.turns.push(turn);
         }
-        self.turns.sort_by_key(|t| {
-            (
-                t.position.unwrap_or(u64::MAX),
-                t.created_ms.unwrap_or(u64::MAX),
-            )
-        });
     }
 
     fn resume_status(&self, resume: ResumeStatus, out: &mut Update) {
@@ -1235,14 +1383,14 @@ impl SessionState {
             out.effects.push(Effect::Applied(Ack {
                 session: self.id.clone(),
                 stamp,
-                seq: None,
+                seq: u64::try_from(self.cursor).ok(),
                 resume,
             }));
         }
     }
 
     fn request_repair(&mut self, queue_only: bool, out: &mut Update) {
-        if self.repair_in_flight.is_some() {
+        if self.attach_not_live || self.repair_in_flight.is_some() {
             return;
         }
         self.repair_token = self.repair_token.wrapping_add(1);
@@ -1253,13 +1401,24 @@ impl SessionState {
             SessionRequest::Repair(RepairBaseline {
                 token: self.repair_token,
                 queue: self.queue.revision,
-                views: self.views.revision,
+                parts: if queue_only {
+                    RepairPart::Queue as u8
+                } else {
+                    self.cold_remaining
+                        | if self.needs_queue_repair() {
+                            RepairPart::Queue as u8
+                        } else {
+                            0
+                        }
+                },
+                epoch: self.gap_epoch,
+                seen: self.cursor,
                 queue_only,
             }),
         );
     }
 
-    fn read_history(&mut self, page: &Value, older: bool) {
+    fn read_history(&mut self, page: &Value, older: bool, out: &mut Update) {
         if !page["turns"].is_array() {
             return;
         }
@@ -1287,25 +1446,42 @@ impl SessionState {
                 .unwrap_or_default()
                 .saturating_add(rows.len() as u64);
         }
+        let was_blocked = self.resume_blocked();
+        let mut window = Vec::new();
+        let mut first = None;
         for row in rows {
             let status = TurnStatus::from_wire(&row["status"]).unwrap_or(TurnStatus::Completed);
-            if status.is_terminal() {
-                let turn = Turn::from_wire(&row, status);
-                // A history page is not a terminal signal. It can arrive after
-                // this turn started, parked, or settled through the live feed.
-                let id = turn.id.as_deref();
-                let client_id = turn.client_id.as_deref();
-                if self
-                    .active_turn
-                    .as_ref()
-                    .is_some_and(|a| a.turn.matches(id, client_id))
-                    || self.pending.iter().any(|p| p.turn.matches(id, client_id))
-                    || self.turns.iter().any(|t| t.matches(id, client_id))
-                {
-                    continue;
-                }
-                self.commit_turn(turn);
+            self.prove_turn(&row, status, true);
+            if !status.is_terminal() {
+                continue;
             }
+            let mut turn = Turn::from_wire(&row, status);
+            let id = turn.id.as_deref();
+            let client_id = turn.client_id.as_deref();
+            if self
+                .active_turn
+                .as_ref()
+                .is_some_and(|a| a.turn.matches(id, client_id))
+                || self.pending.iter().any(|p| p.turn.matches(id, client_id))
+            {
+                continue;
+            }
+            if let Some(index) = self.turns.iter().position(|t| t.matches(id, client_id)) {
+                first = Some(first.map_or(index, |previous: usize| previous.min(index)));
+                let old = self.turns.remove(index);
+                // A page may have started before this row settled on the stream.
+                // Preserve the live body; use canonical data to fill missing data.
+                turn.merge(old);
+            }
+            turn.finish_content();
+            window.push(turn);
+        }
+        // The gateway window is oldest first. Positions repeat after a state
+        // boundary and must not be used to sort a transcript.
+        let at = first.unwrap_or(if older { 0 } else { self.turns.len() });
+        self.turns.splice(at..at, window);
+        if was_blocked && !self.resume_blocked() {
+            self.update_resume(out);
         }
     }
 
@@ -1321,11 +1497,21 @@ impl SessionState {
         }
         self.repair_in_flight = None;
         let data = result.unwrap_or_default();
-        if !base.queue_only {
-            self.read_history(&data["history"], false);
-            if data["live"].is_array() && data["input"].is_array() {
-                self.views
-                    .repair(&array(&data["live"]), &array(&data["input"]), base.views);
+        let mut failed = base.parts;
+        if base.needs(RepairPart::History) && data["history"]["turns"].is_array() {
+            self.read_history(&data["history"], false, out);
+            failed &= !(RepairPart::History as u8);
+        }
+        for (part, key, saved) in [
+            (RepairPart::Live, "live", &mut self.cold_views.live),
+            (RepairPart::Apps, "apps", &mut self.cold_views.apps),
+            (RepairPart::Input, "input", &mut self.cold_views.input),
+        ] {
+            if base.needs(part)
+                && let Some(rows) = data[key].as_array()
+            {
+                saved.clone_from(rows);
+                failed &= !(part as u8);
             }
         }
         let queue = if base.queue_only {
@@ -1333,11 +1519,39 @@ impl SessionState {
         } else {
             &data["queue"]
         };
-        if queue["turns"].is_array() {
+        if base.needs(RepairPart::Queue) && queue["turns"].is_array() {
+            failed &= !(RepairPart::Queue as u8);
             if self.queue.revision == base.queue {
                 self.queue.paused = present(&queue["queue_paused"]);
             }
-            let rows = array(&queue["turns"])
+            let rows = array(&queue["turns"]);
+            for row in &rows {
+                self.prove_turn(row, TurnStatus::Queued, true);
+            }
+            // The queue read started after this mark. Absence proves an
+            // elided removal, not an elided enqueue or start.
+            let queued = rows
+                .iter()
+                .filter_map(|row| row["turn_id"].as_str().or_else(|| row["id"].as_str()))
+                .collect::<BTreeSet<_>>();
+            self.gaps.retain(|(epoch, seq), gap| {
+                if *epoch == base.epoch && base.seen >= 0 && *seq <= base.seen as u64 {
+                    if matches!(
+                        gap.kind.as_str(),
+                        "turn.queued.deleted" | "turn.queued.drained" | "turn.queued.sent"
+                    ) {
+                        return gap.turn.as_deref().is_none_or(|id| queued.contains(id));
+                    }
+                    if matches!(
+                        gap.kind.as_str(),
+                        "queue.paused" | "queue.resumed" | "turn.queued.moved"
+                    ) {
+                        return false;
+                    }
+                }
+                true
+            });
+            let rows = rows
                 .into_iter()
                 .filter(|row| {
                     let id = row["turn_id"].as_str().or_else(|| row["id"].as_str());
@@ -1352,15 +1566,79 @@ impl SessionState {
                 .collect::<Vec<_>>();
             let commands = self.queue.repair(&rows, base.queue);
             self.send_queue(commands, out);
-            if self.cold_pending || self.queue_unconfirmed {
-                self.cold_pending = false;
-                self.queue_unconfirmed = false;
-                self.resume_status(ResumeStatus::Ready, out);
+            self.queue_unconfirmed = false;
+        }
+        if self.cold_pending && !base.queue_only {
+            self.cold_remaining &= !(base.parts & !failed);
+            let views =
+                (RepairPart::Live as u8) | (RepairPart::Apps as u8) | (RepairPart::Input as u8);
+            if base.parts & views & !failed != 0 && self.cold_remaining & views == 0 {
+                let mut views = std::mem::take(&mut self.cold_views);
+                views.live.append(&mut views.apps);
+                self.views.repair(&views.live, &views.input, views.revision);
             }
-        } else {
-            self.repair_retry = Some((now.saturating_add(REPAIR_RETRY_MS), base.queue_only));
+            if self.cold_remaining == 0 {
+                self.finish_cold_baseline(out);
+            }
+        }
+        if (failed != 0 || self.needs_queue_repair()) && self.repair_failures < 2 {
+            self.repair_failures += 1;
+            self.repair_retry = Some((
+                now.saturating_add(REPAIR_RETRY_MS << (self.repair_failures - 1)),
+                !self.cold_pending,
+            ));
+        } else if failed == 0 && !self.needs_queue_repair() {
+            self.repair_failures = 0;
+        }
+        if failed == 0 {
+            self.update_resume(out);
+            if !self.cold_pending
+                && self
+                    .gaps
+                    .values()
+                    .any(|gap| !gap.parked && !gap.queue() && gap.kind != "turn.started")
+            {
+                self.resume_status(ResumeStatus::Recover, out);
+            }
         }
         out.repaint = true;
+    }
+
+    fn finish_cold_baseline(&mut self, out: &mut Update) {
+        self.cold_pending = false;
+        if let Some(seq) = self.cold_seq.take() {
+            let active = self
+                .active_turn
+                .as_ref()
+                .and_then(|turn| turn.turn.id.as_deref());
+            let loaded = self
+                .turns
+                .iter()
+                .chain(self.pending.iter().map(|pending| &pending.turn))
+                .filter_map(|turn| turn.id.as_deref())
+                .collect::<BTreeSet<_>>();
+            self.gaps.retain(|(epoch, at), gap| {
+                if (*epoch == self.gap_epoch && *at > seq)
+                    || gap.queue()
+                    || gap.kind == "turn.started"
+                {
+                    return true;
+                }
+                if !gap.trace() {
+                    return false;
+                }
+                if gap
+                    .turn
+                    .as_deref()
+                    .is_some_and(|id| Some(id) == active || loaded.contains(id))
+                {
+                    gap.parked = true;
+                    return true;
+                }
+                false // No loaded row to repair. History will hydrate it if requested.
+            });
+            self.retry_parked(out);
+        }
     }
 
     fn read_provider_limits(&mut self, provider: String, now: u64, out: &mut Update) {
@@ -1389,14 +1667,14 @@ impl SessionState {
 
     fn repair_deadline(&self) -> Option<u64> {
         self.repair_retry
-            .filter(|_| self.repair_in_flight.is_none())
+            .filter(|_| {
+                self.repair_in_flight.is_none() && (self.cold_pending || self.needs_queue_repair())
+            })
             .map(|(at, _)| at)
     }
 
     fn probe_deadline(&self, active: &ActiveTurn) -> Option<u64> {
-        if active.turn.id.is_none() {
-            return None;
-        }
+        active.turn.id.as_ref()?;
         Some(
             active
                 .local_started_ms
@@ -1440,7 +1718,10 @@ impl SessionState {
             && now >= at
             && self.repair_in_flight.is_none()
         {
-            self.request_repair(queue_only, out);
+            self.repair_retry = None;
+            if self.cold_pending || self.needs_queue_repair() {
+                self.request_repair(queue_only, out);
+            }
         }
         let mut i = 0;
         while i < self.pending.len() {
@@ -1543,7 +1824,7 @@ impl SessionState {
             SessionRequest::History { .. } => {
                 self.reading_older = false;
                 if let Ok(page) = result {
-                    self.read_history(&page, true);
+                    self.read_history(&page, true, out);
                 }
             }
             SessionRequest::Submit { row } => self.submitted(*row, result, now, out),
@@ -1816,6 +2097,42 @@ impl SessionState {
             data["idempotency_key"] = json!(cid);
         }
         let status = TurnStatus::from_wire(&data["status"]).unwrap_or(TurnStatus::Running);
+        let accepted_id = data["turn_id"]
+            .as_str()
+            .or_else(|| data["id"].as_str())
+            .map(str::to_owned);
+        if let Some(id) = accepted_id.as_ref() {
+            let known = self.turns.iter().any(|turn| turn.id.as_ref() == Some(id))
+                || self
+                    .queue
+                    .rows
+                    .iter()
+                    .any(|row| row.turn_id.as_ref() == Some(id) && !row.awaiting_ack)
+                || (status != TurnStatus::Queued
+                    && self
+                        .active_turn
+                        .as_ref()
+                        .is_some_and(|active| active.turn.id.as_ref() == Some(id)));
+            if !known {
+                self.accepted.insert(id.clone());
+            }
+        }
+        let complete = data["request"].is_string() && !(status == TurnStatus::Queued && direct);
+        if complete {
+            self.prove_turn(
+                &data,
+                status,
+                status.is_terminal() && data["content"].is_array(),
+            );
+        }
+        if accepted_id
+            .as_ref()
+            .is_some_and(|id| self.accepted.contains(id))
+            && self.repair_in_flight.is_none()
+            && self.repair_retry.is_none()
+        {
+            self.repair_retry = Some((now.saturating_add(REPAIR_RETRY_MS), !self.cold_pending));
+        }
         match status {
             TurnStatus::Running => {
                 self.start(Turn::from_wire(&data, status), now, out);
@@ -1884,7 +2201,6 @@ impl SessionState {
                 // A failed write does not prove that the gateway kept the old order.
                 self.queue_unconfirmed = true;
                 self.resume_status(ResumeStatus::Blocked, out);
-                self.repair_in_flight = None;
                 self.request_repair(!self.cold_pending, out);
             }
             QueueCommand::SendNow if failed => {
@@ -1910,6 +2226,48 @@ impl SessionState {
         now: u64,
         out: &mut Update,
     ) {
+        if let TurnRead::Recovery { stamp } = purpose {
+            if self.stamp != Some(stamp) || !self.trace_reads.remove(id) {
+                return;
+            }
+            let Ok(data) = result else { return };
+            let Some(status) = TurnStatus::from_wire(&data["status"]) else {
+                return;
+            };
+            let restored = Turn::from_wire(&data, status);
+            if let Some(row) = self
+                .turns
+                .iter_mut()
+                .find(|row| row.id.as_deref() == Some(id))
+            {
+                row.merge(restored);
+                row.finish_content();
+            } else if let Some(pending) = self
+                .pending
+                .iter_mut()
+                .find(|row| row.turn.id.as_deref() == Some(id))
+            {
+                pending.turn.merge(restored);
+            } else if let Some(active) = self
+                .active_turn
+                .as_mut()
+                .filter(|row| row.turn.id.as_deref() == Some(id))
+            {
+                active.trace.repair(restored.trace.clone());
+                active.turn.merge(restored);
+            } else {
+                return; // A by-ID recovery is not a transcript row insertion.
+            }
+            self.prove_turn(&data, status, true);
+            if data["iterations"].is_array() {
+                self.gaps.retain(|_, gap| {
+                    !(gap.parked && gap.turn.as_deref() == Some(id) && gap.trace())
+                });
+            }
+            self.update_resume(out);
+            out.repaint = true;
+            return;
+        }
         let Ok(data) = result else {
             if matches!(purpose, TurnRead::Earlier { generation, before } if self.earlier_before == Some(before) && self.active_turn.as_ref().is_some_and(|a| a.generation == generation))
             {
@@ -1918,6 +2276,7 @@ impl SessionState {
             return;
         };
         match purpose {
+            TurnRead::Recovery { .. } => unreachable!(),
             TurnRead::Earlier { generation, before } => {
                 if let Some(active) = &mut self.active_turn
                     && active.generation == generation
@@ -1970,10 +2329,17 @@ impl SessionState {
                 }
                 if let Some(status) = TurnStatus::from_wire(&data["status"]) {
                     let turn = Turn::from_wire(&data, status);
+                    let was_blocked = self.resume_blocked();
+                    if status.is_terminal() || (status == TurnStatus::Running && generation == 0) {
+                        self.prove_turn(&data, status, true);
+                    }
                     if status.is_terminal() {
                         self.terminal(turn, now, out);
                     } else if status == TurnStatus::Running && generation == 0 {
                         self.start(turn, now, out);
+                    }
+                    if was_blocked && !self.resume_blocked() {
+                        self.update_resume(out);
                     }
                 }
             }
@@ -1984,6 +2350,8 @@ impl SessionState {
                     return;
                 };
                 let row = Turn::from_wire(&data, status);
+                let was_blocked = self.resume_blocked();
+                self.prove_turn(&data, status, true);
                 if let Some(index) = self
                     .pending
                     .iter()
@@ -1998,6 +2366,9 @@ impl SessionState {
                     self.commit_live_turn(pending.turn, out);
                 } else {
                     self.commit_turn(row);
+                }
+                if was_blocked && !self.resume_blocked() {
+                    self.update_resume(out);
                 }
             }
         }

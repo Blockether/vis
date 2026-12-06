@@ -912,6 +912,16 @@ fn ready_replaces_team_and_disconnect_marks_it_stale() {
     app.reduce(Message::StreamDisconnected);
     assert!(session(&app).team.stale);
     push(&mut app, json!({"type":"session.detail","cursor":11}), 11);
+    assert!(
+        session(&app).team.stale,
+        "the former generation is not proof"
+    );
+    snapshot(
+        &mut app,
+        2,
+        json!({"epoch":"same","seq":11,"reset":false,"missed":[],"turn":null}),
+    );
+    push(&mut app, json!({"type":"session.detail","cursor":12}), 12);
     assert!(!session(&app).team.stale);
     assert!(session(&app).team.agents.is_empty());
 }
@@ -1333,7 +1343,7 @@ fn a_new_reset_rejects_an_older_read_and_acknowledges_only_complete_state() {
         reply(
             &mut app,
             read(first),
-            Ok(json!({"queue":{"turns":[{"turn_id":"old","request":"stale"}]}})),
+            Ok(json!({"history":{"turns":[]},"live":[],"apps":[],"input":[],"queue":{"turns":[{"turn_id":"old","request":"stale"}]}})),
             101
         )
         .effects
@@ -1343,7 +1353,9 @@ fn a_new_reset_rejects_an_older_read_and_acknowledges_only_complete_state() {
     let out = reply(
         &mut app,
         read(second),
-        Ok(json!({"queue":{"turns":[{"turn_id":"new","request":"fresh"}]}})),
+        Ok(
+            json!({"history":{"turns":[]},"live":[],"apps":[],"input":[],"queue":{"turns":[{"turn_id":"new","request":"fresh"}]}}),
+        ),
         102,
     );
     assert_eq!(session(&app).queue.rows[0].draft.text, "fresh");
@@ -1377,9 +1389,11 @@ fn a_failed_queue_read_blocks_resume_until_the_new_attach_reads_the_queue() {
     reply(
         &mut app,
         initial,
-        Ok(json!({"queue":{"turns":[
-            {"turn_id":"one","request":"First"}, {"turn_id":"two","request":"Second"}
-        ]}})),
+        Ok(
+            json!({"history":{"turns":[]},"live":[],"apps":[],"input":[],"queue":{"turns":[
+                {"turn_id":"one","request":"First"}, {"turn_id":"two","request":"Second"}
+            ]}}),
+        ),
         101,
     );
     scoped(&mut app, SessionMsg::Queue(QueueMsg::SelectNewest));
@@ -1412,9 +1426,11 @@ fn a_failed_queue_read_blocks_resume_until_the_new_attach_reads_the_queue() {
     let out = reply(
         &mut app,
         fresh,
-        Ok(json!({"queue":{"turns":[
-            {"turn_id":"canonical","request":"Canonical row"}
-        ]}})),
+        Ok(
+            json!({"history":{"turns":[]},"live":[],"apps":[],"input":[],"queue":{"turns":[
+                {"turn_id":"canonical","request":"Canonical row"}
+            ]}}),
+        ),
         104,
     );
     assert_eq!(session(&app).queue.rows[0].draft.text, "Canonical row");
@@ -1426,6 +1442,246 @@ fn a_failed_queue_read_blocks_resume_until_the_new_attach_reads_the_queue() {
             ..
         })
     )));
+}
+
+#[test]
+fn a_cold_baseline_stays_incomplete_after_partial_success_and_stops_retrying() {
+    fn repair(update: Update) -> Option<SessionRequest> {
+        update.effects.into_iter().find_map(|effect| match effect {
+            Effect::Session {
+                request: request @ SessionRequest::Repair(_),
+                ..
+            } => Some(request),
+            _ => None,
+        })
+    }
+    let mut app = open();
+    let cold = snapshot(
+        &mut app,
+        1,
+        json!({"epoch":"same","seq":5,"reset":true,"turn":null}),
+    );
+    let req = repair(cold).unwrap();
+    let partial = reply(
+        &mut app,
+        req,
+        Ok(json!({"queue":{"turns":[]},"history":{"turns":[]},"live":[],"apps":[]})),
+        100,
+    );
+    assert!(!partial.effects.iter().any(|e| matches!(
+        e,
+        Effect::Applied(Ack {
+            resume: ResumeStatus::Ready,
+            ..
+        })
+    )));
+    let second = repair(app.reduce(Message::Tick(600))).unwrap();
+    let SessionRequest::Repair(parts) = &second else {
+        unreachable!()
+    };
+    assert!(parts.needs(RepairPart::Input));
+    assert!(!parts.needs(RepairPart::Queue));
+    assert!(!parts.needs(RepairPart::History));
+    assert!(!parts.needs(RepairPart::Live));
+    assert!(!parts.needs(RepairPart::Apps));
+    reply(&mut app, second, Err("input read failed".into()), 601);
+    let third = repair(app.reduce(Message::Tick(1601))).unwrap();
+    reply(&mut app, third, Err("input read failed again".into()), 1602);
+    assert!(repair(app.reduce(Message::Tick(6602))).is_none());
+}
+
+#[test]
+fn a_live_queue_row_proves_an_elision_before_a_failed_read_can_retry() {
+    let mut app = open();
+    snapshot(
+        &mut app,
+        1,
+        json!({"epoch":"same","seq":5,"reset":false,"missed":[],"turn":null}),
+    );
+    let out = push(
+        &mut app,
+        json!({"type":"event.elided","event_type":"turn.queued","turn_id":"queued","seq":6}),
+        100,
+    );
+    let req = out
+        .effects
+        .into_iter()
+        .find_map(|effect| match effect {
+            Effect::Session {
+                request: request @ SessionRequest::Repair(_),
+                ..
+            } => Some(request),
+            _ => None,
+        })
+        .unwrap();
+    let not_proof = push(
+        &mut app,
+        json!({"type":"turn.queued","turn_id":"other","request":"Same text","seq":7}),
+        110,
+    );
+    assert!(!not_proof.effects.iter().any(|e| matches!(
+        e,
+        Effect::Applied(Ack {
+            resume: ResumeStatus::Ready,
+            ..
+        })
+    )));
+    let proof = push(
+        &mut app,
+        json!({"type":"turn.queued","turn_id":"queued","request":"Same text","seq":8}),
+        120,
+    );
+    assert!(proof.effects.iter().any(|e| matches!(
+        e,
+        Effect::Applied(Ack {
+            resume: ResumeStatus::Ready,
+            ..
+        })
+    )));
+    reply(&mut app, req, Err("queue read failed".into()), 121);
+    assert!(
+        !app.reduce(Message::Tick(621))
+            .effects
+            .iter()
+            .any(|e| matches!(
+                e,
+                Effect::Session {
+                    request: SessionRequest::Repair(_),
+                    ..
+                }
+            ))
+    );
+}
+
+#[test]
+fn the_transcript_keeps_gateway_window_order_when_positions_repeat() {
+    let mut app = open();
+    let cold = snapshot(
+        &mut app,
+        1,
+        json!({"epoch":"same","seq":5,"reset":true,"turn":null}),
+    );
+    let req = cold
+        .effects
+        .into_iter()
+        .find_map(|effect| match effect {
+            Effect::Session {
+                request: request @ SessionRequest::Repair(_),
+                ..
+            } => Some(request),
+            _ => None,
+        })
+        .unwrap();
+    reply(
+        &mut app,
+        req,
+        Ok(json!({"history":{"turns":[
+        {"turn_id":"first","status":"completed","position":10},
+        {"turn_id":"second","status":"completed","position":1},
+        {"turn_id":"third","status":"completed","position":10}
+    ]},"queue":{"turns":[]},"live":[],"apps":[],"input":[]})),
+        100,
+    );
+    assert_eq!(
+        session(&app)
+            .transcript_turns()
+            .iter()
+            .map(|t| t.id.as_deref().unwrap())
+            .collect::<Vec<_>>(),
+        ["first", "second", "third"]
+    );
+}
+
+#[test]
+fn a_cold_read_parks_trace_only_for_rows_in_the_mirror() {
+    let mut app = open();
+    snapshot(
+        &mut app,
+        1,
+        json!({"epoch":"same","seq":5,"reset":false,"missed":[],"turn":null}),
+    );
+    for (seq, id) in [(6, "in-window"), (7, "out-of-window")] {
+        let gap = push(
+            &mut app,
+            json!({"type":"event.elided","event_type":"iteration.completed","turn_id":id,"seq":seq}),
+            100,
+        );
+        assert!(gap.effects.iter().any(|e| matches!(
+            e,
+            Effect::Applied(Ack {
+                resume: ResumeStatus::Recover,
+                ..
+            })
+        )));
+    }
+    let read = snapshot(
+        &mut app,
+        2,
+        json!({"epoch":"same","seq":8,"reset":true,"turn":null}),
+    );
+    let baseline = read
+        .effects
+        .into_iter()
+        .find_map(|effect| match effect {
+            Effect::Session {
+                request: request @ SessionRequest::Repair(_),
+                ..
+            } => Some(request),
+            _ => None,
+        })
+        .expect("cold baseline");
+    let complete = reply(
+        &mut app,
+        baseline,
+        Ok(json!({"history":{"turns":[
+        {"turn_id":"in-window","status":"completed","request":"Held row"}
+    ]}, "queue":{"turns":[]}, "live":[],"apps":[], "input":[]})),
+        200,
+    );
+    assert!(complete.effects.iter().any(|e| matches!(
+        e,
+        Effect::Applied(Ack {
+            resume: ResumeStatus::Ready,
+            ..
+        })
+    )));
+    let reads = complete
+        .effects
+        .into_iter()
+        .filter_map(|effect| match effect {
+            Effect::Session {
+                request:
+                    request @ SessionRequest::Turn {
+                        purpose: TurnRead::Recovery { .. },
+                        ..
+                    },
+                ..
+            } => Some(request),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let [req] = reads.as_slice() else {
+        panic!("expected one trace read: {reads:?}")
+    };
+    assert!(matches!(req, SessionRequest::Turn { turn_id, .. } if turn_id == "in-window"));
+    assert!(
+        reply(&mut app, req.clone(), Err("404".into()), 201)
+            .effects
+            .is_empty()
+    );
+    assert_eq!(session(&app).turns.len(), 1);
+    assert!(
+        !app.reduce(Message::Tick(1000))
+            .effects
+            .iter()
+            .any(|e| matches!(
+                e,
+                Effect::Session {
+                    request: SessionRequest::Turn { .. },
+                    ..
+                }
+            ))
+    );
 }
 
 fn voice_message(app: &mut App, verb: &str) -> Update {

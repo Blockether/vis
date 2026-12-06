@@ -13,7 +13,7 @@ mod voice;
 pub use draft::{Draft, HISTORY_LIMIT, History};
 pub use mirror::{TaskState, TeamState, ViewMsg, ViewRecord, ViewsState};
 pub use queue::{Delivery, QueueCommand, QueueMsg, QueueRow, QueueState};
-pub use session::{RepairBaseline, SessionState};
+pub use session::{RepairBaseline, RepairPart, SessionState};
 pub use turn::{ActiveTurn, Turn, TurnStatus};
 
 pub use queue::request_body;
@@ -91,6 +91,7 @@ pub enum Message {
         now_ms: u64,
     },
     StreamDisconnected,
+    SessionNotLive(vis_tui_wire::events::Watch),
     AttachFrames(Vec<(Stamp, Value, u64)>),
     Gateway {
         event: Event,
@@ -238,6 +239,7 @@ pub enum TurnRead {
     Terminal { generation: u64 },
     Earlier { generation: u64, before: usize },
     Seed { generation: u64 },
+    Recovery { stamp: Stamp },
 }
 
 #[derive(Clone, Debug, Default)]
@@ -536,12 +538,23 @@ impl App {
             Message::FleetAppRead { id, view, now_ms } => {
                 out.repaint = self.fleet_apps.finish_read(&id, view, now_ms);
             }
+            Message::SessionNotLive(tab) => {
+                if let Some(session) = self
+                    .models
+                    .get_mut(&tab.session)
+                    .filter(|m| m.epoch == tab.token)
+                {
+                    out.repaint |= !session.team.stale
+                        && self.opened.as_ref().is_some_and(|s| s.id == tab.session);
+                    session.mark_not_live();
+                }
+            }
             Message::StreamDisconnected => {
                 for id in &self.tabs {
                     if let Some(session) = self.models.get_mut(id) {
                         out.repaint |= !session.team.stale
                             && self.opened.as_ref().is_some_and(|s| s.id == *id);
-                        session.team.stale = true;
+                        session.mark_not_live();
                     }
                 }
             }

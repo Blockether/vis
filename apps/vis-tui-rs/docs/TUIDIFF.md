@@ -305,3 +305,21 @@ The probe records the requests from both clients. Rust must omit `after` and
 shows its new row. The reference sends `after: 1` and does not read the queue
 again. **DIFFERENT by intent: client.clj:2397**. The probe checks wire requests
 and screen text, not equality between the two screens.
+
+## Attach control recovery
+
+Use the Clojure reference at `ebfbd7ac1`. The probe starts from the recorded
+`reconnect.json` stream. It injects a 413 or 500 reply on the first control
+after the stream closes. Each client must retry on the same stream with a
+larger attach ID and the same applied cursor. The probe checks the requests
+and compares the recovered screen in both themes.
+
+```sh
+CARGO_BUILD_JOBS=4 nice -n 10 cargo build -p tuidiff -p vis-tui
+python3 e2e/attach-recovery.py "$(mktemp -d)"
+CARGO_BUILD_JOBS=4 nice -n 10 cargo test -p vis-tui-wire events::attach
+```
+
+The Rust tests use synthetic time for the recovery matrix. They also check
+batch isolation, the generation boundary, late snapshots after a transport
+timeout, and detach retry for a watch that leaves the recent list.

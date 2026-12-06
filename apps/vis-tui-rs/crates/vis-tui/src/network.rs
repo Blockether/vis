@@ -1,7 +1,7 @@
 //! Network effects for the first screen. This module never draws to the TTY.
 
 use crate::state::{
-    Effect, Message, QueueCommand, SessionRequest, TurnRead, ingress, request_body,
+    Effect, Message, QueueCommand, RepairPart, SessionRequest, TurnRead, ingress, request_body,
 };
 use crate::{
     cli::{Launch, version},
@@ -11,6 +11,7 @@ use crate::{
 };
 use futures::{
     StreamExt,
+    future::{AbortHandle, AbortRegistration, Abortable},
     stream::{FuturesOrdered, FuturesUnordered},
 };
 use serde_json::{Value, json};
@@ -907,7 +908,8 @@ async fn serve(
     let (sub, wanted) = watch::channel(Vec::new());
     let (events, mut signals) = mpsc::channel(32);
     let (applied, acknowledgements) = mpsc::unbounded_channel();
-    let listener = events::run(client, wanted, acknowledgements, events);
+    let (resync, retry) = watch::channel(0_u64);
+    let listener = events::run(client, wanted, acknowledgements, retry, events);
     let (attached, readiness) = watch::channel(BTreeMap::new());
     let dispatcher = async {
         let voice = VoiceRuntime::default();
@@ -919,6 +921,7 @@ async fn serve(
         let mut initial = Some((startup.open, startup.recent));
         let launch = &launch;
         let mut reads = FuturesUnordered::new();
+        let mut repairs = BTreeMap::<String, AbortHandle>::new();
         let mut frames = Vec::new();
         let mut next_paint = tokio::time::Instant::now();
         let batch = Duration::from_millis(80);
@@ -990,14 +993,14 @@ async fn serve(
                 signal = signals.recv() => match signal {
                     Some(Signal::Connected) => {
                         refresh = true;
-                        reads.push(execute(client, Effect::RefreshFleetApps));
+                        reads.push(read_effect(client, Effect::RefreshFleetApps, None));
                         Some(Message::StreamConnected)
                     }
                     Some(Signal::Fleet(event)) => {
                         refresh |= ingress::refresh_fleet(&event);
                         match event["type"].as_str() {
                             Some("event.elided") => {
-                                reads.push(execute(client, Effect::RefreshFleetApps));
+                                reads.push(read_effect(client, Effect::RefreshFleetApps, None));
                                 Some(Message::FleetGap)
                             }
                             Some("settings.changed") => Some(Message::SettingsChanged),
@@ -1006,10 +1009,13 @@ async fn serve(
                             _ => None,
                         }
                     }
-                    Some(Signal::Missing(tab)) => {
-                        attached.send_modify(|rows| { rows.insert(tab.session, (tab.token, false)); });
-                        None
+                    Some(Signal::Missing(tab) | Signal::NotLive(tab)) => {
+                        if let Some(old) = repairs.remove(&tab.session) { old.abort(); }
+                        attached.send_modify(|rows| { rows.insert(tab.session.clone(), (tab.token, false)); });
+                        if !frames.is_empty() && messages.send(Message::AttachFrames(std::mem::take(&mut frames))).await.is_err() { break; }
+                        Some(Message::SessionNotLive(tab))
                     }
+                    Some(Signal::Blocked(message)) => Some(Message::GatewayError(message.into())),
                     Some(Signal::Session { stamp, frame }) => {
                         if let Some(id) = frame["session_id"].as_str() {
                             match frame["type"].as_str() {
@@ -1031,6 +1037,7 @@ async fn serve(
                         }
                     }
                     Some(Signal::Disconnected) => {
+                        for old in std::mem::take(&mut repairs).into_values() { old.abort(); }
                         attached.send_modify(BTreeMap::clear);
                         if !frames.is_empty() && messages.send(Message::AttachFrames(std::mem::take(&mut frames))).await.is_err() { break; }
                         Some(Message::StreamDisconnected)
@@ -1046,7 +1053,7 @@ async fn serve(
                 result = reads.next(), if !reads.is_empty() => result.flatten(),
                 result = writes.next(), if !writes.is_empty() => result.flatten(),
                 request = requests.recv() => match request {
-                    Some(Request::Refresh) => { refresh = true; None }
+                    Some(Request::Refresh) => { refresh = true; resync.send_modify(|n| *n = n.wrapping_add(1)); None }
                     Some(Request::Open(id)) => { selected = Some((id, false)); None }
                     Some(Request::OpenCreated(id)) => { selected = Some((id, true)); None }
                     Some(Request::Feature(feature, out)) => {
@@ -1059,6 +1066,11 @@ async fn serve(
                         None
                     }
                     Some(Request::Effect(Effect::Subscribe(ids))) => {
+                        repairs.retain(|id, old| {
+                            let keep = ids.iter().any(|w| w.session == *id);
+                            if !keep { old.abort(); }
+                            keep
+                        });
                         attached.send_modify(|rows| rows.retain(|id, (token, _)| ids.iter().any(|w| w.session == *id && w.token == *token)));
                         let _ = sub.send_if_modified(|old| {
                             if *old == ids { false } else { *old = ids; true }
@@ -1073,7 +1085,16 @@ async fn serve(
                         let writes_gateway = matches!(effect, Effect::ReleaseSession(_) | Effect::DeleteUnboundSession(_) | Effect::MarkSessionRead(_) | Effect::Session {
                             request: SessionRequest::Submit {..} | SessionRequest::Queue(_) | SessionRequest::Cancel {..} | SessionRequest::CancelCurrent {..} | SessionRequest::CancelDetached | SessionRequest::DrainIdle | SessionRequest::ToggleThinkingSummary, ..
                         });
-                        if writes_gateway { waiting.push_back(effect); } else { reads.push(execute(client, effect)); }
+                        if writes_gateway {
+                            waiting.push_back(effect);
+                        } else {
+                            let cancel = if let Effect::Session { id, request: SessionRequest::Repair(_), .. } = &effect {
+                                let (handle, reg) = AbortHandle::new_pair();
+                                if let Some(old) = repairs.insert(id.clone(), handle) { old.abort(); }
+                                Some(reg)
+                            } else { None };
+                            reads.push(read_effect(client, effect, cancel));
+                        }
                         None
                     }
                     None => break,
@@ -1139,6 +1160,21 @@ async fn read_terminal_trace(client: &Client, session: &str, id: &str, row: &mut
         && let Some(entries) = trace.get("iterations")
     {
         row["iterations"] = entries.clone();
+    }
+}
+
+async fn read_effect(
+    client: &Client,
+    effect: Effect,
+    cancel: Option<AbortRegistration>,
+) -> Option<Message> {
+    if let Some(cancel) = cancel {
+        Abortable::new(execute(client, effect), cancel)
+            .await
+            .ok()
+            .flatten()
+    } else {
+        execute(client, effect).await
     }
 }
 
@@ -1217,17 +1253,28 @@ async fn read_or_write(
 ) -> Result<Value, Error> {
     match request {
         SessionRequest::Repair(base) if base.queue_only => client.state_queued_turns(id).await,
-        SessionRequest::Repair(_) => {
+        SessionRequest::Repair(base) => {
+            async fn part(
+                needed: bool,
+                read: impl std::future::Future<Output = Result<Value, Error>>,
+            ) -> Value {
+                if needed {
+                    read.await.unwrap_or_default()
+                } else {
+                    Value::Null
+                }
+            }
             let (history, queue, live, input, apps) = tokio::join!(
-                client.state_transcript(id, 0, 10),
-                client.state_queued_turns(id),
-                client.state_views(id, false),
-                client.state_views(id, true),
-                client.state_app_summaries(id),
+                part(
+                    base.needs(RepairPart::History),
+                    client.state_transcript(id, 0, 10)
+                ),
+                part(base.needs(RepairPart::Queue), client.state_queued_turns(id)),
+                part(base.needs(RepairPart::Live), client.state_views(id, false)),
+                part(base.needs(RepairPart::Input), client.state_views(id, true)),
+                part(base.needs(RepairPart::Apps), client.state_app_summaries(id)),
             );
-            let mut live = live?.as_array().cloned().ok_or(Error::Decode)?;
-            live.extend(apps?.as_array().cloned().ok_or(Error::Decode)?);
-            Ok(json!({"history":history?, "queue":queue?, "live":live, "input":input?}))
+            Ok(json!({"history":history, "queue":queue, "live":live, "input":input, "apps":apps}))
         }
         SessionRequest::History { offset, limit } => {
             client.state_transcript(id, *offset, *limit).await
@@ -1294,6 +1341,12 @@ async fn read_or_write(
         SessionRequest::Turn { turn_id, purpose } => match purpose {
             TurnRead::Earlier { .. } => client.state_trace(id, turn_id).await,
             TurnRead::Seed { .. } => client.state_turn(id, turn_id).await,
+            TurnRead::Recovery { .. } => {
+                let mut row = client.state_turn(id, turn_id).await?;
+                let trace = client.state_trace(id, turn_id).await?;
+                row["iterations"] = trace.get("iterations").cloned().ok_or(Error::Decode)?;
+                Ok(row)
+            }
             _ => {
                 let mut row = client.state_turn(id, turn_id).await?;
                 read_terminal_trace(client, id, turn_id, &mut row).await;
