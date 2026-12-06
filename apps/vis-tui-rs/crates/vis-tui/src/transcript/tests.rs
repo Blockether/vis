@@ -869,6 +869,20 @@ fn image_fences_paint_file_cards_in_text_terminals() {
 }
 
 #[test]
+fn text_picture_card_does_not_expand_user_padding() {
+    let source = "Keep this picture and make a note\n\n````vis-image\n[Image #1: saved.png]\n/tmp/saved.png\nimage/png\n3x2\n72B\n````";
+    let bubble = Bubble::user("user", source);
+    let rows = bubble::layout(&bubble, 60, &Disclosure::default(), false, false);
+    let top = rows.iter().find(|row| row.text().contains('┌')).unwrap();
+    assert!(matches!(top.fill, Some((2, 60, _))));
+    assert_eq!(rows[1].fill.map(|(_, width, _)| width), Some(38));
+
+    let bubble = Bubble::user("user", source.replace(" and make a note", ""));
+    let rows = bubble::layout(&bubble, 60, &Disclosure::default(), false, false);
+    assert_eq!(rows[1].fill.map(|(_, width, _)| width), Some(30));
+}
+
+#[test]
 fn only_an_admitted_picture_path_uses_the_picture_opener() {
     use super::{Effect, Target, saved_picture::Picture};
 

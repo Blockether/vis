@@ -217,6 +217,9 @@ fn user_body(
     let fill = (body
         .iter()
         .map(|r| {
+            if let Some(width) = r.source_width {
+                return usize::from(width.get());
+            }
             // The monochrome code gutter is paint, not part of the bubble's width.
             let gutter = r.fill.is_some_and(|(x, _, style)| x == 1 && style == CODE);
             width(&r.text()).saturating_sub(2 * usize::from(gutter))

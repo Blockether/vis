@@ -90,10 +90,9 @@ pub(super) fn rows_with_images(
             _ => 4,
         })
         .max(1);
-    if matches!(
-        kind,
-        LayoutKind::Answer | LayoutKind::TracedAnswer | LayoutKind::User
-    ) {
+    if matches!(kind, LayoutKind::Answer | LayoutKind::TracedAnswer)
+        || (kind == LayoutKind::User && native)
+    {
         return super::images::layout(text, cols, inset, room, native, |part| {
             plain_rows(part, cols, inset, kind, room)
         });
@@ -430,7 +429,7 @@ fn image_card(bodies: &[String], cols: usize, inset: usize, user: bool) -> Vec<R
         }
         let mut row = band();
         if user {
-            let measured = (3 + width(&image.name) + width(&image.label)).min(cols);
+            let measured = (2 + width(&image.name) + width(&image.label)).min(cols);
             row.source_width = u16::try_from(measured)
                 .ok()
                 .and_then(std::num::NonZeroU16::new);
@@ -453,11 +452,7 @@ fn image_card(bodies: &[String], cols: usize, inset: usize, user: bool) -> Vec<R
         row.push(inset + 2 + name_col, label, ink(CODE, "footer-fg-muted"));
         if let Some(path) = image.path.filter(|_| show_button) {
             row.push(inset + button_col, button, BUTTON);
-            row.hit(
-                inset + button_col,
-                width(button),
-                Target::Path(path.to_owned()),
-            );
+            row.hit(inset, card, Target::Path(path.to_owned()));
         }
         rows.push(row);
     }
