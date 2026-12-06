@@ -44,6 +44,8 @@ const MODELS: &[(&str, &str, &[&str])] = &[
             "status",
             "live",
             "modified_at",
+            "created_at",
+            "favorite_rank",
             "runtime_id",
         ],
     ),
@@ -145,6 +147,7 @@ fn ty(docs: &BTreeMap<&str, Value>, doc: &str, node: &Value) -> (String, bool) {
         "boolean" => "bool".into(),
         "integer" if node["minimum"].as_i64().is_some_and(|min| min >= 0) => "u64".into(),
         "integer" => "i64".into(),
+        "number" => "f64".into(),
         "array" => {
             let (item, nullable) = ty(docs, doc, &node["items"]);
             assert!(!nullable, "array items must not be null");
@@ -162,10 +165,15 @@ fn read(path: &Path) -> Value {
 
 fn main() {
     let schemas = Path::new("../../../../packages/vis-contract/resources/vis-contract/schema");
-    let docs: BTreeMap<_, _> = ["gateway.json", "runtime.json", "runtime-package.json"]
-        .into_iter()
-        .map(|name| (name, read(&schemas.join(name))))
-        .collect();
+    let docs: BTreeMap<_, _> = [
+        "gateway.json",
+        "runtime.json",
+        "runtime-package.json",
+        "activity.json",
+    ]
+    .into_iter()
+    .map(|name| (name, read(&schemas.join(name))))
+    .collect();
     let mut output = String::new();
     let gateway = &docs["gateway.json"];
     for (name, node) in [
@@ -189,6 +197,10 @@ fn main() {
         (
             "ATTACH_MAX_SESSIONS",
             &gateway["$defs"]["stream_ready_payload"]["properties"]["max_sessions"]["const"],
+        ),
+        (
+            "ACTIVITY_PAGE_ROWS",
+            &docs["activity.json"]["$defs"]["projection"]["properties"]["history"]["x-vis-max-page-rows"],
         ),
         (
             "RUNTIME_ID_MAX",

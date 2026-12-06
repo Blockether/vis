@@ -4,7 +4,7 @@ use crate::state::{
     Effect, Message, QueueCommand, SessionRequest, TurnRead, ingress, request_body,
 };
 use crate::{
-    cli::version,
+    cli::{Launch, version},
     clock::{now_ms, wall_ms},
     live_views, media, navigator, settings,
     voice::{VoiceEffect, VoiceRuntime},
@@ -16,7 +16,7 @@ use futures::{
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, VecDeque},
-    sync::Arc,
+    sync::{Arc, OnceLock},
     time::Duration,
 };
 use tokio::{
@@ -31,6 +31,7 @@ use vis_tui_wire::{
 pub enum Request {
     Refresh,
     Open(String),
+    OpenCreated(String),
     Effect(Effect),
     Voice(VoiceEffect),
     Feature(Feature, mpsc::Sender<FeatureReply>),
@@ -43,16 +44,65 @@ pub enum Feature {
         id: String,
         delta: isize,
     },
+    Palette(crate::shell::palette_action::Request),
+    Automations(crate::shell::automations::Request),
     Mutate(vis_tui_wire::navigator::Mutation),
+    SetBrowserFavorite {
+        id: String,
+        favorite: bool,
+    },
+    MoveNavigatorSession {
+        mutation: vis_tui_wire::navigator::Mutation,
+        notice: &'static str,
+        reopen: bool,
+    },
+    CreateNavigatorDestination {
+        create: vis_tui_wire::navigator::Mutation,
+        sessions: Vec<String>,
+    },
     Settings(settings::Effect, Option<String>),
     Models(String),
+    PickFiles {
+        sid: String,
+        root: std::path::PathBuf,
+    },
+    AttachFiles(crate::shell::attachment_keys::Selection),
+    LoadSavedPicture(media::saved_picture::Request),
+    OpenSessionImage(std::path::PathBuf),
+    OpenSavedImage {
+        source: vis_tui_wire::Attachment,
+        filename: String,
+    },
+    TeamEnabled(String),
+    ModelKey {
+        sid: String,
+        key: crate::shell::model_keys::ModelKey,
+    },
+    RunKeybinding {
+        sid: String,
+        extension: String,
+        key: String,
+        group: Option<String>,
+        label: String,
+    },
     CreateSession,
+    CreateScopedSession(navigator::session::Create, Option<String>),
+    PickSidebarProject {
+        project: String,
+        root: String,
+    },
+    MoveSidebarSessions(navigator::session::MoveSessions),
+    CreateGroupAndMove {
+        mutation: vis_tui_wire::navigator::Mutation,
+        sessions: Vec<String>,
+    },
     SelectModel(String, Option<settings::provider::ModelPick>),
     Activity {
         sid: String,
         id: String,
         after: u64,
         revision: Option<u64>,
+        query: Option<String>,
     },
     ExportActivity {
         sid: String,
@@ -65,6 +115,10 @@ pub enum Feature {
         body: Value,
     },
     TaskLog(TaskLog),
+    CancelTask {
+        sid: String,
+        id: String,
+    },
     Live {
         sid: String,
         effect: live_views::Effect,
@@ -74,18 +128,33 @@ pub enum Feature {
         id: String,
         body: Value,
     },
-    AttachmentPicker {
+    SessionAppList(String),
+    SessionAppRead {
         sid: String,
-        workspace: std::path::PathBuf,
+        id: String,
     },
-    StageAttachments(super::shell::attachments::Stage),
-    SessionArtifacts(String),
+    SessionAppWrite {
+        sid: String,
+        id: String,
+        body: Value,
+        receipt: Option<(u64, bool)>,
+    },
+    InspectArtifacts {
+        sid: String,
+        request_id: u64,
+    },
+    OpenArtifact {
+        sid: String,
+        row: media::artifact_inspector::Row,
+    },
     OpenMcpApp {
         sid: String,
         iteration: String,
         index: u64,
     },
     OpenTarget(String),
+    OpenStagedAttachment(Value),
+    OpenStagedFile(crate::composer::attachments::Attachment),
     OpenMedia {
         node: Value,
         before: bool,
@@ -116,17 +185,73 @@ pub enum FeatureReply {
     },
     Navigation(navigator::Reply, Result<Value, String>),
     BrowserCatalog(Result<Value, String>),
+    Palette(crate::shell::palette_action::Reply),
+    Automations(crate::shell::automations::Reply),
     Settings(Result<settings::runtime::Reply, String>),
     Models(String, Vec<settings::provider::ModelEntry>),
-    Created(Result<Value, Error>),
+    RecordedView(String, Option<Box<live_views::Pane>>),
+    SavedPicture {
+        sid: String,
+        id: String,
+        picture: Option<media::saved_picture::Picture>,
+    },
+    FilePicker {
+        sid: String,
+        result: Option<crate::shell::attachment_keys::FilePicker>,
+    },
+    FilesAttached {
+        sid: String,
+        result: crate::composer::attachments::Admission,
+    },
+    TeamEnabled {
+        sid: String,
+        enabled: bool,
+    },
+    ModelKey {
+        sid: String,
+        result: Result<crate::shell::model_keys::ResultRow, String>,
+    },
+    Keybinding {
+        sid: String,
+        label: String,
+        result: Result<Value, String>,
+    },
+    Created(Result<Value, Error>, Option<String>),
+    SidebarProject {
+        project: String,
+        root: String,
+        result: Result<Option<String>, String>,
+    },
+    MovedSidebarSessions {
+        project: String,
+        result: Result<navigator::session::MoveReport, String>,
+    },
     Mutated(vis_tui_wire::navigator::Mutation, Result<Value, String>),
+    BrowserFavorite {
+        mutation: vis_tui_wire::navigator::Mutation,
+        favorite: bool,
+        result: Result<Value, String>,
+    },
+    NavigatorMoved {
+        mutation: vis_tui_wire::navigator::Mutation,
+        result: Result<Value, String>,
+        notice: &'static str,
+        reopen: bool,
+    },
     Written(Result<Value, String>),
+    StagedPreview(Option<tempfile::TempDir>),
     Activity {
         sid: String,
         id: String,
         after: u64,
         revision: Option<u64>,
+        query: Option<String>,
         page: Result<Value, String>,
+    },
+    TaskStopped {
+        sid: String,
+        id: String,
+        reply: Result<Value, String>,
     },
     TaskLog(TaskLog, Vec<String>),
     FormAnswered {
@@ -148,23 +273,63 @@ pub enum FeatureReply {
         request_id: u64,
         page: Result<Value, String>,
     },
-    SessionArtifacts {
+    SessionAppList {
         sid: String,
+        result: Result<Value, String>,
+    },
+    SessionAppRead {
+        sid: String,
+        id: String,
+        result: Result<Value, String>,
+    },
+    SessionAppWritten {
+        sid: String,
+        id: String,
+        receipt: Option<(u64, bool)>,
+        outcome: Value,
+    },
+    Artifacts {
+        sid: String,
+        request_id: u64,
         result: Result<Vec<Value>, String>,
     },
-    AttachmentPicker(String, Option<super::shell::attachments::PickerSession>),
-    StagedAttachments(String, crate::composer::attachments::Admission),
+    ArtifactOpened {
+        sid: String,
+        result: Result<Option<(std::path::PathBuf, bool)>, &'static str>,
+    },
     LocalNotice(Message),
     Media(Option<media::MediaMsg>),
 }
 
+async fn read_recorded_view(
+    client: &Client,
+    sid: &str,
+    row: &media::artifact_inspector::Row,
+) -> Option<live_views::Pane> {
+    // Recorded views can include logs. Bound the fetch before parsing the NDJSON.
+    const MAX_RECORD_BYTES: u64 = 64 * 1024 * 1024;
+    let bytes = client
+        .attachment_bytes(&row.attachment(sid)?, MAX_RECORD_BYTES)
+        .await
+        .ok()?;
+    let sid = sid.to_owned();
+    tokio::task::spawn_blocking(move || {
+        live_views::Pane::recorded(std::str::from_utf8(&bytes).ok()?, &sid).ok()
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 impl Feature {
-    async fn run(self, client: &Client) -> FeatureReply {
+    async fn run(self, client: &Client, launch: &Launch) -> FeatureReply {
         let error = |e: Error| e.to_string();
         match self {
             Self::Navigation(query, reply) => {
                 FeatureReply::Navigation(reply, client.navigator_query(&query).await.map_err(error))
             }
+            Self::Palette(request) => FeatureReply::Palette(request.run(client).await),
+            Self::Automations(request) => FeatureReply::Automations(request.run(client).await),
             Self::BrowserCatalog => FeatureReply::BrowserCatalog(
                 client
                     .navigator_query(&vis_tui_wire::navigator::Query::Projects { catalog: true })
@@ -175,35 +340,164 @@ impl Feature {
                 let result = client.navigator_mutation(&mutation).await.map_err(error);
                 FeatureReply::Mutated(mutation, result)
             }
+            Self::SetBrowserFavorite { id, favorite } => {
+                let mutation = vis_tui_wire::navigator::Mutation::EditSession {
+                    id,
+                    edit: json!({"is_favorite": favorite}),
+                };
+                let result = client.navigator_mutation(&mutation).await.map_err(error);
+                FeatureReply::BrowserFavorite {
+                    mutation,
+                    favorite,
+                    result,
+                }
+            }
+            Self::MoveNavigatorSession {
+                mutation,
+                notice,
+                reopen,
+            } => {
+                let result = client.navigator_mutation(&mutation).await.map_err(error);
+                FeatureReply::NavigatorMoved {
+                    mutation,
+                    result,
+                    notice,
+                    reopen,
+                }
+            }
+            Self::CreateNavigatorDestination { create, sessions } => {
+                use vis_tui_wire::navigator::Mutation;
+                let result = async {
+                    let destination = client.navigator_mutation(&create).await.map_err(error)?;
+                    let id = destination["id"].as_str().ok_or_else(|| {
+                        "The gateway did not return the destination ID".to_owned()
+                    })?;
+                    let mut moved = None;
+                    for session in sessions {
+                        let assign = match &create {
+                            Mutation::CreateProject { .. } => Mutation::EditSession {
+                                id: session,
+                                edit: json!({"project_id": id}),
+                            },
+                            Mutation::CreateGroup { .. } => Mutation::AssignGroup {
+                                id: session,
+                                group: Some(id.to_owned()),
+                            },
+                            _ => return Err("The action does not create a destination".into()),
+                        };
+                        moved = Some(client.navigator_mutation(&assign).await.map_err(error)?);
+                    }
+                    Ok(moved.unwrap_or(destination))
+                }
+                .await;
+                let reopen = matches!(create, Mutation::CreateProject { .. });
+                let notice = if reopen {
+                    "Moved session to project"
+                } else {
+                    "Moved session to group"
+                };
+                FeatureReply::NavigatorMoved {
+                    mutation: create,
+                    result,
+                    notice,
+                    reopen,
+                }
+            }
             Self::Settings(effect, session) => FeatureReply::Settings(
                 settings::runtime::run(client, &vis_tui_wire::target::vis_home(), session, effect)
                     .await
                     .map_err(error),
             ),
+            Self::PickFiles { sid, root } => {
+                let result = crate::shell::attachment_keys::load(client, &sid, root).await;
+                FeatureReply::FilePicker { sid, result }
+            }
+            Self::LoadSavedPicture(request) => {
+                let sid = request.session.clone();
+                let id = request.id.clone();
+                let picture = media::saved_picture::load(client, request).await;
+                FeatureReply::SavedPicture { sid, id, picture }
+            }
+            Self::OpenSessionImage(path) => {
+                FeatureReply::Written(crate::shell::attachment_keys::open_picture(path).await)
+            }
+            Self::OpenSavedImage { source, filename } => FeatureReply::Written(
+                crate::shell::attachment_keys::open_saved_picture(client, source, &filename).await,
+            ),
+            Self::AttachFiles(selection) => {
+                let sid = selection.sid.clone();
+                let result = selection.admit().await;
+                FeatureReply::FilesAttached { sid, result }
+            }
+            Self::ModelKey { sid, key } => {
+                let result = key.run(client, &sid).await.map_err(error);
+                FeatureReply::ModelKey { sid, result }
+            }
+            Self::TeamEnabled(sid) => {
+                let scope = vis_tui_wire::settings::Scope {
+                    name: "session",
+                    target_id: Some(&sid),
+                };
+                let enabled = client
+                    .setting(scope, "subagents")
+                    .await
+                    .is_ok_and(|row| row["enabled"] == true);
+                FeatureReply::TeamEnabled { sid, enabled }
+            }
             Self::Models(sid) => {
                 let entries = settings::runtime::session_model_entries(client, &sid).await;
                 FeatureReply::Models(sid, entries)
             }
+            Self::RunKeybinding {
+                sid,
+                extension,
+                key,
+                group,
+                label,
+            } => {
+                let result = client
+                    .run_session_keybinding(&sid, &extension, &key, group.as_deref())
+                    .await
+                    .map_err(error);
+                FeatureReply::Keybinding { sid, label, result }
+            }
+            Self::CreateScopedSession(options, local_tab) => {
+                FeatureReply::Created(options.run(client).await, local_tab)
+            }
+            Self::PickSidebarProject { project, root } => {
+                let result = navigator::session::pick_project(client, &project)
+                    .await
+                    .map_err(error);
+                FeatureReply::SidebarProject {
+                    project,
+                    root,
+                    result,
+                }
+            }
+            Self::MoveSidebarSessions(request) => {
+                let project = request.project.clone();
+                let result = request.run(client).await.map_err(error);
+                FeatureReply::MovedSidebarSessions { project, result }
+            }
+            Self::CreateGroupAndMove { mutation, sessions } => {
+                let result = navigator::session::create_and_move(client, &mutation, sessions).await;
+                FeatureReply::Mutated(mutation, result.map_err(error))
+            }
             Self::CreateSession => {
-                let request = serde_json::from_value(
-                    json!({"channel":"tui", "root":std::env::current_dir().ok(), "idempotency_key":format!("tui:{}-{}", std::process::id(), wall_ms())}),
-                );
-                let created = match request {
-                    Ok(request) => client.create_session(&request).await.and_then(|session| {
-                        serde_json::to_value(session).map_err(|_| Error::Decode)
-                    }),
-                    Err(_) => Err(Error::Decode),
-                };
-                FeatureReply::Created(created)
+                let root = std::env::current_dir().ok();
+                let id = create_key();
+                let body = create_body(launch, root.as_deref(), &id);
+                FeatureReply::Created(client.create_session_with_options(&body).await, None)
             }
             Self::Activity {
                 sid,
                 id,
                 after,
                 revision,
+                query,
             } => {
                 let page = client
-                    .state_activity_page(&sid, &id, after, revision)
+                    .state_activity_page(&sid, &id, after, revision, query.as_deref())
                     .await
                     .map_err(error);
                 FeatureReply::Activity {
@@ -211,8 +505,13 @@ impl Feature {
                     id,
                     after,
                     revision,
+                    query,
                     page,
                 }
+            }
+            Self::CancelTask { sid, id } => {
+                let reply = client.state_cancel_task(&sid, &id).await.map_err(error);
+                FeatureReply::TaskStopped { sid, id, reply }
             }
             Self::ExportActivity { sid, id, revision } => {
                 use vis_tui_wire::ActivityExport;
@@ -239,6 +538,28 @@ impl Feature {
                     Err(error) => vec![format!("Could not read the output: {error}")],
                 };
                 FeatureReply::TaskLog(log, lines)
+            }
+            Self::SessionAppList(sid) => {
+                let result = client.session_apps(&sid).await.map_err(error);
+                FeatureReply::SessionAppList { sid, result }
+            }
+            Self::SessionAppRead { sid, id } => {
+                let result = client.app_read(Some(&sid), &id, None).await.map_err(error);
+                FeatureReply::SessionAppRead { sid, id, result }
+            }
+            Self::SessionAppWrite {
+                sid,
+                id,
+                body,
+                receipt,
+            } => {
+                let outcome = client.app_action(Some(&sid), &id, &body).await;
+                FeatureReply::SessionAppWritten {
+                    sid,
+                    id,
+                    receipt,
+                    outcome,
+                }
             }
             Self::ViewAction { sid, id, body } => FeatureReply::Written(
                 client
@@ -325,43 +646,30 @@ impl Feature {
                     }
                 }
             },
-            Self::AttachmentPicker { sid, workspace } => {
-                let picker = match client.capabilities().await {
-                    Ok(capabilities) => {
-                        let paths = client
-                            .suggest_files(&sid, "", 1000)
-                            .await
-                            .unwrap_or_default()
-                            .into_iter()
-                            .map(|row| row.name)
-                            .collect();
-                        let held_sid = sid.clone();
-                        tokio::task::spawn_blocking(move || {
-                            super::shell::attachments::PickerSession::new(
-                                held_sid,
-                                workspace,
-                                &capabilities,
-                                paths,
-                            )
-                        })
-                        .await
-                        .ok()
-                    }
-                    Err(_) => None,
-                };
-                FeatureReply::AttachmentPicker(sid, picker)
-            }
-            Self::StageAttachments(stage) => {
-                let sid = stage.picker.sid.clone();
-                let admission = tokio::task::spawn_blocking(move || stage.run())
+            Self::InspectArtifacts { sid, request_id } => {
+                let result = client
+                    .session_artifacts(&sid)
                     .await
-                    .unwrap_or_default();
-                FeatureReply::StagedAttachments(sid, admission)
+                    .map(|mut rows| {
+                        rows.retain(|row| row["media_type"] != "application/vnd.vis.app+json");
+                        rows
+                    })
+                    .map_err(|_| "Artifact index unavailable".into());
+                FeatureReply::Artifacts {
+                    sid,
+                    request_id,
+                    result,
+                }
             }
-            Self::SessionArtifacts(sid) => FeatureReply::SessionArtifacts {
-                result: client.session_artifacts(&sid).await.map_err(error),
-                sid,
-            },
+            Self::OpenArtifact { sid, row } => {
+                if row.is_live() {
+                    let pane = read_recorded_view(client, &sid, &row).await;
+                    return FeatureReply::RecordedView(sid, pane.map(Box::new));
+                }
+                let downloads = crate::shell::paths::saved_artifacts_dir();
+                let result = media::open_artifact(client, &sid, &row, downloads).await;
+                FeatureReply::ArtifactOpened { sid, result }
+            }
             Self::ReorderProjectSession { id, delta } => {
                 let reordered = client.reorder_project_session(&id, delta).await;
                 if reordered {
@@ -407,6 +715,25 @@ impl Feature {
                         .map_err(|_| "Cannot open the target.".into()),
                 )
             }
+            Self::OpenStagedAttachment(row) => {
+                FeatureReply::StagedPreview(media::open_staged_row(row).await)
+            }
+            Self::OpenStagedFile(item) => {
+                let result = async {
+                    media::open_staged_attachment(
+                        &item.filename,
+                        item.staged_bytes()?,
+                        item.reveal_in_file_manager(),
+                    )
+                    .await
+                }
+                .await;
+                FeatureReply::Written(
+                    result
+                        .map(|_| Value::Null)
+                        .map_err(|_| "Cannot open the attachment.".into()),
+                )
+            }
             Self::OpenMedia { node, before } => {
                 let cwd = std::env::current_dir().unwrap_or_default();
                 let result = media::open_media(&cwd, &node, before).await;
@@ -417,25 +744,26 @@ impl Feature {
                 })
             }
             Self::Media(effect) => FeatureReply::Media(media::raster_effect(effect).await),
-            Self::SelectModel(sid, choice) => FeatureReply::Written(
-                client
-                    .change_session_model(
-                        &sid,
-                        choice
-                            .as_ref()
-                            .map(|p| (p.provider.as_str(), p.model.as_str())),
-                    )
-                    .await
-                    .map_err(error),
-            ),
+            Self::SelectModel(sid, choice) => {
+                let result = crate::shell::model_keys::select_model(
+                    client,
+                    &sid,
+                    choice
+                        .as_ref()
+                        .map(|p| (p.provider.as_str(), p.model.as_str())),
+                )
+                .await
+                .map_err(error);
+                FeatureReply::ModelKey { sid, result }
+            }
         }
     }
 }
 
 pub async fn run(
     target: Target,
-    open: Option<String>,
-    recent: bool,
+    connected: Arc<OnceLock<Arc<Client>>>,
+    startup: Startup,
     messages: mpsc::Sender<Message>,
     mut requests: mpsc::Receiver<Request>,
     mut shutdown: oneshot::Receiver<()>,
@@ -448,8 +776,9 @@ pub async fn run(
         _ = &mut shutdown => return,
     };
     let client = Arc::new(client);
+    let _ = connected.set(Arc::clone(&client));
     {
-        let session_loop = serve(&client, open, recent, &messages, &mut requests);
+        let session_loop = serve(&client, startup, &messages, &mut requests);
         tokio::select! {
             () = session_loop => {},
             _ = &mut shutdown => {},
@@ -458,25 +787,120 @@ pub async fn run(
     let _ = timeout(Duration::from_secs(2), client.release()).await;
 }
 
-async fn open_session(client: &Client, id: &str, messages: &mpsc::Sender<Message>) -> bool {
-    let message = match client.session_detail(id).await {
-        Ok((session, mut data)) => {
-            if !data["resume"]["workspace"]["root"].is_string()
-                && let Ok(workspace) = client.session_workspace(&session.id).await
-            {
-                data["workspace"] = workspace;
-            }
-            Message::OpenedAt { session, data }
+#[derive(Default)]
+pub struct Startup {
+    pub open: Option<String>,
+    pub recent: bool,
+    pub launch: Launch,
+}
+
+fn create_key() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SERIAL: AtomicU64 = AtomicU64::new(0);
+    format!(
+        "tui:{}-{}-{}",
+        std::process::id(),
+        wall_ms(),
+        SERIAL.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+fn create_body(launch: &Launch, root: Option<&std::path::Path>, key: &str) -> Value {
+    let mut body = json!({"channel":"tui", "idempotency_key":key});
+    if let Some(root) = root {
+        body["root"] = json!(root);
+    }
+    if let Some(id) = &launch.runtime_id {
+        body["runtime_id"] = json!(id);
+    }
+    if let Some(sources) = &launch.sources {
+        body["sources"] = json!(sources);
+    }
+    if let Some(extensions) = &launch.extensions {
+        body["extensions"] = json!(extensions);
+    }
+    if let Some(tools) = &launch.tools {
+        body["tools"] = json!(tools);
+    }
+    body
+}
+
+async fn open_session(
+    client: &Client,
+    id: &str,
+    tools: &mut Option<Vec<String>>,
+) -> Result<Message, Error> {
+    let (session, mut data) = client.session_detail(id).await?;
+    if !data["resume"]["workspace"]["root"].is_string()
+        && let Ok(workspace) = client.session_workspace(&session.id).await
+    {
+        data["workspace"] = workspace;
+    }
+    if let Some(tools) = tools.take()
+        && let Err(error) = client.set_saved_session_tools(&session.id, &tools).await
+    {
+        return Ok(Message::LaunchError(format!("--tools: {error}")));
+    }
+    Ok(Message::OpenedAt { session, data })
+}
+
+async fn missing_session(client: &Client, id: &str) -> Message {
+    let mut text = format!("Session not found: {id}");
+    let rows = client
+        .sessions(10, None)
+        .await
+        .map(|page| page.sessions)
+        .unwrap_or_default();
+    if rows.is_empty() {
+        text.push_str(
+            "\n\nNo sessions exist yet - run `vis-agent tui` without --session-id first.",
+        );
+    } else {
+        text.push_str("\n\nAvailable sessions (most recent first):");
+        for row in rows {
+            use std::fmt::Write;
+            let short: String = row.id.chars().take(8).collect();
+            let title = row
+                .title
+                .as_deref()
+                .filter(|title| !title.trim().is_empty())
+                .unwrap_or("(untitled)");
+            let _ = write!(text, "\n  {short}  {title}");
         }
-        Err(error) => Message::GatewayError(error.to_string()),
-    };
-    messages.send(message).await.is_ok()
+        text.push_str("\n\nUse the 8-char prefix or full UUID with --session-id.");
+    }
+    Message::LaunchError(text)
+}
+
+fn recent_session(rows: &[vis_tui_wire::model::Session]) -> Option<&str> {
+    rows.iter()
+        .rev()
+        .filter(|row| {
+            row.turn_count > 0
+                || !matches!(
+                    row.title
+                        .as_deref()
+                        .unwrap_or_default()
+                        .trim()
+                        .to_ascii_lowercase()
+                        .as_str(),
+                    "" | "untitled" | "untitled session"
+                )
+        })
+        .max_by_key(|row| {
+            (
+                row.favorite_rank.map(|rank| std::cmp::Reverse(rank as i64)),
+                row.turn_count > 0,
+                row.modified_at.or(row.created_at).unwrap_or_default(),
+                row.turn_count,
+            )
+        })
+        .map(|row| row.id.as_str())
 }
 
 async fn serve(
     client: &Arc<Client>,
-    open: Option<String>,
-    recent: bool,
+    startup: Startup,
     messages: &mpsc::Sender<Message>,
     requests: &mut mpsc::Receiver<Request>,
 ) {
@@ -488,11 +912,12 @@ async fn serve(
     let dispatcher = async {
         let voice = VoiceRuntime::default();
         let (voice_out, mut voice_in) = mpsc::unbounded_channel();
-        let mut selected = open;
+        let mut selected: Option<(String, bool)> = None;
         let mut refresh = true;
-        let mut recent = recent;
-        let mut timer = tokio::time::interval(Duration::from_millis(250));
-        timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut launch = startup.launch;
+        let mut tools = launch.open_tools.take();
+        let mut initial = Some((startup.open, startup.recent));
+        let launch = &launch;
         let mut reads = FuturesUnordered::new();
         let mut frames = Vec::new();
         let mut next_paint = tokio::time::Instant::now();
@@ -505,32 +930,7 @@ async fn serve(
         while !messages.is_closed() {
             if refresh {
                 let message = match client.state_recent_sessions().await {
-                    Ok(page) => {
-                        if recent && selected.is_none() {
-                            selected = page
-                                .sessions
-                                .iter()
-                                .find(|row| {
-                                    row.channel.as_deref() == Some("tui")
-                                        && (row.turn_count != 0
-                                            || row
-                                                .title
-                                                .as_ref()
-                                                .is_some_and(|s| !s.trim().is_empty()))
-                                })
-                                .map(|row| row.id.clone());
-                        }
-                        recent = false;
-                        if let Some(id) = &mut selected
-                            && let Some(row) = page
-                                .sessions
-                                .iter()
-                                .find(|row| row.id.starts_with(id.as_str()))
-                        {
-                            *id = row.id.clone();
-                        }
-                        Message::Sessions(page.sessions)
-                    }
+                    Ok(page) => Message::Sessions(page.sessions),
                     Err(error) => Message::GatewayError(error.to_string()),
                 };
                 if messages.send(message).await.is_err() {
@@ -538,10 +938,48 @@ async fn serve(
                 }
                 refresh = false;
             }
-            if let Some(id) = selected.take()
-                && !open_session(client, &id, messages).await
-            {
-                break;
+            if let Some((id, recent)) = initial.take() {
+                let event = if let Some(id) = id {
+                    let resolved = client.resolve_saved_session_id(&id).await;
+                    Some(match resolved {
+                        Ok(Some(full)) => match open_session(client, &full, &mut tools).await {
+                            Ok(message) => message,
+                            Err(Error::Http(_)) => missing_session(client, &id).await,
+                            Err(error) => Message::LaunchError(error.to_string()),
+                        },
+                        Ok(None) => missing_session(client, &id).await,
+                        Err(error) => Message::LaunchError(error.to_string()),
+                    })
+                } else if recent {
+                    let page = client.sessions(15, None).await.ok();
+                    let event = if let Some(id) = page
+                        .as_ref()
+                        .and_then(|page| recent_session(&page.sessions))
+                    {
+                        open_session(client, id, &mut tools).await.ok()
+                    } else {
+                        None
+                    };
+                    Some(event.unwrap_or(Message::CreateStartupSession))
+                } else {
+                    None
+                };
+                if let Some(event) = event
+                    && messages.send(event).await.is_err()
+                {
+                    break;
+                }
+            }
+            if let Some((id, created)) = selected.take() {
+                let result = if created {
+                    open_session(client, &id, &mut None).await
+                } else {
+                    open_session(client, &id, &mut tools).await
+                };
+                let event = result.unwrap_or_else(|error| Message::GatewayError(error.to_string()));
+                if messages.send(event).await.is_err() {
+                    break;
+                }
             }
             if writes.is_empty()
                 && let Some(effect) = waiting.pop_front()
@@ -603,16 +1041,16 @@ async fn serve(
                     next_paint = tokio::time::Instant::now() + batch;
                     Some(Message::AttachFrames(std::mem::take(&mut frames)))
                 }
-                _ = timer.tick() => Some(Message::Tick(now_ms())),
                 message = voice_in.recv() => message.map(Message::Voice),
                 _ = features.next(), if !features.is_empty() => None,
                 result = reads.next(), if !reads.is_empty() => result.flatten(),
                 result = writes.next(), if !writes.is_empty() => result.flatten(),
                 request = requests.recv() => match request {
                     Some(Request::Refresh) => { refresh = true; None }
-                    Some(Request::Open(id)) => { selected = Some(id); None }
+                    Some(Request::Open(id)) => { selected = Some((id, false)); None }
+                    Some(Request::OpenCreated(id)) => { selected = Some((id, true)); None }
                     Some(Request::Feature(feature, out)) => {
-                        features.push(async move { let _ = out.send(feature.run(client).await).await; });
+                        features.push(async move { let _ = out.send(feature.run(client, launch).await).await; });
                         None
                     }
                     Some(Request::Voice(effect)) => {
@@ -632,8 +1070,8 @@ async fn serve(
                         None
                     }
                     Some(Request::Effect(effect)) => {
-                        let writes_gateway = matches!(effect, Effect::ReleaseSession(_) | Effect::MarkSessionRead(_) | Effect::Session {
-                            request: SessionRequest::Submit {..} | SessionRequest::Queue(_) | SessionRequest::Cancel {..} | SessionRequest::CancelCurrent {..} | SessionRequest::CancelDetached | SessionRequest::DrainIdle, ..
+                        let writes_gateway = matches!(effect, Effect::ReleaseSession(_) | Effect::DeleteUnboundSession(_) | Effect::MarkSessionRead(_) | Effect::Session {
+                            request: SessionRequest::Submit {..} | SessionRequest::Queue(_) | SessionRequest::Cancel {..} | SessionRequest::CancelCurrent {..} | SessionRequest::CancelDetached | SessionRequest::DrainIdle | SessionRequest::ToggleThinkingSummary, ..
                         });
                         if writes_gateway { waiting.push_back(effect); } else { reads.push(execute(client, effect)); }
                         None
@@ -722,6 +1160,12 @@ async fn execute(client: &Client, effect: Effect) -> Option<Message> {
         }
         Effect::ReleaseSession(id) => {
             let _ = client.state_release_session(&id).await;
+            None
+        }
+        Effect::DeleteUnboundSession(id) => {
+            let _ = client
+                .navigator_mutation(&vis_tui_wire::navigator::Mutation::DeleteSession { id })
+                .await;
             None
         }
         Effect::MarkSessionRead(id) => {
@@ -863,8 +1307,27 @@ async fn read_or_write(
         SessionRequest::ProviderLimits { provider, .. } => {
             client.state_provider_limits(id, provider).await
         }
-        SessionRequest::RefreshModel { .. } => client.state_session_model(id).await,
-        SessionRequest::Slashes => client.state_slashes(id).await,
+        SessionRequest::RefreshModel { .. } => {
+            crate::shell::model_keys::refresh_model(client, id).await
+        }
+        SessionRequest::Subagents { .. } => {
+            client
+                .setting(settings::runtime::session_scope(id), "subagents")
+                .await
+        }
+        SessionRequest::ToggleThinkingSummary => {
+            client
+                .change_setting(
+                    settings::runtime::session_scope(id),
+                    "thinking_summary",
+                    vis_tui_wire::settings::SettingWrite::Toggle,
+                )
+                .await
+        }
+        SessionRequest::Slashes { .. } => client.state_slashes(id).await,
+        SessionRequest::Keybindings { .. } => {
+            client.session_keybindings(id).await.map(Value::Array)
+        }
     }
 }
 
@@ -910,4 +1373,54 @@ async fn read_fleet_app(client: &Client, id: &str, held: Option<&Value>) -> Opti
         .ok()?
         .get("view")
         .cloned()
+}
+
+#[cfg(test)]
+mod launch_tests {
+    use super::*;
+
+    #[test]
+    fn session_create_body_matches_reference_launch_keys() {
+        // chat/create-session* and client/create-session!: absent options are absent
+        // on the wire, and explicit empty lists must not turn into absent keys.
+        let root = std::path::Path::new("/work/sample");
+        let key = "tui:fixture";
+        assert_eq!(
+            create_body(&Launch::default(), Some(root), key),
+            json!({
+                "channel":"tui", "root":"/work/sample", "idempotency_key":"tui:fixture"
+            })
+        );
+        let launch = Launch {
+            runtime_id: Some("babashka".into()),
+            sources: Some(vec![]),
+            extensions: Some(vec!["clj".into()]),
+            tools: Some(vec!["-clj.format".into()]),
+            open_tools: Some(vec!["not-for-new-sessions".into()]),
+        };
+        assert_eq!(
+            create_body(&launch, Some(root), key),
+            json!({
+                "channel":"tui", "root":"/work/sample", "idempotency_key":"tui:fixture",
+                "runtime_id":"babashka", "sources":[], "extensions":["clj"], "tools":["-clj.format"]
+            })
+        );
+    }
+
+    #[test]
+    fn continue_skips_untitled_shells_and_keeps_real_turns() {
+        let row = |id, title, count| {
+            serde_json::from_value::<vis_tui_wire::model::Session>(json!({
+            "id": id, "channel": "tui", "title": title, "turn_count": count, "agent_name": "Vis",
+            "status": "idle", "live": false
+        })).unwrap()
+        };
+        let rows = [
+            row("empty", " Untitled Session ", 0),
+            row("named", "Notes", 0),
+            row("historical", "Untitled", 1),
+        ];
+        assert_eq!(recent_session(&rows), Some("historical"));
+        assert_eq!(recent_session(&rows[..1]), None);
+    }
 }

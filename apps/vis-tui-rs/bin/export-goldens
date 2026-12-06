@@ -4,7 +4,7 @@ app=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 [[ $# -le 1 ]] || { printf 'Usage: %s [OUT]\n' "$0" >&2; exit 2; }
 out=${1:-"$app/golden"}
 [[ "$out" = /* ]] || out="$PWD/$out"
-export TZ=UTC
+export TZ=${TZ:-UTC}
 jdk=$("$app/../../bin/require-graalvm" --export)
 eval "$jdk"
 mkdir -p "$out"

@@ -397,9 +397,7 @@ pub fn render(area: Rect, buffer: &mut Buffer, state: &SettingsState, palette: &
             }
         }
     }
-    if plan.entries.len() > plan.visible {
-        let thumb =
-            (plan.visible.saturating_sub(1) * plan.start) / (plan.entries.len() - plan.visible);
+    if let Some(thumb) = plan.scrollbar_thumb() {
         let x = pane + plan.pane - 1;
         for i in 0..plan.visible {
             p.write(

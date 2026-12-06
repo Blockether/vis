@@ -1,0 +1,18 @@
+# Reverse Tab stays on the first suggestion. Tab completes without running it.
+wait-text "Scratch pad" 120000
+wait-idle 500
+keys / s e a r c h - o p
+wait-text "Slash commands" 15000
+wait-idle 500
+snap slash-suggestions
+keys BackTab
+wait-idle 500
+snap slash-previous
+keys Tab
+wait-idle 500
+snap slash-completed
+keys Enter
+wait-text "type to search" 15000
+wait-idle 500
+snap slash-run
+keys Esc

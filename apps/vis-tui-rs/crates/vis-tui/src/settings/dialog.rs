@@ -79,7 +79,9 @@ pub fn input(layout: Layout, key: Key) -> Option<SettingsMsg> {
             match pointer.kind {
                 PointerKind::Down => SettingsMsg::MouseDown(rel),
                 PointerKind::Up => SettingsMsg::MouseUp(rel),
-                PointerKind::Drag => SettingsMsg::MouseDrag,
+                PointerKind::Drag => {
+                    SettingsMsg::MouseDrag(i32::from(pointer.point.y) - i32::from(layout.content.y))
+                }
                 PointerKind::Wheel(n) if n < 0 && layout.content.contains(pointer.point) => {
                     SettingsMsg::Up
                 }

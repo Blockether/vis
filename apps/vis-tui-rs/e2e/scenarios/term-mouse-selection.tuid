@@ -1,0 +1,11 @@
+# Drag across the first words of the saved answer, then release to copy.
+wait-text "The answer is four." 120000
+wait-idle 700
+mouse press 18 3
+sleep 75
+mouse drag 18 12
+wait-idle 500
+snap selection-drag
+mouse release 18 12
+wait-idle 500
+snap selection-release

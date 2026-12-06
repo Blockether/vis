@@ -1,4 +1,7 @@
-use std::borrow::{Cow, Cow::Borrowed};
+use std::{
+    borrow::{Cow, Cow::Borrowed},
+    sync::Arc,
+};
 
 use ratatui::style::Color;
 
@@ -6,7 +9,8 @@ use serde_json::Value;
 use vis_tui_text::{
     Style, ansi, ellipsize,
     markdown::{self, Block, Options},
-    width,
+    table::{CsvOptions, csv_grid_lines, csv_stretch_widths, csv_widths, parse_csv},
+    truncate_columns, width,
 };
 
 use super::{
@@ -60,6 +64,7 @@ impl markdown::Diagram for Mermaid {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum LayoutKind {
     Answer,
+    TracedAnswer,
     Error,
     User,
     Council,
@@ -68,18 +73,39 @@ pub(super) enum LayoutKind {
 }
 
 pub(super) fn rows(text: &str, cols: usize, inset: usize, kind: LayoutKind) -> Vec<Row> {
+    rows_with_images(text, cols, inset, kind, false)
+}
+
+pub(super) fn rows_with_images(
+    text: &str,
+    cols: usize,
+    inset: usize,
+    kind: LayoutKind,
+    native: bool,
+) -> Vec<Row> {
     let room = cols
-        .saturating_sub(if kind == LayoutKind::Activity {
-            inset + 5
-        } else {
-            4
+        .saturating_sub(match kind {
+            LayoutKind::Activity => inset + 5,
+            LayoutKind::TracedAnswer => 7,
+            _ => 4,
         })
         .max(1);
+    if matches!(kind, LayoutKind::Answer | LayoutKind::TracedAnswer)
+        || (kind == LayoutKind::User && native)
+    {
+        return super::images::layout(text, cols, inset, room, native, |part| {
+            plain_rows(part, cols, inset, kind, room)
+        });
+    }
+    plain_rows(text, cols, inset, kind, room)
+}
+
+fn plain_rows(text: &str, cols: usize, inset: usize, kind: LayoutKind, room: usize) -> Vec<Row> {
     let user = matches!(kind, LayoutKind::User | LayoutKind::Council);
     let opts = Options {
         highlighter: &Syntax,
         diagram: Some(&Mermaid),
-        opaque_fence: Some("vis-image"),
+        opaque_fences: &["vis-image", "vis-table"],
         code_spacing: kind != LayoutKind::Activity,
         full_justify: user,
         ..Options::default()
@@ -106,13 +132,34 @@ pub(super) fn rows(text: &str, cols: usize, inset: usize, kind: LayoutKind) -> V
     let mut output = Vec::new();
     let mut lines = lines.into_iter().peekable();
     while let Some(line) = lines.next() {
-        if let Some(first) = line.fence_body {
-            let mut images = vec![first];
+        if let Some(fence) = line.opaque_fence {
+            if fence.language == "vis-table" {
+                let margin = || Row::band(cols, vis_tui_text::ANSWER);
+                if opts.code_spacing && output.is_empty() {
+                    output.push(margin());
+                }
+                output.extend(table_card(
+                    &fence.body,
+                    cols,
+                    inset,
+                    room,
+                    opts.code_spacing,
+                ));
+                if opts.code_spacing && lines.peek().is_none() {
+                    output.push(margin());
+                }
+                continue;
+            }
+            let mut images = vec![fence.body];
             // A Markdown margin separates adjacent blocks, including consecutive images.
             let mut margin = None;
             while let Some(next) = lines.peek() {
-                if next.fence_body.is_some() {
-                    images.push(lines.next().unwrap().fence_body.unwrap());
+                if next
+                    .opaque_fence
+                    .as_ref()
+                    .is_some_and(|fence| fence.language == "vis-image")
+                {
+                    images.push(lines.next().unwrap().opaque_fence.unwrap().body);
                     margin = None;
                 } else if margin.is_none() && next.block == Block::Margin {
                     margin = lines.next();
@@ -120,14 +167,14 @@ pub(super) fn rows(text: &str, cols: usize, inset: usize, kind: LayoutKind) -> V
                     break;
                 }
             }
-            output.extend(image_card(&images, cols, inset));
+            output.extend(image_card(&images, cols, inset, user));
             if margin.is_some() {
                 output.push(Row::band(cols, Style::new("answer-fg", "answer-bg")));
             }
         } else {
             let mut paint = markdown::paint_answer(&line);
             let target = match kind {
-                LayoutKind::Answer => None,
+                LayoutKind::Answer | LayoutKind::TracedAnswer => None,
                 LayoutKind::Error => Some(Style::new("footer-error-fg", "warning-bg")),
                 LayoutKind::User | LayoutKind::Council => {
                     Some(Style::new("answer-fg", "user-bubble-bg"))
@@ -157,6 +204,9 @@ pub(super) fn rows(text: &str, cols: usize, inset: usize, kind: LayoutKind) -> V
             };
             let base = style_map(paint.base);
             let mut row = Row::band(cols, base);
+            if line.block != Block::Margin && line.block != Block::TableBorder {
+                row.selection = (x as u16, cols.saturating_sub(4) as u16);
+            }
             if line_fill || !paint.overlays.is_empty() {
                 // Nested code starts within the prose surface; text and copy use only the foreground runs.
                 if let Some((at, style)) = paint.overlays.pop() {
@@ -187,6 +237,108 @@ pub(super) fn rows(text: &str, cols: usize, inset: usize, kind: LayoutKind) -> V
         }
     }
     output
+}
+
+fn table_card(body: &str, cols: usize, inset: usize, room: usize, spacing: bool) -> Vec<Row> {
+    const PREVIEW_ROWS: usize = 10;
+    const RULE: Style = ink(CODE, "code-border-fg");
+    let mut parts = body.splitn(6, '\n');
+    let summary = parts.next().unwrap_or_default().trim();
+    let name = parts.next().unwrap_or_default().trim();
+    let csv = parts.nth(3).unwrap_or_default();
+    let grid = parse_csv(csv);
+    let target = (!grid.is_empty()).then(|| Target::Table {
+        title: Arc::from(crate::view::label(if name.is_empty() {
+            summary
+        } else {
+            name
+        })),
+        csv: Arc::from(csv),
+    });
+    let band = |style| {
+        let mut row = Row::band(cols, style);
+        if let Some(target) = &target {
+            row.hit(inset, room, target.clone());
+        }
+        row.selection = (inset as u16, cols.saturating_sub(4) as u16);
+        row
+    };
+    let x = inset + 2;
+    let mut rows = Vec::new();
+    if spacing {
+        rows.push(band(CODE));
+    }
+    let mut title = band(RULE);
+    title.push(
+        x,
+        truncate_columns(&crate::view::label(summary), room),
+        bold(CODE),
+    );
+    rows.push(title);
+
+    let shown = &grid[..grid.len().min(PREVIEW_ROWS + 1)];
+    let grid_width = room.saturating_sub(4).max(12);
+    let widths = csv_stretch_widths(&csv_widths(shown, grid_width), grid_width);
+    let lines = csv_grid_lines(
+        shown,
+        grid_width,
+        CsvOptions {
+            widths: Some(&widths),
+            ..CsvOptions::default()
+        },
+    );
+    let limit = cols.saturating_sub(x);
+    for (i, line) in lines.into_iter().enumerate() {
+        let mut row = band(RULE);
+        let line = truncate_columns(&line, limit);
+        if let Some(inner) = line.strip_prefix('│') {
+            let (ink, rule) = if i == 1 {
+                (
+                    bold(Style::new("table-head-ink", "table-head-band")),
+                    Style::new("table-head-rule", "table-head-band"),
+                )
+            } else if (i - 3) % 2 == 1 {
+                (
+                    Style::new(CODE.fg, "table-zebra-band"),
+                    Style::new(RULE.fg, "table-zebra-band"),
+                )
+            } else {
+                (CODE, RULE)
+            };
+            let mut at = row.push(x, "│", RULE);
+            let mut cells = inner.split('│').peekable();
+            while let Some(cell) = cells.next() {
+                at = row.push(at, cell, ink);
+                if cells.peek().is_some() {
+                    at = row.push(
+                        at,
+                        "│",
+                        if cells.peek() == Some(&"") {
+                            RULE
+                        } else {
+                            rule
+                        },
+                    );
+                }
+            }
+        } else {
+            row.push(x, line, RULE);
+        }
+        rows.push(row);
+    }
+    let hidden = grid.len() - shown.len();
+    if hidden > 0 {
+        let mut hint = band(RULE);
+        let plural = if hidden == 1 { "" } else { "s" };
+        let text =
+            format!("… {hidden} more row{plural} — click the table to page, sort and select");
+        hint.push(x, truncate_columns(&text, room), RULE);
+        rows.push(hint);
+    }
+    if spacing {
+        rows.push(band(CODE));
+    }
+    rows
 }
 
 struct Image<'a> {
@@ -237,8 +389,12 @@ fn image_parts(body: &str) -> Image<'_> {
     }
 }
 
-fn image_card(bodies: &[String], cols: usize, inset: usize) -> Vec<Row> {
-    let card = cols.saturating_sub(inset);
+fn image_card(bodies: &[String], cols: usize, inset: usize, user: bool) -> Vec<Row> {
+    let card = if user {
+        cols
+    } else {
+        cols.saturating_sub(inset)
+    };
     if card < 4 {
         return Vec::new();
     }
@@ -246,6 +402,10 @@ fn image_card(bodies: &[String], cols: usize, inset: usize) -> Vec<Row> {
     let band = || {
         let mut row = Row::new();
         row.fill = Some((inset, card, frame));
+        if user {
+            // Measure the authored row, not the full-width card frame.
+            row.source_width = std::num::NonZeroU16::new(1);
+        }
         row
     };
     let rule = |left, right, style| {
@@ -268,6 +428,15 @@ fn image_card(bodies: &[String], cols: usize, inset: usize) -> Vec<Row> {
             rows.push(rule("├", "┤", ink(CODE, "answer-sep-fg")));
         }
         let mut row = band();
+        if user {
+            // The authored row includes a card marker and two spaces.
+            // Its padding also includes one cell outside the Rust content lane.
+            let measured = (4 + width(&image.name) + width(&image.label)).min(cols);
+            row.source_width = u16::try_from(measured)
+                .ok()
+                .and_then(std::num::NonZeroU16::new);
+            row.fill = Some((inset, card, ink(CODE, "footer-fg-muted")));
+        }
         row.push(inset, "│", frame);
         row.push(inset + card - 1, "│", frame);
         let button = " Open ";
@@ -285,11 +454,7 @@ fn image_card(bodies: &[String], cols: usize, inset: usize) -> Vec<Row> {
         row.push(inset + 2 + name_col, label, ink(CODE, "footer-fg-muted"));
         if let Some(path) = image.path.filter(|_| show_button) {
             row.push(inset + button_col, button, BUTTON);
-            row.hit(
-                inset + button_col,
-                width(button),
-                Target::Path(path.to_owned()),
-            );
+            row.hit(inset, card, Target::Path(path.to_owned()));
         }
         rows.push(row);
     }
@@ -433,6 +598,7 @@ pub(super) fn code_rows(code: &str, lang: &str, room: usize) -> Vec<String> {
 
 pub(super) fn code_line(cols: usize, text: &str, start: usize) -> Row {
     let mut row = Row::band(cols, CODE);
+    row.selection = (start as u16, cols.saturating_sub(4) as u16);
     let mut at = start;
     for run in ansi::styled_runs(text, CODE, CODE) {
         at = row.push(at, run.text, run.style);

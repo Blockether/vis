@@ -7,13 +7,13 @@ use std::{
 };
 use vis_tui_wire::target::vis_home;
 
-pub struct Log(Option<PathBuf>);
+pub struct Log {
+    path: Option<PathBuf>,
+    verbose: bool,
+}
 
 impl Log {
-    pub fn open(enabled: bool) -> Self {
-        if !enabled {
-            return Self(None);
-        }
+    pub fn open(verbose: bool) -> Self {
         let dir = vis_home().join("logs");
         let stamp = time::OffsetDateTime::now_utc()
             .format(time::macros::format_description!(
@@ -23,7 +23,10 @@ impl Log {
         let path = dir.join(format!("tui-{stamp}-pid{}.log", std::process::id()));
         let result = fs::create_dir_all(dir)
             .and_then(|_| OpenOptions::new().create_new(true).write(true).open(&path));
-        Self(result.ok().map(|_| path))
+        Self {
+            path: result.ok().map(|_| path),
+            verbose,
+        }
     }
 
     fn append(path: &Path, message: &'static str) {
@@ -34,8 +37,14 @@ impl Log {
     }
 
     pub fn note(&self, message: &'static str) {
-        if let Some(path) = self.0.as_deref() {
+        if let Some(path) = self.path.as_deref() {
             Self::append(path, message);
+        }
+    }
+
+    pub fn detail(&self, message: &'static str) {
+        if self.verbose {
+            self.note(message);
         }
     }
 }
@@ -50,7 +59,10 @@ mod tests {
         fs::create_dir(&dir).unwrap();
         let path = dir.join("tui.log");
         let rotated = dir.join("tui.log.1");
-        let log = Log(Some(path.clone()));
+        let log = Log {
+            path: Some(path.clone()),
+            verbose: true,
+        };
         log.note("before");
         fs::rename(&path, &rotated).unwrap();
         log.note("after");

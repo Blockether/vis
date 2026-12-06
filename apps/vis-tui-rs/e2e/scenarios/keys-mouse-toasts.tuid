@@ -1,0 +1,20 @@
+# Page two session notices, open one link, and dismiss both cards.
+clock 1796523263000
+wait-text "The report board is ready." 240000
+wait-text "example.invalid/report" 30000
+sleep 550
+snap toast-two
+mouse click 8 20
+sleep 600
+snap toast-link
+mouse click 10 37
+wait-text "The first notice is ready." 12000
+sleep 550
+snap toast-next
+mouse click 7 30
+wait-text "example.invalid/report" 12000
+sleep 550
+snap toast-dismiss-first
+mouse click 7 39
+sleep 650
+snap toast-dismiss-last

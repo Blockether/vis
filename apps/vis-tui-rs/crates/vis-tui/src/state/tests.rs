@@ -11,6 +11,8 @@ fn row(id: &str) -> Session {
         status: "idle".into(),
         live: false,
         modified_at: None,
+        created_at: None,
+        favorite_rank: None,
         runtime_id: None,
     }
 }
@@ -33,6 +35,95 @@ fn a_closed_draft_remains_scoped_to_its_session() {
     app.reduce(Message::Opened(row("first")));
     assert_eq!(app.active_session().unwrap().draft, draft);
     assert_eq!(app.dirty_session_ids().collect::<Vec<_>>(), ["first"]);
+}
+
+fn start_build(app: &mut App) -> String {
+    let key = app.build_key().unwrap();
+    let update = app.reduce(Message::StartLocal {
+        key: key.clone(),
+        project_id: None,
+        workspace_root: None,
+    });
+    assert!(update.effects.is_empty());
+    key
+}
+
+fn created(key: String) -> Message {
+    Message::BindLocal {
+        key,
+        session: row("built"),
+        data: Value::Null,
+        now_ms: 100,
+    }
+}
+
+#[test]
+fn a_build_sends_staged_turns_in_order_only_to_the_bound_session() {
+    let mut app = open();
+    let key = start_build(&mut app);
+    for (client_id, text) in [("seed", "First turn"), ("typed", "Next turn")] {
+        for action in [
+            SessionMsg::SetDraft(Draft {
+                text: text.into(),
+                ..Draft::default()
+            }),
+            SessionMsg::Submit {
+                client_id: client_id.into(),
+                now_ms: 10,
+            },
+        ] {
+            let update = app.reduce(Message::Session {
+                id: key.clone(),
+                action,
+            });
+            assert!(update.effects.is_empty());
+        }
+    }
+    app.reduce(Message::Activate("s".into()));
+    let update = app.reduce(created(key));
+    let submits: Vec<_> = update
+        .effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Session {
+                id,
+                request: SessionRequest::Submit { row, .. },
+                ..
+            } => Some((
+                id.as_str(),
+                row.client_id.as_deref().unwrap(),
+                row.draft.text.as_str(),
+            )),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        submits,
+        [
+            ("built", "seed", "First turn"),
+            ("built", "typed", "Next turn")
+        ]
+    );
+    assert!(
+        !update
+            .effects
+            .contains(&Effect::MarkSessionRead("built".into()))
+    );
+}
+
+#[test]
+fn closing_an_in_flight_build_discards_its_late_reply() {
+    let mut app = open();
+    let key = start_build(&mut app);
+    let closed = app.reduce(Message::ClosedSession);
+    assert!(!closed.effects.iter().any(|effect| matches!(
+        effect,
+        Effect::ReleaseSession(_) | Effect::DeleteUnboundSession(_)
+    )));
+    assert_eq!(
+        app.reduce(created(key)).effects,
+        [Effect::DeleteUnboundSession("built".into())]
+    );
 }
 
 #[test]
@@ -410,6 +501,52 @@ fn queue_move_echo_keeps_selection_during_a_burst() {
 }
 
 #[test]
+fn queue_focus_sets_delivery_for_marked_messages_and_skips_commands() {
+    let mut app = open();
+    for (turn_id, text) in [("a", "one"), ("b", "!run"), ("c", "three")] {
+        push(
+            &mut app,
+            json!({"type":"turn.queued","turn_id":turn_id,"request":text}),
+            0,
+        );
+    }
+    for msg in [
+        QueueMsg::SelectNewest,
+        QueueMsg::ToggleSelection,
+        QueueMsg::FocusIndex(1),
+        QueueMsg::ToggleSelection,
+    ] {
+        scoped(&mut app, SessionMsg::Queue(msg));
+    }
+    let update = scoped(
+        &mut app,
+        SessionMsg::Queue(QueueMsg::SetFocusedDelivery(Delivery::NextIteration)),
+    );
+    assert!(
+        matches!(request(&update), SessionRequest::Queue(QueueCommand::Deliver { turn_id, delivery: Delivery::NextIteration }) if turn_id == "c")
+    );
+    assert!(session(&app).queue.selected_keys().is_empty());
+    let update = scoped(&mut app, SessionMsg::Queue(QueueMsg::SendNow));
+    assert_eq!(
+        request(&update),
+        SessionRequest::Queue(QueueCommand::SendNow)
+    );
+    assert_eq!(
+        session(&app)
+            .queue
+            .rows
+            .iter()
+            .map(|row| row.delivery)
+            .collect::<Vec<_>>(),
+        [
+            Delivery::NextIteration,
+            Delivery::TurnEnd,
+            Delivery::NextIteration
+        ]
+    );
+}
+
+#[test]
 fn queue_delivery_refusal_rolls_back_the_mark() {
     let mut app = open();
     push(
@@ -693,6 +830,11 @@ fn repair_cannot_restore_a_closed_view_or_a_drained_queue_row() {
 }
 
 #[test]
+fn a_quiet_session_without_a_provider_has_no_deadline() {
+    assert_eq!(open().next_tick_ms(17_000), None);
+}
+
+#[test]
 fn liveness_ignores_a_fresh_stream_then_reads_one_turn_after_silence() {
     let mut app = open();
     push(
@@ -707,6 +849,7 @@ fn liveness_ignores_a_fresh_stream_then_reads_one_turn_after_silence() {
     );
     assert!(app.reduce(Message::Tick(10_999)).effects.is_empty());
     assert!(app.reduce(Message::Tick(16_999)).effects.is_empty());
+    assert_eq!(app.next_tick_ms(16_999), Some(17_000));
     let probe = request(&app.reduce(Message::Tick(17_000)));
     assert!(
         matches!(probe, SessionRequest::Turn { ref turn_id, purpose: TurnRead::Probe { .. } } if turn_id == "active")
@@ -740,6 +883,7 @@ fn limits_poll_starts_for_the_active_provider_and_keeps_the_report_on_refresh() 
     );
     reply(&mut app, first, Ok(json!({"status":"ok"})), 1001);
     assert!(app.reduce(Message::Tick(60_999)).effects.is_empty());
+    assert_eq!(app.next_tick_ms(60_999), Some(61_000));
     let refresh = request(&app.reduce(Message::Tick(61_000)));
     reply(&mut app, refresh, Err("offline".into()), 61_001);
     assert_eq!(session(&app).provider_limits["p"]["status"], "ok");
@@ -1424,6 +1568,33 @@ fn a_resume_with_idle_queued_rows_requests_a_drain() {
 }
 
 #[test]
+fn bare_keybinding_command_sends_no_draft_attachments_or_pastes() {
+    let mut app = open();
+    let draft = Draft {
+        text: "Unsent draft".into(),
+        attachments: vec![json!({"id":"a", "filename":"image.png"})],
+        pastes: [("[PASTE #1]".into(), "draft paste".into())].into(),
+        ..Draft::default()
+    };
+    scoped(&mut app, SessionMsg::SetDraft(draft.clone()));
+    let update = scoped(
+        &mut app,
+        SessionMsg::SubmitCommand {
+            text: "/reload".into(),
+            client_id: "binding-1".into(),
+            now_ms: 5,
+        },
+    );
+    let SessionRequest::Submit { row, .. } = request(&update) else {
+        panic!("expected a submit request");
+    };
+    assert_eq!(queue::request_body(&row)["request"], "/reload");
+    assert!(row.draft.attachments.is_empty());
+    assert!(row.draft.pastes.is_empty());
+    assert_eq!(session(&app).draft, draft);
+}
+
+#[test]
 fn a_tab_holds_its_canonical_workspace_before_it_paints() {
     let mut app = App::new(None);
     let workspace = json!({"id":"ws", "root":"/project", "git":{"is_workspace":false}});
@@ -1483,6 +1654,7 @@ fn terminal_cancel_refusal_probes_without_showing_an_error() {
     );
     assert!(failed.effects.is_empty());
     assert!(session(&app).cancelling());
+    assert_eq!(app.next_tick_ms(8000), Some(8001));
     let retry = app.reduce(Message::Tick(8001));
     assert!(matches!(request(&retry), SessionRequest::Cancel { .. }));
     let refused = reply(

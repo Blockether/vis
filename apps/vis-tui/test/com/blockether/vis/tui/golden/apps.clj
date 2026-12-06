@@ -97,6 +97,7 @@
   "Write the app grids, wire inputs and width corpus. Return the grid count."
   [out-dir]
   (let [previous @theme/active-theme-id
+        zone (TimeZone/getDefault)
         cases (vec (for [[name surface-type view walks] (cases)
                          cols [44 116]
                          [i keys] (map-indexed vector walks)]
@@ -104,6 +105,8 @@
         ids (sort (keys shared/built-in-themes))]
     (try
       (write-input! out-dir "log-clock" (log-clock-cases))
+      ;; Use the fixture time zone for log grids, not the caller time zone.
+      (TimeZone/setDefault (TimeZone/getTimeZone "UTC"))
       (doseq [[name input] cases]
         (write-input! out-dir name (update input :keys #(mapv str %))))
       (write-input! out-dir "cell-width" (mapv (fn [s] {:text s :width (p/display-width s)})
@@ -120,4 +123,6 @@
               result (grid/capture! {:cols cols :rows rows :paint! (paint! input)} options)]
           (grid/write-grid! (io/file out-dir id (str name ".json")) (last (:frames result)))))
       (* (count ids) (count cases))
-      (finally (theme/apply-theme! previous)))))
+      (finally
+        (TimeZone/setDefault zone)
+        (theme/apply-theme! previous)))))

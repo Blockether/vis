@@ -32,13 +32,22 @@ pub struct Options {
     pub launch: Launch,
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Launch {
     pub runtime_id: Option<String>,
     pub sources: Option<Vec<String>>,
     pub extensions: Option<Vec<String>>,
     pub tools: Option<Vec<String>>,
     pub open_tools: Option<Vec<String>>,
+}
+
+impl Launch {
+    pub fn requires_fresh_session(&self) -> bool {
+        self.runtime_id.is_some()
+            || self.sources.is_some()
+            || self.extensions.is_some()
+            || self.tools.is_some()
+    }
 }
 
 fn flag_value(

@@ -1,0 +1,37 @@
+# Select conversation actions from the palette, then use a typed alias.
+wait-text "Scratch pad" 120000
+wait-idle 500
+keys C-x p
+wait-text "Command Palette" 15000
+keys "Search in Session"
+wait-text "Find text in this conversation" 15000
+wait-idle 500
+keys Enter
+wait-text "type to search" 15000
+wait-idle 500
+snap palette-search
+keys Esc
+wait-idle 500
+keys C-x s s
+wait-text "Audit the sample" 15000
+keys "Audit"
+wait-idle 800
+keys Enter
+wait-text "Sample result" 15000
+wait-idle 500
+keys C-x p
+wait-text "Command Palette" 15000
+keys "Fold / Unfold All"
+wait-text "Open or close every fold" 15000
+wait-idle 500
+keys Enter
+wait-text "ACTIVITY" 15000
+keys C-x b j
+wait-text "wc -l" 15000
+wait-idle 600
+snap palette-fold
+paste "/toggle-all-details "
+keys Enter
+wait-gone "wc -l" 15000
+wait-idle 500
+snap slash-fold

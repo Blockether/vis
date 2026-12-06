@@ -1,6 +1,6 @@
 //! Foreground team, live view, and media layers.
 
-use crossterm::event::{Event, KeyCode, KeyModifiers, MouseButton, MouseEventKind};
+use crossterm::event::{Event, KeyCode, KeyModifiers, MouseEventKind};
 use ratatui::{
     buffer::Buffer,
     layout::{Position, Rect},
@@ -16,7 +16,7 @@ use crate::{
     },
     dialogs::{self, Dialog, DialogsMsg, Modal},
     live_views::{self, LiveViewsMsg, form::FormKey, layout::Control, model, paint},
-    media::{self, MediaMsg, terminal_image::Pixels},
+    media::{self, MediaMsg},
     network::Feature,
     state::{App, Message, SessionMsg, SessionState},
 };
@@ -26,6 +26,20 @@ use super::{
     layout::{Layout, Slot},
     runtime::{Input, Runtime},
 };
+
+fn cancel_background(input: &mut Input, sid: &str, id: &str) {
+    input.messages.push(Message::Session {
+        id: sid.into(),
+        action: SessionMsg::TaskStopPending {
+            id: id.into(),
+            pending: true,
+        },
+    });
+    input.requests.push(Feature::CancelTask {
+        sid: sid.into(),
+        id: id.into(),
+    });
+}
 
 impl Runtime {
     /// Fast ticks animate live views; slow ticks update visible team clocks.
@@ -172,6 +186,7 @@ impl Runtime {
     }
 
     pub fn open_background(&mut self, confirm: bool) -> Input {
+        self.background_prefix = None;
         if self.team.popover.open && !confirm {
             return self.background_input(background::Input::Toggle);
         }
@@ -193,23 +208,61 @@ impl Runtime {
             return None;
         }
         let key = match event {
-            Event::Key(key) => match key.code {
-                KeyCode::Up => background::Input::Up,
-                KeyCode::Down => background::Input::Down,
-                KeyCode::Enter => background::Input::Open,
-                KeyCode::Esc => background::Input::Escape,
-                KeyCode::Delete | KeyCode::Backspace => background::Input::Stop,
-                KeyCode::Char('g') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                    background::Input::Escape
+            Event::Key(key) => {
+                use crate::composer::keymap::{self, Action};
+                let mut prefix = self.background_prefix.take();
+                if key.code == KeyCode::Char(keymap::prefix())
+                    && key.modifiers == KeyModifiers::CONTROL
+                {
+                    self.background_prefix = Some(None);
+                    return Some(Input::default());
                 }
-                _ => return None,
-            },
-            Event::Mouse(mouse) if mouse.kind == MouseEventKind::Down(MouseButton::Left) => {
-                background::Input::Press {
-                    x: mouse.column.into(),
-                    y: mouse.row.into(),
+                if let KeyCode::Char(ch) = key.code
+                    && key.modifiers.is_empty()
+                    && let Some(group) = prefix.take()
+                {
+                    let keymap = self.prompt.editor.keymap();
+                    if group.is_none()
+                        && let Some(group) = keymap.group(ch)
+                    {
+                        self.background_prefix = Some(Some(group));
+                        return Some(Input::default());
+                    }
+                    if let Some(binding) = keymap.lookup(group.as_ref(), ch)
+                        && let Action::Verb(verb) = &binding.action
+                    {
+                        if verb == "background-tasks" {
+                            return Some(self.open_background(false));
+                        }
+                        if verb == "background-stop-all" {
+                            return Some(self.open_background(true));
+                        }
+                    }
+                }
+                match key.code {
+                    KeyCode::Up => background::Input::Up,
+                    KeyCode::Down => background::Input::Down,
+                    KeyCode::Enter => background::Input::Open,
+                    KeyCode::Esc => background::Input::Escape,
+                    KeyCode::Char('x') if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                        background::Input::Stop
+                    }
+                    KeyCode::Char('g') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                        background::Input::Escape
+                    }
+                    _ => return Some(Input::default()),
                 }
             }
+            Event::Paste(_) => return Some(Input::default()),
+            Event::Mouse(mouse) => match mouse.kind {
+                MouseEventKind::Down(_) => background::Input::Press {
+                    x: mouse.column.into(),
+                    y: mouse.row.into(),
+                },
+                // The modal owns the pointer. In particular, an unpaired
+                // release cannot activate a hit in the covered chat.
+                _ => return Some(Input::default()),
+            },
             _ => return None,
         };
         Some(self.background_input(key))
@@ -250,20 +303,22 @@ impl Runtime {
             use agent_team::Effect::*;
             match effect {
                 OpenSession { id } => input.open = Some(id),
-                CancelTask { sid, id } => input.messages.push(Message::Session {
-                    id: sid,
-                    action: SessionMsg::CancelTask(id),
-                }),
-                StopAll { sid } => input.messages.push(Message::Session {
-                    id: sid,
-                    action: SessionMsg::StopAllTasks(
-                        self.background
-                            .rows
-                            .iter()
-                            .map(|row| row.id.clone())
-                            .collect(),
-                    ),
-                }),
+                CancelTask { sid, id } => cancel_background(&mut input, &sid, &id),
+                StopAll { sid } if sid == self.background.sid => {
+                    for id in self
+                        .background
+                        .rows
+                        .iter()
+                        .filter(|row| {
+                            row.cancel_reason.is_none()
+                                && !self.background.pending.contains(&row.id)
+                        })
+                        .map(|row| &row.id)
+                        .chain(&self.background_agents)
+                    {
+                        cancel_background(&mut input, &sid, id);
+                    }
+                }
                 OpenTaskLog { sid, row } => {
                     let title = row.label().to_owned();
                     let log = crate::network::TaskLog {
@@ -294,7 +349,65 @@ impl Runtime {
         }
     }
 
-    pub fn live_event(&mut self, sid: &str, slot: Slot, event: &Event) -> Option<Input> {
+    pub fn dock_event(
+        &mut self,
+        app: &App,
+        slot: Slot,
+        event: &Event,
+        wheel_count: i32,
+    ) -> Option<Input> {
+        if slot != Slot::Dock {
+            return None;
+        }
+        let Event::Mouse(mouse) = event else {
+            return None;
+        };
+        if !matches!(
+            mouse.kind,
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+        ) {
+            return None;
+        }
+        let session = app.active_session()?;
+        let mut input = Input::default();
+        if let Some(delta) =
+            self.dock_wheel
+                .step(mouse.kind, wheel_count, std::time::Instant::now())
+        {
+            let turn = session
+                .active_turn
+                .as_ref()
+                .and_then(|a| a.turn.id.as_deref());
+            let rows = agent_team::model::dock_rows(&self.agents, turn).len();
+            let before = self
+                .team
+                .docks
+                .get(&session.id)
+                .map_or(0, |dock| dock.offset);
+            agent_team::update(
+                &mut self.team,
+                AgentTeamMsg::ScrollDock {
+                    sid: &session.id,
+                    rows,
+                    delta: delta as isize,
+                },
+            );
+            input.repaint = self
+                .team
+                .docks
+                .get(&session.id)
+                .is_some_and(|dock| dock.offset != before);
+        }
+        Some(input)
+    }
+
+    pub fn live_event(
+        &mut self,
+        sid: &str,
+        slot: Slot,
+        event: &Event,
+        wheel_count: i32,
+    ) -> Option<Input> {
         let state = self.live.get(sid)?;
         if let Event::Mouse(mouse) = event {
             if slot != Slot::Panel
@@ -315,19 +428,42 @@ impl Runtime {
                 state.panes.iter().rev().find(|p| p.viewer).map(|p| p.id())
             }?;
             let id = id.to_owned();
+            let delta = if slot == Slot::Panel {
+                delta * wheel_count as isize
+            } else {
+                let Some(ticks) =
+                    self.live_wheel
+                        .step(mouse.kind, wheel_count, std::time::Instant::now())
+                else {
+                    return Some(Input::default());
+                };
+                let height = self
+                    .live_band_area
+                    .map_or(0, |area| usize::from(area.height));
+                ticks as isize * crate::transcript::wheel_step(height) as isize
+            };
             return Some(self.live_input(sid, LiveViewsMsg::Scroll { id, delta }));
         }
-        if let Some((id, search)) = state
-            .panes
-            .iter()
-            .rev()
-            .find(|pane| pane.viewer && state.form.is_none())
-            .and_then(|pane| {
-                pane.log_search
-                    .as_ref()
-                    .map(|search| (pane.id().to_owned(), search))
-            })
+        let form = state.form.is_some();
+        if form && !self.prompt.prefix_input(event) {
+            return Some(Self::form_key(event).map_or_else(Input::default, |key| {
+                self.live_input(sid, LiveViewsMsg::FormKey(key))
+            }));
+        }
+        if self.prompt.prefix_input(event) && form {
+            return None;
+        }
+        if slot == Slot::Panel
+            && let Some(input) = self.live_panel_key(sid, event)
         {
+            return Some(input);
+        }
+        let state = self.live.get(sid)?;
+        if let Some((id, search)) = state.panes.iter().rev().find_map(|pane| {
+            pane.log_search
+                .as_ref()
+                .map(|search| (pane.id().to_owned(), search))
+        }) {
             let request_id = self.log_search_request.wrapping_add(1);
             let Some(message) = Self::live_search_message(id, search, event, request_id) else {
                 return Some(Input::default());
@@ -337,71 +473,64 @@ impl Runtime {
             }
             return Some(self.live_input(sid, message));
         }
-        let form = state.form.is_some();
-        let stopping = state
+        if matches!(event, Event::Key(key) if key.code == KeyCode::F(4))
+            && let Some(input) = self.open_transcript_map(sid)
+        {
+            return Some(input);
+        }
+        let state = self.live.get(sid)?;
+        if let Some(id) = state
             .panes
             .iter()
             .rev()
             .find(|p| p.stop.is_some())
-            .map(|p| p.id().to_owned());
-        if form || stopping.is_some() {
-            let key = match event {
-                Event::Paste(text) => FormKey::Paste(text.clone()),
-                Event::Key(key) => match key.code {
-                    KeyCode::Tab | KeyCode::Down => FormKey::Next,
-                    KeyCode::BackTab | KeyCode::Up => FormKey::Prev,
-                    KeyCode::Left => FormKey::Left,
-                    KeyCode::Right => FormKey::Right,
-                    KeyCode::Home => FormKey::Home,
-                    KeyCode::End => FormKey::End,
-                    KeyCode::PageUp => FormKey::PageUp,
-                    KeyCode::PageDown => FormKey::PageDown,
-                    KeyCode::Enter if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                        FormKey::Submit
-                    }
-                    KeyCode::Enter => FormKey::Enter,
-                    KeyCode::Esc => FormKey::Cancel,
-                    KeyCode::Backspace => FormKey::Backspace,
-                    KeyCode::Delete => FormKey::Delete,
-                    KeyCode::Char('g') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                        FormKey::Cancel
-                    }
-                    KeyCode::Char(ch)
-                        if !key
-                            .modifiers
-                            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
-                    {
-                        FormKey::Char(ch)
-                    }
-                    _ => return None,
-                },
-                _ => return None,
-            };
-            return Some(self.live_input(
-                sid,
-                stopping.map_or_else(
-                    || LiveViewsMsg::FormKey(key.clone()),
-                    |id| LiveViewsMsg::StopKey {
-                        id,
-                        key: key.clone(),
-                    },
-                ),
-            ));
-        }
-        if let Some(pane) = state.panes.iter().find(|pane| pane.viewer)
-            && matches!(event, Event::Key(key) if key.code == KeyCode::Esc
-                || key.code == KeyCode::Char('g') && key.modifiers.contains(KeyModifiers::CONTROL))
+            .map(|p| p.id().to_owned())
         {
-            return Some(self.live_input(sid, LiveViewsMsg::CloseViewer(pane.id().into())));
+            return Some(Self::form_key(event).map_or_else(Input::default, |key| {
+                self.live_input(sid, LiveViewsMsg::StopKey { id, key })
+            }));
         }
-        if slot == Slot::Panel && matches!(event, Event::Key(key) if key.code == KeyCode::Esc) {
-            self.live_panel = false;
-            return Some(Input {
-                repaint: true,
-                ..Input::default()
-            });
-        }
-        None
+        self.live_viewer_key(sid, event)
+    }
+
+    fn form_key(event: &Event) -> Option<FormKey> {
+        Some(match event {
+            Event::Paste(text) => FormKey::Paste(text.clone()),
+            Event::Key(key) => match key.code {
+                KeyCode::Tab | KeyCode::Down => FormKey::Next,
+                KeyCode::BackTab | KeyCode::Up => FormKey::Prev,
+                KeyCode::Left => FormKey::Left,
+                KeyCode::Right => FormKey::Right,
+                KeyCode::Home => FormKey::Home,
+                KeyCode::End => FormKey::End,
+                KeyCode::PageUp => FormKey::PageUp,
+                KeyCode::PageDown => FormKey::PageDown,
+                KeyCode::Enter
+                    if key
+                        .modifiers
+                        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+                {
+                    FormKey::Submit
+                }
+                KeyCode::Enter => FormKey::Enter,
+                KeyCode::Esc => FormKey::Cancel,
+                KeyCode::Backspace => FormKey::Backspace,
+                KeyCode::Delete => FormKey::Delete,
+                KeyCode::Char('g' | 'G') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    FormKey::Cancel
+                }
+                KeyCode::Char('s' | 'S') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    FormKey::Submit
+                }
+                KeyCode::Char(ch)
+                    if !ch.is_control() && !key.modifiers.contains(KeyModifiers::CONTROL) =>
+                {
+                    FormKey::Char(ch)
+                }
+                _ => return None,
+            },
+            _ => return None,
+        })
     }
 
     fn live_search_message(
@@ -590,7 +719,7 @@ impl Runtime {
         input
     }
 
-    fn view_action(&self, sid: &str, id: String, body: Value) -> Input {
+    pub(super) fn view_action(&self, sid: &str, id: String, body: Value) -> Input {
         Input {
             requests: vec![Feature::ViewAction {
                 sid: sid.into(),
@@ -607,7 +736,7 @@ impl Runtime {
             MediaMsg::PreparePicture {
                 node,
                 cols: self.dialogs.area.width,
-                cell: Pixels::default(),
+                cell: self.cell_size,
             },
         )
         .into_iter()
@@ -638,6 +767,9 @@ impl Runtime {
         let full = layout.area(Slot::Overlay);
         let transcript = layout.area(Slot::Transcript);
         let footer = layout.area(Slot::Footer).y;
+        let panel_app = app
+            .active_session()
+            .is_some_and(|s| self.has_session_app_panel(&s.id));
         if let Some(state) = app.active_session().and_then(|s| self.live.get_mut(&s.id)) {
             let top = transcript.y.saturating_add(layout.area(Slot::Dock).height);
             let area = Rect::new(
@@ -701,12 +833,24 @@ impl Runtime {
                 }
             }
         }
+        if self.live_panel && layout.area(Slot::Panel).is_empty() && panel_app {
+            let geo = live_views::panel_geometry(full.width);
+            let panel = Rect::new(full.x + geo.left, full.y, geo.width, full.height);
+            self.paint_session_app(panel, buf, palette, now);
+        }
         let notices = &self.team.notifications;
+        // Match the chat text margin, not the transcript slot's top row.
+        let toast_area = Rect::new(
+            transcript.x,
+            transcript.y.saturating_add(1),
+            transcript.width,
+            transcript.height.saturating_sub(1),
+        );
         for card in toasts::cards(
             notices.pager(Lane::Global, now as i64),
             notices.pager(Lane::Session, now as i64),
             full,
-            transcript,
+            toast_area,
         )
         .iter()
         .flatten()
@@ -835,11 +979,11 @@ mod tests {
         let key = |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
         assert!(
             runtime
-                .live_event("s", Slot::Composer, &Event::Paste("needle".into()))
+                .live_event("s", Slot::Composer, &Event::Paste("needle".into()), 1)
                 .is_some()
         );
         let enter = runtime
-            .live_event("s", Slot::Composer, &key(KeyCode::Enter))
+            .live_event("s", Slot::Composer, &key(KeyCode::Enter), 1)
             .unwrap();
         assert!(matches!(enter.requests.as_slice(), [Feature::Live {
             sid,
@@ -854,7 +998,7 @@ mod tests {
             },
         );
         let next = runtime
-            .live_event("s", Slot::Composer, &key(KeyCode::PageDown))
+            .live_event("s", Slot::Composer, &key(KeyCode::PageDown), 1)
             .unwrap();
         assert!(matches!(
             next.requests.as_slice(),
@@ -868,7 +1012,7 @@ mod tests {
             }]
         ));
         let escape = runtime
-            .live_event("s", Slot::Composer, &key(KeyCode::Esc))
+            .live_event("s", Slot::Composer, &key(KeyCode::Esc), 1)
             .unwrap();
         assert!(escape.requests.is_empty());
         assert!(runtime.live["s"].panes[0].log_search.is_none());
@@ -885,6 +1029,8 @@ mod tests {
             status: "idle".into(),
             live: false,
             modified_at: None,
+            created_at: None,
+            favorite_rank: None,
             runtime_id: None,
         });
         session.views.apply(ViewMsg::Open {

@@ -190,7 +190,8 @@
           {
             "at_ms": 8268,
             "after_request": 1,
-            "data": "event: view.patch\n"
+            "data": "event: view.patch\n",
+            "after_step": 1
           },
           {
             "at_ms": 8270,
@@ -210,7 +211,8 @@
           {
             "at_ms": 13805,
             "after_request": 1,
-            "data": "event: view.patch\n"
+            "data": "event: view.patch\n",
+            "after_step": 2
           },
           {
             "at_ms": 13806,

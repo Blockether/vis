@@ -102,6 +102,29 @@ impl VoiceState {
         .and_then(|s| s.status.as_ref())
     }
 
+    pub(crate) fn next_tick_ms(&self) -> Option<u64> {
+        let recording = self
+            .capture
+            .as_ref()
+            .and_then(|capture| match capture.phase {
+                CapturePhase::Recording { since } => {
+                    let elapsed = self.now_ms.saturating_sub(since);
+                    Some(self.now_ms.saturating_add(1000 - elapsed % 1000))
+                }
+                _ => None,
+            });
+        [
+            &self.input_status,
+            &self.output_status,
+            &self.conversation_status,
+            &self.notification,
+        ]
+        .into_iter()
+        .filter_map(|slot| slot.expires.filter(|at| *at > self.now_ms))
+        .chain(recording)
+        .min()
+    }
+
     pub fn now_ms(&self) -> u64 {
         self.now_ms
     }

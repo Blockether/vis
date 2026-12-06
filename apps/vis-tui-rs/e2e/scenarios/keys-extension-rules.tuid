@@ -1,0 +1,19 @@
+# The exact case wins, then lower case is the fallback. Refused keys cannot run.
+clock 1796531443283
+wait-text "#c55b6250" 120000
+wait-text "Key bindings z, g, 2: the key is taken" 60000
+snap refusals
+keys C-x e p
+wait-text "Lower case action" 15000
+snap case-and-refusals
+keys Z
+wait-text "Upper case ran" 15000
+snap exact-upper
+tick 100
+keys C-x e p z
+wait-text "Lower case ran" 15000
+snap first-wins
+tick 100
+keys C-x e p A
+wait-text "Lower fallback ran" 15000
+snap lower-fallback

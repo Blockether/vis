@@ -146,6 +146,7 @@ pub struct Modal {
     pub host: HostOptions,
     /// Scope to the pane's columns. The shell can update this after a resize.
     pub columns: Option<(u16, u16)>,
+    pub(crate) keep_sidebar: bool,
 }
 
 impl Modal {
@@ -156,10 +157,11 @@ impl Modal {
             dialog,
             host: HostOptions::default(),
             columns: None,
+            keep_sidebar: false,
         }
     }
 
-    fn area(&self, area: Rect) -> Rect {
+    pub(crate) fn area(&self, area: Rect) -> Rect {
         self.columns.map_or(area, |(x, width)| {
             area.intersection(Rect::new(x, area.y, width, area.height))
         })
@@ -193,6 +195,15 @@ pub struct DialogsState {
 impl DialogsState {
     pub fn top(&self) -> Option<&Modal> {
         self.stack.last()
+    }
+    pub(crate) fn top_mut(&mut self) -> Option<&mut Modal> {
+        self.stack.last_mut()
+    }
+
+    pub fn set_title(&mut self, id: &str, title: String) {
+        if let Some(modal) = self.stack.iter_mut().rfind(|modal| modal.id == id) {
+            modal.title = title;
+        }
     }
     pub fn is_active(&self) -> bool {
         !self.stack.is_empty()
@@ -251,10 +262,6 @@ pub enum DialogsMsg {
         painted: Painted,
     },
     Resize(Rect),
-    SetColumns {
-        id: String,
-        columns: Option<(u16, u16)>,
-    },
     RefreshText {
         id: String,
         lines: Vec<String>,
@@ -287,11 +294,6 @@ pub fn update(state: &mut DialogsState, message: DialogsMsg) -> Vec<Effect> {
             return route_key(state, Key::Pointer(pointer));
         }
         DialogsMsg::Resize(area) => state.area = area,
-        DialogsMsg::SetColumns { id, columns } => {
-            if let Some(modal) = state.stack.iter_mut().rfind(|m| m.id == id) {
-                modal.columns = columns;
-            }
-        }
         DialogsMsg::RefreshText { id, lines } => {
             if let Some(Dialog::Text(view)) = state
                 .stack
@@ -427,27 +429,56 @@ pub fn render_with(
     palette: &dyn Palette,
     mut custom: impl FnMut(&Modal, Layout, &mut Buffer, &dyn Palette) -> Option<Position>,
 ) -> Option<Painted> {
-    let mut painted = None;
-    for modal in &state.stack {
-        let area = modal.area(area);
-        let host = modal.host;
-        let metrics = state.metrics;
-        let title = &modal.title;
-        painted = Some(match &modal.dialog {
-            Dialog::Picker(picker) => picker.render(area, buffer, title, host, metrics, palette),
-            Dialog::Input(input) => input.render(area, buffer, title, host, metrics, palette),
-            Dialog::Confirm(confirm) => confirm.render(area, buffer, title, host, metrics, palette),
-            Dialog::Text(view) => view.render(area, buffer, title, host, metrics, palette),
-            Dialog::Table(table) => table.render(area, buffer, title, host, metrics, palette),
-            Dialog::Sessions(picker) => picker.render(area, buffer, title, host, metrics, palette),
-            Dialog::Transient(band) => band.render(area, buffer, title, host, metrics, palette),
-            Dialog::Custom => {
-                let layout = render_dialog_host(area, buffer, title, host, metrics, palette);
-                Painted::with(layout, custom(modal, layout, buffer, palette))
-            }
-        });
+    state
+        .stack
+        .iter()
+        .map(|modal| render_layer(area, buffer, modal, state.metrics, palette, &mut custom))
+        .last()
+}
+
+/// Paint the top dialog over a feature that already drew its own surface.
+pub(crate) fn render_top(
+    area: Rect,
+    buffer: &mut Buffer,
+    state: &DialogsState,
+    palette: &dyn Palette,
+) -> Option<Painted> {
+    state.top().map(|modal| {
+        render_layer(
+            area,
+            buffer,
+            modal,
+            state.metrics,
+            palette,
+            &mut |_, _, _, _| None,
+        )
+    })
+}
+
+fn render_layer(
+    area: Rect,
+    buffer: &mut Buffer,
+    modal: &Modal,
+    metrics: Metrics,
+    palette: &dyn Palette,
+    custom: &mut impl FnMut(&Modal, Layout, &mut Buffer, &dyn Palette) -> Option<Position>,
+) -> Painted {
+    let area = modal.area(area);
+    let host = modal.host;
+    let title = &modal.title;
+    match &modal.dialog {
+        Dialog::Picker(picker) => picker.render(area, buffer, title, host, metrics, palette),
+        Dialog::Input(input) => input.render(area, buffer, title, host, metrics, palette),
+        Dialog::Confirm(confirm) => confirm.render(area, buffer, title, host, metrics, palette),
+        Dialog::Text(view) => view.render(area, buffer, title, host, metrics, palette),
+        Dialog::Table(table) => table.render(area, buffer, title, host, metrics, palette),
+        Dialog::Sessions(picker) => picker.render(area, buffer, title, host, metrics, palette),
+        Dialog::Transient(band) => band.render(area, buffer, title, host, metrics, palette),
+        Dialog::Custom => {
+            let layout = render_dialog_host(area, buffer, title, host, metrics, palette);
+            Painted::with(layout, custom(modal, layout, buffer, palette))
+        }
     }
-    painted
 }
 
 /// An optional snapshot for hosts that repaint only part of the frame. Restore the

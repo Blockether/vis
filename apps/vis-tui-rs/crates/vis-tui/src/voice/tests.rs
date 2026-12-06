@@ -204,10 +204,12 @@ fn capture_cancellation_and_transcription_failure_release_the_state() {
     );
     notify(&effects, "Voice failed: gateway unavailable", Level::Error);
     assert_eq!(state.status().unwrap().text, "○ Voice failed");
+    assert_eq!(state.next_tick_ms(), Some(3000));
     update(&mut state, VoiceMsg::Tick(2999));
     assert!(state.status().is_some());
     update(&mut state, VoiceMsg::Tick(3000));
     assert!(state.status().is_none());
+    assert_eq!(state.next_tick_ms(), None);
     start(&mut state, original);
 }
 

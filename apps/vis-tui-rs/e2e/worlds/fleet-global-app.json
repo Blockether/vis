@@ -163,16 +163,19 @@
             "data": "\n"
           },
           {
-            "at_ms": 3500,
-            "data": "event: view.open\ndata: {\"schema\":1,\"kind\":\"live\",\"seq\":1,\"ts\":1796514918137,\"type\":\"view.open\",\"view\":{\"seq\":1,\"channel_ids\":[\"tui\",\"app\"],\"key\":\"19e69109-8aa4-4ebe-8dfe-5326bbc0ccf6\",\"placement\":\"attachment\",\"id\":\"4cc8de53-8819-49d4-abb1-a1a0b1b349d8\",\"extension\":\"sdk-lease/a\",\"scope\":\"global\",\"title\":\"SDK view\",\"created_at\":1796504133615,\"timeout_ms\":0,\"is_summary\":true},\"scope\":\"fleet\"}\n\n"
+            "at_ms": 0,
+            "data": "event: view.open\ndata: {\"schema\":1,\"kind\":\"live\",\"seq\":1,\"ts\":1796514918137,\"type\":\"view.open\",\"view\":{\"seq\":1,\"channel_ids\":[\"tui\",\"app\"],\"key\":\"19e69109-8aa4-4ebe-8dfe-5326bbc0ccf6\",\"placement\":\"attachment\",\"id\":\"4cc8de53-8819-49d4-abb1-a1a0b1b349d8\",\"extension\":\"sdk-lease/a\",\"scope\":\"global\",\"title\":\"SDK view\",\"created_at\":1796504133615,\"timeout_ms\":0,\"is_summary\":true},\"scope\":\"fleet\"}\n\n",
+            "after_step": 1
           },
           {
-            "at_ms": 12500,
-            "data": "event: view.patch\ndata: {\"schema\":1,\"kind\":\"live\",\"seq\":2,\"ts\":1796514927137,\"type\":\"view.patch\",\"first_seq\":2,\"patch\":{\"view_id\":\"4cc8de53-8819-49d4-abb1-a1a0b1b349d8\",\"seq\":2,\"ops\":[{\"op\":\"set\",\"node_id\":\"go\",\"label\":\"Run again\"}]},\"scope\":\"fleet\"}\n\n"
+            "at_ms": 0,
+            "data": "event: view.patch\ndata: {\"schema\":1,\"kind\":\"live\",\"seq\":2,\"ts\":1796514927137,\"type\":\"view.patch\",\"first_seq\":2,\"patch\":{\"view_id\":\"4cc8de53-8819-49d4-abb1-a1a0b1b349d8\",\"seq\":2,\"ops\":[{\"op\":\"set\",\"node_id\":\"go\",\"label\":\"Run again\"}]},\"scope\":\"fleet\"}\n\n",
+            "after_step": 2
           },
           {
-            "at_ms": 23000,
-            "data": "event: view.close\ndata: {\"schema\":1,\"kind\":\"live\",\"seq\":3,\"ts\":1796514937637,\"type\":\"view.close\",\"view_id\":\"4cc8de53-8819-49d4-abb1-a1a0b1b349d8\",\"result\":{\"reason\":\"closed\"},\"scope\":\"fleet\"}\n\n"
+            "at_ms": 0,
+            "data": "event: view.close\ndata: {\"schema\":1,\"kind\":\"live\",\"seq\":3,\"ts\":1796514937637,\"type\":\"view.close\",\"view_id\":\"4cc8de53-8819-49d4-abb1-a1a0b1b349d8\",\"result\":{\"reason\":\"closed\"},\"scope\":\"fleet\"}\n\n",
+            "after_step": 3
           }
         ],
         "closed": false

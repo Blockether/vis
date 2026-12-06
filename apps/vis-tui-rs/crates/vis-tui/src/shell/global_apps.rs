@@ -7,8 +7,7 @@ use crate::{
     network::{Feature, FleetAction},
     state::{App, Message},
 };
-use crossterm::event::{Event, KeyEventKind, MouseButton, MouseEventKind};
-use ratatui::layout::Position;
+use crossterm::event::{Event, KeyEventKind};
 use serde_json::{Value, json};
 
 pub(super) const PICKER: &str = "global-app-picker";
@@ -71,18 +70,11 @@ impl Runtime {
         })
     }
 
-    pub(super) fn global_app_input(&mut self, event: Event) -> Input {
+    pub(super) fn global_app_input(&mut self, event: Event, count: i32) -> Input {
         let msg = match event {
             Event::Key(key) if key.kind != KeyEventKind::Release => AppsMsg::Key(key),
             Event::Paste(text) => AppsMsg::Paste(text),
-            Event::Mouse(mouse) => match mouse.kind {
-                MouseEventKind::Down(MouseButton::Left) => {
-                    AppsMsg::Click(Position::new(mouse.column, mouse.row))
-                }
-                MouseEventKind::ScrollUp => AppsMsg::Scroll(-3),
-                MouseEventKind::ScrollDown => AppsMsg::Scroll(3),
-                _ => return Input::default(),
-            },
+            Event::Mouse(mouse) => AppsMsg::Pointer(mouse, count),
             _ => return Input::default(),
         };
         self.update_global_app(msg)
@@ -147,6 +139,16 @@ impl Runtime {
                         std::process::id(),
                         self.global_app.now_ms
                     ))));
+                }
+                Effect::EditField(node) => {
+                    if let Some(view) = self
+                        .global_app
+                        .view
+                        .as_ref()
+                        .and_then(|view| view["id"].as_str())
+                    {
+                        self.edit_app_text(None, view.into(), &node);
+                    }
                 }
                 Effect::Copy(text) => input.copy = Some(text),
                 Effect::OpenLink(url) => input.requests.push(Feature::OpenTarget(url)),
@@ -250,12 +252,12 @@ mod tests {
         app.reduce(Message::FleetAppFrame(
             json!({"kind":"live", "type":"view.open", "view":view}),
         ));
-        runtime.command(&app, &mut Default::default(), "session-apps");
+        runtime.command(&app, &mut Default::default(), "session-apps", false);
         assert_eq!(runtime.dialogs.top().unwrap().id, PICKER);
-        let input = runtime.overlay_input(Event::Key(KeyEvent::new(
-            KeyCode::Enter,
-            KeyModifiers::NONE,
-        )));
+        let input = runtime.overlay_input(
+            Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            0,
+        );
         assert!(
             matches!(input.messages.as_slice(), [Message::ReadFleetApp { id, whole: true,.. }] if id == "global")
         );
@@ -270,6 +272,48 @@ mod tests {
             runtime.global_app.notice.as_deref(),
             Some("That control is disabled")
         );
+    }
+
+    #[test]
+    fn fleet_text_field_submits_one_change_and_refreshes() {
+        let mut runtime = Runtime::default();
+        let node = json!({"id":"handle", "type":"plaintext", "label":"Contact handle"});
+        runtime.choose_global_app(json!({"id":"global", "seq":1, "nodes":[node]}));
+        apps::update(
+            &mut runtime.global_app,
+            AppsMsg::Resize {
+                area: ratatui::layout::Rect::new(0, 0, 120, 40),
+                metrics: Default::default(),
+            },
+        );
+        runtime.global_app_input(
+            Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            1,
+        );
+        assert_eq!(
+            runtime.dialogs.top().unwrap().id,
+            crate::shell::app_field::ID
+        );
+        runtime.overlay_input(Event::Paste("reader@example.test".into()), 0);
+        let input = runtime.overlay_input(
+            Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            0,
+        );
+        assert!(
+            matches!(input.requests.as_slice(), [Feature::FleetAppAction {
+                id, kind: FleetAction::Run, body
+            }] if id == "global" && *body == json!({
+                "action":"change", "node_id":"handle", "value":"reader@example.test"
+            }))
+        );
+        let input = runtime.global_action_reply(
+            "global".into(),
+            FleetAction::Run,
+            json!({"is_accepted":true,"seq":2}),
+        );
+        assert!(matches!(input.messages.as_slice(), [Message::ReadFleetApp {
+            id, whole: false, ..
+        }] if id == "global"));
     }
 
     #[test]

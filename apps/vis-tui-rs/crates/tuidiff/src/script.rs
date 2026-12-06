@@ -1,4 +1,4 @@
-use crate::terminal::Terminal;
+use crate::terminal::{Mark, Terminal};
 use crate::{clock::Clock, grid};
 use anyhow::{Context, Result, bail, ensure};
 use std::{
@@ -13,14 +13,18 @@ enum Step {
     Clock(i64),
     Tick(u32),
     Release(u32),
-    WaitText(String, Duration),
+    WaitText(String, bool, Duration),
+    WaitAt(Mark, Duration),
     WaitIdle(Duration),
+    WaitExit(u32, Duration),
     Keys(Vec<String>),
     Paste(String),
+    Send(Vec<u8>),
     Mouse(String, u16, u16),
+    ClickMarker(char),
     Resize(u16, u16),
     Sleep(Duration),
-    Snap(String),
+    Snap(String, Vec<Mark>),
 }
 
 pub struct Script {
@@ -33,6 +37,25 @@ fn duration(value: &str) -> Result<Duration> {
     Ok(Duration::from_millis(
         value.parse::<u32>().context("invalid milliseconds")?.into(),
     ))
+}
+
+fn wait_timeout(fields: &[&str]) -> Result<Duration> {
+    match fields {
+        [] => Ok(Duration::from_secs(60)),
+        [ms] => duration(ms),
+        _ => bail!("expected one optional timeout"),
+    }
+}
+
+fn mark(row: &str, col: &str, text: &str) -> Result<Mark> {
+    let (row, col) = (row.parse::<i16>()?, col.parse::<u16>()?);
+    ensure!(row != 0 && col != 0, "positions are one-based");
+    ensure!(!text.is_empty(), "a position needs text");
+    Ok(Mark {
+        row,
+        col,
+        text: text.to_owned(),
+    })
 }
 
 fn step(fields: &[&str]) -> Result<Step> {
@@ -48,28 +71,49 @@ fn step(fields: &[&str]) -> Result<Step> {
             Step::Tick(millis)
         }
         ["release", step] => Step::Release(step.parse().context("invalid replay step")?),
-        ["wait-text", text] => Step::WaitText((*text).to_owned(), Duration::from_secs(60)),
-        ["wait-text", text, timeout] => Step::WaitText((*text).to_owned(), duration(timeout)?),
+        [op @ ("wait-text" | "wait-gone"), text, timeout @ ..] => Step::WaitText(
+            (*text).to_owned(),
+            *op == "wait-text",
+            wait_timeout(timeout)?,
+        ),
+        ["wait-at", row, col, text, timeout @ ..] => {
+            Step::WaitAt(mark(row, col, text)?, wait_timeout(timeout)?)
+        }
         ["wait-idle", ms] => Step::WaitIdle(duration(ms)?),
+        ["wait-exit", code, ms] => Step::WaitExit(code.parse()?, duration(ms)?),
         ["keys", more @ ..] if !more.is_empty() => {
             Step::Keys(more.iter().map(|s| (*s).into()).collect())
         }
         ["paste", text] => Step::Paste((*text).to_owned()),
+        ["send-hex", bytes @ ..] if !bytes.is_empty() => Step::Send(
+            bytes
+                .iter()
+                .map(|b| u8::from_str_radix(b, 16))
+                .collect::<Result<_, _>>()?,
+        ),
+        ["mouse", "click-marker", glyph] => Step::ClickMarker(glyph.parse()?),
         [
             "mouse",
-            op @ ("click" | "wheel" | "wheel-up" | "wheel-down"),
+            op @ ("click" | "press" | "drag" | "release" | "move" | "wheel" | "wheel-up"
+            | "wheel-down"),
             row,
             col,
         ] => Step::Mouse((*op).to_owned(), row.parse()?, col.parse()?),
         ["resize", cols, rows] => Step::Resize(cols.parse()?, rows.parse()?),
         ["sleep", ms] => Step::Sleep(duration(ms)?),
-        ["snap", name]
+        ["snap", name, markers @ ..]
             if !name.is_empty()
                 && name
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')) =>
         {
-            Step::Snap((*name).to_owned())
+            let (triples, remainder) = markers.as_chunks::<3>();
+            ensure!(remainder.is_empty(), "expected ROW COL TEXT for each mark");
+            let marks = triples
+                .iter()
+                .map(|[row, col, text]| mark(row, col, text))
+                .collect::<Result<_>>()?;
+            Step::Snap((*name).to_owned(), marks)
         }
         _ => bail!("invalid script step"),
     })
@@ -104,7 +148,7 @@ impl Script {
                         clock_epoch = Some(*epoch);
                     }
                     Step::Tick(_) => ensure!(clock_epoch.is_some(), "tick requires a clock"),
-                    Step::Snap(name) => {
+                    Step::Snap(name, _) => {
                         ensure!(snaps.insert(name.clone()), "duplicate snap {name}")
                     }
                     _ => {}
@@ -114,7 +158,19 @@ impl Script {
             .with_context(|| format!("{}:{}", path.display(), index + 1))?;
             steps.push((index + 1, next));
         }
-        ensure!(!snaps.is_empty(), "{} has no snapshots", path.display());
+        let exits = matches!(steps.last(), Some((_, Step::WaitExit(..))));
+        ensure!(
+            !snaps.is_empty() || exits,
+            "{} has no snapshots or exit check",
+            path.display()
+        );
+        ensure!(
+            !steps
+                .iter()
+                .take(steps.len().saturating_sub(1))
+                .any(|(_, step)| matches!(step, Step::WaitExit(..))),
+            "wait-exit must be the final step"
+        );
         Ok(Self {
             path: path.to_owned(),
             steps,
@@ -148,16 +204,29 @@ impl Script {
                     .as_deref_mut()
                     .context("missing test clock")
                     .and_then(|clock| clock.tick(*ms, terminal)),
-                Step::WaitText(text, timeout) => terminal.wait_text(text, *timeout),
+                Step::WaitText(text, present, timeout) => {
+                    terminal.wait_text(text, *present, *timeout)
+                }
+                Step::WaitAt(mark, timeout) => {
+                    terminal.wait_marks(std::slice::from_ref(mark), *timeout)
+                }
                 Step::WaitIdle(quiet) => terminal.wait_idle(*quiet),
+                Step::WaitExit(code, timeout) => terminal.wait_exit(*code, *timeout),
                 Step::Keys(keys) => terminal.keys(keys),
                 Step::Paste(text) => terminal.paste(text),
+                Step::Send(bytes) => terminal.send(bytes),
                 Step::Mouse(op, row, col) => terminal.mouse(op, *row, *col),
+                Step::ClickMarker(ch) => terminal.click_marker(*ch),
                 Step::Resize(cols, rows) => terminal.resize(*cols, *rows),
                 Step::Sleep(time) => terminal.pump_for(*time),
-                Step::Snap(name) => terminal
-                    .pump_for(Duration::ZERO)
-                    .and_then(|()| grid::snapshot(terminal, &self.path, name, out)),
+                Step::Snap(name, marks) => {
+                    let ready = if marks.is_empty() {
+                        terminal.pump_for(Duration::ZERO)
+                    } else {
+                        terminal.wait_marks(marks, Duration::from_secs(60))
+                    };
+                    ready.and_then(|()| grid::snapshot(terminal, &self.path, name, out))
+                }
             };
             if let Err(error) = result {
                 // Preserve diagnostics without producing a golden for a failed step.
@@ -252,7 +321,18 @@ mod tests {
     #[test]
     fn script_checks_arguments_and_snapshot_names() {
         assert!(step(&["snap", "../outside"]).is_err());
+        assert!(step(&["snap", "state", "2", "1"]).is_err());
+        assert!(step(&["wait-at", "0", "1", "title"]).is_err());
         assert!(step(&["wait-idle", "-1"]).is_err());
+        assert_eq!(
+            step(&["wait-gone", "Notice", "2000"]).unwrap(),
+            Step::WaitText("Notice".into(), false, Duration::from_secs(2))
+        );
+        assert_eq!(
+            step(&["wait-exit", "0", "3000"]).unwrap(),
+            Step::WaitExit(0, Duration::from_secs(3))
+        );
+        assert!(step(&["wait-exit", "-1", "3000"]).is_err());
         assert_eq!(
             step(&["resize", "120", "40"]).unwrap(),
             Step::Resize(120, 40)

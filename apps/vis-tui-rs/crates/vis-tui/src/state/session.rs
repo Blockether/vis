@@ -48,10 +48,12 @@ pub struct SessionState {
     pub queue: QueueState,
     pub active_turn: Option<ActiveTurn>,
     pub team: TeamState,
+    pub subagents_enabled: bool,
     pub tasks: TaskState,
     pub views: ViewsState,
     pub group_id: Option<String>,
     pub project_id: Option<String>,
+    pub workspace_root: Option<String>,
     pub archived: bool,
     pub group_archived: bool,
     pub goal: Option<String>,
@@ -59,6 +61,7 @@ pub struct SessionState {
     pub provider_limits: BTreeMap<String, Value>,
     pub slashes: Value,
     pub workspace: Value,
+    pub keybindings: Vec<Value>,
     pub notice: Option<String>,
     pub turns: Vec<Turn>,
     pub has_older: bool,
@@ -86,6 +89,8 @@ pub struct SessionState {
     limits_revision: BTreeMap<String, u64>,
     limits_poll: Option<(String, u64)>,
     model_revision: u64,
+    subagents_revision: u64,
+    extension_revision: u64,
     attachment_words: BTreeMap<String, (i64, Vec<Value>)>,
     attachment_requests: BTreeMap<String, i64>,
     queue_deletes: BTreeMap<String, (usize, QueueRow)>,
@@ -108,10 +113,12 @@ impl SessionState {
             queue: QueueState::default(),
             active_turn: None,
             team: TeamState::default(),
+            subagents_enabled: false,
             tasks: TaskState::default(),
             views: ViewsState::default(),
             group_id: None,
             project_id: None,
+            workspace_root: None,
             archived: false,
             group_archived: false,
             goal: None,
@@ -119,6 +126,7 @@ impl SessionState {
             provider_limits: BTreeMap::new(),
             slashes: Value::Null,
             workspace: Value::Null,
+            keybindings: Vec::new(),
             notice: None,
             turns: Vec::new(),
             has_older: false,
@@ -144,6 +152,8 @@ impl SessionState {
             limits_revision: BTreeMap::new(),
             limits_poll: None,
             model_revision: 0,
+            subagents_revision: 0,
+            extension_revision: 0,
             attachment_words: BTreeMap::new(),
             attachment_requests: BTreeMap::new(),
             queue_deletes: BTreeMap::new(),
@@ -170,6 +180,9 @@ impl SessionState {
         let Some(row) = data.as_object() else {
             return;
         };
+        if let Some(value) = row.get("workspace") {
+            self.workspace_root = string(&value["root"]);
+        }
         if let Some(value) = row.get("agent") {
             self.agent_is_subagent = value["role"] == "subagent";
         }
@@ -188,6 +201,9 @@ impl SessionState {
         }
         if let Some(value) = row.get("project_id") {
             self.project_id = string(value);
+        }
+        if let Some(value) = row.get("workspace") {
+            self.workspace_root = string(&value["root"]);
         }
         if let Some(value) = row.get("goal") {
             self.goal = string(value);
@@ -288,6 +304,23 @@ impl SessionState {
             self.send(out, SessionRequest::DrainIdle);
         }
         self.refresh_extensions(out);
+        self.refresh_subagents(out);
+    }
+
+    pub(crate) fn refresh_subagents(&mut self, out: &mut Update) {
+        self.subagents_revision = self.subagents_revision.wrapping_add(1);
+        self.send(
+            out,
+            SessionRequest::Subagents {
+                revision: self.subagents_revision,
+            },
+        );
+    }
+
+    pub fn thinking_summary_available(&self) -> bool {
+        self.model
+            .as_ref()
+            .is_some_and(|model| model["thinking_summary"].is_boolean())
     }
 
     pub(crate) fn refresh_extensions(&mut self, out: &mut Update) {
@@ -298,7 +331,21 @@ impl SessionState {
                 revision: self.model_revision,
             },
         );
-        self.send(out, SessionRequest::Slashes);
+        self.extension_revision = self.extension_revision.wrapping_add(1);
+        self.slashes = Value::Null;
+        self.history.saveable.clear();
+        self.send(
+            out,
+            SessionRequest::Slashes {
+                revision: self.extension_revision,
+            },
+        );
+        self.send(
+            out,
+            SessionRequest::Keybindings {
+                revision: self.extension_revision,
+            },
+        );
     }
 
     fn cancel_task(&mut self, id: String, out: &mut Update) {
@@ -318,6 +365,11 @@ impl SessionState {
 
     pub(crate) fn action(&mut self, action: SessionMsg, out: &mut Update) {
         match action {
+            SessionMsg::ToggleThinkingSummary => {
+                if self.thinking_summary_available() {
+                    self.send(out, SessionRequest::ToggleThinkingSummary);
+                }
+            }
             SessionMsg::SetDraft(draft) => {
                 self.draft = draft;
                 self.history.finish_recall();
@@ -348,9 +400,35 @@ impl SessionState {
                 }
             }
             SessionMsg::Metadata(data) => self.metadata(&data),
+            SessionMsg::Model(model) => {
+                self.model_revision = self.model_revision.wrapping_add(1);
+                self.model = Some(model);
+            }
             SessionMsg::Queue(msg) => self.queue_action(msg, out),
-            SessionMsg::Submit { client_id, now_ms } => self.submit(client_id, now_ms, out),
+            SessionMsg::Submit { client_id, now_ms } => self.submit(client_id, now_ms, None, out),
+            SessionMsg::SubmitCommand {
+                text,
+                client_id,
+                now_ms,
+            } => {
+                self.submit(
+                    client_id,
+                    now_ms,
+                    Some(Draft {
+                        text,
+                        ..Draft::default()
+                    }),
+                    out,
+                );
+            }
             SessionMsg::Cancel { now_ms } => self.cancel(now_ms, out),
+            SessionMsg::TaskStopPending { id, pending } => {
+                if pending && self.tasks.rows.iter().any(|row| row["id"] == id) {
+                    self.tasks.pending.insert(id);
+                } else {
+                    self.tasks.pending.remove(&id);
+                }
+            }
             SessionMsg::CancelTask(id) => self.cancel_task(id, out),
             SessionMsg::StopAllTasks(mut ids) => {
                 ids.extend(
@@ -387,6 +465,9 @@ impl SessionState {
         let durable = matches!(
             msg,
             QueueMsg::ToggleDelivery(_)
+                | QueueMsg::ToggleDeliveryFor(_)
+                | QueueMsg::DeliverSelected(_)
+                | QueueMsg::SetFocusedDelivery(_)
                 | QueueMsg::SendNow
                 | QueueMsg::Edit(_)
                 | QueueMsg::EditSelected
@@ -424,23 +505,27 @@ impl SessionState {
         }
     }
 
-    fn submit(&mut self, client_id: String, now: u64, out: &mut Update) {
-        if !self.draft.is_dirty() || client_id.is_empty() {
+    fn submit(&mut self, client_id: String, now: u64, bare: Option<Draft>, out: &mut Update) {
+        let draft = bare.as_ref().unwrap_or(&self.draft);
+        if !draft.is_dirty() || client_id.is_empty() {
             return;
         }
         if self.cancelling() {
             self.notice = Some("Wait for the cancel to finish.".into());
             return;
         }
-        if self.queue.duplicate(&self.draft, now) {
+        if self.queue.duplicate(draft, now) {
             self.notice = Some("This message is already queued.".into());
             return;
         }
-        let draft = std::mem::take(&mut self.draft);
-        self.history.finish_recall();
-        if self.history_enabled() {
-            self.history.remember(&draft.text);
-        }
+        let draft = bare.unwrap_or_else(|| {
+            let draft = std::mem::take(&mut self.draft);
+            self.history.finish_recall();
+            if self.history_enabled() {
+                self.history.remember(&draft.text);
+            }
+            draft
+        });
         let command = self.is_command(&draft.text);
         let row = QueueRow {
             client_id: Some(client_id.clone()),
@@ -471,14 +556,21 @@ impl SessionState {
 
     fn is_command(&self, text: &str) -> bool {
         let trimmed = text.trim_start();
-        let token = trimmed.split_whitespace().next().unwrap_or_default();
         let bash = trimmed
             .strip_prefix('!')
             .is_some_and(|tail| !tail.trim_start_matches('&').trim().is_empty());
         bash || array(&self.slashes["commands"]).iter().any(|command| {
-            command["name"]
-                .as_str()
-                .is_some_and(|name| token == name || token.strip_prefix('/') == Some(name))
+            let name = crate::composer::suggest::command_name(command);
+            trimmed.strip_prefix('/').is_some_and(|rest| {
+                !name.is_empty()
+                    && rest.get(..name.len()).is_some_and(|head| {
+                        head.eq_ignore_ascii_case(name)
+                            && rest[name.len()..]
+                                .chars()
+                                .next()
+                                .is_none_or(char::is_whitespace)
+                    })
+            })
         })
     }
 
@@ -849,11 +941,22 @@ impl SessionState {
             }
             EventAction::View(msg) => self.view(msg, out),
             EventAction::Model(model) => {
-                self.model_revision = self.model_revision.wrapping_add(1);
-                self.model = model["provider"]
-                    .as_str()
-                    .zip(model["model"].as_str())
-                    .map(|_| model.clone());
+                let current = self.model.as_ref();
+                if current.is_none_or(|current| {
+                    current["provider"] != model["provider"] || current["model"] != model["model"]
+                }) {
+                    self.model_revision = self.model_revision.wrapping_add(1);
+                    self.model = model["provider"]
+                        .as_str()
+                        .zip(model["model"].as_str())
+                        .map(|_| model.clone());
+                    self.send(
+                        out,
+                        SessionRequest::RefreshModel {
+                            revision: self.model_revision,
+                        },
+                    );
+                }
             }
             EventAction::AgentName(name) => {
                 self.agent_name_changed = true;
@@ -1270,14 +1373,68 @@ impl SessionState {
         self.send(out, SessionRequest::ProviderLimits { provider, revision });
     }
 
+    fn limits_deadline(&self, now: u64) -> Option<(&str, u64)> {
+        let provider = self.model.as_ref()?.get("provider")?.as_str()?;
+        self.focused.then(|| {
+            let at = self.limits_poll.as_ref().map_or(now, |(last, when)| {
+                if last == provider {
+                    when.saturating_add(LIMITS_REFRESH_MS)
+                } else {
+                    now
+                }
+            });
+            (provider, at)
+        })
+    }
+
+    fn repair_deadline(&self) -> Option<u64> {
+        self.repair_retry
+            .filter(|_| self.repair_in_flight.is_none())
+            .map(|(at, _)| at)
+    }
+
+    fn probe_deadline(&self, active: &ActiveTurn) -> Option<u64> {
+        if active.turn.id.is_none() {
+            return None;
+        }
+        Some(
+            active
+                .local_started_ms
+                .saturating_add(PROBE_ARM_MS)
+                .max(
+                    self.last_stream_ms
+                        .map_or(0, |at| at.saturating_add(STREAM_SILENCE_MS)),
+                )
+                .max(
+                    active
+                        .last_probe_ms
+                        .map_or(0, |at| at.saturating_add(PROBE_SPACING_MS)),
+                ),
+        )
+    }
+
+    pub(super) fn next_tick_ms(&self, now: u64) -> Option<u64> {
+        let turn = self.active_turn.as_ref().and_then(|active| {
+            if let Some(since) = active.cancelling_since_ms {
+                Some(since.saturating_add(CANCEL_RETRY_MS))
+            } else {
+                self.probe_deadline(active)
+            }
+        });
+        self.pending
+            .iter()
+            .map(|pending| pending.deadline)
+            .chain(turn)
+            .chain(self.repair_deadline())
+            .chain(self.limits_deadline(now).map(|(_, at)| at))
+            .min()
+    }
+
     pub(crate) fn tick(&mut self, now: u64, out: &mut Update) {
-        if self.focused
-            && let Some(provider) = self.model.as_ref().and_then(|m| string(&m["provider"]))
-            && self.limits_poll.as_ref().is_none_or(|(last, when)| {
-                last != &provider || now.saturating_sub(*when) >= LIMITS_REFRESH_MS
-            })
+        if let Some((provider, at)) = self.limits_deadline(now)
+            && now >= at
         {
-            self.read_provider_limits(provider, now, out);
+            self.read_provider_limits(provider.to_owned(), now, out);
         }
         if let Some((at, queue_only)) = self.repair_retry
             && now >= at
@@ -1295,6 +1452,11 @@ impl SessionState {
                 i += 1;
             }
         }
+        let probe_due = self
+            .active_turn
+            .as_ref()
+            .and_then(|active| self.probe_deadline(active))
+            .is_some_and(|at| now >= at);
         if let Some(active) = &mut self.active_turn {
             let generation = active.generation;
             if let Some(since) = active.cancelling_since_ms {
@@ -1323,15 +1485,7 @@ impl SessionState {
                         self.send(out, request);
                     }
                 }
-            } else if let Some(id) = active.turn.id.clone()
-                && now.saturating_sub(active.local_started_ms) >= PROBE_ARM_MS
-                && self
-                    .last_stream_ms
-                    .is_none_or(|last| now.saturating_sub(last) >= STREAM_SILENCE_MS)
-                && active
-                    .last_probe_ms
-                    .is_none_or(|last| now.saturating_sub(last) >= PROBE_SPACING_MS)
-            {
+            } else if probe_due && let Some(id) = active.turn.id.clone() {
                 active.last_probe_ms = Some(now);
                 self.send(
                     out,
@@ -1542,6 +1696,7 @@ impl SessionState {
                 if self.limits_revision.get(&provider) == Some(&revision)
                     && let Ok(data) = result
                 {
+                    let data = data.get("report").unwrap_or(&data).clone();
                     self.provider_limits.insert(provider, data);
                 }
             }
@@ -1552,8 +1707,36 @@ impl SessionState {
                     self.model = present(&data["model"]).or_else(|| present(&data["default"]));
                 }
             }
-            SessionRequest::Slashes => {
-                if let Ok(data) = result {
+            SessionRequest::Subagents { revision } => {
+                if revision == self.subagents_revision
+                    && let Ok(row) = result
+                {
+                    self.subagents_enabled = row["enabled"] == true;
+                }
+            }
+            SessionRequest::ToggleThinkingSummary => {
+                if let Ok(row) = result
+                    && let Some(enabled) =
+                        row["value"].as_bool().or_else(|| row["enabled"].as_bool())
+                    && let Some(model) = self
+                        .model
+                        .as_mut()
+                        .filter(|model| model["thinking_summary"].is_boolean())
+                {
+                    model["thinking_summary"] = Value::Bool(enabled);
+                }
+            }
+            SessionRequest::Keybindings { revision } => {
+                if revision == self.extension_revision
+                    && let Ok(Value::Array(rows)) = result
+                {
+                    self.keybindings = rows;
+                }
+            }
+            SessionRequest::Slashes { revision } => {
+                if revision == self.extension_revision
+                    && let Ok(data) = result
+                {
                     self.history.saveable = array(&data["commands"])
                         .into_iter()
                         .filter(|c| c["is_saveable"] == true || c["saveable"] == true)
@@ -1835,5 +2018,81 @@ fn merge_words(attachments: &mut [Value], words: &[Value]) {
         {
             row.extend(next.clone());
         }
+    }
+}
+
+#[cfg(test)]
+mod command_tests {
+    use super::*;
+
+    fn fixture() -> SessionState {
+        SessionState::new(Session {
+            id: "fixture".into(),
+            channel: Some("tui".into()),
+            title: None,
+            agent_name: String::new(),
+            turn_count: 0,
+            status: "idle".into(),
+            live: false,
+            created_at: None,
+            modified_at: None,
+            favorite_rank: None,
+            runtime_id: None,
+        })
+    }
+
+    #[test]
+    fn thinking_summary_toggle_uses_the_scoped_value_not_the_settings_catalog() {
+        let mut session = fixture();
+        let mut update = Update::default();
+        session.action(SessionMsg::ToggleThinkingSummary, &mut update);
+        assert!(update.effects.is_empty());
+
+        session.model =
+            Some(json!({"provider":"fixture", "model":"fixture", "thinking_summary":true}));
+        session.action(SessionMsg::ToggleThinkingSummary, &mut update);
+        assert!(matches!(update.effects.as_slice(), [Effect::Session {
+            id, request: SessionRequest::ToggleThinkingSummary, ..
+        }] if id == "fixture"));
+
+        for enabled in [false, true] {
+            let mut painted = Update::default();
+            session.response(
+                SessionRequest::ToggleThinkingSummary,
+                Ok(json!({"id":"thinking_summary", "value":enabled, "enabled":enabled})),
+                1,
+                &mut painted,
+            );
+            assert!(painted.repaint);
+            assert!(session.thinking_summary_available());
+            assert_eq!(session.model.as_ref().unwrap()["thinking_summary"], enabled);
+        }
+    }
+
+    #[test]
+    fn reload_discards_old_catalog_and_ignores_out_of_order_replies() {
+        let mut session = fixture();
+        let mut update = Update::default();
+        let old = json!({"commands":[{"name":"/old", "saveable":true}]});
+        let new = json!({"commands":[{"name":"/fixture inspect", "saveable":true}]});
+        session.refresh_extensions(&mut update);
+        let first = SessionRequest::Slashes { revision: 1 };
+        session.response(first.clone(), Ok(old.clone()), 1, &mut update);
+        assert!(session.is_command("/old argument"));
+        assert!(session.history.saveable.contains("/old"));
+        session.refresh_extensions(&mut update);
+        assert!(!session.is_command("/old"));
+        assert!(session.history.saveable.is_empty());
+        session.response(
+            SessionRequest::Slashes { revision: 2 },
+            Ok(new),
+            2,
+            &mut update,
+        );
+        session.response(first, Ok(old), 3, &mut update);
+        assert!(session.is_command("/fixture inspect explicit argument"));
+        assert!(!session.is_command("/fixture inspector"));
+        assert!(!session.is_command("/old"));
+        assert!(session.history.saveable.contains("/fixture inspect"));
     }
 }

@@ -128,7 +128,7 @@ pub(super) fn host(area: Rect, state: &AppsState, log: bool) -> HostOptions {
     HostOptions {
         content_width: Some(state.metrics.default_width(area.width)),
         content_height: Some(height),
-        region: (!log).then_some(Region { anchor_row: None }),
+        region: (!log || state.log_in_chat).then_some(Region { anchor_row: None }),
         ..HostOptions::default()
     }
 }
@@ -255,6 +255,14 @@ fn live_rows(state: &AppsState, node: &Value, cols: usize) -> Vec<Entry> {
     pane.disclosures.clone_from(&state.disclosures);
     if text(node, "type") == "canvas" {
         pane.expanded.insert(text(node, "id").into());
+        // In an app, a card that does not select starts a comment instead.
+        if !state
+            .view
+            .as_ref()
+            .is_some_and(|view| flag(view, "is_transient"))
+        {
+            pane.view["nodes"][0]["is_selectable"] = true.into();
+        }
     }
     layout::plan(&pane, cols, state.now_ms as i64)
         .rows
@@ -266,6 +274,7 @@ fn live_rows(state: &AppsState, node: &Value, cols: usize) -> Vec<Entry> {
 fn node_rows(state: &AppsState, node: &Value, cols: usize) -> Vec<Entry> {
     let id = text(node, "id");
     match text(node, "type") {
+        "plaintext" => text_field_rows(node, cols),
         "diff" => {
             let mut out = if items(node, "children").is_empty() {
                 Vec::new()
@@ -339,35 +348,38 @@ fn text_field_row(node: &Value, compact: bool) -> layout::Row {
     row
 }
 
+fn text_field_rows(node: &Value, cols: usize) -> Vec<Entry> {
+    let id = text(node, "id");
+    let mut label = layout::plain(id, text(node, "label"), layout::DEFAULT_FG, Modifier::BOLD);
+    label.control = Some(Control::Edit(id.to_owned()));
+    let mut rows = vec![label.into(), layout::Row::default().into()];
+    let description = text(node, "description");
+    if !description.is_empty() {
+        rows.extend(
+            word_wrap(description, cols)
+                .into_iter()
+                .map(|line| layout::plain(id, line, layout::HINT, Modifier::ITALIC).into()),
+        );
+        rows.push(layout::Row::default().into());
+    }
+    rows.extend([
+        text_field_row(node, false).into(),
+        layout::Row::default().into(),
+    ]);
+    rows
+}
+
 fn form_fields(state: &AppsState, nodes: &[Value], cols: usize) -> Vec<Entry> {
     let mut rows = Vec::new();
     for node in nodes
         .iter()
         .filter_map(|n| scrub(n, &BTreeSet::new(), &state.flipped))
     {
-        let mut batch = Vec::new();
-        if is_text_field(&node) {
-            let id = text(&node, "id");
-            let mut label =
-                layout::plain(id, text(&node, "label"), layout::DEFAULT_FG, Modifier::BOLD);
-            label.control = Some(Control::Edit(id.into()));
-            batch.extend([label.into(), layout::Row::default().into()]);
-            let description = text(&node, "description");
-            if !description.is_empty() {
-                batch.extend(
-                    word_wrap(description, cols)
-                        .into_iter()
-                        .map(|line| layout::plain(id, line, layout::HINT, Modifier::ITALIC).into()),
-                );
-                batch.push(layout::Row::default().into());
-            }
-            batch.extend([
-                text_field_row(&node, false).into(),
-                layout::Row::default().into(),
-            ]);
+        let batch = if is_text_field(&node) {
+            text_field_rows(&node, cols)
         } else {
-            batch.extend(node_rows(state, &node, cols));
-        }
+            node_rows(state, &node, cols)
+        };
         if !batch.is_empty() {
             if !rows.is_empty() {
                 rows.extend((0..3).map(|_| layout::Row::default().into()));

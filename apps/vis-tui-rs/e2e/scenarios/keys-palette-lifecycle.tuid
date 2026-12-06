@@ -1,0 +1,43 @@
+# Switch from the palette, then fork, archive and delete with slash aliases.
+wait-text "Scratch pad" 120000
+wait-idle 500
+keys C-x p
+wait-text "Command Palette" 45000
+keys "Switch Session"
+wait-text "Open another session" 45000
+keys Enter
+wait-text "Audit the sample" 45000
+wait-idle 400
+snap switch-session
+keys Down
+wait-idle 600
+keys Enter
+wait-text "#0d3140a1" 45000
+wait-text "Sample result" 45000
+wait-idle 1200
+paste "/fork-session "
+keys Enter
+wait-text "Audit the sample (fork)" 45000
+wait-idle 1800
+snap forked-tab
+paste "/archive-session "
+keys Enter
+wait-text "Archived session" 45000
+wait-gone "Archived session" 45000
+wait-idle 300
+snap archived-session
+paste "/archive-session "
+keys Enter
+wait-text "Unarchived session" 45000
+wait-gone "Unarchived session" 45000
+wait-idle 300
+snap unarchived-session
+paste "/delete-session "
+keys Enter
+wait-text "Permanently delete this session?" 45000
+keys Enter
+wait-text "Deleted session" 45000
+wait-text "#c55b6250" 45000
+wait-gone "Deleted session" 45000
+wait-idle 300
+snap deleted-session

@@ -40,7 +40,7 @@ pub struct Options<'a> {
     pub max_lines: Option<usize>,
     pub highlighter: &'a dyn Highlighter,
     pub diagram: Option<&'a dyn Diagram>,
-    pub opaque_fence: Option<&'a str>,
+    pub opaque_fences: &'a [&'a str],
 }
 
 impl Default for Options<'_> {
@@ -54,7 +54,7 @@ impl Default for Options<'_> {
             max_lines: None,
             highlighter: &Plain,
             diagram: None,
-            opaque_fence: None,
+            opaque_fences: &[],
         }
     }
 }
@@ -113,6 +113,12 @@ pub struct LinkSpan {
     pub url: Arc<str>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpaqueFence {
+    pub language: String,
+    pub body: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Line {
     pub runs: Vec<Inline>,
@@ -122,7 +128,7 @@ pub struct Line {
     pub list_indent: usize,
     pub diff: Diff,
     pub table_links: Vec<LinkSpan>,
-    pub fence_body: Option<String>,
+    pub opaque_fence: Option<OpaqueFence>,
 }
 
 impl Line {
@@ -144,7 +150,7 @@ impl Line {
         spans
     }
     fn blank(&self) -> bool {
-        self.fence_body.is_none() && self.runs.iter().all(|r| blank(&r.text))
+        self.opaque_fence.is_none() && self.runs.iter().all(|r| blank(&r.text))
     }
 }
 
@@ -457,9 +463,12 @@ impl Walker<'_> {
                         }
                     })
                     .collect();
-                if Some(language.as_str()) == self.0.opaque_fence && !*open {
+                if self.0.opaque_fences.contains(&language.as_str()) && !*open {
                     vec![Line {
-                        fence_body: Some(src),
+                        opaque_fence: Some(OpaqueFence {
+                            language: language.clone(),
+                            body: src,
+                        }),
                         ..Line::default()
                     }]
                 } else {

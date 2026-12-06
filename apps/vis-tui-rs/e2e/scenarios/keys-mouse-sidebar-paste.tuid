@@ -1,0 +1,12 @@
+# A focused rail without a text field does not send a paste to chat.
+wait-text "Scratch pad" 120000
+wait-idle 500
+snap sidebar-paste-before
+keys C-x b w
+wait-text "Projects" 15000
+paste "Draft while the rail has focus"
+mouse click 38 64
+wait-idle 300
+keys C-x b w
+wait-idle 500
+snap sidebar-paste-after

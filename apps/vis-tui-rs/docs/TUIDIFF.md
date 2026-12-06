@@ -26,6 +26,10 @@ positions. A missing snap or a cell difference exits nonzero. Use an empty
 output directory for each run. A failed step writes `failure.txt` with the last
 screen, not a golden for that step.
 
+Add `--raw FILE` to save the PTY output bytes read by the scenario. The file
+must not exist. Set `TUIDIFF_RAW_OUTPUT=1` with the replay scripts to write
+`terminal.raw` in the output folder. Do not capture a private session.
+
 The emulator is Alacritty Terminal. `vt100` 0.18 handles indexed and RGB colors,
 wide characters and the alternate screen, but does not keep cell strikeout.
 Alacritty keeps strikeout and the reverse flag. It does not expose a per-cell
@@ -43,18 +47,24 @@ contains only ASCII letters, digits, hyphens, and underscores.
 | Step | Effect |
 | --- | --- |
 | `wait-text "text" [timeout-ms]` | Wait for exact visible text. The default timeout is 60 seconds. |
+| `wait-gone "text" [timeout-ms]` | Wait for text to disappear. First wait for it to appear if it can belong to a frame that has not painted yet. |
+| `wait-at ROW COL "text" [timeout-ms]` | Wait for text to start at a one-based cell. A negative row counts from the bottom. |
 | `wait-idle MS` | Wait until the PTY gives no output for `MS`, starting at this step. |
+| `wait-exit CODE MS` | Wait up to `MS` for the child to exit with `CODE`. This must be the last step. An exit-only script can omit snapshots. |
 | `keys C-x h` | Send a sequence of keys. Quote a token to type it literally. |
 | `paste "text"` | Send text in bracketed-paste mode if the app enabled it. |
 | `mouse click ROW COL` | Press and release the left button at one-based coordinates. |
+| `mouse click-marker CHAR` | Wait for one visible copy of the character and click its cell. |
+| `mouse press ROW COL` | Press the left button. Use `drag`, `release`, or `move` to send the other pointer events. |
+| `send-hex 1b 5b` | Send bytes as given. Use separate steps to split a terminal report. |
 | `mouse wheel-up ROW COL` | Send one upward wheel step. Use `wheel-down` or `wheel` for down. |
 | `resize COLS ROWS` | Change the emulator size and the PTY window size. |
 | `sleep MS` | Process terminal output and wait for `MS`. |
-| `snap NAME` | Save `NAME.json` and `NAME.txt`. |
+| `snap NAME [ROW COL "text" ...]` | Save `NAME.json` and `NAME.txt`. If the step has positions, capture when all positions match in the same frame. |
 
 Named keys include `Enter`, `Esc`, `Tab`, `BackTab`, `Backspace`, `Insert`,
 `Delete`, the four arrows, `PageUp`, `PageDown`, `Home`, `End`, and `F1` through
-`F12`. `C-x` sends a control key. `M-x` sends an Escape prefix. For example,
+`F12`. `C-x` sends a control key. `M-x` sends an Escape prefix. Use `M-S-Up` or `M-S-Down` for Shift+Meta arrows. For example,
 `keys "Enter" Enter` types the word `Enter` and then presses Enter.
 
 ## Gateway worlds
@@ -145,10 +155,25 @@ new protocol or canonical workspace path. The checked-in worlds use
 default workspace. `TUIDIFF_WORKSPACE` can select a different path for
 a new recording and its replay.
 
+The `palette-saved-fork` world uses the `sessions` fixture and
+`keys-palette-saved-fork.tuid`. It records the fork mutation and the new
+session reads. Replace the fixture database path in `/healthz` and the
+`status` of `/v1/clients` with `/tmp/tuidiff-fixture/state.sqlite` before
+check-in. The clients do not use that path. `TUIDIFF_WORLD` selects a record
+without replacing `session.json`.
+
+The `extensions` world uses the `keybindings` fixture and
+`keys-extensions.tuid`. It records the binding catalog and the run result.
+If the release reply from `/v1/clients/:id` reports a database path, replace
+it in the same way. To compare the open notice gap, run
+`bash e2e/check-keys.sh extensions`. The comparison fails until the notice
+matches the reference.
+
 Use a new client state folder, the recorded gateway and `TZ=UTC` for every
 run. Session IDs, timestamps and elapsed times in the finished transcript come
-from the world. The scripts wait for visible markers before capture and let
-redraws finish. No application clock override is necessary for these scenes.
+from the world. Wait for a marker that the old frame cannot satisfy. After a
+resize, check a cell at its new position: the emulator can still show text
+from the old frame. A quiet PTY does not show that the client handled a resize.
 
 ## Set time in a scenario
 
@@ -212,8 +237,9 @@ To make a new recording, use the gateway setup above with
 `live-canvas`, or `live-motion` after the port. Start a new gateway for each live recording
 so its canvas opens at the start of the session feed. Record the reference
 run, then add any additional request keys from a candidate recording of the
-same test gateway. Keep the existing responses for duplicate keys. Keep
-the recorded SSE delays.
+same test gateway. Keep the existing responses for duplicate keys. Put `after_step` on the first
+SSE chunk of a patch that must wait for an earlier capture. Run `release N`
+after that capture. The live replay does not use the recorded SSE delays.
 
 The motion run captures a running agent at 0 and 2 seconds. It captures
 an active spinner and a canvas card and edge at two phases of the same

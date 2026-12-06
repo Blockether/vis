@@ -1,6 +1,8 @@
 #[path = "../src/media.rs"]
 pub mod media;
 
+use vis_tui::dialogs;
+
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use media::{
     artifact_inspector as inspector, attachments, external_opener as opener, picture,

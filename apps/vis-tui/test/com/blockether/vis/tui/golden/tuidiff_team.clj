@@ -100,6 +100,18 @@
     (Thread/sleep 14000)
     (view/patch-live! id [{:op :set :node-id "ready" :done 3}])))
 
+(defn- seed-key-board! []
+  (let [board {:id "work" :type :board :is-selectable true :is-editable true
+               :columns [{:id "todo" :title "To do"} {:id "done" :title "Done"}]
+               :issues [{:id "report" :title "Check the report" :column "todo" :rank 0}]
+               :selected-ids ["report"]}
+        task-id (get-in (task/start-manual! leader {:kind :bash :name "board" :label "Open review board"}
+                                            (constantly nil)) [:row :id])]
+    (binding [task/*task* [leader task-id]
+              view/*live-owner* {:extension "tuidiff-fixture"}]
+      (view/open-live! {:title "Review board" :session-id leader :placement :inline
+                        :key "review-board" :nodes [board]}))))
+
 (defn- seed-motion! [store root]
   (let [team (turn! store leader "Open the board." "The report board is ready.")
         child (child! store root team "Check the samples" "running" 1)]
@@ -118,6 +130,8 @@
         (case mode
           ("team-dock" "team-navigation") (seed-team! store root project)
           "live-canvas" (turn! store leader "Open the board." "The report board is ready.")
+          "key-board" (do (turn! store leader "Open the board." "The report board is ready.")
+                          (seed-key-board!))
           "live-motion" (seed-motion! store root)
           (throw (ex-info "Unknown PTY fixture" {:mode mode})))
         (println (str "Gateway ready at http://" host ":" port))

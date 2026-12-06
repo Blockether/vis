@@ -1,0 +1,7 @@
+wait-text "Picture saved." 120000
+wait-text "PNG · 3x2 · 72B" 30000
+wait-idle 500
+snap saved-preview
+mouse click 11 113
+wait-idle 850
+snap saved-opened

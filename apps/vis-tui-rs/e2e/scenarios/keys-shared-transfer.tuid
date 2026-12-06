@@ -1,0 +1,39 @@
+# Export a saved session, then fork it at a turn.
+clock 1796527200000
+wait-at 2 2 "Scratch pad" 120000
+wait-idle 500
+keys C-x s s
+wait-text "Sessions"
+wait-text "Audit the sample"
+keys "Audit"
+wait-text "> Audit"
+wait-text "Audit the sample"
+keys Enter
+wait-at 2 2 "Audit the sample"
+wait-text "Sample result" 60000
+wait-text "The answer is four."
+wait-idle 500
+keys C-x s e
+wait-text "Export session as…" 15000
+wait-idle 500
+snap export-format
+keys End Enter
+wait-text "Exported as Snapshot" 15000
+wait-text "audit-the-sample-0d3140a1.vissnap" 15000
+tick 250
+snap export-saved
+# Both clients open the picker after the export notice ends.
+tick 10001
+wait-gone "Exported as Snapshot" 15000
+keys C-x s t
+wait-text "Fork session at…" 15000
+wait-idle 500
+snap fork-turn-picker
+keys Enter
+wait-text "Forked session at turn" 15000
+wait-text "#92ecf569" 15000
+tick 10001
+wait-gone "Forked session at turn" 15000
+wait-text "Audit the sample (fork)" 15000
+wait-idle 500
+snap fork-turn-saved

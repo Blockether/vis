@@ -632,7 +632,16 @@ pub(super) fn preserve_focus(state: &mut NavigatorState, before: Option<&Row>) {
     state.index = before
         .and_then(|before| {
             new.iter()
-                .find(|r| r.project == before.project && r.kind == before.kind)
+                .find(|r| {
+                    r.project == before.project
+                        && match (&r.kind, &before.kind) {
+                            (
+                                RowKind::Session { id, .. },
+                                RowKind::Session { id: previous, .. },
+                            ) => id == previous,
+                            (now, previous) => now == previous,
+                        }
+                })
                 .or_else(|| {
                     new.iter()
                         .find(|r| r.project == before.project && r.kind == RowKind::Project)
@@ -640,6 +649,13 @@ pub(super) fn preserve_focus(state: &mut NavigatorState, before: Option<&Row>) {
                 .map(|r| r.index)
         })
         .unwrap_or(state.index.min(new.len()));
+}
+
+pub fn anchor_row(state: &NavigatorState, height: u16) -> Option<u16> {
+    let index = visible_entries(state, height)
+        .iter()
+        .position(|row| row.index == state.index)?;
+    u16::try_from(index + top(state)).ok()
 }
 
 pub fn focused_entry(state: &NavigatorState) -> Option<Row> {

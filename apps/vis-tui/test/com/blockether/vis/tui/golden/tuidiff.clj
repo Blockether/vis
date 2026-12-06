@@ -2,11 +2,21 @@
   "Start an isolated real gateway with a finished turn for the PTY scenarios."
   (:require [charred.api :as json]
             [clojure.java.io :as io]
+            [clojure.java.shell :as shell]
+            [clojure.string :as str]
             [com.blockether.vis.contract.activity :as activity]
+            [com.blockether.vis.internal.content :as content]
+            [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.gateway.server :as gateway]
             [com.blockether.vis.internal.loop :as loop]
+            [com.blockether.vis.internal.loop.router :as loop-router]
             [com.blockether.vis.internal.persistance.sqlite.core :as db]
-            [com.blockether.vis.internal.session.runtime :as runtime]))
+            [com.blockether.vis.internal.provider.service :as providers]
+            [com.blockether.vis.internal.session.runtime :as runtime]
+            [com.blockether.vis.internal.util :as util])
+  (:import [java.io File]
+           [java.nio.file Files]
+           [java.nio.file.attribute FileAttribute]))
 
 (def ^:private audit-session-id "0d3140a1-36fd-4e2f-a014-d0264ca9e0aa")
 
@@ -71,7 +81,111 @@
                                  :runtime-id "python"
                                  :session-id scratch-session-id})]
 
-      (db/db-set-session-project! store sid (:id project)))))
+      (db/db-set-session-project! store sid (:id project)))
+    (:id project)))
+
+(defn- seed-groups!
+  [root]
+  (let [pid
+        (seed! root)
+
+        store
+        (loop/db-info)
+
+        group
+        (db/db-create-session-group! store pid {:name "Sample group" :color "blue"})]
+
+    (db/db-set-session-group! store scratch-session-id (:id group))))
+
+(defn export!
+  "Capture the production TUI in both themes. Run from the repository root."
+  [out-dir]
+  (transduce
+    (map
+      (fn [theme]
+        (let [staging
+              (.toFile (Files/createTempDirectory "tuidiff-export" (make-array FileAttribute 0)))
+
+              out
+              (io/file out-dir theme)]
+
+          (try (doseq [mode ["empty" "session"]]
+                 (let [{:keys [exit] :as result}
+                       (shell/sh "apps/vis-tui-rs/e2e/reference.sh" mode theme (.getPath staging))]
+                   (when-not (zero? (long exit))
+                     (throw (ex-info "Reference capture failed"
+                                     (assoc result
+                                       :mode mode
+                                       :theme theme))))))
+               (.mkdirs out)
+               (let [captures (filter #(re-find #"\.(json|txt)$" (.getName ^File %))
+                                      (.listFiles staging))]
+                 (doseq [file captures]
+                   (io/copy file (io/file out (.getName file))))
+                 (count (filter #(str/ends-with? (.getName ^File %) ".json") captures)))
+               (finally (doseq [file (reverse (file-seq staging))]
+                          (io/delete-file file true)))))))
+    +
+    ["dark" "light"]))
+
+(defn- seed-keybindings!
+  [root]
+  (seed! root)
+  (extension/register-extension! {:ext/name "tuidiff-fixture-keys"
+                                  :ext/description "Check extension key handling in the TUI."
+                                  :ext/keybindings [{:key "z"
+                                                     :group "Proof"
+                                                     :label "Check the fixture"
+                                                     :run true
+                                                     :run-fn (fn [_]
+                                                               {"status" "ok"
+                                                                "title" "Fixture key ran"})}]}))
+
+(defn- finish-seed!
+  "Finish a fixture turn without sending the message to a model."
+  [sid request {:keys [session-turn-id hooks]}]
+  (let [store (loop/db-info)
+        answer [(content/prose "fixture-seed" "The seed arrived.")]]
+    (db/db-store-session-turn! store {:parent-session-id sid
+                                      :session-turn-id session-turn-id
+                                      :user-request request
+                                      :status :running})
+    (when ((:claim-terminal! hooks))
+      (db/db-update-session-turn! store session-turn-id {:status :done :content answer}))
+    {:status :done :answer answer}))
+
+(defn- start!
+  [port]
+  (let [{:keys [host port]} (gateway/start! {:port (parse-long port)})]
+    (println (str "Gateway ready at http://" host ":" port))
+    (flush)
+    @(promise)))
+
+(defn- seed-search-scopes!
+  [root]
+  (let [project (seed! root)
+        store (loop/db-info)
+        first-group (db/db-create-session-group! store project {:name "Analysis"})]
+    (db/db-create-session-group! store project {:name "Review"})
+    (db/db-set-session-group! store audit-session-id (:id first-group))
+    (db/db-create-project! store {:name "Second project"
+                                  :workspace-root (.getCanonicalPath (io/file root "other"))})))
+
+(defn- seed-key-rules!
+  [root]
+  (seed! root)
+  (let [binding (fn [key group label title]
+                  {:key key :group group :label label :run true
+                   :run-fn (fn [_] {"status" "ok" "title" title})})]
+    (extension/register-extension!
+      {:ext/name "tuidiff-fixture-key-rules"
+       :ext/description "Check extension key resolution."
+       :ext/keybindings [(binding "z" "Proof" "Lower case action" "Lower case ran")
+                         (binding "Z" "pRoOf" "Upper case action" "Upper case ran")
+                         (binding "a" "PROOF" "Lower fallback action" "Lower fallback ran")
+                         (binding "z" "PROOF" "Refused collision" "Collision ran")
+                         (binding "g" "Proof" "Refused abort" "Abort ran")
+                         (binding "2" "Proof" "Refused digit" "Digit ran")]})))
 
 (defn -main
   "Start the gateway on PORT. Use a new VIS_HOME for each world."
@@ -85,8 +199,50 @@
     "sessions"
     (seed! (.getCanonicalPath (io/file root)))
 
-    (throw (ex-info "Use empty or sessions" {})))
-  (let [{:keys [host port]} (gateway/start! {:port (parse-long port)})]
-    (println (str "Gateway ready at http://" host ":" port))
-    (flush)
-    @(promise)))
+    "search-scopes"
+    (seed-search-scopes! (.getCanonicalPath (io/file root)))
+
+    "search-actions"
+    (do (runtime/register! @(requiring-resolve 'com.blockether.vis.test-direct-runtime/adapter))
+        (seed-search-scopes! (.getCanonicalPath (io/file root))))
+
+    "key-rules"
+    (seed-key-rules! (.getCanonicalPath (io/file root)))
+
+    ("sidebar" "sidebar-transfer")
+    ;; The reference and candidate start at different times. Keep the saved row dates the same.
+    (do (when (= world "sidebar-transfer")
+          (runtime/register! @(requiring-resolve 'com.blockether.vis.test-direct-runtime/adapter)))
+        (let [clock (atom 1700000000000)]
+          (with-redefs [util/now-ms (fn ^long []
+                                      (long (swap! clock inc)))]
+            (seed! (.getCanonicalPath (io/file root))))))
+
+    "groups"
+    (seed-groups! (.getCanonicalPath (io/file root)))
+
+    "keybindings"
+    (seed-keybindings! (.getCanonicalPath (io/file root)))
+
+    ("transfers" "seeded-session")
+    (do (runtime/register! @(requiring-resolve 'com.blockether.vis.test-direct-runtime/adapter))
+        (seed! (.getCanonicalPath (io/file root))))
+
+    (throw (ex-info "Unknown TUI fixture" {:fixture world})))
+  (cond
+    (= "search-actions" world)
+    (with-redefs [loop-router/get-router (constantly {:providers [{:id :fixture :models [{:id :fixture-model}]}]})
+                  providers/picker-fleet (constantly [])]
+      (start! port))
+
+    (contains? #{"transfers" "seeded-session"} world)
+    ;; Use a local test router. The fixtures do not send a model request.
+    (let [make-router (requiring-resolve 'com.blockether.svar.core/make-router)
+          get-router (requiring-resolve 'com.blockether.vis.internal.loop.router/get-router)
+          router (make-router [{:id :lmstudio :api-key "test"
+                                :base-url "http://127.0.0.1:1234/v1"
+                                :models [{:name "fixture"}]}])]
+      (with-redefs-fn (cond-> {get-router (constantly router)}
+                        (= "seeded-session" world) (assoc #'loop/send! finish-seed!))
+        #(start! port)))
+    :else (start! port)))

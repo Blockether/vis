@@ -65,10 +65,17 @@ impl QueueRow {
     }
 
     pub fn key(&self) -> Option<&str> {
-        self.client_id.as_deref().or(self.turn_id.as_deref())
+        self.turn_id.as_deref().or(self.client_id.as_deref())
     }
     pub fn markable(&self) -> bool {
-        self.turn_id.is_some() && !self.command
+        let request = self.draft.text.trim_start();
+        let slash = request
+            .strip_prefix('/')
+            .is_some_and(|s| s.starts_with(|c: char| c.is_ascii_alphabetic()));
+        let bang = request
+            .strip_prefix('!')
+            .is_some_and(|s| !s.trim().is_empty());
+        self.turn_id.is_some() && !self.awaiting_ack && !self.command && !slash && !bang
     }
     pub fn matches(&self, turn_id: Option<&str>, client_id: Option<&str>) -> bool {
         turn_id.is_some_and(|id| self.turn_id.as_deref() == Some(id))
@@ -80,6 +87,7 @@ impl QueueRow {
 pub enum QueueMsg {
     SelectNewest,
     FocusBy(isize),
+    FocusIndex(usize),
     ToggleSelection,
     Unfocus,
     Edit(Option<usize>),
@@ -88,6 +96,9 @@ pub enum QueueMsg {
     Undo { now_ms: u64, client_id: String },
     MoveSelected(isize),
     ToggleDelivery(Option<usize>),
+    ToggleDeliveryFor(String),
+    DeliverSelected(Delivery),
+    SetFocusedDelivery(Delivery),
     SendNow,
 }
 
@@ -108,7 +119,7 @@ pub struct QueueState {
     selected: BTreeSet<String>,
     retracted: VecDeque<String>,
     owned: VecDeque<String>,
-    undo: Option<(u64, usize, QueueRow)>,
+    undo: Option<(u64, Vec<QueueRow>)>,
     moves: VecDeque<Vec<String>>,
     deleted: BTreeMap<String, u64>,
     changed: BTreeMap<String, u64>,
@@ -125,6 +136,10 @@ impl QueueState {
         self.paused = None;
         self.moves.clear();
         self.changed.clear();
+    }
+
+    pub fn can_undo(&self, now: u64) -> bool {
+        self.undo_open(now)
     }
 
     pub fn selected_keys(&self) -> &BTreeSet<String> {
@@ -192,6 +207,7 @@ impl QueueState {
                 .awaiting_ack
                 .then_some(old.draft.queue_edit_position)
                 .flatten();
+            let previous = old.key().map(str::to_owned);
             old.turn_id = row.turn_id.take();
             old.client_id = row.client_id.take().or_else(|| old.client_id.take());
             old.awaiting_ack = false;
@@ -209,6 +225,13 @@ impl QueueState {
             }
             old.created_ms = old.created_ms.or(row.created_ms);
             old.command |= row.command;
+            if let Some(previous) = previous
+                && old.key() != Some(&previous)
+                && self.selected.remove(&previous)
+                && let Some(key) = old.key()
+            {
+                self.selected.insert(key.into());
+            }
             return placement.map(|position| QueueCommand::Move {
                 turn_id: id,
                 position,
@@ -246,12 +269,10 @@ impl QueueState {
             self.selected.remove(key);
         }
         if let Some(focus) = self.focus {
-            self.focus = self.rows.len().checked_sub(1).map(|last| {
-                if index < focus {
-                    focus - 1
-                } else {
-                    focus.min(last)
-                }
+            self.focus = Some(if index < focus {
+                focus - 1
+            } else {
+                focus.min(self.rows.len().saturating_sub(1))
             });
         }
         row
@@ -325,7 +346,7 @@ impl QueueState {
         self.revision = self.revision.wrapping_add(1);
         let focused = self
             .focus
-            .and_then(|i| self.rows[i].key())
+            .and_then(|i| self.rows.get(i)?.key())
             .map(str::to_owned);
         let ranks: BTreeMap<&str, usize> = order
             .iter()
@@ -385,11 +406,20 @@ impl QueueState {
         commands
     }
 
+    pub(crate) fn focused_count(&self) -> usize {
+        self.focused_indices().len()
+    }
+
     fn focused_indices(&self) -> Vec<usize> {
         if self.selected.is_empty() {
-            return self.focus.into_iter().collect();
+            return self
+                .focus
+                .filter(|&index| index < self.rows.len())
+                .into_iter()
+                .collect();
         }
-        self.rows
+        let marked: Vec<_> = self
+            .rows
             .iter()
             .enumerate()
             .filter_map(|(i, r)| {
@@ -397,22 +427,45 @@ impl QueueState {
                     .is_some_and(|k| self.selected.contains(k))
                     .then_some(i)
             })
-            .collect()
+            .collect();
+        if marked.is_empty() {
+            self.focus
+                .filter(|&index| index < self.rows.len())
+                .into_iter()
+                .collect()
+        } else {
+            marked
+        }
+    }
+
+    pub fn undo_open(&self, now: u64) -> bool {
+        self.undo
+            .as_ref()
+            .is_some_and(|(deadline, _)| now < *deadline)
     }
 
     pub fn update(&mut self, msg: QueueMsg, draft: &mut Draft) -> Vec<QueueCommand> {
         match msg {
-            QueueMsg::SelectNewest => self.focus = self.rows.len().checked_sub(1),
+            QueueMsg::SelectNewest => {
+                self.focus = self.rows.len().checked_sub(1);
+                self.selected.clear();
+            }
+            QueueMsg::FocusIndex(index) => {
+                if self.focus.is_some() && index < self.rows.len() {
+                    self.focus = Some(index);
+                }
+            }
             QueueMsg::FocusBy(by) => {
-                self.focus = self.rows.len().checked_sub(1).map(|last| {
-                    self.focus
-                        .unwrap_or(last)
-                        .saturating_add_signed(by)
-                        .min(last)
-                });
+                if let Some(index) = self.focus {
+                    self.focus = Some(
+                        index
+                            .saturating_add_signed(by)
+                            .min(self.rows.len().saturating_sub(1)),
+                    );
+                }
             }
             QueueMsg::ToggleSelection => {
-                if let Some(key) = self.focus.and_then(|index| self.rows[index].key())
+                if let Some(key) = self.focus.and_then(|index| self.rows.get(index)?.key())
                     && !self.selected.remove(key)
                 {
                     self.selected.insert(key.into());
@@ -444,50 +497,89 @@ impl QueueState {
                 return commands;
             }
             QueueMsg::DeleteSelected { now_ms } => {
-                if let Some(index) = self.focus {
-                    let row = self.rows[index].clone();
-                    self.undo = Some((now_ms.saturating_add(UNDO_MS), index, row));
-                    return self.take(vec![index], draft, false);
+                let selected = self.focused_indices();
+                if !selected.is_empty() {
+                    let rows = selected
+                        .iter()
+                        .map(|&index| self.rows[index].clone())
+                        .collect();
+                    self.undo = Some((now_ms.saturating_add(UNDO_MS), rows));
+                    return self.take(selected, draft, false);
                 }
             }
             QueueMsg::Undo { now_ms, client_id } => {
-                if let Some((deadline, index, mut row)) = self.undo.take()
+                if let Some((deadline, rows)) = self.undo.take()
                     && now_ms < deadline
                 {
-                    row.turn_id = None;
-                    row.client_id = Some(client_id);
-                    row.owned = true;
-                    row.awaiting_ack = true;
-                    row.created_ms = Some(now_ms);
-                    row.draft.queue_edit_position = Some(index);
-                    self.enqueue_local(row.clone());
-                    return vec![QueueCommand::Enqueue(Box::new(row))];
+                    let mut commands = Vec::new();
+                    for (n, mut row) in rows.into_iter().enumerate() {
+                        row.turn_id = None;
+                        row.client_id = Some(format!("{client_id}-{n}"));
+                        row.owned = true;
+                        row.awaiting_ack = true;
+                        row.created_ms = Some(now_ms);
+                        row.delivery = Delivery::TurnEnd;
+                        row.draft.queue_edit_position = None;
+                        self.enqueue_local(row.clone());
+                        commands.push(QueueCommand::Enqueue(Box::new(row)));
+                    }
+                    if self.focus.is_some() {
+                        self.focus = self.rows.len().checked_sub(1);
+                    }
+                    return commands;
                 }
             }
             QueueMsg::MoveSelected(by) => {
-                if let Some(index) = self.focus
-                    && let Some(turn_id) = self.rows[index].turn_id.clone()
+                let mut order: Vec<_> = self
+                    .rows
+                    .iter()
+                    .filter_map(|row| row.turn_id.clone())
+                    .collect();
+                if let Some(turn_id) = self
+                    .focus
+                    .and_then(|index| self.rows.get(index)?.turn_id.clone())
+                    && let Some(index) = order.iter().position(|id| id == &turn_id)
+                    && let Some(target) = index.checked_add_signed(by).filter(|&i| i < order.len())
+                    && target != index
                 {
-                    let to = index.saturating_add_signed(by).min(self.rows.len() - 1);
-                    if to != index {
-                        let row = self.rows.remove(index);
-                        self.rows.insert(to, row);
-                        self.focus = Some(to);
-                        self.revision = self.revision.wrapping_add(1);
-                        self.moves.push_back(
-                            self.rows
-                                .iter()
-                                .filter_map(|row| row.turn_id.clone())
-                                .collect(),
-                        );
-                        let position = self.rows[..=to]
-                            .iter()
-                            .filter(|row| row.turn_id.is_some())
-                            .count()
-                            - 1;
-                        return vec![QueueCommand::Move { turn_id, position }];
-                    }
+                    order.swap(index, target);
+                    self.apply_order(&order);
+                    self.moves.push_back(order);
+                    return vec![QueueCommand::Move {
+                        turn_id,
+                        position: target,
+                    }];
                 }
+            }
+            QueueMsg::ToggleDeliveryFor(turn_id) => {
+                if let Some(index) = self
+                    .rows
+                    .iter()
+                    .position(|row| row.turn_id.as_deref() == Some(&turn_id))
+                {
+                    return self.update(QueueMsg::ToggleDelivery(Some(index)), draft);
+                }
+            }
+            QueueMsg::DeliverSelected(delivery) => {
+                let commands: Vec<_> = self
+                    .focused_indices()
+                    .into_iter()
+                    .filter_map(|index| {
+                        let row = &mut self.rows[index];
+                        if !row.markable() {
+                            return None;
+                        }
+                        row.delivery = delivery;
+                        Some(QueueCommand::Deliver {
+                            turn_id: row.turn_id.clone()?,
+                            delivery,
+                        })
+                    })
+                    .collect();
+                if !commands.is_empty() {
+                    self.selected.clear();
+                }
+                return commands;
             }
             QueueMsg::ToggleDelivery(index) => {
                 if let Some(row) = index
@@ -504,6 +596,21 @@ impl QueueState {
                         delivery: row.delivery,
                     }];
                 }
+            }
+            QueueMsg::SetFocusedDelivery(delivery) => {
+                let mut commands = Vec::new();
+                for index in self.focused_indices() {
+                    let row = &mut self.rows[index];
+                    if row.markable() && row.delivery != delivery {
+                        row.delivery = delivery;
+                        commands.push(QueueCommand::Deliver {
+                            turn_id: row.turn_id.clone().unwrap(),
+                            delivery,
+                        });
+                    }
+                }
+                self.selected.clear();
+                return commands;
             }
             QueueMsg::SendNow => {
                 if self
@@ -525,11 +632,12 @@ impl QueueState {
 }
 
 pub fn request_body(row: &QueueRow) -> Value {
-    let mut request = row.draft.text.clone();
-    for (label, body) in &row.draft.pastes {
-        request = request.replace(label, body);
-    }
+    let (request, display) =
+        crate::composer::paste::for_submission(&row.draft.text, &row.draft.pastes);
     let mut body = json!({"request": request});
+    if display != request {
+        body["display_request"] = json!(display);
+    }
     if let Some(id) = row.client_id.as_deref() {
         body["idempotency_key"] = json!(id);
     }
@@ -547,4 +655,76 @@ fn remember(items: &mut VecDeque<String>, id: &str) {
         items.pop_front();
     }
     items.push_back(id.into());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn queue_focus_changes_only_accepted_order_and_replays_undo() {
+        let mut state = QueueState::default();
+        let mut draft = Draft::default();
+        for (id, text) in [("one", "First"), ("two", "Second")] {
+            state.upsert(&json!({"id": id, "request": text}));
+        }
+        state.rows.insert(
+            1,
+            QueueRow {
+                client_id: Some("not-accepted".into()),
+                awaiting_ack: true,
+                ..QueueRow::default()
+            },
+        );
+        state.update(QueueMsg::SelectNewest, &mut draft);
+        assert_eq!(state.focus, Some(2));
+        assert_eq!(
+            state.update(QueueMsg::MoveSelected(-1), &mut draft),
+            vec![QueueCommand::Move {
+                turn_id: "two".into(),
+                position: 0,
+            }]
+        );
+        assert_eq!(state.focus, Some(0));
+        assert_eq!(state.rows[1].key(), Some("not-accepted"));
+        state.update(QueueMsg::ToggleSelection, &mut draft);
+        state.update(QueueMsg::FocusIndex(2), &mut draft);
+        state.update(QueueMsg::ToggleSelection, &mut draft);
+        assert_eq!(
+            state.update(
+                QueueMsg::DeliverSelected(Delivery::NextIteration),
+                &mut draft
+            ),
+            vec![
+                QueueCommand::Deliver {
+                    turn_id: "two".into(),
+                    delivery: Delivery::NextIteration
+                },
+                QueueCommand::Deliver {
+                    turn_id: "one".into(),
+                    delivery: Delivery::NextIteration
+                },
+            ]
+        );
+        assert!(state.selected_keys().is_empty());
+        assert_eq!(
+            state.update(QueueMsg::DeleteSelected { now_ms: 20 }, &mut draft),
+            vec![QueueCommand::Delete("one".into())]
+        );
+        assert!(state.undo_open(21));
+        let res = state.update(
+            QueueMsg::Undo {
+                now_ms: 21,
+                client_id: "undo".into(),
+            },
+            &mut draft,
+        );
+        assert!(
+            matches!(res.as_slice(), [QueueCommand::Enqueue(row)] if row.turn_id.is_none()
+            && row.client_id.as_deref() == Some("undo-0") && row.delivery == Delivery::TurnEnd
+            && row.draft.text == "First")
+        );
+        assert_eq!(state.focus, Some(2));
+        assert!(!state.undo_open(21));
+    }
 }

@@ -2,10 +2,10 @@
 set -euo pipefail
 
 usage() {
-  printf 'Usage: %s empty|session|team-dock|team-navigation|live-canvas|live-motion dark|light OUT [GATEWAY_URL]\n' "$0" >&2
+  printf 'Usage: %s empty|session|team-dock|team-navigation|live-canvas|live-motion dark|light OUT [GATEWAY_URL [FLAG ...]]\n' "$0" >&2
   exit 2
 }
-[[ $# -ge 3 && $# -le 4 ]] || usage
+[[ $# -ge 3 ]] || usage
 case "$1" in
   empty) mode=empty; args=() ;;
   session) mode=session; args=(--session-id c55b6250-1526-4b99-88a5-45eb99d89f51) ;;
@@ -16,6 +16,8 @@ case "$2" in dark|light) theme=$2 ;; *) usage ;; esac
 out=$3
 [[ "$out" = /* ]] || out="$PWD/$out"
 gateway=${4:-}
+# Explicit startup options replace the defaults for this replay world.
+if [[ $# -ge 5 ]]; then args=("${@:5}"); fi
 
 app=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 ref="$app/../vis-tui"
@@ -32,6 +34,12 @@ cleanup() {
   rm -r -- "$private"
 }
 trap cleanup EXIT
+
+# Turn replay can pass its own gates to this launcher.
+if [[ -z ${TUIDIFF_GATE_DIR:-} ]]; then
+  export TUIDIFF_GATE_DIR="$private/gates"
+  mkdir -- "$TUIDIFF_GATE_DIR"
+fi
 
 # These scenarios test the chosen palette, not terminal theme reports.
 if [[ "$mode" == team-navigation || "$mode" == live-motion ]]; then
@@ -56,7 +64,7 @@ if [[ -z "$gateway" ]]; then
   fi
   timing=${TUIDIFF_TIMING:-}
   if [[ -z "$timing" ]]; then
-    case "$mode" in team-*|live-canvas|live-motion) timing=1 ;; *) timing=0 ;; esac
+    case "$mode" in team-*) timing=1 ;; *) timing=0 ;; esac
   fi
   replay_flags=()
   [[ "$timing" != 1 ]] || replay_flags+=(--timing)
@@ -71,8 +79,25 @@ if [[ -z "$gateway" ]]; then
   [[ -n "$gateway" ]] || { cat "$out/replay-$mode.log" >&2; exit 1; }
 fi
 
-TZ=UTC "$tuidiff" run --cols "${TUIDIFF_COLS:-120}" --rows "${TUIDIFF_ROWS:-40}" --theme "$theme" --cwd "$workspace" \
-  --env "VIS_HOME=$private" --env VIS_TUI_LOCAL_GATEWAY= \
+artifact_env=() java_home=()
+if [[ ${TUIDIFF_SAVE_ARTIFACTS:-0} = 1 ]]; then
+  mkdir -p -- "$out/home"
+  artifact_env=(--env "HOME=$out/home" --env "XDG_CONFIG_HOME=$out/home/.config")
+  java_home=("-Duser.home=$out/home")
+fi
+client_home=${TUIDIFF_VIS_HOME:-$private}
+mkdir -p -- "$client_home"
+gateway_flags=(--gateway "$gateway" --gateway-token fixture)
+gateway_env=()
+if [[ ${TUIDIFF_GATEWAY_ENV:-} = 1 ]]; then
+  gateway_flags=()
+  gateway_env=(--env "VIS_GATEWAY_URL=$gateway" --env VIS_GATEWAY_TOKEN=fixture)
+fi
+capture=()
+if [[ ${TUIDIFF_RAW_OUTPUT:-} = 1 ]]; then capture=(--raw "$out/terminal.raw"); fi
+TZ=UTC "$tuidiff" run ${capture[@]+"${capture[@]}"} --cols "${TUIDIFF_COLS:-120}" --rows "${TUIDIFF_ROWS:-40}" --theme "$theme" --cwd "$workspace" \
+  --env "VIS_HOME=$client_home" --env VIS_TUI_LOCAL_GATEWAY= --env "TERM=${TUIDIFF_TERM:-xterm-256color}" --env "COLORTERM=${TUIDIFF_COLORTERM-truecolor}" \
+  ${gateway_env[@]+"${gateway_env[@]}"} ${artifact_env[@]+"${artifact_env[@]}"} \
   --script "${TUIDIFF_SCENARIO:-e2e/scenarios/$mode.tuid}" --out "$out" -- \
-  java -XX:TieredStopAtLevel=1 --enable-native-access=ALL-UNNAMED -cp "$classpath" \
-  clojure.main -m com.blockether.vis.tui.main --gateway "$gateway" --gateway-token fixture ${args[@]+"${args[@]}"}
+  java ${java_home[@]+"${java_home[@]}"} -XX:TieredStopAtLevel=1 --enable-native-access=ALL-UNNAMED -cp "$classpath" \
+  clojure.main -m com.blockether.vis.tui.main ${gateway_flags[@]+"${gateway_flags[@]}"} ${args[@]+"${args[@]}"}

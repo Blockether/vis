@@ -14,6 +14,26 @@ pub const AUTO_ID: &str = "auto";
 pub trait Palette {
     fn color(&self, role: &str) -> Option<Color>;
 
+    fn contrast_ink(&self, bg: Color) -> Color {
+        let fg = self.color("dialog-fg").unwrap_or_default();
+        let surface = self.color("dialog-bg").unwrap_or_default();
+        if (luminance(bg, false) - luminance(fg, false)).abs()
+            >= (luminance(bg, false) - luminance(surface, false)).abs()
+        {
+            fg
+        } else {
+            surface
+        }
+    }
+
+    fn zebra_bg(&self, bg: Color) -> Color {
+        mix_color(bg, self.color("text-fg").unwrap_or_default(), 0.1)
+    }
+
+    fn table_head_bg(&self, bg: Color) -> Color {
+        mix_color(bg, self.color("text-fg").unwrap_or_default(), 0.82)
+    }
+
     fn legible_ink(&self, ink: Color, bg: Color) -> Color {
         let text = self.color("text-fg").unwrap_or(Color::Reset);
         let black = Color::Rgb(0, 0, 0);
@@ -120,15 +140,7 @@ impl Theme {
     }
 
     pub fn contrast_ink(&self, bg: Color) -> Color {
-        let fg = self.color("dialog-fg");
-        let surface = self.color("dialog-bg");
-        if (luminance(bg, false) - luminance(fg, false)).abs()
-            >= (luminance(bg, false) - luminance(surface, false)).abs()
-        {
-            fg
-        } else {
-            surface
-        }
+        Palette::contrast_ink(self, bg)
     }
 
     pub fn chip_tint(&self, tint: &str) -> (Color, Color) {
@@ -153,7 +165,7 @@ impl Theme {
     }
 
     pub fn zebra_bg(&self, bg: Color) -> Color {
-        mix_color(bg, self.color("text-fg"), 0.1)
+        Palette::zebra_bg(self, bg)
     }
 
     pub fn field_resting_bg(&self, dialog_bg: Color) -> Color {
@@ -161,7 +173,7 @@ impl Theme {
     }
 
     pub fn table_head_bg(&self, bg: Color) -> Color {
-        mix_color(bg, self.color("text-fg"), 0.82)
+        Palette::table_head_bg(self, bg)
     }
 }
 

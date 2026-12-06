@@ -58,6 +58,8 @@ impl FromStr for Theme {
 struct Size {
     cols: u16,
     rows: u16,
+    cell_width: u16,
+    cell_height: u16,
 }
 
 impl Size {
@@ -67,15 +69,30 @@ impl Size {
             (2..=1024).contains(&cols) && (1..=1024).contains(&rows),
             "size must be 2..1024 columns and 1..1024 rows"
         );
-        Ok(Self { cols, rows })
+        Ok(Self {
+            cols,
+            rows,
+            cell_width: 8,
+            cell_height: 16,
+        })
+    }
+
+    fn cell_pixels(mut self, width: u16, height: u16) -> Result<Self> {
+        ensure!(
+            (1..=63).contains(&width) && (1..=63).contains(&height),
+            "cell size must be 1..63 pixels"
+        );
+        self.cell_width = width;
+        self.cell_height = height;
+        Ok(self)
     }
 
     fn pty(self) -> PtySize {
         PtySize {
             rows: self.rows,
             cols: self.cols,
-            pixel_width: 8 * self.cols,
-            pixel_height: 16 * self.rows,
+            pixel_width: self.cell_width * self.cols,
+            pixel_height: self.cell_height * self.rows,
         }
     }
 }
@@ -106,6 +123,7 @@ struct Screen {
     events: Receiver<Event>,
     size: Size,
     theme: Theme,
+    default_colors: bool,
 }
 
 impl Screen {
@@ -125,6 +143,7 @@ impl Screen {
             events,
             size,
             theme,
+            default_colors: true,
         }
     }
 
@@ -134,14 +153,15 @@ impl Screen {
         while let Ok(event) = self.events.try_recv() {
             let reply = match event {
                 Event::PtyWrite(reply) => Some(reply),
-                Event::ColorRequest(index, reply) => self.term.colors()[index]
+                Event::ColorRequest(index, reply) if self.default_colors => self.term.colors()
+                    [index]
                     .or_else(|| self.theme.color(index))
                     .map(|rgb| reply(rgb)),
                 Event::TextAreaSizeRequest(reply) => Some(reply(WindowSize {
                     num_lines: self.size.rows,
                     num_cols: self.size.cols,
-                    cell_width: 8,
-                    cell_height: 16,
+                    cell_width: self.size.cell_width,
+                    cell_height: self.size.cell_height,
                 })),
                 _ => None,
             };
@@ -151,12 +171,21 @@ impl Screen {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub struct Mark {
+    pub row: i16,
+    pub col: u16,
+    pub text: String,
+}
+
 pub struct Terminal {
     screen: Screen,
     pty: Box<dyn MasterPty + Send>,
     input: Box<dyn Write + Send>,
     output: Receiver<io::Result<Vec<u8>>>,
     child: Box<dyn Child + Send + Sync>,
+    raw: Option<io::BufWriter<std::fs::File>>,
+    closed: bool,
     last_output: Instant,
 }
 
@@ -169,7 +198,11 @@ impl Terminal {
         vars: &[(&str, &str)],
         cwd: Option<&Path>,
     ) -> Result<Self> {
-        let size = Size::new(cols, rows)?;
+        let mut size = Size::new(cols, rows)?;
+        if let Ok(pixels) = std::env::var("TUIDIFF_CELL_PIXELS") {
+            let (width, height) = pixels.split_once('x').context("expected cell pixels WxH")?;
+            size = size.cell_pixels(width.parse()?, height.parse()?)?;
+        }
         let pair = native_pty_system().openpty(size.pty())?;
         let mut cmd = CommandBuilder::new(&command[0]);
         cmd.args(&command[1..]);
@@ -203,14 +236,37 @@ impl Terminal {
                 }
             }
         });
+        let mut screen = Screen::new(size, theme);
+        screen.default_colors = std::env::var_os("TUIDIFF_NO_COLOR_REPLY").is_none();
         Ok(Self {
-            screen: Screen::new(size, theme),
+            screen,
             pty: pair.master,
             input,
             output,
             child,
+            raw: None,
+            closed: false,
             last_output: Instant::now(),
         })
+    }
+
+    pub fn capture_raw(&mut self, path: &Path) -> Result<()> {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        self.raw = Some(io::BufWriter::new(options.open(path)?));
+        Ok(())
+    }
+
+    pub fn flush_raw(&mut self) -> Result<()> {
+        if let Some(raw) = &mut self.raw {
+            raw.flush().context("flush raw PTY capture")?;
+        }
+        Ok(())
     }
 
     pub fn theme(&self) -> Theme {
@@ -226,18 +282,31 @@ impl Terminal {
         &self.screen.term.grid()[Line(i32::from(row))][Column(col.into())]
     }
 
-    fn send(&mut self, bytes: &[u8]) -> Result<()> {
+    pub(crate) fn send(&mut self, bytes: &[u8]) -> Result<()> {
         self.input.write_all(bytes).context("write to PTY")?;
         self.input.flush().context("flush PTY")
     }
 
     fn recv(&mut self, until: Instant) -> Result<bool> {
+        let received = self.read_output(until)?;
+        ensure!(
+            !self.closed,
+            "PTY closed (child status: {:?})",
+            self.child.try_wait()?
+        );
+        Ok(received)
+    }
+
+    fn read_output(&mut self, until: Instant) -> Result<bool> {
         match self
             .output
             .recv_timeout(until.saturating_duration_since(Instant::now()))
         {
             Ok(Ok(bytes)) => {
                 self.last_output = Instant::now();
+                if let Some(raw) = &mut self.raw {
+                    raw.write_all(&bytes).context("write raw PTY capture")?;
+                }
                 for reply in self.screen.process(&bytes) {
                     self.send(reply.as_bytes())?;
                 }
@@ -245,7 +314,29 @@ impl Terminal {
             }
             Err(RecvTimeoutError::Timeout) => Ok(false),
             Ok(Err(err)) if err.raw_os_error() != Some(5) => Err(err).context("read PTY"),
-            _ => bail!("PTY closed (child status: {:?})", self.child.try_wait()?),
+            _ => {
+                self.closed = true;
+                Ok(false)
+            }
+        }
+    }
+
+    pub fn wait_exit(&mut self, code: u32, timeout: Duration) -> Result<()> {
+        let until = Instant::now() + timeout;
+        loop {
+            if self.closed {
+                if let Some(status) = self.child.try_wait()? {
+                    ensure!(
+                        status.exit_code() == code && status.signal().is_none(),
+                        "expected exit {code}, got {status}"
+                    );
+                    return Ok(());
+                }
+                thread::sleep(Duration::from_millis(5));
+            } else {
+                self.read_output(until)?;
+            }
+            ensure!(Instant::now() < until, "child did not exit in {timeout:?}");
         }
     }
 
@@ -259,38 +350,83 @@ impl Terminal {
         Ok(())
     }
 
+    fn append_cells(&self, text: &mut String, row: u16, from: u16) {
+        for col in from..self.cols() {
+            let cell = self.cell(row, col);
+            if !cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                text.push(if cell.flags.contains(Flags::HIDDEN) {
+                    ' '
+                } else {
+                    cell.c
+                });
+                if let Some(extra) = cell.zerowidth() {
+                    text.extend(extra);
+                }
+            }
+        }
+    }
+
     pub fn plain(&self) -> String {
         let mut text = String::new();
         for row in 0..self.rows() {
-            for col in 0..self.cols() {
-                let cell = self.cell(row, col);
-                if !cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
-                    text.push(if cell.flags.contains(Flags::HIDDEN) {
-                        ' '
-                    } else {
-                        cell.c
-                    });
-                    if let Some(extra) = cell.zerowidth() {
-                        text.extend(extra);
-                    }
-                }
-            }
+            self.append_cells(&mut text, row, 0);
             text.push('\n');
         }
         text
     }
 
-    pub fn wait_text(&mut self, text: &str, timeout: Duration) -> Result<()> {
+    fn wait_for(&mut self, timeout: Duration, matches: impl Fn(&Self) -> bool) -> Result<()> {
         let until = Instant::now() + timeout;
         loop {
-            if self.plain().contains(text) {
+            if matches(self) {
                 return Ok(());
             }
-            if !self.recv(until)? || Instant::now() >= until {
-                break;
+            if Instant::now() >= until || !self.recv(until)? {
+                bail!("screen did not match in {timeout:?}");
             }
         }
-        bail!("did not find {text:?} in {timeout:?}")
+    }
+
+    pub fn wait_text(&mut self, text: &str, present: bool, timeout: Duration) -> Result<()> {
+        self.wait_for(timeout, |term| term.plain().contains(text) == present)
+            .with_context(|| {
+                if present {
+                    format!("wait for {text:?}")
+                } else {
+                    format!("wait for {text:?} to disappear")
+                }
+            })
+    }
+
+    pub fn wait_marks(&mut self, marks: &[Mark], timeout: Duration) -> Result<()> {
+        let cells = marks
+            .iter()
+            .map(|mark| {
+                let row = if mark.row < 0 {
+                    i32::from(self.rows()) + i32::from(mark.row)
+                } else {
+                    i32::from(mark.row) - 1
+                };
+                ensure!(
+                    (0..i32::from(self.rows())).contains(&row)
+                        && (1..=self.cols()).contains(&mark.col),
+                    "position is outside the viewport: {mark:?}"
+                );
+                Ok((row as u16, mark.col - 1, &mark.text))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        self.wait_for(timeout, |term| {
+            let mut line = String::new();
+            cells.iter().all(|&(row, col, text)| {
+                if term.cell(row, col).flags.contains(Flags::WIDE_CHAR_SPACER) {
+                    return false;
+                }
+                line.clear();
+                term.append_cells(&mut line, row, col);
+                line.starts_with(text)
+            })
+        })
+        .with_context(|| format!("wait for {marks:?}"))
     }
 
     pub fn wait_idle(&mut self, quiet: Duration) -> Result<()> {
@@ -333,6 +469,27 @@ impl Terminal {
         }
     }
 
+    fn marker_position(&self, marker: char) -> Option<(u16, u16)> {
+        let mut positions = (0..self.rows()).flat_map(|row| {
+            (0..self.cols()).filter_map(move |col| {
+                let cell = self.cell(row, col);
+                (cell.c == marker && !cell.flags.contains(Flags::HIDDEN))
+                    .then_some((row + 1, col + 1))
+            })
+        });
+        let first = positions.next()?;
+        positions.next().is_none().then_some(first)
+    }
+
+    pub fn click_marker(&mut self, marker: char) -> Result<()> {
+        self.wait_for(Duration::from_secs(60), |term| {
+            term.marker_position(marker).is_some()
+        })
+        .with_context(|| format!("wait for one {marker:?} marker"))?;
+        let (row, col) = self.marker_position(marker).context("missing marker")?;
+        self.mouse("click", row, col)
+    }
+
     pub fn mouse(&mut self, op: &str, row: u16, col: u16) -> Result<()> {
         ensure!(
             (1..=self.rows()).contains(&row) && (1..=self.cols()).contains(&col),
@@ -345,12 +502,13 @@ impl Terminal {
             "mouse reporting is disabled"
         );
         let button = match op {
-            "click" => 0,
+            "click" | "press" | "release" => 0,
+            "drag" => 32,
+            "move" => 35,
             "wheel-up" => 64,
             _ => 65,
         };
-        let pressed = mouse_bytes(mode, button, row, col, false)?;
-        self.send(&pressed)?;
+        self.send(&mouse_bytes(mode, button, row, col, op == "release")?)?;
         if op == "click" {
             self.send(&mouse_bytes(mode, button, row, col, true)?)?;
         }
@@ -358,7 +516,8 @@ impl Terminal {
     }
 
     pub fn resize(&mut self, cols: u16, rows: u16) -> Result<()> {
-        let size = Size::new(cols, rows)?;
+        let size = Size::new(cols, rows)?
+            .cell_pixels(self.screen.size.cell_width, self.screen.size.cell_height)?;
         self.pty.resize(size.pty())?;
         self.screen.term.resize(size);
         self.screen.size = size;
@@ -386,6 +545,21 @@ fn key_bytes(key: &str, application: bool) -> Result<Vec<u8>> {
             b'?' => Ok(vec![127]),
             _ => bail!("invalid control key {key}"),
         };
+    }
+    // Shift+Meta arrows use the xterm modifier parameter (1 + Shift + Meta).
+    if let Some((direction, modifier)) = key
+        .strip_prefix("M-S-")
+        .map(|key| (key, 4))
+        .or_else(|| key.strip_prefix("S-").map(|key| (key, 2)))
+    {
+        let last = match direction {
+            "Up" => 'A',
+            "Down" => 'B',
+            "Right" => 'C',
+            "Left" => 'D',
+            _ => bail!("invalid modified arrow {key}"),
+        };
+        return Ok(format!("\x1b[1;{modifier}{last}").into_bytes());
     }
     if let Some(meta) = key.strip_prefix("M-") {
         let mut out = vec![27];
@@ -502,6 +676,7 @@ mod tests {
         assert_eq!(key_bytes("Up", true).unwrap(), b"\x1bOA");
         assert_eq!(key_bytes("C-x", false).unwrap(), b"\x18");
         assert_eq!(key_bytes("M-x", false).unwrap(), b"\x1bx");
+        assert_eq!(key_bytes("M-S-Down", false).unwrap(), b"\x1b[1;4B");
         assert_eq!(key_bytes("\0Enter", false).unwrap(), b"Enter");
         assert_eq!(
             mouse_bytes(TermMode::SGR_MOUSE, 0, 3, 5, true).unwrap(),

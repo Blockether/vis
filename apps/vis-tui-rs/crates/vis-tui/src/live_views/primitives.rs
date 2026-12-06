@@ -149,24 +149,21 @@ fn board(node: &Value, id: &str, cols: usize) -> Vec<Row> {
         issues.sort_by(|a, b| count(&a["rank"]).cmp(&count(&b["rank"])));
         let total = issues.len();
         let limit = col["limit"].as_u64();
-        rows.push(packet(
-            id,
-            vec![
-                ink(flat(&col["title"]), tone(&col["tone"], KEY), B),
-                ink(
-                    format!(
-                        "  {total}{}",
-                        limit.map_or(String::new(), |n| format!("/{n}"))
-                    ),
-                    if limit.is_some_and(|n| total as u64 > n) {
-                        "footer-warning-fg"
-                    } else {
-                        HINT
-                    },
-                    NO,
-                ),
-            ],
-        ));
+        let count = format!(
+            "  {total}{}",
+            limit.map_or(String::new(), |n| format!("/{n}"))
+        );
+        let title = ellipsize(
+            &flat(&col["title"]),
+            cols.saturating_sub(width(&count)).max(1),
+        )
+        .into_owned();
+        let fg = if limit.is_some_and(|n| total as u64 > n) {
+            "footer-warning-fg"
+        } else {
+            tone(&col["tone"], DEFAULT_FG)
+        };
+        rows.push(packet(id, vec![ink(format!("{title}{count}"), fg, B)]));
         for issue in issues {
             let key = text(&issue["id"]);
             let open = items(&node["selected_ids"])

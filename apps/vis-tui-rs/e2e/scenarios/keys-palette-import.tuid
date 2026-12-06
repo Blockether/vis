@@ -1,0 +1,36 @@
+# Import the exported ATIF into the active project.
+clock 1796527200000
+wait-text "Scratch pad" 120000
+wait-idle 500
+keys C-x s s
+wait-text "Audit the sample" 15000
+keys "Audit"
+wait-idle 600
+keys Enter
+wait-text "Sample result" 15000
+wait-idle 400
+keys C-x p
+wait-text "Command Palette" 15000
+keys "Export Session"
+wait-text "Save this session as HTML" 15000
+keys Enter
+wait-text "Export session as…" 15000
+keys a
+wait-text "Exported as ATIF (.json)" 15000
+snap exported-atif
+tick 12000
+wait-gone "Exported as ATIF (.json)"
+keys C-x p
+wait-text "Command Palette" 15000
+keys "Import Session"
+wait-text "Open a snapshot or ATIF file" 15000
+keys Enter
+wait-text "Session file" 15000
+paste "~/Downloads/Vis Artifacts/audit-the-sample-0d3140a1.json"
+keys Enter
+wait-text "Imported session" 15000
+wait-text "In the sessions of the project" 15000
+snap imported-atif 2 110 "#055e021e" 6 5 "In the sessions of the project" 15 3 "Sample result"
+tick 12000
+wait-gone "Imported session"
+snap imported-tab 2 110 "#055e021e" 15 3 "Sample result"

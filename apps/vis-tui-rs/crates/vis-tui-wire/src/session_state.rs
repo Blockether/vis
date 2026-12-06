@@ -3,7 +3,7 @@
 use crate::{
     Client, Error,
     client::{READ_WAIT, encoded},
-    model::{Session, SessionList},
+    model::{ACTIVITY_PAGE_ROWS, Session, SessionList},
 };
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
@@ -184,15 +184,20 @@ impl Client {
         activity: &str,
         after: u64,
         revision: Option<u64>,
+        query: Option<&str>,
     ) -> Result<Value, Error> {
         let mut req = self
             .request(
                 Method::GET,
                 &path(sid, &format!("/activity/{}", encoded(activity))),
             )
-            .query(&[("after", after)]);
+            .query(&[("after", after)])
+            .query(&[("limit", ACTIVITY_PAGE_ROWS)]);
         if let Some(revision) = revision {
             req = req.query(&[("revision", revision)]);
+        }
+        if let Some(query) = query {
+            req = req.query(&[("q", query)]);
         }
         self.json(req, READ_WAIT).await
     }
@@ -297,6 +302,28 @@ impl Client {
             .await?;
         let summary = serde_json::from_value(data.clone()).map_err(|_| Error::Decode)?;
         Ok((summary, data))
+    }
+
+    pub async fn resolve_saved_session_id(&self, id: &str) -> Result<Option<String>, Error> {
+        let id = id.trim();
+        match id.chars().count() {
+            0 => Ok(None),
+            36 => Ok(Some(id.into())),
+            _ => {
+                let request = self
+                    .request(Method::GET, "/v1/sessions")
+                    .query(&[("limit", "2"), ("id_prefix", id)]);
+                let page: SessionList = self.json(request, READ_WAIT).await?;
+                Ok((page.sessions.len() == 1).then(|| page.sessions[0].id.clone()))
+            }
+        }
+    }
+
+    pub async fn set_saved_session_tools(&self, id: &str, tools: &[String]) -> Result<(), Error> {
+        let req = self
+            .request(Method::PATCH, &path(id, ""))
+            .json(&serde_json::json!({"tools": tools}));
+        self.json::<Value>(req, READ_WAIT).await.map(|_| ())
     }
 
     pub async fn state_recent_sessions(&self) -> Result<SessionList, Error> {

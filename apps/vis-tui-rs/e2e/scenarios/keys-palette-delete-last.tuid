@@ -1,0 +1,11 @@
+# Delete the last open tab in the current project.
+wait-text "Scratch pad" 120000
+wait-idle 500
+paste "/delete-session "
+keys Enter
+wait-text "Permanently delete this session?" 45000
+keys Enter
+wait-text "Deleted session" 45000
+wait-text "Untitled session" 45000
+wait-gone "Deleted session" 45000
+snap empty-project-tab
