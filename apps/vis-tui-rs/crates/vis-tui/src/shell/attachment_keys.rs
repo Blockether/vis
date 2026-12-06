@@ -346,9 +346,7 @@ impl Runtime {
                     });
                 }
                 InspectorAction::View(row) | InspectorAction::Open(row) => {
-                    if let Some(path) = row.value["path"].as_str() {
-                        input.requests.push(Feature::OpenSessionImage(path.into()));
-                    }
+                    input.requests.extend(picture_request(&row.value));
                 }
                 InspectorAction::Close => {}
             }
@@ -358,10 +356,10 @@ impl Runtime {
 
     pub(super) fn image_key(&mut self, session: Option<&SessionState>, verb: &str) -> Input {
         let newest = session.and_then(|session| session_pictures(session, false).pop());
-        if let Some(path) = newest.as_ref().and_then(|image| image["path"].as_str()) {
+        if let Some(image) = newest {
             if verb == "open-newest-image" {
                 return Input {
-                    requests: vec![Feature::OpenSessionImage(path.into())],
+                    requests: picture_request(&image).into_iter().collect(),
                     ..Input::default()
                 };
             }
@@ -407,32 +405,112 @@ pub(crate) async fn open_picture(path: PathBuf) -> Result<Value, String> {
         .map_err(|_| "Cannot open the picture.".into())
 }
 
+pub(crate) async fn open_saved_picture(
+    client: &vis_tui_wire::Client,
+    source: vis_tui_wire::Attachment,
+    filename: &str,
+) -> Result<Value, String> {
+    let vis_tui_wire::Attachment::Turn { id, .. } = &source else {
+        return Err("Picture file is unavailable.".into());
+    };
+    if id.is_empty()
+        || id.len() > 128
+        || !id
+            .bytes()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == b'-')
+    {
+        return Err("Picture file is unavailable.".into());
+    }
+    let name = filename
+        .rsplit(['/', '\\'])
+        .next()
+        .filter(|s| !matches!(*s, "" | "." | "..") && !s.contains(':'))
+        .unwrap_or("picture");
+    let path = vis_tui_wire::target::vis_home()
+        .join("cache/tui-attachments")
+        .join(id)
+        .join(name);
+    if !path.is_file()
+        && media::download(client, &source, path.clone(), Some(32 * 1024 * 1024))
+            .await
+            .is_err()
+        && !path.is_file()
+    {
+        return Err("Could not download the picture.".into());
+    }
+    open_picture(path).await
+}
+
+fn picture_request(image: &Value) -> Option<Feature> {
+    if let Some(path) = image["path"].as_str() {
+        return Some(Feature::OpenSessionImage(path.into()));
+    }
+    let source = vis_tui_wire::Attachment::Turn {
+        session: image["session"].as_str()?.into(),
+        turn: image["turn"].as_str()?.into(),
+        id: image["id"].as_str()?.into(),
+    };
+    Some(Feature::OpenSavedImage {
+        source,
+        filename: image["name"].as_str()?.into(),
+    })
+}
+
+fn saved_picture(session: &str, turn: &str, row: &Value) -> Option<Value> {
+    let mime = row["media_type"].as_str()?;
+    if row["source"] != "user" || !mime.starts_with("image/") || !row["reference"].is_null() {
+        return None;
+    }
+    let id = row["id"].as_str()?;
+    let name = row["filename"].as_str().unwrap_or("picture");
+    let kind = name
+        .rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_uppercase());
+    let size = row["size"].as_u64().map(media::attachments::format_bytes);
+    let label = kind.into_iter().chain(size).collect::<Vec<_>>().join(" · ");
+    Some(
+        json!({"session": session, "turn": turn, "id": id, "name": name, "mime": mime, "label": label}),
+    )
+}
+
 fn session_pictures(session: &SessionState, sent_only: bool) -> Vec<Value> {
-    let mut seen = HashSet::new();
-    session
-        .turns
-        .iter()
-        .flat_map(|turn| {
-            turn.request_preview
-                .as_deref()
+    let mut paths = HashSet::new();
+    let mut saved = HashSet::new();
+    let mut pictures = Vec::new();
+    for turn in &session.turns {
+        let local = turn
+            .request_preview
+            .as_deref()
+            .into_iter()
+            .chain(std::iter::once(turn.request.as_str()))
+            .flat_map(markdown_pictures)
+            .collect::<Vec<_>>();
+        if let Some(turn_id) = &turn.id {
+            for row in &turn.attachments {
+                if let Some(image) = saved_picture(&session.id, turn_id, row)
+                    && !local.iter().any(|local| local["name"] == image["name"])
+                    && saved.insert(image["id"].clone())
+                {
+                    pictures.push(image);
+                }
+            }
+        }
+        pictures.extend(
+            local
                 .into_iter()
-                .chain(std::iter::once(turn.request.as_str()))
-                .chain(
-                    turn.content
-                        .iter()
-                        .filter(|_| !sent_only)
-                        .filter_map(|row| {
-                            row["markdown"].as_str().or_else(|| row["text"].as_str())
-                        }),
-                )
-                .flat_map(markdown_pictures)
-        })
-        .filter(|row| {
-            row["path"]
-                .as_str()
-                .is_some_and(|path| seen.insert(path.to_owned()))
-        })
-        .collect()
+                .filter(|row| paths.insert(row["path"].clone())),
+        );
+        if !sent_only {
+            pictures.extend(
+                turn.content
+                    .iter()
+                    .filter_map(|row| row["markdown"].as_str().or_else(|| row["text"].as_str()))
+                    .flat_map(markdown_pictures)
+                    .filter(|row| paths.insert(row["path"].clone())),
+            );
+        }
+    }
+    pictures
 }
 
 fn markdown_pictures(markdown: &str) -> Vec<Value> {

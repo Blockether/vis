@@ -1,0 +1,6 @@
+# Open bytes from a saved user turn after a fresh attach.
+wait-text "Picture saved." 120000
+sleep 1800
+keys C-x a o
+sleep 1000
+snap after-open-saved

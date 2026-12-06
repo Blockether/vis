@@ -55,6 +55,10 @@ pub enum Feature {
         row: media::artifact_inspector::Row,
     },
     OpenSessionImage(std::path::PathBuf),
+    OpenSavedImage {
+        source: vis_tui_wire::Attachment,
+        filename: String,
+    },
     ModelKey {
         sid: String,
         key: crate::shell::model_keys::ModelKey,
@@ -242,6 +246,9 @@ impl Feature {
             Self::OpenSessionImage(path) => {
                 FeatureReply::Written(crate::shell::attachment_keys::open_picture(path).await)
             }
+            Self::OpenSavedImage { source, filename } => FeatureReply::Written(
+                crate::shell::attachment_keys::open_saved_picture(client, source, &filename).await,
+            ),
             Self::AttachmentIndex(sid) => {
                 let result = client.session_artifacts(&sid).await.map_err(error);
                 FeatureReply::AttachmentIndex(sid, result)
