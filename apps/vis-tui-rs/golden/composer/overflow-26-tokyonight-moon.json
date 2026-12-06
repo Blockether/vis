@@ -1,0 +1,26 @@
+{
+  "format": "vis-tui-grid/1",
+  "id": "overflow-26-tokyonight-moon",
+  "cols": 26,
+  "rows": 14,
+  "theme": "tokyonight-moon",
+  "source": {"input":"golden/composer/inputs/overflow.json","renderer":"com.blockether.vis.tui.render/draw-input-box!"},
+  "palette": {"border-fg":"#737aa2","box-bg":"#222436","box-fg":"#c8d3f5","code-block-bg":"#191b29","code-block-fg":"#c8d3f5","code-border-fg":"#737aa2","dialog-bg":"#222436","dialog-border":"#737aa2","dialog-fg":"#c8d3f5","dialog-hint":"#a9b1d6","dialog-hint-key":"#c8d3f5","dialog-title-bg":"#394b70","dialog-title-fg":"#c8d3f5","header-active-tab-accent":"#82aaff","header-active-tab-bg":"#394b70","header-active-tab-fg":"#c8d3f5","input-field-bg":"#191b29","link-chrome-hover-fg":"#86e1fc","queue-button-bg":"#42465a","terminal-bg":"#222436","text-fg":"#c8d3f5"},
+  "styles": [{"bg":"#222436","fg":"#737aa2"},{"bg":"#222436","fg":"#c8d3f5"}],
+  "lines": [
+    [["\u2500\u2500 3 more \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",0]],
+    [["  four                    ",1]],
+    [["  five                    ",1]],
+    [["  six                     ",1]],
+    [["  seven                   ",1]],
+    [["\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",0]],
+    [["                          ",1]],
+    [["                          ",1]],
+    [["                          ",1]],
+    [["                          ",1]],
+    [["                          ",1]],
+    [["                          ",1]],
+    [["                          ",1]],
+    [["                          ",1]]
+  ]
+}

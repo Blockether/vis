@@ -1,0 +1,13 @@
+{
+  "format": "vis-tui-grid/1",
+  "id": "agent_team/name-council-12-tokyonight-storm",
+  "cols": 12,
+  "rows": 1,
+  "theme": "tokyonight-storm",
+  "source": {"renderer":"com.blockether.vis.tui.render/draw-chat-bubble!","input":"golden/agent_team/inputs/name-council-12.json"},
+  "palette": {"ai-bubble-bg":"#24283b","ai-bubble-fg":"#c0caf5","ai-role-fg":"#9ece6a","answer-bg":"#24283b","answer-fg":"#c0caf5","answer-sep-bg":"#24283b","answer-sep-fg":"#737aa2","border-fg":"#737aa2","box-bg":"#24283b","box-fg":"#c0caf5","button-bg":"#394b70","button-fg":"#c0caf5","cancelled-bg":"#292e42","cancelled-fg":"#a9b1d6","close-button-hover-fg":"#f7768e","code-block-bg":"#1b1e2d","code-block-fg":"#c0caf5","code-border-fg":"#737aa2","code-duration-fg":"#a9b1d6","code-err-bg":"#292e42","code-error-fg":"#f7768e","code-error-result-fg":"#f7768e","code-ok-bg":"#292e42","code-result-fg":"#c0caf5","code-success-fg":"#9ece6a","code-syntax-comment-fg":"#a9b1d6","code-syntax-keyword-fg":"#7dcfff","code-syntax-number-fg":"#89ddff","code-syntax-special-fg":"#9d7cd8","code-syntax-string-fg":"#ff9e64","confidence-fg":"#a9b1d6","dialog-bg":"#24283b","dialog-border":"#737aa2","dialog-fg":"#c0caf5","dialog-hint":"#a9b1d6","dialog-hint-key":"#c0caf5","dialog-shadow":"#1b1e2d","dialog-title-bg":"#394b70","dialog-title-fg":"#c0caf5","footer-error-fg":"#f7768e","footer-fg":"#c0caf5","footer-fg-muted":"#a9b1d6","footer-fg-strong":"#c0caf5","footer-spinner-fg":"#9ece6a","footer-warning-fg":"#e0af68","header-active-tab-accent":"#7aa2f7","header-active-tab-bg":"#394b70","header-active-tab-fg":"#c0caf5","header-fg":"#c0caf5","header-hover-fg":"#7dcfff","header-tab-number-fg":"#c0caf5","input-field-bg":"#1b1e2d","iteration-header-bg":"#292e42","iteration-header-fg":"#a9b1d6","link-chrome-arrow-fg":"#a9b1d6","link-chrome-blocked-fg":"#a9b1d6","link-chrome-fg":"#7dcfff","link-chrome-hover-bg":"#292e42","link-chrome-hover-fg":"#7dcfff","link-chrome-url-fg":"#7dcfff","md-h1-fg":"#c0caf5","md-h2-fg":"#89ddff","md-h3-fg":"#bb9af7","md-summary-bg":"#394b70","md-summary-fg":"#c0caf5","panel-bg":"#1b1e2d","result-bg":"#1b1e2d","result-highlight-fg":"#9d7cd8","result-path-bg":"#394b70","result-path-fg":"#7dcfff","status-bad":"#f7768e","status-ok":"#9ece6a","terminal-bg":"#24283b","text-fg":"#c0caf5","th-md-summary-bg":"#292e42","th-md-summary-fg":"#a9b1d6","turn-separator-bg":"#292e42","turn-separator-fg":"#737aa2","user-bubble-bg":"#24283b","user-bubble-fg":"#c0caf5","user-role-fg":"#a9b1d6","warning-bg":"#292e42","warning-border":"#ff9e64","warning-button-bg":"#e0af68","warning-fg":"#e0af68"},
+  "styles": [{"bg":"#24283b","bold":true,"fg":"#a9b1d6"}],
+  "lines": [
+    [["Council \u00b7 T\u2026",0]]
+  ]
+}
