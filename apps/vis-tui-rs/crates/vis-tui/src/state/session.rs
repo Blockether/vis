@@ -197,6 +197,7 @@ impl SessionState {
         if let Some(active) = &self.active_turn {
             let mut turn = active.turn.clone();
             turn.trace = active.trace.entries();
+            turn.started_ms = Some(active.local_started_ms);
             turns.push(turn);
         }
         turns.sort_by_key(|turn| {
@@ -355,12 +356,7 @@ impl SessionState {
                     self.cancel_task(id, out);
                 }
             }
-            SessionMsg::RestoreOwnedQueue => {
-                let before = self.queue.rows.clone();
-                let commands = self.queue.restore_owned(&mut self.draft);
-                self.remember_deletes(&before, &commands);
-                self.send_queue(commands, out);
-            }
+            SessionMsg::RestoreOwnedQueue => self.restore_owned_queue(out),
             SessionMsg::ReadOlder => {
                 if self.has_older && !self.reading_older {
                     self.reading_older = true;
@@ -460,7 +456,7 @@ impl SessionState {
                 created_ms: Some(now),
                 ..Turn::default()
             };
-            self.start_local(turn, now);
+            self.start_local(turn, now, None, true);
         }
         self.send(out, SessionRequest::Submit { row: Box::new(row) });
     }
@@ -478,13 +474,21 @@ impl SessionState {
         })
     }
 
-    fn start_local(&mut self, turn: Turn, now: u64) {
+    fn start_local(
+        &mut self,
+        turn: Turn,
+        now: u64,
+        synced_start_ms: Option<u64>,
+        direct_submit: bool,
+    ) {
         self.generation = self.generation.wrapping_add(1);
         self.text = TextBlocks::default();
         self.active_turn = Some(ActiveTurn {
             turn,
             generation: self.generation,
             local_started_ms: now,
+            synced_start_ms,
+            direct_submit,
             ..ActiveTurn::default()
         });
     }
@@ -501,6 +505,10 @@ impl SessionState {
         {
             return;
         }
+        let started_here = turn
+            .started_ms
+            .zip(turn.wire["ts"].as_u64())
+            .map(|(start, sampled)| (start, now.saturating_sub(sampled.saturating_sub(start))));
         let cid = turn.client_id.clone();
         if let Some(row) = self.queue.remove_for_start(&id, cid.as_deref()) {
             if turn.request.is_empty() {
@@ -526,6 +534,13 @@ impl SessionState {
         if let Some(active) = &mut self.active_turn {
             if active.turn.matches(Some(&id), cid.as_deref()) {
                 active.turn.merge(turn);
+                if let Some((start, local)) = started_here
+                    && active.synced_start_ms != Some(start)
+                {
+                    // The mirror and the blocking reader can both report the same start.
+                    active.synced_start_ms = Some(start);
+                    active.local_started_ms = local;
+                }
                 if active.needs_cancel {
                     active.needs_cancel = false;
                     let generation = active.generation;
@@ -545,7 +560,8 @@ impl SessionState {
                 self.deferred_starts.push_back(turn);
             }
         } else {
-            self.start_local(turn, now);
+            let (start, local) = started_here.unzip();
+            self.start_local(turn, local.unwrap_or(now), start, false);
         }
     }
 
@@ -560,6 +576,7 @@ impl SessionState {
                 epoch: self.epoch,
                 generation: active.generation,
                 turn: id.to_owned(),
+                direct_submit: active.direct_submit,
             }));
         }
     }
@@ -718,7 +735,7 @@ impl SessionState {
                     if !attachments.is_empty() {
                         row.draft.attachments = attachments;
                     }
-                    self.draft.append(row.draft);
+                    self.draft.append_queued(row.draft);
                 }
             }
             EventAction::QueueMoved(order) => self.queue.remote_order(&order),
@@ -869,6 +886,13 @@ impl SessionState {
         }
     }
 
+    fn restore_owned_queue(&mut self, out: &mut Update) {
+        let before = self.queue.rows.clone();
+        let commands = self.queue.restore_owned(&mut self.draft);
+        self.remember_deletes(&before, &commands);
+        self.send_queue(commands, out);
+    }
+
     fn terminal(&mut self, turn: Turn, now: u64, out: &mut Update) {
         self.settle(turn, now, true, out);
     }
@@ -888,6 +912,7 @@ impl SessionState {
                     epoch: self.epoch,
                     generation: active.generation,
                     turn: id.clone(),
+                    direct_submit: active.direct_submit,
                 }));
             }
             let mut settled = active.turn;
@@ -905,6 +930,14 @@ impl SessionState {
                 }
             }
             let generation = active.generation;
+            if settled.status == TurnStatus::Cancelled && self.queue.rows.iter().any(|r| r.owned) {
+                self.restore_owned_queue(out);
+                out.notices.push(json!({
+                    "notice_id": format!("queue-restored:{id}"),
+                    "text": "Queue restored to input — not sent",
+                    "ttl_ms": 2000,
+                }));
+            }
             if read_if_empty
                 && settled.content.is_empty()
                 && matches!(settled.status, TurnStatus::Completed | TurnStatus::Failed)
@@ -922,7 +955,18 @@ impl SessionState {
                     },
                 );
             } else {
+                let needs_read = read_if_empty && settled.status == TurnStatus::Completed;
                 self.commit_live_turn(settled, out);
+                if needs_read {
+                    // The terminal event can carry the reply but omit usage and trace metadata.
+                    self.send(
+                        out,
+                        SessionRequest::Turn {
+                            turn_id: id,
+                            purpose: TurnRead::Terminal { generation },
+                        },
+                    );
+                }
             }
             self.text = TextBlocks::default();
             self.send(
@@ -1317,10 +1361,6 @@ impl SessionState {
                         {
                             let row = json!({"turn_id":turn_id});
                             self.terminal(Turn::from_wire(&row, TurnStatus::Cancelled), now, out);
-                            let before = self.queue.rows.clone();
-                            let commands = self.queue.restore_owned(&mut self.draft);
-                            self.remember_deletes(&before, &commands);
-                            self.send_queue(commands, out);
                         }
                         Ok(data) if Self::refused_cancel(&data) => {
                             if let Some(active) = &mut self.active_turn {

@@ -368,7 +368,7 @@ impl QueueState {
                 commands.push(QueueCommand::Delete(id));
             }
             if restore {
-                draft.append(row.draft);
+                draft.append_queued(row.draft);
             }
         }
         commands

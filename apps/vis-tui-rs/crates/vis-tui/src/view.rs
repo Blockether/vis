@@ -2,18 +2,18 @@
 
 use crate::{
     agent_team::{self, dock, model as team_model},
-    composer::{self, keymap::Keymap},
+    composer::{self, keymap::Keymap, queue},
     dialogs, live_views, media, navigator, settings,
     shell::viewport,
     shell::{
         self, Features, FrameMeta, Model, ShellState,
-        footer::Footer,
+        footer::{Footer, Usage},
         header::{ChannelStatus, Header},
         hit::{Action, HitMap},
         layout::Slot,
         runtime::Runtime,
     },
-    state::App,
+    state::{App, Turn},
     transcript::{self, TranscriptMsg},
     voice::Level,
 };
@@ -36,7 +36,22 @@ struct PromptView<'a> {
     app: &'a App,
     now_ms: u64,
     pointer: Option<Position>,
+    panel_focused: bool,
     shown: bool,
+    queued: Vec<queue::Row>,
+}
+
+impl PromptView<'_> {
+    fn queue_tray(&self) -> queue::Tray<'_> {
+        let session = self.app.active_session();
+        queue::Tray {
+            rows: &self.queued,
+            session_id: session.map_or("", |s| s.id.as_str()),
+            running: session.is_some_and(|s| s.is_loading()),
+            under_team: self.shows(Slot::Dock),
+            ..queue::Tray::default()
+        }
+    }
 }
 
 impl Features for PromptView<'_> {
@@ -48,10 +63,7 @@ impl Features for PromptView<'_> {
             Slot::Sidebar => {
                 navigator::geometry(area, &self.runtime.navigator).map_or(0, |g| g.rail.width)
             }
-            Slot::Panel => {
-                let geo = live_views::panel_geometry(area.width);
-                if geo.docked { geo.width } else { 0 }
-            }
+            Slot::Panel => live_views::panel_geometry(area.width).width,
             Slot::Composer => composer::height(
                 area.width,
                 (area.height / 3).max(1),
@@ -76,6 +88,7 @@ impl Features for PromptView<'_> {
                 );
                 dock::height(area.width, state, &input.dock) as u16
             }
+            Slot::Queue => queue::height(self.queue_tray()).min(area.height.into()) as u16,
             Slot::Attachments => {
                 composer::attachment_height(self.runtime.prompt.editor.attachments.len()) as u16
             }
@@ -94,6 +107,7 @@ impl Features for PromptView<'_> {
                 .active_session()
                 .is_some_and(|s| self.runtime.team.docks.contains_key(&s.id)),
             Slot::Composer => self.shown,
+            Slot::Queue => self.shown && !self.queued.is_empty(),
             Slot::Attachments => self.shown && !self.runtime.prompt.editor.attachments.is_empty(),
             _ => false,
         }
@@ -124,13 +138,14 @@ impl Features for PromptView<'_> {
             Slot::Panel => {
                 let session = self.app.active_session()?;
                 let state = self.runtime.live.get_mut(&session.id)?;
+                state.panel.focused = self.panel_focused;
                 let painted = live_views::paint::panel(
                     area,
                     buf,
                     &state.panes,
                     &state.panel,
                     palette,
-                    state.now_ms,
+                    self.now_ms as i64,
                 );
                 shell::layers::apply_live_paint(state, hits, painted);
                 None
@@ -173,7 +188,7 @@ impl Features for PromptView<'_> {
             Slot::Dock => {
                 let session = self.app.active_session()?;
                 let chords = self.runtime.chords();
-                let input = self.runtime.team_input(
+                let mut input = self.runtime.team_input(
                     &session.id,
                     session
                         .active_turn
@@ -182,6 +197,7 @@ impl Features for PromptView<'_> {
                     &chords,
                     self.now_ms,
                 );
+                input.dock.max_lines = Some(usize::from(area.height));
                 for hit in agent_team::render(area, buf, &self.runtime.team, &input, palette) {
                     hits.register(hit.bounds, Action::Dock(hit.action));
                 }
@@ -202,6 +218,15 @@ impl Features for PromptView<'_> {
                     let hovered = self
                         .pointer
                         .is_some_and(|p| runtime.painted.close.contains(p));
+                    // Lanterna's help host changes the paper without resetting the
+                    // graphics ink left by the jump control painted before it.
+                    let jump_visible = self
+                        .app
+                        .active_session()
+                        .and_then(|session| runtime.transcript.get(&session.id))
+                        .and_then(|state| state.remaining_message_count())
+                        .is_some();
+                    let ink = if jump_visible { "button-fg" } else { "text-fg" };
                     let (layout, scroll) = dialogs::components::render_help(
                         area,
                         buf,
@@ -210,7 +235,7 @@ impl Features for PromptView<'_> {
                         dialogs::components::HelpChrome {
                             hovered,
                             metrics,
-                            paper_ink: palette.color("text-fg").unwrap_or_default(),
+                            paper_ink: palette.color(ink).unwrap_or_default(),
                         },
                         palette,
                     );
@@ -253,6 +278,25 @@ impl Features for PromptView<'_> {
                 runtime.painted.cursor
             }
 
+            Slot::Queue => {
+                queue::render(
+                    area,
+                    buf,
+                    self.queue_tray(),
+                    palette,
+                    self.keymap(),
+                    vis_tui_theme::mix_color(
+                        vis_tui_theme::mix_color(
+                            palette.color("terminal-bg").unwrap_or_default(),
+                            palette.color("text-fg").unwrap_or_default(),
+                            0.1,
+                        ),
+                        palette.color("text-fg").unwrap_or_default(),
+                        0.1,
+                    ),
+                );
+                None
+            }
             Slot::Composer => {
                 composer::render(area, buf, &self.runtime.prompt.editor, palette);
                 composer::cursor_position(area, &self.runtime.prompt.editor)
@@ -275,6 +319,28 @@ impl Features for PromptView<'_> {
 }
 
 /// The view adapters supply data and paint. The shell owns placement and input.
+fn session_usage(turns: &[Turn]) -> Usage {
+    turns.iter().fold(Usage::default(), |mut usage, turn| {
+        let row = &turn.wire;
+        let n = |persisted: &str, live: &str| {
+            row[persisted]
+                .as_i64()
+                .or_else(|| row["tokens"][live].as_i64())
+                .unwrap_or_default()
+        };
+        usage.input = usage.input.saturating_add(n("input_tokens", "input"));
+        usage.output = usage.output.saturating_add(n("output_tokens", "output"));
+        usage.cached = usage
+            .cached
+            .saturating_add(n("input_cache_read_tokens", "cached"));
+        usage.cost += row["cost"]["total_cost"]
+            .as_f64()
+            .or_else(|| row["cost"].as_f64())
+            .unwrap_or_default();
+        usage
+    })
+}
+
 pub fn draw(
     frame: &mut Frame<'_>,
     app: &App,
@@ -346,11 +412,15 @@ pub fn draw(
             git: session.and_then(|s| serde_json::from_value(s.workspace["git"].clone()).ok()),
             background_tasks: runtime.background.rows.len(),
             apps_marker: app.fleet_apps.marker(),
+            usage: session.map_or_else(Usage::default, |session| session_usage(&session.turns)),
             ..Footer::default()
         },
-        empty: app.opened.as_ref().is_some_and(|s| s.turn_count == 0),
+        empty: app.opened.as_ref().is_some_and(|s| s.turn_count == 0)
+            && session.is_none_or(|s| s.latest_turn().is_none()),
         subagent: breadcrumb.is_some(),
         building: app.opened.is_none() && runtime.attempted_startup,
+        loading: session.is_some_and(|session| session.is_loading()),
+        cancelling: session.is_some_and(|session| session.cancelling()),
         zen: runtime.zen,
         now_ms,
         ..Model::default()
@@ -365,7 +435,20 @@ pub fn draw(
             app,
             now_ms,
             pointer: host.pointer,
+            panel_focused: host.focus == shell::Focus::Panel,
             shown: app.opened.is_some() && !host.session_picker,
+            queued: session
+                .into_iter()
+                .flat_map(|s| &s.queue.rows)
+                .map(|row| queue::Row {
+                    text: row.draft.text.clone(),
+                    preview: row.preview.clone(),
+                    turn_id: row.turn_id.clone(),
+                    client_id: row.client_id.clone(),
+                    unsent: row.awaiting_ack,
+                    deliver: queue::Delivery::from_wire(row.delivery.wire()),
+                })
+                .collect(),
         },
         theme,
     );
@@ -386,6 +469,24 @@ pub fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn footer_sums_live_and_saved_usage_without_double_counting() {
+        use crate::state::TurnStatus;
+        use serde_json::json;
+        let usage = session_usage(&[
+            Turn::from_wire(
+                &json!({"tokens":{"input":2,"output":3,"cached":1},"cost":{"total_cost":0.125}}),
+                TurnStatus::Completed,
+            ),
+            Turn::from_wire(
+                &json!({"input_tokens":10,"output_tokens":20,"tokens":{"input":10,"output":20},"cost":0.25}),
+                TurnStatus::Completed,
+            ),
+        ]);
+        assert_eq!((usage.input, usage.output, usage.cached), (12, 23, 1));
+        assert_eq!(usage.cost, 0.375);
+    }
 
     #[test]
     fn first_frame_has_connection_status_before_network() {

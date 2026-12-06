@@ -167,6 +167,10 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
     let mut theme_poll = tokio::time::interval(Duration::from_secs(3));
     theme_poll.tick().await;
     let mut animation = tokio::time::interval(Duration::from_millis(32));
+    let mut live_animation = tokio::time::interval(Duration::from_millis(80));
+    let mut team_animation = tokio::time::interval(Duration::from_secs(1));
+    live_animation.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    team_animation.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let result: Result<u8> = async {
         loop {
             let mut action = None;
@@ -176,7 +180,18 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
             let mut sync_theme = false;
             let sid = app.active_session().map(|session| session.id.as_str());
             let scrolling = sid.and_then(|id| runtime.transcript.get(id)).is_some_and(|state| state.scroll.animating(state.bottom()));
+            let (live_moves, team_moves) = sid.map_or((false, false), |id| {
+                runtime.visible_motion(id, clock::wall_ms())
+            });
             let message = tokio::select! {
+                _ = live_animation.tick(), if live_moves && !clock::test_enabled() => {
+                    repaint = true;
+                    None
+                }
+                _ = team_animation.tick(), if team_moves && !clock::test_enabled() => {
+                    repaint = true;
+                    None
+                }
                 _ = animation.tick(), if scrolling || clock::test_enabled() => {
                     repaint = clock::test_enabled() && clock_ms() != painted_ms;
                     if scrolling && let Some(sid) = sid {
@@ -358,7 +373,9 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                 }
             }
             repaint |= voice::sync_recording_modal(&mut runtime.dialogs, app.voice.picker());
-            for message in runtime.sync(&app, clock_ms()) {
+            // The state and the terminal must use the same sample for this frame.
+            let now = clock_ms();
+            for message in runtime.sync(&app, now) {
                 let update = app.reduce(message);
                 repaint |= update.repaint;
                 for effect in update.effects {
@@ -370,7 +387,6 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
             }
             if repaint {
                 log.note("Update visible state");
-                let now = clock_ms();
                 paint(&mut tty, &app, &mut host, &mut runtime, now)?;
                 if now != painted_ms {
                     painted_ms = now;

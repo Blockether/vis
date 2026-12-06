@@ -12,6 +12,7 @@ use std::{
 enum Step {
     Clock(i64),
     Tick(u32),
+    Release(u32),
     WaitText(String, Duration),
     WaitIdle(Duration),
     Keys(Vec<String>),
@@ -46,6 +47,7 @@ fn step(fields: &[&str]) -> Result<Step> {
             ensure!(millis > 0, "tick length must be positive");
             Step::Tick(millis)
         }
+        ["release", step] => Step::Release(step.parse().context("invalid replay step")?),
         ["wait-text", text] => Step::WaitText((*text).to_owned(), Duration::from_secs(60)),
         ["wait-text", text, timeout] => Step::WaitText((*text).to_owned(), duration(timeout)?),
         ["wait-idle", ms] => Step::WaitIdle(duration(ms)?),
@@ -134,6 +136,14 @@ impl Script {
         for (line, step) in &self.steps {
             let result = match step {
                 Step::Clock(_) => Ok(()),
+                Step::Release(step) => {
+                    let dir = std::env::var_os("TUIDIFF_GATE_DIR");
+                    if let Some(dir) = dir {
+                        fs::write(PathBuf::from(dir).join(step.to_string()), []).map_err(Into::into)
+                    } else {
+                        Err(anyhow::anyhow!("release needs TUIDIFF_GATE_DIR"))
+                    }
+                }
                 Step::Tick(ms) => clock
                     .as_deref_mut()
                     .context("missing test clock")

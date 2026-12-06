@@ -212,6 +212,8 @@ pub struct ActiveTurn {
     pub trace: Trace,
     pub generation: u64,
     pub(crate) watching: bool,
+    pub(crate) direct_submit: bool,
+    pub(crate) synced_start_ms: Option<u64>,
     pub local_started_ms: u64,
     pub last_probe_ms: Option<u64>,
     pub cancelling_since_ms: Option<u64>,

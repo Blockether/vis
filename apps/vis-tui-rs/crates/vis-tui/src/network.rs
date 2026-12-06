@@ -636,7 +636,7 @@ async fn watch_turn(
     messages: &mpsc::Sender<Message>,
     watch: TurnWatch,
 ) -> (TurnWatch, Result<Value, events::WaitError>) {
-    let result = events::wait_for_turn(client, &watch.session, &watch.turn, |raw| {
+    let mut result = events::wait_for_turn(client, &watch.session, &watch.turn, |raw| {
         let watch = watch.clone();
         async move {
             let _ = messages
@@ -649,7 +649,23 @@ async fn watch_turn(
         }
     })
     .await;
+    if watch.direct_submit
+        && let Ok(row) = &mut result
+    {
+        read_terminal_trace(client, &watch.session, &watch.turn, row).await;
+    }
     (watch, result)
+}
+
+async fn read_terminal_trace(client: &Client, session: &str, id: &str, row: &mut Value) {
+    if matches!(
+        row["status"].as_str(),
+        Some("completed" | "failed" | "cancelled")
+    ) && let Ok(trace) = client.state_trace(session, id).await
+        && let Some(entries) = trace.get("iterations")
+    {
+        row["iterations"] = entries.clone();
+    }
 }
 
 async fn execute(client: &Client, effect: Effect) -> Option<Message> {
@@ -783,13 +799,7 @@ async fn read_or_write(
             TurnRead::Trace { .. } => client.state_trace(id, turn_id).await,
             _ => {
                 let mut row = client.state_turn(id, turn_id).await?;
-                if matches!(
-                    row["status"].as_str(),
-                    Some("completed" | "failed" | "cancelled")
-                ) && let Ok(trace) = client.state_trace(id, turn_id).await
-                {
-                    row["iterations"] = trace["iterations"].clone();
-                }
+                read_terminal_trace(client, id, turn_id, &mut row).await;
                 Ok(row)
             }
         },

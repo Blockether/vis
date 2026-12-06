@@ -116,6 +116,15 @@ fn motion(value: &Value, edge: bool) -> Option<&str> {
     }
 }
 
+pub(super) fn has_motion(node: &Value) -> bool {
+    items(&node["cards"]).iter().any(|card| {
+        motion(card, false).is_some()
+            || items(&card["edges"])
+                .iter()
+                .any(|edge| motion(edge, true).is_some())
+    })
+}
+
 fn marker(mode: &str, now: i64) -> &'static str {
     let s = ((now / STEP_MS).rem_euclid(10)) as usize;
     match mode {

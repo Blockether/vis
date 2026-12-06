@@ -1,0 +1,20 @@
+# Queue another prompt while the first one runs, then stop with Ctrl-C from a nonempty composer.
+clock 1796527199999
+wait-text "Scratch pad" 240000
+wait-text "No git" 60000
+tick 1
+keys "Wait for a stop"
+wait-text "Wait for a stop" 60000
+keys Enter
+wait-text "THINKING" 60000
+keys "Save this for later" Enter
+wait-text "QUEUED · 1" 60000
+wait-text "Send (C-x q 1)" 60000
+tick 654
+snap ctrl-c-queued
+keys "Draft not sent" C-c
+wait-text "Cancelled by user." 60000
+wait-text "Queue restored to input — not sent" 60000
+wait-text "Draft not sent" 60000
+tick 100
+snap ctrl-c-stopped
