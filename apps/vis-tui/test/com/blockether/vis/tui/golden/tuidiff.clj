@@ -6,7 +6,9 @@
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.gateway.server :as gateway]
             [com.blockether.vis.internal.loop :as loop]
+            [com.blockether.vis.internal.loop.router :as loop-router]
             [com.blockether.vis.internal.persistance.sqlite.core :as db]
+            [com.blockether.vis.internal.provider.service :as providers]
             [com.blockether.vis.internal.session.runtime :as runtime]))
 
 (def ^:private audit-session-id "0d3140a1-36fd-4e2f-a014-d0264ca9e0aa")
@@ -116,11 +118,23 @@
     "search-scopes"
     (seed-search-scopes! (.getCanonicalPath (io/file root)))
 
+    "search-actions"
+    (do (runtime/register! @(requiring-resolve 'com.blockether.vis.test-direct-runtime/adapter))
+        (seed-search-scopes! (.getCanonicalPath (io/file root))))
+
     "key-rules"
     (seed-key-rules! (.getCanonicalPath (io/file root)))
 
-    (throw (ex-info "Use empty, sessions, search-scopes or key-rules" {})))
-  (let [{:keys [host port]} (gateway/start! {:port (parse-long port)})]
-    (println (str "Gateway ready at http://" host ":" port))
-    (flush)
-    @(promise)))
+    (throw (ex-info "Use empty, sessions, search-scopes, search-actions or key-rules" {})))
+  (letfn [(serve! []
+            (let [{:keys [host port]} (gateway/start! {:port (parse-long port)})]
+              (println (str "Gateway ready at http://" host ":" port))
+              (flush)
+              @(promise)))]
+    (if (= "search-actions" world)
+      ;; Create the session without the local provider catalog or a provider call.
+      (with-redefs [loop-router/get-router (constantly {:providers [{:id :fixture
+                                                                  :models [{:name "fixture-model"}]}]})
+                    providers/picker-fleet (constantly [])]
+        (serve!))
+      (serve!))))
