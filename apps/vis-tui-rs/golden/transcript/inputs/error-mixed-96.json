@@ -1,0 +1,15 @@
+{
+  "content": [
+    {
+      "markdown": "The first step worked.",
+      "type": "prose"
+    },
+    {
+      "code": "runtime_failed",
+      "message": "The next step failed.",
+      "type": "error"
+    }],
+  "id": "error-mixed",
+  "role": "assistant",
+  "width": 96
+}

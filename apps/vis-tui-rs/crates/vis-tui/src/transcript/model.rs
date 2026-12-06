@@ -59,3 +59,102 @@ pub(super) fn error_text(error: &Value) -> String {
         format!("ERROR: {body}")
     }
 }
+
+pub(super) fn turn_error(content: &[Value], fallback: Option<&Value>) -> Value {
+    if content.is_empty() {
+        return fallback.cloned().unwrap_or_default();
+    }
+    if content.iter().all(|block| block["type"] == "error") {
+        content[0].clone()
+    } else {
+        Value::Null
+    }
+}
+
+pub(super) fn display_value(value: &Value) -> String {
+    value
+        .as_str()
+        .map_or_else(|| value.to_string(), str::to_owned)
+}
+
+fn field(block: &Value, key: &str) -> Option<String> {
+    block.get(key).filter(|v| !v.is_null()).and_then(|v| {
+        let printed = display_value(v);
+        nonblank(&printed).map(str::to_owned)
+    })
+}
+
+fn provider_attempt(attempt: &Value) -> Option<String> {
+    let fields = |keys: [&str; 2], sep| {
+        keys.into_iter()
+            .filter_map(|k| field(attempt, k))
+            .collect::<Vec<_>>()
+            .join(sep)
+    };
+    let route = fields(["provider", "model"], "/");
+    let verdict = fields(["status", "reason"], " ");
+    match (route.is_empty(), verdict.is_empty()) {
+        (true, true) => None,
+        (true, false) => Some(verdict),
+        (false, true) => Some(route),
+        (false, false) => Some(format!("{route}: {verdict}")),
+    }
+}
+
+pub(super) fn error_markdown(block: &Value) -> String {
+    let Some(title) = field(block, "title") else {
+        let message = text(block, "message");
+        return match field(block, "code") {
+            Some(code) if !message.is_empty() => format!("**{code}**\n\n{message}"),
+            _ => message.to_owned(),
+        };
+    };
+    let mut paragraphs = vec![title];
+    paragraphs.extend(
+        ["explanation", "next_step"]
+            .into_iter()
+            .filter_map(|k| field(block, k)),
+    );
+    if block["kind"] == "auth" {
+        paragraphs.push("[Sign in](vis:providers)".into());
+    }
+    let provider = if block["kind"] == "unroutable" {
+        "Route"
+    } else {
+        "Provider"
+    };
+    let facts = [
+        ("status", "HTTP"),
+        ("provider", provider),
+        ("request_id", "Request"),
+        ("log_id", "Log"),
+    ]
+    .into_iter()
+    .filter_map(|(key, label)| field(block, key).map(|s| format!("`{label} {s}`")))
+    .collect::<Vec<_>>();
+    if !facts.is_empty() {
+        paragraphs.push(facts.join(" · "));
+    }
+    let mut diagnostics = Vec::new();
+    if let Some(code) = field(block, "code") {
+        diagnostics.push(format!("Error code: `{code}`"));
+    }
+    let attempts = list(block, "attempts")
+        .iter()
+        .filter_map(provider_attempt)
+        .collect::<Vec<_>>();
+    if !attempts.is_empty() {
+        diagnostics.push(format!("**Providers tried:** {}", attempts.join(" · ")));
+    }
+    if let Some(body) = field(block, "body") {
+        diagnostics.push(format!(
+            "**Provider response:**\n\n    {}",
+            body.replace('\n', "\n    ")
+        ));
+    }
+    if !diagnostics.is_empty() {
+        paragraphs.push("**Diagnostics**".into());
+        paragraphs.extend(diagnostics);
+    }
+    paragraphs.join("\n\n")
+}

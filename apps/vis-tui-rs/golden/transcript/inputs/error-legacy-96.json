@@ -1,0 +1,11 @@
+{
+  "content": [
+    {
+      "code": "runtime_failed",
+      "message": "The next step failed.",
+      "type": "error"
+    }],
+  "id": "error-legacy",
+  "role": "assistant",
+  "width": 96
+}

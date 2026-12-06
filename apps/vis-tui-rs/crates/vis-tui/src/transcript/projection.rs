@@ -174,13 +174,7 @@ fn turn_bubbles(
     .into();
     assistant.show_thinking = thinking;
     assistant.iterations = turn.trace.iter().map(iteration).collect();
-    assistant.error = turn
-        .content
-        .iter()
-        .find(|b| b["type"] == "error")
-        .cloned()
-        .or_else(|| turn.wire.get("error").filter(|e| !e.is_null()).cloned())
-        .unwrap_or_default();
+    assistant.error = super::model::turn_error(&turn.content, turn.wire.get("error"));
     if status == TurnStatus::Cancelled {
         assistant.error = Value::Null;
     } else if status.is_terminal() && !turn.is_command() {

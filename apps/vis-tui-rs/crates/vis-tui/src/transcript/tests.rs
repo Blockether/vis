@@ -337,6 +337,10 @@ fn reference_bubble_grids() {
             bubble.request_kind = text(&input, "request_kind").to_owned();
             bubble.council = input["council"].clone();
             bubble.iterations = list(&input, "iterations").to_vec();
+            if let Some(content) = input["content"].as_array() {
+                bubble.text = markdown_content(content);
+                bubble.error = super::model::turn_error(content, None);
+            }
             let mut folds = Disclosure::default();
             if input["open"] == true {
                 folds.set_all(true);
@@ -379,7 +383,12 @@ fn reference_bubble_grids() {
             if diff.is_empty() {
                 tally.0 += 1;
                 assert_grid(buffer, &file);
-            } else if tally.2.len() < 7 {
+            } else if tally.2.len() < 7
+                && !tally
+                    .2
+                    .iter()
+                    .any(|report| report.contains(&format!("/{name}:")))
+            {
                 let mut text = vec![format!(
                     "{}/{name}: {} cells differ; {:?}",
                     theme.name,
@@ -523,4 +532,100 @@ fn live_chunks_and_session_switch_use_the_typed_trace() {
     state.sync(&session("second"));
     assert!(state.messages().is_empty());
     assert!(!state.find.active);
+}
+
+#[test]
+fn activity_copy_matches_contract() {
+    let cases = gallery_fixture("activity-copy");
+    for case in cases.as_array().expect("Activity copy cases") {
+        let actual = super::activity_copy::copy_text(list(&case["projection"], "rows"));
+        assert_eq!(actual, text(case, "text"), "{}", text(case, "name"));
+    }
+}
+
+#[test]
+fn activity_page_replaces_a_window_but_not_a_newer_snapshot() {
+    let id = "f77a5360-86b4-4e16-a3e2-ef89ae4e31e3";
+    let rows = gallery_fixture("activity-reads")["rows"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let page = |after, next_after, revision, row: &Value| {
+        json!({
+            "history": {"id": id, "after": after, "next_after": next_after, "revision": revision, "total": 2},
+            "state": "succeeded", "counts": {"running": 0, "succeeded": 2, "failed": 0, "cancelled": 0},
+            "rows": [row],
+        })
+    };
+    let head = page(0, Some(1), 4, &rows[0]);
+    let next = page(1, None, 4, &rows[1]);
+    let mut bubble = Bubble::assistant("turn:one", "");
+    bubble.iterations = vec![json!({"forms": [{"activity": head}]})];
+    let mut state = TranscriptState::default();
+    update(
+        &mut state,
+        TranscriptMsg::Resize {
+            columns: 70,
+            rows: 35,
+            answer_band: false,
+        },
+    );
+    let replace = |bubble| TranscriptMsg::Replace {
+        bubbles: vec![bubble],
+        has_older: false,
+    };
+    update(&mut state, replace(bubble.clone()));
+    update(&mut state, TranscriptMsg::SetAll(true));
+    let area = Rect::new(0, 0, 70, 35);
+    let next_target = Target::ActivityPage {
+        id: id.into(),
+        after: 1,
+        revision: Some(4),
+    };
+    assert!(
+        hits(area, &state)
+            .iter()
+            .any(|hit| hit.target == next_target)
+    );
+    let activate = |target| TranscriptMsg::Activate(target);
+    assert_eq!(
+        update(&mut state, activate(next_target.clone())),
+        [Effect::ReadActivity {
+            id: id.into(),
+            after: 1,
+            revision: Some(4)
+        }]
+    );
+    assert!(update(&mut state, activate(next_target.clone())).is_empty());
+    state.fail_activity_page(id, 1, Some(4));
+    assert_eq!(update(&mut state, activate(next_target)).len(), 1);
+    assert!(!state.apply_activity_page(&page(1, None, 3, &rows[1])));
+    assert!(state.apply_activity_page(&next));
+    update(&mut state, replace(bubble.clone()));
+    assert_eq!(
+        state.messages()[0].iterations[0]["forms"][0]["activity"],
+        next
+    );
+    assert!(hits(area, &state).iter().any(|hit| hit.target
+        == Target::ActivityPage {
+            id: id.into(),
+            after: 0,
+            revision: None
+        }));
+    let effects = update(
+        &mut state,
+        activate(Target::CopyActivity("turn:one:1:1".into())),
+    );
+    assert_eq!(
+        effects,
+        [Effect::Copy(super::activity_copy::copy_text(&rows[1..]))]
+    );
+    let newer = page(0, Some(1), 5, &rows[0]);
+    bubble.iterations[0]["forms"][0]["activity"] = newer.clone();
+    update(&mut state, replace(bubble));
+    assert_eq!(
+        state.messages()[0].iterations[0]["forms"][0]["activity"],
+        newer
+    );
+    assert!(!state.apply_activity_page(&next));
 }

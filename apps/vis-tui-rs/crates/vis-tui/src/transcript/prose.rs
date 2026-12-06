@@ -59,6 +59,7 @@ impl markdown::Diagram for Mermaid {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum LayoutKind {
     Answer,
+    Error,
     User,
     Council,
     Activity,
@@ -106,6 +107,7 @@ pub(super) fn rows(text: &str, cols: usize, inset: usize, kind: LayoutKind) -> V
             let mut paint = markdown::paint_answer(&line);
             let target = match kind {
                 LayoutKind::Answer => None,
+                LayoutKind::Error => Some(Style::new("footer-error-fg", "warning-bg")),
                 LayoutKind::User | LayoutKind::Council => {
                     Some(Style::new("answer-fg", "user-bubble-bg"))
                 }

@@ -1,6 +1,8 @@
 //! Transcript layout, rendering and local interactions. State owns gateway ingress.
 
 mod activity;
+mod activity_copy;
+mod activity_pages;
 mod bubble;
 mod document;
 mod find;
@@ -104,12 +106,7 @@ impl Bubble {
         let mut assistant = Self::assistant(id, answer);
         assistant.session = Some(session.to_owned());
         assistant.status = text(turn, "status").to_owned();
-        assistant.error = turn
-            .get("error")
-            .filter(|e| !e.is_null())
-            .cloned()
-            .or_else(|| content.iter().find(|b| text(b, "type") == "error").cloned())
-            .unwrap_or_default();
+        assistant.error = model::turn_error(content, turn.get("error"));
         assistant.iterations = list(turn, "iterations").to_vec();
         assistant.position = user.position;
         assistant.meta = text(turn, "meta_summary").to_owned();
@@ -146,7 +143,12 @@ pub fn markdown_content(blocks: &[Value]) -> String {
                     })
                     .collect(),
                 "code" => prose::fence(text(block, "text"), text(block, "language")),
+                "error" => model::error_markdown(block),
                 "notice" => text(block, "message").to_owned(),
+                "tool" => block
+                    .get("output")
+                    .filter(|v| !v.is_null())
+                    .map(model::display_value)?,
                 _ => return None,
             };
             (!body.trim().is_empty()).then_some(body)
@@ -190,6 +192,7 @@ pub enum FindAction {
 pub enum Target {
     Toggle(String),
     Copy(String),
+    CopyActivity(String),
     Link {
         url: String,
         user: bool,
@@ -287,6 +290,7 @@ pub struct TranscriptState {
     messages: Vec<Bubble>,
     lines: Document,
     session: Option<(String, u64)>,
+    pages: activity_pages::ActivityWindows,
     pub time_offset: Option<time::UtcOffset>,
     pub show_thinking: bool,
     reading_older: bool,
@@ -384,11 +388,12 @@ impl TranscriptState {
                 ..Self::default()
             };
         }
-        let bubbles = projection::session_bubbles(
+        let mut bubbles = projection::session_bubbles(
             session,
             self.time_offset.unwrap_or(time::UtcOffset::UTC),
             self.show_thinking,
         );
+        self.pages.overlay(&mut bubbles);
         let previous = self.messages.first().map(|b| b.id.as_str());
         let added = previous
             .and_then(|id| bubbles.iter().position(|b| b.id == id))
@@ -416,6 +421,21 @@ impl TranscriptState {
         }
         self.older().into_iter().collect()
     }
+    /// Apply the requested explicit Activity window and keep the transcript anchor.
+    pub fn apply_activity_page(&mut self, page: &Value) -> bool {
+        let mut bubbles = self.messages.clone();
+        if !self.pages.replace(page, &mut bubbles) {
+            return false;
+        }
+        self.layout(Some(bubbles), true);
+        true
+    }
+
+    /// Let the same visible page control retry if its read failed.
+    pub fn fail_activity_page(&mut self, id: &str, after: u64, revision: Option<u64>) {
+        self.pages.fail(id, after, revision);
+    }
+
     fn apply_prepend(&mut self, delta: usize) {
         self.scroll.prepend(delta);
         if let Some(selection) = self.selection.as_mut() {
@@ -432,6 +452,15 @@ impl TranscriptState {
         let first = first.strip_suffix(":user").unwrap_or(first).to_owned();
         self.read_in_flight = true;
         Some(Effect::ReadBefore { first })
+    }
+    fn activity_copy(&self, node: &str) -> Option<String> {
+        let (position, form) = node.rsplit_once(':')?;
+        let (bubble, iteration) = position.rsplit_once(':')?;
+        let ordinal = |s: &str| s.parse::<usize>().ok()?.checked_sub(1);
+        let entry = self.messages.iter().find(|msg| msg.id == bubble)?;
+        let step = entry.iterations.get(ordinal(iteration)?)?;
+        let form = list(step, "forms").get(ordinal(form)?)?;
+        Some(activity_copy::copy_text(list(&form["activity"], "rows")))
     }
     fn find_move(&mut self, action: FindAction) {
         match action {
@@ -469,7 +498,11 @@ pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
     let bottom = state.bottom();
     let mut effects = Vec::new();
     match msg {
-        TranscriptMsg::Replace { bubbles, has_older } => {
+        TranscriptMsg::Replace {
+            mut bubbles,
+            has_older,
+        } => {
+            state.pages.overlay(&mut bubbles);
             state.has_older = has_older;
             state.read_in_flight = false;
             if !has_older {
@@ -482,6 +515,7 @@ pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
             has_older,
         } => {
             let added = bubbles.len();
+            state.pages.overlay(&mut bubbles);
             bubbles.extend_from_slice(&state.messages);
             state.has_older = has_older;
             state.read_in_flight = false;
@@ -574,17 +608,26 @@ pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
                 state.layout(None, true);
             }
             Target::Copy(text) => effects.push(Effect::Copy(clean_copied_text(&text))),
+            Target::CopyActivity(node) => {
+                if let Some(text) = state.activity_copy(&node) {
+                    effects.push(Effect::Copy(clean_copied_text(&text)));
+                }
+            }
             Target::Link { url, user } => effects.push(Effect::OpenLink { url, user }),
             Target::Path(path) => effects.push(Effect::OpenPath(path)),
             Target::ActivityPage {
                 id,
                 after,
                 revision,
-            } => effects.push(Effect::ReadActivity {
-                id,
-                after,
-                revision,
-            }),
+            } => {
+                if state.pages.request(&id, after, revision) {
+                    effects.push(Effect::ReadActivity {
+                        id,
+                        after,
+                        revision,
+                    });
+                }
+            }
             Target::Fork { session, turn } => effects.push(Effect::Fork { session, turn }),
             Target::Find(action) => state.find_move(action),
             Target::Latest => state.scroll.latest(bottom),

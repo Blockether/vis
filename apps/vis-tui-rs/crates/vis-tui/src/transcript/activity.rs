@@ -5,13 +5,14 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::LazyLock,
 };
-use vis_tui_text::{Style, ansi, ellipsize, fold_columns, width, word_wrap};
+use vis_tui_text::{Style, ellipsize, fold_columns, width, word_wrap};
 
 use super::{
     Disclosure, Target,
     model::{duration, list, nonblank, text},
     paint::{BUTTON, CODE, Row, bold, ink},
     prose::{self, LayoutKind},
+    rich,
 };
 
 static LABELS: LazyLock<Value> = LazyLock::new(|| {
@@ -365,8 +366,72 @@ struct Activity<'a> {
     node: &'a str,
 }
 
+fn rich_receipt(row: &Value) -> bool {
+    let p = &row["presentation"];
+    list(p, "content").iter().any(rich::shared)
+        || list(p, "sections")
+            .iter()
+            .any(|s| list(s, "content").iter().any(rich::shared))
+}
+
+fn fit_tail(s: &str, room: usize) -> String {
+    if width(s) <= room {
+        return s.into();
+    }
+    if room == 0 {
+        return String::new();
+    }
+    let mut last = s;
+    for (pos, _) in s.match_indices(' ') {
+        last = &s[pos + 1..];
+        if width(last) + 2 <= room && !last.is_empty() {
+            return format!("… {last}");
+        }
+    }
+    for (pos, _) in last.char_indices() {
+        if width(&last[pos..]) < room {
+            return format!("…{}", &last[pos..]);
+        }
+    }
+    "…".into()
+}
+
+fn fit_section_name(name: &str, room: usize) -> String {
+    if width(name) <= room {
+        return name.into();
+    }
+    let mut last = name;
+    for (pos, _) in name.match_indices(" › ") {
+        if width(&name[pos..]) < room {
+            return format!("…{}", &name[pos..]);
+        }
+        last = &name[pos + " › ".len()..];
+    }
+    fit_tail(last, room)
+}
+
+fn flat(s: &str) -> String {
+    vis_tui_text::expand_tabs(&s.replace(['\r', '\n'], " ")).into_owned()
+}
+
 impl Activity<'_> {
+    fn room(&self, col: usize) -> usize {
+        self.cols.saturating_sub(col + 7)
+    }
+
+    fn component(&mut self, col: usize, component: rich::ComponentRow) {
+        let mut row = Row::band(self.cols, CODE);
+        row.component = Some((col, component));
+        self.rows.push(row);
+    }
+
     fn block(&mut self, block: &Value, col: usize, previous_ink: &'static str) {
+        if let Some(rows) = rich::layout(block, self.room(col + 2), &BTreeSet::new()) {
+            for row in rows {
+                self.component(col + 2, row);
+            }
+            return;
+        }
         let raw = text(block, "text");
         match text(block, "type") {
             "terminal" => terminal(self.rows, block, self.cols, col, false),
@@ -413,6 +478,70 @@ impl Activity<'_> {
         }
     }
 
+    fn card_section(&mut self, section: &Value, col: usize, id: String) {
+        let room = self.room(col).max(1);
+        let content = list(section, "content");
+        let openable = content.iter().any(|b| b["attachment_id"].is_null());
+        let open = openable && self.disclosure.open(&id, false);
+        let mark = if !openable {
+            ""
+        } else if open {
+            " ▾"
+        } else {
+            " ▸"
+        };
+        let headline = flat(text(section, "headline"));
+        let mut trail = list(section, "trail")
+            .iter()
+            .filter_map(Value::as_str)
+            .map(flat)
+            .collect::<Vec<_>>()
+            .join(" › ");
+        let summary = text(section, "summary");
+        let gap = if summary.is_empty() { 0 } else { 2 };
+        let occupied = if trail.is_empty() {
+            width(&headline) + width(mark)
+        } else {
+            trail.push_str(" ›");
+            width(&trail)
+        };
+        let summary_w =
+            width(summary).min(room.saturating_sub(gap + occupied).max(room * 42 / 100));
+        let extra = if trail.is_empty() { gap + summary_w } else { 0 };
+        let name = fit_section_name(&headline, room.saturating_sub(width(mark) + extra).max(1));
+        self.component(col, rich::rule(room));
+        let mut head = |label: &str, role, show_summary: bool, toggle: &str| {
+            let mut row = Row::band(self.cols, CODE);
+            let end = row.push(col, label, ink(CODE, role));
+            row.push(end, toggle, CODE);
+            if show_summary && !summary.is_empty() {
+                let shown = ellipsize(
+                    summary,
+                    (col + room).saturating_sub(end + width(toggle) + gap),
+                );
+                row.push(col + room - width(&shown), shown, CODE);
+            }
+            if openable {
+                row.hit(2, self.cols.saturating_sub(2), Target::Toggle(id.clone()));
+            }
+            self.rows.push(row);
+        };
+        if !trail.is_empty() {
+            head(
+                &fit_tail(&trail, room.saturating_sub(gap + summary_w).max(1)),
+                "dialog-hint",
+                true,
+                "",
+            );
+        }
+        head(&name, "dialog-fg", trail.is_empty(), mark);
+        if open {
+            for block in content.iter().filter(|b| b["attachment_id"].is_null()) {
+                self.block(block, col.saturating_sub(2), CODE.fg);
+            }
+        }
+    }
+
     fn receipt(&mut self, r: &Value, depth: usize) {
         let presentation = &r["presentation"];
         let tone = Tone::of(r);
@@ -430,6 +559,11 @@ impl Activity<'_> {
                     )
             })
             .collect();
+        let tally = content
+            .iter()
+            .find(|block| text(block, "type") == "tally")
+            .copied();
+        let rich = rich_receipt(r);
         let sections = if matches!(
             text(r, "operation"),
             "council.run" | "council.wait" | "council.resume"
@@ -513,6 +647,18 @@ impl Activity<'_> {
                 None
             }
         });
+        let card_caption = if rich && tally.is_none() {
+            caption.map(|s| {
+                if outcome.is_some() {
+                    format!("→ {s}")
+                } else {
+                    s.to_owned()
+                }
+            })
+        } else {
+            None
+        };
+        let caption = if rich { None } else { caption };
         let title = headline(r);
         let title = if caption.is_some() {
             ellipsize(
@@ -563,6 +709,27 @@ impl Activity<'_> {
             row.hit(2, w.saturating_sub(2), Target::Toggle(id.clone()));
         }
         self.rows.push(row);
+        if let Some(caption) = card_caption {
+            let mut row = Row::band(w, ink(CODE, "dialog-fg"));
+            row.push(0, " ".repeat(col), CODE);
+            row.push(
+                col,
+                ellipsize(&caption, self.room(col)),
+                ink(CODE, "dialog-hint"),
+            );
+            self.rows.push(row);
+        }
+        if let Some(tally) = tally {
+            self.rows.push(Row::band(w, CODE));
+            if let Some(rows) = rich::layout(tally, self.room(col), &BTreeSet::new()) {
+                for row in rows {
+                    self.component(col, row);
+                }
+            }
+            if open && content.len() > 1 {
+                self.rows.push(Row::band(w, CODE));
+            }
+        }
         if !open {
             if let Some(error) = command_error {
                 let mut row = Row::band(w, ink(CODE, "dialog-fg"));
@@ -584,15 +751,22 @@ impl Activity<'_> {
             }
             return;
         }
+        let body_col = if rich { col.saturating_sub(2) } else { col };
         for (i, block) in content.iter().enumerate() {
-            if !error.is_some_and(|e| {
-                nonblank(text(block, "text")).is_some_and(|s| text(e, "text").contains(s))
-            }) {
-                self.block(block, col, if i == 0 { last_ink } else { CODE.fg });
+            if !tally.is_some_and(|t| std::ptr::eq(t, *block))
+                && !error.is_some_and(|e| {
+                    nonblank(text(block, "text")).is_some_and(|s| text(e, "text").contains(s))
+                })
+            {
+                self.block(block, body_col, if i == 0 { last_ink } else { CODE.fg });
             }
         }
         for (i, section) in sections.iter().enumerate() {
             let id = format!("{id}#section-{i}");
+            if rich {
+                self.card_section(section, col, id);
+                continue;
+            }
             let expanded = self.disclosure.open(&id, false);
             let mut h = Row::band(w, CODE);
             let end = h.push(
@@ -701,7 +875,7 @@ pub(super) fn band(
     if copy {
         let pos = cols - 8;
         head.push(pos, " COPY ", BUTTON);
-        head.hit(pos, 6, Target::Copy(copy_text(receipts)));
+        head.hit(pos, 6, Target::CopyActivity(node.to_owned()));
     }
     rows.push(head);
     if open {
@@ -712,18 +886,21 @@ pub(super) fn band(
             disclosure,
             node,
         };
-        for receipt in groups(receipts) {
-            activity.receipt(&receipt, 0);
+        let grouped = groups(receipts);
+        for (i, receipt) in grouped.iter().enumerate() {
+            activity.receipt(receipt, 0);
+            if grouped
+                .get(i + 1)
+                .is_some_and(|next| rich_receipt(receipt) || rich_receipt(next))
+            {
+                activity.rows.push(Row::band(cols, CODE));
+            }
         }
-        if let Some(next) = history["next_after"].as_u64() {
-            let label = format!(
-                "show {} more operations",
-                retained.saturating_sub(next as usize)
-            );
+        let mut page_rule = |label: &str, after, revision| {
             let mut row = Row::band(cols, CODE);
             row.push(
                 2,
-                rule(&label, cols.saturating_sub(7)),
+                rule(label, cols.saturating_sub(7)),
                 ink(CODE, "dialog-hint"),
             );
             row.hit(
@@ -731,11 +908,27 @@ pub(super) fn band(
                 cols.saturating_sub(2),
                 Target::ActivityPage {
                     id: text(history, "id").to_owned(),
-                    after: next,
-                    revision: history["revision"].as_u64(),
+                    after,
+                    revision,
                 },
             );
             rows.push(row);
+        };
+        if let Some(next) = history["next_after"].as_u64() {
+            let count = retained.saturating_sub(next as usize);
+            let noun = if count == 1 {
+                "operation"
+            } else {
+                "operations"
+            };
+            page_rule(
+                &format!("show {count} more {noun}"),
+                next,
+                history["revision"].as_u64(),
+            );
+        }
+        if history["after"].as_u64().is_some_and(|after| after > 0) {
+            page_rule("show the earliest operations again", 0, None);
         }
     }
     rows.push(Row::band(cols, CODE));
@@ -760,38 +953,4 @@ fn rule(label: &str, room: usize) -> String {
         "─".repeat(gap / 2),
         "─".repeat(gap - gap / 2)
     )
-}
-
-fn copy_text(rows: &[Value]) -> String {
-    fn append(row: &Value, out: &mut Vec<String>) {
-        let p = &row["presentation"];
-        out.push(
-            [headline(row), text(p, "summary"), text(p, "outcome")]
-                .into_iter()
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-                .join(" · "),
-        );
-        for block in list(p, "content") {
-            if let Some(s) = nonblank(text(block, "text")) {
-                out.push(ansi::strip_sgr(s).into_owned());
-            }
-            for step in list(block, "command").iter().filter_map(Value::as_str) {
-                out.push(step.to_owned());
-            }
-            for line in list(block, "lines") {
-                if let Some(s) = line["text"].as_str() {
-                    out.push(s.to_owned());
-                }
-            }
-        }
-        for child in list(row, "children") {
-            append(child, out);
-        }
-    }
-    let mut out = Vec::new();
-    for row in rows {
-        append(row, &mut out);
-    }
-    out.join("\n")
 }
