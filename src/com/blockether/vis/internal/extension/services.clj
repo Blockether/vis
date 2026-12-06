@@ -551,6 +551,8 @@
         :else (exchange frame
                         (cond-> {}
                            owner-route? (assoc :vis.host/owner ext-name :vis.host/session (some-> bound str))
+                           (and owner-route? (:worker-scratch bound-session))
+                           (assoc :vis.host/worker-scratch (:worker-scratch bound-session))
                            create?
                           (assoc :vis.host/origin
                             (cond-> {"kind" "extension" "extension" ext-name}
@@ -1402,7 +1404,8 @@
           (config/*extension-getenv* payload))
 
       "hook-env"
-      (let [env (callbacks/call-env environment)]
+      (let [env (callbacks/call-env (cond-> environment
+                                      (:worker-scratch entry) (assoc :session/scratch (:worker-scratch entry))))]
         (if entry (or env {}) env))
 
       ("state-get"
@@ -1507,7 +1510,8 @@
       (input-service! entry (:session-id environment) call secrets payload)
 
       "gateway-request"
-      (gateway-request! owner environment background? payload)
+      (gateway-request! owner (assoc environment :worker-scratch (:worker-scratch entry))
+                        background? payload)
 
       ("speech-events" "speech-transcription-events" "speech-model" "voice-sample")
       (speech-sdk! (get contract "name") environment op payload)

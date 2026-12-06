@@ -592,7 +592,7 @@
                                                 (select-keys process [:subscriptions :inputs :active
                                                                        :call-owned-bus? :call-owned-input?
                                                                         :input-validators?]))
-                                    :view-owner process :worker-scratch (str (:dir process)))
+                                    :view-owner process :worker-scratch (str (:scratch process)))
                                   environment
                                   call
                                   dir

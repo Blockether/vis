@@ -632,7 +632,7 @@
           (with-redefs [config/load-config-raw (constantly {"runtime_settings" {"python" {"environment" "other"}}})]
             (expect (= "python.environment must be project or shared"
                        (ex-message (error-of #(invoke "python.environment"))))))))
-    (it "gives package tools the same call environment delta and scratch variables as Python"
+    (it "gives package tools their writable scratch and preserves the call delta"
         (set-tool! #(assoc-in % ["tools" 0 "result"] {"type" "object"})
                    (runtime-fixture/source-text "worker/call-environment.txt"))
         (let [entry
@@ -642,18 +642,23 @@
               {:session/scratch (str (io/file *package* "scratch"))}
 
               invoke
-              #(worker/invoke! entry % "greet" ["Ada"])]
+              #(worker/invoke! entry % "greet" ["Ada"])
 
-          (expect (= {} (invoke {})))
+              initial (invoke {})
+              scratch (get initial "VIS_SESSION_TMPDIR")]
+
+          (expect (string? scratch))
+          (expect (.isDirectory (io/file scratch)))
+          (expect (not= (:session/scratch env) scratch))
+          (expect (= {"TMPDIR" scratch "VIS_SESSION_TMPDIR" scratch} initial))
           (binding [callbacks/*call-env*
-                    {"PATH" "/test/bin" "UNSET_ME" nil "TMPDIR" "/not-session-scratch"}]
-            (expect (= (callbacks/call-env env) (invoke env)))
+                    {"PATH" "/test/bin" "UNSET_ME" nil "TMPDIR" "/not-worker-scratch"}]
             (expect (= {"PATH" "/test/bin"
                         "UNSET_ME" nil
-                        "TMPDIR" (:session/scratch env)
-                        "VIS_SESSION_TMPDIR" (:session/scratch env)}
+                        "TMPDIR" scratch
+                        "VIS_SESSION_TMPDIR" scratch}
                        (invoke env))))
-          (expect (= {} (invoke {})))))
+          (expect (= initial (invoke {})))))
     (it "uses Python Grant validation and read-only jail policy for toolchain paths"
         (set-tool! #(assoc-in % ["tools" 0 "result"] {"type" "object"})
                    (runtime-fixture/source-text "worker/read-only-toolchain.txt"))
@@ -810,7 +815,7 @@
                     (range 2))]
 
           (expect (apply not= paths))
-          (expect (every? #(= (:dir @(:worker entry)) (.toPath (.getParentFile ^File %))) paths))
+          (expect (every? #(= (:scratch @(:worker entry)) (.toPath (.getParentFile ^File %))) paths))
           (expect (not-any? #(.exists ^File %) paths))
           (expect (= :vis/unsupported
                      (:type (ex-data (error-of #(worker/invoke! entry {} "greet" ["Ada"]))))))))

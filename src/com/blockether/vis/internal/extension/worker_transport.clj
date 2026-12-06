@@ -182,7 +182,8 @@
     (try
       (with-open [server (ServerSocketChannel/open StandardProtocolFamily/UNIX)]
         (.bind server (UnixDomainSocketAddress/of socket))
-        (let [boot (cond-> [(str (:runtime-dir descriptor)) (str root)]
+        (let [scratch (Files/createDirectory (.resolve dir "scratch") (make-array FileAttribute 0))
+               boot (cond-> [(str (:runtime-dir descriptor)) (str root)]
                      source-directory
                      (conj source-directory))
               locations
@@ -190,7 +191,7 @@
               argv (packages/expand-command
                      descriptor
                      :extension
-                     {:control_socket socket :package_dir root :scratch_dir dir})
+                     {:control_socket socket :package_dir root :scratch_dir scratch})
               files (vec (vals programs))
               base-policy (-> (:policy workspace-access)
                               (update :allow-read #(into boot %))
@@ -212,7 +213,7 @@
               environment (cond-> (merge (:environment loose-access)
                                           {"PATH" (or (when loose-access (program-path! dir programs)) "")
                                            "VIS_EXTENSION_EXECUTABLES" (wire/json-str programs)
-                                           "TMPDIR" (str dir)})
+                                           "TMPDIR" (str scratch)})
                             source-directory
                             (assoc "VIS_HOST_BUILD"
                               (wire/json-str {:version (build/release-version)
@@ -237,6 +238,7 @@
             {:process child
              :channel channel
              :dir dir
+             :scratch scratch
              :launch-policy policy
              :proxy-token proxy-token
              :in (io/reader (socket-input channel) :encoding "UTF-8")
