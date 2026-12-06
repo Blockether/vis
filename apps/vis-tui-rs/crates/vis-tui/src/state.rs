@@ -1,26 +1,168 @@
 //! Root state and message reduction. I/O runs outside this module.
 
+pub mod cancellation;
+mod draft;
+pub mod ingress;
+pub mod iteration;
+mod mirror;
+mod queue;
+mod session;
+mod turn;
+
+pub use draft::{Draft, HISTORY_LIMIT, History};
+pub use mirror::{TaskState, TeamState, ViewMsg, ViewRecord, ViewsState};
+pub use queue::{Delivery, QueueCommand, QueueMsg, QueueRow, QueueState};
+pub use session::{RepairBaseline, SessionState};
+pub use turn::{ActiveTurn, Turn, TurnStatus};
+
+pub use queue::request_body;
+
+use ingress::{Event, EventAction};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use vis_tui_theme::{Scheme, Theme};
 use vis_tui_wire::model::Session;
+
+pub type Msg = Message;
+pub type AppState = App;
 
 #[derive(Debug)]
 pub enum Message {
     Sessions(Vec<Session>),
     Opened(Session),
+    OpenedAt {
+        session: Session,
+        cursor: i64,
+        data: Value,
+        now_ms: u64,
+    },
     ClosedSession,
+    Close(String),
+    Activate(String),
+    DeleteSession(String),
+    GroupArchived {
+        id: String,
+        archived: bool,
+    },
     GatewayError(String),
     Scheme(Scheme),
     Move(i32),
     Resize,
+    StreamConnected,
+    StreamDisconnected,
+    Gateway {
+        event: Event,
+        now_ms: u64,
+    },
+    Session {
+        id: String,
+        action: SessionMsg,
+    },
+    Response {
+        id: String,
+        epoch: u64,
+        request: SessionRequest,
+        result: Result<Value, String>,
+        now_ms: u64,
+    },
+    Tick(u64),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum SessionMsg {
+    SetDraft(Draft),
+    ClearDraft,
+    HistoryPrevious,
+    HistoryNext,
+    SetSaveableCommands(BTreeSet<String>),
+    RememberInput(String),
+    Metadata(Value),
+    Queue(QueueMsg),
+    Submit { client_id: String, now_ms: u64 },
+    Cancel { now_ms: u64 },
+    RestoreOwnedQueue,
+    ReadOlder,
+    View(ViewMsg),
+    RequestRepair { now_ms: u64 },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Effect {
+    Subscribe(BTreeMap<String, i64>),
+    ReleaseSession(String),
+    Session {
+        id: String,
+        epoch: u64,
+        request: SessionRequest,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum SessionRequest {
+    Repair(RepairBaseline),
+    History {
+        offset: u64,
+        limit: u64,
+    },
+    Submit {
+        row: Box<QueueRow>,
+        attempt: u8,
+    },
+    Queue(QueueCommand),
+    Cancel {
+        turn_id: String,
+        generation: u64,
+    },
+    Turn {
+        turn_id: String,
+        purpose: TurnRead,
+    },
+    AttachmentWords {
+        turn_id: String,
+        seq: i64,
+    },
+    View {
+        id: String,
+        since: i64,
+        revision: u64,
+    },
+    ProviderLimits {
+        provider: String,
+        revision: u64,
+    },
+    RefreshModel {
+        revision: u64,
+    },
+    Slashes,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TurnRead {
+    Probe { generation: u64 },
+    Terminal { generation: u64 },
+    Trace { generation: u64 },
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Update {
+    pub repaint: bool,
+    pub effects: Vec<Effect>,
 }
 
 pub struct App {
     pub sessions: Vec<Session>,
     pub selected: usize,
+    /// Compatibility summary for the skeleton's first screen.
     pub opened: Option<Session>,
     pub status: String,
     pub scheme: Scheme,
     pub theme_id: Option<String>,
+    pub notices: VecDeque<Value>,
+    tabs: Vec<String>,
+    models: BTreeMap<String, SessionState>,
+    archived_groups: BTreeSet<String>,
+    reload_seen: VecDeque<String>,
+    next_epoch: u64,
 }
 
 impl App {
@@ -32,56 +174,302 @@ impl App {
             status: "Connecting to the gateway…".into(),
             scheme: Scheme::Light,
             theme_id,
+            notices: VecDeque::new(),
+            tabs: Vec::new(),
+            models: BTreeMap::new(),
+            archived_groups: BTreeSet::new(),
+            reload_seen: VecDeque::new(),
+            next_epoch: 0,
         }
     }
 
     pub fn theme(&self) -> &'static Theme {
         Theme::resolve(self.theme_id.as_deref(), self.scheme)
     }
-
     pub fn selected_session(&self) -> Option<&Session> {
         self.sessions.get(self.selected)
     }
+    pub fn session(&self, id: &str) -> Option<&SessionState> {
+        self.models.get(id)
+    }
+    pub fn active_session(&self) -> Option<&SessionState> {
+        self.session(&self.opened.as_ref()?.id)
+    }
+    pub fn tabs(&self) -> impl Iterator<Item = &SessionState> {
+        self.tabs.iter().filter_map(|id| self.models.get(id))
+    }
+    pub fn dirty_session_ids(&self) -> impl Iterator<Item = &str> {
+        self.models
+            .values()
+            .filter(|s| s.draft.is_dirty())
+            .map(|s| s.id.as_str())
+    }
 
-    /// Return true if the screen must be painted.
+    /// Use `reduce` in a host which runs effects. This facade remains for the
+    /// initial terminal theme and for callers that only need repaint intent.
     pub fn update(&mut self, message: Message) -> bool {
+        self.reduce(message).repaint
+    }
+
+    pub fn reduce(&mut self, message: Message) -> Update {
+        let mut out = Update::default();
         match message {
-            Message::Sessions(sessions) => {
-                let unchanged = self.sessions == sessions && self.status.is_empty();
-                let selected = self.selected_session().map(|session| session.id.as_str());
-                self.selected = selected
-                    .and_then(|id| sessions.iter().position(|session| session.id == id))
-                    .unwrap_or(self.selected.min(sessions.len().saturating_sub(1)));
-                self.sessions = sessions;
-                self.status.clear();
-                !unchanged
+            Message::Sessions(sessions) => self.set_sessions(sessions, &mut out),
+            Message::Opened(session) => self.open(session, 0, Value::Null, 0, &mut out),
+            Message::OpenedAt {
+                session,
+                cursor,
+                data,
+                now_ms,
+            } => self.open(session, cursor, data, now_ms, &mut out),
+            Message::ClosedSession => {
+                if let Some(id) = self.opened.as_ref().map(|session| session.id.clone()) {
+                    self.close(&id, false, &mut out);
+                }
             }
-            Message::Opened(session) => {
-                let changed = self.opened.as_ref() != Some(&session);
-                self.opened = Some(session);
-                changed
+            Message::Close(id) => self.close(&id, false, &mut out),
+            Message::Activate(id) => {
+                if self.tabs.contains(&id) {
+                    self.activate(&id, &mut out);
+                }
             }
-            Message::ClosedSession => self.opened.take().is_some(),
+            Message::DeleteSession(id) => self.close(&id, true, &mut out),
+            Message::GroupArchived { id, archived } => {
+                if archived {
+                    self.archived_groups.insert(id.clone());
+                } else {
+                    self.archived_groups.remove(&id);
+                }
+                for session in self
+                    .models
+                    .values_mut()
+                    .filter(|s| s.group_id.as_deref() == Some(&id))
+                {
+                    session.set_group_archived(archived);
+                }
+                out.repaint = true;
+            }
             Message::GatewayError(error) => {
-                let changed = self.status != error;
+                out.repaint = self.status != error;
                 self.status = error;
-                changed
             }
             Message::Scheme(scheme) => {
                 let theme = self.theme().name.as_str();
                 self.scheme = scheme;
-                self.theme().name != theme
+                out.repaint = self.theme().name != theme;
             }
             Message::Move(offset) => {
-                let to = self
+                let target = self
                     .selected
                     .saturating_add_signed(offset as isize)
                     .min(self.sessions.len().saturating_sub(1));
-                let changed = self.selected != to;
-                self.selected = to;
-                changed
+                out.repaint = self.selected != target;
+                self.selected = target;
             }
-            Message::Resize => true,
+            Message::Resize => out.repaint = true,
+            Message::StreamConnected => {}
+            Message::StreamDisconnected => {
+                for id in &self.tabs {
+                    if let Some(session) = self.models.get_mut(id) {
+                        out.repaint |= !session.team.stale
+                            && self.opened.as_ref().is_some_and(|s| s.id == *id);
+                        session.team.stale = true;
+                    }
+                }
+            }
+            Message::Gateway { event, now_ms } => self.gateway(event, now_ms, &mut out),
+            Message::Session { id, action } => {
+                if let Some(session) = self.models.get_mut(&id) {
+                    session.action(action, &mut out);
+                }
+            }
+            Message::Response {
+                id,
+                epoch,
+                request,
+                result,
+                now_ms,
+            } => {
+                if let Some(session) = self.models.get_mut(&id).filter(|s| s.epoch == epoch) {
+                    session.response(request, result, now_ms, &mut out);
+                }
+            }
+            Message::Tick(now_ms) => {
+                for id in &self.tabs {
+                    if let Some(s) = self.models.get_mut(id) {
+                        s.tick(now_ms, &mut out);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn set_sessions(&mut self, sessions: Vec<Session>, out: &mut Update) {
+        out.repaint = self.sessions != sessions || !self.status.is_empty();
+        let selected = self.selected_session().map(|s| s.id.as_str());
+        self.selected = selected
+            .and_then(|id| sessions.iter().position(|s| s.id == id))
+            .unwrap_or(self.selected.min(sessions.len().saturating_sub(1)));
+        for row in &sessions {
+            if let Some(model) = self.models.get_mut(&row.id) {
+                model.summary = row.clone();
+            }
+        }
+        self.sessions = sessions;
+        self.status.clear();
+        self.sync_opened();
+    }
+
+    fn open(&mut self, row: Session, cursor: i64, data: Value, now_ms: u64, out: &mut Update) {
+        let id = row.id.clone();
+        if self.tabs.contains(&id) {
+            self.activate(&id, out);
+            return;
+        }
+        if self.tabs.len() >= 8 {
+            self.status = "Too many open tabs".into();
+            out.repaint = true;
+            return;
+        }
+        self.next_epoch = self.next_epoch.wrapping_add(1);
+        let model = self
+            .models
+            .entry(id.clone())
+            .or_insert_with(|| SessionState::new(row.clone()));
+        model.summary = row;
+        model.epoch = self.next_epoch;
+        model.cursor = cursor;
+        let known_archived = data["group_id"]
+            .as_str()
+            .is_some_and(|g| self.archived_groups.contains(g));
+        model.open(data, known_archived, now_ms, out);
+        let project_id = model.project_id.clone();
+        let after_project = project_id.as_deref().and_then(|project| {
+            self.tabs
+                .iter()
+                .rposition(|id| self.models[id].project_id.as_deref() == Some(project))
+        });
+        if let Some(index) = after_project {
+            self.tabs.insert(index + 1, id.clone());
+        } else {
+            self.tabs.push(id.clone());
+        }
+        self.activate(&id, out);
+        self.subscriptions(out);
+    }
+
+    fn activate(&mut self, id: &str, out: &mut Update) {
+        let summary = self.models.get(id).map(|s| s.summary.clone());
+        out.repaint |= self.opened != summary;
+        self.opened = summary;
+    }
+
+    fn sync_opened(&mut self) {
+        if let Some(opened) = &mut self.opened
+            && let Some(s) = self.models.get(&opened.id)
+        {
+            opened.clone_from(&s.summary);
+        }
+    }
+
+    fn close(&mut self, id: &str, delete: bool, out: &mut Update) {
+        if let Some(pos) = self.tabs.iter().position(|tab| tab == id) {
+            self.tabs.remove(pos);
+            if let Some(model) = self.models.get(id)
+                && model.active_turn.is_none()
+                && model.queue.rows.is_empty()
+                && !delete
+            {
+                out.effects.push(Effect::ReleaseSession(id.into()));
+            }
+            if self.opened.as_ref().is_some_and(|s| s.id == id) {
+                self.opened = self
+                    .tabs
+                    .get(pos.min(self.tabs.len().saturating_sub(1)))
+                    .map(|id| self.models[id].summary.clone());
+            }
+            self.subscriptions(out);
+            out.repaint = true;
+        }
+        if delete {
+            self.models.remove(id);
+            self.sessions.retain(|s| s.id != id);
+            self.selected = self.selected.min(self.sessions.len().saturating_sub(1));
+            out.repaint = true;
+        }
+    }
+
+    fn subscriptions(&self, out: &mut Update) {
+        out.effects.push(Effect::Subscribe(
+            self.tabs
+                .iter()
+                .map(|id| (id.clone(), self.models[id].cursor))
+                .collect(),
+        ));
+    }
+
+    fn gateway(&mut self, event: Event, now_ms: u64, out: &mut Update) {
+        if !self.tabs.contains(&event.session_id) {
+            return;
+        }
+        let Some(model) = self.models.get_mut(&event.session_id) else {
+            return;
+        };
+        if !model.accepts(&event, now_ms) {
+            return;
+        }
+        match event.action {
+            EventAction::Title { id, title } => {
+                if let Some(row) = self.sessions.iter_mut().find(|s| s.id == id) {
+                    row.title.clone_from(&title);
+                }
+                if let Some(model) = self.models.get_mut(&id) {
+                    model.summary.title = title;
+                }
+                self.sync_opened();
+                out.repaint = true;
+            }
+            EventAction::Deleted => self.close(&event.session_id, true, out),
+            EventAction::Notice(notice) => {
+                if notice["text"]
+                    .as_str()
+                    .is_some_and(|s| !s.trim().is_empty())
+                {
+                    let id = &notice["notice_id"];
+                    if id.is_null() || !self.notices.iter().any(|n| n["notice_id"] == *id) {
+                        if self.notices.len() == 64 {
+                            self.notices.pop_front();
+                        }
+                        self.notices.push_back(notice);
+                        out.repaint = true;
+                    }
+                }
+            }
+            EventAction::Reload(id) => {
+                if let Some(id) = id {
+                    if self.reload_seen.contains(&id) {
+                        return;
+                    }
+                    if self.reload_seen.len() == 16 {
+                        self.reload_seen.pop_front();
+                    }
+                    self.reload_seen.push_back(id);
+                }
+                for id in &self.tabs {
+                    if let Some(model) = self.models.get_mut(id) {
+                        model.refresh_extensions(out);
+                    }
+                }
+            }
+            action => model.event(action, event.seq, event.rewind, now_ms, out),
         }
     }
 }
+
+pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
+    app.reduce(msg).effects
+}
+
+#[cfg(test)]
+mod tests;

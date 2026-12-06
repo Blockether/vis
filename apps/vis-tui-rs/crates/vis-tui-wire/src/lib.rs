@@ -2,6 +2,7 @@
 
 mod client;
 pub mod events;
+mod session_state;
 pub mod target;
 
 pub mod model {
