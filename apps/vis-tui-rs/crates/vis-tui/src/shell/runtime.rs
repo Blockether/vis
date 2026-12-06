@@ -221,9 +221,13 @@ impl Runtime {
             .dialogs
             .top()
             .is_some_and(|m| m.id == crate::navigator::modal::BROWSER_ID)
-            && let Event::Key(key) = &event
         {
-            return self.browser_input(crate::navigator::browser::BrowserMsg::Key(*key));
+            use crate::navigator::browser::BrowserMsg;
+            match event {
+                Event::Key(key) => return self.browser_input(BrowserMsg::Key(key)),
+                Event::Paste(text) => return self.browser_input(BrowserMsg::Paste(text)),
+                _ => {}
+            }
         }
         let msg = match event {
             Event::Key(key) => Key::from_terminal(key).map(DialogsMsg::Key),
