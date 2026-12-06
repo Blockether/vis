@@ -1,4 +1,4 @@
-//! Interaction state for the selected session app. The live pane owns the view.
+//! Interaction state for the selected session app.
 
 use crossterm::event::{Event, KeyCode, MouseButton, MouseEventKind};
 use ratatui::{
@@ -146,6 +146,17 @@ impl Runtime {
         match result {
             Ok(data) => {
                 let view = super::layers::view_value(id, &data, 0);
+                // The session mirror can start with a summary. Give its pane
+                // the full view so later node patches have a base.
+                if view["nodes"].is_array()
+                    && let Some(pane) = self
+                        .live
+                        .get_mut(sid)
+                        .and_then(|live| live.panes.iter_mut().find(|pane| pane.id() == id))
+                    && view["seq"].as_i64() >= pane.view["seq"].as_i64()
+                {
+                    pane.view = crate::live_views::model::materialize(view.clone());
+                }
                 apps::update(&mut app.state, AppsMsg::Sync(view));
             }
             Err(_) => app.state.notice = Some("Could not read the app.".into()),
@@ -352,6 +363,17 @@ impl Runtime {
                         input.merge(self.session_app_effects(sid, effects));
                     }
                 }
+                Effect::EditField(node) => {
+                    if let Some(view) = self
+                        .session_app
+                        .as_ref()
+                        .filter(|app| app.sid == sid)
+                        .and_then(|app| app.state.view.as_ref())
+                        .and_then(|view| view["id"].as_str())
+                    {
+                        self.edit_app_text(Some(sid), view.into(), &node);
+                    }
+                }
                 Effect::Copy(text) => input.copy = Some(text),
                 Effect::OpenLink(link) => input.requests.push(Feature::OpenTarget(link)),
                 Effect::Media { node, .. } => input.requests.push(Feature::OpenMedia {
@@ -386,7 +408,21 @@ impl Runtime {
             if outcome["is_accepted"] != true {
                 app.state.notice = Some("The app did not accept the action.".into());
             }
+            let ahead = outcome["is_accepted"] == true
+                && outcome["seq"].as_u64()
+                    > app
+                        .state
+                        .view
+                        .as_ref()
+                        .and_then(|view| view["seq"].as_u64());
             Input {
+                requests: ahead
+                    .then(|| Feature::SessionAppRead {
+                        sid: sid.into(),
+                        id: id.into(),
+                    })
+                    .into_iter()
+                    .collect(),
                 repaint: true,
                 ..Input::default()
             }
@@ -426,7 +462,7 @@ impl Runtime {
     }
 }
 
-fn write(sid: &str, id: String, body: Value, receipt: Option<(u64, bool)>) -> Feature {
+pub(super) fn write(sid: &str, id: String, body: Value, receipt: Option<(u64, bool)>) -> Feature {
     Feature::SessionAppWrite {
         sid: sid.into(),
         id,
@@ -440,6 +476,39 @@ mod tests {
     use super::*;
     use crossterm::event::{KeyEvent, KeyModifiers};
     use serde_json::json;
+
+    #[test]
+    fn accepted_session_action_reads_a_newer_view() {
+        let mut runtime = Runtime::default();
+        let view = json!({"id":"app", "seq":1, "is_summary":true});
+        runtime
+            .live
+            .entry("sid".into())
+            .or_default()
+            .panes
+            .push(Pane::opened(view.clone()));
+        runtime.start_session_app("sid", view, Placement::Sidebar, None);
+        let input =
+            runtime.session_app_written("sid", "app", None, json!({"is_accepted":true,"seq":1}));
+        assert!(input.requests.is_empty());
+        let input =
+            runtime.session_app_written("sid", "app", None, json!({"is_accepted":true,"seq":2}));
+        assert!(
+            matches!(input.requests.as_slice(), [Feature::SessionAppRead {sid, id}] if sid == "sid" && id == "app")
+        );
+        let saved = json!({"id":"app", "seq":2, "nodes":[{"id":"handle","type":"plaintext","value":"saved"}]});
+        runtime.session_app_read("sid", "app", Ok(json!({"view":saved})));
+        runtime.session_app_read(
+            "sid",
+            "app",
+            Ok(json!({"view":{"id":"app", "seq":1, "nodes":[]}})),
+        );
+        assert_eq!(runtime.live["sid"].panes[0].view["seq"], 2);
+        assert_eq!(
+            runtime.live["sid"].panes[0].view["nodes"][0]["value"],
+            "saved"
+        );
+    }
 
     #[test]
     fn selected_app_actions_preserve_session_id_and_refusals() {

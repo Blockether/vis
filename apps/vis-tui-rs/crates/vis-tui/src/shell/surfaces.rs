@@ -430,6 +430,9 @@ impl Runtime {
     }
 
     pub fn finish_dialog(&mut self, id: &str, result: DialogResult) -> Input {
+        if id == super::app_field::ID {
+            return self.finish_app_text(result);
+        }
         if id == super::session_apps::PICKER {
             return self.finish_session_app_picker(result);
         }

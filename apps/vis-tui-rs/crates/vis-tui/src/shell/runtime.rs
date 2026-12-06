@@ -62,6 +62,7 @@ pub struct Runtime {
     pub live: BTreeMap<String, LiveViewsState>,
     pub live_panel: bool,
     pub global_app: crate::apps::AppsState,
+    pub(super) app_field: Option<super::app_field::Field>,
     pub(crate) session_app: Option<super::session_apps::SessionApp>,
     pub(super) live_control: Option<super::live_keys::LiveControl>,
     pub(super) log_search_request: u64,

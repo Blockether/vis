@@ -244,11 +244,18 @@ impl Features for PromptView<'_> {
             Slot::Overlay => {
                 let runtime = &mut self.runtime;
                 let metrics = runtime.dialogs.metrics;
-                if runtime.global_app.view.is_some() && !runtime.dialogs.is_active() {
+                let app_editor = runtime
+                    .dialogs
+                    .top()
+                    .is_some_and(|m| m.id == shell::app_field::ID);
+                if runtime.global_app.view.is_some() && (!runtime.dialogs.is_active() || app_editor)
+                {
                     use crate::apps::{self, AppsMsg};
                     apps::update(&mut runtime.global_app, AppsMsg::Resize { area, metrics });
                     apps::render(area, buf, &runtime.global_app, palette);
-                    return apps::cursor(area, &runtime.global_app);
+                    if !app_editor {
+                        return apps::cursor(area, &runtime.global_app);
+                    }
                 }
                 if runtime
                     .dialogs
@@ -256,6 +263,18 @@ impl Features for PromptView<'_> {
                     .is_some_and(|m| m.id == shell::session_apps::ID)
                 {
                     return runtime.paint_session_app(area, buf, palette, self.now_ms);
+                }
+                if app_editor {
+                    if runtime
+                        .dialogs
+                        .layers()
+                        .any(|m| m.id == shell::session_apps::ID)
+                    {
+                        runtime.paint_session_app(area, buf, palette, self.now_ms);
+                    }
+                    runtime.painted = dialogs::render_top(area, buf, &runtime.dialogs, palette)
+                        .unwrap_or_default();
+                    return runtime.painted.cursor;
                 }
                 let help_on_top = runtime.dialogs.top().is_some_and(|m| m.id == "help");
                 let painted = if help_on_top {

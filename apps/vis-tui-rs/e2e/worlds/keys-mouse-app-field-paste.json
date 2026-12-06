@@ -429,7 +429,8 @@
           },
           {
             "at_ms": 2438,
-            "data": "event: view.patch\n"
+            "data": "event: view.patch\n",
+            "after_request": 1
           },
           {
             "at_ms": 2440,
@@ -657,7 +658,8 @@
         ],
         "type": "http",
         "data": "{\"action\":\"change\",\"view_id\":\"a17c97f9-bb01-46db-b7d9-7d529c872dfb\",\"is_accepted\":true,\"node_id\":\"handle\",\"seq\":1}"
-      }
+      },
+      "trigger": 1
     },
     {
       "request": {
@@ -669,6 +671,23 @@
             "0"
           ]
         ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"view\":{\"seq\":1,\"channel_ids\":[\"tui\",\"app\"],\"settings_key\":\"app_tuidiff_fixture_contact_card\",\"key\":\"contact-card\",\"placement\":\"attachment\",\"surfaces\":{\"inline\":true,\"session\":\"chat\"},\"id\":\"a17c97f9-bb01-46db-b7d9-7d529c872dfb\",\"extension\":\"tuidiff-fixture\",\"nodes\":[{\"id\":\"handle\",\"name\":\"handle\",\"type\":\"plaintext\",\"label\":\"Contact handle\",\"is_required\":false,\"is_secret\":false,\"value\":\"reader@example.test\"}],\"title\":\"Contact card\",\"created_at\":1796539306800,\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"timeout_ms\":0}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/views/live/a17c97f9-bb01-46db-b7d9-7d529c872dfb"
       },
       "response": {
         "status": 200,
