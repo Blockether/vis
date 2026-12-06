@@ -14,6 +14,7 @@ wait-text "Read the records" 15000
 wait-idle 500
 snap team-open-120
 resize 80 24
+wait-text "+3 more" 15000
 wait-idle 350
 snap team-open-80
 resize 120 40

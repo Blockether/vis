@@ -982,7 +982,21 @@ impl Runtime {
                 None
             }
             "toggle-detail-labels" => {
-                self.fold_labels = Some(super::fold_labels::freeze(&host.frame.hits));
+                if self.fold_labels.take().is_none() {
+                    let labels = super::fold_labels::freeze(&host.frame.hits);
+                    if labels.is_empty() {
+                        self.global_info_notice(
+                            "No collapsible elements on screen to label.",
+                            2000,
+                        );
+                    } else {
+                        self.fold_labels = Some(labels);
+                        self.global_info_notice(
+                            "Jump to fold: press a highlighted letter · Esc / C-g to cancel",
+                            4000,
+                        );
+                    }
+                }
                 None
             }
             "toggle-all-details" => {
