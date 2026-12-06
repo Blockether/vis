@@ -400,7 +400,13 @@ pub fn draw(
     let limits = session
         .zip(provider.as_deref())
         .and_then(|(session, provider)| session.provider_limits.get(provider))
+        .or_else(|| model_row.and_then(|row| row.get("limits")))
         .cloned();
+    let supports = |control: &str, fallback| {
+        model_row
+            .and_then(|row| row["controls"][control].as_bool())
+            .unwrap_or(fallback)
+    };
     let model = Model {
         header: Header {
             title: app
@@ -435,14 +441,22 @@ pub fn draw(
         footer: Footer {
             provider,
             model: model_text("model"),
-            reasoning: setting_text("reasoning_effort")
-                .or_else(|| setting_text("reasoning_level"))
-                .or_else(|| model_text("reasoning_level"))
-                .or_else(|| Some("balanced".into())),
-            verbosity: setting_text("verbosity").or_else(|| model_text("verbosity")),
+            cycle: model_row.and_then(|row| serde_json::from_value(row["cycle"].clone()).ok()),
+            reasoning: supports("reasoning", true).then(|| {
+                setting_text("reasoning_effort")
+                    .or_else(|| setting_text("reasoning_level"))
+                    .or_else(|| model_text("reasoning_level"))
+                    .unwrap_or_else(|| "balanced".into())
+            }),
+            verbosity: setting_text("verbosity")
+                .or_else(|| model_text("verbosity"))
+                .filter(|_| supports("verbosity", true))
+                .or_else(|| supports("verbosity", false).then(|| "low".into())),
             thinking_summary: model_setting("thinking_summary")
                 .and_then(|v| v.as_bool())
-                .or_else(|| model_row.and_then(|row| row["thinking_summary"].as_bool())),
+                .or_else(|| model_row.and_then(|row| row["thinking_summary"].as_bool()))
+                .filter(|_| supports("thinking_summary", true))
+                .or_else(|| supports("thinking_summary", false).then_some(true)),
             speed: setting_text("codex_fast_mode").or_else(|| model_text("speed")),
             limits,
             background_tasks: runtime.background.rows.len(),

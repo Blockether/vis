@@ -694,7 +694,9 @@ async fn read_or_write(
         SessionRequest::ProviderLimits { provider, .. } => {
             client.state_provider_limits(id, provider).await
         }
-        SessionRequest::RefreshModel { .. } => client.state_session_model(id).await,
+        SessionRequest::RefreshModel { .. } => {
+            crate::shell::model_keys::refresh_model(client, id).await
+        }
         SessionRequest::Slashes => client.state_slashes(id).await,
         SessionRequest::Keybindings { .. } => {
             client.session_keybindings(id).await.map(Value::Array)

@@ -81,6 +81,7 @@ pub enum SessionMsg {
     SetSaveableCommands(BTreeSet<String>),
     RememberInput(String),
     Metadata(Value),
+    Model(Value),
     Queue(QueueMsg),
     Submit {
         client_id: String,
