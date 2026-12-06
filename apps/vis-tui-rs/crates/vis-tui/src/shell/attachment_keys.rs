@@ -11,8 +11,8 @@ use crate::{
         self, Dialog, DialogResult, DialogsMsg, Item, Key, Modal, PickMode, Picker, PickerOptions,
     },
     media::{
-        self, MediaMsg, Surface,
-        artifact_inspector::{InspectorAction, InspectorMsg, Source, ViewerAction},
+        self,
+        artifact_inspector::ViewerAction,
         gallery::{self, Gallery},
     },
     network::Feature,
@@ -343,7 +343,7 @@ pub(crate) async fn open_saved_picture(
     open_picture(media::saved_picture::file(client, source, filename).await?).await
 }
 
-fn picture_request(image: &Value) -> Option<Feature> {
+pub(super) fn picture_request(image: &Value) -> Option<Feature> {
     if let Some(path) = image["path"].as_str() {
         return Some(Feature::OpenSessionImage(path.into()));
     }
@@ -375,7 +375,7 @@ fn saved_picture(session: &str, turn: &str, row: &Value) -> Option<Value> {
     )
 }
 
-fn session_pictures(
+pub(super) fn session_pictures(
     session: &SessionState,
     transcript: Option<&crate::transcript::TranscriptState>,
     sent_only: bool,

@@ -207,7 +207,10 @@ pub enum Target {
     },
     Path(String),
     Artifact(Value),
-    LiveArtifact { value: Value, receipt: bool },
+    LiveArtifact {
+        value: Value,
+        receipt: bool,
+    },
     ActivitySearch(String),
     ClearActivitySearch(String),
     ActivityPage {
@@ -953,7 +956,13 @@ fn render_view(
         painter.fill(usize::from(area.x), y + row, usize::from(area.width), PAPER);
     }
     for (screen, (doc, row)) in visible(state).enumerate() {
-        Painter::new(area, buffer, palette).visible_row(x, y + screen, row, state.clock_ms, screen == 0 && doc > 0);
+        Painter::new(area, buffer, palette).visible_row(
+            x,
+            y + screen,
+            row,
+            state.clock_ms,
+            screen == 0 && doc > 0,
+        );
         if let Some(range) = state.selection_range(doc, usize::from(area.width).saturating_sub(4)) {
             for col in range {
                 if let Some(cell) = buffer.cell_mut((x as u16 + col as u16, area.y + screen as u16))

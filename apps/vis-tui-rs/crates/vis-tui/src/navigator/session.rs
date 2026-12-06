@@ -43,7 +43,7 @@ impl Create {
         let key = format!(
             "tui:{}-{}-{}",
             std::process::id(),
-            crate::network::now_ms(),
+            crate::clock::wall_ms(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         );
         let mut created = client.create_session_with_options(&self.body(&key)).await?;

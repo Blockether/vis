@@ -114,7 +114,10 @@ pub(super) fn recorded_rows(rows: &mut Vec<Row>, step: &Value, cols: usize) {
             row.hit(
                 button_col,
                 width(button),
-                Target::LiveArtifact { value: value.clone(), receipt: true },
+                Target::LiveArtifact {
+                    value: value.clone(),
+                    receipt: true,
+                },
             );
         }
         rows.push(Row::new());

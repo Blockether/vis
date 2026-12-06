@@ -174,7 +174,9 @@ fn turn_bubbles(
     assistant.position = user.position;
     assistant.time =
         date(turn.wire["client_completed_at"].as_u64(), offset).or_else(|| user.time.clone());
-    assistant.agent_name = nonblank(agent).unwrap_or("Vis").to_owned();
+    assistant.agent_name = nonblank(&session.summary.agent_name)
+        .unwrap_or("Vis")
+        .to_owned();
     assistant.status = match status {
         TurnStatus::Running => "running",
         TurnStatus::Queued => "queued",

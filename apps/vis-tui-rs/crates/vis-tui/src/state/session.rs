@@ -1879,7 +1879,9 @@ mod command_tests {
             turn_count: 0,
             status: "idle".into(),
             live: false,
+            created_at: None,
             modified_at: None,
+            favorite_rank: None,
             runtime_id: None,
         })
     }

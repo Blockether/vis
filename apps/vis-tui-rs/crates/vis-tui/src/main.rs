@@ -216,8 +216,8 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                     repaint = true;
                     None
                 }
-                _ = team_animation.tick(), if team_moves && !clock::test_enabled() => {
-                    repaint = true;
+                _ = team_animation.tick(), if (team_moves || runtime.team.notifications.is_timed()) && !clock::test_enabled() => {
+                    repaint = team_moves;
                     None
                 }
                 _ = animation.tick(), if scrolling || clock::test_enabled() => {
@@ -514,6 +514,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                         let (scope, images) = view::native_images(&app, &host, &runtime);
                         native.paint(tty.backend_mut(), scope, images, runtime.cell_size)?;
                     }
+                }
                 if now != painted_ms {
                     painted_ms = now;
                     clock::painted(now)?;

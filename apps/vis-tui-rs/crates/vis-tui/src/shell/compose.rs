@@ -349,7 +349,8 @@ mod tests {
             session: Some("source".into()),
             ..Prompt::default()
         };
-        prompt.editor.commands = super::super::palette::slash_aliases(prompt.editor.keymap(), true);
+        prompt.editor.commands =
+            super::super::palette::slash_aliases(prompt.editor.keymap(), true, false);
         prompt.local_commands = prompt.editor.commands.len();
         prompt.input(Event::Paste("/new-session ".into()), 1);
         prompt.input(Event::Paste("first line\nsecond line".into()), 1);

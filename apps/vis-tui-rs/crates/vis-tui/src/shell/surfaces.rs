@@ -650,7 +650,10 @@ impl Runtime {
                     state.panes.retain(|old| old.id() != pane.id());
                     state.panes.push(*pane);
                 } else {
-                    return self.command_notice("Live view record unavailable. Click to retry.".into(), crate::agent_team::notifications::Level::Warn);
+                    return self.command_notice(
+                        "Live view record unavailable. Click to retry.".into(),
+                        crate::agent_team::notifications::Level::Warn,
+                    );
                 }
                 Input {
                     repaint: true,
@@ -786,10 +789,18 @@ impl Runtime {
                                 Self::transcript_effect(&mut input, &sid, next);
                             } else {
                                 input.repaint = state.apply_activity_page(&page, query.as_deref())
-                                    || state.fail_activity_page(&id, after, revision, query.as_deref());
+                                    || state.fail_activity_page(
+                                        &id,
+                                        after,
+                                        revision,
+                                        query.as_deref(),
+                                    );
                             }
                         }
-                        Err(_) => input.repaint = state.fail_activity_page(&id, after, revision, query.as_deref()),
+                        Err(_) => {
+                            input.repaint =
+                                state.fail_activity_page(&id, after, revision, query.as_deref())
+                        }
                     }
                 }
                 input

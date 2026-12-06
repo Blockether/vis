@@ -20,7 +20,10 @@ use crate::{
     },
     dialogs::{self, Dialog, DialogsMsg, DialogsState, Key, Modal, Painted, Pointer},
     live_views::LiveViewsState,
-    media::{self, MediaMsg, MediaState},
+    media::{
+        self, MediaMsg, MediaState,
+        artifact_inspector::{InspectorAction, InspectorMsg, Source},
+    },
     navigator::{NavigatorState, browser::BrowserState, modal::Intent},
     network::Feature,
     settings::{SettingsState, startup},
@@ -139,6 +142,29 @@ impl Runtime {
             repaint: true,
             ..Input::default()
         }
+    }
+
+    pub(super) fn info_notice(&mut self, text: &str, ttl: i64) {
+        self.keyboard_notice(text, ttl, self.navigator.active_session.clone());
+    }
+
+    pub(super) fn global_info_notice(&mut self, text: &str, ttl: i64) {
+        self.keyboard_notice(text, ttl, None);
+    }
+
+    fn keyboard_notice(&mut self, text: &str, ttl: i64, session_id: Option<String>) {
+        use crate::agent_team::notifications::{Level, Notice};
+        self.team.notifications.push(
+            Notice {
+                id: format!("keyboard:{text}"),
+                text: text.into(),
+                session_id,
+                level: Level::Info,
+                ttl_ms: Some(ttl),
+                ..Notice::default()
+            },
+            self.now_ms as i64,
+        );
     }
 
     pub fn set_launch(&mut self, launch: crate::cli::Launch) {
@@ -466,11 +492,11 @@ impl Runtime {
         let Some(session) = app.active_session() else {
             return;
         };
-        let sent = session
-            .turns
-            .iter()
-            .flat_map(|t| t.attachments.iter().cloned())
-            .collect();
+        let sent = super::attachment_keys::session_pictures(
+            session,
+            self.transcript.get(&session.id),
+            true,
+        );
         self.inspector_session = Some(session.id.clone());
         let (produced, error) = match artifacts {
             Ok(rows) => (rows, None),
@@ -507,6 +533,7 @@ impl Runtime {
             Key::PageDown => InspectorMsg::PageDown,
             Key::Home => InspectorMsg::Home,
             Key::End => InspectorMsg::End,
+            Key::Delete | Key::Backspace => InspectorMsg::Remove,
             key @ (Key::Enter
             | Key::Char {
                 ch: 'o',
@@ -574,12 +601,42 @@ impl Runtime {
                 &mut self.dialogs,
                 DialogsMsg::Close(dialogs::DialogResult::Closed),
             );
-            if let media::Effect::Inspector(media::artifact_inspector::InspectorAction::Open(row)) =
-                effect
-                && row.source == media::artifact_inspector::Source::Produced
-                && let Some(sid) = self.inspector_session.take()
-            {
-                input.requests.push(Feature::OpenArtifact { sid, row });
+            let media::Effect::Inspector(action) = effect else {
+                continue;
+            };
+            let sid = self.inspector_session.take();
+            match action {
+                InspectorAction::Remove(row) => {
+                    if let Some(id) = row.value["id"].as_str() {
+                        input
+                            .messages
+                            .extend(self.prompt.remove(id.into(), self.now_ms).messages);
+                    }
+                    if let Some(sid) = sid {
+                        self.artifact_request_id = self.artifact_request_id.wrapping_add(1);
+                        input.requests.push(Feature::InspectArtifacts {
+                            sid,
+                            request_id: self.artifact_request_id,
+                        });
+                    }
+                }
+                InspectorAction::Open(row) if row.source == Source::Produced => {
+                    if let Some(sid) = sid {
+                        input.requests.push(Feature::OpenArtifact { sid, row });
+                    }
+                }
+                InspectorAction::Open(row) if row.source == Source::Staged => {
+                    input.requests.push(Feature::OpenMedia {
+                        node: serde_json::json!({"data": row.value["base64"], "media_type": row.media_type}),
+                        before: false,
+                    });
+                }
+                InspectorAction::View(row) | InspectorAction::Open(row) => {
+                    input
+                        .requests
+                        .extend(super::attachment_keys::picture_request(&row.value));
+                }
+                InspectorAction::Close => {}
             }
         }
         input
@@ -600,41 +657,41 @@ impl Runtime {
     }
 
     pub(super) fn transcript_effect(input: &mut Input, sid: &str, effect: TranscriptEffect) {
-            match effect {
-                TranscriptEffect::ReadBefore { .. } => input.messages.push(Message::Session {
-                    id: sid.into(),
-                    action: SessionMsg::ReadOlder,
-                }),
-                TranscriptEffect::Copy(text) => input.copy = Some(text),
-                TranscriptEffect::ExportActivity { id, revision } => {
-                    input.requests.push(Feature::ExportActivity {
-                        sid: sid.into(),
-                        id,
-                        revision,
-                    })
-                }
-                TranscriptEffect::ReadActivity {
-                    id,
-                    after,
-                    revision,
-                    query,
-                } => input.requests.push(Feature::Activity {
+        match effect {
+            TranscriptEffect::ReadBefore { .. } => input.messages.push(Message::Session {
+                id: sid.into(),
+                action: SessionMsg::ReadOlder,
+            }),
+            TranscriptEffect::Copy(text) => input.copy = Some(text),
+            TranscriptEffect::ExportActivity { id, revision } => {
+                input.requests.push(Feature::ExportActivity {
                     sid: sid.into(),
                     id,
-                    after,
                     revision,
-                    query,
-                }),
-                TranscriptEffect::OpenLink { url, .. } | TranscriptEffect::OpenPath(url) => {
-                    input.requests.push(Feature::OpenTarget(url))
-                }
-                TranscriptEffect::Fork { session, turn } => input.requests.push(Feature::Mutate(
-                    vis_tui_wire::navigator::Mutation::ForkSession {
-                        id: session,
-                        through: Some(turn),
-                    },
-                )),
+                })
             }
+            TranscriptEffect::ReadActivity {
+                id,
+                after,
+                revision,
+                query,
+            } => input.requests.push(Feature::Activity {
+                sid: sid.into(),
+                id,
+                after,
+                revision,
+                query,
+            }),
+            TranscriptEffect::OpenLink { url, .. } | TranscriptEffect::OpenPath(url) => {
+                input.requests.push(Feature::OpenTarget(url))
+            }
+            TranscriptEffect::Fork { session, turn } => input.requests.push(Feature::Mutate(
+                vis_tui_wire::navigator::Mutation::ForkSession {
+                    id: session,
+                    through: Some(turn),
+                },
+            )),
+        }
     }
 
     pub fn find_input(&mut self, sid: &str, event: &Event) -> Option<Input> {
@@ -987,7 +1044,6 @@ impl Runtime {
         match action {
             Action::Help => self.open_help(),
             Action::Background => return self.open_background(false),
-            Action::Queue(action) => return self.queue_click(app, action),
             Action::Toast { id, action } => return self.toast_input(&id, action, now),
             Action::Live { id, action } => {
                 if let Some(sid) = sid {
@@ -1004,7 +1060,8 @@ impl Runtime {
                 input.messages.extend(self.prompt.remove(id, now).messages)
             }
             Action::Transcript(
-                transcript::Target::Artifact(value) | transcript::Target::LiveArtifact { value, .. },
+                transcript::Target::Artifact(value)
+                | transcript::Target::LiveArtifact { value, .. },
             ) => {
                 if let Some(sid) = sid {
                     let row = crate::media::artifact_inspector::Row::produced(&value);
@@ -1065,7 +1122,7 @@ mod artifact_tests {
             sid: "s".into(),
             request_id: 1,
             result: Ok(vec![json!({"media_type":"application/vnd.vis.mcp-app+json; charset=UTF-8", "filename":"App.json", "iteration_id":"i", "index":4})]),
-        });
+        }, 0);
         assert!(
             matches!(runtime.media_key(Key::Enter).requests.as_slice(), [Feature::OpenMcpApp { sid, iteration, index: 4 }] if sid == "s" && iteration == "i")
         );

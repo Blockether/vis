@@ -36,8 +36,15 @@ pub(crate) fn register_transcript_hit(hits: &mut HitMap, session: &str, hit: Hit
             history: id.clone(),
             after: Some(after.to_string()),
         }),
-        Target::ActivitySearch(id) => Some(Disclosure::ActivitySearch { session: session.into(), history: id.clone() }),
-        Target::ClearActivitySearch(id) => Some(Disclosure::ActivityPage { session: session.into(), history: id.clone(), after: Some("0".into()) }),
+        Target::ActivitySearch(id) => Some(Disclosure::ActivitySearch {
+            session: session.into(),
+            history: id.clone(),
+        }),
+        Target::ClearActivitySearch(id) => Some(Disclosure::ActivityPage {
+            session: session.into(),
+            history: id.clone(),
+            after: Some("0".into()),
+        }),
         Target::LiveArtifact { value, receipt } => (|| {
             Some(Disclosure::LiveArtifact {
                 session: session.into(),
@@ -72,6 +79,25 @@ impl Runtime {
                 .iter()
                 .find(|hit| hit.disclosure.as_ref() == Some(target))
             {
+                if matches!(target, Disclosure::LiveArtifact { .. }) {
+                    let border = bold(colors(palette, "warning-fg", "terminal-bg"));
+                    for row in hits
+                        .staging()
+                        .iter()
+                        .filter(|row| row.disclosure.as_ref() == Some(target))
+                    {
+                        text(buf, row.bounds, 0, "┃", border);
+                        if row.bounds.width > 1 {
+                            text(
+                                buf,
+                                row.bounds,
+                                usize::from(row.bounds.width - 1),
+                                "┃",
+                                border,
+                            );
+                        }
+                    }
+                }
                 text(
                     buf,
                     hit.bounds,
