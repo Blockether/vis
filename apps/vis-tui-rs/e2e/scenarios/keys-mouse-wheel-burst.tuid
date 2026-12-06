@@ -13,3 +13,7 @@ snap burst-up
 mouse wheel-down 8 21
 wait-idle 550
 snap burst-bottom
+# Modifiers split the positive burst from the negative tick. Momentum consumes the burst once.
+send-hex 1b 5b 3c 36 34 3b 32 30 3b 38 4d 1b 5b 3c 38 31 3b 32 31 3b 38 4d 1b 5b 3c 38 31 3b 32 31 3b 38 4d 1b 5b 3c 38 31 3b 32 31 3b 38 4d
+wait-idle 550
+snap burst-reversed

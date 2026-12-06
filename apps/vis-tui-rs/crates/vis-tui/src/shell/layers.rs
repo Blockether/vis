@@ -307,7 +307,13 @@ impl Runtime {
         }
     }
 
-    pub fn dock_event(&mut self, app: &App, slot: Slot, event: &Event) -> Option<Input> {
+    pub fn dock_event(
+        &mut self,
+        app: &App,
+        slot: Slot,
+        event: &Event,
+        wheel_count: i32,
+    ) -> Option<Input> {
         if slot != Slot::Dock {
             return None;
         }
@@ -322,7 +328,10 @@ impl Runtime {
         }
         let session = app.active_session()?;
         let mut input = Input::default();
-        if let Some(delta) = self.dock_wheel.step(mouse.kind, std::time::Instant::now()) {
+        if let Some(delta) =
+            self.dock_wheel
+                .step(mouse.kind, wheel_count, std::time::Instant::now())
+        {
             let turn = session
                 .active_turn
                 .as_ref()
@@ -350,7 +359,13 @@ impl Runtime {
         Some(input)
     }
 
-    pub fn live_event(&mut self, sid: &str, slot: Slot, event: &Event) -> Option<Input> {
+    pub fn live_event(
+        &mut self,
+        sid: &str,
+        slot: Slot,
+        event: &Event,
+        wheel_count: i32,
+    ) -> Option<Input> {
         let state = self.live.get(sid)?;
         if let Event::Mouse(mouse) = event {
             if slot != Slot::Panel
@@ -377,9 +392,11 @@ impl Runtime {
             }?;
             let id = id.to_owned();
             let delta = if slot == Slot::Panel {
-                delta
+                delta * wheel_count as isize
             } else {
-                let Some(ticks) = self.live_wheel.step(mouse.kind, std::time::Instant::now())
+                let Some(ticks) =
+                    self.live_wheel
+                        .step(mouse.kind, wheel_count, std::time::Instant::now())
                 else {
                     return Some(Input::default());
                 };
@@ -874,11 +891,11 @@ mod tests {
         let key = |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
         assert!(
             runtime
-                .live_event("s", Slot::Composer, &Event::Paste("needle".into()))
+                .live_event("s", Slot::Composer, &Event::Paste("needle".into()), 1)
                 .is_some()
         );
         let enter = runtime
-            .live_event("s", Slot::Composer, &key(KeyCode::Enter))
+            .live_event("s", Slot::Composer, &key(KeyCode::Enter), 1)
             .unwrap();
         assert!(matches!(enter.requests.as_slice(), [Feature::Live {
             sid,
@@ -893,7 +910,7 @@ mod tests {
             },
         );
         let next = runtime
-            .live_event("s", Slot::Composer, &key(KeyCode::PageDown))
+            .live_event("s", Slot::Composer, &key(KeyCode::PageDown), 1)
             .unwrap();
         assert!(matches!(
             next.requests.as_slice(),
@@ -907,7 +924,7 @@ mod tests {
             }]
         ));
         let escape = runtime
-            .live_event("s", Slot::Composer, &key(KeyCode::Esc))
+            .live_event("s", Slot::Composer, &key(KeyCode::Esc), 1)
             .unwrap();
         assert!(escape.requests.is_empty());
         assert!(runtime.live["s"].panes[0].log_search.is_none());

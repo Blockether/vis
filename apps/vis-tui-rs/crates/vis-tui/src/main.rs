@@ -254,15 +254,16 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                     message => message,
                 },
                 event = input.next() => match event?.map(|event| match event {
-                    terminal::InputEvent::Terminal(event) => terminal::InputEvent::Terminal(terminal::normalize_abort(event)),
-                    event => event,
+                    terminal::InputEvent::Terminal(event) => (terminal::InputEvent::Terminal(terminal::normalize_abort(event)), 1),
+                    terminal::InputEvent::Wheel(mouse, count) => (terminal::InputEvent::Terminal(Event::Mouse(mouse)), count),
+                    event => (event, 1),
                 }) {
                     None => break Ok((0, None)),
-                    Some(terminal::InputEvent::Window(kind, value)) => {
+                    Some((terminal::InputEvent::Window(kind, value), _)) => {
                         if let Some(size) = reports.report(kind, value) { runtime.cell_size = size; }
                         None
                     }
-                    Some(terminal::InputEvent::Scheme(new)) => {
+                    Some((terminal::InputEvent::Scheme(new), _)) => {
                         if auto && (!matches!(report, Some(Report::Dsr(_))) || matches!(new, Report::Dsr(_))) {
                             // The reference keeps the default colors once it starts polling.
                             if matches!(new, Report::Background(_)) && !background_polled {
@@ -273,7 +274,8 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                             Some(Message::Scheme(new.scheme()))
                         } else { None }
                     }
-                    Some(terminal::InputEvent::Terminal(event)) => if let Some(picks) = voice::recording_input(
+                    Some((terminal::InputEvent::Wheel(..), _)) => unreachable!(),
+                    Some((terminal::InputEvent::Terminal(event), wheel_count)) => if let Some(picks) = voice::recording_input(
                         &mut runtime.dialogs,
                         host.frame.dialog,
                         &event,
@@ -304,16 +306,23 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                 effect => {
                                     let mut change = match effect {
                                         ShellEffect::Activate(hit) => runtime.click(&app, hit, clock_ms()),
-                                        ShellEffect::Input(Slot::Overlay, event) => runtime.overlay_input(event),
+                                        ShellEffect::Input(Slot::Overlay, event) => {
+                                            let mut change = FeatureInput::default();
+                                            for _ in 1..wheel_count {
+                                                change.merge(runtime.overlay_input(event.clone()));
+                                            }
+                                            change.merge(runtime.overlay_input(event));
+                                            change
+                                        },
                                         ShellEffect::Input(slot, event) => {
                                             if let (Slot::Transcript, Event::Mouse(mouse), Some(sid)) = (slot, &event, sid)
                                                 && matches!(mouse.kind, crossterm::event::MouseEventKind::Drag(_) | crossterm::event::MouseEventKind::Up(_))
                                                 && (host.frame.layout.at(ratatui::layout::Position::new(mouse.column, mouse.row)) != Some(slot))
                                             {
-                                                runtime.transcript_mouse(sid, host.frame.layout.area(slot), *mouse)
-                                            } else if let Some(change) = runtime.dock_event(&app, slot, &event) {
+                                                runtime.transcript_mouse(sid, host.frame.layout.area(slot), *mouse, wheel_count)
+                                            } else if let Some(change) = runtime.dock_event(&app, slot, &event, wheel_count) {
                                                 change
-                                            } else if let Some(change) = sid.and_then(|sid| runtime.live_event(sid, slot, &event)) {
+                                            } else if let Some(change) = sid.and_then(|sid| runtime.live_event(sid, slot, &event, wheel_count)) {
                                                 change
                                             } else if slot == Slot::Sidebar {
                                                 use vis_tui::navigator::NavigatorMsg;
@@ -321,14 +330,20 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                                 runtime.navigator.focused = host.focus == shell::Focus::Sidebar;
                                                 match event {
                                                     Event::Key(key) => runtime.navigator_input(NavigatorMsg::Key(key, area.height)),
-                                                    Event::Mouse(mouse) => runtime.navigator_input(NavigatorMsg::Pointer(mouse, area)),
+                                                    Event::Mouse(mouse) => {
+                                                        let mut change = FeatureInput::default();
+                                                        for _ in 0..wheel_count {
+                                                            change.merge(runtime.navigator_input(NavigatorMsg::Pointer(mouse, area)));
+                                                        }
+                                                        change
+                                                    },
                                                     Event::Paste(text) => runtime.navigator_input(NavigatorMsg::Paste(text, area.height)),
                                                     _ => FeatureInput::default(),
                                                 }
                                             } else if let Some(change) = sid.and_then(|sid| runtime.find_input(sid, &event)) {
                                                 change
                                             } else if let (Slot::Transcript, Event::Mouse(mouse), Some(sid)) = (slot, &event, sid) {
-                                                runtime.transcript_mouse(sid, host.frame.layout.area(slot), *mouse)
+                                                runtime.transcript_mouse(sid, host.frame.layout.area(slot), *mouse, wheel_count)
                                             } else if slot == Slot::Composer
                                                 && ((!host.session_picker && runtime.prompt.accepts(&event)) || runtime.prompt.editor.prefix_group().is_some())
                                                 && matches!(event, Event::Key(_) | Event::Paste(_))

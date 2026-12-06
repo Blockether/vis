@@ -94,10 +94,10 @@ pub(super) struct WheelMomentum(Option<(i32, Instant)>);
 
 impl WheelMomentum {
     /// A short sign reversal is a trackpad tail, not a new gesture.
-    pub(super) fn step(&mut self, kind: MouseEventKind, now: Instant) -> Option<i32> {
+    pub(super) fn step(&mut self, kind: MouseEventKind, count: i32, now: Instant) -> Option<i32> {
         let raw = match kind {
-            MouseEventKind::ScrollUp => -1,
-            MouseEventKind::ScrollDown => 1,
+            MouseEventKind::ScrollUp => -count,
+            MouseEventKind::ScrollDown => count,
             _ => return None,
         };
         let held = self.0.map_or(0, |(old, last)| {
@@ -534,7 +534,13 @@ impl Runtime {
         Some(self.apply_transcript(sid, message))
     }
 
-    pub fn transcript_mouse(&mut self, sid: &str, area: Rect, mouse: MouseEvent) -> Input {
+    pub fn transcript_mouse(
+        &mut self,
+        sid: &str,
+        area: Rect,
+        mouse: MouseEvent,
+        wheel_count: i32,
+    ) -> Input {
         let Some(state) = self.transcript.get(sid) else {
             return Input::default();
         };
@@ -582,7 +588,10 @@ impl Runtime {
         let wheel = transcript::wheel_step(area.height.into());
         let msg = match mouse.kind {
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
-                let Some(delta) = self.transcript_wheel.step(mouse.kind, Instant::now()) else {
+                let Some(delta) =
+                    self.transcript_wheel
+                        .step(mouse.kind, wheel_count, Instant::now())
+                else {
                     return Input::default();
                 };
                 let amount = wheel * delta.unsigned_abs() as usize;
@@ -965,6 +974,7 @@ mod tests {
                     row,
                     modifiers: KeyModifiers::NONE,
                 },
+                1,
             )
         };
         mouse(MouseEventKind::Down(MouseButton::Left), 2);

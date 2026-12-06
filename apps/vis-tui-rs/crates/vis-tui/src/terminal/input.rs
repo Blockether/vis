@@ -1,12 +1,13 @@
 //! One tty reader for keys, pointer events, paste, and color reports.
 
-use crossterm::event::Event;
+use crossterm::event::{Event, MouseEvent};
 use std::{collections::VecDeque, io};
 use vis_tui_theme::system::{self, Report};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InputEvent {
     Terminal(Event),
+    Wheel(MouseEvent, i32),
     Scheme(Report),
     Window(u8, crate::media::terminal_image::Pixels),
 }
@@ -15,7 +16,7 @@ pub enum InputEvent {
 mod unix {
     use super::*;
     use crossterm::event::{
-        KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+        KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
     };
     use std::{
         fs::File,
@@ -85,9 +86,7 @@ mod unix {
             }
             loop {
                 self.decoder.parse(false);
-                if let Some((event, count)) = coalesce_wheel(&mut self.decoder.output) {
-                    self.pending
-                        .extend(std::iter::repeat_n(event.clone(), count - 1));
+                if let Some(event) = coalesce_wheel(&mut self.decoder.output) {
                     return Ok(Some(event));
                 }
                 let escaping = self.decoder.bytes == b"\x1b";
@@ -107,7 +106,7 @@ mod unix {
         }
     }
 
-    fn wheel_step(kind: MouseEventKind) -> Option<(bool, isize)> {
+    fn wheel_step(kind: MouseEventKind) -> Option<(bool, i32)> {
         Some(match kind {
             MouseEventKind::ScrollUp => (true, -1),
             MouseEventKind::ScrollDown => (true, 1),
@@ -119,14 +118,14 @@ mod unix {
 
     /// Keep a queued wheel burst on one axis, with one set of modifiers.
     /// A balanced burst emits no event. All surviving steps use the last point.
-    fn coalesce_wheel(events: &mut VecDeque<InputEvent>) -> Option<(InputEvent, usize)> {
+    fn coalesce_wheel(events: &mut VecDeque<InputEvent>) -> Option<InputEvent> {
         loop {
             let first = events.pop_front()?;
             let InputEvent::Terminal(Event::Mouse(mut latest)) = first else {
-                return Some((first, 1));
+                return Some(first);
             };
             let Some((vertical, mut steps)) = wheel_step(latest.kind) else {
-                return Some((first, 1));
+                return Some(first);
             };
             while let Some(InputEvent::Terminal(Event::Mouse(next))) = events.front()
                 && next.modifiers == latest.modifiers
@@ -144,10 +143,7 @@ mod unix {
                     (false, true) => MouseEventKind::ScrollLeft,
                     (false, false) => MouseEventKind::ScrollRight,
                 };
-                return Some((
-                    InputEvent::Terminal(Event::Mouse(latest)),
-                    steps.unsigned_abs(),
-                ));
+                return Some(InputEvent::Wheel(latest, steps.abs()));
             }
         }
     }

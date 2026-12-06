@@ -15,6 +15,7 @@ for theme in dark light; do
     cmp "$frames/burst-rest.txt" "$frames/burst-cancelled.txt"
     grep -Fq '1 message (C-x b j)' "$frames/burst-up.txt"
     cmp "$frames/burst-rest.txt" "$frames/burst-bottom.txt"
+    cmp "$frames/burst-rest.txt" "$frames/burst-reversed.txt"
   done
   "$tuidiff" compare "$out/$theme-reference" "$out/$theme-candidate"
 done
