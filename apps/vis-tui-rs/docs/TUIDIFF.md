@@ -157,3 +157,51 @@ Use a new client state folder, the recorded gateway and `TZ=UTC` for every
 run. Session IDs, timestamps and elapsed times in the finished transcript come
 from the world. The scripts wait for visible markers before capture and let
 redraws finish. No application clock override is necessary for these scenes.
+
+## Team and live view runs
+
+The team fixture has 42 saved sessions, four children, one open child
+question, and two background tasks. The parent receives the question; the
+team dock keeps that child in the running state. The live fixture opens a
+canvas panel and sends two patches on the subscribed session stream. The
+scenarios capture both screen sizes. The navigator opens its dialogs at
+each initial size.
+
+Prepare the clients as above. From `apps/vis-tui-rs`, run:
+
+```sh
+CARGO_BUILD_JOBS=4 nice -n 10 cargo build -p tuidiff -p vis-tui
+for theme in dark light; do
+  for scene in team-dock live-canvas; do
+    for client in reference candidate; do
+      ./e2e/"$client".sh "$scene" "$theme" "target/$client-$scene-$theme"
+    done
+    target/debug/tuidiff compare "target/reference-$scene-$theme" "target/candidate-$scene-$theme"
+    target/debug/tuidiff compare "golden/e2e/$scene/$theme" "target/candidate-$scene-$theme"
+  done
+  for size in 120x40 80x24; do
+    for client in reference candidate; do
+      TUIDIFF_COLS=${size%x*} TUIDIFF_ROWS=${size#*x} ./e2e/"$client".sh \
+        team-navigation "$theme" "target/$client-team-navigation-$theme-$size"
+    done
+    target/debug/tuidiff compare "target/reference-team-navigation-$theme-$size" \
+      "target/candidate-team-navigation-$theme-$size"
+    target/debug/tuidiff compare "golden/e2e/team-navigation/$theme/$size" \
+      "target/candidate-team-navigation-$theme-$size"
+  done
+done
+```
+
+To make a new recording, use the gateway setup above with
+`com.blockether.vis.tui.golden.tuidiff-team` instead of
+`com.blockether.vis.tui.golden.tuidiff`. Pass `team-dock`, `team-navigation`,
+or `live-canvas` after the port. Start a new gateway for each live recording
+so its canvas opens at the start of the session feed. Record the reference
+run, then add any additional request keys from a candidate recording of the
+same test gateway. Keep the existing responses for duplicate keys. Keep
+the recorded SSE delays.
+
+The narrow light help screen has a known parity difference after transcript
+search closes. The text is equal, but some blank cells keep a different
+foreground color. The comparison still checks these cells. The live
+scenario checks two canvas patches, not motion between patches.

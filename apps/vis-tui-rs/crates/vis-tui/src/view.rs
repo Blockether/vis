@@ -36,6 +36,7 @@ struct PromptView<'a> {
     app: &'a App,
     now_ms: u64,
     pointer: Option<Position>,
+    panel_focused: bool,
     shown: bool,
 }
 
@@ -48,10 +49,7 @@ impl Features for PromptView<'_> {
             Slot::Sidebar => {
                 navigator::geometry(area, &self.runtime.navigator).map_or(0, |g| g.rail.width)
             }
-            Slot::Panel => {
-                let geo = live_views::panel_geometry(area.width);
-                if geo.docked { geo.width } else { 0 }
-            }
+            Slot::Panel => live_views::panel_geometry(area.width).width,
             Slot::Composer => composer::height(
                 area.width,
                 (area.height / 3).max(1),
@@ -122,6 +120,7 @@ impl Features for PromptView<'_> {
             Slot::Panel => {
                 let session = self.app.active_session()?;
                 let state = self.runtime.live.get_mut(&session.id)?;
+                state.panel.focused = self.panel_focused;
                 let painted = live_views::paint::panel(
                     area,
                     buf,
@@ -171,7 +170,7 @@ impl Features for PromptView<'_> {
             Slot::Dock => {
                 let session = self.app.active_session()?;
                 let chords = self.runtime.chords();
-                let input = self.runtime.team_input(
+                let mut input = self.runtime.team_input(
                     &session.id,
                     session
                         .active_turn
@@ -180,6 +179,7 @@ impl Features for PromptView<'_> {
                     &chords,
                     self.now_ms,
                 );
+                input.dock.max_lines = Some(usize::from(area.height));
                 for hit in agent_team::render(area, buf, &self.runtime.team, &input, palette) {
                     hits.register(hit.bounds, Action::Dock(hit.action));
                 }
@@ -355,6 +355,7 @@ pub fn draw(
             app,
             now_ms,
             pointer: host.pointer,
+            panel_focused: host.focus == shell::Focus::Panel,
             shown: app.opened.is_some() && !host.session_picker,
         },
         theme,

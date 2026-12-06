@@ -625,19 +625,6 @@ impl Runtime {
                     );
                 }
             }
-            if self.live_panel && layout.area(Slot::Panel).is_empty() {
-                let geo = live_views::panel_geometry(full.width);
-                let panel = Rect::new(full.x + geo.left, full.y, geo.width, full.height);
-                let painted = paint::panel(
-                    panel,
-                    buf,
-                    &state.panes,
-                    &state.panel,
-                    palette,
-                    state.now_ms,
-                );
-                apply_live_paint(state, hits, painted);
-            }
         }
         let notices = &self.team.notifications;
         for card in toasts::cards(
