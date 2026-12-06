@@ -88,9 +88,10 @@ pub fn paint_metrics(
     layout: Layout,
     buffer: &mut Buffer,
     state: &MetricsState,
+    columns: usize,
     palette: &dyn Palette,
 ) -> Option<Position> {
-    metrics::render(layout.content, buffer, state, palette);
+    metrics::render(layout.content, buffer, state, columns, palette);
     dialogs::render_hint_bar(
         layout,
         buffer,
@@ -174,7 +175,7 @@ pub fn browser_key(state: &mut BrowserState, layout: Layout, key: Key) -> Vec<Ef
     browser::update(state, message)
 }
 
-pub fn metrics_key(state: &mut MetricsState, layout: Layout, key: Key) {
+pub fn metrics_key(state: &mut MetricsState, layout: Layout, columns: usize, key: Key) {
     let message = match key {
         Key::Pointer(pointer) if layout.content.contains(pointer.point) => match pointer.kind {
             PointerKind::Up => MetricsMsg::Click(usize::from(pointer.point.y - layout.content.y)),
@@ -188,12 +189,7 @@ pub fn metrics_key(state: &mut MetricsState, layout: Layout, key: Key) {
             MetricsMsg::Key(key)
         }
     };
-    metrics::update(
-        state,
-        message,
-        usize::from(layout.content.width.saturating_sub(3)).max(1),
-        usize::from(layout.content.height),
-    );
+    metrics::update(state, message, columns, usize::from(layout.content.height));
 }
 
 /// The feature retains this intent under the host's modal id. No dialog result

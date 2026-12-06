@@ -150,11 +150,9 @@ Run `e2e/check-sidebar.sh groups star` to replay the saved writes. The group
 scenario uses separate recordings from the same fixture because the clients
 make different conditional reads between writes. It compares all terminal cells.
 
-The settings and metrics keys open their dialogs, but the settings backdrop
-and the metrics text column still differ. The session rename case also needs a
-fixture with a working local runtime and router. Without a provider, its gateway
-rejects the write with `503 no-provider`. The sidebar transfer keys still need
-the shared transfer handlers and the sidebar-specific destination rules.
+Run `e2e/check-sidebar.sh inspection` to check metrics and scoped settings.
+The settings dialogs keep the rail visible. The metrics dialog opens without
+activating the session.
 
 | Key | Action | Reference | Rust route |
 |---|---|---|---|
@@ -165,11 +163,11 @@ the shared transfer handlers and the sidebar-specific destination rules.
 | `a` | `add-project` | `keymap.clj:499` | `navigator/reducer.rs::open_folder` |
 | `p` | `use-project` | `keymap.clj:500` | PARTIAL: opens a retained tab, the first saved session, or a new session in that project; test each branch |
 | `F` | `change-folder` | `keymap.clj:501` | `navigator/reducer.rs::open_folder` |
-| `s` | `settings` | `keymap.clj:502` | PARTIAL: opens settings for the selected scope and target; scoped PTY replay still open |
+| `s` | `settings` | `keymap.clj:502` | DONE: `keys-sidebar-inspection` compares project, group, and session settings in both themes |
 | `Space` | `select` | `keymap.clj:503` | DONE: `keys-sidebar-rows/selected-project` and `selected-session` in both themes |
 | `m` | `move` | `keymap.clj:504` | PARTIAL: `keys-sidebar-groups/filter-group` and `grouped` compare selected-session moves in both themes; partial failure and creating the destination from the picker are not tested |
 | `u` | `ungroup` | `keymap.clj:505` | DONE: `keys-sidebar-groups/ungrouped` moves the row back to Sessions and keeps it focused in both themes |
-| `d` | `details` | `keymap.clj:506` | PARTIAL: opens metrics for the selected session without activation; compare the metric rows |
+| `d` | `details` | `keymap.clj:506` | DONE: `keys-sidebar-inspection/metrics` and `metrics-end` compare the list and scroll result in both themes |
 | `e` | `export` | `keymap.clj:507` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
 | `i` | `import` | `keymap.clj:508` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
 | `f` | `star` | `keymap.clj:509` | DONE: `keys-sidebar-star/starred` checks the saved row moves to the start of Sessions and gets a star in both themes |
@@ -180,7 +178,7 @@ the shared transfer handlers and the sidebar-specific destination rules.
 | `V` | `show-archived-groups` | `keymap.clj:514` | DONE: `keys-sidebar-groups/archived-recoloured` includes the archived group and its session; `keys-sidebar-actions/archived-groups` checks the empty view |
 | `D` | `delete` | `keymap.clj:515` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
 | `N` | `rename-group` | `keymap.clj:516` | DONE: `keys-sidebar-groups/rename-group` opens the group rename from its session; `archived-recoloured` shows the saved name in both themes |
-| `S` | `group-settings` | `keymap.clj:517` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
+| `S` | `group-settings` | `keymap.clj:517` | DONE: `keys-sidebar-inspection/session-group-settings` opens the group settings from its session in both themes |
 | `H` | `archive-group` | `keymap.clj:518` | DONE: `keys-sidebar-groups/archived-recoloured` archives the group from its session; the scenario restores it before deletion in both themes |
 | `X` | `delete-group` | `keymap.clj:519` | PARTIAL: `keys-sidebar-groups/delete-group` and `detached` compare the chooser and keep-sessions result in both themes; delete-with-sessions is not tested |
 | `+` | `add-here` | `keymap.clj:520` | `navigator/reducer.rs::add_here` |

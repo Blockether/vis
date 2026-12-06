@@ -97,10 +97,11 @@ impl Features for PromptView<'_> {
         }
     }
     fn sidebar_overlay(&self) -> bool {
-        self.runtime
-            .dialogs
-            .top()
-            .is_some_and(|modal| modal.host.region.is_some())
+        let dialogs = &self.runtime.dialogs;
+        dialogs.layers().any(|modal| modal.keep_sidebar)
+            || dialogs
+                .top()
+                .is_some_and(|modal| modal.host.region.is_some())
     }
     fn foreground(
         &mut self,
@@ -223,7 +224,11 @@ impl Features for PromptView<'_> {
                         |modal, layout, buf, palette| match modal.id.as_str() {
                             navigator::modal::METRICS_ID => {
                                 runtime.metrics.as_ref().and_then(|(_, state)| {
-                                    navigator::modal::paint_metrics(layout, buf, state, palette)
+                                    let columns =
+                                        navigator::metrics::text_width(modal.area(area).width);
+                                    navigator::modal::paint_metrics(
+                                        layout, buf, state, columns, palette,
+                                    )
                                 })
                             }
                             navigator::modal::BROWSER_ID => {

@@ -142,6 +142,7 @@ pub struct Modal {
     pub host: HostOptions,
     /// Scope to the pane's columns. The shell can update this after a resize.
     pub columns: Option<(u16, u16)>,
+    pub(crate) keep_sidebar: bool,
 }
 
 impl Modal {
@@ -152,6 +153,7 @@ impl Modal {
             dialog,
             host: HostOptions::default(),
             columns: None,
+            keep_sidebar: false,
         }
     }
 

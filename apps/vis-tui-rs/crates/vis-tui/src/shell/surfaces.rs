@@ -319,6 +319,9 @@ impl Runtime {
                         session,
                         focus: None,
                     }));
+                    if let Some(top) = self.dialogs.top_mut() {
+                        top.keep_sidebar = true;
+                    }
                 }
                 Copy(text) => input.copy = Some(text),
                 Warn(text) => self.navigator_warning(text),
@@ -453,12 +456,13 @@ impl Runtime {
         let Some(top) = self.dialogs.top() else {
             return Input::default();
         };
-        let layout =
-            dialogs::measure_dialog(top.area(self.dialogs.area), top.host, self.dialogs.metrics);
+        let area = top.area(self.dialogs.area);
+        let layout = dialogs::measure_dialog(area, top.host, self.dialogs.metrics);
         match id {
             modal::METRICS_ID => {
                 if let Some((_, state)) = &mut self.metrics {
-                    modal::metrics_key(state, layout, key);
+                    let columns = navigator::metrics::text_width(area.width);
+                    modal::metrics_key(state, layout, columns, key);
                     if state.closed {
                         self.metrics = None;
                         dialogs::update(&mut self.dialogs, DialogsMsg::Close(DialogResult::Closed));

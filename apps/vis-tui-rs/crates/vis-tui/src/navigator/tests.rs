@@ -256,7 +256,15 @@ fn dialog_buffer(
             h
         );
         terminal
-            .draw(|frame| metrics::render(area, frame.buffer_mut(), &state, palette))
+            .draw(|frame| {
+                metrics::render(
+                    area,
+                    frame.buffer_mut(),
+                    &state,
+                    usize::from(area.width.saturating_sub(3)),
+                    palette,
+                )
+            })
             .unwrap();
         terminal.backend().buffer().clone()
     }
