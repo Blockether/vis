@@ -13,7 +13,9 @@ use tokio::{
 use vis_tui::{
     cli::{self, Command, Options},
     composer::{clipboard::Clipboard, keymap::Action as PromptAction},
-    diagnostic, network,
+    diagnostic,
+    media::native::NativeGraphics,
+    network,
     shell::{
         self, Effect as ShellEffect, ShellMsg, ShellState,
         compose::PasteIntake,
@@ -122,7 +124,8 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
     let mut app = App::new(Some(theme_preference()));
     let auto = Theme::follows_system(app.theme_id.as_deref());
     let mut input = terminal::Input::new()?;
-    let graphics = terminal::image_protocol() != vis_tui::media::terminal_image::Protocol::Text;
+    let mut native = NativeGraphics::new(terminal::image_protocol());
+    let graphics = native.enabled();
     let mut reports = terminal::CellReports::default();
     let mut cell = vis_tui::media::terminal_image::Pixels::default();
     let mut report =
@@ -136,6 +139,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
     let mut host = ShellState::default();
     let mut runtime = Runtime::default();
     runtime.cell_size = cell;
+    runtime.native_images = graphics;
     let full_frame = terminal::force_full_frame();
     let mut clipboard = Clipboard::default();
     let mut paste_intake = PasteIntake::default();
@@ -189,6 +193,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
             let sid = app.active_session().map(|session| session.id.as_str());
             let scrolling = sid.and_then(|id| runtime.transcript.get(id)).is_some_and(|state| state.scroll.animating(state.bottom()));
             let message = tokio::select! {
+                _ = native.ready(), if native.preparing() => { repaint = true; None }
                 _ = animation.tick(), if scrolling => {
                     if let Some(sid) = sid { runtime.apply_transcript(sid, TranscriptMsg::Tick); repaint = true; }
                     None
@@ -230,7 +235,10 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                 }) {
                     None => break Ok((0, None)),
                     Some(terminal::InputEvent::Window(kind, value)) => {
-                        if let Some(size) = reports.report(kind, value) { runtime.cell_size = size; }
+                        if let Some(size) = reports.report(kind, value) {
+                            repaint |= runtime.cell_size != size;
+                            runtime.cell_size = size;
+                        }
                         None
                     }
                     Some(terminal::InputEvent::Scheme(new)) => {
@@ -264,13 +272,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                         let mut message = None;
                         for effect in effects {
                             match effect {
-                                ShellEffect::Resize => {
-                                    if graphics {
-                                        reports = terminal::CellReports::default();
-                                        terminal::query_cell_size(&mut tty)?;
-                                    }
-                                    message = Some(Message::Resize);
-                                }
+                                ShellEffect::Resize => message = Some(Message::Resize),
                                 ShellEffect::Repaint => repaint = true,
                                 effect => {
                                     let mut change = match effect {
@@ -424,10 +426,19 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
             if repaint {
                 log.note("Update visible state");
                 paint(&mut tty, &app, &mut host, &mut runtime, full_frame)?;
+                if graphics {
+                    if runtime.dialogs.is_active() {
+                        native.hide_for_modal(tty.backend_mut())?;
+                    } else {
+                        let (scope, images) = view::native_images(&app, &host, &runtime);
+                        native.paint(tty.backend_mut(), scope, images, runtime.cell_size)?;
+                    }
+                }
             }
         }
     }.await;
     drop(input);
+    drop(native);
     drop(tty);
     drop(surface);
     log.note("Restore terminal modes");

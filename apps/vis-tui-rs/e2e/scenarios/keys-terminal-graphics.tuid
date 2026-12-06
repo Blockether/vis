@@ -1,0 +1,10 @@
+# Load an image in a saved answer, then reflow it to a smaller card.
+wait-text "picture.png" 120000
+wait-idle 1200
+snap image-start
+resize 80 38
+wait-text "picture.png" 15000
+wait-idle 1200
+snap image-resized
+keys C-c
+wait-exit 0 30000

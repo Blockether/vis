@@ -27,6 +27,7 @@ pub(super) struct Row {
     pub hits: Vec<(usize, usize, Target)>,
     /// Left column and width of the copyable content lane. Zero width excludes chrome.
     pub selection: (u16, u16),
+    pub image: Option<super::images::ImageRow>,
     pub component: Option<(usize, super::rich::ComponentRow)>,
     pub spinner: Option<(usize, std::sync::Arc<super::status::LiveProgress>)>,
 }
@@ -38,6 +39,7 @@ impl Row {
             runs: Vec::new(),
             hits: Vec::new(),
             selection: (0, 0),
+            image: None,
             component: None,
             spinner: None,
         }

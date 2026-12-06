@@ -137,6 +137,7 @@ impl Features for PromptView<'_> {
                 let session = self.app.active_session()?;
                 let state = self.runtime.transcript.get_mut(&session.id)?;
                 let content = viewport::content(area);
+                state.set_native_images(self.runtime.native_images);
                 transcript::update(
                     state,
                     TranscriptMsg::Resize {
@@ -474,4 +475,23 @@ mod voice_tests {
         assert!(!runtime.dialogs.is_active());
         assert!(app.voice.picker().is_none());
     }
+}
+
+/// Place native graphics over transcript cells, below a separate modal surface.
+pub fn native_images<'a>(
+    app: &'a App,
+    host: &ShellState,
+    runtime: &Runtime,
+) -> (&'a str, Vec<media::native::InlineImage>) {
+    if runtime.dialogs.is_active() || host.session_picker {
+        return ("", Vec::new());
+    }
+    let Some(session) = app.active_session() else {
+        return ("", Vec::new());
+    };
+    let Some(state) = runtime.transcript.get(&session.id) else {
+        return ("", Vec::new());
+    };
+    let area = viewport::content(host.frame.layout.area(Slot::Transcript));
+    (&session.id, transcript::inline_images(area, state))
 }

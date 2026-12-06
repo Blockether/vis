@@ -59,6 +59,7 @@ pub struct Runtime {
     pub background_geometry: Option<agent_team::background::Geometry>,
     pub media: MediaState,
     pub cell_size: crate::media::terminal_image::Pixels,
+    pub native_images: bool,
     pub show_details: bool,
     pub zen: bool,
 }

@@ -68,6 +68,16 @@ pub(super) enum LayoutKind {
 }
 
 pub(super) fn rows(text: &str, cols: usize, inset: usize, kind: LayoutKind) -> Vec<Row> {
+    rows_with_images(text, cols, inset, kind, false)
+}
+
+pub(super) fn rows_with_images(
+    text: &str,
+    cols: usize,
+    inset: usize,
+    kind: LayoutKind,
+    native: bool,
+) -> Vec<Row> {
     let room = cols
         .saturating_sub(match kind {
             LayoutKind::Activity => inset + 5,
@@ -75,6 +85,18 @@ pub(super) fn rows(text: &str, cols: usize, inset: usize, kind: LayoutKind) -> V
             _ => 4,
         })
         .max(1);
+    if matches!(
+        kind,
+        LayoutKind::Answer | LayoutKind::TracedAnswer | LayoutKind::User
+    ) {
+        return super::images::layout(text, cols, inset, room, native, |part| {
+            plain_rows(part, cols, inset, kind, room)
+        });
+    }
+    plain_rows(text, cols, inset, kind, room)
+}
+
+fn plain_rows(text: &str, cols: usize, inset: usize, kind: LayoutKind, room: usize) -> Vec<Row> {
     let user = matches!(kind, LayoutKind::User | LayoutKind::Council);
     let opts = Options {
         highlighter: &Syntax,

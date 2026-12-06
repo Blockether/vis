@@ -13,6 +13,7 @@ pub(super) fn layout(
     cols: usize,
     folds: &Disclosure,
     answer_band: bool,
+    native: bool,
 ) -> Vec<Row> {
     let mut rows = Vec::new();
     let user = bubble.role == Role::User;
@@ -92,7 +93,7 @@ pub(super) fn layout(
     }
     rows.push(header);
     if user {
-        user_body(&mut rows, bubble, cols, role_ink, queued, folds);
+        user_body(&mut rows, bubble, cols, role_ink, queued, folds, native);
     } else if error {
         let error = if bubble.error.is_null() {
             Value::String(bubble.text.clone())
@@ -105,7 +106,15 @@ pub(super) fn layout(
             error_body(&mut rows, &error, cols);
         }
     } else {
-        assistant_body(&mut rows, bubble, cols, folds, answer_band, cancelled);
+        assistant_body(
+            &mut rows,
+            bubble,
+            cols,
+            folds,
+            answer_band,
+            cancelled,
+            native,
+        );
     }
     if !user && !cancelled && !bubble.meta.is_empty() {
         rows.push(Row::new());
@@ -162,6 +171,7 @@ fn user_body(
     role: &'static str,
     queued: bool,
     folds: &Disclosure,
+    native: bool,
 ) {
     let mut body = if queued {
         word_wrap(&bubble.text, cols.saturating_sub(4))
@@ -182,7 +192,7 @@ fn user_body(
     } else if bubble.request_kind == "council" {
         council_body(bubble, cols, folds)
     } else {
-        prose::rows(&bubble.text, cols, 2, LayoutKind::User)
+        prose::rows_with_images(&bubble.text, cols, 2, LayoutKind::User, native)
     };
     let surface = Style::new("user-bubble-fg", "user-bubble-bg");
     let fill = (body
@@ -290,6 +300,7 @@ fn assistant_body(
     folds: &Disclosure,
     answer_band: bool,
     cancelled: bool,
+    native: bool,
 ) {
     if bubble.show_iterations {
         let mut steps = bubble.iterations.iter().enumerate().peekable();
@@ -359,7 +370,7 @@ fn assistant_body(
         } else {
             LayoutKind::TracedAnswer
         };
-        rows.extend(prose::rows(&bubble.text, cols, 0, kind));
+        rows.extend(prose::rows_with_images(&bubble.text, cols, 0, kind, native));
     }
     if has_trace && !bubble.text.trim().is_empty() {
         rows.push(Row::band(cols, vis_tui_text::ANSWER));
