@@ -1,0 +1,5155 @@
+{
+  "format": "tuidiff-world/1",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/healthz"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"client_replacements_total\":0,\"managed\":false,\"protocol\":{\"protocol\":23,\"min_client\":23,\"min_gateway\":22,\"version\":\"dev\",\"build\":\"4287b5d38015\"},\"sse_clients\":0,\"running_turns\":0,\"host\":\"127.0.0.1\",\"client_releases_total\":0,\"secret_match\":false,\"id\":\"62f762d01d6c5cc8\",\"require_token\":false,\"pid\":11770,\"clients\":0,\"speech_models\":{\"models\":[],\"bytes\":0,\"limit_bytes\":4294967296,\"idle_unload_seconds\":300},\"status\":\"ok\",\"client_leases\":0,\"client_leases_reaped_total\":0,\"port\":54500,\"db\":\"\\/private\\/tmp\\/tuirs-keygap5\\/apps\\/vis-tui-rs\\/target\\/shared-sessions-gw\\/vis.mdb\",\"client_registrations_total\":0}"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/clients",
+        "body": "{\"kind\":\"tui-client\"}"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"client_id\":\"53db08d0-658d-4287-81aa-8fcb26a4b7ed\",\"status\":{\"client_replacements_total\":0,\"managed\":false,\"protocol\":{\"protocol\":23,\"min_client\":23,\"min_gateway\":22,\"version\":\"dev\",\"build\":\"4287b5d38015\"},\"sse_clients\":0,\"running_turns\":0,\"host\":\"127.0.0.1\",\"client_releases_total\":0,\"id\":\"62f762d01d6c5cc8\",\"require_token\":false,\"pid\":11770,\"clients\":1,\"speech_models\":{\"models\":[],\"bytes\":0,\"limit_bytes\":4294967296,\"idle_unload_seconds\":300},\"status\":\"running\",\"client_leases\":1,\"client_leases_reaped_total\":0,\"port\":54500,\"db\":\"\\/private\\/tmp\\/tuirs-keygap5\\/apps\\/vis-tui-rs\\/target\\/shared-sessions-gw\\/vis.mdb\",\"client_registrations_total\":1},\"extensions\":{\"stage\":\"idle\",\"packages\":[]}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/router",
+        "query": [
+          [
+            "probe",
+            "changed"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"providers\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/router",
+        "query": [
+          [
+            "probe",
+            "changed"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"providers\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/events",
+        "query": [
+          [
+            "app_opens",
+            "summary"
+          ],
+          [
+            "app_patches",
+            "elided"
+          ],
+          [
+            "scope",
+            "fleet"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "cache-control",
+            "no-cache, no-transform"
+          ],
+          [
+            "content-type",
+            "text/event-stream"
+          ]
+        ],
+        "type": "sse",
+        "chunks": [
+          {
+            "at_ms": 0,
+            "data": "event: subscription.ready\n"
+          },
+          {
+            "at_ms": 0,
+            "data": "data: {\"schema\":1,\"type\":\"subscription.ready\",\"scope\":\"fleet\",\"seq\":0,\"ts\":1796529794278}\n"
+          },
+          {
+            "at_ms": 0,
+            "data": "\n"
+          },
+          {
+            "at_ms": 15007,
+            "data": ": ping\n"
+          },
+          {
+            "at_ms": 15010,
+            "data": "\n"
+          },
+          {
+            "at_ms": 15568,
+            "data": "event: session.created\n"
+          },
+          {
+            "at_ms": 15585,
+            "data": "data: {\"schema\":1,\"type\":\"session.created\",\"session_id\":\"92ecf569-f63b-4505-a711-824280d364f8\",\"root\":\"\\/private\\/tmp\\/tuidiff-shared-sessions\\/project\",\"project_id\":\"0143e132-1b10-40e1-a4db-85b8fe5fbd94\",\"seq\":1,\"ts\":1796529809844,\"scope\":\"fleet\"}\n"
+          },
+          {
+            "at_ms": 15587,
+            "data": "\n"
+          },
+          {
+            "at_ms": 30569,
+            "data": ": ping\n"
+          },
+          {
+            "at_ms": 30572,
+            "data": "\n"
+          }
+        ],
+        "closed": false
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51",
+        "query": [
+          [
+            "include",
+            "resume"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"origin\":null,\"agent\":{\"role\":\"leader\",\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"leader_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"interactive\":true,\"routing_locked\":false},\"model\":\"\",\"project_name\":\"Sample project\",\"project_position\":1,\"group_id\":\"67e32100-7976-4705-b793-ad59148458a1\",\"turn_count\":0,\"id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"was_interrupted\":false,\"current_turn_id\":null,\"workspace\":{\"root\":\"\\/private\\/tmp\\/tuidiff-shared-sessions\\/project\",\"label\":null},\"status\":\"idle\",\"is_awaiting_input\":false,\"archived_at\":null,\"title\":\"Scratch pad\",\"awaiting_input_count\":0,\"project_id\":\"0143e132-1b10-40e1-a4db-85b8fe5fbd94\",\"server_time_ms\":1796529794281,\"created_at\":1796529632037,\"agent_name\":\"Vis\",\"favorite_rank\":null,\"channel\":\"tui\",\"runtime_id\":\"python\",\"team\":{\"active\":0,\"total\":0},\"answer_count\":0,\"live\":false,\"was_failed\":false,\"resume\":{\"cursor\":0,\"workspace\":{\"id\":\"73a20478-7d00-4bdb-9dfb-c4046f9ef0ef\",\"root\":\"\\/private\\/tmp\\/tuidiff-shared-sessions\\/project\",\"agent_name\":\"Vis\",\"label\":null,\"git\":{\"is_workspace\":false}},\"queued_turns\":[],\"running_client_id\":null,\"queue_paused\":null},\"goal\":null}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/actions/search",
+        "query": [
+          [
+            "limit",
+            "50"
+          ],
+          [
+            "q",
+            ""
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"query\":\"\",\"sessions\":[{\"origin\":null,\"agent\":{\"role\":\"leader\",\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"leader_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"interactive\":true,\"routing_locked\":false},\"model\":\"\",\"project_name\":\"Sample project\",\"is_unread\":false,\"unread_answers\":0,\"project_position\":1,\"group_id\":\"67e32100-7976-4705-b793-ad59148458a1\",\"turn_count\":0,\"id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"was_interrupted\":false,\"current_turn_id\":null,\"workspace\":{\"root\":\"\\/private\\/tmp\\/tuidiff-shared-sessions\\/project\",\"label\":null},\"status\":\"idle\",\"is_awaiting_input\":false,\"archived_at\":null,\"title\":\"Scratch pad\",\"awaiting_input_count\":0,\"project_id\":\"0143e132-1b10-40e1-a4db-85b8fe5fbd94\",\"server_time_ms\":1796529794328,\"created_at\":1796529632037,\"agent_name\":\"Vis\",\"favorite_rank\":null,\"channel\":\"tui\",\"runtime_id\":\"python\",\"team\":{\"active\":0,\"total\":0},\"answer_count\":0,\"live\":false,\"was_failed\":false,\"goal\":null},{\"origin\":null,\"agent\":{\"role\":\"leader\",\"session_id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"leader_id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"interactive\":true,\"routing_locked\":false},\"model\":\"\",\"project_name\":\"Sample project\",\"is_unread\":false,\"unread_answers\":0,\"project_position\":0,\"group_id\":null,\"turn_count\":1,\"id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"was_interrupted\":false,\"current_turn_id\":null,\"modified_at\":1796529632015,\"workspace\":{\"root\":\"\\/private\\/tmp\\/tuidiff-shared-sessions\\/project\",\"label\":null},\"status\":\"idle\",\"is_awaiting_input\":false,\"archived_at\":null,\"title\":\"Audit the sample\",\"awaiting_input_count\":0,\"project_id\":\"0143e132-1b10-40e1-a4db-85b8fe5fbd94\",\"server_time_ms\":1796529794331,\"created_at\":1796529631937,\"agent_name\":\"Vis\",\"favorite_rank\":null,\"channel\":\"tui\",\"runtime_id\":\"python\",\"team\":{\"active\":0,\"total\":0},\"answer_count\":1,\"live\":false,\"was_failed\":false,\"goal\":null}],\"total\":2,\"limit\":50,\"next_cursor\":null,\"has_more\":false}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/transcript",
+        "query": [
+          [
+            "attachments",
+            "descriptors"
+          ],
+          [
+            "limit",
+            "10"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"turns\":[],\"total\":0,\"offset\":0,\"has_more\":false}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/projects",
+        "query": [
+          [
+            "archived",
+            "include"
+          ],
+          [
+            "include",
+            "groups"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"projects\":[{\"workspace_root\":\"\\/private\\/tmp\\/tuidiff-shared-sessions\\/project\",\"session_count\":2,\"id\":\"0143e132-1b10-40e1-a4db-85b8fe5fbd94\",\"owner_id\":\"local\",\"position\":0,\"name\":\"Sample project\",\"archived_at\":null,\"created_at\":1796529631932,\"color\":null}],\"session_groups\":[{\"id\":\"67e32100-7976-4705-b793-ad59148458a1\",\"project_id\":\"0143e132-1b10-40e1-a4db-85b8fe5fbd94\",\"name\":\"Sample group\",\"color\":\"blue\",\"active_at\":1796529632041,\"session_count\":1,\"created_at\":1796529632041,\"archived_at\":null}]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/apps",
+        "query": [
+          [
+            "summary",
+            "true"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"views\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/router",
+        "query": [
+          [
+            "context_session_id",
+            "c55b6250-1526-4b99-88a5-45eb99d89f51"
+          ],
+          [
+            "probe",
+            "changed"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"providers\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/model"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"model\":null,\"default\":null}"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/projects/actions/ensure",
+        "body": "{\"name\":\"project\",\"root\":\"/private/tmp/tuidiff-shared-sessions/project\"}"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"workspace_root\":\"\\/private\\/tmp\\/tuidiff-shared-sessions\\/project\",\"session_count\":2,\"id\":\"0143e132-1b10-40e1-a4db-85b8fe5fbd94\",\"owner_id\":\"local\",\"position\":0,\"name\":\"Sample project\",\"archived_at\":null,\"created_at\":1796529631932,\"color\":null}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/views/live",
+        "query": [
+          [
+            "summary",
+            "true"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"views\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/slashes",
+        "query": [
+          [
+            "channel",
+            "tui"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"commands\":[{\"name\":\"\\/reload\",\"doc\":\"Reload configuration and context, and the extensions that changed; --all loads every extension again.\"},{\"name\":\"\\/test\",\"doc\":\"Run every Python extension test (test_*.py \\/ *_test.py) in a trusted extension session.\"},{\"name\":\"\\/net-probe\",\"doc\":\"Debug network filters: run the host allow\\/deny gate + every registered network_filter over a synthetic request, showing each verdict and any Python traceback.\"}]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/keybindings"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"keybindings\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/events",
+        "query": [
+          [
+            "app_opens",
+            "summary"
+          ],
+          [
+            "app_patches",
+            "elided"
+          ],
+          [
+            "sids",
+            "c55b6250-1526-4b99-88a5-45eb99d89f51:0"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "cache-control",
+            "no-cache, no-transform"
+          ],
+          [
+            "content-type",
+            "text/event-stream"
+          ]
+        ],
+        "type": "sse",
+        "chunks": [
+          {
+            "at_ms": 0,
+            "data": "id: 0\n"
+          },
+          {
+            "at_ms": 0,
+            "data": "event: subscription.ready\n"
+          },
+          {
+            "at_ms": 1,
+            "data": "data: {\"tasks\":[],\"current_turn_id\":null,\"cursor\":0,\"type\":\"subscription.ready\",\"tasks_seq\":0,\"server_time_ms\":1796529795011,\"agent_name\":\"Vis\",\"audit_after_ms\":300000,\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"is_live\":false,\"goal\":null}\n"
+          },
+          {
+            "at_ms": 2,
+            "data": "\n"
+          },
+          {
+            "at_ms": 15008,
+            "data": ": ping\n"
+          },
+          {
+            "at_ms": 15015,
+            "data": "\n"
+          }
+        ],
+        "closed": false
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/model"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"model\":null,\"default\":null}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/views/input"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"requests\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/views/live",
+        "query": [
+          [
+            "placement",
+            "attachment"
+          ],
+          [
+            "summary",
+            "true"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"views\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "PATCH",
+        "path": "/v1/projects/0143e132-1b10-40e1-a4db-85b8fe5fbd94/sessions",
+        "body": "{\"order\":[\"c55b6250-1526-4b99-88a5-45eb99d89f51\"]}"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"project_id\":\"0143e132-1b10-40e1-a4db-85b8fe5fbd94\",\"count\":2}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/settings/subagents",
+        "query": [
+          [
+            "scope",
+            "session"
+          ],
+          [
+            "target_id",
+            "c55b6250-1526-4b99-88a5-45eb99d89f51"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"own_value\":null,\"is_override\":false,\"label\":\"Subagents\",\"parent\":\"council\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"subagents\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Let an agent start helper agents. Off stops all of them.\",\"editor\":\"switch\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/actions/search",
+        "query": [
+          [
+            "limit",
+            "50"
+          ],
+          [
+            "q",
+            ""
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"query\":\"\",\"sessions\":[{\"origin\":null,\"agent\":{\"role\":\"leader\",\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"leader_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"interactive\":true,\"routing_locked\":false},\"model\":\"\",\"project_name\":\"Sample project\",\"is_unread\":false,\"unread_answers\":0,\"project_position\":0,\"group_id\":\"67e32100-7976-4705-b793-ad59148458a1\",\"turn_count\":0,\"id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"was_interrupted\":false,\"current_turn_id\":null,\"workspace\":{\"root\":\"\\/private\\/tmp\\/tuidiff-shared-sessions\\/project\",\"label\":null},\"status\":\"idle\",\"is_awaiting_input\":false,\"archived_at\":null,\"title\":\"Scratch pad\",\"awaiting_input_count\":0,\"project_id\":\"0143e132-1b10-40e1-a4db-85b8fe5fbd94\",\"server_time_ms\":1796529795274,\"created_at\":1796529632037,\"agent_name\":\"Vis\",\"favorite_rank\":null,\"channel\":\"tui\",\"runtime_id\":\"python\",\"team\":{\"active\":0,\"total\":0},\"answer_count\":0,\"live\":false,\"was_failed\":false,\"goal\":null},{\"origin\":null,\"agent\":{\"role\":\"leader\",\"session_id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"leader_id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"interactive\":true,\"routing_locked\":false},\"model\":\"\",\"project_name\":\"Sample project\",\"is_unread\":false,\"unread_answers\":0,\"project_position\":1,\"group_id\":null,\"turn_count\":1,\"id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"was_interrupted\":false,\"current_turn_id\":null,\"modified_at\":1796529632015,\"workspace\":{\"root\":\"\\/private\\/tmp\\/tuidiff-shared-sessions\\/project\",\"label\":null},\"status\":\"idle\",\"is_awaiting_input\":false,\"archived_at\":null,\"title\":\"Audit the sample\",\"awaiting_input_count\":0,\"project_id\":\"0143e132-1b10-40e1-a4db-85b8fe5fbd94\",\"server_time_ms\":1796529795274,\"created_at\":1796529631937,\"agent_name\":\"Vis\",\"favorite_rank\":null,\"channel\":\"tui\",\"runtime_id\":\"python\",\"team\":{\"active\":0,\"total\":0},\"answer_count\":1,\"live\":false,\"was_failed\":false,\"goal\":null}],\"total\":2,\"limit\":50,\"next_cursor\":null,\"has_more\":false}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/events",
+        "query": [
+          [
+            "app_opens",
+            "summary"
+          ],
+          [
+            "app_patches",
+            "elided"
+          ],
+          [
+            "scope",
+            "fleet"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "cache-control",
+            "no-cache, no-transform"
+          ],
+          [
+            "content-type",
+            "text/event-stream"
+          ]
+        ],
+        "type": "sse",
+        "chunks": [
+          {
+            "at_ms": 0,
+            "data": "event: subscription.ready\n"
+          },
+          {
+            "at_ms": 0,
+            "data": "data: {\"schema\":1,\"type\":\"subscription.ready\",\"scope\":\"fleet\",\"seq\":0,\"ts\":1796529795924}\n"
+          },
+          {
+            "at_ms": 1,
+            "data": "\n"
+          },
+          {
+            "at_ms": 13927,
+            "data": "event: session.created\n"
+          },
+          {
+            "at_ms": 13932,
+            "data": "data: {\"schema\":1,\"type\":\"session.created\",\"session_id\":\"92ecf569-f63b-4505-a711-824280d364f8\",\"root\":\"\\/private\\/tmp\\/tuidiff-shared-sessions\\/project\",\"project_id\":\"0143e132-1b10-40e1-a4db-85b8fe5fbd94\",\"seq\":1,\"ts\":1796529809844,\"scope\":\"fleet\"}\n"
+          }
+        ],
+        "closed": false
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/projects",
+        "query": [
+          [
+            "archived",
+            "include"
+          ],
+          [
+            "include",
+            "groups"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"projects\":[{\"workspace_root\":\"\\/private\\/tmp\\/tuidiff-shared-sessions\\/project\",\"session_count\":2,\"id\":\"0143e132-1b10-40e1-a4db-85b8fe5fbd94\",\"owner_id\":\"local\",\"position\":0,\"name\":\"Sample project\",\"archived_at\":null,\"created_at\":1796529631932,\"color\":null}],\"session_groups\":[{\"id\":\"67e32100-7976-4705-b793-ad59148458a1\",\"project_id\":\"0143e132-1b10-40e1-a4db-85b8fe5fbd94\",\"name\":\"Sample group\",\"color\":\"blue\",\"active_at\":1796529632041,\"session_count\":1,\"created_at\":1796529632041,\"archived_at\":null}]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/actions/search",
+        "query": [
+          [
+            "limit",
+            "50"
+          ],
+          [
+            "q",
+            ""
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"query\":\"\",\"sessions\":[{\"origin\":null,\"agent\":{\"role\":\"leader\",\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"leader_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"interactive\":true,\"routing_locked\":false},\"model\":\"\",\"project_name\":\"Sample project\",\"is_unread\":false,\"unread_answers\":0,\"project_position\":0,\"group_id\":\"67e32100-7976-4705-b793-ad59148458a1\",\"turn_count\":0,\"id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"was_interrupted\":false,\"current_turn_id\":null,\"workspace\":{\"root\":\"\\/private\\/tmp\\/tuidiff-shared-sessions\\/project\",\"label\":null},\"status\":\"idle\",\"is_awaiting_input\":false,\"archived_at\":null,\"title\":\"Scratch pad\",\"awaiting_input_count\":0,\"project_id\":\"0143e132-1b10-40e1-a4db-85b8fe5fbd94\",\"server_time_ms\":1796529795933,\"created_at\":1796529632037,\"agent_name\":\"Vis\",\"favorite_rank\":null,\"channel\":\"tui\",\"runtime_id\":\"python\",\"team\":{\"active\":0,\"total\":0},\"answer_count\":0,\"live\":false,\"was_failed\":false,\"goal\":null},{\"origin\":null,\"agent\":{\"role\":\"leader\",\"session_id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"leader_id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"interactive\":true,\"routing_locked\":false},\"model\":\"\",\"project_name\":\"Sample project\",\"is_unread\":false,\"unread_answers\":0,\"project_position\":1,\"group_id\":null,\"turn_count\":1,\"id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"was_interrupted\":false,\"current_turn_id\":null,\"modified_at\":1796529632015,\"workspace\":{\"root\":\"\\/private\\/tmp\\/tuidiff-shared-sessions\\/project\",\"label\":null},\"status\":\"idle\",\"is_awaiting_input\":false,\"archived_at\":null,\"title\":\"Audit the sample\",\"awaiting_input_count\":0,\"project_id\":\"0143e132-1b10-40e1-a4db-85b8fe5fbd94\",\"server_time_ms\":1796529795933,\"created_at\":1796529631937,\"agent_name\":\"Vis\",\"favorite_rank\":null,\"channel\":\"tui\",\"runtime_id\":\"python\",\"team\":{\"active\":0,\"total\":0},\"answer_count\":1,\"live\":false,\"was_failed\":false,\"goal\":null}],\"total\":2,\"limit\":50,\"next_cursor\":null,\"has_more\":false}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/forks"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"turns\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/0d3140a1-36fd-4e2f-a014-d0264ca9e0aa/forks"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"turns\":[{\"turn_id\":\"f61117e8-83bc-4d86-a6b3-222757329b73\",\"request\":\"Show the sample result.\",\"request_kind\":\"user\",\"council\":null,\"status\":\"completed\",\"created_at\":1796529631939,\"answer\":\"## Sample result\\n\\nThe answer is **four**.\\n\\n```python\\nprint(2 + 2)\\n```\"}]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/actions/search",
+        "query": [
+          [
+            "archived",
+            "include"
+          ],
+          [
+            "limit",
+            "60"
+          ],
+          [
+            "q",
+            "Audit"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"query\":\"Audit\",\"sessions\":[{\"origin\":null,\"agent\":{\"role\":\"leader\",\"session_id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"leader_id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"interactive\":true,\"routing_locked\":false},\"model\":\"\",\"project_name\":\"Sample project\",\"is_unread\":false,\"unread_answers\":0,\"project_position\":1,\"group_id\":null,\"turn_count\":1,\"id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"was_interrupted\":false,\"current_turn_id\":null,\"modified_at\":1796529632015,\"workspace\":{\"root\":\"\\/private\\/tmp\\/tuidiff-shared-sessions\\/project\",\"label\":null},\"status\":\"idle\",\"is_awaiting_input\":false,\"archived_at\":null,\"title\":\"Audit the sample\",\"awaiting_input_count\":0,\"project_id\":\"0143e132-1b10-40e1-a4db-85b8fe5fbd94\",\"match\":{\"is_in_request\":false,\"reply_snippet\":null,\"rank\":0,\"hits\":[],\"is_in_thinking\":false,\"request_snippet\":null,\"is_in_reply\":false,\"is_in_title\":true},\"server_time_ms\":1796529796172,\"created_at\":1796529631937,\"agent_name\":\"Vis\",\"favorite_rank\":null,\"channel\":\"tui\",\"runtime_id\":\"python\",\"team\":{\"active\":0,\"total\":0},\"answer_count\":1,\"live\":false,\"was_failed\":false,\"goal\":null}],\"total\":1,\"limit\":60,\"next_cursor\":null,\"has_more\":false}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/0d3140a1-36fd-4e2f-a014-d0264ca9e0aa",
+        "query": [
+          [
+            "include",
+            "resume"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"origin\":null,\"agent\":{\"role\":\"leader\",\"session_id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"leader_id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"interactive\":true,\"routing_locked\":false},\"model\":\"\",\"project_name\":\"Sample project\",\"project_position\":1,\"group_id\":null,\"turn_count\":1,\"id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"was_interrupted\":false,\"current_turn_id\":null,\"modified_at\":1796529632015,\"workspace\":{\"root\":\"\\/private\\/tmp\\/tuidiff-shared-sessions\\/project\",\"label\":null},\"status\":\"idle\",\"is_awaiting_input\":false,\"archived_at\":null,\"title\":\"Audit the sample\",\"awaiting_input_count\":0,\"project_id\":\"0143e132-1b10-40e1-a4db-85b8fe5fbd94\",\"server_time_ms\":1796529797052,\"created_at\":1796529631937,\"agent_name\":\"Vis\",\"favorite_rank\":null,\"channel\":\"tui\",\"runtime_id\":\"python\",\"team\":{\"active\":0,\"total\":0},\"answer_count\":1,\"live\":false,\"was_failed\":false,\"resume\":{\"cursor\":0,\"workspace\":{\"id\":\"2a7bd707-b720-4d55-b46d-9f1073d57e02\",\"root\":\"\\/private\\/tmp\\/tuidiff-shared-sessions\\/project\",\"agent_name\":\"Vis\",\"label\":null,\"git\":{\"is_workspace\":false}},\"queued_turns\":[],\"running_client_id\":null,\"queue_paused\":null},\"goal\":null}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/0d3140a1-36fd-4e2f-a014-d0264ca9e0aa/transcript",
+        "query": [
+          [
+            "attachments",
+            "descriptors"
+          ],
+          [
+            "limit",
+            "10"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"turns\":[{\"input_cache_write_tokens\":0,\"total_cost\":0.0,\"session_state_id\":\"1f213d7c-b00b-45e8-bbd2-37d511cdd413\",\"input_cache_read_tokens\":0,\"meta_summary\":\"1.3s\",\"iterations\":[{\"input_cache_write_tokens\":0,\"cost_usd\":0.0,\"forms\":[{\"activity\":{\"counts\":{\"running\":0,\"failed\":0,\"cancelled\":0,\"succeeded\":1},\"state\":\"succeeded\",\"rows\":[{\"result_summary\":\"{\\\"command\\\":\\\"wc -l src\\\\\\/com\\\\\\/blockether\\\\\\/vis\\\\\\/internal\\\\\\/activity\\\\\\/*.clj\\\",\\\"id\\\":\\\"job-1\\\",\\\"cwd\\\":\\\"\\\\\\/home\\\\\\/dev\\\\\\/vis\\\",\\\"status\\\":\\\"exited\\\",\\\"out\\\":\\\"     241 src\\\\\\/com\\\\\\/blockether\\\\\\/vis\\\\\\/internal\\\\\\/activity\\\\\\/block.clj\\\\n     514 src\\\\\\/com\\\\\\/blockether\\\\\\/vis\\\\\\/internal\\\\\\/activity\\\\\\/core.clj\\\\n     911 src\\\\\\/com\\\\\\/blockether\\\\\\/vis\\\\\\/internal\\\\\\/activity\\\\\\/event.clj\\\\n     879 src\\\\\\/com\\\\\\/blockether\\\\\\/vis\\\\\\/internal\\\\\\/activity\\\\\\/presenter.clj\\\\n    2545 total\\\\n\\\",\\\"exit\\\":0}\",\"argument_key\":\"3509189c018d140fd26cbfff5ff0ea04f81b5c0f3f3bc4b57c70ce67fc917e75\",\"handle_id\":\"job-1\",\"id\":\"shell-line-count\",\"summary\":\"wc -l src\\/com\\/blockether\\/vis\\/internal\\/activity\\/*.clj\",\"signal\":\"generic\",\"sequence\":1,\"operation\":\"bash\",\"presentation\":{\"summary\":\"\",\"verdict\":\"passed\",\"content\":[{\"command\":[\"wc -l src\\/com\\/blockether\\/vis\\/internal\\/activity\\/*.clj\"],\"lines\":[{\"stream\":\"stdout\",\"text\":\"     241 src\\/com\\/blockether\\/vis\\/internal\\/activity\\/block.clj\"},{\"stream\":\"stdout\",\"text\":\"     514 src\\/com\\/blockether\\/vis\\/internal\\/activity\\/core.clj\"},{\"stream\":\"stdout\",\"text\":\"     911 src\\/com\\/blockether\\/vis\\/internal\\/activity\\/event.clj\"},{\"stream\":\"stdout\",\"text\":\"     879 src\\/com\\/blockether\\/vis\\/internal\\/activity\\/presenter.clj\"},{\"stream\":\"stdout\",\"text\":\"    2545 total\"}],\"type\":\"terminal\",\"exit\":0}],\"headline\":\"wc -l src\\/com\\/blockether\\/vis\\/internal\\/activity\\/*.clj\"},\"presenter\":\"bash\",\"duration_ms\":1200,\"state\":\"succeeded\",\"evidence\":[{\"text\":\"[\\\"wc -l src\\\\\\/com\\\\\\/blockether\\\\\\/vis\\\\\\/internal\\\\\\/activity\\\\\\/*.clj\\\"]\",\"kind\":\"arguments\"}],\"resources\":[{\"id\":\"job-1\",\"type\":\"bash-handle\"}]}]},\"tag\":\"observation\",\"stdout\":\"4\",\"src\":\"print(2 + 2)\"}],\"id\":\"f8418b3f-75e8-40d8-a1b2-4692fce7e630\",\"input_cache_read_tokens\":0,\"output_reasoning_tokens\":0,\"position\":1,\"output_tokens\":0,\"is_llm_fallback\":false,\"status\":\"done\",\"input_tokens\":0,\"duration_ms\":1200,\"type\":\"iteration\",\"llm_full_duration_ms\":0,\"created_at\":1796529632015,\"input_regular_tokens\":0,\"is_returned_empty_code\":false,\"thinking\":null,\"code\":\"print(2 + 2)\",\"finished_at\":1796529632015}],\"output_reasoning_tokens\":0,\"position\":1,\"output_tokens\":0,\"iteration_count\":1,\"status\":\"done\",\"request\":\"Show the sample result.\",\"input_tokens\":0,\"request_kind\":\"user\",\"content\":[{\"type\":\"prose\",\"markdown\":\"## Sample result\\n\\nThe answer is **four**.\\n\\n```python\\nprint(2 + 2)\\n```\"}],\"duration_ms\":1250,\"type\":\"turn\",\"created_at\":1796529631939,\"turn_id\":\"f61117e8-83bc-4d86-a6b3-222757329b73\",\"input_regular_tokens\":0}],\"total\":1,\"offset\":0,\"has_more\":false}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/events",
+        "query": [
+          [
+            "app_opens",
+            "summary"
+          ],
+          [
+            "app_patches",
+            "elided"
+          ],
+          [
+            "sids",
+            "c55b6250-1526-4b99-88a5-45eb99d89f51:0,0d3140a1-36fd-4e2f-a014-d0264ca9e0aa:0"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "cache-control",
+            "no-cache, no-transform"
+          ],
+          [
+            "content-type",
+            "text/event-stream"
+          ]
+        ],
+        "type": "sse",
+        "chunks": [
+          {
+            "at_ms": 0,
+            "data": "id: 0\n"
+          },
+          {
+            "at_ms": 3,
+            "data": "event: subscription.ready\n"
+          },
+          {
+            "at_ms": 4,
+            "data": "data: {\"tasks\":[],\"current_turn_id\":null,\"cursor\":0,\"type\":\"subscription.ready\",\"tasks_seq\":0,\"server_time_ms\":1796529797188,\"agent_name\":\"Vis\",\"audit_after_ms\":300000,\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"is_live\":false,\"goal\":null}\n"
+          },
+          {
+            "at_ms": 5,
+            "data": "\n"
+          },
+          {
+            "at_ms": 6,
+            "data": "id: 0\n"
+          },
+          {
+            "at_ms": 8,
+            "data": "event: subscription.ready\n"
+          },
+          {
+            "at_ms": 12,
+            "data": "data: {\"tasks\":[],\"current_turn_id\":null,\"cursor\":0,\"type\":\"subscription.ready\",\"tasks_seq\":0,\"server_time_ms\":1796529797196,\"agent_name\":\"Vis\",\"audit_after_ms\":300000,\"session_id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"is_live\":false,\"goal\":null}\n"
+          },
+          {
+            "at_ms": 21,
+            "data": "\n"
+          },
+          {
+            "at_ms": 15007,
+            "data": ": ping\n"
+          },
+          {
+            "at_ms": 15010,
+            "data": "\n"
+          }
+        ],
+        "closed": false
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/0d3140a1-36fd-4e2f-a014-d0264ca9e0aa/views/live",
+        "query": [
+          [
+            "summary",
+            "true"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"views\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/0d3140a1-36fd-4e2f-a014-d0264ca9e0aa/model"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"model\":null,\"default\":null}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/0d3140a1-36fd-4e2f-a014-d0264ca9e0aa/slashes",
+        "query": [
+          [
+            "channel",
+            "tui"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"commands\":[{\"name\":\"\\/reload\",\"doc\":\"Reload configuration and context, and the extensions that changed; --all loads every extension again.\"},{\"name\":\"\\/test\",\"doc\":\"Run every Python extension test (test_*.py \\/ *_test.py) in a trusted extension session.\"},{\"name\":\"\\/net-probe\",\"doc\":\"Debug network filters: run the host allow\\/deny gate + every registered network_filter over a synthetic request, showing each verdict and any Python traceback.\"}]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/views/input"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"requests\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/model"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"model\":null,\"default\":null}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/0d3140a1-36fd-4e2f-a014-d0264ca9e0aa/views/live",
+        "query": [
+          [
+            "placement",
+            "attachment"
+          ],
+          [
+            "summary",
+            "true"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"views\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/0d3140a1-36fd-4e2f-a014-d0264ca9e0aa/model"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"model\":null,\"default\":null}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/0d3140a1-36fd-4e2f-a014-d0264ca9e0aa/views/input"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"requests\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "PATCH",
+        "path": "/v1/projects/0143e132-1b10-40e1-a4db-85b8fe5fbd94/sessions",
+        "body": "{\"order\":[\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\"]}"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"project_id\":\"0143e132-1b10-40e1-a4db-85b8fe5fbd94\",\"count\":2}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/router",
+        "query": [
+          [
+            "context_session_id",
+            "0d3140a1-36fd-4e2f-a014-d0264ca9e0aa"
+          ],
+          [
+            "probe",
+            "changed"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"providers\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/actions/search",
+        "query": [
+          [
+            "limit",
+            "50"
+          ],
+          [
+            "q",
+            ""
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"query\":\"\",\"sessions\":[{\"origin\":null,\"agent\":{\"role\":\"leader\",\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"leader_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"interactive\":true,\"routing_locked\":false},\"model\":\"\",\"project_name\":\"Sample project\",\"is_unread\":false,\"unread_answers\":0,\"project_position\":0,\"group_id\":\"67e32100-7976-4705-b793-ad59148458a1\",\"turn_count\":0,\"id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"was_interrupted\":false,\"current_turn_id\":null,\"workspace\":{\"root\":\"\\/private\\/tmp\\/tuidiff-shared-sessions\\/project\",\"label\":null},\"status\":\"idle\",\"is_awaiting_input\":false,\"archived_at\":null,\"title\":\"Scratch pad\",\"awaiting_input_count\":0,\"project_id\":\"0143e132-1b10-40e1-a4db-85b8fe5fbd94\",\"server_time_ms\":1796529797285,\"created_at\":1796529632037,\"agent_name\":\"Vis\",\"favorite_rank\":null,\"channel\":\"tui\",\"runtime_id\":\"python\",\"team\":{\"active\":0,\"total\":0},\"answer_count\":0,\"live\":false,\"was_failed\":false,\"goal\":null},{\"origin\":null,\"agent\":{\"role\":\"leader\",\"session_id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"leader_id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"interactive\":true,\"routing_locked\":false},\"model\":\"\",\"project_name\":\"Sample project\",\"is_unread\":false,\"unread_answers\":0,\"project_position\":1,\"group_id\":null,\"turn_count\":1,\"id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"was_interrupted\":false,\"current_turn_id\":null,\"modified_at\":1796529632015,\"workspace\":{\"root\":\"\\/private\\/tmp\\/tuidiff-shared-sessions\\/project\",\"label\":null},\"status\":\"idle\",\"is_awaiting_input\":false,\"archived_at\":null,\"title\":\"Audit the sample\",\"awaiting_input_count\":0,\"project_id\":\"0143e132-1b10-40e1-a4db-85b8fe5fbd94\",\"server_time_ms\":1796529797285,\"created_at\":1796529631937,\"agent_name\":\"Vis\",\"favorite_rank\":null,\"channel\":\"tui\",\"runtime_id\":\"python\",\"team\":{\"active\":0,\"total\":0},\"answer_count\":1,\"live\":false,\"was_failed\":false,\"goal\":null}],\"total\":2,\"limit\":50,\"next_cursor\":null,\"has_more\":false}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/settings/subagents",
+        "query": [
+          [
+            "scope",
+            "session"
+          ],
+          [
+            "target_id",
+            "0d3140a1-36fd-4e2f-a014-d0264ca9e0aa"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"own_value\":null,\"is_override\":false,\"label\":\"Subagents\",\"parent\":\"council\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"subagents\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Let an agent start helper agents. Off stops all of them.\",\"editor\":\"switch\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/0d3140a1-36fd-4e2f-a014-d0264ca9e0aa"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"origin\":null,\"agent\":{\"role\":\"leader\",\"session_id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"leader_id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"interactive\":true,\"routing_locked\":false},\"model\":\"\",\"project_name\":\"Sample project\",\"project_position\":1,\"group_id\":null,\"turn_count\":1,\"id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"was_interrupted\":false,\"current_turn_id\":null,\"modified_at\":1796529632015,\"workspace\":{\"root\":\"\\/private\\/tmp\\/tuidiff-shared-sessions\\/project\",\"label\":null},\"status\":\"idle\",\"is_awaiting_input\":false,\"archived_at\":null,\"title\":\"Audit the sample\",\"awaiting_input_count\":0,\"project_id\":\"0143e132-1b10-40e1-a4db-85b8fe5fbd94\",\"server_time_ms\":1796529797981,\"created_at\":1796529631937,\"agent_name\":\"Vis\",\"favorite_rank\":null,\"channel\":\"tui\",\"runtime_id\":\"python\",\"team\":{\"active\":0,\"total\":0},\"answer_count\":1,\"live\":false,\"was_failed\":false,\"goal\":null}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/0d3140a1-36fd-4e2f-a014-d0264ca9e0aa/workspace"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"workspace\":{\"id\":\"2a7bd707-b720-4d55-b46d-9f1073d57e02\",\"root\":\"\\/private\\/tmp\\/tuidiff-shared-sessions\\/project\",\"agent_name\":\"Vis\",\"label\":null,\"git\":{\"is_workspace\":false}}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/0d3140a1-36fd-4e2f-a014-d0264ca9e0aa/snapshot"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/octet-stream"
+          ]
+        ],
+        "type": "http",
+        "data": [
+          86,
+          73,
+          83,
+          83,
+          78,
+          65,
+          80,
+          0,
+          0,
+          0,
+          0,
+          3,
+          0,
+          0,
+          1,
+          214,
+          123,
+          34,
+          102,
+          111,
+          114,
+          109,
+          97,
+          116,
+          95,
+          118,
+          101,
+          114,
+          115,
+          105,
+          111,
+          110,
+          34,
+          58,
+          51,
+          44,
+          34,
+          118,
+          105,
+          115,
+          95,
+          118,
+          101,
+          114,
+          115,
+          105,
+          111,
+          110,
+          34,
+          58,
+          34,
+          100,
+          101,
+          118,
+          34,
+          44,
+          34,
+          99,
+          114,
+          101,
+          97,
+          116,
+          101,
+          100,
+          95,
+          97,
+          116,
+          34,
+          58,
+          49,
+          55,
+          57,
+          54,
+          53,
+          50,
+          57,
+          55,
+          57,
+          56,
+          53,
+          56,
+          48,
+          44,
+          34,
+          114,
+          111,
+          111,
+          116,
+          95,
+          115,
+          101,
+          115,
+          115,
+          105,
+          111,
+          110,
+          95,
+          105,
+          100,
+          34,
+          58,
+          34,
+          48,
+          100,
+          51,
+          49,
+          52,
+          48,
+          97,
+          49,
+          45,
+          51,
+          54,
+          102,
+          100,
+          45,
+          52,
+          101,
+          50,
+          102,
+          45,
+          97,
+          48,
+          49,
+          52,
+          45,
+          100,
+          48,
+          50,
+          54,
+          52,
+          99,
+          97,
+          57,
+          101,
+          48,
+          97,
+          97,
+          34,
+          44,
+          34,
+          115,
+          101,
+          115,
+          115,
+          105,
+          111,
+          110,
+          115,
+          34,
+          58,
+          91,
+          123,
+          34,
+          105,
+          100,
+          34,
+          58,
+          34,
+          48,
+          100,
+          51,
+          49,
+          52,
+          48,
+          97,
+          49,
+          45,
+          51,
+          54,
+          102,
+          100,
+          45,
+          52,
+          101,
+          50,
+          102,
+          45,
+          97,
+          48,
+          49,
+          52,
+          45,
+          100,
+          48,
+          50,
+          54,
+          52,
+          99,
+          97,
+          57,
+          101,
+          48,
+          97,
+          97,
+          34,
+          44,
+          34,
+          112,
+          97,
+          114,
+          101,
+          110,
+          116,
+          95,
+          105,
+          100,
+          34,
+          58,
+          110,
+          117,
+          108,
+          108,
+          44,
+          34,
+          116,
+          105,
+          116,
+          108,
+          101,
+          34,
+          58,
+          34,
+          65,
+          117,
+          100,
+          105,
+          116,
+          32,
+          116,
+          104,
+          101,
+          32,
+          115,
+          97,
+          109,
+          112,
+          108,
+          101,
+          34,
+          44,
+          34,
+          114,
+          117,
+          110,
+          116,
+          105,
+          109,
+          101,
+          95,
+          105,
+          100,
+          34,
+          58,
+          34,
+          112,
+          121,
+          116,
+          104,
+          111,
+          110,
+          34,
+          125,
+          93,
+          44,
+          34,
+          99,
+          111,
+          117,
+          110,
+          116,
+          115,
+          34,
+          58,
+          123,
+          34,
+          115,
+          101,
+          115,
+          115,
+          105,
+          111,
+          110,
+          115,
+          34,
+          58,
+          49,
+          44,
+          34,
+          116,
+          117,
+          114,
+          110,
+          115,
+          34,
+          58,
+          49,
+          44,
+          34,
+          105,
+          116,
+          101,
+          114,
+          97,
+          116,
+          105,
+          111,
+          110,
+          115,
+          34,
+          58,
+          49,
+          44,
+          34,
+          97,
+          116,
+          116,
+          97,
+          99,
+          104,
+          109,
+          101,
+          110,
+          116,
+          115,
+          34,
+          58,
+          48,
+          44,
+          34,
+          99,
+          111,
+          117,
+          110,
+          99,
+          105,
+          108,
+          95,
+          101,
+          110,
+          116,
+          114,
+          105,
+          101,
+          115,
+          34,
+          58,
+          48,
+          125,
+          44,
+          34,
+          115,
+          105,
+          122,
+          101,
+          115,
+          34,
+          58,
+          123,
+          34,
+          112,
+          97,
+          121,
+          108,
+          111,
+          97,
+          100,
+          95,
+          98,
+          121,
+          116,
+          101,
+          115,
+          34,
+          58,
+          50,
+          56,
+          51,
+          48,
+          44,
+          34,
+          97,
+          116,
+          116,
+          97,
+          99,
+          104,
+          109,
+          101,
+          110,
+          116,
+          95,
+          98,
+          121,
+          116,
+          101,
+          115,
+          34,
+          58,
+          48,
+          125,
+          44,
+          34,
+          112,
+          97,
+          121,
+          108,
+          111,
+          97,
+          100,
+          95,
+          115,
+          104,
+          97,
+          50,
+          53,
+          54,
+          34,
+          58,
+          34,
+          52,
+          98,
+          102,
+          100,
+          54,
+          48,
+          53,
+          98,
+          97,
+          99,
+          101,
+          102,
+          102,
+          53,
+          54,
+          100,
+          49,
+          49,
+          99,
+          52,
+          53,
+          51,
+          49,
+          54,
+          56,
+          97,
+          57,
+          101,
+          101,
+          55,
+          54,
+          100,
+          54,
+          48,
+          50,
+          50,
+          55,
+          49,
+          54,
+          102,
+          99,
+          49,
+          51,
+          102,
+          55,
+          98,
+          48,
+          57,
+          55,
+          54,
+          53,
+          102,
+          54,
+          101,
+          53,
+          99,
+          102,
+          102,
+          48,
+          100,
+          50,
+          98,
+          53,
+          53,
+          34,
+          125,
+          86,
+          73,
+          83,
+          74,
+          49,
+          40,
+          181,
+          47,
+          253,
+          100,
+          58,
+          27,
+          221,
+          87,
+          0,
+          122,
+          144,
+          96,
+          28,
+          39,
+          224,
+          4,
+          228,
+          122,
+          12,
+          142,
+          76,
+          197,
+          4,
+          96,
+          137,
+          166,
+          105,
+          145,
+          89,
+          126,
+          160,
+          193,
+          118,
+          83,
+          79,
+          219,
+          225,
+          126,
+          185,
+          32,
+          34,
+          98,
+          220,
+          2,
+          0,
+          67,
+          67,
+          12,
+          51,
+          204,
+          48,
+          123,
+          41,
+          166,
+          1,
+          182,
+          1,
+          202,
+          1,
+          40,
+          154,
+          201,
+          144,
+          245,
+          25,
+          109,
+          203,
+          237,
+          53,
+          234,
+          62,
+          251,
+          15,
+          199,
+          188,
+          125,
+          184,
+          77,
+          157,
+          117,
+          24,
+          142,
+          104,
+          39,
+          77,
+          150,
+          171,
+          156,
+          76,
+          195,
+          118,
+          12,
+          209,
+          236,
+          238,
+          103,
+          64,
+          115,
+          84,
+          108,
+          215,
+          223,
+          174,
+          42,
+          15,
+          71,
+          182,
+          213,
+          99,
+          215,
+          217,
+          239,
+          207,
+          71,
+          14,
+          189,
+          144,
+          223,
+          63,
+          163,
+          208,
+          87,
+          119,
+          106,
+          234,
+          252,
+          127,
+          39,
+          90,
+          211,
+          204,
+          2,
+          176,
+          205,
+          15,
+          192,
+          231,
+          99,
+          187,
+          61,
+          132,
+          135,
+          146,
+          170,
+          113,
+          212,
+          146,
+          100,
+          141,
+          24,
+          5,
+          77,
+          163,
+          40,
+          66,
+          217,
+          182,
+          42,
+          72,
+          140,
+          34,
+          17,
+          210,
+          216,
+          72,
+          73,
+          19,
+          41,
+          161,
+          159,
+          255,
+          240,
+          81,
+          187,
+          249,
+          223,
+          245,
+          33,
+          116,
+          164,
+          167,
+          210,
+          70,
+          145,
+          180,
+          54,
+          153,
+          137,
+          86,
+          6,
+          137,
+          99,
+          149,
+          33,
+          105,
+          71,
+          21,
+          20,
+          73,
+          162,
+          4,
+          77,
+          148,
+          180,
+          169,
+          74,
+          138,
+          30,
+          130,
+          238,
+          232,
+          67,
+          232,
+          68,
+          19,
+          197,
+          49,
+          74,
+          147,
+          168,
+          75,
+          155,
+          172,
+          75,
+          195,
+          36,
+          2,
+          111,
+          255,
+          67,
+          24,
+          57,
+          187,
+          75,
+          62,
+          134,
+          95,
+          103,
+          146,
+          127,
+          159,
+          195,
+          157,
+          242,
+          175,
+          182,
+          254,
+          25,
+          248,
+          156,
+          237,
+          107,
+          247,
+          161,
+          223,
+          170,
+          70,
+          229,
+          37,
+          247,
+          125,
+          228,
+          110,
+          247,
+          235,
+          216,
+          211,
+          144,
+          220,
+          126,
+          13,
+          83,
+          20,
+          125,
+          6,
+          30,
+          223,
+          215,
+          148,
+          63,
+          3,
+          143,
+          223,
+          98,
+          218,
+          170,
+          225,
+          201,
+          230,
+          31,
+          126,
+          182,
+          155,
+          107,
+          219,
+          125,
+          153,
+          123,
+          25,
+          166,
+          221,
+          147,
+          225,
+          184,
+          79,
+          223,
+          79,
+          53,
+          251,
+          112,
+          127,
+          238,
+          187,
+          155,
+          201,
+          16,
+          205,
+          170,
+          223,
+          127,
+          179,
+          127,
+          222,
+          62,
+          229,
+          25,
+          213,
+          91,
+          85,
+          179,
+          169,
+          115,
+          56,
+          110,
+          151,
+          155,
+          218,
+          103,
+          20,
+          109,
+          85,
+          130,
+          234,
+          219,
+          255,
+          12,
+          60,
+          251,
+          231,
+          207,
+          182,
+          157,
+          125,
+          6,
+          254,
+          87,
+          183,
+          207,
+          253,
+          179,
+          220,
+          124,
+          6,
+          158,
+          175,
+          238,
+          50,
+          15,
+          32,
+          228,
+          28,
+          109,
+          45,
+          235,
+          234,
+          154,
+          162,
+          17,
+          170,
+          164,
+          40,
+          67,
+          228,
+          180,
+          43,
+          104,
+          36,
+          47,
+          10,
+          146,
+          114,
+          84,
+          73,
+          212,
+          24,
+          61,
+          132,
+          78,
+          167,
+          35,
+          192,
+          0,
+          130,
+          0,
+          3,
+          8,
+          165,
+          202,
+          215,
+          205,
+          253,
+          87,
+          119,
+          103,
+          0,
+          194,
+          215,
+          27,
+          35,
+          246,
+          103,
+          64,
+          128,
+          135,
+          101,
+          55,
+          251,
+          12,
+          60,
+          35,
+          135,
+          126,
+          239,
+          254,
+          25,
+          120,
+          80,
+          174,
+          213,
+          182,
+          235,
+          103,
+          224,
+          97,
+          197,
+          142,
+          138,
+          207,
+          0,
+          194,
+          195,
+          190,
+          251,
+          124,
+          214,
+          156,
+          62,
+          132,
+          135,
+          229,
+          110,
+          0,
+          207,
+          0,
+          132,
+          103,
+          183,
+          104,
+          118,
+          159,
+          1,
+          137,
+          240,
+          168,
+          157,
+          179,
+          126,
+          187,
+          207,
+          0,
+          1,
+          228,
+          34,
+          83,
+          93,
+          141,
+          149,
+          219,
+          19,
+          66,
+          102,
+          60,
+          121,
+          184,
+          188,
+          139,
+          163,
+          25,
+          166,
+          192,
+          190,
+          159,
+          209,
+          168,
+          18,
+          21,
+          230,
+          159,
+          6,
+          115,
+          177,
+          109,
+          137,
+          151,
+          185,
+          49,
+          241,
+          194,
+          65,
+          162,
+          169,
+          190,
+          68,
+          180,
+          125,
+          133,
+          200,
+          53,
+          65,
+          132,
+          103,
+          234,
+          40,
+          61,
+          116,
+          25,
+          177,
+          105,
+          157,
+          37,
+          50,
+          86,
+          162,
+          219,
+          43,
+          229,
+          69,
+          102,
+          87,
+          104,
+          72,
+          120,
+          6,
+          46,
+          174,
+          142,
+          160,
+          139,
+          112,
+          14,
+          133,
+          28,
+          20,
+          68,
+          38,
+          20,
+          189,
+          125,
+          146,
+          9,
+          213,
+          216,
+          92,
+          126,
+          199,
+          149,
+          131,
+          130,
+          209,
+          203,
+          12,
+          14,
+          203,
+          3,
+          146,
+          57,
+          37,
+          243,
+          187,
+          88,
+          29,
+          227,
+          144,
+          46,
+          151,
+          129,
+          194,
+          33,
+          220,
+          74,
+          3,
+          242,
+          114,
+          80,
+          192,
+          144,
+          54,
+          117,
+          185,
+          40,
+          14,
+          251,
+          209,
+          179,
+          139,
+          10,
+          102,
+          6,
+          16,
+          171,
+          180,
+          65,
+          65,
+          235,
+          40,
+          240,
+          141,
+          231,
+          240,
+          101,
+          41,
+          192,
+          185,
+          155,
+          18,
+          208,
+          86,
+          79,
+          176,
+          74,
+          56,
+          209,
+          151,
+          193,
+          186,
+          166,
+          251,
+          8,
+          182,
+          232,
+          176,
+          93,
+          20,
+          18,
+          168,
+          105,
+          52,
+          20,
+          19,
+          27,
+          185,
+          41,
+          229,
+          234,
+          34,
+          16,
+          253,
+          104,
+          116,
+          24,
+          14,
+          129,
+          247,
+          53,
+          6,
+          5,
+          219,
+          162,
+          90,
+          128,
+          7,
+          139,
+          177,
+          74,
+          36,
+          12,
+          177,
+          93,
+          42,
+          119,
+          122,
+          168,
+          130,
+          155,
+          219,
+          25,
+          49,
+          23,
+          23,
+          3,
+          184,
+          213,
+          62,
+          62,
+          132,
+          107,
+          178,
+          40,
+          109,
+          87,
+          59,
+          95,
+          226,
+          5,
+          105,
+          89,
+          37,
+          66,
+          89,
+          220,
+          21,
+          148,
+          165,
+          45,
+          65,
+          89,
+          20,
+          233,
+          139,
+          196,
+          198,
+          135,
+          240,
+          150,
+          124,
+          59,
+          80,
+          170,
+          183,
+          109,
+          5,
+          76,
+          65,
+          141,
+          168,
+          107,
+          99,
+          91,
+          147,
+          147,
+          118,
+          85,
+          208,
+          36,
+          74,
+          25,
+          202,
+          198,
+          168,
+          194,
+          32,
+          146,
+          18,
+          51,
+          169,
+          202,
+          200,
+          104,
+          146,
+          44,
+          41,
+          154,
+          58,
+          143,
+          152,
+          15,
+          94,
+          75,
+          170,
+          183,
+          122,
+          157,
+          231,
+          55,
+          222,
+          232,
+          159,
+          42,
+          174,
+          138,
+          132,
+          230,
+          29,
+          227,
+          161,
+          149,
+          132,
+          104,
+          130,
+          170,
+          199,
+          26,
+          48,
+          15,
+          94,
+          77,
+          226,
+          234,
+          80,
+          53,
+          10,
+          170,
+          30,
+          86,
+          248,
+          54,
+          243,
+          227,
+          20,
+          218,
+          160,
+          64,
+          242,
+          187,
+          1,
+          35,
+          153,
+          160,
+          103,
+          229,
+          249,
+          175,
+          200,
+          182,
+          219,
+          183,
+          40,
+          207,
+          36,
+          138,
+          102,
+          29,
+          162,
+          189,
+          255,
+          208,
+          252,
+          104,
+          222,
+          102,
+          248,
+          217,
+          221,
+          102,
+          182,
+          71,
+          197,
+          204,
+          182,
+          219,
+          191,
+          159,
+          183,
+          42,
+          95,
+          211,
+          238,
+          215,
+          150,
+          231,
+          117,
+          251,
+          175,
+          118,
+          29,
+          126,
+          117,
+          179,
+          187,
+          84,
+          185,
+          218,
+          217,
+          188,
+          253,
+          111,
+          75,
+          149,
+          159,
+          42,
+          55,
+          191,
+          222,
+          232,
+          102,
+          209,
+          150,
+          212,
+          100,
+          207,
+          170,
+          249,
+          179,
+          156,
+          101,
+          209,
+          220,
+          126,
+          157,
+          195,
+          247,
+          175,
+          233,
+          14,
+          199,
+          189,
+          189,
+          206,
+          98,
+          24,
+          70,
+          113,
+          49,
+          147,
+          81,
+          154,
+          34,
+          152,
+          153,
+          177,
+          135,
+          139,
+          140,
+          62,
+          129,
+          12,
+          230,
+          17,
+          125,
+          147,
+          151,
+          88,
+          155,
+          201,
+          166,
+          107,
+          102,
+          39,
+          89,
+          172,
+          53,
+          106,
+          4,
+          183,
+          188,
+          79,
+          43,
+          104,
+          52,
+          91,
+          138,
+          208,
+          40,
+          85,
+          23,
+          89,
+          19,
+          82,
+          150,
+          201,
+          158,
+          181,
+          2,
+          143,
+          244,
+          211,
+          108,
+          10,
+          2,
+          251,
+          85,
+          93,
+          205,
+          246,
+          98,
+          15,
+          87,
+          155,
+          112,
+          27,
+          52,
+          88,
+          220,
+          186,
+          24,
+          20,
+          96,
+          118,
+          197,
+          75,
+          255,
+          250,
+          129,
+          166,
+          24,
+          201,
+          136,
+          9,
+          12,
+          243,
+          35,
+          207,
+          18,
+          48,
+          68,
+          5,
+          197,
+          89,
+          28,
+          180,
+          27,
+          188,
+          204,
+          254,
+          64,
+          246,
+          220,
+          36,
+          135,
+          53,
+          42,
+          91,
+          198,
+          129,
+          120,
+          93,
+          70,
+          118,
+          79,
+          211,
+          80,
+          76,
+          76,
+          169,
+          86,
+          252,
+          118,
+          145,
+          52,
+          8,
+          87,
+          74,
+          108,
+          246,
+          221,
+          148,
+          225,
+          89,
+          34,
+          13,
+          86,
+          17,
+          134,
+          149,
+          136,
+          116,
+          78,
+          18,
+          145,
+          6,
+          181,
+          66,
+          35,
+          34,
+          151,
+          62,
+          52,
+          11,
+          17,
+          185,
+          62,
+          63,
+          170,
+          92,
+          153,
+          64,
+          93,
+          201,
+          233,
+          65,
+          133,
+          225,
+          209,
+          114,
+          75,
+          33,
+          242,
+          86,
+          21,
+          129,
+          194,
+          171,
+          232,
+          50,
+          47,
+          34,
+          158,
+          150,
+          82,
+          48,
+          186,
+          193,
+          61,
+          16,
+          18,
+          77,
+          103,
+          72,
+          112,
+          141,
+          178,
+          204,
+          46,
+          101,
+          163,
+          193,
+          153,
+          141,
+          77,
+          35,
+          241,
+          220,
+          118,
+          125,
+          189,
+          143,
+          219,
+          186,
+          194,
+          233,
+          21,
+          12,
+          140,
+          111,
+          3,
+          189,
+          199,
+          5,
+          177,
+          225,
+          57,
+          179,
+          77,
+          19,
+          68,
+          85,
+          177,
+          22,
+          18,
+          12,
+          132,
+          178,
+          29,
+          40,
+          72,
+          121,
+          89,
+          164,
+          125,
+          61,
+          35,
+          141,
+          148,
+          154,
+          40,
+          169,
+          235,
+          117,
+          44,
+          181,
+          74,
+          177,
+          157,
+          8,
+          104,
+          218,
+          153,
+          17,
+          210,
+          100,
+          200,
+          7,
+          87,
+          66,
+          162,
+          24,
+          19,
+          210,
+          122,
+          144,
+          237,
+          35,
+          142,
+          172,
+          88,
+          48,
+          72,
+          106,
+          249,
+          155,
+          106,
+          41,
+          57,
+          62,
+          154,
+          16,
+          124,
+          145,
+          81,
+          66,
+          200,
+          49,
+          243,
+          183,
+          233,
+          240,
+          192,
+          16,
+          116,
+          203,
+          225,
+          13,
+          10,
+          54,
+          76,
+          206,
+          72,
+          14,
+          216,
+          216,
+          102,
+          94,
+          68,
+          32,
+          114,
+          56,
+          56,
+          103,
+          164,
+          191,
+          157,
+          73,
+          105,
+          233,
+          160,
+          145,
+          176,
+          173,
+          197,
+          131,
+          108,
+          22,
+          132,
+          20,
+          92,
+          138,
+          38,
+          235,
+          54,
+          171,
+          225,
+          5,
+          91,
+          111,
+          74,
+          137,
+          131,
+          99,
+          67,
+          109,
+          182,
+          160,
+          129,
+          30,
+          41,
+          153,
+          76,
+          18,
+          8,
+          77,
+          103,
+          50,
+          170,
+          149,
+          203,
+          88,
+          202,
+          224,
+          120,
+          112,
+          198,
+          130,
+          194,
+          34,
+          176,
+          120,
+          29,
+          22,
+          136,
+          171,
+          114,
+          44,
+          97,
+          81,
+          180,
+          24,
+          200,
+          27,
+          26,
+          189,
+          192,
+          76,
+          19,
+          12,
+          138,
+          101,
+          24,
+          11,
+          46,
+          144,
+          21,
+          54,
+          135,
+          114,
+          202,
+          124,
+          20,
+          186,
+          153,
+          10,
+          148,
+          247,
+          69,
+          54,
+          146,
+          142,
+          192,
+          68,
+          229,
+          43,
+          78,
+          11,
+          17,
+          28,
+          203,
+          194,
+          1,
+          34,
+          201,
+          88,
+          153,
+          219,
+          101,
+          154,
+          23,
+          94,
+          169,
+          26,
+          20,
+          80,
+          120,
+          219,
+          101,
+          122,
+          218,
+          48,
+          2,
+          157,
+          78,
+          167,
+          35,
+          64,
+          167,
+          19,
+          61,
+          213,
+          69,
+          90,
+          147,
+          36,
+          128,
+          178,
+          169,
+          12,
+          147,
+          17,
+          226,
+          240,
+          42,
+          37,
+          35,
+          188,
+          93,
+          49,
+          112,
+          20,
+          2,
+          219,
+          86,
+          40,
+          244,
+          8,
+          227,
+          72,
+          116,
+          241,
+          111,
+          56,
+          47,
+          114,
+          19,
+          29,
+          118,
+          114,
+          227,
+          200,
+          114,
+          25,
+          254,
+          186,
+          237,
+          232,
+          24,
+          181,
+          207,
+          213,
+          189,
+          165,
+          58,
+          200,
+          88,
+          20,
+          172,
+          188,
+          97,
+          162,
+          202,
+          197,
+          115,
+          27,
+          148,
+          226,
+          213,
+          95,
+          42,
+          138,
+          98,
+          34,
+          58,
+          76,
+          44,
+          172,
+          230,
+          113,
+          58,
+          24,
+          145,
+          75,
+          134,
+          219,
+          172,
+          227,
+          202,
+          81,
+          222,
+          83,
+          91,
+          93,
+          162,
+          1,
+          7,
+          5,
+          223,
+          192,
+          216,
+          12,
+          138,
+          126,
+          110,
+          209,
+          87,
+          240,
+          198,
+          58,
+          40,
+          48,
+          5,
+          32,
+          21,
+          5,
+          8,
+          241,
+          182,
+          135,
+          4,
+          211,
+          155,
+          166,
+          202,
+          44,
+          50,
+          28,
+          135,
+          199,
+          117,
+          239,
+          131,
+          67,
+          39,
+          252,
+          32,
+          77,
+          78,
+          79,
+          107,
+          118,
+          19,
+          225,
+          58,
+          205,
+          246,
+          19,
+          138,
+          252,
+          119,
+          218,
+          245,
+          111,
+          123,
+          232,
+          59,
+          247,
+          171,
+          239,
+          222,
+          239,
+          103,
+          224,
+          217,
+          124,
+          205,
+          98,
+          66,
+          1,
+          231,
+          155,
+          130,
+          145,
+          143,
+          228,
+          21,
+          55,
+          178,
+          21,
+          74,
+          163,
+          138,
+          132,
+          135,
+          110,
+          16,
+          250,
+          31,
+          38,
+          93,
+          82,
+          16,
+          57,
+          42,
+          188,
+          163,
+          107,
+          78,
+          20,
+          75,
+          227,
+          20,
+          4,
+          10,
+          19,
+          181,
+          137,
+          194,
+          44,
+          108,
+          154,
+          38,
+          136,
+          18,
+          175,
+          12,
+          93,
+          217,
+          88,
+          65,
+          90,
+          164,
+          50,
+          40,
+          219,
+          152,
+          36,
+          73,
+          151,
+          70,
+          105,
+          146,
+          202,
+          207,
+          78,
+          167,
+          211,
+          121,
+          4,
+          8,
+          248,
+          20,
+          216,
+          215,
+          113,
+          52,
+          74,
+          68,
+          33,
+          80,
+          25,
+          186,
+          171,
+          238,
+          238,
+          252,
+          30,
+          157,
+          128,
+          231,
+          87,
+          185,
+          68,
+          175,
+          206,
+          186,
+          132,
+          162,
+          57,
+          41,
+          29,
+          131,
+          94,
+          13,
+          247,
+          33,
+          142,
+          171,
+          111,
+          53,
+          105,
+          80,
+          64,
+          80,
+          49,
+          248,
+          174,
+          139,
+          108,
+          105,
+          230,
+          175,
+          246,
+          74,
+          136,
+          221,
+          200,
+          148,
+          34,
+          68,
+          226,
+          253,
+          2,
+          130,
+          189,
+          42,
+          214,
+          217,
+          64,
+          48,
+          56,
+          19,
+          174,
+          101,
+          222,
+          136,
+          37,
+          95,
+          94,
+          203,
+          189,
+          140,
+          17,
+          2,
+          238,
+          203,
+          120,
+          131,
+          49,
+          78,
+          20,
+          7,
+          74,
+          34,
+          142,
+          36,
+          95,
+          128,
+          4,
+          16,
+          9,
+          101,
+          105,
+          51,
+          93,
+          115,
+          177,
+          92,
+          137,
+          228,
+          33,
+          144,
+          189,
+          111,
+          98,
+          21,
+          18,
+          235,
+          229,
+          158,
+          196,
+          172,
+          177,
+          241,
+          170,
+          18,
+          141,
+          55,
+          37,
+          53,
+          11,
+          253,
+          56,
+          221,
+          114,
+          27,
+          20,
+          112,
+          223,
+          69,
+          152,
+          22,
+          74,
+          35,
+          209,
+          204,
+          114,
+          151,
+          168,
+          53,
+          76,
+          10,
+          183,
+          232,
+          25,
+          231,
+          68,
+          163,
+          37,
+          241,
+          85,
+          92,
+          10,
+          100,
+          171,
+          64,
+          30,
+          209,
+          198,
+          102,
+          8,
+          86,
+          240,
+          59,
+          168,
+          90,
+          76,
+          108,
+          138,
+          122,
+          73,
+          236,
+          151,
+          90,
+          176,
+          220,
+          112,
+          156,
+          143,
+          179,
+          226,
+          112,
+          190,
+          151,
+          32,
+          195,
+          80,
+          131,
+          130,
+          7,
+          133,
+          245,
+          20,
+          153,
+          129,
+          167,
+          168,
+          49,
+          142,
+          49,
+          66,
+          3,
+          32,
+          0,
+          0,
+          0,
+          4,
+          32,
+          136,
+          128,
+          2,
+          1,
+          4,
+          1,
+          71,
+          49,
+          72,
+          169,
+          198,
+          7,
+          18,
+          224,
+          177,
+          24,
+          201,
+          178,
+          40,
+          202,
+          65,
+          198,
+          148,
+          1,
+          1,
+          128,
+          1,
+          0,
+          0,
+          16,
+          0,
+          4,
+          64,
+          4,
+          65,
+          0,
+          103,
+          75,
+          176,
+          81,
+          10,
+          247,
+          14,
+          104,
+          201,
+          219,
+          217,
+          185,
+          68,
+          132,
+          223,
+          144,
+          80,
+          232,
+          171,
+          0,
+          74,
+          159,
+          18,
+          144,
+          0,
+          124,
+          152,
+          79,
+          5,
+          10,
+          16,
+          189,
+          219,
+          136,
+          97,
+          192,
+          170,
+          54,
+          56,
+          80,
+          148,
+          79,
+          227,
+          24,
+          12,
+          235,
+          136,
+          248,
+          102,
+          248,
+          77,
+          138,
+          50,
+          43,
+          254,
+          192,
+          103,
+          216,
+          201,
+          216,
+          228,
+          118,
+          188,
+          38,
+          184,
+          221,
+          111,
+          155,
+          125,
+          131,
+          196,
+          174,
+          49,
+          110,
+          27,
+          43,
+          87,
+          210,
+          20,
+          94,
+          188,
+          112,
+          123,
+          139,
+          28,
+          233,
+          203,
+          20,
+          111,
+          162,
+          192,
+          144,
+          161,
+          94,
+          241,
+          18,
+          69,
+          40,
+          101,
+          221,
+          136,
+          181,
+          49,
+          176,
+          40,
+          163,
+          169,
+          159,
+          191,
+          30,
+          179,
+          187,
+          249,
+          202,
+          217,
+          255,
+          42,
+          40,
+          87,
+          107,
+          29,
+          139,
+          147,
+          40,
+          108,
+          247,
+          39,
+          85,
+          162,
+          216,
+          21,
+          16,
+          0,
+          185,
+          24,
+          204,
+          237,
+          101,
+          72,
+          168,
+          236,
+          93,
+          139,
+          161,
+          204,
+          185,
+          39,
+          13,
+          179,
+          173,
+          108,
+          147,
+          25,
+          205,
+          137,
+          112,
+          161,
+          25,
+          181,
+          2,
+          97,
+          200,
+          40,
+          154,
+          36,
+          224,
+          24,
+          204,
+          27,
+          76,
+          234,
+          31,
+          111,
+          64,
+          245,
+          144,
+          115,
+          113,
+          217,
+          93,
+          153,
+          167,
+          73,
+          65,
+          218,
+          27,
+          208,
+          10,
+          250,
+          0,
+          89,
+          33,
+          192,
+          220,
+          184,
+          210,
+          255,
+          24,
+          102,
+          103,
+          128,
+          187,
+          172,
+          253,
+          211,
+          129,
+          70,
+          3,
+          119,
+          13,
+          246,
+          42,
+          22,
+          234,
+          18,
+          115,
+          114,
+          169,
+          102,
+          151,
+          98,
+          42,
+          214,
+          164,
+          183,
+          67,
+          125,
+          123,
+          53,
+          16,
+          18,
+          13,
+          5,
+          30,
+          225,
+          180,
+          43,
+          200,
+          198,
+          222,
+          149,
+          94,
+          122,
+          112,
+          195,
+          23,
+          48,
+          62,
+          103,
+          150,
+          28,
+          147,
+          182,
+          77,
+          229,
+          232,
+          205,
+          132,
+          76,
+          28,
+          203,
+          208,
+          157,
+          202,
+          17,
+          145,
+          34,
+          12,
+          224,
+          121,
+          101,
+          78,
+          176,
+          176,
+          116,
+          145,
+          32,
+          245,
+          137,
+          167,
+          77,
+          134,
+          194,
+          86,
+          27,
+          80,
+          160,
+          164,
+          216,
+          90,
+          237,
+          166,
+          10,
+          229,
+          178,
+          240,
+          251,
+          148,
+          85,
+          15,
+          164,
+          156,
+          62,
+          34,
+          58,
+          71,
+          147,
+          11,
+          9,
+          253,
+          94,
+          26,
+          249,
+          224,
+          151,
+          16,
+          251,
+          124,
+          73,
+          207,
+          127,
+          57,
+          208,
+          64,
+          98,
+          154,
+          199,
+          193,
+          154,
+          155,
+          29,
+          208,
+          165,
+          244,
+          121,
+          211,
+          30,
+          160,
+          5,
+          250,
+          239,
+          207,
+          19,
+          250,
+          241,
+          158,
+          158,
+          223,
+          68,
+          43,
+          42,
+          31,
+          128,
+          143,
+          163,
+          204,
+          111,
+          26,
+          122,
+          34,
+          214,
+          87,
+          249,
+          33,
+          131,
+          192,
+          170,
+          16,
+          248,
+          112,
+          26,
+          32,
+          250,
+          205,
+          79,
+          173,
+          240,
+          175,
+          115,
+          84,
+          181,
+          52,
+          174,
+          160,
+          211,
+          163,
+          77,
+          152,
+          140,
+          5,
+          187,
+          16,
+          194,
+          49,
+          143,
+          135,
+          192,
+          228,
+          9,
+          185,
+          222,
+          87,
+          143,
+          139,
+          173,
+          139,
+          152,
+          7,
+          119,
+          116,
+          209,
+          3,
+          56,
+          230,
+          85,
+          218,
+          179,
+          227,
+          15,
+          70,
+          107,
+          165,
+          94,
+          206,
+          174,
+          188,
+          161,
+          145,
+          220,
+          225,
+          138,
+          206,
+          81,
+          222,
+          220,
+          33,
+          238,
+          41,
+          220,
+          239,
+          10,
+          146,
+          210,
+          85,
+          244,
+          43,
+          201,
+          117,
+          70,
+          15,
+          43,
+          181,
+          18,
+          163,
+          52,
+          22,
+          161,
+          95,
+          252,
+          131,
+          1,
+          6,
+          40,
+          75,
+          174,
+          206,
+          94,
+          51,
+          92,
+          232,
+          69,
+          223,
+          23,
+          155,
+          197,
+          174,
+          230,
+          214,
+          175,
+          14,
+          21,
+          88,
+          96,
+          54,
+          194,
+          85,
+          90,
+          90,
+          152,
+          113,
+          77,
+          144,
+          107,
+          235,
+          80,
+          246,
+          169,
+          138,
+          52,
+          127,
+          77,
+          255,
+          125,
+          109,
+          240,
+          100,
+          165,
+          162,
+          200,
+          33,
+          146,
+          141,
+          25,
+          164,
+          216,
+          183,
+          154,
+          247,
+          5,
+          216,
+          224,
+          58,
+          239,
+          44,
+          81,
+          73,
+          17,
+          8,
+          246,
+          235,
+          13,
+          8,
+          149,
+          6,
+          40,
+          167,
+          45,
+          35,
+          14,
+          35,
+          141,
+          100,
+          255,
+          102,
+          107,
+          239,
+          80,
+          206,
+          133,
+          36,
+          86,
+          27,
+          153,
+          159,
+          241,
+          9,
+          30,
+          88,
+          107,
+          153,
+          251,
+          146,
+          5,
+          171,
+          86,
+          81,
+          131,
+          14,
+          35,
+          127,
+          169,
+          136,
+          105,
+          86,
+          187,
+          78,
+          93,
+          191,
+          65,
+          216,
+          9,
+          213,
+          85,
+          39,
+          186,
+          179,
+          218,
+          204,
+          209,
+          225,
+          107,
+          151,
+          23,
+          77,
+          185,
+          82,
+          207,
+          129,
+          166,
+          145,
+          56,
+          141,
+          206,
+          67,
+          79,
+          214,
+          132,
+          166,
+          142,
+          61,
+          233,
+          104,
+          116,
+          248,
+          52,
+          178,
+          111,
+          158,
+          253,
+          63,
+          91,
+          44,
+          48,
+          26,
+          160,
+          109,
+          101,
+          47,
+          243,
+          222,
+          158,
+          5,
+          41,
+          241,
+          207,
+          204,
+          135,
+          53,
+          223,
+          97,
+          76,
+          189,
+          79,
+          84,
+          115,
+          127,
+          197,
+          89,
+          168,
+          16,
+          193,
+          103,
+          181,
+          78,
+          143,
+          224,
+          150,
+          26,
+          238,
+          47,
+          201,
+          234,
+          208,
+          115,
+          173,
+          151,
+          20,
+          119,
+          200,
+          7,
+          25,
+          111,
+          178,
+          43,
+          244,
+          236,
+          57,
+          206,
+          27,
+          61,
+          171,
+          224,
+          231,
+          236,
+          103,
+          96,
+          74,
+          100,
+          175,
+          109,
+          34,
+          0,
+          96,
+          98,
+          50,
+          65,
+          100,
+          216,
+          195,
+          57,
+          128,
+          151,
+          225,
+          24,
+          66,
+          111,
+          115,
+          64,
+          108,
+          191,
+          139,
+          19,
+          179,
+          147,
+          190,
+          3,
+          114,
+          113,
+          135,
+          90,
+          21,
+          162,
+          0,
+          64,
+          41,
+          38,
+          68,
+          134,
+          4,
+          155,
+          63,
+          94,
+          163,
+          132,
+          10,
+          11,
+          61,
+          19,
+          125,
+          193,
+          175,
+          251,
+          127,
+          94,
+          171,
+          209,
+          119,
+          157,
+          153,
+          62,
+          121,
+          96,
+          124,
+          218,
+          35,
+          249,
+          27,
+          61,
+          97,
+          126,
+          143,
+          167,
+          165,
+          225,
+          224,
+          19,
+          222,
+          94,
+          0,
+          182,
+          13,
+          110,
+          145,
+          193,
+          227,
+          48,
+          149,
+          60,
+          191,
+          131,
+          154,
+          153,
+          8,
+          191,
+          159,
+          82,
+          222,
+          163,
+          143,
+          3,
+          17,
+          74,
+          20,
+          109,
+          226,
+          4,
+          60,
+          87,
+          152,
+          205,
+          221,
+          2,
+          218,
+          57,
+          247,
+          149,
+          243,
+          207,
+          100,
+          34,
+          47,
+          116,
+          80,
+          112,
+          22,
+          104,
+          123,
+          182,
+          237,
+          243,
+          98,
+          38,
+          75,
+          241,
+          13,
+          192,
+          127,
+          16,
+          145,
+          212,
+          197,
+          224,
+          69,
+          212,
+          65,
+          23,
+          228,
+          11,
+          135,
+          142,
+          212,
+          59,
+          18,
+          34,
+          171,
+          121,
+          60,
+          39,
+          32,
+          226,
+          82,
+          86,
+          214,
+          22,
+          79,
+          198,
+          41,
+          147,
+          195,
+          142,
+          226,
+          232,
+          76,
+          223,
+          214,
+          199,
+          252,
+          196,
+          244,
+          168,
+          167,
+          130,
+          251,
+          232,
+          36,
+          47,
+          97,
+          234,
+          214,
+          109,
+          17,
+          77,
+          80,
+          160,
+          206,
+          220,
+          81,
+          13,
+          45,
+          204,
+          43,
+          197,
+          135,
+          43,
+          186,
+          144,
+          251,
+          56,
+          38,
+          187,
+          227,
+          45,
+          97,
+          20,
+          40,
+          64,
+          59,
+          67,
+          31,
+          235,
+          190,
+          105,
+          105,
+          155,
+          175,
+          62,
+          140,
+          116,
+          8,
+          7,
+          58,
+          131,
+          114,
+          156,
+          53,
+          201,
+          83,
+          154,
+          140,
+          37,
+          174,
+          154,
+          49,
+          121,
+          249,
+          75,
+          153,
+          74,
+          89,
+          99,
+          171,
+          15,
+          55,
+          189,
+          109
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/0d3140a1-36fd-4e2f-a014-d0264ca9e0aa/workspace"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"workspace\":{\"id\":\"2a7bd707-b720-4d55-b46d-9f1073d57e02\",\"root\":\"\\/private\\/tmp\\/tuidiff-shared-sessions\\/project\",\"agent_name\":\"Vis\",\"label\":null,\"git\":{\"is_workspace\":false}}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/0d3140a1-36fd-4e2f-a014-d0264ca9e0aa/workspace"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"workspace\":{\"id\":\"2a7bd707-b720-4d55-b46d-9f1073d57e02\",\"root\":\"\\/private\\/tmp\\/tuidiff-shared-sessions\\/project\",\"agent_name\":\"Vis\",\"label\":null,\"git\":{\"is_workspace\":false}}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/0d3140a1-36fd-4e2f-a014-d0264ca9e0aa/forks"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"turns\":[{\"turn_id\":\"f61117e8-83bc-4d86-a6b3-222757329b73\",\"request\":\"Show the sample result.\",\"request_kind\":\"user\",\"council\":null,\"status\":\"completed\",\"created_at\":1796529631939,\"answer\":\"## Sample result\\n\\nThe answer is **four**.\\n\\n```python\\nprint(2 + 2)\\n```\"}]}"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions/0d3140a1-36fd-4e2f-a014-d0264ca9e0aa/forks",
+        "body": "{\"through_turn_id\":\"f61117e8-83bc-4d86-a6b3-222757329b73\"}"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"session\":{\"origin\":null,\"agent\":{\"role\":\"leader\",\"session_id\":\"92ecf569-f63b-4505-a711-824280d364f8\",\"leader_id\":\"92ecf569-f63b-4505-a711-824280d364f8\",\"interactive\":true,\"routing_locked\":false},\"model\":\"\",\"project_name\":\"Sample project\",\"project_position\":2,\"group_id\":null,\"turn_count\":1,\"id\":\"92ecf569-f63b-4505-a711-824280d364f8\",\"was_interrupted\":false,\"current_turn_id\":null,\"modified_at\":1796529632015,\"workspace\":{\"root\":\"\\/private\\/tmp\\/tuidiff-shared-sessions\\/project\",\"label\":null},\"status\":\"idle\",\"is_awaiting_input\":false,\"archived_at\":null,\"title\":\"Audit the sample (fork)\",\"awaiting_input_count\":0,\"project_id\":\"0143e132-1b10-40e1-a4db-85b8fe5fbd94\",\"server_time_ms\":1796529809837,\"created_at\":1796529809773,\"agent_name\":\"Vis\",\"favorite_rank\":null,\"channel\":\"tui\",\"runtime_id\":\"python\",\"team\":{\"active\":0,\"total\":0},\"answer_count\":1,\"live\":false,\"was_failed\":false,\"goal\":null}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/92ecf569-f63b-4505-a711-824280d364f8",
+        "query": [
+          [
+            "include",
+            "resume"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"origin\":null,\"agent\":{\"role\":\"leader\",\"session_id\":\"92ecf569-f63b-4505-a711-824280d364f8\",\"leader_id\":\"92ecf569-f63b-4505-a711-824280d364f8\",\"interactive\":true,\"routing_locked\":false},\"model\":\"\",\"project_name\":\"Sample project\",\"project_position\":2,\"group_id\":null,\"turn_count\":1,\"id\":\"92ecf569-f63b-4505-a711-824280d364f8\",\"was_interrupted\":false,\"current_turn_id\":null,\"modified_at\":1796529632015,\"workspace\":{\"root\":\"\\/private\\/tmp\\/tuidiff-shared-sessions\\/project\",\"label\":null},\"status\":\"idle\",\"is_awaiting_input\":false,\"archived_at\":null,\"title\":\"Audit the sample (fork)\",\"awaiting_input_count\":0,\"project_id\":\"0143e132-1b10-40e1-a4db-85b8fe5fbd94\",\"server_time_ms\":1796529809866,\"created_at\":1796529809773,\"agent_name\":\"Vis\",\"favorite_rank\":null,\"channel\":\"tui\",\"runtime_id\":\"python\",\"team\":{\"active\":0,\"total\":0},\"answer_count\":1,\"live\":false,\"was_failed\":false,\"resume\":{\"cursor\":0,\"workspace\":{\"id\":\"88e1769d-d21c-4561-ab6b-7c5d02db94f9\",\"root\":\"\\/private\\/tmp\\/tuidiff-shared-sessions\\/project\",\"agent_name\":\"Vis\",\"label\":null,\"git\":{\"is_workspace\":false}},\"queued_turns\":[],\"running_client_id\":null,\"queue_paused\":null},\"goal\":null}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/92ecf569-f63b-4505-a711-824280d364f8/transcript",
+        "query": [
+          [
+            "attachments",
+            "descriptors"
+          ],
+          [
+            "limit",
+            "10"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"turns\":[{\"input_cache_write_tokens\":0,\"total_cost\":0.0,\"session_state_id\":\"721bfc6e-d399-437e-8e69-0c6c0eff142d\",\"input_cache_read_tokens\":0,\"meta_summary\":\"1.3s\",\"iterations\":[{\"input_cache_write_tokens\":0,\"cost_usd\":0.0,\"forms\":[{\"activity\":{\"counts\":{\"running\":0,\"failed\":0,\"cancelled\":0,\"succeeded\":1},\"state\":\"succeeded\",\"rows\":[{\"result_summary\":\"{\\\"command\\\":\\\"wc -l src\\\\\\/com\\\\\\/blockether\\\\\\/vis\\\\\\/internal\\\\\\/activity\\\\\\/*.clj\\\",\\\"id\\\":\\\"job-1\\\",\\\"cwd\\\":\\\"\\\\\\/home\\\\\\/dev\\\\\\/vis\\\",\\\"status\\\":\\\"exited\\\",\\\"out\\\":\\\"     241 src\\\\\\/com\\\\\\/blockether\\\\\\/vis\\\\\\/internal\\\\\\/activity\\\\\\/block.clj\\\\n     514 src\\\\\\/com\\\\\\/blockether\\\\\\/vis\\\\\\/internal\\\\\\/activity\\\\\\/core.clj\\\\n     911 src\\\\\\/com\\\\\\/blockether\\\\\\/vis\\\\\\/internal\\\\\\/activity\\\\\\/event.clj\\\\n     879 src\\\\\\/com\\\\\\/blockether\\\\\\/vis\\\\\\/internal\\\\\\/activity\\\\\\/presenter.clj\\\\n    2545 total\\\\n\\\",\\\"exit\\\":0}\",\"argument_key\":\"3509189c018d140fd26cbfff5ff0ea04f81b5c0f3f3bc4b57c70ce67fc917e75\",\"handle_id\":\"job-1\",\"id\":\"shell-line-count\",\"summary\":\"wc -l src\\/com\\/blockether\\/vis\\/internal\\/activity\\/*.clj\",\"signal\":\"generic\",\"sequence\":1,\"operation\":\"bash\",\"presentation\":{\"summary\":\"\",\"verdict\":\"passed\",\"content\":[{\"command\":[\"wc -l src\\/com\\/blockether\\/vis\\/internal\\/activity\\/*.clj\"],\"lines\":[{\"stream\":\"stdout\",\"text\":\"     241 src\\/com\\/blockether\\/vis\\/internal\\/activity\\/block.clj\"},{\"stream\":\"stdout\",\"text\":\"     514 src\\/com\\/blockether\\/vis\\/internal\\/activity\\/core.clj\"},{\"stream\":\"stdout\",\"text\":\"     911 src\\/com\\/blockether\\/vis\\/internal\\/activity\\/event.clj\"},{\"stream\":\"stdout\",\"text\":\"     879 src\\/com\\/blockether\\/vis\\/internal\\/activity\\/presenter.clj\"},{\"stream\":\"stdout\",\"text\":\"    2545 total\"}],\"type\":\"terminal\",\"exit\":0}],\"headline\":\"wc -l src\\/com\\/blockether\\/vis\\/internal\\/activity\\/*.clj\"},\"presenter\":\"bash\",\"duration_ms\":1200,\"state\":\"succeeded\",\"evidence\":[{\"text\":\"[\\\"wc -l src\\\\\\/com\\\\\\/blockether\\\\\\/vis\\\\\\/internal\\\\\\/activity\\\\\\/*.clj\\\"]\",\"kind\":\"arguments\"}],\"resources\":[{\"id\":\"job-1\",\"type\":\"bash-handle\"}]}]},\"tag\":\"observation\",\"stdout\":\"4\",\"src\":\"print(2 + 2)\"}],\"id\":\"c133353a-f6ad-4881-a0a3-7c90f4b55135\",\"input_cache_read_tokens\":0,\"output_reasoning_tokens\":0,\"position\":1,\"output_tokens\":0,\"is_llm_fallback\":false,\"status\":\"done\",\"input_tokens\":0,\"duration_ms\":1200,\"type\":\"iteration\",\"llm_full_duration_ms\":0,\"created_at\":1796529632015,\"input_regular_tokens\":0,\"is_returned_empty_code\":false,\"thinking\":null,\"code\":\"print(2 + 2)\",\"finished_at\":1796529632015}],\"output_reasoning_tokens\":0,\"position\":1,\"output_tokens\":0,\"iteration_count\":1,\"status\":\"done\",\"request\":\"Show the sample result.\",\"input_tokens\":0,\"request_kind\":\"user\",\"content\":[{\"type\":\"prose\",\"markdown\":\"## Sample result\\n\\nThe answer is **four**.\\n\\n```python\\nprint(2 + 2)\\n```\"}],\"duration_ms\":1250,\"type\":\"turn\",\"created_at\":1796529631939,\"turn_id\":\"501c44e1-694e-4c65-9dca-f63ab0a0ac03\",\"input_regular_tokens\":0}],\"total\":1,\"offset\":0,\"has_more\":false}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/92ecf569-f63b-4505-a711-824280d364f8/slashes",
+        "query": [
+          [
+            "channel",
+            "tui"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"commands\":[{\"name\":\"\\/reload\",\"doc\":\"Reload configuration and context, and the extensions that changed; --all loads every extension again.\"},{\"name\":\"\\/test\",\"doc\":\"Run every Python extension test (test_*.py \\/ *_test.py) in a trusted extension session.\"},{\"name\":\"\\/net-probe\",\"doc\":\"Debug network filters: run the host allow\\/deny gate + every registered network_filter over a synthetic request, showing each verdict and any Python traceback.\"}]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/views/live",
+        "query": [
+          [
+            "placement",
+            "attachment"
+          ],
+          [
+            "summary",
+            "true"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"views\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/92ecf569-f63b-4505-a711-824280d364f8/model"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"model\":null,\"default\":null}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/router",
+        "query": [
+          [
+            "context_session_id",
+            "92ecf569-f63b-4505-a711-824280d364f8"
+          ],
+          [
+            "probe",
+            "changed"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"providers\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "PATCH",
+        "path": "/v1/projects/0143e132-1b10-40e1-a4db-85b8fe5fbd94/sessions",
+        "body": "{\"order\":[\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"92ecf569-f63b-4505-a711-824280d364f8\"]}"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"project_id\":\"0143e132-1b10-40e1-a4db-85b8fe5fbd94\",\"count\":3}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/events",
+        "query": [
+          [
+            "app_opens",
+            "summary"
+          ],
+          [
+            "app_patches",
+            "elided"
+          ],
+          [
+            "sids",
+            "c55b6250-1526-4b99-88a5-45eb99d89f51:0,0d3140a1-36fd-4e2f-a014-d0264ca9e0aa:0,92ecf569-f63b-4505-a711-824280d364f8:0"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "cache-control",
+            "no-cache, no-transform"
+          ],
+          [
+            "content-type",
+            "text/event-stream"
+          ]
+        ],
+        "type": "sse",
+        "chunks": [
+          {
+            "at_ms": 5,
+            "data": "id: 0\n"
+          },
+          {
+            "at_ms": 9,
+            "data": "event: subscription.ready\n"
+          },
+          {
+            "at_ms": 13,
+            "data": "data: {\"tasks\":[],\"current_turn_id\":null,\"cursor\":0,\"type\":\"subscription.ready\",\"tasks_seq\":0,\"server_time_ms\":1796529809929,\"agent_name\":\"Vis\",\"audit_after_ms\":300000,\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"is_live\":false,\"goal\":null}\n"
+          },
+          {
+            "at_ms": 19,
+            "data": "\n"
+          },
+          {
+            "at_ms": 23,
+            "data": "id: 0\n"
+          },
+          {
+            "at_ms": 27,
+            "data": "event: subscription.ready\n"
+          },
+          {
+            "at_ms": 30,
+            "data": "data: {\"tasks\":[],\"current_turn_id\":null,\"cursor\":0,\"type\":\"subscription.ready\",\"tasks_seq\":0,\"server_time_ms\":1796529809932,\"agent_name\":\"Vis\",\"audit_after_ms\":300000,\"session_id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"is_live\":false,\"goal\":null}\n"
+          },
+          {
+            "at_ms": 42,
+            "data": "\n"
+          },
+          {
+            "at_ms": 55,
+            "data": "id: 0\n"
+          },
+          {
+            "at_ms": 78,
+            "data": "event: subscription.ready\n"
+          },
+          {
+            "at_ms": 84,
+            "data": "data: {\"tasks\":[],\"current_turn_id\":null,\"cursor\":0,\"type\":\"subscription.ready\",\"tasks_seq\":0,\"server_time_ms\":1796529809941,\"agent_name\":\"Vis\",\"audit_after_ms\":300000,\"session_id\":\"92ecf569-f63b-4505-a711-824280d364f8\",\"is_live\":false,\"goal\":null}\n"
+          },
+          {
+            "at_ms": 98,
+            "data": "\n"
+          },
+          {
+            "at_ms": 15016,
+            "data": ": ping\n"
+          },
+          {
+            "at_ms": 15028,
+            "data": "\n"
+          }
+        ],
+        "closed": false
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/92ecf569-f63b-4505-a711-824280d364f8/views/live",
+        "query": [
+          [
+            "summary",
+            "true"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"views\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/model"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"model\":null,\"default\":null}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/views/input"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"requests\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/views/live",
+        "query": [
+          [
+            "placement",
+            "attachment"
+          ],
+          [
+            "summary",
+            "true"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"views\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/0d3140a1-36fd-4e2f-a014-d0264ca9e0aa/views/input"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"requests\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/0d3140a1-36fd-4e2f-a014-d0264ca9e0aa/views/live",
+        "query": [
+          [
+            "placement",
+            "attachment"
+          ],
+          [
+            "summary",
+            "true"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"views\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/0d3140a1-36fd-4e2f-a014-d0264ca9e0aa/model"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"model\":null,\"default\":null}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/92ecf569-f63b-4505-a711-824280d364f8/views/input"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"requests\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/92ecf569-f63b-4505-a711-824280d364f8/model"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"model\":null,\"default\":null}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/92ecf569-f63b-4505-a711-824280d364f8/views/live",
+        "query": [
+          [
+            "placement",
+            "attachment"
+          ],
+          [
+            "summary",
+            "true"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"views\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/settings/subagents",
+        "query": [
+          [
+            "scope",
+            "session"
+          ],
+          [
+            "target_id",
+            "92ecf569-f63b-4505-a711-824280d364f8"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"own_value\":null,\"is_override\":false,\"label\":\"Subagents\",\"parent\":\"council\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"subagents\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Let an agent start helper agents. Off stops all of them.\",\"editor\":\"switch\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/92ecf569-f63b-4505-a711-824280d364f8/workspace"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"workspace\":{\"id\":\"88e1769d-d21c-4561-ab6b-7c5d02db94f9\",\"root\":\"\\/private\\/tmp\\/tuidiff-shared-sessions\\/project\",\"agent_name\":\"Vis\",\"label\":null,\"git\":{\"is_workspace\":false}}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/actions/search",
+        "query": [
+          [
+            "limit",
+            "50"
+          ],
+          [
+            "q",
+            ""
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"query\":\"\",\"sessions\":[{\"origin\":null,\"agent\":{\"role\":\"leader\",\"session_id\":\"92ecf569-f63b-4505-a711-824280d364f8\",\"leader_id\":\"92ecf569-f63b-4505-a711-824280d364f8\",\"interactive\":true,\"routing_locked\":false},\"model\":\"\",\"project_name\":\"Sample project\",\"is_unread\":false,\"unread_answers\":0,\"project_position\":2,\"group_id\":null,\"turn_count\":1,\"id\":\"92ecf569-f63b-4505-a711-824280d364f8\",\"was_interrupted\":false,\"current_turn_id\":null,\"modified_at\":1796529632015,\"workspace\":{\"root\":\"\\/private\\/tmp\\/tuidiff-shared-sessions\\/project\",\"label\":null},\"status\":\"idle\",\"is_awaiting_input\":false,\"archived_at\":null,\"title\":\"Audit the sample (fork)\",\"awaiting_input_count\":0,\"project_id\":\"0143e132-1b10-40e1-a4db-85b8fe5fbd94\",\"server_time_ms\":1796529810342,\"created_at\":1796529809773,\"agent_name\":\"Vis\",\"favorite_rank\":null,\"channel\":\"tui\",\"runtime_id\":\"python\",\"team\":{\"active\":0,\"total\":0},\"answer_count\":1,\"live\":false,\"was_failed\":false,\"goal\":null},{\"origin\":null,\"agent\":{\"role\":\"leader\",\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"leader_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"interactive\":true,\"routing_locked\":false},\"model\":\"\",\"project_name\":\"Sample project\",\"is_unread\":false,\"unread_answers\":0,\"project_position\":0,\"group_id\":\"67e32100-7976-4705-b793-ad59148458a1\",\"turn_count\":0,\"id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"was_interrupted\":false,\"current_turn_id\":null,\"workspace\":{\"root\":\"\\/private\\/tmp\\/tuidiff-shared-sessions\\/project\",\"label\":null},\"status\":\"idle\",\"is_awaiting_input\":false,\"archived_at\":null,\"title\":\"Scratch pad\",\"awaiting_input_count\":0,\"project_id\":\"0143e132-1b10-40e1-a4db-85b8fe5fbd94\",\"server_time_ms\":1796529810342,\"created_at\":1796529632037,\"agent_name\":\"Vis\",\"favorite_rank\":null,\"channel\":\"tui\",\"runtime_id\":\"python\",\"team\":{\"active\":0,\"total\":0},\"answer_count\":0,\"live\":false,\"was_failed\":false,\"goal\":null},{\"origin\":null,\"agent\":{\"role\":\"leader\",\"session_id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"leader_id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"interactive\":true,\"routing_locked\":false},\"model\":\"\",\"project_name\":\"Sample project\",\"is_unread\":false,\"unread_answers\":0,\"project_position\":1,\"group_id\":null,\"turn_count\":1,\"id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"was_interrupted\":false,\"current_turn_id\":null,\"modified_at\":1796529632015,\"workspace\":{\"root\":\"\\/private\\/tmp\\/tuidiff-shared-sessions\\/project\",\"label\":null},\"status\":\"idle\",\"is_awaiting_input\":false,\"archived_at\":null,\"title\":\"Audit the sample\",\"awaiting_input_count\":0,\"project_id\":\"0143e132-1b10-40e1-a4db-85b8fe5fbd94\",\"server_time_ms\":1796529810342,\"created_at\":1796529631937,\"agent_name\":\"Vis\",\"favorite_rank\":null,\"channel\":\"tui\",\"runtime_id\":\"python\",\"team\":{\"active\":0,\"total\":0},\"answer_count\":1,\"live\":false,\"was_failed\":false,\"goal\":null}],\"total\":3,\"limit\":50,\"next_cursor\":null,\"has_more\":false}"
+      }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "path": "/v1/clients/53db08d0-658d-4287-81aa-8fcb26a4b7ed"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"released\":true,\"status\":{\"client_replacements_total\":0,\"managed\":false,\"protocol\":{\"protocol\":23,\"min_client\":23,\"min_gateway\":22,\"version\":\"dev\",\"build\":\"4287b5d38015\"},\"sse_clients\":5,\"running_turns\":0,\"host\":\"127.0.0.1\",\"client_releases_total\":1,\"id\":\"62f762d01d6c5cc8\",\"require_token\":false,\"pid\":11770,\"clients\":5,\"speech_models\":{\"models\":[],\"bytes\":0,\"limit_bytes\":4294967296,\"idle_unload_seconds\":300},\"status\":\"running\",\"client_leases\":0,\"client_leases_reaped_total\":0,\"port\":54500,\"db\":\"\\/private\\/tmp\\/tuirs-keygap5\\/apps\\/vis-tui-rs\\/target\\/shared-sessions-gw\\/vis.mdb\",\"client_registrations_total\":1}}"
+      }
+    }
+  ]
+}

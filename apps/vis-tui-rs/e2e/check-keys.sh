@@ -17,6 +17,7 @@ for name in "$@"; do
     palette-lifecycle) world=${TUIDIFF_WORLD:-e2e/worlds/palette-lifecycle.json} ;;
     palette-rename) world=${TUIDIFF_WORLD:-e2e/worlds/palette-rename.json} ;;
     palette-metrics) world=${TUIDIFF_WORLD:-e2e/worlds/keys-shared-metrics.json} ;;
+    palette-fork-turn-saved) world=${TUIDIFF_WORLD:-e2e/worlds/keys-shared-transfer.json} ;;
     palette-import)
       world=${TUIDIFF_WORLD:-e2e/worlds/palette-import.json}
       save_artifacts=1 ;;
