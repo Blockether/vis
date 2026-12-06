@@ -1,0 +1,19 @@
+# Keep the stream gated while the shared clock advances across the body throttle.
+clock 1796527199999
+wait-text "Scratch pad" 240000
+wait-text "No git" 60000
+tick 1
+keys "Show the sample result"
+keys Enter
+wait-text "THINKING" 60000
+tick 3310
+release 1
+wait-text "The sample adds two and two." 60000
+snap body-before
+tick 350
+release 2
+wait-idle 500
+snap body-early
+tick 1651
+wait-text "RAW EXECUTION" 60000
+snap body-expired

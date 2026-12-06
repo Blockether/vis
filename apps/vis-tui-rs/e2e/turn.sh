@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-  printf 'Usage: %s reference|candidate turn-stream|turn-stop|turn-ctrl-c dark|light OUT [GATEWAY_URL]\n' "$0" >&2
+  printf 'Usage: %s reference|candidate turn-stream|turn-stop|turn-ctrl-c|keys-terminal-throttle dark|light OUT [GATEWAY_URL]\n' "$0" >&2
   exit 2
 }
 [[ $# -ge 4 && $# -le 5 ]] || usage
@@ -11,6 +11,7 @@ scene=$2
 case "$scene" in
   turn-stream|turn-stop) world=$scene ;;
   turn-ctrl-c) world=turn-stop ;;
+  keys-terminal-throttle) world=turn-stream ;;
   *) usage ;;
 esac
 case "$3" in dark|light) theme=$3 ;; *) usage ;; esac
