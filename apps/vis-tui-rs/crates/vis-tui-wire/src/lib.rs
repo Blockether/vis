@@ -2,6 +2,7 @@
 
 mod client;
 pub mod events;
+pub mod navigator;
 pub mod target;
 
 pub mod model {

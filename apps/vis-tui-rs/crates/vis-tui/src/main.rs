@@ -1,6 +1,6 @@
 mod cli;
 mod diagnostic;
-mod navigator;
+pub mod navigator;
 mod network;
 mod state;
 mod terminal;

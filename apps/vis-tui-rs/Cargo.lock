@@ -2557,6 +2557,7 @@ dependencies = [
  "portable-pty",
  "ratatui",
  "rustix",
+ "serde",
  "serde_json",
  "sha2",
  "time",

@@ -1,4 +1,76 @@
-//! Draw the first session picker.
+//! Project rail, session navigator and their pure effects.
+
+pub mod browser;
+pub mod fork;
+pub mod menu;
+pub mod metrics;
+mod model;
+mod paint;
+mod preview;
+mod reducer;
+mod rows;
+pub mod transfer;
+
+#[cfg(test)]
+mod tests;
+
+pub use model::{
+    Field, Folder, FolderEntry, Geometry, LocalTab, NavigatorState, ProjectPage, RailSearch,
+    Status, geometry, project_label, session_status, session_time_label, with_gateway_counts,
+};
+pub use paint::{cursor, render};
+pub use reducer::{Hit, NavigatorMsg, Reply, hit, update};
+pub use rows::{Counts, PageKind, Row, RowKind, Section, entries, focused_entry, visible_entries};
+
+use serde_json::Value;
+use vis_tui_wire::navigator::{Mutation, Query};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Effect {
+    Query {
+        query: Query,
+        reply: Reply,
+    },
+    Mutate(Mutation),
+    OpenSession(String),
+    SessionDeleted(String),
+    UseProject {
+        id: String,
+        root: String,
+    },
+    NewSession {
+        project: String,
+        root: String,
+        group: Option<String>,
+    },
+    Copy(String),
+    Dialog(menu::Dialog),
+    Help {
+        open: bool,
+        items: Vec<menu::MenuItem>,
+    },
+    Settings(menu::Target),
+    Metrics {
+        session: String,
+        data: Result<Value, String>,
+    },
+    ForkPoints {
+        session: String,
+        data: Result<Value, String>,
+    },
+    ReorderSession {
+        project: String,
+        id: String,
+        delta: isize,
+    },
+    ChooseSearchProject(Vec<Value>),
+    ChooseSearchGroups {
+        groups: Vec<Value>,
+        selected: std::collections::BTreeSet<String>,
+    },
+    ChooseSessionGroup(menu::Target),
+    ChooseSessionProject(menu::Target),
+}
 
 use crate::{state::App, view::label};
 use ratatui::{
@@ -8,7 +80,7 @@ use ratatui::{
     widgets::{List, ListItem, ListState, Paragraph},
 };
 
-pub fn draw(frame: &mut Frame<'_>, area: Rect, app: &App) {
+pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, app: &App) {
     let theme = app.theme();
     let style = Style::default()
         .fg(theme.color("text-fg"))
