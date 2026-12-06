@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  printf 'Usage: %s empty|session dark|light OUT [GATEWAY_URL]\n' "$0" >&2
+  exit 2
+}
+[[ $# -ge 3 && $# -le 4 ]] || usage
+case "$1" in
+  empty) mode=empty; args=() ;;
+  session) mode=session; args=(--session-id c55b6250-1526-4b99-88a5-45eb99d89f51) ;;
+  *) usage ;;
+esac
+case "$2" in dark|light) theme=$2 ;; *) usage ;; esac
+out=$3
+[[ "$out" = /* ]] || out="$PWD/$out"
+gateway=${4:-}
+
+app=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
+ref="$app/../vis-tui"
+tuidiff=${TUIDIFF_BIN:-"$app/target/debug/tuidiff"}
+workspace=${TUIDIFF_WORKSPACE:-/tmp/tuidiff-slice/project}
+[[ -x "$tuidiff" ]] || { printf 'Build tuidiff with cargo build -p tuidiff.\n' >&2; exit 1; }
+mkdir -p -- "$workspace" "$out"
+private=$(mktemp -d "${TMPDIR:-/tmp}/tuidiff-client.XXXXXX")
+cleanup() {
+  if [[ -n ${server:-} ]]; then
+    kill "$server" 2>/dev/null || true
+    wait "$server" 2>/dev/null || true
+  fi
+  rm -r -- "$private"
+}
+trap cleanup EXIT
+
+# Resolve classpath entries before the child changes to the fixture workspace.
+classpath=$(cd -- "$ref" && clojure -Spath)
+IFS=: read -r -a items <<< "$classpath"
+classpath=''
+for part in "${items[@]}"; do
+  [[ "$part" = /* ]] || part="$ref/$part"
+  classpath="${classpath:+$classpath:}$part"
+done
+
+cd -- "$app"
+if [[ -z "$gateway" ]]; then
+  "$tuidiff" gateway replay "e2e/worlds/$mode.json" --port 0 >"$out/replay-$mode.log" 2>&1 &
+  server=$!
+  for ((i=0; i<100; i++)); do
+    if [[ -s "$out/replay-$mode.log" ]] && read -r marker gateway <"$out/replay-$mode.log" && [[ "$marker" = Gateway: ]]; then break; fi
+    gateway=''
+    kill -0 "$server" 2>/dev/null || break
+    sleep .05
+  done
+  [[ -n "$gateway" ]] || { cat "$out/replay-$mode.log" >&2; exit 1; }
+fi
+
+TZ=UTC "$tuidiff" run --cols 120 --rows 40 --theme "$theme" --cwd "$workspace" \
+  --env "VIS_HOME=$private" --env VIS_TUI_LOCAL_GATEWAY= \
+  --script "e2e/scenarios/$mode.tuid" --out "$out" -- \
+  java -XX:TieredStopAtLevel=1 --enable-native-access=ALL-UNNAMED -cp "$classpath" \
+  clojure.main -m com.blockether.vis.tui.main --gateway "$gateway" --gateway-token fixture ${args[@]+"${args[@]}"}
