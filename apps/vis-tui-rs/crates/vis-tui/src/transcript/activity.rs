@@ -269,7 +269,7 @@ fn plain_content(
     {
         let fill = ink(CODE, if i == 0 { initial_ink } else { CODE.fg });
         let mut row = Row::band(cols, fill);
-        row.activity_ink_carry = i == 0 && initial_ink != CODE.fg;
+        row.activity_ink_carry = (i == 0 && initial_ink != CODE.fg).then_some(CODE.fg);
         row.push(start, line, CODE);
         rows.push(row);
     }
@@ -915,14 +915,26 @@ pub(super) fn band(
             rows.push(row);
         };
         if let Some(status) = activity_value["read_status"].as_str() {
-            page_rule(if status == "search" { "searching every operation" } else { "loading more operations" }, None);
+            page_rule(
+                if status == "search" {
+                    "searching every operation"
+                } else {
+                    "loading more operations"
+                },
+                None,
+            );
             rows.push(Row::band(cols, CODE));
             return;
         }
         if let Some(after) = activity_value["read_failure"].as_u64() {
-            page_rule("could not load · show again", Some(Target::ActivityPage {
-                id: id(), after, revision: history["revision"].as_u64(),
-            }));
+            page_rule(
+                "could not load · show again",
+                Some(Target::ActivityPage {
+                    id: id(),
+                    after,
+                    revision: history["revision"].as_u64(),
+                }),
+            );
             rows.push(Row::band(cols, CODE));
             return;
         }

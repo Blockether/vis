@@ -23,7 +23,7 @@ pub(super) const fn ink(base: Style, fg: &'static str) -> Style {
 #[derive(Clone, Debug)]
 pub(super) struct Row {
     pub fill: Option<(usize, usize, Style)>,
-    pub activity_ink_carry: bool,
+    pub activity_ink_carry: Option<&'static str>,
     pub source_width: Option<std::num::NonZeroU16>,
     pub runs: Vec<(usize, StyledRun)>,
     pub hits: Vec<(usize, usize, Target)>,
@@ -37,7 +37,7 @@ impl Row {
     pub fn new() -> Self {
         Self {
             fill: None,
-            activity_ink_carry: false,
+            activity_ink_carry: None,
             source_width: None,
             runs: Vec::new(),
             hits: Vec::new(),
@@ -191,11 +191,10 @@ impl<'a> Painter<'a> {
 
     pub fn visible_row(&mut self, x: usize, y: usize, row: &Row, now: u64, clipped: bool) {
         if let Some((col, cols, style)) = row.fill {
-            // A clipped Activity band has no preceding heading to supply its ink.
-            let style = if clipped && row.activity_ink_carry {
-                ink(style, CODE.fg)
-            } else {
-                style
+            // A clipped Activity band inherits the bubble header ink, not the hidden heading.
+            let style = match (clipped, row.activity_ink_carry) {
+                (true, Some(fg)) => ink(style, fg),
+                _ => style,
             };
             self.fill(x + col, y, cols, style);
         }
