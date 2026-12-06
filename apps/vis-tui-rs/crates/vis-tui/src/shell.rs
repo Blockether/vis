@@ -654,7 +654,7 @@ mod tests {
             focus: Focus::Panel,
             ..ShellState::default()
         };
-        let theme = vis_tui_theme::Theme::by_id("dark").unwrap();
+        let theme = vis_tui_theme::Theme::by_id("blockether-dark").unwrap();
         for cols in [80, 120] {
             let area = Rect::new(0, 0, cols, 24);
             let mut buf = Buffer::empty(area);
