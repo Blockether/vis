@@ -145,6 +145,9 @@ pub fn browser_key(state: &mut BrowserState, layout: Layout, key: Key) -> Vec<Ef
         Key::Pointer(pointer) => {
             let Position { x, y } = pointer.point;
             let body = inner(layout);
+            if let Some(effects) = browser::scroll_pointer(body, state, pointer) {
+                return effects;
+            }
             let key = |code| BrowserMsg::Key(KeyEvent::new(code, KeyModifiers::NONE));
             match pointer.kind {
                 PointerKind::Wheel(step) if body.contains(pointer.point) && step != 0 => {

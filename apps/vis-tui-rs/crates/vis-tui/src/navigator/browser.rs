@@ -13,6 +13,8 @@ use vis_tui_theme::{Palette, mix_color};
 use vis_tui_width::{ellipsize, truncate_columns, width};
 use vis_tui_wire::navigator::{Mutation, Query, SessionSearch};
 
+use crate::dialogs::{Pointer, PointerKind};
+
 use super::{
     Effect, Reply,
     menu::{Dialog, Target},
@@ -245,6 +247,7 @@ pub struct BrowserState {
     keep_seed: bool,
     after: Option<String>,
     budget: usize,
+    dragging_scrollbar: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -282,6 +285,10 @@ pub enum BrowserMsg {
     Select {
         index: usize,
         open: bool,
+    },
+    ScrollTo {
+        start: usize,
+        budget: usize,
     },
     PageMore,
 }
@@ -507,6 +514,7 @@ impl BrowserState {
 
     fn close(&mut self) {
         self.open = false;
+        self.dragging_scrollbar = false;
         self.generation = self.generation.wrapping_add(1);
         self.preview_generation = self.preview_generation.wrapping_add(1);
         self.pending_preview = None;
@@ -805,6 +813,13 @@ pub fn update(state: &mut BrowserState, msg: BrowserMsg) -> Vec<Effect> {
                 Vec::new()
             }
         }
+        BrowserMsg::ScrollTo { start, budget } => {
+            state.preferred_selection = None;
+            state.budget = budget;
+            state.scroll = start;
+            state.index = state.index.clamp(start, start + budget - 1);
+            Vec::new()
+        }
         BrowserMsg::PageMore if !state.loading && state.next.is_some() => {
             vec![state.request(state.next.clone(), false)]
         }
@@ -849,6 +864,58 @@ pub fn panes(area: Rect) -> Panes {
         preview_width: usize::from(area.width).saturating_sub(divider + 4).max(1),
         budget: usize::from(area.height.saturating_sub(2)).max(1),
     }
+}
+
+fn thumb_offset(start: usize, budget: usize, max: usize) -> usize {
+    ((budget - 1) as f64 * (start as f64 / max as f64)) as usize
+}
+
+pub(super) fn scroll_pointer(
+    area: Rect,
+    state: &mut BrowserState,
+    pointer: Pointer,
+) -> Option<Vec<Effect>> {
+    match pointer.kind {
+        PointerKind::Up => {
+            return std::mem::take(&mut state.dragging_scrollbar).then(Vec::new);
+        }
+        PointerKind::Down => state.dragging_scrollbar = false,
+        PointerKind::Drag if state.dragging_scrollbar => {}
+        _ => return None,
+    }
+
+    let pane = panes(area);
+    let max = state.ids().len().saturating_sub(pane.budget);
+    if max == 0 {
+        return None;
+    }
+    let top = area.y.saturating_add(2);
+    let row = pointer.point.y;
+    let offset = usize::from(row.saturating_sub(top)).min(pane.budget - 1);
+    if pointer.kind == PointerKind::Down {
+        let col = area.x.saturating_add(pane.divider.saturating_sub(2) as u16);
+        if !(col.saturating_sub(1)..=col).contains(&pointer.point.x)
+            || !(top..area.bottom()).contains(&row)
+        {
+            return None;
+        }
+        state.dragging_scrollbar = true;
+        let start = scroll_start(max + pane.budget, state.index, state.scroll, pane.budget);
+        if offset == thumb_offset(start, pane.budget, max) {
+            return Some(Vec::new());
+        }
+    }
+
+    // The thumb is one cell wide, so its grip offset is always zero.
+    let span = (pane.budget - 1).max(1);
+    let start = (offset as f64 / span as f64 * max as f64).round() as usize;
+    Some(update(
+        state,
+        BrowserMsg::ScrollTo {
+            start,
+            budget: pane.budget,
+        },
+    ))
 }
 
 struct ScopeControl {
@@ -1067,7 +1134,7 @@ pub fn render(area: Rect, buffer: &mut Buffer, state: &BrowserState, palette: &d
     p.put(pane.divider, h, "┴", border_style);
     if total > pane.budget {
         let track = pane.budget;
-        let thumb = (track - 1) * start / (total - track);
+        let thumb = thumb_offset(start, track, total - track);
         for i in 0..track {
             p.put(
                 pane.divider.saturating_sub(2),
