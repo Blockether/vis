@@ -44,13 +44,27 @@ pub struct Anchor {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Control {
     Expand(String),
-    ExpandGroup { node: String, group: String },
+    ExpandGroup {
+        node: String,
+        group: String,
+    },
     SearchLog(String),
-    Select { node: String, item: String },
+    Select {
+        node: String,
+        item: String,
+    },
     Activate(String),
     Edit(String),
     Menu(String),
-    OpenLink { target: String, kind: String },
+    OpenLink {
+        target: String,
+        kind: String,
+    },
+    OpenMedia {
+        node: String,
+        before: bool,
+        play: bool,
+    },
     Restore,
 }
 
@@ -67,6 +81,7 @@ pub enum Body {
         rows: Vec<Option<Row>>,
     },
     Scene(Vec<u32>),
+    Picture(Vec<super::pictures::Part>),
     Rich(rich::ComponentRow),
     Spinner {
         label_width: usize,
@@ -120,7 +135,7 @@ impl Row {
     fn natural_width(&self, max: usize) -> usize {
         self.indent
             + match &self.body {
-                Body::Columns { .. } | Body::Rich(_) => max,
+                Body::Columns { .. } | Body::Rich(_) | Body::Picture(_) => max,
                 Body::Spinner { label_width } => *label_width,
                 Body::Scene(pixels) => pixels.len() / 2,
                 Body::Sections { .. } => {
@@ -1189,40 +1204,76 @@ fn leaves(
             super::primitives::layout(pane, node, id, cols)
         }
         "scene" => super::scene_raster::rows(id, node, cols),
-        "image" | "media" => vec![plain(id, flat(&node["alt"]), DEFAULT_FG, Modifier::empty())],
+        "image" => super::pictures::rows(node, id, cols),
+        "media" => crate::media::media_rows(node, cols as u16)
+            .into_iter()
+            .map(|r| {
+                let a = r.action;
+                let mut row = plain(
+                    id,
+                    r.text,
+                    if a.is_some() { KEY } else { DEFAULT_FG },
+                    Modifier::empty(),
+                );
+                if let Some(a) = a {
+                    row = row.with_item(if a.before { "before" } else { "after" });
+                    row.control = Some(Control::OpenMedia {
+                        node: id.into(),
+                        before: a.before,
+                        play: a.play,
+                    });
+                }
+                row
+            })
+            .collect(),
         kind if schema::is_input(kind) => super::form::field_for_live(pane, node, cols),
         _ => vec![],
     }
 }
 
 fn card(pane: &Pane, node: &Value, id: &str, cols: usize) -> Vec<Row> {
-    let selectable = flag(&node["is_selectable"]);
-    let selected = flag(&node["is_selected"]);
-    let role = tone(&node["tone"], if selected { ACCENT } else { DEFAULT_FG });
-    let mark = if selectable {
-        if selected { "● " } else { "○ " }
-    } else {
-        ""
-    };
-    let title = format!("{mark}{}", flat(&node["title"]));
+    let selectable = flag(&node["is_selectable"]) && pane.settlement.is_none();
+    let body_w = cols.saturating_sub(2).max(4);
+    let mut head = Vec::new();
+    if !node["tone"].is_null() {
+        head.push(ink(
+            format!("{} ", glyph(&node["tone"], "·")),
+            tone(&node["tone"], DEFAULT_FG),
+            Modifier::empty(),
+        ));
+    }
+    head.push(ink(flat(&node["title"]), DEFAULT_FG, B));
     let meta = flat(&node["meta"]);
-    let mut title = markdown_inline(&title, role, B);
     if !meta.is_empty() {
-        title.push(ink(format!(" · {meta}"), HINT, I));
+        let used = head.iter().map(|s| width(&s.text)).sum::<usize>();
+        let gap = body_w.saturating_sub(used + width(&meta));
+        head.push(ink(
+            " ".repeat(if gap > 0 { gap } else { 2 }),
+            DEFAULT_FG,
+            Modifier::empty(),
+        ));
+        head.push(ink(meta, HINT, Modifier::empty()));
     }
-    let mut r = row(id, title);
-    if selectable && pane.settlement.is_none() {
-        r.control = Some(Control::Activate(id.into()));
+    let frame = |r: Vec<Segment>| {
+        let mut segments = vec![ink(
+            "│ ",
+            if selectable { KEY } else { HINT },
+            Modifier::empty(),
+        )];
+        segments.extend(r);
+        row(id, segments)
+    };
+    let mut first = frame(head);
+    if selectable {
+        first.control = Some(Control::Activate(id.into()));
     }
-    let mut out = vec![r];
-    out.extend(words(
-        id,
-        text(&node["text"]),
-        cols,
-        DEFAULT_FG,
-        Modifier::empty(),
-    ));
-    out
+    let mut rows = vec![first];
+    rows.extend(
+        markdown_lines(text(&node["text"]), body_w, DEFAULT_FG, Modifier::empty())
+            .into_iter()
+            .map(frame),
+    );
+    rows
 }
 
 fn enum_align(node: &Value) -> columns::Align {

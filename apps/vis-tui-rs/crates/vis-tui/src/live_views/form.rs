@@ -800,16 +800,90 @@ pub fn render(
     cursor
 }
 
-pub fn field_for_live(_pane: &Pane, field: &Value, cols: usize) -> Vec<Row> {
+fn toggle_text(field: &Value, value: &Value, cols: usize) -> String {
+    let opts = items(&field["options"]);
+    let checked = |i: usize| selected(value, &opts[i]["value"], multiple(field));
+    let active = (0..opts.len()).find(|&i| checked(i)).unwrap_or(0);
+    let labels: Vec<_> = opts
+        .iter()
+        .enumerate()
+        .map(|(i, opt)| {
+            let word = opt["icon"]
+                .as_str()
+                .map(control_icon)
+                .or_else(|| opt["label"].as_str())
+                .unwrap_or_else(|| text(&opt["value"]));
+            format!(" {}{word} ", if checked(i) { "• " } else { "" })
+        })
+        .collect();
+    if labels.is_empty() {
+        return "[]".into();
+    }
+    let all_width = 1 + labels.len() + labels.iter().map(|s| width(s)).sum::<usize>();
+    let (mut from, mut to) = (0, labels.len() - 1);
+    if all_width > cols {
+        (from, to) = (active, active);
+        let mut used = width(&labels[active]);
+        loop {
+            if to + 1 < labels.len() && used + 7 + width(&labels[to + 1]) <= cols {
+                to += 1;
+                used += 1 + width(&labels[to]);
+            } else if from > 0 && used + 7 + width(&labels[from - 1]) <= cols {
+                from -= 1;
+                used += 1 + width(&labels[from]);
+            } else {
+                break;
+            }
+        }
+    }
+    let prefix = if from > 0 { "[…│" } else { "[" };
+    let suffix = if to + 1 < labels.len() {
+        "│…]"
+    } else {
+        "]"
+    };
+    let room = cols.saturating_sub(width(prefix) + width(suffix)).max(1);
+    let middle = labels[from..=to]
+        .iter()
+        .map(|s| ellipsize(s, room))
+        .collect::<Vec<_>>()
+        .join("│");
+    format!("{prefix}{middle}{suffix}")
+}
+
+pub fn field_for_live(pane: &Pane, field: &Value, cols: usize) -> Vec<Row> {
     let id = text(&field["id"]);
     let value = field
         .get("value")
         .cloned()
         .unwrap_or_else(|| default_value(field));
     let kind = text(&field["type"]);
+    if kind == "toggle" {
+        let mut rows = vec![
+            layout::plain(id, label(field), DEFAULT_FG, B),
+            Row::default(),
+        ];
+        let description = layout::markdown_lines(text(&field["description"]), cols, HINT, I);
+        if !description.is_empty() {
+            rows.extend(description.into_iter().map(|segments| Row {
+                segments,
+                ..Row::default()
+            }));
+            rows.push(Row::default());
+        }
+        rows.push(Row {
+            control: pane
+                .settlement
+                .is_none()
+                .then(|| layout::Control::Edit(id.to_owned())),
+            ..layout::plain(id, toggle_text(field, &value, cols), DEFAULT_FG, NO)
+        });
+        rows.push(Row::default());
+        return rows;
+    }
     let s = match kind {
         "checkbox" => format!("{}{}", mark(true, flag(&value)), label(field)),
-        "select" | "toggle" => items(&field["options"])
+        "select" => items(&field["options"])
             .iter()
             .filter(|o| selected(&value, &o["value"], multiple(field)))
             .map(|o| text(&o["label"]))

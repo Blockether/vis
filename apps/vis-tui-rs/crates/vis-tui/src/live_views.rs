@@ -9,6 +9,8 @@ pub mod layout;
 pub mod model;
 #[path = "live_views/paint.rs"]
 pub mod paint;
+#[path = "live_views/pictures.rs"]
+mod pictures;
 #[path = "live_views/primitives.rs"]
 mod primitives;
 #[path = "live_views/scene_motion.rs"]

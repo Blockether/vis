@@ -324,6 +324,26 @@ pub fn paint_row(
                 s.cell(left + 2 + j, y, "▀", rgb(pixels[j]), rgb(pixels[w + j]), NO);
             }
         }
+        Body::Picture(parts) => {
+            use super::pictures::Part;
+            for part in parts {
+                match part {
+                    Part::Text { col, text, role } => s.write(
+                        left + 2 + col,
+                        y,
+                        &ellipsize(text, cols.saturating_sub(*col)),
+                        (role, BG, NO),
+                    ),
+                    Part::Pixels { col, colors } => {
+                        for (i, &(fg, bg)) in
+                            colors.iter().take(cols.saturating_sub(*col)).enumerate()
+                        {
+                            s.cell(left + 2 + *col + i, y, "▀", fg, bg, NO);
+                        }
+                    }
+                }
+            }
+        }
         Body::Rich(row) => {
             let area = rect(left + 2, y, cols).intersection(s.clip);
             row.render(area, s.buffer, s.palette);
