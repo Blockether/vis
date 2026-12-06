@@ -2,7 +2,7 @@ use serde_json::Value;
 use vis_tui_text::{Style, ellipsize, width, word_wrap};
 
 use super::{
-    Bubble, Disclosure, Role, Target, activity,
+    Bubble, Disclosure, Role, Target, activity, artifact,
     model::{duration, error_message, error_text, language, list, nonblank, source, text},
     paint::{BUTTON, CODE, PAPER, Row, bold, ink},
     prose::{self, LayoutKind},
@@ -373,11 +373,13 @@ fn assistant_body(
     }
     if has_trace {
         // Lanterna changes only the background on an empty answer pad.
-        let inherited = rows
+        let (inherited, fill_width) = rows
             .last()
-            .and_then(|row| row.fill.map(|(_, _, s)| s.fg))
-            .unwrap_or(CODE.fg);
-        rows.push(Row::band(cols, ink(vis_tui_text::ANSWER, inherited)));
+            .and_then(|row| row.fill)
+            .map_or((CODE.fg, cols), |(_, n, s)| {
+                (s.fg, if s.fg == "turn-separator-fg" { n } else { cols })
+            });
+        rows.push(Row::band(fill_width, ink(vis_tui_text::ANSWER, inherited)));
     }
     if !bubble.text.trim().is_empty() {
         // The reference leaves three more cells beside traced answers.
@@ -535,6 +537,7 @@ fn iteration(
         && !digest_thinking
         && list(step, "errors").is_empty()
     {
+        artifact::files(rows, bubble, step, index, cols, folds);
         return;
     }
     let id = format!("{}:{}:digest", bubble.id, index + 1);
@@ -609,6 +612,7 @@ fn iteration(
     digest.hit(0, cols, Target::Toggle(id.clone()));
     rows.push(digest);
     if !open {
+        artifact::files(rows, bubble, step, index, cols, folds);
         return;
     }
     if !thinking.is_empty() {
@@ -647,6 +651,7 @@ fn iteration(
     for error in list(step, "errors") {
         trace_error(rows, error, 1, cols);
     }
+    artifact::files(rows, bubble, step, index, cols, folds);
 }
 
 fn form_rows(rows: &mut Vec<Row>, form: &Value, cols: usize, folds: &Disclosure, node: &str) {
