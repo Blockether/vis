@@ -36,6 +36,7 @@ struct PromptView<'a> {
     app: &'a App,
     now_ms: u64,
     pointer: Option<Position>,
+    panel_focused: bool,
     shown: bool,
     queued: Vec<queue::Row>,
     queue_focus: Option<queue::Focus>,
@@ -159,6 +160,7 @@ impl Features for PromptView<'_> {
                         .paint_session_app(area, buf, palette, self.now_ms);
                 }
                 let state = self.runtime.live.get_mut(&session.id)?;
+                state.panel.focused = self.panel_focused;
                 let painted = live_views::paint::panel(
                     area,
                     buf,
@@ -430,6 +432,13 @@ pub fn draw(
             speed: model_text("speed"),
             limits,
             background_tasks: runtime.background.rows.len(),
+            apps_marker: session.and_then(|session| {
+                let count = runtime.session_app_count(&session.id);
+                (count > 0 && !runtime.has_session_app_panel(&session.id)).then(|| {
+                    let noun = if count == 1 { "app" } else { "apps" };
+                    format!("{count} {noun} C-x b o")
+                })
+            }),
             usage: session.map_or_else(Usage::default, |session| session_usage(&session.turns)),
             ..Footer::default()
         },
@@ -454,6 +463,7 @@ pub fn draw(
             app,
             now_ms,
             pointer: host.pointer,
+            panel_focused: host.focus == shell::Focus::Panel,
             shown: app.opened.is_some() && !host.session_picker,
             queue_focus,
             queue_pause,

@@ -77,7 +77,7 @@ impl Runtime {
                 Some(Item {
                     id: row.id.into(),
                     label: row.label,
-                    hint: (!row.hint.is_empty()).then_some(row.hint),
+                    hint: Some(row.hint),
                     description: Some(row.description.into()),
                     value: serde_json::json!({"sid": sid, "view": view}),
                     ..Item::default()
@@ -240,6 +240,24 @@ impl Runtime {
             focus: Some(Focus::Chat),
             ..Input::default()
         }
+    }
+
+    pub(crate) fn session_app_count(&self, sid: &str) -> usize {
+        self.live.get(sid).map_or(0, |live| {
+            live.panes
+                .iter()
+                .filter(|pane| {
+                    let view = &pane.view;
+                    view["placement"] == "attachment"
+                        && pane.settlement.is_none()
+                        && !matches!(
+                            apps::Status::from_wire(view),
+                            apps::Status::Closed | apps::Status::Stale
+                        )
+                        && apps::session_target(view).is_some()
+                })
+                .count()
+        })
     }
 
     pub fn has_session_app_panel(&self, sid: &str) -> bool {

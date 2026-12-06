@@ -20,7 +20,7 @@ impl Client {
     pub async fn session_apps(&self, sid: &str) -> Result<Value, Error> {
         let req = self
             .request(Method::GET, &path(sid, "/views/live"))
-            .query(&[("placement", "attachment")]);
+            .query(&[("placement", "attachment"), ("summary", "true")]);
         let data: Value = self.json(req, READ_WAIT).await?;
         Ok(data["views"].clone())
     }
