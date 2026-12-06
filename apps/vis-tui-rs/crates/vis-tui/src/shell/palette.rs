@@ -235,7 +235,8 @@ pub(super) fn slash_aliases(map: &Keymap, has_turns: bool) -> Vec<Value> {
                 "show-sessions" | "new-session" | "rename-session" | "archive-session"
                 | "delete-session" | "close-tab" | "search-open" | "toggle-voice-recording"
                 | "toggle-all-details" | "session-settings" | "group-settings"
-                | "project-settings" | "providers" | "mcp" | "toggle-help" => verb,
+                | "project-settings" | "providers" | "mcp" | "toggle-help"
+                | "fork-session" | "fork-at-turn" => verb,
                 _ => return None,
             };
             Some(json!({"name": name, "label": item.label, "doc": item.description, "local_verb": verb}))

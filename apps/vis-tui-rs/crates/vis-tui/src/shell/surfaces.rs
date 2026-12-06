@@ -240,6 +240,20 @@ impl Runtime {
                 match outcome {
                     Outcome::Mutate(mutation) => input.requests.push(Feature::Mutate(mutation)),
                     Outcome::Show(next) => self.open_navigator_modal(*next),
+                    Outcome::Import { path, place } => input.requests.push(Feature::Palette(
+                        super::palette_action::Request::Import { path, place },
+                    )),
+                    Outcome::Export {
+                        session,
+                        format,
+                        file_name,
+                    } => input.requests.push(Feature::Palette(
+                        super::palette_action::Request::Export {
+                            session,
+                            format,
+                            file_name,
+                        },
+                    )),
                     Outcome::SearchProject(project) => {
                         input.merge(self.browser_input(BrowserMsg::Project(project)))
                     }
@@ -256,7 +270,7 @@ impl Runtime {
     pub fn feature_reply(&mut self, app: &App, reply: FeatureReply, now: u64) -> Input {
         use navigator::Reply;
         match reply {
-            FeatureReply::Palette(reply) => self.palette_reply(app, reply),
+            FeatureReply::Palette(reply) => self.palette_reply(app, reply, now),
             FeatureReply::Keybinding { sid, label, result } => {
                 use crate::agent_team::notifications::{Level, Notice};
                 let (text, level) = match result {

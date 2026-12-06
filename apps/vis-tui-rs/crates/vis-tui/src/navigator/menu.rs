@@ -98,13 +98,18 @@ pub enum Dialog {
         session: String,
         title: String,
     },
-    Import {
-        root: String,
-        group: Option<String>,
-    },
+    Import(ImportPlace),
     FolderName {
         path: String,
     },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ImportPlace {
+    pub root: String,
+    pub project: Option<String>,
+    pub group: Option<String>,
+    pub choose: bool,
 }
 
 fn append(
@@ -528,7 +533,12 @@ pub(super) fn command_effects(state: &NavigatorState, command: Command) -> Vec<E
             root,
             group,
         }],
-        (Verb::Import, _) => vec![Effect::Dialog(Dialog::Import { root, group })],
+        (Verb::Import, _) => vec![Effect::Dialog(Dialog::Import(ImportPlace {
+            root,
+            project: Some(project),
+            group,
+            choose: false,
+        }))],
         (Verb::NewGroup, _) => vec![Effect::Dialog(Dialog::NewGroup { project, root })],
         (Verb::Rename, target) => vec![Effect::Dialog(Dialog::Rename {
             target,

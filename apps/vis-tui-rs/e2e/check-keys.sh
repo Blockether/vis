@@ -8,7 +8,7 @@ out=$(mktemp -d "target/keys.XXXXXX")
 printf 'Captures: %s\n' "$out"
 tuidiff=${TUIDIFF_BIN:-target/debug/tuidiff}
 for name in "$@"; do
-  case "$name" in navigation|slash|sidebar|palette-conversation|palette-session) ;; *) exit 2 ;; esac
+  case "$name" in navigation|slash|sidebar|palette-conversation|palette-session|palette-fork-transfer) ;; *) exit 2 ;; esac
   export TUIDIFF_SCENARIO="e2e/scenarios/keys-$name.tuid"
   for theme in dark light; do
     ref="$out/$name-$theme-reference"

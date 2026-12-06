@@ -14,6 +14,7 @@ pub mod paths;
 pub mod runtime;
 mod settings_editor;
 mod surfaces;
+mod transfer;
 pub(crate) mod viewport;
 
 use crate::composer::keymap::{BUILTIN, Keymap};

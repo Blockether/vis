@@ -38,7 +38,7 @@ pub enum Request {
 pub enum Feature {
     Navigation(vis_tui_wire::navigator::Query, navigator::Reply),
     BrowserCatalog,
-    Palette(crate::shell::palette_action::Read),
+    Palette(crate::shell::palette_action::Request),
     Mutate(vis_tui_wire::navigator::Mutation),
     Settings(settings::Effect, Option<String>),
     Models(String),
