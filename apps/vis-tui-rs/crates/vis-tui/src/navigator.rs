@@ -37,6 +37,11 @@ pub enum Effect {
         reply: Reply,
     },
     Mutate(Mutation),
+    MoveSessions {
+        project: String,
+        sessions: Vec<String>,
+        group: Option<String>,
+    },
     OpenSession(String),
     SessionDeleted(String),
     UseProject {
@@ -51,6 +56,7 @@ pub enum Effect {
     Copy(String),
     Warn(&'static str),
     Dialog(menu::Dialog),
+    UnanchoredDialog(menu::Dialog),
     Help {
         open: bool,
         items: Vec<menu::MenuItem>,

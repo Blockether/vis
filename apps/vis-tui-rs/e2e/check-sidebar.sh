@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd -- "$(dirname -- "$0")/.."
+if [[ $# -eq 0 ]]; then set -- focus rows actions groups; fi
+mkdir -p target
+out=$(mktemp -d "target/sidebar.XXXXXX")
+printf 'Captures: %s\n' "$out"
+tuidiff=${TUIDIFF_BIN:-target/debug/tuidiff}
+
+capture() (
+  client=$1 theme=$2 path=$3 world=$4
+  if [[ -z "$world" ]]; then
+    "e2e/$client.sh" session "$theme" "$path"
+    exit
+  fi
+  mkdir -p "$path"
+  "$tuidiff" gateway replay "$world" --port 0 >"$path/gateway.log" 2>&1 &
+  gateway=$!
+  trap 'kill "$gateway" 2>/dev/null || true; wait "$gateway" 2>/dev/null || true' EXIT
+  address=''
+  for ((i=0; i<100; i++)); do
+    if [[ -s "$path/gateway.log" ]] && read -r marker address <"$path/gateway.log" && [[ "$marker" = Gateway: ]]; then break; fi
+    address=''
+    kill -0 "$gateway" 2>/dev/null || break
+    sleep .05
+  done
+  [[ -n "$address" ]] || { cat "$path/gateway.log" >&2; exit 1; }
+  "e2e/$client.sh" session "$theme" "$path" "$address"
+)
+
+for name in "$@"; do
+  case "$name" in
+    focus) reference='' candidate='' ;;
+    rows|actions) reference="e2e/worlds/keys-sidebar-$name.json" candidate="e2e/worlds/keys-sidebar-$name.json" ;;
+    # The clients send a different number of conditional reads between writes.
+    groups) reference=e2e/worlds/keys-sidebar-groups.json candidate=e2e/worlds/keys-sidebar-groups-rust.json ;;
+    *) printf 'Unknown sidebar scenario: %s\n' "$name" >&2; exit 2 ;;
+  esac
+  export TUIDIFF_SCENARIO="e2e/scenarios/keys-sidebar-$name.tuid"
+  for theme in dark light; do
+    capture reference "$theme" "$out/$name-$theme-reference" "$reference"
+    capture candidate "$theme" "$out/$name-$theme-rust" "$candidate"
+    "$tuidiff" compare "$out/$name-$theme-reference" "$out/$name-$theme-rust"
+  done
+done

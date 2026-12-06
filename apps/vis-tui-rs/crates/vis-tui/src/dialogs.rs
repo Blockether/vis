@@ -155,7 +155,7 @@ impl Modal {
         }
     }
 
-    fn area(&self, area: Rect) -> Rect {
+    pub(crate) fn area(&self, area: Rect) -> Rect {
         self.columns.map_or(area, |(x, width)| {
             area.intersection(Rect::new(x, area.y, width, area.height))
         })
@@ -189,6 +189,9 @@ pub struct DialogsState {
 impl DialogsState {
     pub fn top(&self) -> Option<&Modal> {
         self.stack.last()
+    }
+    pub(crate) fn top_mut(&mut self) -> Option<&mut Modal> {
+        self.stack.last_mut()
     }
     pub fn is_active(&self) -> bool {
         !self.stack.is_empty()
@@ -247,10 +250,6 @@ pub enum DialogsMsg {
         painted: Painted,
     },
     Resize(Rect),
-    SetColumns {
-        id: String,
-        columns: Option<(u16, u16)>,
-    },
     RefreshText {
         id: String,
         lines: Vec<String>,
@@ -283,11 +282,6 @@ pub fn update(state: &mut DialogsState, message: DialogsMsg) -> Vec<Effect> {
             return route_key(state, Key::Pointer(pointer));
         }
         DialogsMsg::Resize(area) => state.area = area,
-        DialogsMsg::SetColumns { id, columns } => {
-            if let Some(modal) = state.stack.iter_mut().rfind(|m| m.id == id) {
-                modal.columns = columns;
-            }
-        }
         DialogsMsg::RefreshText { id, lines } => {
             if let Some(Dialog::Text(view)) = state
                 .stack

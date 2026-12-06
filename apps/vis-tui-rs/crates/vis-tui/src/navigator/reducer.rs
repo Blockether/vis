@@ -80,7 +80,10 @@ pub enum Reply {
 
 #[derive(Clone, Debug)]
 pub enum NavigatorMsg {
-    Open { focused: bool, height: u16 },
+    Open {
+        focused: bool,
+        height: u16,
+    },
     Close,
     Focus(bool),
     Key(KeyEvent, u16),
@@ -90,8 +93,16 @@ pub enum NavigatorMsg {
     Mutation(Mutation, Result<Value, String>, u16),
     Command(Command, u16),
     SavedSessionDeleted(String),
+    SessionsMoved {
+        project: String,
+        sessions: Vec<String>,
+        height: u16,
+    },
     Refresh(u16),
-    Clock { now_ms: i64, utc_offset: i32 },
+    Clock {
+        now_ms: i64,
+        utc_offset: i32,
+    },
 }
 
 pub fn refresh(state: &mut NavigatorState) -> Vec<Effect> {
@@ -352,7 +363,18 @@ fn command(state: &mut NavigatorState, command: Command, height: u16) -> Vec<Eff
             }
             Vec::new()
         }
-        _ => command_effects(state, command),
+        _ => {
+            let nested_group = matches!(command.target, Target::Group { .. })
+                && focused_entry(state)
+                    .is_some_and(|row| matches!(row.kind, RowKind::Session { .. }));
+            command_effects(state, command)
+                .into_iter()
+                .map(|effect| match effect {
+                    Effect::Dialog(dialog) if nested_group => Effect::UnanchoredDialog(dialog),
+                    effect => effect,
+                })
+                .collect()
+        }
     }
 }
 
@@ -1130,6 +1152,18 @@ pub fn update(state: &mut NavigatorState, msg: NavigatorMsg) -> Vec<Effect> {
             }
         }
         NavigatorMsg::SavedSessionDeleted(id) => clear_session(state, &id),
+        NavigatorMsg::SessionsMoved {
+            project,
+            sessions,
+            height,
+        } => {
+            if let Some(selected) = state.selected_sessions.get_mut(&project) {
+                for id in sessions {
+                    selected.remove(&id);
+                }
+            }
+            return refresh_with_windows(state, height);
+        }
         NavigatorMsg::Mutation(mutation, result, height) => match result {
             Ok(value) => {
                 let mut effects = Vec::new();

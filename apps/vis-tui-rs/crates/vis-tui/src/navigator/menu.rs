@@ -487,7 +487,7 @@ fn target_wire<'a>(state: &'a NavigatorState, target: &Target) -> Option<&'a Val
     }
 }
 
-pub(super) fn target_label(state: &NavigatorState, target: &Target) -> String {
+pub(crate) fn target_label(state: &NavigatorState, target: &Target) -> String {
     let row = target_wire(state, target).unwrap_or(&Value::Null);
     match target {
         Target::Project(_) => project_label(row).into(),
@@ -567,15 +567,11 @@ pub(super) fn command_effects(state: &NavigatorState, command: Command) -> Vec<E
             };
             vec![Effect::Dialog(Dialog::Delete { targets, label })]
         }
-        (Verb::Move, target @ Target::Group { .. }) => selected_sessions(state, &target)
-            .into_iter()
-            .map(|id| {
-                Effect::Mutate(Mutation::AssignGroup {
-                    id,
-                    group: group.clone(),
-                })
-            })
-            .collect(),
+        (Verb::Move, target @ Target::Group { .. }) => vec![Effect::MoveSessions {
+            sessions: selected_sessions(state, &target),
+            project,
+            group,
+        }],
         (Verb::Move, target @ Target::Session { .. }) => vec![Effect::Query {
             query: Query::GroupChoices {
                 project: project.clone(),
@@ -586,10 +582,11 @@ pub(super) fn command_effects(state: &NavigatorState, command: Command) -> Vec<E
                 index: state.index,
             },
         }],
-        (Verb::Ungroup, target) => selected_sessions(state, &target)
-            .into_iter()
-            .map(|id| Effect::Mutate(Mutation::AssignGroup { id, group: None }))
-            .collect(),
+        (Verb::Ungroup, target) => vec![Effect::MoveSessions {
+            sessions: selected_sessions(state, &target),
+            project,
+            group: None,
+        }],
         (Verb::Star, Target::Session { id, .. }) => vec![Effect::Mutate(Mutation::EditSession {
             id,
             edit: json!({"is_favorite": !present(wire, "favorite_rank")}),

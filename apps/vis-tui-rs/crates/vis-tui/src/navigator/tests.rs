@@ -479,6 +479,24 @@ fn search_reads_one_bounded_gateway_result_and_pages_locally() {
 }
 
 #[test]
+fn copy_on_the_focused_saved_row_uses_the_marked_session_id() {
+    let mut state = at_rail();
+    state.expanded.insert("a".into());
+    state.pages = Some(BTreeMap::from([(
+        "a".into(),
+        ProjectPage {
+            sessions: vec![serde_json::json!({"id":"saved", "title":"Saved session"})],
+            ..ProjectPage::default()
+        },
+    )]));
+    send_key(&mut state, KeyCode::End);
+    assert!(matches!(
+        send_key(&mut state, KeyCode::Char('y')).as_slice(),
+        [Effect::Copy(text)] if text == "vis_session_id#saved"
+    ));
+}
+
+#[test]
 fn deletion_clears_every_held_rail_row_without_reading_gateway() {
     use serde_json::json;
     let mut state = at_rail();

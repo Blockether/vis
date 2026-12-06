@@ -206,6 +206,10 @@ pub enum Intent {
         name: String,
         sessions: Vec<String>,
     },
+    SidebarMove {
+        project: String,
+        sessions: Vec<String>,
+    },
     MoveNewGroup {
         project: String,
         sessions: Vec<String>,
@@ -230,6 +234,11 @@ pub struct Request {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Outcome {
     Mutate(Mutation),
+    MoveSidebarSessions {
+        project: String,
+        sessions: Vec<String>,
+        group: Option<String>,
+    },
     CreateGroupAndMove {
         project: String,
         root: String,
@@ -336,8 +345,13 @@ pub fn sidebar_move(project: String, sessions: Vec<String>, wire: &Value) -> Req
 pub fn sidebar_action(dialog: Dialog) -> Request {
     let moving = matches!(dialog, Dialog::Move { .. });
     let mut request = action(dialog);
-    if moving {
+    if moving
+        && let Intent::Action(Dialog::Move {
+            project, sessions, ..
+        }) = request.intent
+    {
         request.modal.title = "Move sessions to group…".into();
+        request.intent = Intent::SidebarMove { project, sessions };
     }
     request
 }
@@ -671,6 +685,17 @@ pub fn finish(intent: Intent, result: DialogResult) -> Vec<Outcome> {
                 name,
                 sessions,
             )))]
+        }
+        (Intent::SidebarMove { project, sessions }, DialogResult::Item(item)) => {
+            if item.id == Value::Bool(true) {
+                vec![Outcome::Show(Box::new(move_new_group(project, sessions)))]
+            } else {
+                vec![Outcome::MoveSidebarSessions {
+                    project,
+                    sessions,
+                    group: item.id.as_str().map(str::to_owned),
+                }]
+            }
         }
         (
             Intent::Action(Dialog::Move {

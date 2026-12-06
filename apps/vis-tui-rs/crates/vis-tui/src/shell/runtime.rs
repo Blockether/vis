@@ -32,6 +32,7 @@ pub struct Runtime {
     pub dialogs: DialogsState,
     pub browser: BrowserState,
     pub navigator: NavigatorState,
+    pub(super) sidebar_project_tabs: BTreeMap<String, String>,
     pub launch: crate::cli::Launch,
     pub model_settings: BTreeMap<String, BTreeMap<String, serde_json::Value>>,
     pub navigator_intents: BTreeMap<String, (Intent, Option<dialogs::Region>)>,

@@ -632,7 +632,16 @@ pub(super) fn preserve_focus(state: &mut NavigatorState, before: Option<&Row>) {
     state.index = before
         .and_then(|before| {
             new.iter()
-                .find(|r| r.project == before.project && r.kind == before.kind)
+                .find(|r| {
+                    r.project == before.project
+                        && match (&r.kind, &before.kind) {
+                            (
+                                RowKind::Session { id, .. },
+                                RowKind::Session { id: previous, .. },
+                            ) => id == previous,
+                            (now, previous) => now == previous,
+                        }
+                })
                 .or_else(|| {
                     new.iter()
                         .find(|r| r.project == before.project && r.kind == RowKind::Project)

@@ -116,6 +116,10 @@ impl Runtime {
         let session = app.active_session();
         self.navigator.active_session = session.map(|s| s.id.clone());
         self.navigator.active_project = session.and_then(|s| s.project_id.clone());
+        if let Some((project, session)) = self.navigator.active_project.as_ref().zip(session) {
+            self.sidebar_project_tabs
+                .insert(project.clone(), session.id.clone());
+        }
         self.navigator.tabs = app
             .tabs()
             .map(|s| navigator::LocalTab {
@@ -165,8 +169,11 @@ impl Runtime {
     }
 
     fn navigator_warning(&mut self, text: &str) {
-        use crate::agent_team::notifications::{Level, Notice};
-        let level = Level::Warn;
+        self.navigator_notice(text, crate::agent_team::notifications::Level::Warn);
+    }
+
+    fn navigator_notice(&mut self, text: &str, level: crate::agent_team::notifications::Level) {
+        use crate::agent_team::notifications::Notice;
         let now = self.navigator.now_ms;
         self.team.notifications.push(
             Notice {
@@ -214,16 +221,42 @@ impl Runtime {
                     }
                     if let navigator::Reply::Metrics { session } = &reply {
                         self.metrics_open(session.clone(), None);
+                        let area = self.dialogs.area;
+                        let columns = self.sidebar_columns(area);
+                        let region = dialogs::Region {
+                            anchor_row: navigator::anchor_row(&self.navigator, area.height),
+                        };
+                        if let Some(top) = self.dialogs.top_mut() {
+                            top.host.region = Some(region);
+                            top.columns = columns;
+                        }
                     }
                     input.requests.push(Feature::Navigation(query, reply));
                 }
                 Mutate(mutation) => input.requests.push(Feature::Mutate(mutation)),
+                MoveSessions {
+                    project,
+                    sessions,
+                    group,
+                } => input
+                    .requests
+                    .extend(sidebar_move(project, sessions, group)),
                 OpenSession(id) => {
                     self.navigator.opening = None;
                     input.open = Some(id);
                 }
                 UseProject { id, root } => {
-                    if let Some(tab) = self.navigator.tabs.iter().find(|t| t.project_id == id) {
+                    let mut candidate = self
+                        .navigator
+                        .tabs
+                        .iter()
+                        .filter(|tab| tab.project_id == id);
+                    let remembered = self.sidebar_project_tabs.get(&id);
+                    if let Some(tab) = candidate
+                        .clone()
+                        .find(|tab| Some(&tab.session_id) == remembered)
+                        .or_else(|| candidate.next())
+                    {
                         self.navigator.opening = None;
                         input
                             .messages
@@ -240,6 +273,7 @@ impl Runtime {
                     .push(crate::state::Message::DeleteSession(id)),
                 Settings(target) => {
                     use navigator::menu::Target::*;
+                    let label = navigator::menu::target_label(&self.navigator, &target);
                     let (scope, id) = match target {
                         Project(id) if id.is_empty() => ("global", id),
                         Project(id) => ("project", id),
@@ -251,7 +285,7 @@ impl Runtime {
                         target: settings::Target {
                             scope: scope.into(),
                             id,
-                            label: String::new(),
+                            label,
                         },
                         session,
                         focus: None,
@@ -269,6 +303,10 @@ impl Runtime {
                     }
                 }
                 Dialog(intent) => self.open_sidebar_modal(modal::sidebar_action(intent)),
+                UnanchoredDialog(intent) => self.open_navigator_modal_in(
+                    modal::sidebar_action(intent),
+                    Some(dialogs::Region { anchor_row: None }),
+                ),
                 ChooseSearchProject(projects) => {
                     self.open_navigator_modal(modal::search_project(&projects))
                 }
@@ -386,7 +424,8 @@ impl Runtime {
         let Some(top) = self.dialogs.top() else {
             return Input::default();
         };
-        let layout = dialogs::measure_dialog(self.dialogs.area, top.host, self.dialogs.metrics);
+        let layout =
+            dialogs::measure_dialog(top.area(self.dialogs.area), top.host, self.dialogs.metrics);
         match id {
             modal::METRICS_ID => {
                 if let Some((_, state)) = &mut self.metrics {
@@ -437,6 +476,15 @@ impl Runtime {
                 match outcome {
                     Outcome::Mutate(mutation) => input.requests.push(Feature::Mutate(mutation)),
                     Outcome::Show(next) => self.open_navigator_modal_in(*next, region),
+                    Outcome::MoveSidebarSessions {
+                        project,
+                        sessions,
+                        group,
+                    } => {
+                        input
+                            .requests
+                            .extend(sidebar_move(project, sessions, group));
+                    }
                     Outcome::CreateGroupAndMove {
                         project,
                         root,
@@ -444,14 +492,20 @@ impl Runtime {
                         color,
                         sessions,
                     } => {
-                        input.requests.push(Feature::CreateGroupAndMove {
-                            mutation: vis_tui_wire::navigator::Mutation::CreateGroup {
+                        let mutation = vis_tui_wire::navigator::Mutation::CreateGroup {
+                            project: project.clone(),
+                            root,
+                            name,
+                            color,
+                        };
+                        input.requests.push(if region.is_some() {
+                            Feature::MoveSidebarSessions(navigator::session::MoveSessions {
                                 project,
-                                root,
-                                name,
-                                color,
-                            },
-                            sessions,
+                                sessions,
+                                destination: navigator::session::GroupDestination::New(mutation),
+                            })
+                        } else {
+                            Feature::CreateGroupAndMove { mutation, sessions }
                         });
                     }
                     Outcome::Command(command) => {
@@ -595,8 +649,60 @@ impl Runtime {
             FeatureReply::Navigation(reply, result) => {
                 self.navigator_input(navigator::NavigatorMsg::Wire(reply, result))
             }
+            FeatureReply::MovedSidebarSessions { project, result } => {
+                use crate::agent_team::notifications::Level;
+                match result {
+                    Ok(report) => {
+                        let moved = report.moved.len();
+                        if report.failed > 0 {
+                            self.navigator_warning(&format!(
+                                "Could not move {} of {} sessions",
+                                report.failed,
+                                moved + report.failed
+                            ));
+                        } else {
+                            let verb = if report.grouped { "Moved" } else { "Ungrouped" };
+                            self.navigator_notice(
+                                &format!("{verb} {moved} sessions"),
+                                Level::Success,
+                            );
+                        }
+                        self.navigator_input(navigator::NavigatorMsg::SessionsMoved {
+                            project,
+                            sessions: report.moved,
+                            height: self.dialogs.area.height,
+                        })
+                    }
+                    Err(_) => {
+                        self.navigator_warning(
+                            "Could not create that group - the name may already be taken",
+                        );
+                        Input {
+                            repaint: true,
+                            ..Input::default()
+                        }
+                    }
+                }
+            }
             FeatureReply::Mutated(mutation, result) => {
+                use crate::agent_team::notifications::Level;
+                use vis_tui_wire::navigator::Mutation;
                 let error = result.as_ref().err().cloned();
+                if error.is_none() {
+                    let notice = match &mutation {
+                        Mutation::CreateGroup { .. } => Some("Created group"),
+                        Mutation::DeleteGroup {
+                            delete_sessions: true,
+                            ..
+                        } => Some("Deleted group and its sessions"),
+                        Mutation::DeleteGroup { .. } => Some("Deleted group"),
+                        Mutation::DeleteSession { .. } => Some("Deleted session"),
+                        _ => None,
+                    };
+                    if let Some(notice) = notice {
+                        self.navigator_notice(notice, Level::Success);
+                    }
+                }
                 let input = self.navigator_input(navigator::NavigatorMsg::Mutation(
                     mutation,
                     result,
@@ -822,16 +928,18 @@ impl Runtime {
     }
 
     pub fn resize_surfaces(&mut self, area: Rect) {
-        if let Some(top) = self.dialogs.top()
-            && self
-                .navigator_intents
-                .get(&top.id)
-                .is_some_and(|(_, region)| region.is_some())
-        {
-            let id = top.id.clone();
-            let columns = self.sidebar_columns(area);
-            if top.columns != columns {
-                dialogs::update(&mut self.dialogs, DialogsMsg::SetColumns { id, columns });
+        let columns = self.sidebar_columns(area);
+        if let Some(top) = self.dialogs.top_mut() {
+            if top.host.region.is_some() {
+                top.columns = columns;
+            }
+            if top.id == modal::METRICS_ID
+                && let Some((_, state)) = &self.metrics
+            {
+                let size = top.area(area);
+                top.host.content_width = Some(navigator::metrics::content_width(size.width).into());
+                top.host.content_height =
+                    Some(navigator::metrics::content_height(state, size.width, size.height).into());
             }
         }
         let metrics = self.dialogs.metrics;
@@ -848,6 +956,16 @@ impl Runtime {
             },
         );
     }
+}
+
+fn sidebar_move(project: String, sessions: Vec<String>, group: Option<String>) -> Option<Feature> {
+    (!sessions.is_empty()).then_some(Feature::MoveSidebarSessions(
+        navigator::session::MoveSessions {
+            project,
+            sessions,
+            destination: navigator::session::GroupDestination::Existing(group),
+        },
+    ))
 }
 
 #[cfg(test)]
