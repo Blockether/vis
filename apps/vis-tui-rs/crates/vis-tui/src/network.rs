@@ -486,10 +486,8 @@ impl Feature {
                 FeatureReply::Mutated(mutation, result.map_err(error))
             }
             Self::CreateSession => {
-                let root = std::env::current_dir().ok();
-                let id = create_key();
-                let body = create_body(launch, root.as_deref(), &id);
-                FeatureReply::Created(client.create_session_with_options(&body).await, None)
+                let body = navigator::session::create_request(launch, None, None, create_key());
+                FeatureReply::Created(client.create_session_resuming(&body).await, None)
             }
             Self::Activity {
                 sid,
@@ -805,26 +803,6 @@ fn create_key() -> String {
         wall_ms(),
         SERIAL.fetch_add(1, Ordering::Relaxed)
     )
-}
-
-fn create_body(launch: &Launch, root: Option<&std::path::Path>, key: &str) -> Value {
-    let mut body = json!({"channel":"tui", "idempotency_key":key});
-    if let Some(root) = root {
-        body["root"] = json!(root);
-    }
-    if let Some(id) = &launch.runtime_id {
-        body["runtime_id"] = json!(id);
-    }
-    if let Some(sources) = &launch.sources {
-        body["sources"] = json!(sources);
-    }
-    if let Some(extensions) = &launch.extensions {
-        body["extensions"] = json!(extensions);
-    }
-    if let Some(tools) = &launch.tools {
-        body["tools"] = json!(tools);
-    }
-    body
 }
 
 async fn open_session(
@@ -1460,10 +1438,16 @@ mod launch_tests {
     fn session_create_body_matches_reference_launch_keys() {
         // chat/create-session* and client/create-session!: absent options are absent
         // on the wire, and explicit empty lists must not turn into absent keys.
-        let root = std::path::Path::new("/work/sample");
+        let root = || Some("/work/sample".into());
         let key = "tui:fixture";
         assert_eq!(
-            create_body(&Launch::default(), Some(root), key),
+            serde_json::to_value(navigator::session::create_request(
+                &Launch::default(),
+                root(),
+                None,
+                key.into()
+            ))
+            .unwrap(),
             json!({
                 "channel":"tui", "root":"/work/sample", "idempotency_key":"tui:fixture"
             })
@@ -1476,7 +1460,13 @@ mod launch_tests {
             open_tools: Some(vec!["not-for-new-sessions".into()]),
         };
         assert_eq!(
-            create_body(&launch, Some(root), key),
+            serde_json::to_value(navigator::session::create_request(
+                &launch,
+                root(),
+                None,
+                key.into()
+            ))
+            .unwrap(),
             json!({
                 "channel":"tui", "root":"/work/sample", "idempotency_key":"tui:fixture",
                 "runtime_id":"babashka", "sources":[], "extensions":["clj"], "tools":["-clj.format"]

@@ -66,6 +66,30 @@ it('passes an installed runtime ID and leaves it out when the gateway should sel
   expect(JSON.parse(String(requests[1][1].body))).toEqual({ channel: 'web' });
 });
 
+it('sends the group and launch options from the session create contract', async () => {
+  const fields = gatewaySchema.$defs.session_create_request.properties;
+  const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ id: 's1' })));
+  vi.stubGlobal('fetch', fetchMock);
+  const { GatewayClient } = await import('./gateway');
+  const groupId = 'c602dd17-dc05-4d40-bd4c-9e333338b683';
+  const sources = [...fields.sources.items.enum];
+  await new GatewayClient(conn).createSession({
+    groupId,
+    sources,
+    extensions: [],
+    tools: ['-sample.read_*'],
+  });
+  const [[url, request]] = fetchMock.mock.calls;
+  expect(url).toBe(`${conn.url}/v1/sessions`);
+  expect(request.method).toBe('POST');
+  const sent = JSON.parse(String(request.body));
+  expect(Object.keys(sent).every((key) => Object.hasOwn(fields, key))).toBe(true);
+  expect(sent.group_id).toMatch(new RegExp(fields.group_id.pattern));
+  expect(sent).toEqual({
+    channel: 'web', group_id: groupId, sources, extensions: [], tools: ['-sample.read_*'],
+  });
+});
+
 describe('GatewayClient queue order', () => {
   it('sends the one-based queue position in a PATCH', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ turn_id: 'turn-2' })));

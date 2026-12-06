@@ -5,6 +5,7 @@
             [clojure.string :as str]
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.gateway :as gateway]
+            [com.blockether.vis.contract.openapi :as openapi]
             [com.blockether.vis.contract.wire :as wire]
             [lazytest.core :refer [defdescribe expect it]])
   (:import [java.util Base64]))
@@ -208,6 +209,12 @@
                      (expect (and (vector? cases) (seq cases)) route)
                      (doseq [exchange cases]
                        (assert-exchange! route exchange)))))
+             (it "records the session create schemas that SDK clients see"
+                 (let [recorded (get-in @suite ["exchanges" "GET /openapi.json" 0 "response" "body" "json"])
+                       current (wire/parse-json (wire/json-str (openapi/document)))]
+                   (doseq [definition ["session_create_request" "session_launch_selection"]
+                           :let [path ["components" "schemas" definition]]]
+                     (expect (= (get-in current path) (get-in recorded path))))))
              (it "checks that no SDK route or gateway answer type loses its fixture"
                  (let [missing (gaps (get @suite "exchanges"))]
                    (expect (= {:routes #{} :types #{}} missing) (pr-str missing)))))

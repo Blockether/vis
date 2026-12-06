@@ -74,7 +74,17 @@ const MODELS: &[(&str, &str, &[&str])] = &[
     (
         "gateway.json",
         "session_create_request",
-        &["runtime_id", "root", "channel", "title", "idempotency_key"],
+        &[
+            "runtime_id",
+            "root",
+            "channel",
+            "title",
+            "idempotency_key",
+            "group_id",
+            "sources",
+            "extensions",
+            "tools",
+        ],
     ),
     (
         "gateway.json",

@@ -1044,6 +1044,9 @@ const transcriptStamps = new Map<string, string>();
 
 export const SESSION_METADATA_AUDIT = gatewaySchema['x-vis-session-metadata-audit'];
 
+type SessionCreateFields = typeof gatewaySchema.$defs.session_create_request.properties;
+type SessionSource = SessionCreateFields['sources']['items']['enum'][number];
+
 /** Turns per windowed transcript fetch — the page the UI pulls and pushes. */
 export const TRANSCRIPT_PAGE = 24;
 
@@ -4967,6 +4970,9 @@ export class GatewayClient {
     channel?: string;
     root?: string;
     groupId?: string;
+    sources?: readonly SessionSource[];
+    extensions?: readonly string[];
+    tools?: readonly string[];
     runtimeId?: string;
     idempotencyKey?: string;
   }): Promise<SessionCreated> {
@@ -4975,9 +4981,12 @@ export class GatewayClient {
       channel: opts.channel ?? 'web',
       root: opts.root,
       group_id: opts.groupId,
+      sources: opts.sources,
+      extensions: opts.extensions,
+      tools: opts.tools,
       runtime_id: opts.runtimeId,
       idempotency_key: opts.idempotencyKey,
-    });
+    } satisfies Partial<Record<keyof SessionCreateFields, unknown>>);
   }
 
   /**

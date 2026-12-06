@@ -5335,8 +5335,9 @@
             ;; it. Creating it loose and moving it afterwards showed the new row outside
             ;; the band the human started it in.
             ;; a session started inside a group is minted already filed under it
-            (let [response (create-session (json-body
-                                             {:channel "tui" :root "/repo" :group_id (str gid)}))]
+            (let [body {"channel" "tui" "root" "/repo" "group_id" (str gid)}
+                  response (create-session (json-body body))]
+              (expect (document/valid-json? "gateway" "session_create_request" body))
               (expect (= 201 (:status response)))
               (expect (= (str gid) (get (wire/parse-json (:body response)) "group_id")))
               (expect (= [gid] (mapv :group-id @minted))))
@@ -9642,18 +9643,17 @@
           (with-redefs [state/create-session! (fn [opts]
                                                 (reset! seen opts)
                                                 (fixture/created-session))]
-            (expect (= 201
-                       (:status (handler (request {"sources" ["project"]
-                                                   "extensions" ["-spel"]
-                                                   "tools" ["-py.lint_code"]})))))
-            (expect (= {:sources ["project"] :extensions ["-spel"] :tools ["-py.lint_code"]}
-                       (select-keys @seen [:sources :extensions :tools]))))))
+            (let [body {"sources" ["project"] "extensions" [] "tools" ["-sample.read_*"]}]
+              (expect (document/valid-json? "gateway" "session_create_request" body))
+              (expect (= 201 (:status (handler (request body)))))
+              (expect (= {:sources ["project"] :extensions [] :tools ["-sample.read_*"]}
+                         (select-keys @seen [:sources :extensions :tools])))))))
     (it "refuses a value that is not a list of strings"
         (with-redefs [state/create-session! (fn [_]
                                               (throw (ex-info "not called" {})))]
-          (expect (= 400 (:status (handler (request {"sources" "project"})))))
-          (expect (= 400 (:status (handler (request {"extensions" [1]})))))
-          (expect (= 400 (:status (handler (request {"tools" "py.lint_code"})))))))
+          (doseq [body [{"sources" "project"} {"extensions" [1]} {"tools" "sample.read"}]]
+            (expect (not (document/valid-json? "gateway" "session_create_request" body)))
+            (expect (= 400 (:status (handler (request body))))))))
     (it "answers an engine selection error with its status and message"
         (with-redefs [state/create-session! (fn [_]
                                               (throw (ex-info "Unknown extension: spell."

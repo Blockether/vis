@@ -10,7 +10,7 @@ use vis_tui_wire::{
     ActivityExport, Client, Error, Target,
     model::{
         ClientLease, ClientLeaseRequest, MIN_CLIENT_PROTOCOL, MIN_GATEWAY_PROTOCOL, PROTOCOL,
-        RuntimeList, SessionSeq,
+        RuntimeList, SessionCreateRequest, SessionSeq,
     },
     navigator::{Mutation, Query},
 };
@@ -286,14 +286,23 @@ async fn repeated_create_takes_the_unanswered_key_once() {
 }
 
 #[tokio::test]
-async fn group_session_create_sends_the_group_in_the_request() {
+async fn session_create_sends_the_group_and_launch_options() {
     let mut created = Exchange::recorded("POST /v1/sessions", 0, "?include=resume");
     let group = "e16dc963-9bfe-4fd8-86c7-180c7b1ea135";
     created.body["group_id"] = json!(group);
-    let options = created.body.clone();
+    created.body["sources"] = json!(["project"]);
+    created.body["extensions"] = json!([]);
+    created.body["tools"] = json!(["-sample.read_*"]);
+    let options = SessionCreateRequest {
+        group_id: Some(group.into()),
+        sources: Some(vec!["project".into()]),
+        extensions: Some(vec![]),
+        tools: Some(vec!["-sample.read_*".into()]),
+        ..serde_json::from_value(created.body.clone()).unwrap()
+    };
     let id = created.value()["id"].as_str().unwrap().to_owned();
     mock_calls(vec![created], async |client| {
-        let session = client.create_session_with_launch(&options).await.unwrap();
+        let session = client.create_session(&options).await.unwrap();
         assert_eq!(session.id, id);
     })
     .await;

@@ -15672,6 +15672,30 @@
         "runtimes"
       ]
     },
+    "session_launch_selection": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      },
+      "not": {
+        "type": "array",
+        "allOf": [
+          {
+            "contains": {
+              "pattern": "^\\s*-"
+            }
+          },
+          {
+            "contains": {
+              "pattern": "^\\s*[^\\s-]"
+            }
+          }
+        ]
+      }
+    },
     "session_create_request": {
       "type": "object",
       "not": {
@@ -15702,6 +15726,39 @@
         "channel": {
           "type": "string",
           "description": "The kind of client that requests the session."
+        },
+        "group_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[A-Fa-f0-9]{8}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{12}$",
+          "format": "uuid",
+          "description": "The ID of an existing session group. Omit this field or send null to start without a group."
+        },
+        "sources": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "enum": [
+              "global",
+              "project"
+            ]
+          },
+          "description": "Read configuration from these tiers. An empty list selects no tier. Omit this field or send null to use the default."
+        },
+        "extensions": {
+          "$ref": "#/$defs/session_launch_selection",
+          "description": "List optional extensions to keep, or prefix each name with '-' to turn off those extensions. An empty list turns off all optional extensions. Omit this field or send null to use the default."
+        },
+        "tools": {
+          "$ref": "#/$defs/session_launch_selection",
+          "contains": {
+            "pattern": "\\S"
+          },
+          "description": "List tools of optional extensions to keep, or prefix each name with '-' to turn off those tools. Use '*' to match multiple names. Give at least one selector. Omit this field or send null to use the default."
         },
         "title": {
           "type": "string"

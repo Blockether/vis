@@ -5,8 +5,32 @@ use serde_json::{Value, json};
 use std::sync::atomic::{AtomicU64, Ordering};
 use vis_tui_wire::{
     Client, Error,
+    model::SessionCreateRequest,
     navigator::{Mutation, Query, SessionWindow},
 };
+
+pub(crate) fn create_request(
+    launch: &Launch,
+    root: Option<String>,
+    group: Option<String>,
+    key: String,
+) -> SessionCreateRequest {
+    SessionCreateRequest {
+        channel: Some("tui".into()),
+        root: root.or_else(|| {
+            std::env::current_dir()
+                .ok()
+                .map(|path| path.to_string_lossy().into_owned())
+        }),
+        group_id: group,
+        runtime_id: launch.runtime_id.clone(),
+        sources: launch.sources.clone(),
+        extensions: launch.extensions.clone(),
+        tools: launch.tools.clone(),
+        idempotency_key: Some(key),
+        ..SessionCreateRequest::default()
+    }
+}
 
 pub struct Create {
     pub launch: Launch,
@@ -16,26 +40,8 @@ pub struct Create {
 }
 
 impl Create {
-    fn body(&self, key: &str) -> Value {
-        let mut body = json!({"channel": "tui", "idempotency_key": key});
-        let root = self.root.clone().or_else(|| {
-            std::env::current_dir()
-                .ok()
-                .map(|p| p.to_string_lossy().into_owned())
-        });
-        for (field, value) in [
-            ("root", json!(root)),
-            ("group_id", json!(self.group)),
-            ("runtime_id", json!(self.launch.runtime_id)),
-            ("sources", json!(self.launch.sources)),
-            ("extensions", json!(self.launch.extensions)),
-            ("tools", json!(self.launch.tools)),
-        ] {
-            if !value.is_null() {
-                body[field] = value;
-            }
-        }
-        body
+    fn request(&self, key: String) -> SessionCreateRequest {
+        create_request(&self.launch, self.root.clone(), self.group.clone(), key)
     }
 
     pub async fn run(self, client: &Client) -> Result<Value, Error> {
@@ -46,7 +52,8 @@ impl Create {
             crate::clock::wall_ms(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         );
-        let mut created = client.create_session_with_options(&self.body(&key)).await?;
+        let body = self.request(key);
+        let mut created = client.create_session_resuming(&body).await?;
         let id = created["id"].as_str().ok_or(Error::Decode)?.to_owned();
         if self.group.is_none()
             && let Some(project) = &self.project
@@ -174,7 +181,7 @@ mod tests {
             group: Some("group".into()),
         };
         assert_eq!(
-            create.body("key"),
+            serde_json::to_value(create.request("key".into())).unwrap(),
             json!({
                 "channel": "tui", "idempotency_key": "key", "runtime_id": "babashka",
                 "sources": [], "tools": ["time"], "root": "/tmp/project", "group_id": "group"

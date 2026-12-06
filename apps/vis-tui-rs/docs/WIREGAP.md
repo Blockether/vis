@@ -48,7 +48,7 @@ or a session notice; silent best-effort reads and writes are called out below.
 | GET `/v1/attach` | `client.clj` | `events/attach.rs` | Opens one SSE connection for fleet and session data. |
 | POST `/v1/attach/:stream_id` | `client.clj` | `events/attach.rs` | Updates the set of sessions on that connection. |
 | GET `/v1/sessions` | `client.clj:729`, `client.clj:742` | `navigator.rs:202` | Rust revalidates the page using an ETag. Its window query has no `id_prefix`; startup prefix resolution only searches the returned first window. |
-| POST `/v1/sessions` | `client.clj:627` | `client.rs` | Use the cold timeout. A repeated create with the same options reuses an unanswered key once (`client.clj:627–651`). Rust always asks to include resume. |
+| POST `/v1/sessions` | `client.clj:627` | `client.rs` | Use the cold timeout. A repeated create with the same options reuses an unanswered key once (`client.clj:627–651`). Rust sends the typed `session_create_request`, including group and launch options, and asks to include resume. |
 | GET `/v1/sessions/actions/search` | `client.clj:789` | `navigator.rs:219` | Rust sends `q`, `limit` and available scope filters. The startup read does not send `channel=tui` and filters its first 50 rows locally. |
 | POST `/v1/sessions/actions/import` | `client.clj:2173` | `navigator.rs:368` | Root, group and retry key are query values; sends `application/octet-stream`. Rust accepts buffered bytes rather than streaming from a file. |
 | GET `/v1/sessions/:sid` | `client.clj:688` | `session_state.rs:221` | Rust requests `include=resume` for workspace and queue data. The attach snapshot sets the event sequence. |

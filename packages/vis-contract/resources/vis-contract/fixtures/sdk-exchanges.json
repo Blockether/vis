@@ -7046,7 +7046,7 @@
           {
             "cache-control": "no-cache",
             "content-type": "application/json",
-            "etag": "\"32f08210dcbfaa3ae01c969c2c05b2cc\""
+            "etag": "\"9af0f289b253cd48770c2fc814c2e1ff\""
           },
           "body":
           {
@@ -33824,9 +33824,39 @@
                   {
                     "properties":
                     {
+                      "sources":
+                      {
+                        "items":
+                        {
+                          "enum": ["global","project"]
+                        },
+                        "type": ["array","null"],
+                        "description": "Read configuration from these tiers. An empty list selects no tier. Omit this field or send null to use the default."
+                      },
+                      "extensions":
+                      {
+                        "$ref": "#/components/schemas/session_launch_selection",
+                        "description": "List optional extensions to keep, or prefix each name with '-' to turn off those extensions. An empty list turns off all optional extensions. Omit this field or send null to use the default."
+                      },
                       "model":
                       {
                         "$ref": "#/components/schemas/session_model_text"
+                      },
+                      "tools":
+                      {
+                        "contains":
+                        {
+                          "pattern": "\\S"
+                        },
+                        "$ref": "#/components/schemas/session_launch_selection",
+                        "description": "List tools of optional extensions to keep, or prefix each name with '-' to turn off those tools. Use '*' to match multiple names. Give at least one selector. Omit this field or send null to use the default."
+                      },
+                      "group_id":
+                      {
+                        "pattern": "^[A-Fa-f0-9]{8}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{12}$",
+                        "type": ["string","null"],
+                        "description": "The ID of an existing session group. Omit this field or send null to start without a group.",
+                        "format": "uuid"
                       },
                       "root":
                       {
@@ -33902,6 +33932,31 @@
                       "required": ["client_extensions","idempotency_key"]
                     },
                     "type": "object"
+                  },
+                  "session_launch_selection":
+                  {
+                    "not":
+                    {
+                      "allOf": [
+                        {
+                          "contains":
+                          {
+                            "pattern": "^\\s*-"
+                          }
+                        },
+                        {
+                          "contains":
+                          {
+                            "pattern": "^\\s*[^\\s-]"
+                          }
+                        }],
+                      "type": "array"
+                    },
+                    "items":
+                    {
+                      "type": "string"
+                    },
+                    "type": ["array","null"]
                   },
                   "removed":
                   {

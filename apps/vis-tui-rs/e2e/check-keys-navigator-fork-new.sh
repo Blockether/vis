@@ -1,13 +1,22 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export TUIDIFF_WORKSPACE=/tmp/tuidiff-keys-nav/project TUIDIFF_WORLD="$PWD/e2e/worlds/keys-navigator-fork-new.json" TUIDIFF_SCENARIO="$PWD/e2e/scenarios/keys-navigator-fork-new.tuid"
-out=$(mktemp -d target/keys-navigator-fork-new.XXXXXX)
+case ${1:-fork-new} in
+  fork-new)
+    scene=keys-navigator-fork-new world=keys-navigator-fork-new
+    recorded=/private/tmp/tuidiff-keys-nav/project ;;
+  group)
+    scene=keys-shared-new-navigator world=keys-shared-new
+    recorded=/private/tmp/tuidiff-shared-sessions/project ;;
+  *) printf 'Usage: %s [fork-new|group]\n' "$0" >&2; exit 2 ;;
+esac
+out=$(mktemp -d "target/$scene.XXXXXX")
+export TUIDIFF_WORKSPACE="$PWD/$out/project"
+export TUIDIFF_WORLD="$PWD/e2e/worlds/$world.json" TUIDIFF_SCENARIO="$PWD/e2e/scenarios/$scene.tuid"
 printf 'Captures: %s\n' "$out"
 # Create requests contain the physical project path, including on Linux.
 mkdir -p "$TUIDIFF_WORKSPACE"
 physical=$(cd "$TUIDIFF_WORKSPACE" && pwd -P)
-recorded=/private/tmp/tuidiff-keys-nav/project
 if [[ "$physical" != "$recorded" ]]; then
   python3 - "$TUIDIFF_WORLD" "$out/world.json" "$recorded" "$physical" <<'PYTHON'
 from pathlib import Path

@@ -57,7 +57,7 @@ pub struct Client {
     lease_registration: tokio::sync::Mutex<()>,
     etags: Mutex<HashMap<Url, (HeaderValue, Value)>>,
     capabilities: OnceCell<Value>,
-    unanswered_creates: Mutex<HashMap<String, Value>>,
+    unanswered_creates: Mutex<HashMap<String, String>>,
 }
 
 impl Client {
@@ -326,37 +326,32 @@ impl Client {
         &self,
         body: &SessionCreateRequest,
     ) -> Result<SessionCreated, Error> {
-        serde_json::from_value(self.create_session_with_options(body).await?)
-            .map_err(|_| Error::Decode)
+        serde_json::from_value(self.create_session_resuming(body).await?).map_err(|_| Error::Decode)
     }
 
-    /// Send launch options supported by the session creation route.
-    pub async fn create_session_with_options(
+    /// Keep the resume workspace and cursor in the create response.
+    pub async fn create_session_resuming(
         &self,
-        body: &impl serde::Serialize,
+        body: &SessionCreateRequest,
     ) -> Result<Value, Error> {
-        let mut body = serde_json::to_value(body).map_err(|_| Error::Decode)?;
-        let proposed = body
-            .as_object_mut()
-            .and_then(|object| object.remove("idempotency_key"));
-        let options = body.to_string();
+        let mut body = body.clone();
+        let proposed = body.idempotency_key.take();
+        let options = serde_json::to_string(&body).map_err(|_| Error::Decode)?;
         let held = self
             .unanswered_creates
             .lock()
             .map_err(|_| Error::Decode)?
             .remove(&options);
-        if let Some(key) = held.or(proposed) {
-            body["idempotency_key"] = key;
-        }
+        body.idempotency_key = held.or(proposed);
         let req = self
             .request(Method::POST, "/v1/sessions?include=resume")
             .json(&body);
         let result = self.json(req, COLD_WAIT).await;
         if result.is_err()
-            && !body["idempotency_key"].is_null()
+            && let Some(key) = body.idempotency_key
             && let Ok(mut unanswered) = self.unanswered_creates.lock()
         {
-            unanswered.insert(options, body["idempotency_key"].clone());
+            unanswered.insert(options, key);
         }
         result
     }
@@ -366,14 +361,6 @@ impl Client {
             .get_or_try_init(|| self.json(self.request(Method::GET, "/v1/capabilities"), READ_WAIT))
             .await
             .cloned()
-    }
-
-    pub async fn create_session_with_launch(
-        &self,
-        body: &impl serde::Serialize,
-    ) -> Result<SessionCreated, Error> {
-        serde_json::from_value(self.create_session_with_options(body).await?)
-            .map_err(|_| Error::Decode)
     }
 
     pub async fn runtimes(&self) -> Result<RuntimeList, Error> {

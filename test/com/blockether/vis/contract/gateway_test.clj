@@ -39,6 +39,28 @@
          (sort-by :path)
          vec)))
 
+(defdescribe session-create-contract-test
+  (it "accepts omitted, null, and explicit launch selections"
+      (doseq [body [{}
+                    {"group_id" nil "sources" nil "extensions" nil "tools" nil}
+                    {"group_id" "a77f6591-9e03-448d-8a7f-787ac0d36447"
+                     "sources" ["global" "project" "project"]
+                     "extensions" ["sample"]
+                     "tools" ["sample.read_*"]}
+                    {"sources" [] "extensions" []}
+                    {"extensions" [" -sample " " "] "tools" ["-sample.read_*"]}]]
+        (expect (document/valid-json? "gateway" "session_create_request" body) body)))
+  (it "rejects malformed groups, sources, and selections"
+      (doseq [body [{"group_id" "not-an-id"}
+                    {"group_id" 1}
+                    {"sources" ["unknown"]}
+                    {"sources" [nil]}
+                    {"extensions" ["sample" "-other"]}
+                    {"tools" [" sample.read " " -other.read "]}
+                    {"tools" []}
+                    {"tools" [" "]}]]
+        (expect (not (document/valid-json? "gateway" "session_create_request" body)) body))))
+
 (defdescribe settings-editor-contract-test
              (it "does not advertise raw JSON as a settings editor"
                  (let [editors (get-in (document/schema-document "gateway")
