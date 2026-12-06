@@ -103,6 +103,23 @@ fn project_route(route: &mut Value, fleet: &Value) {
     }
 }
 
+pub(crate) async fn select_model(
+    client: &Client,
+    sid: &str,
+    choice: Option<(&str, &str)>,
+) -> Result<ResultRow, Error> {
+    let mut answer = client.change_session_model(sid, choice).await?;
+    let mut route = if pair(&answer["model"]).is_some() {
+        answer["model"].take()
+    } else {
+        answer["default"].take()
+    };
+    if let Ok(fleet) = client.settings_router(Some(sid), false).await {
+        project_route(&mut route, &fleet);
+    }
+    Ok(ResultRow::Model(route))
+}
+
 pub(crate) async fn refresh_model(client: &Client, sid: &str) -> Result<Value, Error> {
     let mut answer = client.state_session_model(sid).await?;
     if effective(&answer).is_some()

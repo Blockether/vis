@@ -704,7 +704,7 @@ impl TranscriptState {
         query: Option<String>,
     ) -> Option<Effect> {
         if query.is_none()
-            && let Some(retry) = self.pages.retry(&id, after)
+            && let Some(retry) = self.pages.retry(&id, after, revision)
         {
             return Some(retry);
         }

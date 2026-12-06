@@ -807,7 +807,9 @@ pub fn hit(area: Rect, state: &NavigatorState, col: u16, row: u16) -> Option<Hit
 
 fn pointer(state: &mut NavigatorState, pointer: MouseEvent, area: Rect) -> Vec<Effect> {
     let hit = hit(area, state, pointer.column, pointer.row);
-    state.hover = hit;
+    if pointer.kind == MouseEventKind::Moved {
+        state.hover = hit;
+    }
     let Some(hit) = hit else {
         if matches!(pointer.kind, MouseEventKind::Down(_)) {
             state.focused = false;
@@ -835,8 +837,18 @@ fn pointer(state: &mut NavigatorState, pointer: MouseEvent, area: Rect) -> Vec<E
             }
             match (button, hit) {
                 (MouseButton::Right, Hit::Row(_)) => {
-                    if focused_entry(state).is_some_and(|r| !row_menu_items(state, &r).is_empty()) {
-                        return help(state);
+                    if focused_entry(state).is_some_and(|row| {
+                        matches!(
+                            row.kind,
+                            RowKind::Project
+                                | RowKind::Group { .. }
+                                | RowKind::Section(_)
+                                | RowKind::Session { .. }
+                        )
+                    }) {
+                        return vec![Effect::SidebarMenu {
+                            anchor: pointer.row,
+                        }];
                     }
                 }
                 (MouseButton::Left, Hit::Help) => return help(state),

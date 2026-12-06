@@ -283,31 +283,13 @@ fn serve(port: u16, handle: impl Fn(Request) + Send + Sync + 'static) -> Result<
     Ok(())
 }
 
-fn handle(
-    mut request: Request,
-    replay: bool,
-    f: impl FnOnce(Incoming) -> Result<(Reply, Box<dyn Read + Send>)>,
-) {
+fn handle(mut request: Request, f: impl FnOnce(Incoming) -> Result<(Reply, Box<dyn Read + Send>)>) {
     let result = Incoming::read(&mut request).and_then(f);
     let result = match result {
         Ok((reply, reader)) => match reply.body {
-            Body::Sse { .. } => stream(request, reply.status, reply.headers, reader, replay),
-            Body::Http { data } if replay => {
-                replay_http(request, reply.status, reply.headers, data.as_slice())
-            }
+            Body::Sse { .. } => stream(request, reply.status, reply.headers, reader),
             Body::Http { data } => {
-                let headers = reply
-                    .headers
-                    .into_iter()
-                    .filter_map(|(name, value)| Header::from_bytes(name, value).ok())
-                    .collect();
-                request.respond(Response::new(
-                    StatusCode(reply.status),
-                    headers,
-                    reader,
-                    Some(data.as_slice().len()),
-                    None,
-                ))
+                reply_http(request, reply.status, reply.headers, data.as_slice())
             }
         },
         Err(err) => {
@@ -320,9 +302,8 @@ fn handle(
     }
 }
 
-// Do not reuse a replay connection for concurrent reads and an open stream.
-// The recorder forwards to a gateway, which does not have this constraint.
-fn replay_http(
+// Do not reuse a connection for concurrent reads and an open stream.
+fn reply_http(
     request: Request,
     status: u16,
     headers: Vec<(String, String)>,
@@ -364,16 +345,12 @@ fn stream(
     status: u16,
     headers: Vec<(String, String)>,
     mut reader: Box<dyn Read + Send>,
-    replay: bool,
 ) -> io::Result<()> {
     let mut writer = request.into_writer();
     write!(
         writer,
-        "HTTP/1.1 {status} \r\nTransfer-Encoding: chunked\r\n"
+        "HTTP/1.1 {status} \r\nTransfer-Encoding: chunked\r\nConnection: close\r\n"
     )?;
-    if replay {
-        writer.write_all(b"Connection: close\r\n")?;
-    }
     write_headers(&mut writer, headers)?;
     writer.flush()?;
     let mut buf = [0; 8192];
@@ -594,7 +571,7 @@ pub fn record(port: u16, upstream: &str, token: &str, path: &Path) -> Result<()>
         trigger: None,
     }));
     serve(port, move |request| {
-        handle(request, false, |req| {
+        handle(request, |req| {
             forward(req, &upstream, &token, &client, &record)
         })
     })
@@ -795,7 +772,7 @@ pub fn replay(port: u16, path: &Path, timing: bool) -> Result<()> {
     let map = Mutex::new(map);
     let timeline = Arc::new(ReplayTimeline::default());
     serve(port, move |request| {
-        handle(request, true, |req| {
+        handle(request, |req| {
             let live_key = req.key.retry_key();
             let key = req.key.for_replay(&workspaces);
             let Captured {

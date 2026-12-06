@@ -352,7 +352,7 @@ impl Client {
 
     pub async fn create_session_with_launch(
         &self,
-        body: &serde_json::Value,
+        body: &impl serde::Serialize,
     ) -> Result<SessionCreated, Error> {
         serde_json::from_value(self.create_session_with_options(body).await?)
             .map_err(|_| Error::Decode)

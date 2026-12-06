@@ -28,6 +28,7 @@ use super::{
 
 pub const BROWSER_ID: &str = "navigator/browser";
 pub const METRICS_ID: &str = "navigator/metrics";
+pub const SIDEBAR_MENU_ID: &str = "navigator/sidebar-menu";
 pub const SIDEBAR_HELP_ID: &str = "navigator/help";
 
 fn inner(layout: Layout) -> Rect {
@@ -639,6 +640,12 @@ pub fn help() -> Request {
         intent: Intent::Help(rows.into_iter().map(|(_, _, command)| command).collect()),
         modal,
     }
+}
+
+pub fn sidebar_menu() -> Request {
+    let mut request = help();
+    request.modal.id = SIDEBAR_MENU_ID.into();
+    request
 }
 
 pub fn search_project(projects: &[Value]) -> Request {

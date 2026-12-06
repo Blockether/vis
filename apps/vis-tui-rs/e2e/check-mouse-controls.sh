@@ -45,10 +45,11 @@ assert reference == candidate, (reference, candidate)
 print(f"{theme}: exact Activity clipboard payload ({len(reference[0])} bytes)")
 
 reference, candidate = copies("trace-copy", "reference"), copies("trace-copy", "candidate")
-assert len(reference) == 1, reference
+assert len(reference) == 3 and reference[0] == reference[1], reference
+assert reference[2] == b"The answer is four.", reference
 for section in (b"RAW EXECUTION", b"CODE", b"RESULT", b"ACTIVITY", b"The answer is four."):
     assert section in reference[0], reference
 assert reference == candidate, (reference, candidate)
-print(f"{theme}: exact trace bubble clipboard payload ({len(reference[0])} bytes)")
+print(f"{theme}: exact trace bubble and double-click line payloads ({len(reference[0])} and {len(reference[2])} bytes)")
 PYTHON
 done

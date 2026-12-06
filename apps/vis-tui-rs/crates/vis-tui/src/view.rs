@@ -150,6 +150,13 @@ impl Features for PromptView<'_> {
             _ => false,
         }
     }
+    fn overlay_preserves_panes(&self) -> bool {
+        self.runtime
+            .dialogs
+            .top()
+            .is_some_and(|modal| modal.id == navigator::modal::SIDEBAR_MENU_ID)
+    }
+
     fn keeps_foreground_under_overlay(&self) -> bool {
         self.runtime.dialogs.top().is_some_and(|modal| {
             modal.id == "live-controls"
@@ -332,6 +339,19 @@ impl Features for PromptView<'_> {
             Slot::Overlay => {
                 let runtime = &mut self.runtime;
                 let metrics = runtime.dialogs.metrics;
+                let app_editor = runtime
+                    .dialogs
+                    .top()
+                    .is_some_and(|m| m.id == shell::app_field::ID);
+                if runtime.global_app.view.is_some() && (!runtime.dialogs.is_active() || app_editor)
+                {
+                    use crate::apps::{self, AppsMsg};
+                    apps::update(&mut runtime.global_app, AppsMsg::Resize { area, metrics });
+                    apps::render(area, buf, &runtime.global_app, palette);
+                    if !app_editor {
+                        return apps::cursor(area, &runtime.global_app);
+                    }
+                }
                 if runtime
                     .dialogs
                     .top()
@@ -339,11 +359,17 @@ impl Features for PromptView<'_> {
                 {
                     return runtime.paint_session_app(area, buf, palette, self.now_ms);
                 }
-                if runtime.global_app.view.is_some() && !runtime.dialogs.is_active() {
-                    use crate::apps::{self, AppsMsg};
-                    apps::update(&mut runtime.global_app, AppsMsg::Resize { area, metrics });
-                    apps::render(area, buf, &runtime.global_app, palette);
-                    return apps::cursor(area, &runtime.global_app);
+                if app_editor {
+                    if runtime
+                        .dialogs
+                        .layers()
+                        .any(|m| m.id == shell::session_apps::ID)
+                    {
+                        runtime.paint_session_app(area, buf, palette, self.now_ms);
+                    }
+                    runtime.painted = dialogs::render_top(area, buf, &runtime.dialogs, palette)
+                        .unwrap_or_default();
+                    return runtime.painted.cursor;
                 }
                 let help_on_top = runtime.dialogs.top().is_some_and(|m| m.id == "help");
                 let painted = if help_on_top {

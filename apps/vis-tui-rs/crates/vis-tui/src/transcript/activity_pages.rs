@@ -94,12 +94,13 @@ impl ActivityWindows {
         Some(next.effect(id))
     }
 
-    pub fn retry(&mut self, id: &str, after: u64) -> Option<Effect> {
+    pub fn retry(&mut self, id: &str, after: u64, revision: Option<u64>) -> Option<Effect> {
         let failed = self.failed.get(id)?;
         if !self.walks.contains_key(id) || failed.after != after {
             return None;
         }
-        let failed = self.failed.remove(id)?;
+        let mut failed = self.failed.remove(id)?;
+        failed.revision = revision;
         let effect = failed.clone().effect(id);
         self.pending.insert(id.into(), failed);
         Some(effect)

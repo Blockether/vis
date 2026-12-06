@@ -72,6 +72,7 @@ pub struct Runtime {
     pub(crate) session_app: Option<super::session_apps::SessionApp>,
     pub(super) live_control: Option<super::live_keys::LiveControl>,
     pub global_app: crate::apps::AppsState,
+    pub(super) app_field: Option<super::app_field::Field>,
     pub(super) log_search_request: u64,
     pub live_band_area: Option<Rect>,
     pub agents: Vec<Agent>,
@@ -466,6 +467,16 @@ impl Runtime {
             }
         }
         let msg = match event {
+            Event::Key(key)
+                if key.kind != crossterm::event::KeyEventKind::Release
+                    && key.code == KeyCode::Char('h')
+                    && key.modifiers == KeyModifiers::CONTROL
+                    && self.dialogs.top().is_some_and(|modal| {
+                        modal.id == crate::navigator::modal::SIDEBAR_MENU_ID
+                    }) =>
+            {
+                Some(DialogsMsg::Key(Key::Escape))
+            }
             Event::Key(key) => Key::from_terminal(key).map(DialogsMsg::Key),
             Event::Paste(text) => Some(DialogsMsg::Key(Key::Paste(text))),
             Event::Mouse(mouse) => {
@@ -512,7 +523,7 @@ impl Runtime {
                     dialogs::Effect::QueryChanged { id, query }
                         if id == super::attachment_keys::ID =>
                     {
-                        self.attachment_query(query);
+                        self.file_query(query);
                     }
                     dialogs::Effect::CustomKey { id, key } if id == "help" => self.help_key(key),
                     dialogs::Effect::CustomKey { id, key } if id == media::gallery::ID => {
@@ -602,13 +613,17 @@ impl Runtime {
         let Some(session) = app.active_session() else {
             return Input::default();
         };
-        self.artifact_request_id = self.artifact_request_id.wrapping_add(1);
         Input {
-            requests: vec![Feature::InspectArtifacts {
-                sid: session.id.clone(),
-                request_id: self.artifact_request_id,
-            }],
+            requests: vec![self.inspect_request(session.id.clone())],
             ..Input::default()
+        }
+    }
+
+    pub(super) fn inspect_request(&mut self, sid: String) -> Feature {
+        self.artifact_request_id = self.artifact_request_id.wrapping_add(1);
+        Feature::InspectArtifacts {
+            sid,
+            request_id: self.artifact_request_id,
         }
     }
 
@@ -741,11 +756,7 @@ impl Runtime {
                             .extend(self.prompt.remove(id.into(), self.now_ms).messages);
                     }
                     if let Some(sid) = sid {
-                        self.artifact_request_id = self.artifact_request_id.wrapping_add(1);
-                        input.requests.push(Feature::InspectArtifacts {
-                            sid,
-                            request_id: self.artifact_request_id,
-                        });
+                        input.requests.push(self.inspect_request(sid));
                     }
                 }
                 InspectorAction::Open(row) if row.source == Source::Produced => {
@@ -1390,6 +1401,20 @@ mod artifact_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sidebar_menu_closes_on_its_help_key() {
+        let mut runtime = Runtime::default();
+        runtime.navigator.focused = true;
+        runtime.open_navigator_modal(crate::navigator::modal::sidebar_menu());
+        runtime.overlay_input(
+            Event::Key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::CONTROL)),
+            0,
+        );
+        assert!(runtime.dialogs.top().is_none());
+        assert!(runtime.navigator_intents.is_empty());
+        assert!(runtime.navigator.focused);
+    }
 
     #[test]
     fn find_owns_emacs_keys_and_clears_on_abort() {

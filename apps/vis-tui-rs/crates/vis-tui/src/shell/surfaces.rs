@@ -494,6 +494,12 @@ impl Runtime {
                         .push(self.scoped_create(Some(root), Some(project), group, None));
                 }
                 Help { open: true } => self.open_sidebar_modal(modal::help()),
+                SidebarMenu { anchor } => self.open_navigator_modal_in(
+                    modal::sidebar_menu(),
+                    Some(dialogs::Region {
+                        anchor_row: Some(anchor),
+                    }),
+                ),
                 _ => {}
             }
         }
@@ -614,6 +620,9 @@ impl Runtime {
     }
 
     pub fn finish_dialog(&mut self, id: &str, result: DialogResult) -> Input {
+        if id == super::app_field::ID {
+            return self.finish_app_text(result);
+        }
         if id == super::session_apps::PICKER {
             return self.finish_session_app_picker(result);
         }
@@ -1310,6 +1319,9 @@ impl Runtime {
                     .active_session()
                     .is_some_and(|session| session.id == sid) =>
             {
+                if self.dialogs.is_active() {
+                    return Input::default();
+                }
                 self.show_inspector(app, result);
                 Input {
                     repaint: true,

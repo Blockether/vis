@@ -172,7 +172,7 @@ impl Runtime {
         }
     }
 
-    pub(super) fn attachment_query(&mut self, query: String) {
+    pub(super) fn file_query(&mut self, query: String) {
         if let Some(files) = &self.file_picker {
             let items = attachments::typed_path_items(
                 Some(&files.capability),

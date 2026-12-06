@@ -61,6 +61,9 @@ pub enum Effect {
     Help {
         open: bool,
     },
+    SidebarMenu {
+        anchor: u16,
+    },
     Settings(menu::Target),
     Metrics {
         session: String,
