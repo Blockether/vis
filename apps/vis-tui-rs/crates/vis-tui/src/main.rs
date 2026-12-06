@@ -15,7 +15,7 @@ use vis_tui::{
         clipboard::{self, Multiplexer},
         keymap::Action as PromptAction,
     },
-    diagnostic, network,
+    diagnostic, dialogs, network,
     shell::{
         self, Effect as ShellEffect, ShellMsg, ShellState, compose::Prompt, header, hit::Action,
         layout::Slot,
@@ -185,7 +185,16 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                             Some(Message::Scheme(new.scheme()))
                         } else { None }
                     }
-                    Some(terminal::InputEvent::Terminal(event)) => {
+                    Some(terminal::InputEvent::Terminal(event)) => if let Some(picks) = voice::recording_input(
+                        &mut host.dialogs,
+                        host.frame.dialog,
+                        &event,
+                        || prompt.editor.keymap().chord("play-recording").unwrap_or_default(),
+                    ) {
+                        inputs.extend(picks.into_iter().map(Message::Voice));
+                        repaint = true;
+                        None
+                    } else {
                         let effects = shell::update(&mut host, ShellMsg::Input(event));
                         let mut message = None;
                         for effect in effects {
@@ -214,6 +223,12 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                             match verb {
                                                 PromptAction::Verb(verb) if verb == "show-sessions" => {
                                                     host.session_picker = !host.session_picker;
+                                                }
+                                                PromptAction::Verb(verb) => {
+                                                    let binding = prompt.editor.keymap().chord(&verb).unwrap_or_default();
+                                                    if let Some(message) = app.voice_action(&verb, &binding) {
+                                                        inputs.push(Message::Voice(message));
+                                                    }
                                                 }
                                                 _ => {}
                                             }
@@ -252,7 +267,11 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                 for effect in update.effects {
                     if requests.send(network::Request::Effect(effect)).await.is_err() { break; }
                 }
+                for effect in update.voice {
+                    if requests.send(network::Request::Voice(effect)).await.is_err() { break; }
+                }
             }
+            repaint |= voice::sync_recording_modal(&mut host.dialogs, app.voice.picker());
             prompt.sync(&app);
             if sync_theme || old_theme != app.theme().name {
                 terminal::set_theme(&mut tty, app.theme(), auto, background_polled)?;
@@ -298,6 +317,7 @@ fn paint(
 ) -> io::Result<()> {
     let mut meta = None;
     terminal::paint(tty, |frame| {
+        dialogs::update(&mut host.dialogs, dialogs::DialogsMsg::Resize(frame.area()));
         meta = Some(view::draw(frame, app, host, &prompt.editor, clock_ms()));
     })?;
     if let Some(meta) = meta {

@@ -37,6 +37,7 @@ pub struct ShellState {
     pub pointer: Option<Position>,
     pub session_picker: bool,
     pub frame: FrameMeta,
+    pub dialogs: crate::dialogs::DialogsState,
 }
 
 #[derive(Debug, Default)]
@@ -44,6 +45,7 @@ pub struct FrameMeta {
     pub layout: Layout,
     pub hits: HitMap,
     pub cursor: Option<Position>,
+    pub dialog: Option<crate::dialogs::Painted>,
     pub overlay_active: bool,
     pub sidebar_active: bool,
     pub panel_active: bool,
@@ -347,6 +349,7 @@ pub fn render(
         layout,
         hits,
         cursor,
+        dialog: None,
         overlay_active: overlay,
         sidebar_active: side,
         panel_active: panel_open,
