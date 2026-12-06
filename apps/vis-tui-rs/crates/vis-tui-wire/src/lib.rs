@@ -18,5 +18,5 @@ pub mod model {
 }
 
 pub use client::{Attachment, Client, Error};
-pub use session_state::ActivityExport;
+pub use session_state::{ActivityExport, VIEW_LOG_SEARCH_PAGE_SIZE};
 pub use target::Target;

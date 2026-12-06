@@ -11,7 +11,7 @@ use crate::{
     },
     network::{Feature, FeatureReply},
     settings::{self, SettingsMsg, startup},
-    state::{App, SessionState},
+    state::{App, Message, SessionState},
 };
 
 use super::runtime::{Input, Runtime};
@@ -505,8 +505,41 @@ impl Runtime {
             FeatureReply::FormAnswered {
                 sid,
                 id,
-                accepted: true,
-            } => self.live_input(&sid, crate::live_views::LiveViewsMsg::FormClose(id)),
+                accepted,
+                errors,
+                notice,
+            } => {
+                let mut input = if accepted {
+                    Input {
+                        messages: vec![Message::Session {
+                            id: sid,
+                            action: crate::state::SessionMsg::View(crate::state::ViewMsg::Close {
+                                id,
+                                result: serde_json::Value::Null,
+                            }),
+                        }],
+                        repaint: true,
+                        ..Input::default()
+                    }
+                } else if let Some(errors) = errors {
+                    self.live_input(
+                        &sid,
+                        crate::live_views::LiveViewsMsg::FormErrors { id, errors },
+                    )
+                } else {
+                    Input::default()
+                };
+                if let Some(text) = notice {
+                    input.messages.push(Message::TimedNotice {
+                        text: text.into(),
+                        level: "error",
+                        ttl_ms: 8000,
+                        now_ms: crate::clock::now_ms(),
+                    });
+                    input.repaint = true;
+                }
+                input
+            }
             FeatureReply::Media(Some(message)) => {
                 crate::media::update(&mut self.media, message);
                 Input {

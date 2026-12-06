@@ -591,6 +591,28 @@ fn check_cancel_returns_owned_queue(event_first: bool) {
 }
 
 #[test]
+fn input_view_events_keep_the_form_out_of_the_live_panes() {
+    let mut app = App::new(None);
+    app.reduce(Message::Opened(row("s")));
+    push(
+        &mut app,
+        json!({"type":"view.open","seq":1,"kind":"input","view_id":"ask","view":{"id":"ask"}}),
+        1,
+    );
+    let views = &app.active_session().unwrap().views;
+    assert!(views.live.is_empty());
+    assert_eq!(views.input[0]["id"], "ask");
+    app.reduce(Message::Session {
+        id: "s".into(),
+        action: SessionMsg::View(ViewMsg::Close {
+            id: "ask".into(),
+            result: Value::Null,
+        }),
+    });
+    assert!(app.active_session().unwrap().views.input.is_empty());
+}
+
+#[test]
 fn repair_cannot_restore_a_closed_view_or_a_drained_queue_row() {
     let mut app = App::new(None);
     let initial = app.reduce(Message::Opened(row("s")));

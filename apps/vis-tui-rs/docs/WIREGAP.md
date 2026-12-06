@@ -97,7 +97,7 @@ or a session notice; silent best-effort reads and writes are called out below.
 | GET `/v1/sessions/:sid/turns/:tid/attachments` | `client.clj:1477` | `session_state.rs:357` | Sends `transcription_only=true`; neither the current refresh path nor Rust exposes the optional attachment `id` filter. |
 | GET `/v1/sessions/:sid/turns/:tid/attachments/:aid` | `client.clj:1487` | `client/media.rs:33` | Rust accepts 206; reference direct byte read returns data on 200 only. See the iteration download row. |
 | GET `/v1/sessions/:sid/tasks/:task-id` | `client.clj:2136` | `session_state.rs:108`, `network.rs`, `state/session.rs` | After a cancel refusal the task dock reads the task, reconciles only an unchanged row, and waits for SSE on acceptance (`state.clj:4229–4272`). |
-| GET `/v1/sessions/:sid/tasks/:task-id/log` | `client.clj:2131` | `session_state.rs:173` | Reads the `lines` payload. Rust opens “Task output” and shows a generic request error on failure. |
+| GET `/v1/sessions/:sid/tasks/:task-id/log` | `client.clj:2131` | `session_state.rs:173` | Reads the `lines` payload. Rust opens the full-screen task log. On failure it shows the read error in place of output. |
 | POST `/v1/sessions/:sid/tasks/:task-id/cancel` | `client.clj:2126` | `session_state.rs:162` | No request body. A refusal or failed write triggers the task-state read; a successful receipt leaves settlement to SSE (`state.clj:4229–4272`). |
 | GET `/v1/sessions/:sid/suggest` | `client.clj:2722` | `composer.rs`, `network.rs`, `shell/attachments.rs` | Attach Files reads up to 1,000 ranked workspace files (`file_picker.clj:13–21`, `attachment_intake.clj:154–158`). The inline composer suggestions are separate. |
 | GET `/v1/fs` | `client.clj:2730` | `navigator.rs:255` | Sends `path`. The folder picker handles a missing listing as a read failure. |
@@ -105,8 +105,8 @@ or a session notice; silent best-effort reads and writes are called out below.
 | GET `/v1/sessions/:sid/views/input` | `client.clj:1520` | `session_state.rs:276` | Uses the `requests` array. Failed bootstrap reads do not abort the transcript load. |
 | GET `/v1/sessions/:sid/views/live` | `client.clj:1528`, `client.clj:1537`, `client.clj:1547` | `session_state.rs:212` | Rust bootstrap asks for summaries. The session Apps picker and its `placement=attachment` read belong to keygap4 (a31). |
 | GET `/v1/sessions/:sid/views/live/:view-id` | `client.clj:1556` | `apps.rs:20` | Wire API supports `since`; production repair still requests the whole view and does not apply the delta envelope here. |
-| GET `/v1/sessions/:sid/views/live/:view-id/log` | `client.clj:1626` | `session_state.rs:201` | Rust sends `node`, `from`, and `query`, but does not send the reference page `limit`. It shows “Cannot search the log” on failure. |
-| POST `/v1/sessions/:sid/views/:view-id/actions` | `client.clj:1610`, `client.clj:1640` | `session_state.rs:184` | The normal view action sends the operator action map. The separate app action API preserves a refused body but is not connected to attached app editors. |
+| GET `/v1/sessions/:sid/views/live/:view-id/log` | `client.clj:1626` | `session_state.rs:201` | Both clients send `node`, `from`, `limit=200`, and `query`. The viewer shows “Could not read log. Enter to retry.” on failure. |
+| POST `/v1/sessions/:sid/views/:view-id/actions` | `client.clj:1610`, `client.clj:1640` | `session_state.rs:184` | The view action sends the operator action map. Form submit and cancel refusals keep the form open, with field messages or a fixed error toast. Both clients treat a missing form (HTTP 404) as closed. |
 | GET `/v1/apps` | `client.clj:1569` | `apps.rs:12`, `network.rs:395` | Reads global app summaries on fleet connect and after fleet elision, as in `screen.clj:3213`. Keeps held bodies; drops entries absent from the returned list. |
 | GET `/v1/apps/:view-id` | `client.clj:1556` | `apps.rs:29`, `network.rs:625` | The global app overlay reads a summary or repairs a gap; tries a delta from the held seq, then reads the whole view if the delta does not fit (`app_surface.clj:2639`). Failed gap reads wait 2000 ms. |
 | POST `/v1/apps/:view-id/actions` | `client.clj:1621` | `apps.rs:43`, `shell/global_apps.rs:69` | The Apps picker opens a global overlay with no session. Connect, controls, draft, and submit actions carry the same receipt and refusal data as `app_surface.clj:2697` and `:2899`. |
@@ -250,16 +250,17 @@ move hints between full polls.
 
 ## Error presentation
 
-A refused submit keeps the gateway text in the failed answer and restores the
-submitted draft only if the editor is still empty. Activity export and view
-interrupt use error toasts. Log search keeps the current page with an inline
-retry message. Task output failure opens the task log with a line that says why
-it could not read the output. Form answer failure keeps the form open without
-showing its submitted values.
+A refused turn submit keeps the gateway text in the failed answer and restores
+the draft only if the editor is still empty. Activity export refusal uses an
+error toast. Log search keeps the current page with an inline retry message.
+Task output failure opens the full task log with a read error. A refused form
+stays open. The form shows field validation in place, or a fixed submit or cancel
+failure toast. The toast does not include the answer or the HTTP error body.
 
-Open: the settings, media, navigator and startup error surfaces still need a
-reference review. Activity export failure matches in both themes. Form field
-validation and the view interrupt and log search errors need replay checks.
+Open: settings, media, navigator and startup errors still need a reference
+review. The reference has a view-interrupt failure toast, but Esc closes the
+explicit viewer before it reaches the handler that arms the stop. The live view
+replay proves the close path, not an interrupt request or its error toast.
 
 ## Attach v2 boundary
 
@@ -337,13 +338,18 @@ The full-screen task log shows `Could not read the output: gateway HTTP 503`.
 The log keeps the reference's tail controls and reads again once a second.
 `error-activity-export` opens a retained Activity, refuses the whole-history
 copy with HTTP 503, and checks the error toast without writing the clipboard.
+`error-form` replays a form open, a submit HTTP failure, field validation on
+the next submit, and a cancel HTTP failure. All three leave the form open.
+`error-live-view` opens a background task's viewer, returns HTTP 503 for
+Search, and captures the error, return to the viewer, and close.
 
 From `apps/vis-tui-rs`, run both clients for all replay scenes:
 
 ```sh
 CARGO_BUILD_JOBS=4 nice -n 10 cargo build -p tuidiff -p vis-tui
 out=$(mktemp -d)
-for scene in empty session interaction fleet-global-app reconnect error-submit error-task-log error-activity-export; do
+for scene in empty session interaction fleet-global-app reconnect error-submit \
+             error-task-log error-activity-export error-form error-live-view; do
   mode=session
   world=$scene
   timing=1
@@ -352,6 +358,7 @@ for scene in empty session interaction fleet-global-app reconnect error-submit e
     session) timing=0 ;;
     interaction) world=session; timing=0 ;;
     error-activity-export) timing=0 ;;
+    error-form|error-live-view) mode=live-motion ;;
   esac
   export TUIDIFF_WORLD="e2e/worlds/$world.json"
   export TUIDIFF_SCENARIO="e2e/scenarios/$scene.tuid"

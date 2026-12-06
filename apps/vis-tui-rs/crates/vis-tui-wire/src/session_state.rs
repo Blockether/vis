@@ -9,6 +9,9 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use std::time::Duration;
 
+/// Number of retained log matches per search page.
+pub const VIEW_LOG_SEARCH_PAGE_SIZE: usize = 200;
+
 pub(crate) fn path(session: &str, suffix: &str) -> String {
     format!("/v1/sessions/{}{suffix}", encoded(session))
 }
@@ -278,7 +281,7 @@ impl Client {
                 &path(sid, &format!("/views/live/{}/log", encoded(id))),
             )
             .query(&[("node", node), ("query", query)])
-            .query(&[("from", from)]),
+            .query(&[("from", from), ("limit", VIEW_LOG_SEARCH_PAGE_SIZE)]),
             READ_WAIT,
         )
         .await

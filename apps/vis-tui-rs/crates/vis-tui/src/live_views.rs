@@ -119,7 +119,7 @@ impl Pane {
         text(&self.view["id"])
     }
     pub fn dormant(&self) -> bool {
-        self.settlement.is_some() && !self.reopened
+        self.settlement.is_some() && !self.reopened && !self.viewer
     }
     pub fn placement(&self) -> &str {
         self.view["placement"].as_str().unwrap_or("inline")
@@ -366,6 +366,8 @@ pub enum LiveViewsMsg {
     },
     Minimize(String),
     Restore(String),
+    OpenViewer(String),
+    CloseViewer(String),
     Reopen(String),
     Expand {
         id: String,
@@ -411,7 +413,10 @@ pub enum LiveViewsMsg {
     LogSearchClose(String),
     FormOpen(Value),
     FormKey(form::FormKey),
-    FormErrors(form::Values),
+    FormErrors {
+        id: String,
+        errors: form::Values,
+    },
     FormClose(String),
     Panel(PanelState),
     Tick(i64),
@@ -462,14 +467,34 @@ pub fn update(state: &mut LiveViewsState, msg: LiveViewsMsg) -> Vec<Effect> {
                 pane.retarget_scenes(state.now_ms);
             }
         }
+        Msg::OpenViewer(id) => {
+            for pane in &mut state.panes {
+                pane.viewer = pane.id() == id;
+                pane.log_search = None;
+                if pane.viewer {
+                    pane.minimized = false;
+                }
+            }
+        }
+        Msg::LogSearchOpen { id, node } => {
+            update(state, Msg::OpenViewer(id.clone()));
+            if let Some(pane) = state.panes.iter_mut().find(|pane| pane.id() == id) {
+                pane.log_search = Some(LogSearch {
+                    node_id: node,
+                    ..LogSearch::default()
+                });
+            }
+        }
         Msg::FormOpen(form) => state.form = Some(form::FormState::new(form)),
         Msg::FormClose(id) => {
             if state.form.as_ref().is_some_and(|f| f.id() == id) {
                 state.form = None;
             }
         }
-        Msg::FormErrors(errors) => {
-            if let Some(form) = &mut state.form {
+        Msg::FormErrors { id, errors } => {
+            if let Some(form) = &mut state.form
+                && form.id() == id
+            {
                 form.set_errors(errors);
             }
         }
@@ -493,7 +518,6 @@ pub fn update(state: &mut LiveViewsState, msg: LiveViewsMsg) -> Vec<Effect> {
                 | Msg::StopKey { id, .. }
                 | Msg::LogFillStarted { id, .. }
                 | Msg::LogFilled { id, .. }
-                | Msg::LogSearchOpen { id, .. }
                 | Msg::LogSearchQuery { id, .. }
                 | Msg::LogSearchRequest { id, .. }
                 | Msg::LogSearchLoaded { id, .. }
@@ -501,6 +525,7 @@ pub fn update(state: &mut LiveViewsState, msg: LiveViewsMsg) -> Vec<Effect> {
                 | Msg::LogSearchClose(id)
                 | Msg::Minimize(id)
                 | Msg::Restore(id)
+                | Msg::CloseViewer(id)
                 | Msg::Reopen(id)
                 | Msg::ArmStop(id) => id,
                 _ => unreachable!(),
@@ -526,6 +551,10 @@ fn pane_message(pane: &mut Pane, msg: LiveViewsMsg) -> Vec<Effect> {
             pane.stop = None;
         }
         Msg::Restore(_) => pane.minimized = false,
+        Msg::CloseViewer(_) => {
+            pane.viewer = false;
+            pane.log_search = None;
+        }
         Msg::Reopen(_) => pane.reopen(),
         Msg::ArmStop(_) if pane.settlement.is_none() => {
             pane.minimized = false;
@@ -561,12 +590,6 @@ fn pane_message(pane: &mut Pane, msg: LiveViewsMsg) -> Vec<Effect> {
         Msg::LogFilled {
             request_id, page, ..
         } => pane.log_filled(request_id, page.as_ref()),
-        Msg::LogSearchOpen { node, .. } => {
-            pane.log_search = Some(LogSearch {
-                node_id: node,
-                ..LogSearch::default()
-            })
-        }
         Msg::LogSearchClose(_) => pane.log_search = None,
         Msg::LogSearchQuery { query, .. } => {
             if let Some(search) = &mut pane.log_search {

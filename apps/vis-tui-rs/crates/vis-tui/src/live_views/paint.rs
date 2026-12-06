@@ -6,7 +6,7 @@ use super::{
 };
 use ratatui::{
     buffer::Buffer,
-    layout::Rect,
+    layout::{Position, Rect},
     style::{Color, Modifier},
 };
 use vis_tui_theme::{Palette, contrast_ratio};
@@ -37,6 +37,7 @@ pub enum Action {
 #[derive(Clone, Debug, Default)]
 pub struct PaintResult {
     pub rows: Option<(u16, u16)>,
+    pub cursor: Option<Position>,
     pub hits: Vec<Hit>,
     pub view_id: Option<String>,
     pub plan: Option<layout::Plan>,
@@ -280,6 +281,7 @@ pub fn paint_row(
     }
     s.fill(left + 1, y, inner, row.paper_ink);
     let cols = inner.saturating_sub(3);
+    let mut search_hit = None;
     match &row.body {
         Body::Sections { top } => {
             if cols < 2 {
@@ -370,14 +372,7 @@ pub fn paint_row(
                 s.segments(left + 2, y, x.saturating_sub(left + 3), &row.segments);
                 s.write(x, y, " Search ", ("button-fg", "button-bg", NO));
                 if let Some(anchor) = &row.anchor {
-                    push_hit(
-                        hits,
-                        x,
-                        y,
-                        8,
-                        id,
-                        Action::Row(Control::SearchLog(anchor.node_id.clone())),
-                    );
+                    search_hit = Some((x, &anchor.node_id));
                 }
             } else {
                 s.segments(left + 2, y, cols, &row.segments);
@@ -390,6 +385,17 @@ pub fn paint_row(
             _ => cols,
         };
         push_hit(hits, left + 2, y, w, id, Action::Row(action.clone()));
+    }
+    if let Some((x, node)) = search_hit {
+        // The Search button takes priority over the log row's disclosure.
+        push_hit(
+            hits,
+            x,
+            y,
+            8,
+            id,
+            Action::Row(Control::SearchLog(node.clone())),
+        );
     }
 }
 
@@ -546,7 +552,7 @@ pub fn band(
     };
     let panes: Vec<_> = panes
         .iter()
-        .filter(|p| !p.dormant() && p.placement() != "panel")
+        .filter(|p| !p.dormant() && (p.viewer || p.placement() != "panel"))
         .collect();
     let Some((&front, others)) = panes.split_last() else {
         return PaintResult::default();
@@ -749,27 +755,35 @@ pub fn band(
         } else {
             &search.query
         };
-        s.fill_rgb(
-            left + 1,
-            top + 1,
-            body_w.saturating_sub(1),
-            s.color(DEFAULT_FG),
-            s.color("input-field-bg"),
-        );
+        s.fill(left + 2, top + 1, body_w.saturating_sub(3), DEFAULT_FG);
+        s.write(left + 2, top + 1, "> ", (HINT, BG, NO));
+        let query_width = body_w.saturating_sub(6);
+        let is_empty = search.query.is_empty();
+        let shown = if is_empty {
+            ellipsize(query, query_width)
+        } else {
+            let mut used = 0;
+            let mut from = query.len();
+            let graphemes: Vec<_> = graphemes(query).collect();
+            for (part, cells) in graphemes.into_iter().rev() {
+                if used + cells >= query_width {
+                    break;
+                }
+                used += cells;
+                from -= part.len();
+            }
+            query[from..].into()
+        };
         s.write(
-            left + 2,
+            left + 4,
             top + 1,
-            &ellipsize(query, body_w.saturating_sub(3)),
-            (
-                if search.query.is_empty() {
-                    HINT
-                } else {
-                    DEFAULT_FG
-                },
-                "input-field-bg",
-                NO,
-            ),
+            &shown,
+            (if is_empty { HINT } else { DEFAULT_FG }, BG, NO),
         );
+        result.cursor = Some(Position::new(
+            (left + 4 + if is_empty { 0 } else { width(&shown) }) as u16,
+            (top + 1) as u16,
+        ));
     }
     region.rule(&mut s, region.foot, None);
     if hint_rule > sep {

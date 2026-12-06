@@ -134,6 +134,8 @@ pub enum FeatureReply {
         sid: String,
         id: String,
         accepted: bool,
+        errors: Option<live_views::form::Values>,
+        notice: Option<&'static str>,
     },
     ActivityExport(Result<String, String>),
     LiveRepair {
@@ -266,20 +268,44 @@ impl Feature {
                     }
                 }
                 live_views::Effect::Answer { id, answer } => {
+                    let cancelling = matches!(answer, live_views::form::Answer::Cancel);
                     let body = match answer {
                         live_views::form::Answer::Submit(values) => {
                             json!({"action":"submit", "values":values})
                         }
                         live_views::form::Answer::Cancel => json!({"action":"cancel"}),
                     };
-                    // Keep the form open on a refusal. Do not copy any response
-                    // text that could echo private field values.
-                    let accepted = match client.state_view_action(&sid, &id, &body).await {
-                        Ok(value) => value["is_accepted"] == true,
-                        Err(Error::Status { status, .. }) => status.as_u16() == 404,
-                        Err(_) => false,
+                    let outcome = match client.state_view_action(&sid, &id, &body).await {
+                        Ok(value) => Some(value),
+                        Err(Error::Status { status, .. }) if status.as_u16() == 404 => {
+                            Some(json!({"is_accepted":true}))
+                        }
+                        Err(_) => None,
                     };
-                    FeatureReply::FormAnswered { sid, id, accepted }
+                    let accepted = outcome.as_ref().is_some_and(|o| o["is_accepted"] == true);
+                    // Only the form may display field validation messages. HTTP
+                    // errors can echo input and must not go into a notice.
+                    let errors = (!cancelling).then(|| {
+                        outcome
+                            .as_ref()
+                            .and_then(|o| o["errors"].as_object())
+                            .cloned()
+                            .unwrap_or_default()
+                    });
+                    let notice = if cancelling && !accepted {
+                        Some("Could not cancel the form.")
+                    } else if outcome.is_none() {
+                        Some("Could not submit the form.")
+                    } else {
+                        None
+                    };
+                    FeatureReply::FormAnswered {
+                        sid,
+                        id,
+                        accepted,
+                        errors,
+                        notice,
+                    }
                 }
                 live_views::Effect::SearchLog {
                     id,
