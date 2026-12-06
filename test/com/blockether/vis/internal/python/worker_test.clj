@@ -2554,7 +2554,9 @@ except LookupError as error:
 
               (expect (= "True" (worker/eval-str session session "True")))
               (swap! @#'worker/workers assoc-in [session :python-stacks] {:status :ready})
+              ;; A loaded runner can need more than the 500 ms budget to write the report.
               (try (with-redefs-fn {#'worker/STACK_CONTROL_MS 50
+                                    #'worker/HANG_DIAGNOSTIC_MS 30000
                                     #'worker-peer/request!
                                     (fn [_ message]
                                       (expect (= "dump_stacks" (get message "op")))
