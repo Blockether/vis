@@ -1,0 +1,52 @@
+# Edit a draft, check modal priority, and navigate transcript search.
+wait-text "Scratch pad" 120000
+wait-idle 500
+keys "alpha beta"
+keys C-a C-f C-d C-e M-b
+keys "new "
+wait-text "apha new beta" 15000
+wait-idle 500
+snap edit-word
+keys C-w C-k
+wait-idle 500
+snap edit-kill
+keys C-c
+wait-idle 500
+snap clear-draft
+keys C-x s Backspace
+wait-text "Delete session" 15000
+wait-idle 500
+snap confirm-backspace
+keys n
+wait-idle 500
+keys C-x s Delete
+wait-text "Delete session" 15000
+keys Right BackTab Left
+wait-idle 500
+snap confirm-navigation
+keys C-g
+keys C-x s s
+wait-text "Audit the sample" 15000
+keys "Audit"
+wait-idle 800
+keys Enter
+wait-text "Sample result" 15000
+wait-idle 650
+keys C-x BackTab
+wait-text "ACTIVITY" 15000
+wait-idle 500
+snap reverse-tab-details
+keys C-x Tab
+wait-idle 500
+snap tab-details
+keys C-x b f
+wait-idle 500
+keys "sample"
+wait-idle 500
+snap find-query
+keys C-n C-p Enter M-c Backspace
+wait-idle 500
+snap find-keys
+keys Esc
+wait-idle 500
+snap find-closed

@@ -587,6 +587,7 @@ pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
         TranscriptMsg::Clock(now_ms) => state.clock_ms = now_ms,
         TranscriptMsg::Settle => state.scroll.settle(),
         TranscriptMsg::SetAll(value) => {
+            state.scroll.park(bottom);
             state.folds.set_all(value);
             state.layout(None, true);
         }
@@ -722,19 +723,22 @@ fn render_view(
     }
     if state.find.active {
         let top = state.scroll.displayed(state.bottom());
-        for (i, (point, w)) in state.find.matches.iter().enumerate() {
+        let active = state.find.matches.get(state.find.index)
+            .and_then(|(point, _)| state.lines.bubble_at(point.row).map(|(bubble, _)| bubble));
+        for (point, w) in &state.find.matches {
             if point.row < top || point.row - top >= usize::from(area.height) {
                 continue;
             }
-            let style = if state.find.index == i {
-                Modifier::REVERSED | Modifier::BOLD
-            } else {
-                Modifier::REVERSED
-            };
+            let current = state.lines.bubble_at(point.row)
+                .is_some_and(|(bubble, _)| active == Some(bubble));
             for c in point.col..point.col.saturating_add(*w) {
-                if let Some(cell) = buffer.cell_mut(((x + c) as u16, (y + point.row - top) as u16))
-                {
-                    cell.modifier.insert(style);
+                if let Some(cell) = buffer.cell_mut(((x + c) as u16, (y + point.row - top) as u16)) {
+                    if current {
+                        if let Some(bg) = palette.color("header-active-tab-accent") { cell.bg = bg; }
+                        if let Some(fg) = palette.color("dialog-bg") { cell.fg = fg; }
+                    } else {
+                        cell.modifier.insert(Modifier::REVERSED);
+                    }
                 }
             }
         }
