@@ -734,10 +734,11 @@
             (expect (nil? (:error answer))))))))
 
 (defn- frame-stream
-  ^java.io.BufferedInputStream [& frames]
-  (java.io.BufferedInputStream.
+  ^com.blockether.vis.runtime.FrameReader [& frames]
+  (com.blockether.vis.runtime.FrameReader.
    (java.io.ByteArrayInputStream. (.getBytes ^String (apply str (map #(str % "\n") frames))
-                                             java.nio.charset.StandardCharsets/UTF_8))))
+                                             java.nio.charset.StandardCharsets/UTF_8))
+   (int @#'process/frame-limit)))
 
 (defn- padded-frame
   "Return the JSON object {\"x\" 1} padded with spaces to size bytes."
@@ -747,9 +748,10 @@
 (defdescribe frame-reading
   (it "reads frames that cross the read chunk and keeps the next frame"
       (let [read! @#'process/read-frame!
-            in (frame-stream (padded-frame 10000) "{\"y\":1}")]
+            in (frame-stream (padded-frame 10000) "{\"y\":1}" "{\"z\":1}")]
         (expect (= {"x" 1} (read! in)))
         (expect (= {"y" 1} (read! in)))
+        (expect (= {"z" 1} (read! in)))
         (expect (= :runtime/stopped
                    (try (read! in) (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))))))
   (it "reads a frame of exactly the byte limit and refuses one byte more"

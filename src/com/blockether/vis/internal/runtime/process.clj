@@ -24,8 +24,8 @@
             [com.blockether.vis.internal.session.state-migration :as state-migration]
             [com.blockether.vis.internal.util :as util]
             [com.blockether.vis.internal.workspace.core :as workspace])
-  (:import (java.io BufferedInputStream
-                    ByteArrayOutputStream
+  (:import (com.blockether.vis.runtime FrameReader FrameReader$TooLargeException)
+           (java.io ByteArrayOutputStream
                     Closeable
                     IOException
                     InputStream
@@ -64,33 +64,14 @@
     (fail! :runtime/protocol (str "Invalid runtime protocol frame: " definition ".")))
   value)
 
-(def ^:private ^:const frame-chunk 8192)
-
-(defn- newline-index
-  ^long [^bytes chunk ^long n]
-  (loop [i 0] (cond (= i n) -1 (= 10 (aget chunk i)) i :else (recur (inc i)))))
-
 (defn- read-frame!
-  "Read one newline-terminated frame. It reads in chunks and puts back the bytes after the newline,
-  so a frame near the byte limit does not cost one read call per byte."
-  [^BufferedInputStream in]
-  (let [out (ByteArrayOutputStream.)
-        chunk (byte-array frame-chunk)
-        too-large! #(fail! :runtime/protocol "The runtime frame exceeds the byte limit.")]
-    (loop []
-      (.mark in frame-chunk)
-      (let [n (.read in chunk 0 frame-chunk)]
-        (when (= -1 n) (fail! :runtime/stopped "The runtime worker closed its control connection."))
-        (let [i (newline-index chunk n)]
-          (if (neg? i)
-            (do (when (> (+ (.size out) n) (long frame-limit)) (too-large!))
-                (.write out chunk 0 n)
-                (recur))
-            (do (when (> (+ (.size out) i) (long frame-limit)) (too-large!))
-                (.reset in)
-                (.readNBytes in chunk 0 (inc i))
-                (.write out chunk 0 i)
-                (packages/read-object! (.toByteArray out) "Invalid runtime protocol JSON."))))))))
+  "Read one newline-terminated frame through the connection's FrameReader."
+  [^FrameReader in]
+  (let [frame (try (.next in)
+                   (catch FrameReader$TooLargeException _
+                     (fail! :runtime/protocol "The runtime frame exceeds the byte limit.")))]
+    (when-not frame (fail! :runtime/stopped "The runtime worker closed its control connection."))
+    (packages/read-object! frame "Invalid runtime protocol JSON.")))
 
 (defn- send!
   [{:keys [^SocketChannel socket write-lock]} definition frame]
@@ -463,7 +444,7 @@
           (drain! (.getErrorStream process))
           (let [socket (accept! listener process deadline)
                 context (vreset! resources (assoc context :socket socket))
-                in (BufferedInputStream. (Channels/newInputStream socket))
+                in (FrameReader. (Channels/newInputStream socket) (int frame-limit))
                 context (assoc context :in in)
                 reply (request! context
                                 "hello"

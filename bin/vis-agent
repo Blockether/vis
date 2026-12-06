@@ -1567,7 +1567,7 @@ ensure_source_jail() {
   [[ -f "$lock" || -f "$source_root/src/java/com/blockether/vis/jail/Jail.java" ]] || return 0
   marker="$source_root/target/vis-jail/.source-prepared"
   if [[ -f "$lock" && -f "$marker" && ! "$lock" -nt "$marker" && ! "$source_root/build.clj" -nt "$marker" ]]; then
-    for source in "$source_root"/src/java/com/blockether/vis/jail/*.java; do
+    for source in "$source_root"/src/java/com/blockether/vis/*/*.java; do
       [[ ! "$source" -nt "$marker" ]] || break
     done
     if [[ ! "$source" -nt "$marker" && -f "$source_root/target/vis-jail/com/blockether/vis/jail/Jail.class" ]]; then
