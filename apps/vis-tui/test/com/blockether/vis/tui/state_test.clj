@@ -2363,105 +2363,6 @@
           (state/dispatch [:attach-running-turn "s1" {:id "s1" :status "idle" :queued-turns []}])
           (expect (= :unset @drained))))))
 
-(defn- inert-schedule!
-  "Deterministic stand-in for the real trailing-flush timer.
-
-   Cadence assertions below only care about the SYNCHRONOUS dispatch decisions,
-   so the scheduled trailing flush must never fire on a background thread: the
-   shared `progress-trailing-flush-scheduler` raced them on slow CI hosts and
-   painted an extra (harmless in production, fatal to an `=`) duplicate frame."
-  [_f _delay-ms]
-  (reify
-    java.util.concurrent.Future
-      (cancel [_ _] true)
-      (isCancelled [_] false)
-      (isDone [_] false)
-      (get [_] nil)
-      (get [_ _ _] nil)))
-
-(defdescribe
-  live-progress-rate-test
-  (it "coalesces reasoning redraws to the 80ms frame cadence and flushes lifecycle chunks"
-      (let [make-progress-render-updater
-            @#'state/make-progress-render-updater
-
-            events
-            (atom [])
-
-            now-ms
-            (atom 0)
-
-            update!
-            (make-progress-render-updater #(swap! events conj %) #(long @now-ms) inert-schedule!)]
-
-        (update! [:t0] {:phase :reasoning})
-        (reset! now-ms 79)
-        (update! [:t79] {:phase :reasoning})
-        (reset! now-ms 80)
-        (update! [:t80] {:phase :reasoning})
-        (reset! now-ms 81)
-        (update! [:done] {:phase :iteration-final})
-        (expect (= [[:set-progress-iterations [:t0]] [:set-progress-iterations [:t80]]
-                    [:set-progress-iterations [:done]]]
-                   @events))))
-  (it "content stream CANNOT starve reasoning frames — each phase keeps its own throttle clock"
-      ;; Regression: before the per-phase clocks, every `:content`
-      ;; chunk (which streams per-token alongside `:reasoning`)
-      ;; reset the shared throttle, so after the first reasoning
-      ;; frame landed the bubble froze on "I" / "The" until the
-      ;; terminal `:iteration-final` chunk.
-      (let [make-progress-render-updater
-            @#'state/make-progress-render-updater
-
-            events
-            (atom [])
-
-            now-ms
-            (atom 0)
-
-            update!
-            (make-progress-render-updater #(swap! events conj %) #(long @now-ms) inert-schedule!)]
-
-        ;; First reasoning frame lands.
-        (update! [:r 0] {:phase :reasoning})
-        ;; Content begins streaming per-token, every 10ms.
-        (doseq [t (range 10 80 10)]
-          (reset! now-ms t)
-          (update! [:c (long t)] {:phase :content}))
-        ;; 80ms after the first reasoning frame, a new reasoning
-        ;; chunk MUST dispatch — content traffic must not have
-        ;; reset the reasoning throttle clock.
-        (reset! now-ms 80)
-        (update! [:r 80] {:phase :reasoning})
-        (let [reasoning-events (filterv #(= :r (first (second %))) @events)]
-          (expect (= [[:set-progress-iterations [:r 0]] [:set-progress-iterations [:r 80]]]
-                     reasoning-events)))))
-  (it "content stream is throttled on its own clock and never blocks reasoning"
-      (let [make-progress-render-updater
-            @#'state/make-progress-render-updater
-
-            events
-            (atom [])
-
-            now-ms
-            (atom 0)
-
-            update!
-            (make-progress-render-updater #(swap! events conj %) #(long @now-ms) inert-schedule!)]
-
-        ;; Hammer both streams in lockstep for 200ms.
-        (doseq [t (range 0 201 10)]
-          (reset! now-ms t)
-          (update! [:r (long t)] {:phase :reasoning})
-          (update! [:c (long t)] {:phase :content}))
-        (let [tag-counts (reduce (fn [m [_ tag]]
-                                   (update m (first tag) (fnil inc 0)))
-                                 {}
-                                 @events)]
-          ;; 200ms / 80ms cadence → frames at t ∈ {0, 80, 160}.
-          (expect (= 3 (get tag-counts :r)))
-          (expect (= 3 (get tag-counts :c)))))))
-
 (defdescribe
   reasoning-sentence-buffer-test
   (let [clip
@@ -2503,151 +2404,6 @@
           (expect (= "I think so. And mo" (:thinking (first (clip-live [done])))))
           ;; non-map timeline entries pass through untouched
           (expect (= [:t0] (clip-live [:t0])))))))
-
-(defdescribe
-  live-progress-trailing-flush-test
-  ;; Regression: leading-edge-only throttling pinned the live
-  ;; bubble on the FIRST reasoning frame ("I" / "The") for the
-  ;; entire duration of a server-side stall between the end of a
-  ;; short reasoning burst and the start of the content stream.
-  ;; The model finishes reasoning fast (within the 80ms window after
-  ;; the first dispatched chunk), then the provider takes 5-30s to
-  ;; emit the first content delta. No chunks fire during the stall,
-  ;; so app-db's :progress slot stays on the first frame and the
-  ;; spinner ticks repaint stale text. Trailing-edge flush guarantees
-  ;; the latest dropped timeline reaches the screen within one
-  ;; throttle interval even when the stream goes quiet.
-  (it
-    "flushes the latest dropped timeline within the throttle window when the stream stalls"
-    (let [make-progress-render-updater
-          @#'state/make-progress-render-updater
-
-          events
-          (atom [])
-
-          now-ms
-          (atom 0)
-
-          scheduled
-          (atom [])
-
-          schedule-fn
-          (fn [^Runnable f ^long delay-ms]
-            (let [token (gensym "sched")]
-              (swap! scheduled conj {:token token :run f :delay-ms delay-ms})
-              token))
-
-          update!
-          (make-progress-render-updater #(swap! events conj %) #(long @now-ms) schedule-fn)]
-
-      ;; First reasoning chunk lands and dispatches.
-      (update! [:t 0] {:phase :reasoning})
-      ;; Burst of 4 more chunks, all inside the 80ms window → dropped
-      ;; but stashed as pending; the FIRST drop schedules the timer,
-      ;; subsequent drops only overwrite the pending timeline.
-      (doseq [t [10 20 30 40]]
-        (reset! now-ms t)
-        (update! [:t (long t)] {:phase :reasoning}))
-      ;; Exactly one trailing flush should be scheduled.
-      (expect (= 1 (count @scheduled)))
-      (let [{:keys [delay-ms run]} (first @scheduled)]
-        ;; Delay is `interval - elapsed` from the dispatch at t=0.
-        ;; First drop at t=10 → delay-ms = 80 - (10 - 0) = 70.
-        (expect (= 70 delay-ms))
-        ;; Stream stalls. Advance virtual clock past the schedule and
-        ;; fire the timer manually.
-        (reset! now-ms 80)
-        (run))
-      ;; Trailing flush carries the LATEST pending timeline ([:t 40]),
-      ;; not the first dispatched one.
-      (expect (= [[:set-progress-iterations [:t 0]] [:set-progress-iterations [:t 40]]] @events))))
-  (it
-    "a fresh chunk arriving on the trailing edge cancels the scheduled flush"
-    (let [make-progress-render-updater
-          @#'state/make-progress-render-updater
-
-          events
-          (atom [])
-
-          now-ms
-          (atom 0)
-
-          scheduled
-          (atom [])
-
-          cancelled
-          (atom 0)
-
-          schedule-fn
-          (fn [^Runnable f ^long delay-ms]
-            (let [fut (reify
-                        java.util.concurrent.Future
-                          (cancel [_ _] (swap! cancelled inc) true)
-                          (isCancelled [_] false)
-                          (isDone [_] false)
-                          (get [_] nil)
-                          (get [_ _ _] nil))]
-              (swap! scheduled conj {:run f :delay-ms delay-ms :fut fut})
-              fut))
-
-          update!
-          (make-progress-render-updater #(swap! events conj %) #(long @now-ms) schedule-fn)]
-
-      (update! [:t 0] {:phase :reasoning})
-      (reset! now-ms 30)
-      (update! [:t 30] {:phase :reasoning}) ;; dropped → schedules flush
-      ;; Time crosses the 80ms boundary, next chunk is due. The
-      ;; dispatch must cancel the trailing-edge timer so it does
-      ;; not fire a duplicate frame afterwards.
-      (reset! now-ms 90)
-      (update! [:t 90] {:phase :reasoning})
-      (expect (= 1 @cancelled))
-      (expect (= [[:set-progress-iterations [:t 0]] [:set-progress-iterations [:t 90]]] @events))))
-  (it "a lifecycle chunk arriving between drops cancels the trailing flush"
-      ;; Lifecycle chunks (`:iteration-final`, `:form-result`, …)
-      ;; bypass the throttle and ALWAYS dispatch. They also carry the
-      ;; latest cumulative timeline, so the trailing flush would just
-      ;; produce a duplicate frame. Today the lifecycle dispatch does
-      ;; NOT touch the per-phase throttle clocks (preserves the
-      ;; per-phase isolation), but the pending trailing flush MUST
-      ;; still no-op because the latest pending state was published.
-      ;; This test pins the desired behavior: the pending slot is
-      ;; cleared the moment the dispatched lifecycle delivers it.
-      (let [make-progress-render-updater
-            @#'state/make-progress-render-updater
-
-            events
-            (atom [])
-
-            now-ms
-            (atom 0)
-
-            scheduled
-            (atom [])
-
-            schedule-fn
-            (fn [^Runnable f ^long delay-ms]
-              (let [t (gensym)]
-                (swap! scheduled conj {:token t :run f :delay-ms delay-ms})
-                t))
-
-            update!
-            (make-progress-render-updater #(swap! events conj %) #(long @now-ms) schedule-fn)]
-
-        (update! [:r 0] {:phase :reasoning})
-        (reset! now-ms 20)
-        (update! [:r 20] {:phase :reasoning}) ;; dropped + scheduled
-        ;; Lifecycle event fires (e.g. response-parse :start).
-        (reset! now-ms 25)
-        (update! [:r 25] {:phase :response-parse}) ;; ALWAYS dispatched
-        ;; Trailing flush still fires later (we do not cancel from a
-        ;; non-throttled path — cheap), but with a stale-but-still-latest
-        ;; pending it just dispatches the same shape again. That is
-        ;; acceptable because the render loop coalesces by version.
-        ;; Hard contract: between [r 0] and [r 25] the lifecycle
-        ;; chunk DID deliver the latest pending shape immediately.
-        (expect (= [[:set-progress-iterations [:r 0]] [:set-progress-iterations [:r 25]]]
-                   @events)))))
 
 (defdescribe
   send-message-test
@@ -2869,114 +2625,23 @@
                      (:input-history cancelled-db)))
           (expect (false? (:loading? cancelled-db))))))))
 
-(defdescribe
-  sent-queued-turn-settles-with-a-notice-test
-  ;; Review of send now (Council #250): a blocking submit or attach whose queued
-  ;; turn was sent into the running turn ends with status `sent` and no answer.
-  ;; The placeholder must settle with a notice that names the step, never as an
-  ;; empty assistant bubble.
-  (let [session-turn-fx
-        (get @@#'state/fx-registry :session-turn)
-
-        session-attach-fx
-        (get @@#'state/fx-registry :session-attach)
-
-        sent-result
-        {"content" [] "status" "sent" "into_turn_id" "r0" "iteration" 3 "session_turn_id" "q1"}
-
-        settle!
-        (fn [run-fx!]
-          (let [received (atom [])]
-            (with-redefs [vis/worker-future (fn [_ thunk]
-                                              (thunk)
-                                              :future)
-                          vis/cancellation-set-future! (fn [& _])
-                          vis/gateway-turn-trace (fn [_ _]
-                                                   [])
-                          state/dispatch #(swap! received conj %)
-                          chat/turn! (fn [& _]
-                                       sent-result)
-                          chat/attach! (fn [& _]
-                                         sent-result)]
-
-              (run-fx!))
-            (last (filter #(= :message-received (first %)) @received))))]
-
-    (it "a blocking submit settles its placeholder with the sent notice"
-        (let [[_ workspace-id content metadata]
-              (settle!
-                #(session-turn-fx :main {:id "session-1"} "steer" :token nil nil {} {} "client-1"))]
-          (expect (= :main workspace-id))
-          (expect (= ["notice"] (mapv #(get % "type") content)))
-          (expect (= :sent (:status metadata)))
-          (expect (= "client-1" (:client-turn-id metadata)))))
-    (it "an attach to the sent queued turn settles the same way"
-        (let [[_ _ content metadata]
-              (settle! #(session-attach-fx :main {:id "session-1"} "q1" :token "client-1"))]
-          (expect (= "turn_sent" (get-in content [0 "code"])))
-          (expect (= :sent (:status metadata)))))))
-
-(defdescribe
-  gateway-disconnect-reattach-test
-  (let [session-turn-fx
-        (get @@#'state/fx-registry :session-turn)
-
-        session-attach-fx
-        (get @@#'state/fx-registry :session-attach)
-
-        reattach-fn
-        (:fn (get @@#'state/event-registry :reattach-disconnected-turn))
-
-        session
-        {:id "session-1"}
-
-        token
-        (Object.)
-
-        disconnect
-        (ex-info "SSE disconnected" {:gateway-disconnected true :turn-id "turn-1"})]
-
-    (it "reattaches a submitted turn instead of rendering a false terminal error"
-        (let [events (atom [])]
-          (with-redefs [vis/worker-future (fn [_ thunk]
-                                            (thunk)
-                                            :future)
-                        vis/cancellation-set-future! (fn [_ _])
-                        state/dispatch #(swap! events conj %)
-                        chat/turn! (fn [& _]
-                                     (throw disconnect))]
-
-            (session-turn-fx :main session "hello" token nil nil {} {} "client-1")
-            (expect (= [[:reattach-disconnected-turn :main session "turn-1" token "client-1"]]
-                       @events)))))
-    (it "reattaches again when an attach stream disconnects"
-        (let [events (atom [])]
-          (with-redefs [vis/worker-future (fn [_ thunk]
-                                            (thunk)
-                                            :future)
-                        vis/cancellation-set-future! (fn [_ _])
-                        state/dispatch #(swap! events conj %)
-                        chat/attach! (fn [& _]
-                                       (throw disconnect))]
-
-            (session-attach-fx :main session "turn-1" token "client-1")
-            (expect (= [[:reattach-disconnected-turn :main session "turn-1" token "client-1"]]
-                       @events)))))
-    (it "reattaches only while the same tab turn is still live"
-        (let [db
-              {:active-tab-id :main :loading? true :cancel-token token :gateway-turn-id "turn-1"}]
-          (with-redefs [vis/cancellation-token (constantly :next-token)]
-            (let [accepted (reattach-fn db
-                                        [:reattach-disconnected-turn :main session "turn-1" token
-                                         "client-1"])
-                  stale (reattach-fn db
-                                     [:reattach-disconnected-turn :main session "turn-1" (Object.)
-                                      "client-1"])]
-
-              (expect (= [[:session-attach :main session "turn-1" :next-token "client-1"]]
-                         (:fx accepted)))
-              (expect (= :next-token (:cancel-token (:db accepted))))
-              (expect (nil? (:fx stale)))))))))
+(defdescribe sent-queued-turn-settles-with-a-notice-test
+  (it "settles a submitted turn sent into the running turn"
+      (let [submit (get @@#'state/fx-registry :session-turn)
+            received (atom [])
+            result {"content" [] "status" "sent" "into_turn_id" "r0" "iteration" 3
+                    "session_turn_id" "q1"}]
+        (with-redefs [vis/worker-future (fn [_ f] (f) :future)
+                      vis/cancellation-set-future! (fn [& _])
+                      vis/gateway-turn-trace (constantly [])
+                      state/dispatch #(swap! received conj %)
+                      chat/turn! (constantly result)]
+          (submit :main {:id "s1"} "steer" :token nil nil {} {} "client-1")
+          (let [[_ tab-id content metadata] (last (filter #(= :message-received (first %)) @received))]
+            (expect (= :main tab-id))
+            (expect (= "turn_sent" (get-in content [0 "code"])))
+            (expect (= :sent (:status metadata)))
+            (expect (= "client-1" (:client-turn-id metadata))))))))
 
 (defdescribe
   pending-send-queue-test
@@ -4594,71 +4259,6 @@
                                 (nth 0)
                                 :label)))))
 
-(defdescribe progress-trailing-flush-no-regress-test
-             ;; Regression ("I see thinking but no code"): a throttled :reasoning chunk
-             ;; schedules a trailing-edge flush holding a timeline SNAPSHOT taken before
-             ;; the forms exist. A later :form-result dispatches the full timeline (with
-             ;; code), but the stale reasoning flush would then fire and re-dispatch the
-             ;; codeless snapshot — wiping the code. A lifecycle dispatch must cancel
-             ;; pending throttled flushes so the freshest timeline wins.
-             (it
-               "a form-result dispatch cancels the stale reasoning flush; code is not wiped"
-               (let [make
-                     @#'state/make-progress-render-updater
-
-                     dispatched
-                     (atom [])
-
-                     scheduled
-                     (atom nil)
-
-                     now
-                     (atom 0)
-
-                     fake-future
-                     (reify
-                       java.util.concurrent.Future
-                         (cancel [_ _] true)
-                         (isCancelled [_] false)
-                         (isDone [_] false)
-                         (get [_] nil)
-                         (get [_ _ _] nil))
-
-                     schedule-fn
-                     (fn [task _delay]
-                       (reset! scheduled task)
-                       fake-future)
-
-                     update!
-                     (make (fn [[_ tl]]
-                             (swap! dispatched conj tl))
-                           (fn []
-                             @now)
-                           schedule-fn)
-
-                     thinking-only
-                     {:iterations [{:thinking "hm" :forms []}]}
-
-                     with-code
-                     {:iterations [{:thinking "hm"
-                                    :forms [{:code "git_status()" :success? true}]}]}]
-
-                 ;; 1) reasoning fires immediately (first chunk, due)
-                 (reset! now 0)
-                 (update! thinking-only {:phase :reasoning})
-                 ;; 2) reasoning within the throttle window → dropped + trailing flush scheduled
-                 (reset! now 10)
-                 (update! thinking-only {:phase :reasoning})
-                 (expect (some? @scheduled))
-                 ;; 3) the tool call lands: form-result dispatches the timeline WITH code
-                 (reset! now 20)
-                 (update! with-code {:phase :form-result})
-                 ;; 4) the previously-scheduled reasoning flush fires LATE
-                 (@scheduled)
-                 ;; The LAST thing the bubble saw must still carry the code, not regress.
-                 (expect (= with-code (last @dispatched)))
-                 (expect (some #(seq (:forms %)) (:iterations (last @dispatched)))))))
-
 (defdescribe message-received-clears-cancel-flags-test
              ;; Regression (the 4f0f6ac1 stuck tab): a turn that ends in a
              ;; provider/transport ERROR must still clear the in-flight flags. :loading?
@@ -4726,8 +4326,8 @@
         (expect (= [nil "q1"] (mapv :turn-id q)))))
   ;; The gateway drained (auto-started) this queued turn and it is now the
   ;; tab's LIVE turn (:gateway-turn-id). A late / out-of-order queue-sync
-  ;; add|update for that SAME id — a replayed backlog or an event racing the
-  ;; drain+attach — must NOT resurrect it as a "Queued" row while it runs
+  ;; add|update for that SAME id — an event that races the
+  ;; queue drain — must NOT resurrect it as a "Queued" row while it runs
   ;; (the "sent AND queued at the same time" ghost seen in the TUI).
   (it "never mirrors the tab's currently-running turn as a queued row"
       (reset! state/app-db {:session {:id "s1"}
@@ -4743,7 +4343,7 @@
       (state/dispatch [:sync-queued-turn nil {:op :add :turn-id "turn-2" :text "world"}])
       (expect (= ["turn-2"] (mapv :turn-id (:pending-sends @state/app-db))))
       ;; An already-mirrored entry that becomes the running turn is stripped
-      ;; on the next queue-sync op for it (e.g. a replayed :update).
+      ;; on the next queue-sync op for it (for example, a late :update).
       (reset! state/app-db {:session {:id "s1"}
                             :active-tab-id "s1"
                             :render-version 0
@@ -4873,7 +4473,7 @@
                      (expect (= :council (:request-kind (first (:messages db)))))
                      (expect (= {"thread_id" 42} (:council (first (:messages db)))))
                      (expect (= 777 (:turn-start-ms db))))))
-             (it "ignores queued and started replays for a turn already in the transcript tail"
+             (it "ignores late queue and start frames for a turn already in the transcript tail"
                  (let [messages [{:role :user :session-turn-id "t9" :text "from web"}
                                  {:role :assistant :session-turn-id "t9" :text "done"}]]
                    (with-redefs [vis/worker-future (fn [_ _] nil)
@@ -4993,17 +4593,18 @@
       (let [worker (atom nil)
             reply [{"type" "prose" "markdown" "The stored answer."}]]
         (with-redefs [vis/worker-future (fn [_ f] (reset! worker f))
-                      vis/gateway-get-turn (fn [_ _] {"status" "completed" "content" reply})]
+                      vis/gateway-get-turn (fn [_ _] {"status" "completed" "content" reply})
+                      vis/gateway-turn-trace (fn [& _] (throw (ex-info "No trace" {})))]
           (reset! state/app-db (terminal-test-db {:cancelling? true :cancelling-at-ms 1000}))
           (state/dispatch [:message-received "s1" [] {:status :cancelled :local-cancel? true :client-turn-id "c1"}])
           (state/dispatch [:sync-turn-terminal "s1" {:turn-id "t1" :client-id "c1" :status "completed"}])
           (@worker)
           (expect (= reply (get-in @state/app-db [:messages 1 :content]))))))
-  (it "replays a gateway-drained sibling start that landed mid-turn"
+  (it "applies a deferred sibling start from the gateway after the active turn"
       ;; The gateway drains the queue ON this turn's terminal: completed ->
       ;; turn.queued.drained (which deletes the mirrored queue row, so
       ;; :drain-pending has nothing left to fire) -> turn.started. That start
-      ;; arrives while the tab is still busy, so it must be PARKED and replayed
+      ;; arrives while the tab is still busy, so it must wait and run
       ;; once the terminal settles; dropping it loses the message entirely.
       (with-redefs [vis/worker-future
                     (fn [_ _]
@@ -5051,7 +4652,7 @@
         (settle-marked-terminal!)
         (expect (= draft (:input @state/app-db)))
         (expect (= [:user :assistant] (mapv :role (:messages @state/app-db))))))
-  (it "preserves the completed trace when the blocking worker is stranded"
+  (it "preserves the completed trace when the result read does not finish"
       (let [trace [{:id :iter-1 :forms [{:id :form-1}]}]]
         (reset! state/app-db (terminal-test-db {:progress {:iterations trace}}))
         (sync-terminal-without-timer! {:turn-id "t1" :client-id "c1" :status "completed"})
@@ -5123,8 +4724,8 @@
           (expect (= (vis/markdown->ast "full answer")
                      (get-in @state/app-db [:messages 1 :content]))))))
   (it "the worker result winning the grace race KEEPS the live trace"
-      ;; Regression: `:sync-turn-terminal` clears `:progress` the instant the mux
-      ;; sees the terminal event, so the blocking worker's `:message-received`
+      ;; Regression: `:sync-turn-terminal` clears `:progress` when the attach stream
+      ;; gets the terminal frame, so the result read's `:message-received`
       ;; found no iterations and published an assistant bubble with only the
       ;; answer — everything the user watched LIVE disappeared on turn end.
       (let [trace [{:id :iter-1 :forms [{:id :form-1}]}]]
@@ -5365,14 +4966,14 @@
   (it "settles a turn the gateway registry already finished"
       ;; The terminal event never landed (SSE gap / wedged worker), so the bubble
       ;; would stream forever. The registry says otherwise — and the watchdog
-      ;; replays that verdict through the ordinary terminal writer.
+      ;; applies that verdict through the terminal handler.
       (reset! state/app-db (terminal-test-db))
       (liveness-tick! [{"turn_id" "t1" "status" "completed" "idempotency_key" "c1"}] 100000)
       (let [db @state/app-db]
         (expect (false? (:loading? db)))
         (expect (nil? (:gateway-turn-id db)))
         (expect (= :completed (get-in db [:messages 1 :terminal-pending :status])))))
-  (it "replays failed turn content from the liveness registry probe"
+  (it "shows failed turn content from the liveness check"
       (let [content [{"type" "error"
                       "code" "provider_unavailable"
                       "message" "Provider unavailable."
@@ -5464,17 +5065,6 @@
                                                nil)}
     f))
 
-(defn- gateway-ready!
-  "Deliver the server's `subscription.ready` verdict for the active tab. `chunk`
-   carries the daemon's own view of the session: which turn it is running, if any."
-  [chunk turns now-ms]
-  (with-gateway-stubs turns #(state/dispatch [:sync-gateway-ready "s1" chunk now-ms])))
-
-(defn- ready-chunk
-  "`subscription.ready` as `gateway-event->chunk` projects it."
-  [turn-id]
-  {:phase :gateway-ready :gateway-turn-id turn-id :is-state-known true})
-
 (defdescribe background-task-state-test
   (it "keeps only the active session's running tasks and cancels a shown row"
       (let [handlers @@#'state/event-registry
@@ -5520,27 +5110,6 @@
                    fx))
         (expect (= #{"t1" "t2" "t3"} (get-in next-db [:background-tasks "s1" :pending])))
         (expect (empty? (:fx (stop db [:stop-all-background "s2"])))))))
-
-(defdescribe session-repair-reconciles-panes-and-queue
-  (it "updates stale panes, retires closed panes and keeps newer changes"
-      (let [view (fn [id seq] {:id id :session-id "s1" :placement :panel :seq seq :nodes []})
-            before {:session {:id "s1"} :active-tab-id :main
-                    :pending-sends [{:turn-id "gone" :text "Old"} {:client-id "local" :unsent? true}]
-                    :live-views (mapv lv/opened [(view "stale" 1) (view "closed" 1) (view "newer" 1)])}
-            current (assoc-in before [:live-views 2 :view :seq] 4)
-            queue {"turns" [{"turn_id" "queued" "request" "New"}] "queue_paused" nil}]
-        (with-redefs [state/app-db (atom current)]
-          (state/dispatch [:repair-session-mirrors :main "s1" before
-                           [(view "stale" 3) (view "newer" 2)] queue])
-          (expect (= {"stale" 3 "newer" 4}
-                     (into {} (map (fn [pane] [(lv/view-id pane) (get-in pane [:view :seq])]))
-                           (:live-views @state/app-db))))
-          (expect (= #{"queued" "local"}
-                     (set (map #(or (:turn-id %) (:client-id %)) (:pending-sends @state/app-db)))))
-          (state/dispatch [:sync-queued-turn :main {:op :update :turn-id "queued" :text "Newer"}])
-          (state/dispatch [:repair-session-mirrors :main "s1" before [] queue])
-          (expect (= "Newer" (some #(when (= "queued" (:turn-id %)) (:text %))
-                                  (:pending-sends @state/app-db))))))))
 
 (defdescribe background-task-cancel-refusal-test
   (it "removes a finished task without warning and preserves newer task events"
@@ -5593,182 +5162,45 @@
             (expect (get-in db [:messages 1 :pending?]))
             (expect (= :probe-turn-liveness (ffirst fx))))))))
 
-(defdescribe repair-cannot-resurrect-deleted-rows-test
-  (it "does not remount a panel opened and closed during the view read"
-      (let [handlers @@#'state/event-registry
-            open (:fn (:live-view-open handlers))
-            close (:fn (:live-view-close handlers))
-            repair (:fn (:repair-session-mirrors handlers))
-            db {:session {:id "s1"} :active-tab-id :main :live-views []}
-            before (state/repair-baseline db :main)
-            pane {:id "pane" :session-id "s1" :placement :panel :seq 1 :nodes []}
-            opened (open db [:live-view-open pane])
-            closed (close opened [:live-view-close "pane" nil])
-            result (repair closed [:repair-session-mirrors :main "s1" before [pane] {"turns" []}])]
-        (expect (= 1 (count (:live-views opened))))
-        (expect (empty? (:live-views result)))))
-  (it "does not restore a row queued and removed during the queue read"
-      (let [handlers @@#'state/event-registry
-            sync (:fn (:sync-queued-turn handlers))
-            repair (:fn (:repair-session-mirrors handlers))
-            db {:session {:id "s1"} :active-tab-id :main :pending-sends []}
-            before (state/repair-baseline db :main)
-            queued {:turn-id "new" :client-id "other" :text "Question"}
-            added (:db (sync db [:sync-queued-turn :main (assoc queued :op :add)]))
-            removed (:db (sync added [:sync-queued-turn :main (assoc queued :op :delete)]))
-            result (repair removed [:repair-session-mirrors :main "s1" before []
-                                     {"turns" [{"turn_id" "new" "idempotency_key" "other" "request" "Question"}]}])]
-        (expect (empty? (:pending-sends result)))))
-  (it "does not restore a Task ended during repair but permits a restart reset"
-      (let [sync (:fn (:sync-background-tasks @@#'state/event-registry))
-            db {:session {:id "s1"} :active-tab-id :main}
-            row {"id" "t1" "session_id" "s1" "name" "Watch" "state" "running" "detached" true}
-            before (sync db [:sync-background-tasks "s1" {:tasks [row] :task-seq 10}])
-            ended (sync before [:sync-background-tasks "s1" {:seq 11 :event-type "task.ended"
-                                                              :task (assoc row "state" "completed")}])
-            result (sync ended [:sync-background-tasks "s1" {:tasks [row] :task-seq 10}
-                                (get-in before [:background-tasks "s1"])])
-            reset (sync ended [:sync-background-tasks "s1" {:tasks [row] :task-seq 2}
-                               (get-in ended [:background-tasks "s1"])])]
-        (expect (nil? (state/background-task-dock result)))
-        (expect (= [row] (:rows (state/background-task-dock reset)))))))
-
-(defdescribe sync-gateway-ready-test
-             (it "keeps repaired text while the raw tracker catches up"
-                 (let [trace #(vector {:position 0 :assistant-prose %})
-                       repaired (trace "hello world!")]
-                   (reset! state/app-db (terminal-test-db
-                                         {:progress {:iterations repaired :repaired-iterations repaired
-                                                     :repair-baseline (trace "hello ")}}))
-                   (state/dispatch [:set-progress-iterations (trace "hello world")])
-                   (expect (= repaired (get-in @state/app-db [:progress :iterations])))
-                   (state/dispatch [:set-progress-iterations (trace "hello world! More")])
-                   (expect (= (trace "hello world! More") (get-in @state/app-db [:progress :iterations])))))
-             (it "keeps the painted suffix when the snapshot contains only its prefix"
-                 (let [painted [{:position 0 :assistant-prose "hello world!"}]]
-                   (reset! state/app-db (terminal-test-db {:progress {:iterations painted}}))
-                   (with-redefs [vis/gateway-turn-trace (constantly [{"position" 1 "assistant_prose" "hello "}])]
-                     (gateway-ready! (assoc (ready-chunk "t1") :is-repair true) [] 100))
-                   (expect (= ["hello world!"] (mapv :assistant-prose (get-in @state/app-db [:progress :iterations]))))))
-             (it "repairs a still-running trace without losing newer tracker updates"
-                 (let [before [{:position 1 :assistant-prose "before"}]
-                       during [{:position 1 :assistant-prose "newer"}]
-                       later [{:position 1 :assistant-prose "latest"}]]
-                   (reset! state/app-db (terminal-test-db {:progress {:iterations before}}))
-                   (with-redefs [vis/gateway-turn-trace
-                                 (fn [_ _]
-                                   (state/dispatch [:set-progress-iterations during])
-                                   [{"position" 1 "assistant_prose" "Recovered."}
-                                    {"position" 2 "assistant_prose" "Stale."}])]
-                     (gateway-ready! (assoc (ready-chunk "t1") :is-repair true) [] 100))
-                   (expect (= ["Recovered." "newer"]
-                              (mapv :assistant-prose (get-in @state/app-db [:progress :iterations]))))
-                   (state/dispatch [:set-progress-iterations later])
-                   (expect (= ["Recovered." "latest"]
-                              (mapv :assistant-prose (get-in @state/app-db [:progress :iterations]))))))
-             (it "retries a failed live trace read without another repair marker"
-                 (let [reads (atom 0)]
-                   (reset! state/app-db (terminal-test-db {}))
-                   (with-redefs [vis/gateway-turn-trace
-                                 (fn [_ _]
-                                   (if (= 1 (swap! reads inc))
-                                     (throw (ex-info "Temporary trace failure" {}))
-                                     [{"position" 1 "assistant_prose" "Recovered on retry."}]))]
-                     (with-gateway-stubs
-                       []
-                       #(do
-                          (state/dispatch [:sync-gateway-ready "s1" (assoc (ready-chunk "t1") :is-repair true) 100])
-                          (expect (= 1 @reads))
-                          (state/dispatch [:turn-liveness-tick 101])
-                          (expect (= 1 @reads))
-                          (state/dispatch [:turn-liveness-tick 2000])
-                          (expect (= ["Recovered on retry."]
-                                     (mapv :assistant-prose (get-in @state/app-db [:progress :iterations]))))
-                          (state/dispatch [:turn-liveness-tick 3000])
-                          (expect (= 2 @reads)))))))
-             ;; The socket dropped, the daemon finished the turn anyway, and its
-             ;; `turn.completed` died with the stream. On resubscribe the server states what
-             ;; it is running RIGHT NOW; if that disagrees with the bubble breathing here,
-             ;; the gap is proven and this process re-asks the registry at once — instead of
-             ;; waiting for the user to type something to shake it loose.
-             (it "settles a turn the daemon is no longer running, without waiting out the grace"
-                 ;; `:turn-start-ms 10` at now=100 is inside `turn-liveness-grace-ms`, where
-                 ;; the render heartbeat deliberately does nothing (see the sibling test).
-                 (reset! state/app-db (terminal-test-db {:turn-start-ms 10}))
-                 (gateway-ready! (ready-chunk nil)
-                                 [{"turn_id" "t1" "status" "completed" "idempotency_key" "c1"}]
-                                 100)
-                 (let [db @state/app-db]
-                   (expect (false? (:loading? db)))
-                   (expect (nil? (:gateway-turn-id db)))
-                   (expect (= :completed (get-in db [:messages 1 :terminal-pending :status])))))
-             (it "settles when the daemon has moved on to a DIFFERENT turn"
-                 (reset! state/app-db (terminal-test-db {:turn-start-ms 10}))
-                 (gateway-ready! (ready-chunk "t9")
-                                 [{"turn_id" "t1" "status" "completed" "idempotency_key" "c1"}]
-                                 100)
-                 (expect (false? (:loading? @state/app-db))))
-             (it "replays canonical content for a turn that failed while disconnected"
-                 (let [content [{"type" "error"
-                                 "code" "provider_unavailable"
-                                 "message" "Provider unavailable."
-                                 "is_retryable" true}]]
-                   (reset! state/app-db (terminal-test-db {:turn-start-ms 10}))
-                   (gateway-ready!
-                     (ready-chunk nil)
-                     [{"turn_id" "t1" "status" "failed" "idempotency_key" "c1" "content" content}]
-                     100)
-                   (expect (= content
-                              (get-in @state/app-db [:messages 1 :terminal-pending :content])))))
-             (it "asks NOTHING when the daemon confirms the turn this tab paints"
-                 ;; The whole point of the inversion: agreement is a positive verdict from the
-                 ;; source of truth, so a healthy reconnect costs zero round-trips.
-                 (reset! state/app-db (terminal-test-db {:turn-start-ms 10}))
-                 (let [calls (atom 0)]
-                   (with-redefs-fn {#'vis/gateway-get-turn (fn [_sid _tid]
-                                                             (swap! calls inc)
-                                                             nil)
-                                    #'vis/gateway-list-turns (constantly [])
-                                    #'vis/worker-future (fn [_ _]
-                                                          (future nil))
-                                    #'state/gateway-queue-io! (fn [f]
-                                                                (f)
-                                                                nil)}
-                     #(state/dispatch [:sync-gateway-ready "s1" (ready-chunk "t1") 100]))
-                   (expect (zero? @calls)))
-                 (expect (true? (:loading? @state/app-db)))
-                 (expect (nil? (:gateway-resynced-at-ms @state/app-db))))
-             (it "probes when an older daemon omits its turn state"
-                 ;; No `is_live` on the wire — the frame can only degrade to the previous
-                 ;; behaviour, one unconditional read per reconnect.
-                 (reset! state/app-db (terminal-test-db {:turn-start-ms 10}))
-                 (gateway-ready! {:phase :gateway-ready :gateway-turn-id nil :is-state-known false}
-                                 [{"turn_id" "t1" "status" "completed" "idempotency_key" "c1"}]
-                                 100)
-                 (expect (false? (:loading? @state/app-db))))
-             (it "keeps a turn the registry still reports as running"
-                 (reset! state/app-db (terminal-test-db {:turn-start-ms 10}))
-                 (gateway-ready! (ready-chunk nil) [{"turn_id" "t1" "status" "running"}] 100)
-                 (expect (true? (:loading? @state/app-db)))
-                 (expect (= 100 (:liveness-probed-at-ms @state/app-db))))
-             (it "collapses the copy every open tab's sink receives into one probe"
-                 ;; The mux fans one resubscribe out to every subscribed sink, so an N-tab
-                 ;; client sees N ready frames for the same reconnect.
-                 (reset! state/app-db (terminal-test-db {:turn-start-ms 10}))
-                 (let [calls (atom 0)]
-                   (with-redefs-fn {#'vis/gateway-get-turn (fn [_sid _tid]
-                                                             (swap! calls inc)
-                                                             nil)
-                                    #'vis/gateway-list-turns (constantly [])
-                                    #'vis/worker-future (fn [_ _]
-                                                          (future nil))
-                                    #'state/gateway-queue-io! (fn [f]
-                                                                (f)
-                                                                nil)}
-                     #(do (state/dispatch [:sync-gateway-ready "s1" (ready-chunk nil) 100])
-                          (state/dispatch [:sync-gateway-ready "s1" (ready-chunk nil) 101])
-                          (state/dispatch [:sync-gateway-ready "s1" (ready-chunk nil) 6000])))
-                   (expect (= 2 @calls)))))
+(defdescribe attach-state-test
+  (let [handlers @@#'state/event-registry
+        run (fn [id db & args] ((:fn (get handlers id)) db (into [id] args)))]
+    (it "ignores stale cold reads and keeps a queue removal and a view close"
+        (let [db {:active-tab-id :main :session {:id "s1"} :pending-sends [] :live-views []}
+              token (Object.)
+              frame {:reset? true :epoch "new"}
+              view {:id "pane" :session-id "s1" :placement :panel :seq 1 :nodes []}
+              queue {"turns" [{"turn_id" "q1" "request" "question"}]}
+              cold (:db (run :session-attached db :main "s1" frame token []))]
+          (expect (= cold (:db (run :cold-queue-loaded cold :main (Object.) queue))))
+          (let [live (-> (run :attach-read-change cold :main [:queue "q1"] {:op :delete})
+                         (#(run :attach-read-change % :main [:views "pane"] :closed)))
+                loaded (:db (run :cold-queue-loaded live :main token queue))]
+            (expect (empty? (:pending-sends loaded)))
+            (expect (empty? (:live-views (run :cold-views-loaded loaded :main token [view])))))))
+    (it "does not clear the queue on a complete resume"
+        (let [db {:active-tab-id :main :session {:id "s1"}
+                  :pending-sends [{:turn-id "q1"}]}
+              result (:db (run :session-attached db :main "s1" {:reset? false :epoch "same"} nil []))]
+          (expect (= [{:turn-id "q1"}] (:pending-sends result)))
+          (expect (nil? (:attach-read result)))))
+    (it "settles a displaced turn without waiting for the liveness timer"
+        (doseq [turn [nil {:id "next" :open-iteration 1 :timeline (sorted-map)}]]
+          (let [db (terminal-test-db {:turn-start-ms 10})
+                result (run :session-attached db "s1" "s1" {:epoch "new" :turn turn} nil [])]
+            (expect (= :settle-displaced-turn (ffirst (:fx result))))
+            (expect (= (:id turn) (get-in result [:db :gateway-turn-id]))))))
+    (it "replaces a partial step only after the step closes"
+        (let [db (terminal-test-db {})
+              snapshot {:epoch "new" :turn {:id "t1" :open-iteration 1 :truncated? true
+                                             :timeline (sorted-map 1 {:iteration 1 :content []})}}
+              partial (:db (run :session-attached db "s1" "s1" snapshot nil []))
+              ended (run :stream-progress partial "s1" {:phase :iteration-final :iteration 1 :stream-turn-id "t1"})
+              rows [{:position 0 :assistant-prose "Full text"}]
+              loaded (run :earlier-iterations-loaded (:db ended) "s1" "s1" "t1" 2 rows 1)]
+          (expect (get-in partial [:progress :iterations 0 :is-partial]))
+          (expect (= [[:read-earlier-iterations "s1" "s1" "t1" 2 1]] (:fx ended)))
+          (expect (= rows (get-in loaded [:progress :iterations])))))))
 
 (defdescribe restore-pending-ownership-test
              ;; A cancel pulls back ONLY the rows this tab submitted (`:mine?`, from the
@@ -7100,18 +6532,18 @@
       (expect (= (scroll/parked 42) (:scroll @state/app-db)))))
 
 (defn- live-read-db
-  "A running turn whose live Activity shows `activity`."
   [activity]
   (-> (activity-paging-db)
       (dissoc :messages)
-      (assoc :loading? true
-             :progress {:iterations [{:forms [{:code "1" :activity activity}]}]})))
+      (assoc :active-tab-id :main :gateway-turn-id "t1" :loading? true
+             :progress {:iterations [{:forms [{:code "1" :activity activity}]}]
+                        :stream-timeline (sorted-map 1 {:iteration 1 :forms [{:code "1" :activity activity}]})})))
 
 (defn- live-frame
-  "A live progress frame carrying the record's first page at `revision`."
+  "A live Activity chunk with the record's first page."
   [revision rows]
-  [{:forms [{:code "1"
-             :activity (assoc-in (paged-activity 0 32 rows) [:history :revision] revision)}]}])
+  [:stream-progress :main {:phase :form-activity :position 0 :iteration 1 :stream-turn-id "t1"
+                          :activity (assoc-in (paged-activity 0 32 rows) [:history :revision] revision)}])
 
 (defdescribe
   activity-live-read-test
@@ -7121,13 +6553,13 @@
                       (fn [& args]
                         (swap! asked conj (vec args))))
         (reset! state/app-db (live-read-db (paged-activity 0 nil [{:id "r1"} {:id "r2"}])))
-        (state/dispatch [:set-progress-iterations (live-frame 5 [{:id "r1"}])])
+        (state/dispatch (live-frame 5 [{:id "r1"}]))
         (expect (= [{:id "r1"} {:id "r2"}] (:rows (live-activity))))
         (expect (= 4 (get-in (live-activity) [:history :revision])))
         (state/dispatch [:load-activity-history])
         (expect (= [["cid" "a1" 32 nil nil true]] @asked))
         (expect (true? (get-in (live-activity) [:vis.channel-tui/fetch "a1" :refresh?])))
-        (state/dispatch [:set-progress-iterations (live-frame 6 [{:id "r1"}])])
+        (state/dispatch (live-frame 6 [{:id "r1"}]))
         (expect (= [{:id "r1"} {:id "r2"}] (:rows (live-activity))))
         (expect (= :loading (get-in (live-activity) [:vis.channel-tui/fetch "a1" :status])))
         (state/dispatch [:activity-page-loaded "cid" "a1"
@@ -7147,7 +6579,7 @@
                         (swap! asked conj (vec args))))
         (reset! state/app-db (live-read-db (paged-activity 0 32 [{:id "r1"}])))
         (state/dispatch [:load-activity-history])
-        (state/dispatch [:set-progress-iterations (live-frame 5 [{:id "r1"}])])
+        (state/dispatch (live-frame 5 [{:id "r1"}]))
         (expect (= 5 (get-in (live-activity) [:history :revision])))
         (expect (= {:status :loading
                     :after 32

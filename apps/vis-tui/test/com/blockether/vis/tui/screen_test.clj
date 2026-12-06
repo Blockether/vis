@@ -9,10 +9,12 @@
             [clojure.string :as str]
             [com.blockether.vis.tui.agent-team :as agent-team]
             [com.blockether.vis.tui.app-surface :as app-surface]
+            [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.tui.client :as vis]
             [com.blockether.vis.tui.artifact-inspector :as artifact-inspector]
             [com.blockether.vis.tui.capture :as cap]
             [com.blockether.vis.tui.chat :as chat]
+            [com.blockether.vis.tui.chat-test :as chat-fixture]
             [com.blockether.vis.tui.attachment-intake-test :as intake-fixture]
             [com.blockether.vis.tui.dialogs :as dlg]
             [com.blockether.vis.tui.file-picker :as picker]
@@ -31,6 +33,7 @@
             [com.blockether.vis.tui.state :as state]
             [com.blockether.vis.tui.terminal-image :as timg]
             [com.blockether.vis.tui.terminals :as term]
+            [com.blockether.vis.tui.theme :as theme]
             [com.blockether.vis.tui.virtual :as virtual]
             [com.blockether.vis.tui.workspace :as workspace]
             [com.blockether.vis.tui.external-opener :as opener]
@@ -45,146 +48,368 @@
            [java.io ByteArrayInputStream ByteArrayOutputStream]
            [java.nio.charset StandardCharsets]))
 
-(defdescribe stream-repair-retries-a-failed-snapshot
-  (it "reads the snapshot again without another SSE frame"
-      (let [reads (atom 0)
-            retries (atom 0)
-            events (atom [])
+(defn- with-live-progress
+  "Send live frames with a manual clock and timer."
+  [check!]
+  (let [sid "s1"
+        tid "t1"
+        db (atom {:session {:id sid} :active-tab-id :main :messages []})
+        sink (atom nil)
+        clock (atom 0)
+        timers (atom [])
+        dispatches (atom [])
+        dispatch! state/dispatch
+        frame! (fn [frame] (@sink (merge {"turn_id" tid "iteration" 1} frame)))
+        snapshot! (fn [& frames]
+                    (@sink {"type" "session.attached" "session_id" sid "epoch" "epoch"
+                            "turn" {"turn_id" tid "iteration" 1
+                                    "frames" (into [{"type" "turn.started" "turn_id" tid "request" "Review"}]
+                                                   frames)}}))]
+    (with-redefs-fn {#'state/app-db db
+                     #'state/dispatch (fn [event] (swap! dispatches conj (first event)) (dispatch! event))
+                     #'vis/subscribe-tab! (fn [_ f] (reset! sink f) (fn []))
+                     #'vis/worker-future (fn [& _])
+                     #'screen/progress-clock-ms #(long @clock)
+                     #'screen/schedule-progress-flush!
+                     (fn [task delay]
+                       (let [future (java.util.concurrent.FutureTask. ^Runnable task nil)]
+                         (swap! timers conj {:task task :delay delay :future future})
+                         future))}
+      (fn []
+        (let [stop (#'screen/subscribe-session-live! sid)]
+          (try
+            (snapshot!)
+            (reset! dispatches [])
+            (check! {:frame! frame! :snapshot! snapshot! :clock clock :timers timers
+                     :delta! (fn [block field offset text]
+                               (frame! {"type" "content.block.delta" "block_id" block
+                                        "field" field "offset" offset "text" text}))
+                     :paints #(count @dispatches)
+                     :progress #(first (get-in @db [:progress :iterations]))})
+            (finally (stop))))))))
+
+(defdescribe attach-snapshot-test
+  (it "paints the open step and its progress from one frame"
+      (let [frame (get-in (chat-fixture/attach-fixture) ["attaches" 0 "attached"])
+            sid (get frame "session_id")
             sink (atom nil)
-            workers (atom [])
-            failures (atom [])
-            repair @#'screen/repair-session!]
-        (with-redefs [state/app-db (atom {:session {:id "s1"} :active-tab-id :main})
-                      state/tab-id-for-session (constantly :main)
-                      state/dispatch #(swap! events conj %)
-                      agent-team/stream-ready! (constantly nil)
-                      vis/add-title-listener! (constantly nil)
-                      vis/add-title-pending-listener! (constantly nil)
-                      vis/remove-title-listener! (constantly nil)
-                      vis/remove-title-pending-listener! (constantly nil)
-                      chat/subscribe-session-events! (fn [_ f & _] (reset! sink f) (fn []))
-                      vis/worker-future (fn [_ f] (swap! workers conj f))
-                      vis/refresh-session-model! (constantly nil)
-                      vis/gateway-input-views (constantly [])
-                      vis/gateway-live-views (constantly [])
-                      vis/queued-turns (constantly {"turns" []})
-                      vis/session-events-snapshot (fn [_]
-                                                    (if (= 1 (swap! reads inc))
-                                                      (throw (ex-info "Temporary failure" {}))
-                                                      {"type" "subscription.ready" "is_live" false}))
-                      chat/history-page (constantly {:messages [{:session-turn-id "t1"}]})]
-          (with-redefs-fn {#'screen/repair-session! (fn [& args]
-                                                      (try (apply repair args)
-                                                           (catch Exception e
-                                                             (swap! failures conj (ex-message e))
-                                                             (throw e))))
-                           #'screen/wait-repair-retry! #(when (> (swap! retries inc) 1)
-                                                        (throw (ex-info (str "Repair did not finish: " @failures) {})))}
-            (fn []
-              (let [stop (#'screen/subscribe-session-live! "s1")]
-                (try
-                  (@sink {:phase :gateway-elided})
-                  (doseq [run @workers] (run))
-                  (expect (= 2 @reads))
-                  (expect (some #(= :repair-transcript (first %)) @events))
-                  (finally (stop))))))))))
-
-(defdescribe stream-repair-closes-during-read
-  (it "does not publish the snapshot after subscription cleanup"
-      (let [sink (atom nil) workers (atom {}) stop (atom nil) events (atom [])]
-        (with-redefs [state/app-db (atom {:active-tab-id :main :session {:id "s1"}})
-                      state/dispatch #(swap! events conj (first %))
-                      vis/add-title-listener! (constantly nil)
-                      vis/add-title-pending-listener! (constantly nil)
-                      vis/remove-title-listener! (constantly nil)
-                      vis/remove-title-pending-listener! (constantly nil)
-                      chat/subscribe-session-events! (fn [_ f & _] (reset! sink f) #(swap! events conj :closed))
-                      vis/worker-future (fn [name work] (swap! workers assoc name work))
-                      vis/session-events-snapshot (constantly {"type" "subscription.ready" "is_live" false})
-                      chat/history-page (constantly {:messages [{:session-turn-id "t1"}]})
-                      vis/gateway-live-views (constantly [])
-                      vis/queued-turns (constantly {"turns" []})
-                      vis/gateway-input-views (fn [_] (@stop) [])
-                      agent-team/stream-ready! (constantly nil)
+            reads (atom [])
+            db (atom {:session {:id sid} :active-tab-id :main :messages []})]
+        (with-redefs [state/app-db db
+                      vis/subscribe-tab! (fn [_ f] (reset! sink f) (fn []))
+                      vis/worker-future (fn [name _] (swap! reads conj name))
                       vis/refresh-session-model! (constantly nil)]
-          (reset! stop (#'screen/subscribe-session-live! "s1"))
-          (@sink {:phase :gateway-elided})
-          ((get @workers "tui-session-repair"))
-          (expect (= [:human-input-read :closed] @events))))))
-
-(defdescribe stream-repair-does-not-remount-a-closed-panel
-  (it "retries a stale view read after a close without a local open"
-      (let [sink (atom nil)
-            workers (atom {})
-            reads (atom 0)
-            visible-on-retry (atom nil)
-            panel {"id" "missed-open" "session_id" "s1" "placement" "panel" "seq" 1 "nodes" []}]
-        (with-redefs [state/app-db (atom {:active-tab-id :main :session {:id "s1"}})
-                      vis/add-title-listener! (constantly nil)
-                      vis/add-title-pending-listener! (constantly nil)
-                      vis/remove-title-listener! (constantly nil)
-                      vis/remove-title-pending-listener! (constantly nil)
-                      chat/subscribe-session-events! (fn [_ f & _] (reset! sink f) (fn []))
-                      vis/worker-future (fn [name work] (swap! workers assoc name work))
-                      vis/session-events-snapshot (constantly {"type" "subscription.ready" "is_live" false})
-                      chat/history-page (constantly {:messages []})
-                      vis/gateway-live-views (fn [_]
-                                               (if (= 1 (swap! reads inc))
-                                                 (do (@sink {:phase :live-view-close :view-id "missed-open"})
-                                                     [panel])
-                                                 []))
-                      vis/queued-turns (constantly {"turns" []})
-                      vis/gateway-input-views (constantly [])
-                      agent-team/stream-ready! (constantly nil)
-                      vis/refresh-session-model! (constantly nil)]
-          (with-redefs-fn {#'screen/wait-repair-retry!
-                           #(reset! visible-on-retry (mapv lv/view-id (:live-views @state/app-db)))}
-            (fn []
-              (let [stop (#'screen/subscribe-session-live! "s1")]
-                (try
-                  (@sink {:phase :gateway-elided})
-                  ((get @workers "tui-session-repair"))
-                  (expect (empty? (:live-views @state/app-db)))
-                  (expect (= [] @visible-on-retry))
-                  (expect (= 2 @reads))
-                  (finally (stop))))))))))
-
-(defdescribe rewind-repairs-tasks-before-async-reads
-  (it "does not discard a new-epoch terminal Task event behind an old watermark"
-      (doseq [elided? [false true]]
-        (let [sink (atom nil)
-              workers (atom {})
-              task {"id" "job" "session_id" "s1" "name" "Watch" "state" "running"}
-              other (assoc task "id" "other")
-               ready (if elided?
-                       {:phase :gateway-elided :is-repair true}
-                       {:phase :gateway-ready :is-repair true :tasks [task other] :task-seq 5})]
-          (with-redefs [state/app-db (atom {:active-tab-id :main :session {:id "s1"}})
-                        vis/add-title-listener! (constantly nil)
-                        vis/add-title-pending-listener! (constantly nil)
-                        vis/remove-title-listener! (constantly nil)
-                        vis/remove-title-pending-listener! (constantly nil)
-                        chat/subscribe-session-events! (fn [_ f & _] (reset! sink f) (fn []))
-                        vis/worker-future (fn [name work] (swap! workers assoc name work))
-                        vis/session-events-snapshot (fn [_]
-                                                      (@sink {:phase :task-sync :seq 6 :event-type "task.ended"
-                                                              :task (assoc task "state" "completed")})
-                                                      {"type" "subscription.ready" "is_live" false
-                                                       "tasks" [task other] "tasks_seq" 5})
-                        chat/history-page (constantly {:messages []})
-                        vis/gateway-live-views (constantly [])
-                        vis/queued-turns (constantly {"turns" []})
-                        vis/gateway-input-views (constantly [])
-                        agent-team/stream-ready! (constantly nil)
-                        vis/refresh-session-model! (constantly nil)]
-            (state/dispatch [:sync-background-tasks "s1" {:tasks [] :task-seq 100}])
-            (let [stop (#'screen/subscribe-session-live! "s1")]
+          (let [stop (#'screen/subscribe-session-live! sid)]
+            (try
+              (@sink frame)
+              (expect (= (get-in frame ["turn" "turn_id"]) (:gateway-turn-id @db)))
+              (expect (:loading? @db))
+              (expect (= :running-block (get-in @db [:progress :stream-timeline 3 :activity])))
+              (expect (= [2] (mapv :position (get-in @db [:progress :iterations]))))
+              (expect (some #{"tui-cold-attach"} @reads))
+              (finally (stop)))))))
+  (it "flushes the latest dropped timeline within the throttle window when the stream stalls"
+      (with-live-progress
+        (fn [{:keys [clock timers delta! paints progress]}]
+          (delta! "reasoning" "text" 0 "Start.")
+          (doseq [i (range 1 101)]
+            (reset! clock (+ 10 (quot i 2)))
+            (delta! "reasoning" "text" 6 (str " Thought " i "."))
+            (delta! "content" "markdown" 0 (str "Answer " i)))
+          (expect (= 1 (paints)))
+          (expect (= [70] (mapv :delay @timers)))
+          (reset! clock 80)
+          ((:task (first @timers)))
+          (expect (= 2 (paints)))
+          (expect (= ["Start. Thought 100." "Answer 100"]
+                     ((juxt :thinking :content-stream) (progress)))))))
+  (it "a fresh chunk arriving on the trailing edge cancels the scheduled flush"
+      (with-live-progress
+        (fn [{:keys [clock timers delta! paints progress]}]
+          (delta! "reasoning" "text" 0 "Start.")
+          (reset! clock 30)
+          (delta! "reasoning" "text" 6 " Wait.")
+          (let [{:keys [task ^java.util.concurrent.Future future]} (first @timers)]
+            (reset! clock 80)
+            (delta! "reasoning" "text" 6 " Continue.")
+            (expect (.isCancelled future))
+            (task)
+            (expect (= 2 (paints)))
+            (expect (= "Start. Continue." (:thinking (progress))))))))
+  (it "a lifecycle chunk arriving between drops cancels the trailing flush"
+      (with-live-progress
+        (fn [{:keys [timers delta! frame! paints progress]}]
+          (delta! "reasoning" "text" 0 "Start.")
+          (delta! "reasoning" "text" 6 " Finish.")
+          (expect (= 1 (paints)))
+          (frame! {"type" "block.started" "form_index" 0 "code" "print('ready')"})
+          (expect (= "Start. Finish." (:thinking (progress))))
+          (expect (= "print('ready')" (get-in (progress) [:forms 0 :code])))
+          ((:task (first @timers)))
+          (expect (= 2 (paints))))))
+  (it "a form-result dispatch cancels the stale reasoning flush; code is not wiped"
+      (with-live-progress
+        (fn [{:keys [timers delta! frame! paints progress]}]
+          (delta! "reasoning" "text" 0 "Start.")
+          (delta! "reasoning" "text" 6 " Finish.")
+          (frame! {"type" "block.output" "form_index" 0 "code" "print('ready')" "stdout" "ready"})
+          (expect (= 2 (paints)))
+          ((:task (first @timers)))
+          (expect (= 2 (paints)))
+          (expect (= "print('ready')" (get-in (progress) [:forms 0 :code]))))))
+  (it "discards pending progress when a new snapshot arrives"
+      (with-live-progress
+        (fn [{:keys [timers delta! snapshot! paints progress]}]
+          (delta! "reasoning" "text" 0 "Start.")
+          (delta! "reasoning" "text" 6 " Old.")
+          (snapshot! {"type" "content.block.delta" "turn_id" "t1" "iteration" 1
+                      "block_id" "reasoning" "field" "text" "offset" 0 "text" "New snapshot."})
+          (expect (= "New snapshot." (:thinking (progress))))
+          ((:task (first @timers)))
+          (expect (= 2 (paints)))
+          (expect (= "New snapshot." (:thinking (progress)))))))
+  (it "shows the newest text at a nonzero offset in a partial step"
+      (doseq [[field column] [["markdown" :content-stream] ["text" :thinking]]]
+        (let [sid "s1"
+              db (atom {:session {:id sid} :active-tab-id :main :messages []})
+              sink (atom nil)
+              delta {"type" "content.block.delta" "turn_id" "t1" "iteration" 2
+                     "block_id" "t1:content:2" "field" field "offset" 65536
+                     "text" "Newest text"}
+              seed {"type" "turn.started" "turn_id" "t1" "request" "Review"}
+              step #(first (get-in @db [:progress :iterations]))]
+          (with-redefs [state/app-db db
+                        vis/subscribe-tab! (fn [_ f] (reset! sink f) (fn []))
+                        vis/worker-future (fn [& _])]
+            (let [stop (#'screen/subscribe-session-live! sid)]
               (try
-                (@sink ready)
-                ((get @workers "tui-session-repair"))
-                (expect (= ["other"] (mapv #(get % "id") (get-in @state/app-db [:background-tasks "s1" :rows]))))
-                (expect (= 6 (get-in @state/app-db [:background-tasks "s1" :seq])))
-                (finally (stop)))))))))
+                (@sink {"type" "session.attached" "session_id" sid "epoch" "epoch"
+                        "turn" {"turn_id" "t1" "iteration" 2 "is_truncated" true
+                                 "frames" [seed delta]}})
+                (expect (= [1 true "Newest text"]
+                           ((juxt :position :is-partial column) (step))) field)
+                (@sink (assoc delta "offset" 65547 "text" " continues"))
+                (expect (= [true "Newest text continues"]
+                           ((juxt :is-partial column) (step))) field)
+                (finally (stop))))))))
+  (it "shows the running turn from a bounded seed and reads its full request"
+      (let [{:strs [state log]} (some #(when (= "long request keeps a bounded start" (get % "name")) %)
+                                      (get (chat-fixture/attach-fixture) "compactions"))
+            {:strs [session_id turn_id request]} (first log)
+            seed (get-in state ["frames" 0 "request"])
+            db (atom {:session {:id session_id} :active-tab-id :main :messages []})
+            sink (atom nil)
+            read! (atom nil)
+            calls (atom [])]
+        (with-redefs [state/app-db db
+                      vis/subscribe-tab! (fn [_ f] (reset! sink f) (fn []))
+                      vis/worker-future (fn [name f]
+                                          (when (= "tui-attach-request" name) (reset! read! f)))
+                      vis/gateway-get-turn (fn [sid tid]
+                                             (swap! calls conj [sid tid])
+                                             {"turn_id" tid "request" request})
+                      vis/gateway-turn-attachments (constantly [])]
+          (let [stop (#'screen/subscribe-session-live! session_id)]
+            (try
+              (@sink {"type" "session.attached" "session_id" session_id "epoch" "epoch" "turn" state})
+              (expect (not= request seed))
+              (expect (= [true turn_id seed] [(:loading? @db) (:gateway-turn-id @db)
+                                              (get-in @db [:messages 0 :text])]))
+              (expect (= [{:position 0 :iteration 1 :is-partial true}] (get-in @db [:progress :iterations])))
+              (@sink {"type" "turn.progress" "session_id" session_id "turn_id" turn_id
+                      "iteration" 1 "progress" "running-block"})
+              (expect (= :running-block (get-in @db [:progress :stream-timeline 1 :activity])))
+              (expect (empty? @calls))
+              (@read!)
+              (expect (= [[session_id turn_id]] @calls))
+              (expect (= request (get-in @db [:messages 0 :text])
+                                 (get-in @db [:messages 0 :content 0 "markdown"])))
+              (expect (= :running-block (get-in @db [:progress :stream-timeline 1 :activity])))
+              (finally (stop)))))))
+  (it "marks every truncated fixture step as partial"
+      (let [cases (filter #(get-in % ["state" "is_truncated"])
+                          (get (chat-fixture/attach-fixture) "compactions"))]
+        (expect (seq cases))
+        (doseq [{:strs [name state log]} cases]
+          (let [sid (get (first log) "session_id")
+                tid (get state "turn_id")
+                iteration (get state "iteration")
+                db (atom {:session {:id sid} :active-tab-id :main :messages []})
+                sink (atom nil)
+                workers (atom [])]
+            (with-redefs [state/app-db db
+                          vis/subscribe-tab! (fn [_ f] (reset! sink f) (fn []))
+                          vis/worker-future (fn [name _] (swap! workers conj name))]
+              (let [stop (#'screen/subscribe-session-live! sid)]
+                (try
+                  (@sink {"type" "session.attached" "session_id" sid "epoch" "epoch" "turn" state})
+                  (expect (= tid (:gateway-turn-id @db)) name)
+                  (expect (some #(and (= (dec iteration) (:position %)) (:is-partial %))
+                                (get-in @db [:progress :iterations])) name)
+                  (when (some #(= "event.elided" (get % "type")) (get state "frames"))
+                    (expect (not-any? #{"tui-earlier-iterations"} @workers) name)
+                    (@sink {"type" "iteration.completed" "turn_id" tid "session_id" sid "iteration" iteration})
+                    (expect (some #{"tui-earlier-iterations"} @workers) name))
+                  (finally (stop)))))))))
+  (it "restores every attachment after a cut seed"
+      (let [sid "s1"
+            tid "t1"
+            base "/v1/sessions/s1/turns/t1"
+            request "Keep the full request text."
+            row {"turn_id" tid "session_id" sid "status" "streaming" "created_at" 10
+                 "request" request "request_kind" "user"}
+            attachments [{"id" "picture" "source" "user" "filename" "chart.png" "media_type" "image/png"
+                          "base64" "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="}
+                         {"id" "file" "source" "user" "filename" "report.pdf" "media_type" "application/pdf"}
+                         {"id" "audio" "source" "user" "filename" "memo.wav" "media_type" "audio/wav"}]
+            seed {"type" "turn.started" "turn_id" tid "request" request
+                  "attachments" [(dissoc (first attachments) "base64")]}
+            dir (.toFile (java.nio.file.Files/createTempDirectory
+                           "vis-attach-files" (make-array java.nio.file.attribute.FileAttribute 0)))
+            db (atom {:session {:id sid} :active-tab-id :main :messages []})
+            sink (atom nil)
+            read! (atom nil)
+            calls (atom [])]
+        (expect (document/valid-json? "gateway" "turn" row))
+        (expect (document/valid-json? "gateway" "turn_attachments" {"attachments" attachments}))
+        (try
+          (with-redefs-fn {#'state/app-db db
+                           #'vis/subscribe-tab! (fn [_ f] (reset! sink f) (fn []))
+                           #'vis/worker-future (fn [name f]
+                                                 (when (= "tui-attach-request" name) (reset! read! f)))
+                           #'timg/attachment-cache-dir (constantly dir)
+                           #'vis/send-json! (fn [method path]
+                                              (swap! calls conj [method path])
+                                              (cond (= base path) row
+                                                    (= (str base "/attachments") path) {"attachments" attachments}))}
+            (fn []
+              (let [stop (#'screen/subscribe-session-live! sid)]
+                (try
+                  (@sink {"type" "session.attached" "session_id" sid "epoch" "epoch"
+                          "turn" {"turn_id" tid "iteration" 1 "is_truncated" true "frames" [seed]}})
+                  (expect (= request (get-in @db [:messages 0 :text])))
+                  (@read!)
+                  (expect (= [["GET" base] ["GET" (str base "/attachments")]] @calls))
+                  (let [message (first (:messages @db))
+                        text (:text message)
+                        pictures (render/markdown-images text)]
+                    (expect (str/starts-with? text request))
+                    (expect (= ["chart.png"] (mapv :name pictures)))
+                    (expect (every? #(.isFile (io/file (:path %))) pictures))
+                    (expect (str/includes? text "report.pdf"))
+                    (expect (str/includes? text "memo.wav"))
+                    (expect (= ["memo.wav"] (mapv :filename (:recordings message)))))
+                  (finally (stop))))))
+          (finally (doseq [f (reverse (file-seq dir))] (io/delete-file f true))))))
+  (it "restores all Council entries when the seed keeps only required keys"
+      (let [cases (get (chat-fixture/attach-fixture) "compactions")
+            snapshot (some #(when (= "seed fallback keeps the full identity and times" (get % "name"))
+                              (get % "state"))
+                           cases)
+            sid (get-in snapshot ["frames" 0 "session_id"])
+            tid (get snapshot "turn_id")
+            entry {"entry_id" 1 "thread_id" 10 "author_session_id" "a" "source" "agent"
+                   "content" "Check the first result."}
+            entries [entry (assoc entry "entry_id" 2 "content" "Check the second result.")]
+            request "Check the first result.\n\nCheck the second result."
+            row {"turn_id" tid "session_id" sid "status" "streaming" "created_at" 10
+                 "request" request "request_kind" "council" "council" (assoc entry "entries" entries)}
+            db (atom {:session {:id sid} :active-tab-id :main :messages []})
+            sink (atom nil)
+            read! (atom nil)]
+        (expect (document/valid-json? "gateway" "turn" row))
+        (with-redefs [state/app-db db
+                      vis/subscribe-tab! (fn [_ f] (reset! sink f) (fn []))
+                      vis/worker-future (fn [name f]
+                                          (when (= "tui-attach-request" name) (reset! read! f)))
+                      vis/gateway-get-turn (constantly row)
+                      vis/gateway-turn-attachments (constantly [])]
+          (let [stop (#'screen/subscribe-session-live! sid)]
+            (try
+              (@sink {"type" "session.attached" "session_id" sid "epoch" "epoch" "turn" snapshot})
+              (expect (= "" (get-in @db [:messages 0 :text])))
+              (@read!)
+              (let [message (first (:messages @db))
+                    projected (virtual/project-message message 80 {})]
+                (expect (= request (:text message) (:copy-source-text projected)))
+                (expect (= :council (:request-kind message)))
+                (expect (= entries (get-in message [:council "entries"]))))
+              (finally (stop)))))))
+  (it "keeps a Task ended after attach out of the new epoch detail"
+      (let [row {"id" "job" "session_id" "s1" "state" "running" "detached" true}
+            other (assoc row "id" "other")
+            sink (atom nil)
+            db (atom {:session {:id "s1"} :active-tab-id :main
+                      :background-tasks {"s1" {:epoch "old" :seq 100 :rows []}}})]
+        (with-redefs [state/app-db db
+                      chat/subscribe-session-events! (fn [_ f] (reset! sink f) (fn []))
+                      vis/worker-future (fn [& _])
+                      vis/refresh-session-model! (constantly nil)
+                      agent-team/stream-ready! (fn [& _])]
+          (let [stop (#'screen/subscribe-session-live! "s1")]
+            (try
+              (@sink {:phase :session-attached :epoch "new" :reset? true})
+              (@sink {:phase :task-sync :seq 6 :event-type "task.ended"
+                      :task (assoc row "state" "completed")})
+              (@sink {:phase :session-detail :task-seq 5 :tasks [row other]})
+              (expect (= [other] (get-in @db [:background-tasks "s1" :rows])))
+              (expect (= 6 (get-in @db [:background-tasks "s1" :seq])))
+              (finally (stop))))))))
+
+(defn- partial-attach-capture
+  [iterations sid]
+  (let [cols 88
+        {:keys [lines line-meta]}
+        (render/format-answer-with-thinking-data*
+          "" iterations (- cols 4) {:show-thinking true :show-iterations true} nil false
+          {:session-id sid :detail-expansions {:vis.channel-tui/expand-all-details? true}})
+        rows (+ 2 (count lines))]
+    (cap/capture! {:cols cols :rows rows
+                   :paint! (fn [{:keys [screen]}]
+                             (let [^TerminalScreen screen screen
+                                   g (.newTextGraphics screen)]
+                               (doto g (.setBackgroundColor theme/terminal-bg)
+                                       (.setForegroundColor theme/text-fg) (.fill \space))
+                               (.beginFrame interactions/hit-map)
+                               (render/draw-chat-bubble!
+                                 g {:role :assistant :text "" :prewrapped-lines lines :line-meta line-meta}
+                                 2 1 (- cols 4) {:viewport-h rows})
+                               (.commitFrame interactions/hit-map)
+                               (.refresh screen)))})))
+
+(defdescribe partial-attach-render-test
+  (it "shows when the snapshot cannot include all live details"
+      (let [fixture (chat-fixture/attach-fixture)
+            frame (get-in fixture ["attaches" 0 "attached"])
+            partial (some (fn [{:strs [state]}]
+                            (when (some #(= "event.elided" (get % "type")) (get state "frames"))
+                              state))
+                          (get fixture "compactions"))
+            sid (get frame "session_id")
+            sink (atom nil)
+            db (atom {:session {:id sid} :active-tab-id :main :messages []})]
+        (with-redefs [state/app-db db
+                      vis/subscribe-tab! (fn [_ f] (reset! sink f) (fn []))
+                      vis/worker-future (fn [& _])
+                      vis/refresh-session-model! (constantly nil)]
+          (let [stop (#'screen/subscribe-session-live! sid)]
+            (try
+              (@sink (assoc frame "turn" partial))
+              (let [iterations (get-in @db [:progress :iterations])]
+                (expect (str/includes? (cap/frame-text (partial-attach-capture iterations sid))
+                                       "Some live details are not available."))
+                (when-let [dir (System/getenv "VIS_TEST_ATTACH_SHOTS")]
+                  (let [before @theme/active-theme-id]
+                    (try
+                      (doseq [id ["blockether-light" "blockether-dark"]]
+                        (theme/apply-theme! id)
+                        (let [capture (partial-attach-capture iterations sid)]
+                          (when-let [error (:error capture)] (throw error))
+                          (cap/shot! {:grid (last (:frames capture))
+                                      :out (str (io/file dir (str "attach-partial-" id ".png")))
+                                      :font-size 18})))
+                      (finally (theme/apply-theme! before))))))
+              (finally (stop))))))))
 
 (defdescribe remaining-messages-jump-test
              (it
@@ -1225,6 +1450,7 @@
                                                     nil)
            #'screen/start-workspace-refresh-thread! (fn []
                                                       nil)
+           #'screen/start-projects-refresh! (constantly nil)
            #'screen/ensure-launch-project-id! (fn []
                                                 nil)
            #'screen/latest-project-session-id (fn []
@@ -5462,10 +5688,10 @@ therapy line 2"
           (finally
             (#'screen/load-visible-history-media! nil [] [])
             (doseq [f (reverse (file-seq dir))] (io/delete-file f true))))))
-  (it "reloads both visible pictures after transcript repair without scrolling"
-      (let [sid "repair"
+  (it "reloads both visible pictures after the transcript tail read without scrolling"
+      (let [sid "tail-read"
             dir (.toFile (java.nio.file.Files/createTempDirectory
-                          "vis-history-repair" (make-array java.nio.file.attribute.FileAttribute 0)))
+                          "vis-history-tail-read" (make-array java.nio.file.attribute.FileAttribute 0)))
             png (.decode (java.util.Base64/getDecoder)
                          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
             turn {"turn_id" "t1" "status" "completed" "request" "look"
@@ -5489,7 +5715,7 @@ therapy line 2"
               (let [before (paths)]
                 (expect (= 2 (count before)))
                 (expect (= ["a" "b"] @reads))
-                (state/dispatch [:repair-transcript :main sid (transcript)])
+                (state/dispatch [:merge-transcript-tail :main sid (transcript)])
                 (expect (= 1 (count (paths))))
                 (let [stale (:messages @db)]
                   (paint!)

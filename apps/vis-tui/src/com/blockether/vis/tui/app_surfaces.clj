@@ -103,7 +103,7 @@
 
 (defn fleet-app-frame
   "What fleet frame `event` does to the global apps. A frame of a global app has no
-   `session_id`. The stream keeps no replay, so a new connection reads the list again.
+   `session_id`. The fleet stream gives live changes only, so each connection reads the list.
    Returns `[:refetch]`, `[:open wire-view]`, `[:patch wire-patch first-seq]`,
    `[:behind view-id last-seq]` for a patch that the gateway left out,
    `[:close view-id]` or nil."

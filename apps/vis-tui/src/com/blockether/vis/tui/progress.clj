@@ -393,7 +393,7 @@
     :user-input
     ;; The queued messages this step received (`→ Send now`), in queue order. The
     ;; renderer paints them as ONE "You" block at the top of the step, exactly
-    ;; where a replayed iteration row's `user_input` puts them.
+    ;; where the stored iteration puts `user_input`.
     (assoc entry :user-input (not-empty (vec (:messages chunk))))
 
     :presentation
@@ -432,25 +432,19 @@
     :provider-fallback
     (-> entry
         (assoc :activity :provider-call)
-        (update :provider-fallbacks
-                conj
-                (or (:event chunk)
-                    (select-keys chunk [:reason :failed-provider :new-provider :fallback]))))
+        (assoc :provider-fallbacks
+               [(or (:event chunk)
+                    (select-keys chunk [:reason :failed-provider :new-provider :fallback]))]))
 
     :provider-retry-reset
-    ;; Provider stream died after emitting live text. Vis retries the whole
-    ;; provider call before any code eval, so rewind the live attempt: drop
-    ;; stale reasoning/content/parse state and keep only the retry recap.
+    ;; A retry starts a new provider attempt. Clear the output of the failed attempt.
     (-> entry
         (assoc :activity :provider-call
                :forms []
-               :error (merge (when (map? (:error chunk)) (:error chunk))
-                             (select-keys chunk [:attempt :max-retries :delay-ms])))
-        (dissoc :thinking :content-stream :response-parse)
-        (update :provider-fallbacks
-                conj
-                (or (:event chunk)
-                    (select-keys chunk [:reason :failed-provider :new-provider :fallback]))))
+               :error (merge (:error chunk) (select-keys chunk [:attempt :max-retries :delay-ms]))
+               :provider-fallbacks [(or (:event chunk)
+                                       (select-keys chunk [:reason :failed-provider :new-provider :fallback]))])
+        (dissoc :thinking :content-stream :response-parse :assistant-prose))
 
     :tool-preview
     ;; The model is still writing the block and execution has not begun. Reuse
@@ -552,51 +546,27 @@
     ;; Unknown / missing :phase - leave the entry as-is.
     entry))
 
+(defn reduce-chunk
+  "Add a chunk to the raw timeline. Only chunks with an iteration affect it."
+  [timeline {:keys [iteration] :as chunk}]
+  (if iteration
+    (update timeline iteration #(update-entry (or % (empty-iteration-entry iteration)) chunk))
+    timeline))
+
+(defn timeline-rows
+  "Make the live timeline use the same positions and fields as the saved trace."
+  [timeline]
+  (into [] (map (fn [[iteration entry]]
+                  (iteration/canonicalize (assoc entry :position (max 0 (dec (long iteration)))))))
+        timeline))
+
 (defn make-progress-tracker
-  "Create a phased progress tracker.
-
-   Returns `{:on-chunk fn :get-timeline fn}`. The `:on-chunk` fn
-   accepts the loop's phased chunks and returns nil. The
-   `:get-timeline` fn returns the accumulated timeline vec
-   (oldest-iteration first).
-
-   `on-update` (when supplied) is called `(on-update timeline chunk)`
-   after every chunk update, so the consumer can re-render
-   incrementally."
+  "Create a tracker with `:on-chunk` and `:get-timeline`."
   ([] (make-progress-tracker nil))
   ([{:keys [on-update]}]
-   (let [timeline
-         (atom (sorted-map))
-
-         ;; Canonicalize every entry as it leaves the tracker: layer the
-         ;; shared block-level fields (`:scope` `:code` `:ops` `:status`
-         ;; `:duration-ms` `:error` + 0-based `:position`) on top of the
-         ;; raw per-iteration accumulation. Stored entries stay raw so the
-         ;; chunk reducer keeps its transient bookkeeping; consumers
-         ;; (renderer, parity test) see the SAME canonical shape the resume
-         ;; path produces.
-         canon
-         (fn [iteration entry]
-           (iteration/canonicalize
-             (assoc entry :position (when (integer? iteration) (max 0 (dec (long iteration)))))))
-
-         as-vec
-         #(vec (map (fn [[it entry]]
-                      (canon it entry))
-                    %))]
-
+   (let [timeline (atom (sorted-map))]
      {:on-chunk (fn [chunk]
-                  ;; Every streaming chunk carries its 1-based iteration
-                  ;; POSITION under `:iteration` (the result map uses
-                  ;; `:iteration-count` for the TOTAL — a different thing).
-                  ;; Skip a chunk with no `:iteration` rather than route it
-                  ;; into a `nil` bucket: that bucket sorts BEFORE every
-                  ;; real iteration and shifts live numbering by +1.
-                  (when-let [iteration (:iteration chunk)]
-                    (let [tl (swap! timeline update
-                               iteration
-                               (fn [entry]
-                                 (update-entry (or entry (empty-iteration-entry iteration))
-                                               chunk)))]
-                      (when on-update (on-update (as-vec tl) chunk)))))
-      :get-timeline #(as-vec @timeline)})))
+                  (when (:iteration chunk)
+                    (let [rows (swap! timeline reduce-chunk chunk)]
+                      (when on-update (on-update (timeline-rows rows) chunk)))))
+      :get-timeline #(timeline-rows @timeline)})))

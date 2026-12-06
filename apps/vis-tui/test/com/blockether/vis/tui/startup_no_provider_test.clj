@@ -68,6 +68,7 @@
                    #'screen/register-terminal-interrupt-handlers! #'screen/enable-terminal-state!
                    #'screen/disable-terminal-state! #'screen/install-ssh-passphrase-prompt!
                    #'screen/start-provider-limits-thread! #'screen/start-workspace-refresh-thread!
+                   #'screen/start-projects-refresh!
                    #'screen/ensure-launch-project-id! #'screen/latest-project-session-id
                    #'screen/persist-tabs!
                    #'screen/release-workspace-sessions! #'screen/start-deferred-gateway-slash-load!

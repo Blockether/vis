@@ -46,11 +46,8 @@
                     state/dispatch
                     #(swap! events conj %)
 
-                    vis/gateway-current-seq
-                    (constantly 0)
-
-                    vis/gateway-mux-subscribe!
-                    (fn [_ callback _]
+                    vis/subscribe-tab!
+                    (fn [_ callback]
                       (reset! sink callback)
                       #(reset! stopped true))
 
