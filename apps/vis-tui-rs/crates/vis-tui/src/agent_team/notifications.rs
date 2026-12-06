@@ -121,6 +121,10 @@ pub struct Notifications {
 }
 
 impl Notifications {
+    pub fn is_timed(&self) -> bool {
+        self.entries.iter().any(|entry| entry.since.is_some())
+    }
+
     pub fn tick(&mut self, now: i64) {
         self.entries.retain(|entry| entry.remaining(now) != Some(0));
     }

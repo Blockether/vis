@@ -36,7 +36,11 @@ pub struct Runtime {
     pub browser: BrowserState,
     pub navigator: NavigatorState,
     pub(super) navigator_tick_ms: Option<u64>,
+    pub local_command_session: Option<String>,
+    pub(super) palette: super::palette_action::State,
+    pub launch: crate::cli::Launch,
     pub navigator_intents: BTreeMap<String, Intent>,
+    pub metrics: Option<(String, crate::navigator::metrics::MetricsState)>,
     pub settings: SettingsState,
     pub(super) settings_edit: Option<super::settings_editor::Intent>,
     pub startup: startup::Phase,
@@ -110,9 +114,14 @@ fn drag_edge_scroll(area: Rect, row: u16) -> Option<TranscriptMsg> {
 }
 
 impl Runtime {
+    pub fn set_launch(&mut self, launch: crate::cli::Launch) {
+        self.launch = launch;
+    }
+
     pub fn sync(&mut self, app: &App, now: u64) -> Vec<Message> {
         self.navigator.now_ms = now as i64;
         self.prompt.sync(app);
+        self.sync_navigator(app, now);
         let mut messages = Vec::new();
         if let Some(session) = app.active_session() {
             (self.agents, self.clocks) =
@@ -154,6 +163,18 @@ impl Runtime {
         }
         self.sync_layers(app, now);
         messages.extend(self.sync_global_app(app, now));
+        // The reference leaves a completed alias visible behind a modal dialog.
+        // Help is a screen toggle, so it clears the alias as soon as it opens.
+        if self.dialogs.top().is_none_or(|modal| modal.id == "help")
+            && !self.palette.waiting()
+            && let Some(id) = self.local_command_session.take()
+        {
+            self.prompt.clear_local_command(&id);
+            messages.push(Message::Session {
+                id,
+                action: SessionMsg::ClearDraft,
+            });
+        }
         messages
     }
 
@@ -189,6 +210,41 @@ impl Runtime {
                 axis_marks: &|_| Vec::new(),
             },
         }
+    }
+
+    pub fn composer_action(
+        &mut self,
+        sid: Option<&str>,
+        action: crate::composer::keymap::Action,
+        now: u64,
+    ) -> Input {
+        use crate::composer::keymap::Action;
+        let mut input = Input::default();
+        match action {
+            Action::Verb(verb) => input.command = Some(verb),
+            Action::Command(text) => {
+                if let Some(sid) = sid {
+                    input.messages.push(Message::Session {
+                        id: sid.into(),
+                        action: self.prompt.bare_command(text, now),
+                    });
+                }
+            }
+            Action::Run(binding) => {
+                if let (Some(sid), Some(extension), Some(key)) =
+                    (sid, binding["extension"].as_str(), binding["key"].as_str())
+                {
+                    input.requests.push(Feature::RunKeybinding {
+                        sid: sid.into(),
+                        extension: extension.into(),
+                        key: key.into(),
+                        group: binding["group"].as_str().map(str::to_owned),
+                        label: binding["label"].as_str().unwrap_or(key).into(),
+                    });
+                }
+            }
+        }
+        input
     }
 
     pub fn open_help(&mut self) {
@@ -700,6 +756,9 @@ impl Runtime {
     }
 
     pub fn command(&mut self, app: &App, host: &mut super::ShellState, verb: &str) -> Input {
+        if let Some(input) = self.palette_action(app, verb) {
+            return input;
+        }
         let session = app.active_session();
         let sid = session.map(|s| s.id.as_str());
         let visible = usize::from(
@@ -776,12 +835,22 @@ impl Runtime {
                 input.messages.push(Message::ClosedSession);
                 None
             }
-            "new-session" => {
-                input.requests.push(Feature::CreateSession);
-                None
-            }
-            "delete-session" | "rename-session" | "archive-session" => {
+            "new-session" => return self.new_session_here(app, None, self.navigator.now_ms as u64),
+            "delete-session" | "archive-session" => {
                 return session.map_or(input, |session| self.session_action(session, verb));
+            }
+            "session-metrics" => {
+                if let Some(session) = session {
+                    let sid = session.id.clone();
+                    self.metrics_open(sid.clone(), session.model.as_ref());
+                    input.requests.push(Feature::Navigation(
+                        vis_tui_wire::navigator::Query::Usage {
+                            session: sid.clone(),
+                        },
+                        crate::navigator::Reply::Metrics { session: sid },
+                    ));
+                }
+                None
             }
             "pick-model" => {
                 if let Some(sid) = sid {

@@ -128,6 +128,8 @@ pub fn import_file(typed: &str, home: Option<&Path>) -> Option<PathBuf> {
         return None;
     }
     let path = expand_home(typed, home);
-    let file = File::open(&path).ok()?;
-    file.metadata().ok()?.is_file().then_some(path)
+    if !path.metadata().ok()?.is_file() {
+        return None;
+    }
+    File::open(&path).ok().map(|_| path)
 }

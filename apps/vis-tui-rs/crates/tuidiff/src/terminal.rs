@@ -364,17 +364,20 @@ impl Terminal {
         text
     }
 
-    pub fn wait_text(&mut self, text: &str, timeout: Duration) -> Result<()> {
+    pub fn wait_text(&mut self, text: &str, timeout: Duration, present: bool) -> Result<()> {
         let until = Instant::now() + timeout;
         loop {
-            if self.plain().contains(text) {
+            if self.plain().contains(text) == present {
                 return Ok(());
             }
             if !self.recv(until)? || Instant::now() >= until {
                 break;
             }
         }
-        bail!("did not find {text:?} in {timeout:?}")
+        if present {
+            bail!("did not find {text:?} in {timeout:?}");
+        }
+        bail!("{text:?} did not disappear in {timeout:?}")
     }
 
     pub fn wait_idle(&mut self, quiet: Duration) -> Result<()> {
@@ -472,6 +475,17 @@ fn key_bytes(key: &str, application: bool) -> Result<Vec<u8>> {
             b'?' => Ok(vec![127]),
             _ => bail!("invalid control key {key}"),
         };
+    }
+    // Shift+Meta arrows use the xterm modifier parameter (1 + Shift + Meta).
+    if let Some(direction) = key.strip_prefix("M-S-") {
+        let last = match direction {
+            "Up" => 'A',
+            "Down" => 'B',
+            "Right" => 'C',
+            "Left" => 'D',
+            _ => bail!("invalid Shift+Meta arrow {key}"),
+        };
+        return Ok(format!("\x1b[1;4{last}").into_bytes());
     }
     if let Some(meta) = key.strip_prefix("M-") {
         let mut out = vec![27];
@@ -588,6 +602,7 @@ mod tests {
         assert_eq!(key_bytes("Up", true).unwrap(), b"\x1bOA");
         assert_eq!(key_bytes("C-x", false).unwrap(), b"\x18");
         assert_eq!(key_bytes("M-x", false).unwrap(), b"\x1bx");
+        assert_eq!(key_bytes("M-S-Down", false).unwrap(), b"\x1b[1;4B");
         assert_eq!(key_bytes("\0Enter", false).unwrap(), b"Enter");
         assert_eq!(
             mouse_bytes(TermMode::SGR_MOUSE, 0, 3, 5, true).unwrap(),

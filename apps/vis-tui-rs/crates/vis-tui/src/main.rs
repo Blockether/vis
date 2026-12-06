@@ -13,7 +13,7 @@ use tokio::{
 use vis_tui::{
     cli::{self, Command, Options},
     clock::{self, now_ms as clock_ms},
-    composer::{clipboard::Clipboard, keymap::Action as PromptAction},
+    composer::clipboard::Clipboard,
     diagnostic,
     media::native::NativeGraphics,
     network,
@@ -142,6 +142,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
     runtime.cell_size = cell;
     runtime.native_images = graphics;
     let full_frame = terminal::force_full_frame();
+    runtime.set_launch(opts.launch.clone());
     let mut clipboard = Clipboard::default();
     let mut paste_intake = PasteIntake::default();
     let mut painted_ms = clock_ms();
@@ -233,8 +234,8 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                     None
                 },
                 Some(reply) = feature_replies.recv() => {
-                    let created = matches!(reply, network::FeatureReply::Created(Ok(_)));
-                    let change = runtime.feature_reply(&app, reply);
+                    let created = matches!(reply, network::FeatureReply::Created(Ok(_), None));
+                    let change = runtime.feature_reply(&app, reply, clock_ms());
                     if let Some(text) = change.copy { copy_to_terminal(&mut clipboard, tty.backend_mut(), &text, &log).await; }
                     inputs.extend(change.messages);
                     features.extend(change.requests);
@@ -338,21 +339,26 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                                 runtime.transcript_mouse(sid, host.frame.layout.area(slot), *mouse)
                                             } else if let Some(change) = sid.and_then(|sid| runtime.live_event(sid, slot, &event)) {
                                                 change
-                                            } else if slot == Slot::Sidebar {
+                                            } else if slot == Slot::Sidebar && !runtime.prompt.prefix_input(&event) {
                                                 use vis_tui::navigator::NavigatorMsg;
                                                 let area = host.frame.layout.area(slot);
                                                 runtime.navigator.focused = host.focus == shell::Focus::Sidebar;
-                                                match event {
+                                                let is_key = matches!(event, Event::Key(_));
+                                                let change = match event {
                                                     Event::Key(key) => runtime.navigator_input(NavigatorMsg::Key(key, area.height)),
                                                     Event::Mouse(mouse) => runtime.navigator_input(NavigatorMsg::Pointer(mouse, area)),
                                                     Event::Paste(text) => runtime.navigator_input(NavigatorMsg::Paste(text, area.height)),
                                                     _ => FeatureInput::default(),
+                                                };
+                                                if !runtime.navigator.focused || (is_key && change.open.is_some()) {
+                                                    host.focus = shell::Focus::Chat;
                                                 }
+                                                change
                                             } else if let Some(change) = sid.and_then(|sid| runtime.find_input(sid, &event)) {
                                                 change
                                             } else if let (Slot::Transcript, Event::Mouse(mouse), Some(sid)) = (slot, &event, sid) {
                                                 runtime.transcript_mouse(sid, host.frame.layout.area(slot), *mouse)
-                                            } else if slot == Slot::Composer
+                                            } else if (slot == Slot::Composer || slot == Slot::Sidebar && runtime.prompt.prefix_input(&event))
                                                 && ((!host.session_picker && runtime.prompt.accepts(&event)) || runtime.prompt.editor.prefix_group().is_some())
                                                 && matches!(event, Event::Key(_) | Event::Paste(_))
                                             {
@@ -381,13 +387,19 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                                     runtime.prompt.input(event, now)
                                                 };
                                                 if result.quit { return Ok((0, None)); }
-                                                let agent = result.agent_row.map_or_else(FeatureInput::default, |row| runtime.open_agent(&app, row));
-                                                FeatureInput {
-                                                    messages: result.messages,
-                                                    command: result.action.and_then(|verb| match verb { PromptAction::Verb(verb) => Some(verb), _ => None }),
-                                                    repaint: true,
-                                                    ..agent
+                                                let mut change = result.agent_row.map_or_else(FeatureInput::default, |row| runtime.open_agent(&app, row));
+                                                change.messages.extend(result.messages);
+                                                if result.local_route {
+                                                    runtime.local_command_session = sid.map(str::to_owned)
+                                                        .or_else(|| Some(app.local_tab()?.key.clone()));
                                                 }
+                                                change.repaint = true;
+                                                if let Some(seed) = result.new_session_seed {
+                                                    change.merge(runtime.new_session_here(&app, Some(seed), now));
+                                                } else if let Some(action) = result.action {
+                                                    change.merge(runtime.composer_action(sid, action, now));
+                                                }
+                                                change
                                             } else {
                                                 if let Event::Key(key) = event {
                                                     match (key.code, key.modifiers) {

@@ -1,0 +1,19 @@
+# A local slash completes and opens the search bar in the current session.
+wait-text "Scratch pad" 120000
+wait-idle 500
+paste "/search-ope"
+wait-text "/search-ope" 15000
+wait-idle 500
+keys Enter
+wait-text "type to search" 15000
+wait-idle 500
+snap slash-find
+keys Esc
+wait-idle 500
+snap slash-find-cleared
+# The shared chord opens the same search surface.
+keys C-x b f
+wait-text "type to search" 15000
+wait-idle 500
+snap chord-find
+keys Esc

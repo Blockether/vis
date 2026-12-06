@@ -39,6 +39,7 @@ struct PromptView<'a> {
     panel_focused: bool,
     shown: bool,
     queued: Vec<queue::Row>,
+    starting_queue: Vec<queue::Row>,
 }
 
 impl PromptView<'_> {
@@ -49,6 +50,14 @@ impl PromptView<'_> {
             session_id: session.map_or("", |s| s.id.as_str()),
             running: session.is_some_and(|s| s.is_loading()),
             under_team: self.shows(Slot::Dock),
+            ..queue::Tray::default()
+        }
+    }
+
+    fn starting_tray(&self) -> queue::Tray<'_> {
+        queue::Tray {
+            rows: &self.starting_queue,
+            running: true,
             ..queue::Tray::default()
         }
     }
@@ -70,6 +79,9 @@ impl Features for PromptView<'_> {
                 &self.runtime.prompt.editor,
             ),
             Slot::Dock => {
+                if !self.starting_queue.is_empty() {
+                    return queue::height(self.starting_tray()) as u16;
+                }
                 let Some(session) = self.app.active_session() else {
                     return 0;
                 };
@@ -102,10 +114,13 @@ impl Features for PromptView<'_> {
             }
             Slot::Sidebar => self.runtime.navigator.open,
             Slot::Panel => self.runtime.live_panel,
-            Slot::Dock => self
-                .app
-                .active_session()
-                .is_some_and(|s| self.runtime.team.docks.contains_key(&s.id)),
+            Slot::Dock => {
+                !self.starting_queue.is_empty()
+                    || self
+                        .app
+                        .active_session()
+                        .is_some_and(|s| self.runtime.team.docks.contains_key(&s.id))
+            }
             Slot::Composer => self.shown,
             Slot::Queue => self.shown && !self.queued.is_empty(),
             Slot::Attachments => self.shown && !self.runtime.prompt.editor.attachments.is_empty(),
@@ -119,8 +134,26 @@ impl Features for PromptView<'_> {
         hits: &mut HitMap,
         palette: &dyn Palette,
     ) -> Option<Position> {
-        self.runtime
-            .paint_layers(self.app, layout, buf, hits, palette, self.now_ms)
+        let cursor = self
+            .runtime
+            .paint_layers(self.app, layout, buf, hits, palette, self.now_ms);
+        let band = self.runtime.paint_prefix(self.app, layout, buf, palette);
+        if !band.is_empty() {
+            let dock = layout.area(Slot::Dock);
+            if !dock.is_empty() {
+                self.paint(
+                    Slot::Dock,
+                    Rect {
+                        y: band.y.saturating_sub(dock.height),
+                        ..dock
+                    },
+                    buf,
+                    hits,
+                    palette,
+                );
+            }
+        }
+        cursor
     }
     fn paint(
         &mut self,
@@ -187,6 +220,17 @@ impl Features for PromptView<'_> {
                 transcript::find_cursor(content, state)
             }
             Slot::Dock => {
+                if !self.starting_queue.is_empty() {
+                    queue::render(
+                        area,
+                        buf,
+                        self.starting_tray(),
+                        palette,
+                        self.keymap(),
+                        palette.color("queue-button-bg").unwrap_or_default(),
+                    );
+                    return None;
+                }
                 let session = self.app.active_session()?;
                 let chords = self.runtime.chords();
                 let mut input = self.runtime.team_input(
@@ -249,6 +293,11 @@ impl Features for PromptView<'_> {
                         &runtime.dialogs,
                         palette,
                         |modal, layout, buf, palette| match modal.id.as_str() {
+                            navigator::modal::METRICS_ID => {
+                                runtime.metrics.as_ref().and_then(|(_, state)| {
+                                    navigator::modal::paint_metrics(layout, buf, state, palette)
+                                })
+                            }
                             navigator::modal::BROWSER_ID => {
                                 let cursor = navigator::modal::paint_browser(
                                     layout,
@@ -364,6 +413,7 @@ pub fn draw(
     now_ms: u64,
 ) -> FrameMeta {
     let theme = app.theme();
+    runtime.navigator.focused = host.focus == shell::Focus::Sidebar;
     runtime.dialogs.metrics = dialogs::Metrics::from(theme);
     dialogs::update(
         &mut runtime.dialogs,
@@ -374,6 +424,17 @@ pub fn draw(
         .active_session()
         .and_then(|s| team_model::breadcrumb(&s.id, &runtime.agents));
     let session = app.active_session();
+    let local = app.local_tab();
+    let chat = session.is_some() || local.is_some();
+    let starting = local.is_some_and(|tab| tab.starting());
+    let starting_queue = local
+        .into_iter()
+        .flat_map(|tab| tab.pending_drafts())
+        .map(|draft| queue::Row {
+            text: draft.text.clone(),
+            ..queue::Row::default()
+        })
+        .collect();
     let model_row = session.and_then(|session| session.model.as_ref());
     let model_text = |field: &str| {
         model_row
@@ -392,7 +453,10 @@ pub fn draw(
                 .as_ref()
                 .and_then(|s| s.title.as_deref())
                 .map(label)
-                .or_else(|| runtime.attempted_startup.then(|| "Untitled session".into())),
+                .or_else(|| {
+                    (local.is_some() || runtime.attempted_startup)
+                        .then(|| "Untitled session".into())
+                }),
             session_id: app.opened.as_ref().map(|s| s.id.clone()),
             breadcrumb: breadcrumb.as_ref().map(|b| shell::header::Breadcrumb {
                 text: b.text.clone(),
@@ -433,7 +497,7 @@ pub fn draw(
         empty: app.opened.as_ref().is_some_and(|s| s.turn_count == 0)
             && session.is_none_or(|s| s.latest_turn().is_none()),
         subagent: breadcrumb.is_some(),
-        building: app.opened.is_none() && runtime.attempted_startup,
+        building: starting || (!chat && runtime.attempted_startup),
         loading: session.is_some_and(|session| session.is_loading()),
         cancelling: session.is_some_and(|session| session.cancelling()),
         zen: runtime.zen,
@@ -451,7 +515,7 @@ pub fn draw(
             now_ms,
             pointer: host.pointer,
             panel_focused: host.focus == shell::Focus::Panel,
-            shown: app.opened.is_some() && !host.session_picker,
+            shown: chat && !host.session_picker,
             queued: session
                 .into_iter()
                 .flat_map(|s| &s.queue.rows)
@@ -464,16 +528,20 @@ pub fn draw(
                     deliver: queue::Delivery::from_wire(row.delivery.wire()),
                 })
                 .collect(),
+            starting_queue,
         },
         theme,
     );
     geometry.dialog = runtime.dialogs.is_active().then_some(runtime.painted);
     let body = geometry.layout.area(Slot::Transcript);
-    if (host.session_picker || app.opened.is_none())
+    if (host.session_picker || !chat)
         && !runtime.dialogs.is_active()
         && runtime.global_app.view.is_none()
     {
         navigator::draw(frame, body, app);
+    }
+    if runtime.prompt.editor.prefix_group().is_some() {
+        geometry.cursor = None;
     }
     if let Some(cursor) = geometry.cursor {
         frame.set_cursor_position(cursor);

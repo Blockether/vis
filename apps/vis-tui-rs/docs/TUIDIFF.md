@@ -47,6 +47,7 @@ contains only ASCII letters, digits, hyphens, and underscores.
 | Step | Effect |
 | --- | --- |
 | `wait-text "text" [timeout-ms]` | Wait for exact visible text. The default timeout is 60 seconds. |
+| `wait-gone "text" [timeout-ms]` | Wait until the text is no longer visible. The default timeout is 60 seconds. |
 | `wait-idle MS` | Wait until the PTY gives no output for `MS`, starting at this step. |
 | `wait-exit CODE MS` | At the end of the script, check the child exit code and read all PTY output. |
 | `keys C-x h` | Send a sequence of keys. Quote a token to type it literally. |
@@ -61,7 +62,7 @@ contains only ASCII letters, digits, hyphens, and underscores.
 
 Named keys include `Enter`, `Esc`, `Tab`, `BackTab`, `Backspace`, `Insert`,
 `Delete`, the four arrows, `PageUp`, `PageDown`, `Home`, `End`, and `F1` through
-`F12`. `C-x` sends a control key. `M-x` sends an Escape prefix. For example,
+`F12`. `C-x` sends a control key. `M-x` sends an Escape prefix. Use `M-S-Up` or `M-S-Down` for Shift+Meta arrows. For example,
 `keys "Enter" Enter` types the word `Enter` and then presses Enter.
 
 ## Gateway worlds
@@ -151,6 +152,20 @@ new protocol or canonical workspace path. The checked-in worlds use
 `/private/tmp/tuidiff-slice/project`, the macOS canonical path for the
 default workspace. `TUIDIFF_WORKSPACE` can select a different path for
 a new recording and its replay.
+
+The `palette-saved-fork` world uses the `sessions` fixture and
+`keys-palette-saved-fork.tuid`. It records the fork mutation and the new
+session reads. Replace the fixture database path in `/healthz` and the
+`status` of `/v1/clients` with `/tmp/tuidiff-fixture/state.sqlite` before
+check-in. The clients do not use that path. `TUIDIFF_WORLD` selects a record
+without replacing `session.json`.
+
+The `extensions` world uses the `keybindings` fixture and
+`keys-extensions.tuid`. It records the binding catalog and the run result.
+If the release reply from `/v1/clients/:id` reports a database path, replace
+it in the same way. To compare the open notice gap, run
+`bash e2e/check-keys.sh extensions`. The comparison fails until the notice
+matches the reference.
 
 Use a new client state folder, the recorded gateway and `TZ=UTC` for every
 run. Session IDs, timestamps and elapsed times in the finished transcript come

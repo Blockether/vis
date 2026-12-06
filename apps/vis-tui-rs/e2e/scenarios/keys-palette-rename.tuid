@@ -1,0 +1,19 @@
+# Rename the active saved session from the command palette.
+wait-text "Scratch pad" 120000
+wait-idle 500
+keys C-x p
+wait-text "Command Palette" 15000
+keys "Rename Session"
+wait-text "Change the title of this session" 15000
+keys Enter
+wait-text "Session name" 15000
+wait-idle 400
+keys End
+keys Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace
+keys "Verified rename"
+wait-text "Verified rename" 15000
+wait-idle 400
+keys Enter
+wait-idle 1200
+wait-text "Verified rename" 15000
+snap renamed-session

@@ -13,7 +13,7 @@ enum Step {
     Clock(i64),
     Tick(u32),
     Release(u32),
-    WaitText(String, Duration),
+    WaitText(String, Duration, bool),
     WaitIdle(Duration),
     WaitExit(u32, Duration),
     Keys(Vec<String>),
@@ -49,9 +49,15 @@ fn step(fields: &[&str]) -> Result<Step> {
             ensure!(millis > 0, "tick length must be positive");
             Step::Tick(millis)
         }
+        [op @ ("wait-text" | "wait-gone"), text] => Step::WaitText(
+            (*text).to_owned(),
+            Duration::from_secs(60),
+            *op == "wait-text",
+        ),
+        [op @ ("wait-text" | "wait-gone"), text, timeout] => {
+            Step::WaitText((*text).to_owned(), duration(timeout)?, *op == "wait-text")
+        }
         ["release", step] => Step::Release(step.parse().context("invalid replay step")?),
-        ["wait-text", text] => Step::WaitText((*text).to_owned(), Duration::from_secs(60)),
-        ["wait-text", text, timeout] => Step::WaitText((*text).to_owned(), duration(timeout)?),
         ["wait-idle", ms] => Step::WaitIdle(duration(ms)?),
         ["wait-exit", code, ms] => Step::WaitExit(code.parse()?, duration(ms)?),
         ["keys", more @ ..] if !more.is_empty() => {
@@ -170,7 +176,9 @@ impl Script {
                     .as_deref_mut()
                     .context("missing test clock")
                     .and_then(|clock| clock.tick(*ms, terminal)),
-                Step::WaitText(text, timeout) => terminal.wait_text(text, *timeout),
+                Step::WaitText(text, timeout, present) => {
+                    terminal.wait_text(text, *timeout, *present)
+                }
                 Step::WaitIdle(quiet) => terminal.wait_idle(*quiet),
                 Step::WaitExit(code, timeout) => terminal.wait_exit(*code, *timeout),
                 Step::Keys(keys) => terminal.keys(keys),
@@ -277,6 +285,10 @@ mod tests {
     fn script_checks_arguments_and_snapshot_names() {
         assert!(step(&["snap", "../outside"]).is_err());
         assert!(step(&["wait-idle", "-1"]).is_err());
+        assert_eq!(
+            step(&["wait-gone", "Notice", "2000"]).unwrap(),
+            Step::WaitText("Notice".into(), Duration::from_secs(2), false)
+        );
         assert_eq!(
             step(&["resize", "120", "40"]).unwrap(),
             Step::Resize(120, 40)

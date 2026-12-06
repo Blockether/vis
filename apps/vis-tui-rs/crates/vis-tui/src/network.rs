@@ -45,10 +45,27 @@ pub enum Feature {
         id: String,
         delta: isize,
     },
+    Palette(crate::shell::palette_action::Request),
     Mutate(vis_tui_wire::navigator::Mutation),
     Settings(settings::Effect, Option<String>),
     Models(String),
+    RunKeybinding {
+        sid: String,
+        extension: String,
+        key: String,
+        group: Option<String>,
+        label: String,
+    },
     CreateSession,
+    CreateScopedSession(navigator::session::Create, Option<String>),
+    PickSidebarProject {
+        project: String,
+        root: String,
+    },
+    CreateGroupAndMove {
+        mutation: vis_tui_wire::navigator::Mutation,
+        sessions: Vec<String>,
+    },
     SelectModel(String, Option<settings::provider::ModelPick>),
     Activity {
         sid: String,
@@ -125,9 +142,20 @@ pub enum FeatureReply {
     },
     Navigation(navigator::Reply, Result<Value, String>),
     BrowserCatalog(Result<Value, String>),
+    Palette(crate::shell::palette_action::Reply),
     Settings(Result<settings::runtime::Reply, String>),
     Models(String, Vec<settings::provider::ModelEntry>),
-    Created(Result<Value, Error>),
+    Keybinding {
+        sid: String,
+        label: String,
+        result: Result<Value, String>,
+    },
+    Created(Result<Value, Error>, Option<String>),
+    SidebarProject {
+        project: String,
+        root: String,
+        result: Result<Option<String>, String>,
+    },
     Mutated(vis_tui_wire::navigator::Mutation, Result<Value, String>),
     Written(Result<Value, String>),
     Activity {
@@ -179,6 +207,7 @@ impl Feature {
             Self::Navigation(query, reply) => {
                 FeatureReply::Navigation(reply, client.navigator_query(&query).await.map_err(error))
             }
+            Self::Palette(request) => FeatureReply::Palette(request.run(client).await),
             Self::BrowserCatalog => FeatureReply::BrowserCatalog(
                 client
                     .navigator_query(&vis_tui_wire::navigator::Query::Projects { catalog: true })
@@ -198,6 +227,36 @@ impl Feature {
                 let entries = settings::runtime::session_model_entries(client, &sid).await;
                 FeatureReply::Models(sid, entries)
             }
+            Self::RunKeybinding {
+                sid,
+                extension,
+                key,
+                group,
+                label,
+            } => {
+                let result = client
+                    .run_session_keybinding(&sid, &extension, &key, group.as_deref())
+                    .await
+                    .map_err(error);
+                FeatureReply::Keybinding { sid, label, result }
+            }
+            Self::CreateScopedSession(options, local_tab) => {
+                FeatureReply::Created(options.run(client).await, local_tab)
+            }
+            Self::PickSidebarProject { project, root } => {
+                let result = navigator::session::pick_project(client, &project)
+                    .await
+                    .map_err(error);
+                FeatureReply::SidebarProject {
+                    project,
+                    root,
+                    result,
+                }
+            }
+            Self::CreateGroupAndMove { mutation, sessions } => {
+                let result = navigator::session::create_and_move(client, &mutation, sessions).await;
+                FeatureReply::Mutated(mutation, result.map_err(error))
+            }
             Self::CreateSession => {
                 let root = std::env::current_dir().ok();
                 let id = create_key();
@@ -209,6 +268,7 @@ impl Feature {
                         .and_then(|session| {
                             serde_json::to_value(session).map_err(|_| Error::Decode)
                         }),
+                    None,
                 )
             }
             Self::Activity {
@@ -781,7 +841,7 @@ async fn serve(
                         None
                     }
                     Some(Request::Effect(effect)) => {
-                        let writes_gateway = matches!(effect, Effect::ReleaseSession(_) | Effect::MarkSessionRead(_) | Effect::Session {
+                        let writes_gateway = matches!(effect, Effect::ReleaseSession(_) | Effect::DeleteUnboundSession(_) | Effect::MarkSessionRead(_) | Effect::Session {
                             request: SessionRequest::Submit {..} | SessionRequest::Queue(_) | SessionRequest::Cancel {..} | SessionRequest::CancelCurrent {..} | SessionRequest::CancelDetached | SessionRequest::DrainIdle, ..
                         });
                         if writes_gateway { waiting.push_back(effect); } else { reads.push(execute(client, effect)); }
@@ -855,6 +915,12 @@ async fn execute(client: &Client, effect: Effect) -> Option<Message> {
         }
         Effect::ReleaseSession(id) => {
             let _ = client.state_release_session(&id).await;
+            None
+        }
+        Effect::DeleteUnboundSession(id) => {
+            let _ = client
+                .navigator_mutation(&vis_tui_wire::navigator::Mutation::DeleteSession { id })
+                .await;
             None
         }
         Effect::MarkSessionRead(id) => {
@@ -981,6 +1047,9 @@ async fn read_or_write(
         }
         SessionRequest::RefreshModel { .. } => client.state_session_model(id).await,
         SessionRequest::Slashes => client.state_slashes(id).await,
+        SessionRequest::Keybindings { .. } => {
+            client.session_keybindings(id).await.map(Value::Array)
+        }
     }
 }
 

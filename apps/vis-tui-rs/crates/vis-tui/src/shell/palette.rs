@@ -1,6 +1,6 @@
 //! Command palette presentation. The live keymap supplies each chord.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::{
     composer::keymap::Keymap,
@@ -221,4 +221,26 @@ pub(super) fn build(map: &Keymap, has_turns: bool, team: bool, parent: bool) -> 
         Always,
     );
     command_palette(items, has_turns, false)
+}
+
+/// Return aliases with a live local handler. Keep their labels in the palette.
+pub(super) fn slash_aliases(map: &Keymap, has_turns: bool) -> Vec<Value> {
+    build(map, has_turns, false, false)
+        .items
+        .into_iter()
+        .filter_map(|item| {
+            let verb = item.id.as_str()?;
+            let name = match verb {
+                "open-settings" => "settings",
+                "show-sessions" | "new-session" | "rename-session" | "archive-session"
+                | "delete-session" | "close-tab" | "search-open" | "toggle-voice-recording"
+                | "toggle-all-details" | "session-settings" | "group-settings"
+                | "project-settings" | "providers" | "mcp" | "toggle-help"
+                | "fork-session" | "fork-at-turn" | "session-metrics" | "group-new" | "group-rename"
+                | "group-recolour" | "group-archive" | "group-delete" => verb,
+                _ => return None,
+            };
+            Some(json!({"name": name, "label": item.label, "doc": item.description, "local_verb": verb}))
+        })
+        .collect()
 }

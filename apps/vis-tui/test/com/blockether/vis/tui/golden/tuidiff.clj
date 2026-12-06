@@ -3,6 +3,8 @@
   (:require [charred.api :as json]
             [clojure.java.io :as io]
             [com.blockether.vis.contract.activity :as activity]
+            [com.blockether.vis.internal.content :as content]
+            [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.gateway.server :as gateway]
             [com.blockether.vis.internal.loop :as loop]
             [com.blockether.vis.internal.persistance.sqlite.core :as db]
@@ -71,7 +73,47 @@
                                  :runtime-id "python"
                                  :session-id scratch-session-id})]
 
-      (db/db-set-session-project! store sid (:id project)))))
+      (db/db-set-session-project! store sid (:id project)))
+    (:id project)))
+
+(defn- seed-groups!
+  [root]
+  (let [pid (seed! root)
+        store (loop/db-info)
+        group (db/db-create-session-group! store pid {:name "Sample group" :color "blue"})]
+    (db/db-set-session-group! store scratch-session-id (:id group))))
+
+(defn- seed-keybindings!
+  [root]
+  (seed! root)
+  (extension/register-extension!
+    {:ext/name "tuidiff-fixture-keys"
+     :ext/description "Check extension key handling in the TUI."
+     :ext/keybindings [{:key "z"
+                        :group "Proof"
+                        :label "Check the fixture"
+                        :run true
+                        :run-fn (fn [_] {"status" "ok" "title" "Fixture key ran"})}]}))
+
+(defn- finish-seed!
+  "Finish a fixture turn without sending the message to a model."
+  [sid request {:keys [session-turn-id hooks]}]
+  (let [store (loop/db-info)
+        answer [(content/prose "fixture-seed" "The seed arrived.")]]
+    (db/db-store-session-turn! store {:parent-session-id sid
+                                      :session-turn-id session-turn-id
+                                      :user-request request
+                                      :status :running})
+    (when ((:claim-terminal! hooks))
+      (db/db-update-session-turn! store session-turn-id {:status :done :content answer}))
+    {:status :done :answer answer}))
+
+(defn- start!
+  [port]
+  (let [{:keys [host port]} (gateway/start! {:port (parse-long port)})]
+    (println (str "Gateway ready at http://" host ":" port))
+    (flush)
+    @(promise)))
 
 (defn -main
   "Start the gateway on PORT. Use a new VIS_HOME for each world."
@@ -85,8 +127,25 @@
     "sessions"
     (seed! (.getCanonicalPath (io/file root)))
 
-    (throw (ex-info "Use empty or sessions" {})))
-  (let [{:keys [host port]} (gateway/start! {:port (parse-long port)})]
-    (println (str "Gateway ready at http://" host ":" port))
-    (flush)
-    @(promise)))
+    "groups"
+    (seed-groups! (.getCanonicalPath (io/file root)))
+
+    "keybindings"
+    (seed-keybindings! (.getCanonicalPath (io/file root)))
+
+    ("transfers" "seeded-session")
+    (do (runtime/register! @(requiring-resolve 'com.blockether.vis.test-direct-runtime/adapter))
+        (seed! (.getCanonicalPath (io/file root))))
+
+    (throw (ex-info "Unknown TUI fixture" {:fixture world})))
+  (if (contains? #{"transfers" "seeded-session"} world)
+    ;; Use a local test router. The fixtures do not send a model request.
+    (let [make-router (requiring-resolve 'com.blockether.svar.core/make-router)
+          get-router (requiring-resolve 'com.blockether.vis.internal.loop.router/get-router)
+          router (make-router [{:id :lmstudio :api-key "test"
+                                :base-url "http://127.0.0.1:1234/v1"
+                                :models [{:name "fixture"}]}])]
+      (with-redefs-fn (cond-> {get-router (constantly router)}
+                        (= "seeded-session" world) (assoc #'loop/send! finish-seed!))
+        #(start! port)))
+    (start! port)))
