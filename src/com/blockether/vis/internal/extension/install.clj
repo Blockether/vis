@@ -108,7 +108,9 @@
     (when-not (and (vector? releases)
                    (every? (fn [item]
                              (let [{:strs [repository_url subdirectory revision version name prerelease]} item]
-                               (and (= repository_url repository) (= (or subdirectory "") folder)
+                               (and (string? repository_url)
+                                    (= (str/lower-case repository_url) repository)
+                                    (= (or subdirectory "") folder)
                                     (string? name) (string? revision) (re-matches sha-pattern revision)
                                     (string? version) (re-matches release-pattern version)
                                     (boolean? prerelease))))

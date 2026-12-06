@@ -460,7 +460,8 @@
         (fn [directory]
           (let [repository "https://github.com/example/greeter"
                 folder "example"
-                release {"repository_url" repository "subdirectory" folder "revision" sha
+                release {"repository_url" "https://github.com/Example/Greeter"
+                         "subdirectory" folder "revision" sha
                          "name" "vis-greeter" "version" "1.0.0" "prerelease" false}
                 installs (atom [])
                 approved (atom release)
