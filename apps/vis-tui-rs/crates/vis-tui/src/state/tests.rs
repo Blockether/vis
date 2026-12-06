@@ -1558,5 +1558,8 @@ fn submit_refusal_does_not_repeat_the_write_or_hide_gateway_text() {
     let turn = session(&app).turns.last().unwrap();
     assert_eq!(turn.request, "send this");
     assert_eq!(turn.status, TurnStatus::Failed);
-    assert_eq!(turn.content[0]["message"], "Check the selected model.");
+    assert_eq!(
+        turn.content[0]["message"],
+        "ERROR: Check the selected model."
+    );
 }

@@ -743,6 +743,29 @@ async fn execute(client: &Client, effect: Effect) -> Option<Message> {
     }
 }
 
+fn queue_delete_result(result: Result<Value, Error>) -> Result<Value, Error> {
+    match result {
+        // A missing row has gone. A conflict means it is no longer queued.
+        Err(Error::Status { status, .. }) if matches!(status.as_u16(), 404 | 409) => {
+            Ok(Value::Null)
+        }
+        other => other,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_cancelled_or_started_queue_row_does_not_return_to_the_editor_twice() {
+    let reply = |status| Error::Status {
+        status: status.try_into().unwrap(),
+        code: None,
+        message: String::new(),
+    };
+    assert!(queue_delete_result(Err(reply(404u16))).is_ok());
+    assert!(queue_delete_result(Err(reply(409u16))).is_ok());
+    assert!(queue_delete_result(Err(reply(503u16))).is_err());
+}
+
 async fn read_or_write(
     client: &Client,
     id: &str,
@@ -766,7 +789,9 @@ async fn read_or_write(
         }
         SessionRequest::Submit { row, .. } => client.state_submit(id, &request_body(row)).await,
         SessionRequest::Queue(command) => match command {
-            QueueCommand::Delete(turn) => client.state_queue_delete(id, turn).await,
+            QueueCommand::Delete(turn) => {
+                queue_delete_result(client.state_queue_delete(id, turn).await)
+            }
             QueueCommand::Move { turn_id, position } => {
                 client
                     .state_queue_edit(

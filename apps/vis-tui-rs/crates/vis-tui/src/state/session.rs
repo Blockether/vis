@@ -1795,11 +1795,8 @@ impl SessionState {
 }
 
 fn error_block(id: &str, error: &str) -> Value {
-    let message = error
-        .strip_prefix("ERROR:")
-        .map(str::trim_start)
-        .unwrap_or(error);
-    json!({"id":format!("error-{id}"), "type":"error", "code":"turn_failed", "message":message})
+    let message = error.strip_prefix("ERROR:").unwrap_or(error).trim_start();
+    json!({"id":format!("error-{id}"), "type":"error", "code":"turn_failed", "message":format!("ERROR: {message}")})
 }
 
 fn merge_words(attachments: &mut [Value], words: &[Value]) {

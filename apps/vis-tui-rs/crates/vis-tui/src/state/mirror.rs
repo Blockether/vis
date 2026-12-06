@@ -127,10 +127,10 @@ impl TaskState {
         let Some(id) = string(&task["id"]).filter(|_| task["session_id"] == session_id) else {
             return;
         };
-        if let Some(staged) = &mut self.staged {
-            if staged.get(&id).is_none_or(|(last, ..)| seq > *last) {
-                staged.insert(id.clone(), (seq, ended, task.clone()));
-            }
+        if let Some(staged) = &mut self.staged
+            && staged.get(&id).is_none_or(|(last, ..)| seq > *last)
+        {
+            staged.insert(id.clone(), (seq, ended, task.clone()));
         }
         if self.seq.is_some_and(|last| seq <= last) {
             return;
