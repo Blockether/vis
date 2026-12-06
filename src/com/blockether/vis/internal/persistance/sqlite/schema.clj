@@ -37,32 +37,18 @@
 
 (defn- upgrade-turn-stats!
   [^Statement stmt]
-  (let [[_ sql] (re-find #"(?s)-- BEGIN TURN STATS\n(.*?)-- END TURN STATS" (schema-sql))]
-    (when-not sql (throw (IllegalStateException. "Turn stats schema is missing.")))
-    (.executeLargeUpdate
-      stmt
-      (str
-        (str/join
-          "\n"
-          (map #(str "DROP TRIGGER " % ";")
-               ["trg_session_turn_stats_refresh" "trg_session_turn_stats_turn_soul_ai"
-                "trg_session_turn_stats_turn_soul_ad" "trg_session_turn_stats_turn_soul_au"
-                "trg_session_turn_stats_turn_state_ai" "trg_session_turn_stats_turn_state_ad"
-                "trg_session_turn_stats_turn_state_au" "trg_session_turn_stats_turn_state_move"
-                "trg_session_turn_stats_turn_iteration_ai"
-                "trg_session_turn_stats_turn_iteration_ad"
-                "trg_session_turn_stats_turn_iteration_au" "trg_session_turn_stats_state_ad"
-                "trg_session_turn_stats_state_au" "trg_session_turn_stats_state_move"]))
-        "\nDROP TABLE session_turn_stats;\n"
-        sql
-        "INSERT INTO session_turn_contribution
-              (turn_id, session_soul_id, created_at, position, answer, user_status, latest_turn_at)
-            SELECT turn_id, session_soul_id, created_at, position, answer, user_status, latest_turn_at
-            FROM session_turn_contribution_source;"))
-    (.executeUpdate stmt
-                    (str "UPDATE vis_schema SET generation = 28, updated_at = "
-                         (System/currentTimeMillis)
-                         " WHERE id = 1"))))
+  (let [[_ ddl]
+        (re-find #"(?ms)^-- BEGIN TURN STATS\r?\n(.*?)^-- END TURN STATS\r?$" (schema-sql))
+
+        template
+        (slurp (io/resource "db/sqlite/turn-stats-upgrade.sql"))
+
+        parts
+        (str/split template #"(?m)^-- INSERT TURN STATS DDL\r?$" -1)]
+
+    (when-not (and ddl (= 2 (count parts)))
+      (throw (IllegalStateException. "Turn stats upgrade SQL is incomplete.")))
+    (.executeLargeUpdate stmt (str (first parts) ddl (second parts)))))
 
 (defn- install-on-connection!
   [^Connection conn]
