@@ -1,7 +1,10 @@
 wait-text "Picture saved." 120000
+wait-text "PNG · 3x2 · 72B" 30000
 wait-idle 500
 snap before
-keys C-x a v
+keys C-x a
+wait-text "C-x a" 15000
+keys v
 wait-text "Image 1 of 1" 15000
 wait-idle 600
 snap gallery
