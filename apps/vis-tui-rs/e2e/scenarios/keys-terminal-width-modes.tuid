@@ -1,7 +1,7 @@
-# Include a variation selector and a joiner in the live draft.
+# Paste the draft in one edit so separate UTF-8 input events do not split the frame.
 wait-text "Scratch pad" 120000
 wait-idle 500
-keys "width: 中 é ☺️ 👩‍💻 tail marker"
+paste "width: 中 é ☺️ 👩‍💻 tail marker"
 wait-text "marker" 15000
 wait-idle 500
 snap width-mode

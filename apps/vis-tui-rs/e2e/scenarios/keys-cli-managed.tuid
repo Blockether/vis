@@ -1,5 +1,5 @@
-# Let the production launcher start an empty, token-protected gateway.
-wait-text "No providers yet" 240000
+# Allow the gateway start limit (600 s) plus time to load the JVM clients.
+wait-text "No providers yet" 720000
 wait-idle 500
 snap managed-provider-setup
 keys Esc

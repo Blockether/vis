@@ -52,8 +52,42 @@ pub enum Message {
     Scheme(Scheme),
     Move(i32),
     Resize,
+    SettingsChanged,
+    FleetGap,
     StreamConnected,
+    FleetAppsLoaded(Value),
+    FleetAppFrame(Value),
+    LocalNotice {
+        text: String,
+        now_ms: u64,
+    },
+    TimedNotice {
+        text: String,
+        level: &'static str,
+        ttl_ms: u64,
+        now_ms: u64,
+    },
+    ReadFleetApp {
+        id: String,
+        now_ms: u64,
+        whole: bool,
+    },
+    FleetAppRead {
+        id: String,
+        view: Option<Value>,
+        now_ms: u64,
+    },
     StreamDisconnected,
+    WatchedFrame {
+        watch: TurnWatch,
+        raw: Value,
+        now_ms: u64,
+    },
+    WatchedResult {
+        watch: TurnWatch,
+        result: Result<Value, vis_tui_wire::events::WaitError>,
+        now_ms: u64,
+    },
     Gateway {
         event: Event,
         now_ms: u64,
@@ -85,17 +119,35 @@ pub enum SessionMsg {
     Queue(QueueMsg),
     Submit { client_id: String, now_ms: u64 },
     Cancel { now_ms: u64 },
+    CancelTask(String),
+    StopAllTasks(Vec<String>),
     RestoreOwnedQueue,
     ReadOlder,
     View(ViewMsg),
     RequestRepair { now_ms: u64 },
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TurnWatch {
+    pub session: String,
+    pub epoch: u64,
+    pub generation: u64,
+    pub turn: String,
+    pub direct_submit: bool,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
+    WatchTurn(TurnWatch),
+    StopWatching(TurnWatch),
     Subscribe(BTreeMap<String, i64>),
     ReleaseSession(String),
     MarkSessionRead(String),
+    RefreshFleetApps,
+    ReadFleetApp {
+        id: String,
+        held: Option<Value>,
+    },
     Session {
         id: String,
         epoch: u64,
@@ -112,13 +164,29 @@ pub enum SessionRequest {
     },
     Submit {
         row: Box<QueueRow>,
-        attempt: u8,
     },
     Queue(QueueCommand),
     Cancel {
         turn_id: String,
         generation: u64,
     },
+    CancelCurrent {
+        owner_key: String,
+        generation: u64,
+    },
+    CancelTask {
+        id: String,
+        before: Value,
+    },
+    CancelDetached,
+    ProbeOwnedTurn {
+        owner_key: String,
+        generation: u64,
+    },
+    Workspace {
+        before: Value,
+    },
+    DrainIdle,
     Turn {
         turn_id: String,
         purpose: TurnRead,
@@ -168,6 +236,7 @@ pub struct App {
     pub theme_id: Option<String>,
     pub notices: VecDeque<Value>,
     pub voice: VoiceState,
+    pub fleet_apps: crate::apps::fleet::FleetApps,
     voice_submit_serial: u64,
     tabs: Vec<String>,
     models: BTreeMap<String, SessionState>,
@@ -187,6 +256,7 @@ impl App {
             theme_id,
             notices: VecDeque::new(),
             voice: VoiceState::default(),
+            fleet_apps: Default::default(),
             voice_submit_serial: 0,
             tabs: Vec::new(),
             models: BTreeMap::new(),
@@ -281,7 +351,43 @@ impl App {
                 self.selected = target;
             }
             Message::Resize => out.repaint = true,
-            Message::StreamConnected => {}
+            Message::SettingsChanged | Message::StreamConnected | Message::FleetGap => {}
+            Message::FleetAppsLoaded(views) => {
+                self.fleet_apps.loaded(views);
+                out.repaint = true;
+            }
+            Message::FleetAppFrame(frame) => out.repaint = self.fleet_apps.frame(frame),
+            Message::LocalNotice { text, now_ms } => {
+                if self.notices.len() == 64 {
+                    self.notices.pop_front();
+                }
+                self.notices.push_back(serde_json::json!({"id": format!("local-{now_ms}"), "text": text, "level":"info"}));
+                out.repaint = true;
+            }
+            Message::TimedNotice {
+                text,
+                level,
+                ttl_ms,
+                now_ms,
+            } => {
+                if self.notices.len() == 64 {
+                    self.notices.pop_front();
+                }
+                self.notices.push_back(serde_json::json!({"id": format!("local-{now_ms}"), "text": text, "level":level, "ttl_ms":ttl_ms}));
+                out.repaint = true;
+            }
+            Message::ReadFleetApp { id, now_ms, whole } => {
+                if self.fleet_apps.begin_read(&id, now_ms) {
+                    let held = (!whole)
+                        .then(|| self.fleet_apps.view(&id))
+                        .flatten()
+                        .cloned();
+                    out.effects.push(Effect::ReadFleetApp { id, held });
+                }
+            }
+            Message::FleetAppRead { id, view, now_ms } => {
+                out.repaint = self.fleet_apps.finish_read(&id, view, now_ms);
+            }
             Message::StreamDisconnected => {
                 for id in &self.tabs {
                     if let Some(session) = self.models.get_mut(id) {
@@ -289,6 +395,40 @@ impl App {
                             && self.opened.as_ref().is_some_and(|s| s.id == *id);
                         session.team.stale = true;
                     }
+                }
+            }
+            Message::WatchedFrame { watch, raw, now_ms } => {
+                if self.tabs.contains(&watch.session)
+                    && self
+                        .models
+                        .get(&watch.session)
+                        .is_some_and(|s| s.owns_watch(&watch))
+                {
+                    let event = ingress::decode(raw, now_ms);
+                    // The dedicated stream starts from zero, not the mirror's
+                    // cursor. Never let a ready/elision rewind on one stream
+                    // replace the other stream's cursor.
+                    if event.rewind {
+                        if let Some(model) = self.models.get_mut(&watch.session) {
+                            model.event(event.action, event.seq, event.rewind, now_ms, &mut out);
+                        }
+                    } else {
+                        self.gateway(event, now_ms, &mut out);
+                    }
+                }
+            }
+            Message::WatchedResult {
+                watch,
+                result,
+                now_ms,
+            } => {
+                if self.tabs.contains(&watch.session)
+                    && let Some(model) = self
+                        .models
+                        .get_mut(&watch.session)
+                        .filter(|s| s.owns_watch(&watch))
+                {
+                    model.watched_result(watch, result, now_ms, &mut out);
                 }
             }
             Message::Gateway { event, now_ms } => self.gateway(event, now_ms, &mut out),

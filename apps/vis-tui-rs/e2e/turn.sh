@@ -2,14 +2,14 @@
 set -euo pipefail
 
 usage() {
-  printf 'Usage: %s reference|candidate turn-stream|turn-stop|turn-ctrl-c|keys-terminal-throttle dark|light OUT [GATEWAY_URL]\n' "$0" >&2
+  printf 'Usage: %s reference|candidate turn-stream|turn-stop|turn-ctrl-c|turn-queued|keys-terminal-throttle dark|light OUT [GATEWAY_URL]\n' "$0" >&2
   exit 2
 }
 [[ $# -ge 4 && $# -le 5 ]] || usage
 case "$1" in reference|candidate) client=$1 ;; *) usage ;; esac
 scene=$2
 case "$scene" in
-  turn-stream|turn-stop) world=$scene ;;
+  turn-stream|turn-stop|turn-queued) world=$scene ;;
   turn-ctrl-c) world=turn-stop ;;
   keys-terminal-throttle) world=turn-stream ;;
   *) usage ;;
@@ -44,4 +44,5 @@ if [[ -z "$gateway" ]]; then
 fi
 
 TUIDIFF_WORKSPACE="${TUIDIFF_WORKSPACE:-/tmp/tuidiff-turn/project}" \
-TUIDIFF_SCENARIO="e2e/scenarios/$scene.tuid" "$app/e2e/$client.sh" session "$theme" "$out" "$gateway"
+TUIDIFF_SCENARIO="${TUIDIFF_SCENARIO:-e2e/scenarios/$scene.tuid}" \
+  "$app/e2e/$client.sh" session "$theme" "$out" "$gateway"

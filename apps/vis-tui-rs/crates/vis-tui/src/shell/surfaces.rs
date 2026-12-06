@@ -11,12 +11,24 @@ use crate::{
     },
     network::{Feature, FeatureReply},
     settings::{self, SettingsMsg, startup},
-    state::{App, SessionState},
+    state::{App, Message, SessionState},
 };
 
 use super::runtime::{Input, Runtime};
 
 impl Runtime {
+    pub fn poll_task_log(&mut self, force: bool) -> Option<Feature> {
+        if !self.dialogs.top().is_some_and(|m| m.id == "task-log") {
+            return None;
+        }
+        let (log, due) = self.task_log.as_mut()?;
+        if force || due.is_some_and(|due| std::time::Instant::now() >= due) {
+            due.take()?;
+            return Some(Feature::TaskLog(log.clone()));
+        }
+        None
+    }
+
     pub fn open_browser(&mut self, app: &App) -> Input {
         if self.browser.sessions.is_empty() {
             self.browser.sessions = app
@@ -62,6 +74,32 @@ impl Runtime {
         let mut input = self.navigator_effects(effects);
         input.repaint = true;
         input
+    }
+
+    pub fn fleet_sidebar_tick(&mut self, app: &App, now: u64) -> Input {
+        if self
+            .navigator_tick_ms
+            .is_some_and(|last| now.saturating_sub(last) < 1_000)
+        {
+            return Input::default();
+        }
+        self.navigator_tick_ms = Some(now);
+        let dirty = app.dirty_session_ids().map(str::to_owned).collect();
+        let effects = navigator::update(
+            &mut self.navigator,
+            navigator::NavigatorMsg::SafetyPoll { now, dirty },
+        );
+        self.navigator_effects(effects)
+    }
+
+    pub fn fleet_gap(&mut self) -> Input {
+        let mut out = self.browser_input(BrowserMsg::FleetGap);
+        if self.navigator.open {
+            out.merge(
+                self.navigator_input(navigator::NavigatorMsg::Refresh(self.dialogs.area.height)),
+            );
+        }
+        out
     }
 
     pub fn navigator_input(&mut self, msg: navigator::NavigatorMsg) -> Input {
@@ -127,6 +165,9 @@ impl Runtime {
                     input.requests.push(Feature::Navigation(query, reply));
                 }
                 Mutate(mutation) => input.requests.push(Feature::Mutate(mutation)),
+                ReorderSession { id, delta } => input
+                    .requests
+                    .push(Feature::ReorderProjectSession { id, delta }),
                 OpenSession(id) => input.open = Some(id),
                 SessionDeleted(id) => input
                     .messages
@@ -256,6 +297,34 @@ impl Runtime {
     pub fn feature_reply(&mut self, app: &App, reply: FeatureReply) -> Input {
         use navigator::Reply;
         match reply {
+            FeatureReply::AttachmentPicker(sid, picker) => {
+                if app
+                    .active_session()
+                    .is_some_and(|session| session.id == sid)
+                {
+                    self.attachment_picker_reply(picker)
+                } else {
+                    Input::default()
+                }
+            }
+            FeatureReply::StagedAttachments(sid, admission) => {
+                if app
+                    .active_session()
+                    .is_some_and(|session| session.id == sid)
+                {
+                    self.attachment_admission(admission)
+                } else {
+                    Input::default()
+                }
+            }
+            FeatureReply::LocalNotice(message) => Input {
+                messages: vec![message],
+                repaint: true,
+                ..Input::default()
+            },
+            FeatureReply::FleetAppAction { id, kind, outcome } => {
+                self.global_action_reply(id, kind, outcome)
+            }
             FeatureReply::BrowserCatalog(Ok(value)) => self.browser_input(BrowserMsg::Catalog {
                 projects: value["projects"].as_array().cloned().unwrap_or_default(),
                 groups: value["session_groups"]
@@ -401,22 +470,43 @@ impl Runtime {
                 id,
                 request_id,
                 page: Err(_),
-            } if self.live.get(&sid).is_some_and(|state| {
-                state.panes.iter().any(|pane| {
-                    pane.id() == id
-                        && pane.log_search.as_ref().and_then(|s| s.requested) == Some(request_id)
-                })
-            }) =>
-            {
-                let mut input =
-                    self.live_input(&sid, crate::live_views::LiveViewsMsg::LogSearchClose(id));
-                if app
-                    .active_session()
-                    .is_some_and(|session| session.id == sid)
-                {
-                    self.settings_editor(settings::Editor::Message {
-                        title: "Cannot search the log".into(),
-                        body: "The gateway did not return a log page.".into(),
+            } => self.live_input(
+                &sid,
+                crate::live_views::LiveViewsMsg::LogSearchFailed { id, request_id },
+            ),
+            FeatureReply::FormAnswered {
+                sid,
+                id,
+                accepted,
+                errors,
+                notice,
+            } => {
+                let mut input = if accepted {
+                    Input {
+                        messages: vec![Message::Session {
+                            id: sid,
+                            action: crate::state::SessionMsg::View(crate::state::ViewMsg::Close {
+                                id,
+                                result: serde_json::Value::Null,
+                            }),
+                        }],
+                        repaint: true,
+                        ..Input::default()
+                    }
+                } else if let Some(errors) = errors {
+                    self.live_input(
+                        &sid,
+                        crate::live_views::LiveViewsMsg::FormErrors { id, errors },
+                    )
+                } else {
+                    Input::default()
+                };
+                if let Some(text) = notice {
+                    input.messages.push(Message::TimedNotice {
+                        text: text.into(),
+                        level: "error",
+                        ttl_ms: 8000,
+                        now_ms: crate::clock::now_ms(),
                     });
                     input.repaint = true;
                 }
@@ -431,7 +521,7 @@ impl Runtime {
                     .active_session()
                     .is_some_and(|session| session.id == sid) =>
             {
-                self.show_inspector(app, Some(result));
+                self.show_inspector(app, result);
                 Input {
                     repaint: true,
                     ..Input::default()
@@ -479,21 +569,30 @@ impl Runtime {
                     ..Input::default()
                 }
             }
-            FeatureReply::TaskLog(Ok(page)) => {
-                let rows = page["lines"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|line| line.as_str().map(str::to_owned))
-                    .collect();
-                dialogs::update(
-                    &mut self.dialogs,
+            FeatureReply::TaskLog(log, lines)
+                if app.active_session().is_some_and(|s| s.id == log.sid)
+                    && self
+                        .task_log
+                        .as_ref()
+                        .is_some_and(|(current, _)| *current == log) =>
+            {
+                if let Some((_, due)) = &mut self.task_log {
+                    *due = Some(std::time::Instant::now() + std::time::Duration::from_secs(1));
+                }
+                let id = "task-log";
+                let message = if self.dialogs.top().is_some_and(|m| m.id == id) {
+                    DialogsMsg::RefreshText {
+                        id: id.into(),
+                        lines,
+                    }
+                } else {
                     DialogsMsg::Open(dialogs::Modal::new(
-                        "task-log",
-                        "Task output",
-                        dialogs::Dialog::Text(dialogs::TextView::new(rows, false, true)),
-                    )),
-                );
+                        id,
+                        log.title,
+                        dialogs::Dialog::Text(dialogs::TextView::log(lines, true, true)),
+                    ))
+                };
+                dialogs::update(&mut self.dialogs, message);
                 Input {
                     repaint: true,
                     ..Input::default()
@@ -509,9 +608,21 @@ impl Runtime {
                     ..Input::default()
                 }
             }
-            FeatureReply::TaskLog(Err(message))
-            | FeatureReply::Written(Err(message))
-            | FeatureReply::Settings(Err(message)) => {
+            FeatureReply::ActivityExport(Ok(text)) => Input {
+                copy: Some(text),
+                ..Input::default()
+            },
+            FeatureReply::ActivityExport(Err(text)) => Input {
+                messages: vec![crate::state::Message::TimedNotice {
+                    text,
+                    level: "error",
+                    ttl_ms: 5000,
+                    now_ms: crate::clock::now_ms(),
+                }],
+                repaint: true,
+                ..Input::default()
+            },
+            FeatureReply::Written(Err(message)) | FeatureReply::Settings(Err(message)) => {
                 self.settings_editor(settings::Editor::Message {
                     title: "Gateway request failed".into(),
                     body: message,

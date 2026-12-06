@@ -168,7 +168,8 @@ fn turn_bubbles(
     let mut assistant = Bubble::assistant(id, markdown_content(&turn.content));
     assistant.session = turn.id.as_ref().map(|_| session.to_owned());
     assistant.position = user.position;
-    assistant.time = user.time.clone();
+    assistant.time =
+        date(turn.wire["client_completed_at"].as_u64(), offset).or_else(|| user.time.clone());
     assistant.agent_name = nonblank(agent).unwrap_or("Vis").to_owned();
     assistant.status = match status {
         TurnStatus::Running => "running",

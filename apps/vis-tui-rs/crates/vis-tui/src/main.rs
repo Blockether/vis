@@ -235,6 +235,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                 Some(reply) = feature_replies.recv() => {
                     let created = matches!(reply, network::FeatureReply::Created(Ok(_)));
                     let change = runtime.feature_reply(&app, reply);
+                    if let Some(text) = change.copy { copy_to_terminal(&mut clipboard, tty.backend_mut(), &text, &log).await; }
                     inputs.extend(change.messages);
                     features.extend(change.requests);
                     if let Some(id) = change.open {
@@ -249,6 +250,27 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                     Some(Message::CreateStartupSession) if !runtime.attempted_startup => {
                         runtime.attempted_startup = true;
                         features.push(network::Feature::CreateSession);
+                        None
+                    }
+                    Some(Message::Tick(now)) => {
+                        features.extend(runtime.poll_task_log(false));
+                        let change = runtime.fleet_sidebar_tick(&app, now);
+                        features.extend(change.requests);
+                        repaint |= change.repaint;
+                        Some(Message::Tick(now))
+                    }
+                    Some(Message::FleetGap) => {
+                        let change = runtime.fleet_gap();
+                        features.extend(change.requests);
+                        repaint |= change.repaint;
+                        None
+                    }
+                    Some(Message::SettingsChanged) => {
+                        if runtime.settings.is_open() {
+                            let change = runtime.settings_input(vis_tui::settings::SettingsMsg::Reload);
+                            features.extend(change.requests);
+                            repaint |= change.repaint;
+                        }
                         None
                     }
                     Some(Message::Sessions(ref sessions)) if auto_create && (force_create || sessions.is_empty()) && !runtime.attempted_startup => {
@@ -400,11 +422,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                     }
                                     if let Some(id) = change.open { action = Some(network::Request::Open(id)); }
                                     if let Some(text) = change.copy {
-                                        if clipboard.copy(tty.backend_mut(), &text).await.is_err() {
-                                            log.note("Could not write to the clipboard");
-                                        } else if clipboard.large_fallback(&text) {
-                                            log.note("Large OSC 52 copy: the terminal may truncate the clipboard data");
-                                        }
+                                        copy_to_terminal(&mut clipboard, tty.backend_mut(), &text, &log).await;
                                     }
                                     features.extend(change.requests);
                                     inputs.extend(change.messages);
@@ -547,5 +565,18 @@ impl Signals {
     async fn recv(&mut self) -> u8 {
         let _ = tokio::signal::ctrl_c().await;
         130
+    }
+}
+
+async fn copy_to_terminal(
+    clipboard: &mut Clipboard,
+    out: &mut impl Write,
+    text: &str,
+    log: &diagnostic::Log,
+) {
+    if clipboard.copy(out, text).await.is_err() {
+        log.note("Could not write to the clipboard");
+    } else if clipboard.large_fallback(text) {
+        log.note("Large OSC 52 copy: the terminal may truncate the clipboard data");
     }
 }

@@ -12,7 +12,9 @@ wait-text "The sample adds two and two." 60000
 snap body-before
 tick 350
 release 2
-wait-idle 500
+# The frozen clock has the same frame even when the terminal keeps repainting.
+wait-text "3.8s" 60000
+sleep 500
 snap body-early
 tick 1651
 wait-text "RAW EXECUTION" 60000

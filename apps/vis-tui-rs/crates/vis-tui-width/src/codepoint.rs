@@ -279,29 +279,6 @@ pub(crate) fn width(ch: char) -> usize {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn code_point_width_matches_reference() {
-        let ranges: Vec<(u32, usize)> =
-            serde_json::from_str(include_str!("../../../golden/text/codepoint-widths.json"))
-                .unwrap();
-        let mut count = 0;
-        let mut runs = ranges.into_iter().peekable();
-        while let Some((start, expected)) = runs.next() {
-            let end = runs.peek().map_or(0x110000, |pair| pair.0);
-            for cp in start.max(128)..end {
-                let Some(ch) = char::from_u32(cp) else {
-                    continue;
-                };
-                assert_eq!(super::width(ch), expected, "U+{cp:04X}");
-                count += 1;
-            }
-        }
-        eprintln!("code point width: {count}/{count} non-ASCII Unicode scalars");
-    }
-}
-
 // The ZERO_IN_GRAPHEME ranges in Lanterna 3.1.5-vis.65. This flag differs
 // from a scalar width of zero, for example on spacing marks and Hangul Jamo.
 // Generate with bin/lanterna-zero-ranges.java.
@@ -411,4 +388,27 @@ pub fn zero_in_grapheme(ch: char) -> bool {
     GRAPHEME_ZERO
         .get(index)
         .is_some_and(|&(start, _)| start <= scalar)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn code_point_width_matches_reference() {
+        let ranges: Vec<(u32, usize)> =
+            serde_json::from_str(include_str!("../../../golden/text/codepoint-widths.json"))
+                .unwrap();
+        let mut count = 0;
+        let mut runs = ranges.into_iter().peekable();
+        while let Some((start, expected)) = runs.next() {
+            let end = runs.peek().map_or(0x110000, |pair| pair.0);
+            for cp in start.max(128)..end {
+                let Some(ch) = char::from_u32(cp) else {
+                    continue;
+                };
+                assert_eq!(super::width(ch), expected, "U+{cp:04X}");
+                count += 1;
+            }
+        }
+        eprintln!("code point width: {count}/{count} non-ASCII Unicode scalars");
+    }
 }

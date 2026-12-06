@@ -10,8 +10,7 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
-eventsource-stream.workspace = true
-futures.workspace = true
+base64.workspace = true
 reqwest.workspace = true
 tokio-util.workspace = true
 serde.workspace = true

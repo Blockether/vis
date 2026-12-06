@@ -126,8 +126,9 @@ pub(super) fn layout(
         let preceding = &text[cursor..range.start];
         if !preceding.trim().is_empty() {
             rows.extend(prose(preceding.trim_end()));
-            rows.push(Row::new());
-        } else if cursor != 0 {
+        }
+        // Lanterna's join-pieces does not add a gap after a blank layout row.
+        if rows.last().is_some_and(|row| !gap(row)) {
             rows.push(Row::new());
         }
         cursor = range.end;
@@ -152,12 +153,18 @@ pub(super) fn layout(
     let tail = &text[cursor..];
     if !tail.trim().is_empty() {
         let after = prose(tail.trim_start_matches(['\r', '\n']));
-        if after.first().is_none_or(|r| !r.runs.is_empty()) {
+        if after.first().is_some_and(|row| !gap(row)) {
             rows.push(Row::new());
         }
         rows.extend(after);
     }
     rows
+}
+
+fn gap(row: &Row) -> bool {
+    row.hits.is_empty()
+        && row.image.is_none()
+        && row.runs.iter().all(|(_, run)| run.text.trim().is_empty())
 }
 
 const BORDER: Style = ink(CODE, "turn-separator-fg");

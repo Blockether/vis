@@ -223,61 +223,6 @@ pub fn normalize_abort(mut event: crossterm::event::Event) -> crossterm::event::
     event
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
-
-    #[test]
-    fn cell_reports_prefer_direct_measurements_and_pair_fallback_in_any_order() {
-        let mut reports = CellReports::default();
-        let grid = Pixels {
-            width: 120,
-            height: 40,
-        };
-        let area = Pixels {
-            width: 1200,
-            height: 800,
-        };
-        let direct = Pixels {
-            width: 12,
-            height: 24,
-        };
-        assert_eq!(reports.report(8, grid), None);
-        assert_eq!(
-            reports.report(4, area),
-            Some(Pixels {
-                width: 10,
-                height: 20
-            })
-        );
-        assert_eq!(reports.report(6, direct), Some(direct));
-        assert_eq!(reports.report(8, grid), Some(direct));
-        let mut reports = CellReports::default();
-        assert_eq!(reports.report(4, area), None);
-        assert_eq!(
-            reports.report(8, grid),
-            Some(Pixels {
-                width: 10,
-                height: 20
-            })
-        );
-    }
-
-    #[test]
-    fn normalizes_abort_without_treating_paste_as_keys() {
-        assert_eq!(
-            normalize_abort(Event::Key(KeyEvent::new(
-                KeyCode::Char('G'),
-                KeyModifiers::CONTROL | KeyModifiers::ALT
-            ))),
-            Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
-        );
-        let paste = Event::Paste("\x07".into());
-        assert_eq!(normalize_abort(paste.clone()), paste);
-    }
-}
-
 /// Query on the same reader as the event loop so input typed at startup stays queued.
 pub async fn probe_theme(
     terminal: &mut Tui,
@@ -351,4 +296,59 @@ pub fn set_report_mode(terminal: &mut Tui, auto: bool) -> io::Result<()> {
 pub fn query_background(terminal: &mut Tui) -> io::Result<()> {
     terminal.backend_mut().write_all(system::QUERY.as_bytes())?;
     terminal.backend_mut().flush()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+
+    #[test]
+    fn cell_reports_prefer_direct_measurements_and_pair_fallback_in_any_order() {
+        let mut reports = CellReports::default();
+        let grid = Pixels {
+            width: 120,
+            height: 40,
+        };
+        let area = Pixels {
+            width: 1200,
+            height: 800,
+        };
+        let direct = Pixels {
+            width: 12,
+            height: 24,
+        };
+        assert_eq!(reports.report(8, grid), None);
+        assert_eq!(
+            reports.report(4, area),
+            Some(Pixels {
+                width: 10,
+                height: 20
+            })
+        );
+        assert_eq!(reports.report(6, direct), Some(direct));
+        assert_eq!(reports.report(8, grid), Some(direct));
+        let mut reports = CellReports::default();
+        assert_eq!(reports.report(4, area), None);
+        assert_eq!(
+            reports.report(8, grid),
+            Some(Pixels {
+                width: 10,
+                height: 20
+            })
+        );
+    }
+
+    #[test]
+    fn normalizes_abort_without_treating_paste_as_keys() {
+        assert_eq!(
+            normalize_abort(Event::Key(KeyEvent::new(
+                KeyCode::Char('G'),
+                KeyModifiers::CONTROL | KeyModifiers::ALT
+            ))),
+            Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
+        );
+        let paste = Event::Paste("\x07".into());
+        assert_eq!(normalize_abort(paste.clone()), paste);
+    }
 }

@@ -1,0 +1,15 @@
+clock 1796523263000
+wait-text "Confirm the address" 240000
+keys Enter
+wait-text "Could not submit the form." 12000
+sleep 500
+snap submit-refusal
+tick 8100
+keys Enter
+wait-text "Enter a work email." 12000
+sleep 500
+snap validation
+keys Esc
+wait-text "Could not cancel the form." 12000
+sleep 500
+snap cancel-refusal
