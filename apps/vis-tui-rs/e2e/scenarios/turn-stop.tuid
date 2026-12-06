@@ -1,13 +1,19 @@
 # Queue another prompt while the first one runs, then stop from the empty composer.
+clock 1796527199999
 wait-text "Scratch pad" 240000
-wait-idle 500
-keys "Wait for a stop" Enter
+wait-text "No git" 60000
+tick 1
+keys "Wait for a stop"
+wait-text "Wait for a stop" 60000
+keys Enter
 wait-text "THINKING" 60000
 keys "Save this for later" Enter
-wait-text "QUEUED" 60000
-wait-text "Save this for later" 60000
+wait-text "QUEUED · 1" 60000
+wait-text "Send (C-x q 1)" 60000
+tick 654
 snap queued
 keys Esc
 wait-text "Cancelled by user." 60000
-wait-idle 250
+wait-text "Queue restored to input — not sent" 60000
+tick 100
 snap stopped
