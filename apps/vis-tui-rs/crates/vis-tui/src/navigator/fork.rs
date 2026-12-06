@@ -54,7 +54,7 @@ pub fn points(response: &Value) -> Vec<Point> {
             Some(Point {
                 id,
                 label: ellipsize(&label, 72).into_owned(),
-                hint: format!("t{}", i + 1),
+                hint: format!("t{}", turn["position"].as_u64().unwrap_or(i as u64 + 1)),
             })
         })
         .collect()
