@@ -657,13 +657,8 @@ fn form_rows(rows: &mut Vec<Row>, form: &Value, cols: usize, folds: &Disclosure,
             rows.push(Row::band(cols, CODE));
         }
     }
-    if source.is_empty()
-        && (!list(&form["activity"], "rows").is_empty() || !form["activity"]["history"].is_null())
-    {
-        rows.push(Row::band(cols, CODE));
-    }
-    activity::band(rows, &form["activity"], cols, folds, node);
-    if !form["error"].is_null() {
+    let failed = !form["error"].is_null();
+    if failed {
         let style = Style::new("code-error-result-fg", "code-err-bg");
         result_band(
             rows,
@@ -678,9 +673,18 @@ fn form_rows(rows: &mut Vec<Row>, form: &Value, cols: usize, folds: &Disclosure,
         );
     }
     let stdout = text(form, "stdout").trim_end();
-    if !stdout.is_empty() && list(&form["activity"], "rows").is_empty() {
+    let has_result = !stdout.trim().is_empty() && (source.is_empty() || expanded);
+    if has_result {
         result_band(rows, stdout, cols, folds, node, "RESULT", CODE, 4, false);
     }
+    let activity = &form["activity"];
+    if !has_result
+        && (source.is_empty() || failed)
+        && (!list(activity, "rows").is_empty() || !activity["history"].is_null())
+    {
+        rows.push(Row::band(cols, CODE));
+    }
+    activity::band(rows, activity, cols, folds, node);
 }
 
 #[allow(clippy::too_many_arguments)]
