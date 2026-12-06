@@ -8,7 +8,7 @@ use std::{
     fs,
     io::{self, BufRead, BufReader, Cursor, Read},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Condvar, Mutex},
     thread,
     time::{Duration, Instant},
 };
@@ -80,17 +80,58 @@ impl Bytes {
 }
 
 impl Key {
-    fn for_replay(mut self) -> Self {
-        // Session creation mints a fresh opaque retry key. It is not part of
-        // the session options. Keep distinct responses in record order.
-        if self.method == "POST"
-            && self.path == "/v1/sessions"
+    fn triggers_stream(&self) -> bool {
+        let Some(tail) = self.path.strip_prefix("/v1/sessions/") else {
+            return false;
+        };
+        self.method == "POST"
+            && tail.split_once('/').is_some_and(|(_, action)| {
+                action == "turns"
+                    || action == "cancel-current"
+                    || action.strip_prefix("turns/").is_some_and(|turn| {
+                        turn.split_once('/').is_some_and(|(_, op)| op == "cancel")
+                    })
+            })
+    }
+
+    fn retry_key(&self) -> Option<String> {
+        serde_json::from_slice::<serde_json::Value>(self.body.as_slice())
+            .ok()?
+            .get("idempotency_key")?
+            .as_str()
+            .map(str::to_owned)
+    }
+
+    fn for_replay(mut self, workspaces: &HashMap<String, serde_json::Value>) -> Self {
+        let create = self.method == "POST" && self.path == "/v1/sessions";
+        if (create || self.triggers_stream())
             && let Ok(serde_json::Value::Object(mut object)) =
                 serde_json::from_slice(self.body.as_slice())
-            && let Some(value) = object.get_mut("idempotency_key")
-            && value.is_string()
         {
-            *value = serde_json::Value::String(String::new());
+            // Retry keys are local to each process; keep distinct replies in record order.
+            if let Some(value) = object.get_mut("idempotency_key").filter(|v| v.is_string()) {
+                *value = serde_json::Value::String(String::new());
+            }
+            if self.method == "POST"
+                && let Some(sid_path) = self.path.strip_suffix("/turns")
+            {
+                // The old TUI includes its local cancellation token, which the gateway ignores.
+                object.remove("cancel_token");
+                if object.get("display_request") == object.get("request") {
+                    object.remove("display_request");
+                }
+                if object
+                    .get("turn_features")
+                    .and_then(|v| v.as_object())
+                    .is_some_and(|m| m.is_empty())
+                {
+                    object.remove("turn_features");
+                }
+                // Omission means use the session's workspace. Preserve explicit overrides.
+                if object.get("workspace") == workspaces.get(sid_path) {
+                    object.remove("workspace");
+                }
+            }
             if let Ok(data) = serde_json::to_vec(&object) {
                 self.body = data.into();
             }
@@ -129,6 +170,10 @@ impl Key {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Chunk {
     at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    after_request: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    after_step: Option<u32>,
     data: Bytes,
 }
 
@@ -150,6 +195,8 @@ struct Reply {
 #[derive(Debug, Serialize, Deserialize)]
 struct Exchange {
     request: Key,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    trigger: Option<u64>,
     response: Reply,
 }
 
@@ -340,14 +387,20 @@ fn stream(
     }
 }
 
-type Recorder = Arc<Mutex<(PathBuf, World)>>;
+struct Recording {
+    path: PathBuf,
+    world: World,
+    trigger: Option<(u64, Instant)>,
+}
 
-fn extend_record(record: &Recorder, change: impl FnOnce(&mut World)) -> io::Result<()> {
+type Recorder = Arc<Mutex<Recording>>;
+
+fn extend_record(record: &Recorder, change: impl FnOnce(&mut Recording)) -> io::Result<()> {
     let mut lock = record
         .lock()
         .map_err(|_| io::Error::other("recording lock failed"))?;
-    change(&mut lock.1);
-    lock.1.write(&lock.0).map_err(io::Error::other)
+    change(&mut lock);
+    lock.world.write(&lock.path).map_err(io::Error::other)
 }
 
 struct SseRecord {
@@ -379,13 +432,19 @@ impl Read for SseRecord {
             return Err(io::Error::other("SSE line exceeds 16 MiB"));
         }
         self.closed = line.is_empty();
-        extend_record(&self.record, |world| {
-            if let Body::Sse { chunks, closed } = &mut world.exchanges[self.index].response.body {
+        extend_record(&self.record, |record| {
+            let (after_request, anchor) = record
+                .trigger
+                .map_or((None, self.started), |(id, at)| (Some(id), at));
+            if let Body::Sse { chunks, closed } =
+                &mut record.world.exchanges[self.index].response.body
+            {
                 *closed = self.closed;
                 if !self.closed {
                     chunks.push(Chunk {
-                        at_ms: u64::try_from(self.started.elapsed().as_millis())
-                            .unwrap_or(u64::MAX),
+                        after_request,
+                        after_step: None,
+                        at_ms: u64::try_from(anchor.elapsed().as_millis()).unwrap_or(u64::MAX),
                         data: line.clone().into(),
                     });
                 }
@@ -415,6 +474,16 @@ fn forward(
     if !incoming.data.is_empty() {
         req = req.body(incoming.data);
     }
+    let trigger = if incoming.key.triggers_stream() {
+        let mut state = record
+            .lock()
+            .map_err(|_| anyhow::anyhow!("recording lock failed"))?;
+        let id = state.trigger.map_or(1, |(id, _)| id + 1);
+        state.trigger = Some((id, Instant::now()));
+        Some(id)
+    } else {
+        None
+    };
     let upstream = req
         .send()
         .map_err(reqwest::Error::without_url)
@@ -452,9 +521,10 @@ fn forward(
                 data: data.clone().into(),
             },
         };
-        extend_record(record, |world| {
-            world.exchanges.push(Exchange {
+        extend_record(record, |record| {
+            record.world.exchanges.push(Exchange {
                 request: incoming.key,
+                trigger,
                 response: reply.clone(),
             })
         })?;
@@ -469,10 +539,11 @@ fn forward(
         },
     };
     let mut index = 0;
-    extend_record(record, |world| {
-        index = world.exchanges.len();
-        world.exchanges.push(Exchange {
+    extend_record(record, |record| {
+        index = record.world.exchanges.len();
+        record.world.exchanges.push(Exchange {
             request: incoming.key,
+            trigger,
             response: reply.clone(),
         });
     })?;
@@ -513,12 +584,74 @@ pub fn record(port: u16, upstream: &str, token: &str, path: &Path) -> Result<()>
         format: FORMAT.into(),
         exchanges: vec![],
     };
-    let record = Arc::new(Mutex::new((path.to_owned(), state)));
+    let record = Arc::new(Mutex::new(Recording {
+        path: path.to_owned(),
+        world: state,
+        trigger: None,
+    }));
     serve(port, move |request| {
         handle(request, false, |req| {
             forward(req, &upstream, &token, &client, &record)
         })
     })
+}
+
+#[derive(Default)]
+struct ReplayTimeline {
+    state: Mutex<ReplayState>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct ReplayState {
+    triggers: HashMap<u64, Instant>,
+    retry_keys: HashMap<String, String>,
+}
+
+impl ReplayTimeline {
+    fn trigger(&self, id: u64, retry_key: Option<String>, live_key: Option<String>) {
+        let mut state = self.state.lock().unwrap();
+        if let Some((old, live)) = retry_key.zip(live_key) {
+            state.retry_keys.entry(old).or_insert(live);
+        }
+        state.triggers.entry(id).or_insert_with(Instant::now);
+        self.changed.notify_all();
+    }
+
+    fn wait_for(&self, id: u64) -> io::Result<Instant> {
+        let state = self.state.lock().unwrap();
+        let (state, _) = self
+            .changed
+            .wait_timeout_while(state, Duration::from_secs(60), |s| {
+                !s.triggers.contains_key(&id)
+            })
+            .unwrap();
+        state.triggers.get(&id).copied().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!("waiting for recorded request {id}"),
+            )
+        })
+    }
+
+    fn bytes(&self, data: &Bytes) -> Vec<u8> {
+        let Bytes::Text(text) = data else {
+            return data.as_slice().to_vec();
+        };
+        let state = self.state.lock().unwrap();
+        let mut output = text.clone();
+        for (old, live) in &state.retry_keys {
+            // Replace JSON string values only. Keep binary responses and SSE fields intact.
+            let old = serde_json::to_string(old).unwrap();
+            let live = serde_json::to_string(live).unwrap();
+            output = output.replace(&old, &live);
+            // Some encoders escape slashes in JSON strings, including tab-scoped keys.
+            if old.contains('/') {
+                output = output.replace(&old.replace('/', "\\/"), &live);
+            }
+        }
+        output.into_bytes()
+    }
 }
 
 struct SseReplay {
@@ -527,6 +660,8 @@ struct SseReplay {
     start: Instant,
     timing: bool,
     closed: bool,
+    timeline: Arc<ReplayTimeline>,
+    gates: Option<Arc<Path>>,
 }
 
 impl Read for SseReplay {
@@ -539,12 +674,31 @@ impl Read for SseReplay {
             return Ok(n);
         }
         let bytes = if let Some(chunk) = self.chunks.next() {
+            let anchor = match chunk.after_request {
+                Some(id) => self.timeline.wait_for(id)?,
+                None => self.start,
+            };
             if self.timing {
-                thread::sleep(
-                    Duration::from_millis(chunk.at_ms).saturating_sub(self.start.elapsed()),
-                );
+                thread::sleep(Duration::from_millis(chunk.at_ms).saturating_sub(anchor.elapsed()));
             }
-            chunk.data.as_slice().to_vec()
+            if let Some(step) = chunk.after_step {
+                let root = self
+                    .gates
+                    .as_ref()
+                    .ok_or_else(|| io::Error::other("missing TUIDIFF_GATE_DIR"))?;
+                let path = root.join(step.to_string());
+                let deadline = Instant::now() + Duration::from_secs(60);
+                while !path.is_file() {
+                    if Instant::now() >= deadline {
+                        return Err(io::Error::new(
+                            io::ErrorKind::TimedOut,
+                            format!("waiting for replay step {step}"),
+                        ));
+                    }
+                    thread::sleep(Duration::from_millis(10));
+                }
+            }
+            self.timeline.bytes(&chunk.data)
         } else if self.closed {
             return Ok(0);
         } else {
@@ -558,13 +712,20 @@ impl Read for SseReplay {
     }
 }
 
+#[derive(Clone)]
+struct Captured {
+    reply: Reply,
+    trigger: Option<u64>,
+    retry_key: Option<String>,
+}
+
 struct Replies {
-    items: Vec<Reply>,
+    items: Vec<Captured>,
     used: usize,
 }
 
 impl Replies {
-    fn next(&mut self, method: &str) -> Option<Reply> {
+    fn next(&mut self, method: &str) -> Option<Captured> {
         if let Some(item) = self.items.get(self.used) {
             self.used += 1;
             Some(item.clone())
@@ -579,34 +740,76 @@ impl Replies {
 pub fn replay(port: u16, path: &Path, timing: bool) -> Result<()> {
     let World { exchanges, .. } =
         World::read(path).with_context(|| format!("read {}", path.display()))?;
+    let gates =
+        std::env::var_os("TUIDIFF_GATE_DIR").map(|path| Arc::<Path>::from(PathBuf::from(path)));
+    ensure!(
+        gates.is_some()
+            || !exchanges.iter().any(|e| matches!(&e.response.body,
+                Body::Sse { chunks, .. } if chunks.iter().any(|c| c.after_step.is_some())
+            )),
+        "this replay world needs TUIDIFF_GATE_DIR"
+    );
+    let workspaces = exchanges
+        .iter()
+        .filter_map(|exchange| {
+            let session = exchange.request.path.strip_suffix("/workspace")?;
+            let Body::Http { data } = &exchange.response.body else {
+                return None;
+            };
+            let reply: serde_json::Value = serde_json::from_slice(data.as_slice()).ok()?;
+            Some((session.to_owned(), reply.get("workspace")?.clone()))
+        })
+        .collect::<HashMap<_, _>>();
     let mut map = HashMap::<Key, Replies>::new();
     for exchange in exchanges {
-        map.entry(exchange.request.for_replay())
+        let retry_key = exchange.trigger.and_then(|_| exchange.request.retry_key());
+        map.entry(exchange.request.for_replay(&workspaces))
             .or_insert_with(|| Replies {
                 items: vec![],
                 used: 0,
             })
             .items
-            .push(exchange.response);
+            .push(Captured {
+                reply: exchange.response,
+                trigger: exchange.trigger,
+                retry_key,
+            });
     }
     let map = Mutex::new(map);
+    let timeline = Arc::new(ReplayTimeline::default());
     serve(port, move |request| {
         handle(request, true, |req| {
-            let key = req.key.for_replay();
-            let reply = map
+            let live_key = req.key.retry_key();
+            let key = req.key.for_replay(&workspaces);
+            let Captured {
+                mut reply,
+                trigger,
+                retry_key,
+            } = map
                 .lock()
                 .map_err(|_| anyhow::anyhow!("replay lock failed"))?
                 .get_mut(&key)
                 .and_then(|item| item.next(&key.method))
                 .with_context(|| format!("not recorded: {} {}", key.method, key.path))?;
+            if let Some(id) = trigger {
+                timeline.trigger(id, retry_key, live_key);
+            }
             let reader: Box<dyn Read + Send> = match reply.body.clone() {
-                Body::Http { data } => Box::new(Cursor::new(data.as_slice().to_vec())),
+                Body::Http { data } => {
+                    let bytes = timeline.bytes(&data);
+                    reply.body = Body::Http {
+                        data: bytes.clone().into(),
+                    };
+                    Box::new(Cursor::new(bytes))
+                }
                 Body::Sse { chunks, closed } => Box::new(SseReplay {
                     chunks: chunks.into_iter(),
                     current: Cursor::default(),
                     start: Instant::now(),
                     timing,
                     closed,
+                    timeline: timeline.clone(),
+                    gates: gates.clone(),
                 }),
             };
             Ok((reply, reader))
@@ -640,6 +843,7 @@ mod tests {
 
     #[test]
     fn replay_ignores_only_the_session_create_retry_key() {
+        let workspaces = HashMap::new();
         let create = Url::parse("http://127.0.0.1/v1/sessions?include=resume").unwrap();
         let first = Key::new(
             "POST",
@@ -660,9 +864,105 @@ mod tests {
             &[],
         );
         assert_ne!(first, second);
-        let first = first.for_replay();
-        assert_eq!(first, second.for_replay());
-        assert_ne!(first, third.for_replay());
+        let first = first.for_replay(&workspaces);
+        assert_eq!(first, second.for_replay(&workspaces));
+        assert_ne!(first, third.for_replay(&workspaces));
+    }
+
+    #[test]
+    fn replay_keeps_explicit_turn_options_and_workspace_overrides() {
+        let url = Url::parse("http://127.0.0.1/v1/sessions/s/turns").unwrap();
+        let workspace = serde_json::json!({"root":"/project"});
+        let defaults = HashMap::from([("/v1/sessions/s".into(), workspace.clone())]);
+        let key = |body: serde_json::Value| {
+            Key::new("POST", &url, &serde_json::to_vec(&body).unwrap(), &[]).for_replay(&defaults)
+        };
+        let expected = key(serde_json::json!({"request":"Hello","idempotency_key":"new"}));
+        assert_eq!(
+            expected,
+            key(serde_json::json!({
+                "request":"Hello", "display_request":"Hello", "idempotency_key":"old",
+                "cancel_token":{}, "workspace":workspace, "turn_features":{}
+            }))
+        );
+        for options in [
+            serde_json::json!({"workspace":{"root":"/other"}}),
+            serde_json::json!({"display_request":"Different label"}),
+            serde_json::json!({"turn_features":{"voice_segments":true}}),
+        ] {
+            let mut body = options;
+            body["request"] = serde_json::json!("Hello");
+            body["idempotency_key"] = serde_json::json!("new");
+            assert_ne!(expected, key(body));
+        }
+    }
+
+    #[test]
+    fn sse_replay_waits_for_the_submit_key_and_uses_the_live_value() {
+        let timeline = Arc::new(ReplayTimeline::default());
+        let mut replay = SseReplay {
+            chunks: vec![Chunk {
+                at_ms: 0,
+                after_request: Some(1),
+                after_step: None,
+                data: Bytes::Text("data: {\"idempotency_key\":\"recorded\"}\n\n".into()),
+            }]
+            .into_iter(),
+            current: Cursor::default(),
+            start: Instant::now(),
+            timing: true,
+            closed: true,
+            timeline: timeline.clone(),
+            gates: None,
+        };
+        let (send, receive) = std::sync::mpsc::channel();
+        let worker = thread::spawn(move || {
+            let mut output = String::new();
+            replay.read_to_string(&mut output).unwrap();
+            send.send(output).unwrap();
+        });
+        assert!(receive.recv_timeout(Duration::from_millis(20)).is_err());
+        timeline.trigger(1, Some("recorded".into()), Some("live".into()));
+        assert_eq!(
+            receive.recv_timeout(Duration::from_secs(2)).unwrap(),
+            "data: {\"idempotency_key\":\"live\"}\n\n"
+        );
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn sse_replay_waits_for_the_scenario_step_and_maps_escaped_retry_keys() {
+        let gates = tempfile::tempdir().unwrap();
+        let timeline = Arc::new(ReplayTimeline::default());
+        timeline.trigger(1, Some("tab/recorded".into()), Some("tab/live".into()));
+        let mut replay = SseReplay {
+            chunks: vec![Chunk {
+                at_ms: 100_000,
+                after_request: Some(1),
+                after_step: Some(3),
+                data: Bytes::Text(r#"data: {"idempotency_key":"tab\/recorded"}"#.into()),
+            }]
+            .into_iter(),
+            current: Cursor::default(),
+            start: Instant::now(),
+            timing: false,
+            closed: true,
+            timeline,
+            gates: Some(Arc::from(gates.path())),
+        };
+        let (send, receive) = std::sync::mpsc::channel();
+        let worker = thread::spawn(move || {
+            let mut output = String::new();
+            replay.read_to_string(&mut output).unwrap();
+            send.send(output).unwrap();
+        });
+        assert!(receive.recv_timeout(Duration::from_millis(20)).is_err());
+        std::fs::write(gates.path().join("3"), []).unwrap();
+        assert_eq!(
+            receive.recv_timeout(Duration::from_secs(2)).unwrap(),
+            r#"data: {"idempotency_key":"tab/live"}"#
+        );
+        worker.join().unwrap();
     }
 
     #[test]
@@ -678,6 +978,8 @@ mod tests {
                 .enumerate()
                 .map(|(i, data)| Chunk {
                     at_ms: 999 * i as u64,
+                    after_request: None,
+                    after_step: None,
                     data: data.to_vec().into(),
                 })
                 .collect::<Vec<_>>()
@@ -686,6 +988,8 @@ mod tests {
             start: Instant::now(),
             timing: false,
             closed: true,
+            timeline: Arc::new(ReplayTimeline::default()),
+            gates: None,
         };
         let mut output = Vec::new();
         replay.read_to_end(&mut output).unwrap();

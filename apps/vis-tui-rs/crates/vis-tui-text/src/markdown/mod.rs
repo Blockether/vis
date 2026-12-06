@@ -40,6 +40,7 @@ pub struct Options<'a> {
     pub max_lines: Option<usize>,
     pub highlighter: &'a dyn Highlighter,
     pub diagram: Option<&'a dyn Diagram>,
+    pub opaque_fence: Option<&'a str>,
 }
 
 impl Default for Options<'_> {
@@ -53,6 +54,7 @@ impl Default for Options<'_> {
             max_lines: None,
             highlighter: &Plain,
             diagram: None,
+            opaque_fence: None,
         }
     }
 }
@@ -120,6 +122,7 @@ pub struct Line {
     pub list_indent: usize,
     pub diff: Diff,
     pub table_links: Vec<LinkSpan>,
+    pub fence_body: Option<String>,
 }
 
 impl Line {
@@ -141,7 +144,7 @@ impl Line {
         spans
     }
     fn blank(&self) -> bool {
-        self.runs.iter().all(|r| blank(&r.text))
+        self.fence_body.is_none() && self.runs.iter().all(|r| blank(&r.text))
     }
 }
 
@@ -454,7 +457,14 @@ impl Walker<'_> {
                         }
                     })
                     .collect();
-                return self.code(&src, language, *open, cols);
+                if Some(language.as_str()) == self.0.opaque_fence && !*open {
+                    vec![Line {
+                        fence_body: Some(src),
+                        ..Line::default()
+                    }]
+                } else {
+                    return self.code(&src, language, *open, cols);
+                }
             }
             Kind::List(n) => self.list(*n, &node.children, cols),
             Kind::Table => markdown_table(&node.children, cols),

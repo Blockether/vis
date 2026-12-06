@@ -2,17 +2,12 @@
   "Start an isolated real gateway with a finished turn for the PTY scenarios."
   (:require [charred.api :as json]
             [clojure.java.io :as io]
-            [clojure.java.shell :as shell]
-            [clojure.string :as str]
             [com.blockether.vis.contract.activity :as activity]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.gateway.server :as gateway]
             [com.blockether.vis.internal.loop :as loop]
             [com.blockether.vis.internal.persistance.sqlite.core :as db]
-            [com.blockether.vis.internal.session.runtime :as runtime])
-  (:import [java.io File]
-           [java.nio.file Files]
-           [java.nio.file.attribute FileAttribute]))
+            [com.blockether.vis.internal.session.runtime :as runtime]))
 
 (def ^:private audit-session-id "0d3140a1-36fd-4e2f-a014-d0264ca9e0aa")
 

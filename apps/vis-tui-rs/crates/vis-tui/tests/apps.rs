@@ -113,6 +113,7 @@ fn reference_app_grids() {
             };
             open(&mut state, input["view"].clone(), placement);
             if surface == "log" {
+                apps::update(&mut state, AppsMsg::LocalTimeOffset(0));
                 ch(&mut state, 'l');
             }
             for k in input["keys"].as_array().unwrap() {
@@ -557,8 +558,10 @@ fn log_filters_millisecond_columns_expansion_and_mouse_hit() {
     assert_eq!(entry_columns(120), (true, 5));
     assert_eq!(entry_columns(36), (false, 5));
     assert_eq!(entry_columns(33), (false, 1));
-    assert!(entry_text(&json!({"at":1042,"message":"m"}), 120, 0).starts_with("00:00:01.042"));
-    assert_eq!(rows(entries, &LogState::default(), 40, 0).len(), 4);
+    assert!(
+        entry_text(&json!({"at":1042,"message":"m"}), 120, Some(0)).starts_with("00:00:01.042")
+    );
+    assert_eq!(rows(entries, &LogState::default(), 40, Some(0)).len(), 4);
     key(&mut s, KeyCode::Esc);
     assert!(s.log.is_none());
 }
@@ -689,4 +692,42 @@ fn full_body_wins_over_summary_and_closed_wins_at_equal_sequence() {
     apps::update(&mut s, AppsMsg::Sync(replay));
     apps::update(&mut s, AppsMsg::Sync(summary));
     assert_eq!(s.view.as_ref(), Some(&view));
+}
+
+#[cfg(unix)]
+#[test]
+fn app_log_clock_matches_reference_in_two_zones() {
+    use apps::log::entry_text;
+    use std::process::Command;
+
+    let cases = input("log-clock");
+    let cases = cases.as_array().unwrap();
+    if let Some(zone) = std::env::var_os("VIS_TUI_LOG_CLOCK_TEST_ZONE") {
+        let local: Vec<_> = cases
+            .iter()
+            .filter(|case| case["zone"] == zone.to_str().unwrap())
+            .collect();
+        assert_eq!(local.len(), 2);
+        for case in local {
+            assert_eq!(
+                entry_text(&case["entry"], 80, None),
+                case["text"].as_str().unwrap(),
+                "{case}"
+            );
+        }
+        return;
+    }
+    for zone in ["Europe/Warsaw", "America/Los_Angeles"] {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "app_log_clock_matches_reference_in_two_zones"])
+            .env("TZ", zone)
+            .env("VIS_TUI_LOG_CLOCK_TEST_ZONE", zone)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{zone}: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+    }
 }

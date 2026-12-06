@@ -232,11 +232,16 @@ fn meta(row: &Value) -> String {
             |p| format!("{}/{model}", p.trim_start_matches(':')),
         ));
     }
-    let n = |field: &str| row[field].as_u64().unwrap_or_default();
-    let (input, output) = (n("input_tokens"), n("output_tokens"));
+    let n = |persisted: &str, live: &str| {
+        row[persisted]
+            .as_u64()
+            .or_else(|| row["tokens"][live].as_u64())
+            .unwrap_or_default()
+    };
+    let (input, output) = (n("input_tokens", "input"), n("output_tokens", "output"));
     if input > 0 || output > 0 {
         let mut slot = format!("{}→{}", human_count(input), human_count(output));
-        let cached = n("input_cache_read_tokens");
+        let cached = n("input_cache_read_tokens", "cached");
         if cached > 0 {
             slot.push_str(&format!(" (cached {})", human_count(cached)));
         }
