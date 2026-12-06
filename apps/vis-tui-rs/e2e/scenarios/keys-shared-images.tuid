@@ -24,6 +24,7 @@ wait-text "1.2k→240" 60000
 keys C-x b j
 wait-text "sample.png" 60000
 tick 1
+wait-idle 1000
 snap complete
 keys C-x a v
 wait-text "This terminal cannot show pictures. Press C-x a o" 15000
