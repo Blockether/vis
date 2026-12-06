@@ -503,7 +503,7 @@ mod tests {
         assert_eq!(
             markdown_pictures(markdown),
             [
-                json!({"path":"/a.png", "name":"a.png", "mime":"image/png", "label":"PNG · 1x1 · 68 B"})
+                json!({"path":"/a.png", "name":"a.png", "mime":"image/png", "width":1, "height":1, "label":"PNG · 1x1 · 68 B"})
             ]
         );
     }
