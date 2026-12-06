@@ -11,11 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- Runtime: Vis runs sessions, extension tools and package commands in installed runtime packages. `runtimes.lock` pins the bundled Python and Babashka packages. Each package runs in a confined worker, and a session selects its runtime by id.
+- Runtime: Vis runs sessions, extension tools and package commands in installed runtime packages. `runtimes.lock` pins the bundled runtime packages. Each package runs in a confined worker, and a session selects its runtime by id.
 - Extensions: Vis discovers loose extension files without `vis-extension.json`. The person reviews the access of a loose extension, and its resource access stays in its directory. A manifest is necessary only for more grants.
 - Docs: the manual reads the pages of the installed runtimes and shows them under **Runtime manuals**.
 - Prompt audit: a page shows the assembled system prompt of each runtime and role.
-- Windows: the Babashka package runs on Windows. Model commands run in PowerShell 7 in the Windows jail. vis-jail v0.2.0 gives host directory grants on Windows.
+- Windows: a bundled runtime package runs on Windows. Model commands run in PowerShell 7 in the Windows jail. vis-jail v0.2.0 gives host directory grants on Windows.
 - Contract: host gateway stream frames, browser runtime launches and SDK access requests.
 
 ### Changed
@@ -24,7 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Prompt: the system prompt has common rules and rules from the runtime package.
 - Apps: Vis always shows apps. The three app switches are removed.
 - Activity: the live ticker shows `waiting for N subagents` during a Council wait.
-- Display: syntax colors stay in each client. The TUI keeps its Python and Clojure highlighters, and Companion keeps Prism.
+- Display: syntax colors stay in each client. The TUI keeps its own highlighters, and Companion keeps Prism.
 
 ### Removed
 

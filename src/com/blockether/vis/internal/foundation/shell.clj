@@ -3075,9 +3075,8 @@
        "do not rerun the command. `sh.cancel()` stops the process; `timeout=seconds` stops it at that "
        "limit. `stdin=\"tty\"` lets the program read `sh.type(text)`. "
        "`await " util/shell-verb "(op=\"attach\", id=alias)` gets a live handle again.\n\n"
-       (if (powershell?)
-         "Keep the command output and trim it in Python, not with `Select-Object -First` or `2>$null`. "
-         "Keep the command output and trim it in Python, not with `| head`, `| grep` or `2>/dev/null`. ")
+       "Keep the command output and trim it in Python, not with "
+       (if (powershell?) "`Select-Object -First` or `2>$null`. " "`| head`, `| grep` or `2>/dev/null`. ")
        "For a secret in `env`, use a source map with a `keychain`, `env`, `dotenv` or `command` key; "
        "a literal stays in the transcript, and `None` unsets a variable.")
      :params [{:name "id" :note "the live process alias"} {:name "cwd"}
