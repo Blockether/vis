@@ -489,10 +489,11 @@
                          [(.orElse (.command info) "") line])))]
     (or (when-not (named? (.toHandle process))
           (with-open [stream (.descendants process)]
-            (some-> (.orElse (.findFirst (.filter stream (reify java.util.function.Predicate
-                                                           (test [_ handle] (named? handle)))))
-                             nil)
-                    (.pid))))
+            (when-let [^java.lang.ProcessHandle worker
+                       (.orElse (.findFirst (.filter stream (reify java.util.function.Predicate
+                                                              (test [_ handle] (named? handle)))))
+                                nil)]
+              (.pid worker))))
         (.pid process))))
 
 (defn- launch!
