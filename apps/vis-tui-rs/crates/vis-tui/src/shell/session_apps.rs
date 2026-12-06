@@ -217,6 +217,7 @@ impl Runtime {
             return Input::default();
         };
         if placement == Placement::Chat {
+            state.log_in_region = true;
             let title = view["title"].as_str().unwrap_or("App");
             dialogs::update(
                 &mut self.dialogs,
