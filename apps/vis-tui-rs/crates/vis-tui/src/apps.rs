@@ -59,6 +59,12 @@ pub struct AppsState {
     pub(super) background_focus: Option<Focus>,
 }
 
+impl AppsState {
+    pub(crate) fn pane_holds_prefix(&self) -> bool {
+        self.key_menu.is_some()
+    }
+}
+
 impl Default for AppsState {
     fn default() -> Self {
         Self {

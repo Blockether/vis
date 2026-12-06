@@ -153,6 +153,11 @@ impl Features for PromptView<'_> {
             }
             Slot::Panel => {
                 let session = self.app.active_session()?;
+                if self.runtime.has_session_app_panel(&session.id) {
+                    return self
+                        .runtime
+                        .paint_session_app(area, buf, palette, self.now_ms);
+                }
                 let state = self.runtime.live.get_mut(&session.id)?;
                 let painted = live_views::paint::panel(
                     area,
@@ -223,26 +228,9 @@ impl Features for PromptView<'_> {
                 if runtime
                     .dialogs
                     .top()
-                    .is_some_and(|m| m.id == shell::live_keys::TRANSCRIPT_MAP)
-                    && let Some((sid, app)) = &mut runtime.transcript_map
+                    .is_some_and(|m| m.id == shell::session_apps::ID)
                 {
-                    use crate::apps::{self, AppsMsg};
-                    if let Some(pane) = runtime.live.get(sid).and_then(|live| {
-                        live.panes.iter().find(|pane| {
-                            app.view
-                                .as_ref()
-                                .is_some_and(|view| view["id"] == pane.id())
-                        })
-                    }) {
-                        let mut view = pane.view.clone();
-                        view["is_transient"] = true.into();
-                        view["is_closed"] = pane.settlement.is_some().into();
-                        apps::update(app, AppsMsg::Sync(view));
-                    }
-                    apps::update(app, AppsMsg::Resize { area, metrics });
-                    apps::update(app, AppsMsg::Tick(self.now_ms));
-                    apps::render(area, buf, app, palette);
-                    return apps::cursor(area, app);
+                    return runtime.paint_session_app(area, buf, palette, self.now_ms);
                 }
                 let help_on_top = runtime.dialogs.top().is_some_and(|m| m.id == "help");
                 let painted = if help_on_top {

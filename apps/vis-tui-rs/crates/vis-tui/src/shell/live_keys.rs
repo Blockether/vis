@@ -11,8 +11,6 @@ use crate::{
     },
 };
 
-pub const TRANSCRIPT_MAP: &str = "transcript-map";
-
 pub(super) const CONTROLS: &str = "live-controls";
 
 pub(super) struct LiveControl {
@@ -49,7 +47,7 @@ fn board_move(pane: &Pane, key: KeyEvent) -> Option<Value> {
 
 impl Runtime {
     pub(super) fn open_transcript_map(&mut self, sid: &str) -> Option<Input> {
-        use crate::apps::{self, AppsMsg, Placement};
+        use crate::apps::Placement;
         let open = |pane: &Pane| {
             model::walk(&pane.view["nodes"])
                 .find(|n| n["type"] == "canvas" && !model::items(&n["cards"]).is_empty())
@@ -72,57 +70,7 @@ impl Runtime {
         let mut view = pane.view.clone();
         view["is_transient"] = true.into();
         view["is_closed"] = pane.settlement.is_some().into();
-        let mut app = apps::AppsState::default();
-        apps::update(
-            &mut app,
-            AppsMsg::Resize {
-                area: self.dialogs.area,
-                metrics: self.dialogs.metrics,
-            },
-        );
-        apps::update(
-            &mut app,
-            AppsMsg::Open {
-                view,
-                placement: Placement::Chat,
-            },
-        );
-        apps::update(&mut app, AppsMsg::OpenCanvasMap(node));
-        self.transcript_map = Some((sid.into(), app));
-        dialogs::update(
-            &mut self.dialogs,
-            DialogsMsg::Open(Modal::new(TRANSCRIPT_MAP, "Map", Dialog::Custom)),
-        );
-        Some(repaint())
-    }
-
-    pub(super) fn transcript_map_input(&mut self, event: Event) -> Input {
-        use crate::apps::{self, AppsMsg, Effect};
-        let Some((sid, app)) = self.transcript_map.as_mut() else {
-            return Input::default();
-        };
-        let message = match event {
-            Event::Key(key) => AppsMsg::Key(key),
-            Event::Paste(text) => AppsMsg::Paste(text),
-            _ => return Input::default(),
-        };
-        let effects = apps::update(app, message);
-        let sid = sid.clone();
-        let mut out = repaint();
-        for effect in effects {
-            match effect {
-                Effect::Close => {
-                    self.transcript_map = None;
-                    dialogs::update(&mut self.dialogs, DialogsMsg::Close(DialogResult::Closed));
-                }
-                Effect::Action { view_id, action } if action["action"] == "select" => {
-                    out.merge(self.view_action(&sid, view_id, action));
-                }
-                Effect::Copy(text) => out.copy = Some(text),
-                _ => {}
-            }
-        }
-        out
+        Some(self.start_session_app(sid, view, Placement::Chat, Some(node)))
     }
 
     pub(super) fn live_panel_key(&mut self, sid: &str, event: &Event) -> Option<Input> {

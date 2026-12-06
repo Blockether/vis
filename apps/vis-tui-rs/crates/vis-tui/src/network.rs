@@ -78,6 +78,17 @@ pub enum Feature {
         id: String,
         body: Value,
     },
+    SessionAppList(String),
+    SessionAppRead {
+        sid: String,
+        id: String,
+    },
+    SessionAppWrite {
+        sid: String,
+        id: String,
+        body: Value,
+        receipt: Option<(u64, bool)>,
+    },
     OpenTarget(String),
     OpenStagedFile(crate::composer::attachments::Attachment),
     OpenMedia {
@@ -119,6 +130,21 @@ pub enum FeatureReply {
         id: String,
         request_id: u64,
         page: Result<Value, String>,
+    },
+    SessionAppList {
+        sid: String,
+        result: Result<Value, String>,
+    },
+    SessionAppRead {
+        sid: String,
+        id: String,
+        result: Result<Value, String>,
+    },
+    SessionAppWritten {
+        sid: String,
+        id: String,
+        receipt: Option<(u64, bool)>,
+        outcome: Value,
     },
     Media(Option<media::MediaMsg>),
 }
@@ -205,6 +231,28 @@ impl Feature {
             }
             Self::TaskLog { sid, id } => {
                 FeatureReply::TaskLog(client.state_task_log(&sid, &id).await.map_err(error))
+            }
+            Self::SessionAppList(sid) => {
+                let result = client.session_apps(&sid).await.map_err(error);
+                FeatureReply::SessionAppList { sid, result }
+            }
+            Self::SessionAppRead { sid, id } => {
+                let result = client.app_read(Some(&sid), &id, None).await.map_err(error);
+                FeatureReply::SessionAppRead { sid, id, result }
+            }
+            Self::SessionAppWrite {
+                sid,
+                id,
+                body,
+                receipt,
+            } => {
+                let outcome = client.app_action(Some(&sid), &id, &body).await;
+                FeatureReply::SessionAppWritten {
+                    sid,
+                    id,
+                    receipt,
+                    outcome,
+                }
             }
             Self::ViewAction { sid, id, body } => FeatureReply::Written(
                 client

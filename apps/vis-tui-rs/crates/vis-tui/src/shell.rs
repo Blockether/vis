@@ -13,6 +13,7 @@ mod palette;
 pub mod paths;
 mod queue;
 pub mod runtime;
+pub(crate) mod session_apps;
 mod settings_editor;
 mod surfaces;
 pub(crate) mod viewport;

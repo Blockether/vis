@@ -225,6 +225,9 @@ impl Runtime {
     }
 
     pub fn finish_dialog(&mut self, id: &str, result: DialogResult) -> Input {
+        if id == super::session_apps::PICKER {
+            return self.finish_session_app_picker(result);
+        }
         if id == super::live_keys::CONTROLS {
             return self.finish_live_controls(result);
         }
@@ -415,6 +418,22 @@ impl Runtime {
                     ..Input::default()
                 }
             }
+            FeatureReply::SessionAppList { sid, result }
+                if app
+                    .active_session()
+                    .is_some_and(|session| session.id == sid) =>
+            {
+                self.session_app_list(&sid, result, now)
+            }
+            FeatureReply::SessionAppRead { sid, id, result } => {
+                self.session_app_read(&sid, &id, result)
+            }
+            FeatureReply::SessionAppWritten {
+                sid,
+                id,
+                receipt,
+                outcome,
+            } => self.session_app_written(&sid, &id, receipt, outcome),
             FeatureReply::LiveRepair {
                 sid,
                 id,
