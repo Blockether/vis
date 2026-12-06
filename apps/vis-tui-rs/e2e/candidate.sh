@@ -56,7 +56,12 @@ if [[ -z "$gateway" ]]; then
   [[ -n "$gateway" ]] || { cat "$out/replay-$mode.log" >&2; exit 1; }
 fi
 
+artifact_env=()
+if [[ ${TUIDIFF_SAVE_ARTIFACTS:-0} = 1 ]]; then
+  mkdir -p -- "$out/home"
+  artifact_env=(--env "HOME=$out/home" --env "XDG_CONFIG_HOME=$out/home/.config")
+fi
 TZ=UTC "$tuidiff" run --cols "${TUIDIFF_COLS:-120}" --rows "${TUIDIFF_ROWS:-40}" --theme "$theme" --cwd "$workspace" \
-  --env "VIS_HOME=$private" --env VIS_TUI_LOCAL_GATEWAY= \
+  --env "VIS_HOME=$private" --env VIS_TUI_LOCAL_GATEWAY= ${artifact_env[@]+"${artifact_env[@]}"} \
   --script "${TUIDIFF_SCENARIO:-e2e/scenarios/$mode.tuid}" --out "$out" -- \
   "$candidate" --gateway "$gateway" --gateway-token fixture ${args[@]+"${args[@]}"}
