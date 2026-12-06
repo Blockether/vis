@@ -1,8 +1,10 @@
 //! Gateway access for the terminal client. No engine code runs here.
 
 mod client;
+pub mod composer;
 pub mod events;
 pub mod navigator;
+mod session_state;
 pub mod target;
 
 pub mod model {
@@ -10,5 +12,5 @@ pub mod model {
     include!(concat!(env!("OUT_DIR"), "/startup.rs"));
 }
 
-pub use client::{Client, Error};
+pub use client::{Attachment, Client, Error};
 pub use target::Target;

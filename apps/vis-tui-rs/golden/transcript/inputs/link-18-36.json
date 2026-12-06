@@ -1,0 +1,6 @@
+{
+  "id": "link-18",
+  "role": "user",
+  "text": "Run `open file:///tmp/a.mp3` then file:///tmp/b.mp3",
+  "width": 36
+}

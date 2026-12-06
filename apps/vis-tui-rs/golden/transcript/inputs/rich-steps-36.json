@@ -1,0 +1,20 @@
+{
+  "block":
+  {
+    "steps": [
+      {
+        "detail": "18 s",
+        "id": "compile",
+        "label": "Compile",
+        "tone": "ok"
+      },
+      {
+        "id": "run",
+        "label": "Run",
+        "tone": "running"
+      }],
+    "type": "steps"
+  },
+  "id": "rich-steps",
+  "width": 36
+}

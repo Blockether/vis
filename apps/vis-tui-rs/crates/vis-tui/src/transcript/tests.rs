@@ -1,0 +1,416 @@
+use super::*;
+use ratatui::{Terminal, backend::TestBackend, style::Color};
+use serde_json::json;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+use vis_tui_grid::{Grid, assert_grid, compare};
+
+fn path(rel: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join(rel)
+}
+fn read_value(file: &Path) -> Value {
+    serde_json::from_slice(&fs::read(file).unwrap()).unwrap()
+}
+
+struct GridPalette(Value);
+impl Palette for GridPalette {
+    fn color(&self, role: &str) -> Option<Color> {
+        self.0[role].as_str()?.parse().ok()
+    }
+}
+
+fn gallery_fixture(name: &str) -> Value {
+    read_value(&path(&format!(
+        "../../../../packages/vis-contract/resources/vis-contract/fixtures/{name}.json"
+    )))
+}
+
+fn activity_bubble(family: &str, input: &Value) -> Bubble {
+    let mut bubble = Bubble::assistant(family, "");
+    let trace = if family == "nesting" {
+        input["format_activity_args"][1].clone()
+    } else {
+        let entries = input.as_array().unwrap();
+        let mut rows: Vec<_> = entries
+            .iter()
+            .flat_map(|x| list(&x["projection"], "rows"))
+            .cloned()
+            .collect();
+        for (i, row) in rows.iter_mut().enumerate() {
+            row["sequence"] = json!(i + 1);
+        }
+        let code = entries
+            .iter()
+            .map(|x| {
+                if family == "shell" {
+                    format!(
+                        "run({})",
+                        serde_json::to_string(text(x, "command")).unwrap()
+                    )
+                } else {
+                    format!("{}(...)", text(x, "operation"))
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        json!([{"forms":[{"code":code,"stdout":"","duration_ms":1200,"activity":{"state":"succeeded","rows":rows}}]}])
+    };
+    bubble.iterations = trace.as_array().unwrap().clone();
+    bubble
+}
+
+fn gallery_body(
+    family: &str,
+    id: &str,
+    input: &Value,
+    area: Rect,
+    b: &mut Buffer,
+    palette: &dyn Palette,
+) {
+    let mut folds = Disclosure::default();
+    if id.ends_with("-open") || family == "nesting" {
+        folds.set_all(true);
+    } else {
+        folds.set(format!("{family}:1:digest"), true);
+        folds.set(format!("{family}:1:1:#band"), true);
+        if family == "shell" {
+            let first = &input[0]["projection"]["rows"][0];
+            folds.set(format!("shell:1:1:{}#group", text(first, "id")), true);
+        }
+    }
+    let answer_band = palette.color("answer-bg") != palette.color("terminal-bg");
+    let rows = bubble::layout(
+        &activity_bubble(family, input),
+        usize::from(area.width) - 4,
+        &folds,
+        answer_band,
+    );
+    let mut p = Painter::new(area, b, palette);
+    for y in 0..usize::from(area.height) {
+        p.fill(0, y, usize::from(area.width), PAPER);
+    }
+    for (i, row) in rows.iter().enumerate() {
+        p.row(1, i + 2, row);
+    }
+}
+
+fn compare_cases(ids: &[&str], family: &str) {
+    let gallery = path("../../golden/gallery");
+    let mut passed = 0;
+    let mut errors = Vec::new();
+    let fixture = match family {
+        "shell" => Some(gallery_fixture("activity-shell")),
+        "cancelled" => Some(gallery_fixture("activity-cancelled")),
+        _ => None,
+    };
+    for theme in vis_tui_theme::Theme::all() {
+        for id in ids {
+            let file = gallery.join(&theme.name).join(format!("{id}.json"));
+            let expected: Grid = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+            let palette = GridPalette(read_value(&file)["palette"].clone());
+            let own_input;
+            let input = if let Some(value) = fixture.as_ref() {
+                value
+            } else {
+                own_input = read_value(&gallery.join("inputs").join(format!("{id}.json")));
+                &own_input
+            };
+            let mut terminal =
+                Terminal::new(TestBackend::new(expected.cols as u16, expected.rows as u16))
+                    .unwrap();
+            terminal
+                .draw(|frame| {
+                    let a = frame.area();
+                    let b = frame.buffer_mut();
+                    match family {
+                        "find" => {
+                            render_bar(
+                                Rect::new(
+                                    0,
+                                    input["text_top"].as_u64().unwrap() as u16,
+                                    a.width,
+                                    3,
+                                ),
+                                b,
+                                &Find {
+                                    active: true,
+                                    query: text(&input["search"], "query").into(),
+                                    ..Find::default()
+                                },
+                                &palette,
+                            );
+                        }
+                        "latest" => render_latest(
+                            Rect::new(
+                                input["column"].as_u64().unwrap() as u16,
+                                input["row"].as_u64().unwrap() as u16,
+                                vis_tui_text::width(text(input, "label")) as u16,
+                                1,
+                            ),
+                            b,
+                            text(input, "label"),
+                            &palette,
+                        ),
+                        _ => gallery_body(family, id, input, a, b, &palette),
+                    }
+                })
+                .unwrap();
+            let actual = terminal.backend().buffer();
+            let diff = compare(&expected, &Grid::from_buffer(actual, &theme.name));
+            if diff.is_empty() {
+                assert_grid(actual, &file);
+                passed += 1;
+            } else {
+                let actual = Grid::from_buffer(actual, &theme.name);
+                let mut report = vec![format!(
+                    "{} cells differ; {:?}",
+                    diff.cells.len(),
+                    diff.errors
+                )];
+                let mut previous = None;
+                for cell in diff.cells.iter().take(5000) {
+                    if previous != Some(cell.row) {
+                        previous = Some(cell.row);
+                        let row_text = |grid: &Grid| {
+                            grid.lines[cell.row]
+                                .iter()
+                                .map(|run| run.0.as_str())
+                                .collect::<String>()
+                        };
+                        report.push(format!(
+                            "y={}: expected {:?}, actual {:?}\n  first: {cell:?}",
+                            cell.row,
+                            row_text(&expected),
+                            row_text(&actual)
+                        ));
+                    }
+                }
+                let report = report.join("\n");
+                errors.push(format!(
+                    "{}/{id}: {}",
+                    theme.name,
+                    if matches!(theme.name.as_str(), "blockether-dark" | "solarized-light") {
+                        report.lines().take(35).collect::<Vec<_>>().join("\n")
+                    } else {
+                        report.lines().next().unwrap_or_default().into()
+                    }
+                ));
+            }
+        }
+    }
+    println!("{family}: {passed}/{} grids match", passed + errors.len());
+    assert!(errors.is_empty(), "{}", errors.join("\n"));
+}
+
+#[test]
+fn shell_gallery() {
+    compare_cases(&["shell-closed", "shell-open"], "shell");
+}
+#[test]
+fn cancelled_gallery() {
+    compare_cases(&["cancelled-closed", "cancelled-open"], "cancelled");
+}
+#[test]
+fn nesting_gallery() {
+    compare_cases(&["nesting-clear", "nesting-finding"], "nesting");
+}
+#[test]
+fn find_gallery() {
+    compare_cases(&["component-find"], "find");
+}
+#[test]
+fn jump_to_latest_gallery() {
+    compare_cases(&["component-jump-bottom"], "latest");
+}
+
+#[test]
+fn turn_projection_renders_canonical_content_and_ignores_private_reasoning() {
+    let turn = json!({"turn_id":"t1","status":"done","position":7,"request":"read this", "content":[
+        {"type":"reasoning","text":"not visible"},{"type":"speech","text":"not visible"},
+        {"type":"prose","markdown":"real **answer**"},{"type":"visual","markdown":"A picture"}]});
+    let bubbles = Bubble::from_turn(&turn, "s1");
+    assert_eq!(bubbles[0].id, "t1:user");
+    assert_eq!(bubbles[1].text, "real **answer**\n\nA picture");
+    assert_eq!(bubbles[1].position, Some(7));
+}
+
+#[test]
+fn page_up_reads_before_and_next_page_honors_the_old_viewport() {
+    let mut state = TranscriptState::default();
+    update(
+        &mut state,
+        TranscriptMsg::Resize {
+            columns: 50,
+            rows: 8,
+            answer_band: false,
+        },
+    );
+    update(
+        &mut state,
+        TranscriptMsg::Replace {
+            bubbles: vec![Bubble::user("second:user", "read this")],
+            has_older: true,
+        },
+    );
+    assert_eq!(
+        update(&mut state, TranscriptMsg::ScrollUp(4)),
+        vec![Effect::ReadBefore {
+            first: "second".into()
+        }]
+    );
+    assert!(update(&mut state, TranscriptMsg::Top).is_empty());
+    assert!(
+        update(
+            &mut state,
+            TranscriptMsg::Prepend {
+                bubbles: vec![Bubble::assistant("first", "something")],
+                has_older: false
+            }
+        )
+        .is_empty()
+    );
+    assert_eq!(state.scroll.displayed(state.bottom()), 0);
+    assert_eq!(state.messages()[1].id, "second:user");
+}
+
+#[test]
+fn find_checks_case_and_links_keep_their_user_origin() {
+    let mut state = TranscriptState::default();
+    update(
+        &mut state,
+        TranscriptMsg::Resize {
+            columns: 50,
+            rows: 15,
+            answer_band: false,
+        },
+    );
+    update(
+        &mut state,
+        TranscriptMsg::Replace {
+            bubbles: vec![
+                Bubble::user("u", "Read [here](https://example.test/)"),
+                Bubble::assistant("a", "read this"),
+            ],
+            has_older: false,
+        },
+    );
+    update(&mut state, TranscriptMsg::OpenFind);
+    update(&mut state, TranscriptMsg::FindQuery("Read".into()));
+    assert_eq!(state.find.total, 2);
+    update(&mut state, TranscriptMsg::Find(FindAction::Case));
+    assert_eq!(state.find.total, 1);
+    assert!(hits(Rect::new(0, 0, 50, 15), &state).iter().any(
+        |h| matches!(&h.target, Target::Link {url,user:true} if url=="https://example.test/")
+    ));
+}
+
+#[test]
+fn reference_bubble_grids() {
+    let root = path("../../golden/transcript");
+    let mut cases: Vec<_> = fs::read_dir(root.join("inputs"))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    cases.sort_by_key(|e| e.file_name());
+    let mut counts = BTreeMap::<String, (usize, usize, Vec<String>)>::new();
+    for case in cases {
+        let input = read_value(&case.path());
+        let name = case.file_name();
+        let name = name.to_str().unwrap();
+        let family = name.split('-').next().unwrap();
+        let tally = counts.entry(family.to_owned()).or_default();
+        for theme in vis_tui_theme::Theme::all() {
+            let file = root.join(&theme.name).join(name);
+            let raw = read_value(&file);
+            let expected: Grid = serde_json::from_value(raw.clone()).unwrap();
+            let palette = GridPalette(raw["palette"].clone());
+            let mut terminal =
+                Terminal::new(TestBackend::new(expected.cols as u16, expected.rows as u16))
+                    .unwrap();
+            let mut bubble = if text(&input, "role") == "user" {
+                Bubble::user(text(&input, "id"), text(&input, "text"))
+            } else {
+                Bubble::assistant(text(&input, "id"), text(&input, "text"))
+            };
+            bubble.request_kind = text(&input, "request_kind").to_owned();
+            bubble.council = input["council"].clone();
+            bubble.iterations = list(&input, "iterations").to_vec();
+            let mut folds = Disclosure::default();
+            if input["open"] == true {
+                folds.set_all(true);
+            }
+            let cols = input["width"].as_u64().unwrap() as usize;
+            let answer_band = palette.color("answer-bg") != palette.color("terminal-bg");
+            terminal
+                .draw(|frame| {
+                    let a = frame.area();
+                    let b = frame.buffer_mut();
+                    let mut p = Painter::new(a, b, &palette);
+                    for y in 0..usize::from(a.height) {
+                        p.fill(0, y, usize::from(a.width), PAPER);
+                    }
+                    if let Some(rows) =
+                        super::rich::layout(&input["block"], cols, &Default::default())
+                    {
+                        assert_eq!(rows.len(), expected.rows);
+                        for (i, row) in rows.iter().enumerate() {
+                            Painter::new(a, b, &palette).fill(
+                                0,
+                                i,
+                                2,
+                                vis_tui_text::Style::new("code-block-fg", "code-block-bg"),
+                            );
+                            row.render(Rect::new(2, i as u16, cols as u16, 1), b, &palette);
+                        }
+                    } else {
+                        let rows = bubble::layout(&bubble, cols, &folds, answer_band);
+                        for (i, row) in rows.iter().enumerate() {
+                            p.row(1, i + 2, row);
+                        }
+                    }
+                })
+                .unwrap();
+            let buffer = terminal.backend().buffer();
+            let actual = Grid::from_buffer(buffer, &theme.name);
+            let diff = compare(&expected, &actual);
+            tally.1 += 1;
+            if diff.is_empty() {
+                tally.0 += 1;
+                assert_grid(buffer, &file);
+            } else if tally.2.len() < 7 {
+                let mut text = vec![format!(
+                    "{}/{name}: {} cells differ; {:?}",
+                    theme.name,
+                    diff.cells.len(),
+                    diff.errors
+                )];
+                let mut seen = None;
+                for cell in &diff.cells {
+                    if seen != Some(cell.row) {
+                        seen = Some(cell.row);
+                        text.push(format!(
+                            "y={} expected {:?} actual {:?}\n{cell:?}",
+                            cell.row, expected.lines[cell.row], actual.lines[cell.row]
+                        ));
+                    }
+                }
+                tally
+                    .2
+                    .push(text.into_iter().take(7).collect::<Vec<_>>().join("\n"));
+            }
+        }
+    }
+    let mut failures = Vec::new();
+    for (family, (passed, total, reports)) in counts {
+        println!("{family}: {passed}/{total} grids match");
+        if passed != total {
+            failures.push(format!(
+                "{family}: {passed}/{total}\n{}",
+                reports.join("\n")
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

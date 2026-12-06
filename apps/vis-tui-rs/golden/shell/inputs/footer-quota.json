@@ -1,0 +1,1 @@
+{"session-id":"123e4567-e89b-12d3-a456-426614174000","provider":"openai-codex","limits":{"status":"ok","dynamic":{"limits":[{"id":"chat","label":"Chat","is_unlimited":true},{"id":"completions","label":"Completions","is_unlimited":true},{"id":"codex-5h","label":"Codex 5h quota (%)","kind":"rate","limit":100,"remaining":45}]}},"now-ms":12000}

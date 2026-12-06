@@ -1,3 +1,7 @@
+mod media;
+
+pub use media::Attachment;
+
 use crate::{model::*, target::Target};
 use reqwest::{Method, RequestBuilder, Response, StatusCode, header::HeaderValue};
 use serde::de::DeserializeOwned;
@@ -5,7 +9,7 @@ use std::time::Duration;
 use tokio::sync::OnceCell;
 
 const HEALTH_WAIT: Duration = Duration::from_secs(3);
-const READ_WAIT: Duration = Duration::from_secs(5);
+pub(crate) const READ_WAIT: Duration = Duration::from_secs(5);
 const COLD_WAIT: Duration = Duration::from_secs(120);
 
 #[derive(Debug, thiserror::Error)]
@@ -122,7 +126,7 @@ impl Client {
         )))
     }
 
-    async fn json<T: DeserializeOwned>(
+    pub(crate) async fn json<T: DeserializeOwned>(
         &self,
         req: RequestBuilder,
         wait: Duration,

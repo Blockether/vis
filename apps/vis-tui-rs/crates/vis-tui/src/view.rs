@@ -1,12 +1,24 @@
-//! Compose the visible screen from its view modules.
+//! Compose shell chrome with application surfaces.
 
-use crate::{navigator, state::App, transcript};
+use crate::{
+    composer::{self, ComposerState, keymap::Keymap},
+    navigator,
+    shell::{
+        self, Features, FrameMeta, Model, ShellState,
+        footer::Footer,
+        header::Header,
+        hit::{Action, HitMap},
+        layout::Slot,
+    },
+    state::App,
+    transcript,
+};
 use ratatui::{
     Frame,
-    layout::{Constraint, Layout},
-    style::Style,
-    widgets::{Block, Paragraph},
+    buffer::Buffer,
+    layout::{Position, Rect},
 };
+use vis_tui_theme::Palette;
 
 /// Keep gateway text in a screen cell. It must not issue terminal commands.
 pub fn label(text: &str) -> String {
@@ -15,37 +27,111 @@ pub fn label(text: &str) -> String {
         .collect()
 }
 
-pub fn draw(frame: &mut Frame<'_>, app: &App) {
+struct PromptView<'a> {
+    editor: &'a ComposerState,
+    shown: bool,
+}
+
+impl Features for PromptView<'_> {
+    fn keymap(&self) -> &Keymap {
+        self.editor.keymap()
+    }
+    fn size(&self, slot: Slot, area: Rect) -> u16 {
+        match slot {
+            Slot::Composer => composer::height(area.width, (area.height / 3).max(1), self.editor),
+            Slot::Attachments => composer::attachment_height(self.editor.attachments.len()) as u16,
+            _ => 0,
+        }
+    }
+    fn shows(&self, slot: Slot) -> bool {
+        self.shown
+            && match slot {
+                Slot::Composer => true,
+                Slot::Attachments => !self.editor.attachments.is_empty(),
+                _ => false,
+            }
+    }
+    fn paint(
+        &mut self,
+        slot: Slot,
+        area: Rect,
+        buf: &mut Buffer,
+        hits: &mut HitMap,
+        palette: &dyn Palette,
+    ) -> Option<Position> {
+        match slot {
+            Slot::Composer => {
+                composer::render(area, buf, self.editor, palette);
+                composer::cursor_position(area, self.editor)
+            }
+            Slot::Attachments => {
+                for hit in composer::render_attachments(area, buf, self.editor, palette) {
+                    let action = match hit.action {
+                        composer::AttachmentAction::Inspect => Action::InspectAttachment(hit.id),
+                        composer::AttachmentAction::Remove => Action::RemoveAttachment(hit.id),
+                    };
+                    hits.register(hit.bounds, action);
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+}
+
+/// The view adapters supply data and paint. The shell owns placement and input.
+pub fn draw(
+    frame: &mut Frame<'_>,
+    app: &App,
+    host: &ShellState,
+    editor: &ComposerState,
+    now_ms: u64,
+) -> FrameMeta {
     let theme = app.theme();
-    let area = frame.area();
-    let header = Style::default().fg(theme.color("header-fg"));
-    frame.render_widget(
-        Block::default().style(Style::default().bg(theme.color("terminal-bg"))),
-        area,
+    let model = Model {
+        header: Header {
+            title: app
+                .opened
+                .as_ref()
+                .and_then(|s| s.title.as_deref())
+                .map(label),
+            session_id: app.opened.as_ref().map(|s| s.id.clone()),
+            ..Header::default()
+        },
+        footer: Footer {
+            reasoning: Some("balanced".into()),
+            ..Footer::default()
+        },
+        empty: app.opened.as_ref().is_some_and(|s| s.turn_count == 0),
+        now_ms,
+        ..Model::default()
+    };
+    let geometry = shell::render(
+        frame.area(),
+        frame.buffer_mut(),
+        host,
+        &model,
+        &mut PromptView {
+            editor,
+            shown: app.opened.is_some() && !host.session_picker,
+        },
+        theme,
     );
-    let [top, body, bottom] = Layout::vertical([
-        Constraint::Length(1),
-        Constraint::Min(0),
-        Constraint::Length(1),
-    ])
-    .areas(area);
-    frame.render_widget(Paragraph::new(" Vis · Sessions").style(header), top);
-    if let Some(session) = &app.opened {
-        transcript::draw(frame, body, app, session);
+    let body = geometry.layout.area(Slot::Transcript);
+    // Existing navigator and transcript adapters remain until the wave 1 views land.
+    if !host.session_picker
+        && let Some(session) = &app.opened
+    {
+        if !model.empty {
+            transcript::draw(frame, body, app, session);
+        }
     } else {
         navigator::draw(frame, body, app);
     }
-    let footer = if !app.status.is_empty() && !app.sessions.is_empty() {
-        &app.status
-    } else if app.opened.is_some() {
-        " Esc Back · q Quit"
-    } else {
-        " ↑↓ Select · Enter Open · r Refresh · q Quit"
-    };
-    frame.render_widget(
-        Paragraph::new(label(footer)).style(Style::default().fg(theme.color("footer-fg"))),
-        bottom,
-    );
+    if let Some(cursor) = geometry.cursor {
+        frame.set_cursor_position(cursor);
+    }
+    geometry
 }
 
 #[cfg(test)]
@@ -56,11 +142,19 @@ mod tests {
     fn first_frame_has_connection_status_before_network() {
         use ratatui::{Terminal, backend::TestBackend};
         let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
-        terminal.draw(|frame| draw(frame, &App::new(None))).unwrap();
+        terminal
+            .draw(|frame| {
+                draw(
+                    frame,
+                    &App::new(None),
+                    &ShellState::default(),
+                    &ComposerState::default(),
+                    0,
+                );
+            })
+            .unwrap();
         let buffer = terminal.backend().buffer();
-        // Replace this smoke assertion with vis_tui_grid::assert_grid once the
-        // reference start screen and the grid crate land.
-        let row: String = (0..60).map(|x| buffer[(x, 1)].symbol()).collect();
+        let row: String = (0..60).map(|x| buffer[(x, 4)].symbol()).collect();
         assert!(row.starts_with("Connecting to the gateway"));
     }
 }

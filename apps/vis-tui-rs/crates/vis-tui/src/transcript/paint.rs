@@ -1,0 +1,181 @@
+use ratatui::{
+    buffer::{Buffer, CellDiffOption},
+    layout::Rect,
+    style::{Color, Modifier},
+};
+use vis_tui_text::{Style, StyledRun, graphemes, width};
+use vis_tui_theme::Palette;
+
+use super::Target;
+
+pub(super) const PAPER: Style = Style::new("text-fg", "terminal-bg");
+pub(super) const CODE: Style = vis_tui_text::CODE;
+pub(super) const BUTTON: Style = Style::new("button-fg", "button-bg");
+
+pub(super) const fn bold(base: Style) -> Style {
+    Style { bold: true, ..base }
+}
+
+pub(super) const fn ink(base: Style, fg: &'static str) -> Style {
+    Style { fg, ..base }
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct Row {
+    pub fill: Option<(usize, usize, Style)>,
+    pub runs: Vec<(usize, StyledRun)>,
+    pub hits: Vec<(usize, usize, Target)>,
+    pub component: Option<(usize, super::rich::ComponentRow)>,
+}
+
+impl Row {
+    pub fn new() -> Self {
+        Self {
+            fill: None,
+            runs: Vec::new(),
+            hits: Vec::new(),
+            component: None,
+        }
+    }
+
+    pub fn band(cols: usize, style: Style) -> Self {
+        let mut row = Self::new();
+        row.fill = Some((0, cols, style));
+        row
+    }
+
+    pub fn push(&mut self, col: usize, text: impl Into<String>, style: Style) -> usize {
+        let run = StyledRun::new(text, style);
+        let end = col + width(&run.text);
+        self.runs.push((col, run));
+        end
+    }
+
+    pub fn hit(&mut self, col: usize, width: usize, target: Target) {
+        if width != 0 {
+            self.hits.push((col, width, target));
+        }
+    }
+
+    /// Most runs are adjacent. Overlaid headline and button runs replace earlier cells.
+    pub fn text(&self) -> String {
+        let mut cells = Vec::new();
+        for (start, run) in &self.runs {
+            let mut col = *start;
+            for (g, w) in graphemes(&run.text) {
+                if w == 0 {
+                    continue;
+                }
+                if cells.len() < col + w {
+                    cells.resize(col + w, " ");
+                }
+                cells[col..col + w].fill("");
+                cells[col] = g;
+                col += w;
+            }
+        }
+        if let Some((col, component)) = &self.component {
+            format!("{}{}", " ".repeat(*col), component.text().trim_end())
+        } else {
+            cells.concat().trim_end().to_owned()
+        }
+    }
+}
+
+pub(super) struct Painter<'a> {
+    area: Rect,
+    buffer: &'a mut Buffer,
+    palette: &'a dyn Palette,
+}
+
+impl<'a> Painter<'a> {
+    pub fn new(area: Rect, buffer: &'a mut Buffer, palette: &'a dyn Palette) -> Self {
+        Self {
+            area: area.intersection(buffer.area),
+            buffer,
+            palette,
+        }
+    }
+
+    pub fn put(&mut self, col: usize, row: usize, text: &str, style: Style) {
+        self.put_colors(
+            col,
+            row,
+            text,
+            self.palette.color(style.fg).unwrap_or(Color::Reset),
+            self.palette.color(style.bg).unwrap_or(Color::Reset),
+            style,
+        );
+    }
+
+    pub fn put_colors(
+        &mut self,
+        col: usize,
+        row: usize,
+        text: &str,
+        fg: Color,
+        bg: Color,
+        style: Style,
+    ) {
+        let Some(y) = u16::try_from(row)
+            .ok()
+            .filter(|y| (self.area.top()..self.area.bottom()).contains(y))
+        else {
+            return;
+        };
+        let mut mods = Modifier::empty();
+        mods.set(Modifier::BOLD, style.bold);
+        mods.set(Modifier::ITALIC, style.italic);
+        mods.set(Modifier::UNDERLINED, style.underline);
+        mods.set(Modifier::CROSSED_OUT, style.strike);
+        mods.set(Modifier::REVERSED, style.reverse);
+        let mut at = col;
+        for (symbol, w) in graphemes(text) {
+            if w == 0 {
+                continue;
+            }
+            if at + w > usize::from(self.area.right()) {
+                break;
+            }
+            if at >= usize::from(self.area.left()) {
+                let c = &mut self.buffer[(at as u16, y)];
+                c.set_symbol(if symbol.chars().any(char::is_control) {
+                    " "
+                } else {
+                    symbol
+                });
+                c.diff_option = CellDiffOption::ForcedWidth(
+                    std::num::NonZeroU16::new(w as u16).expect("nonzero width"),
+                );
+                c.fg = fg;
+                c.bg = bg;
+                c.modifier = mods;
+                for i in 1..w {
+                    self.buffer[((at + i) as u16, y)].reset();
+                }
+            }
+            at += w;
+        }
+    }
+
+    pub fn fill(&mut self, col: usize, row: usize, cols: usize, style: Style) {
+        self.put(
+            col,
+            row,
+            &" ".repeat(cols.min(usize::from(self.area.width))),
+            style,
+        );
+    }
+
+    pub fn row(&mut self, x: usize, y: usize, row: &Row) {
+        if let Some((col, cols, style)) = row.fill {
+            self.fill(x + col, y, cols, style);
+        }
+        for (col, run) in &row.runs {
+            self.put(x + col, y, &run.text, run.style);
+        }
+        if let Some((col, component)) = &row.component {
+            component.paint(self, x + col, y, self.palette);
+        }
+    }
+}

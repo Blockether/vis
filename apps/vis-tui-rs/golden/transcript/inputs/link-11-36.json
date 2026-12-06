@@ -1,0 +1,6 @@
+{
+  "id": "link-11",
+  "role": "user",
+  "text": "Before https://a.example/one\n```\nhttps://b.example/two\n```\nAfter",
+  "width": 36
+}
