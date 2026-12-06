@@ -23,7 +23,6 @@ wait-text "send row 1-9" 15000
 keys e
 wait-text "Space mark" 5000
 keys 2 K
-release 5
 sleep 500
 tick 100
 snap queue-reorder
