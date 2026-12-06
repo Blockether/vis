@@ -166,7 +166,7 @@ async fn serve(
                         None
                     }
                     Some(Request::Effect(effect)) => {
-                        let writes_gateway = matches!(effect, Effect::ReleaseSession(_) | Effect::Session {
+                        let writes_gateway = matches!(effect, Effect::ReleaseSession(_) | Effect::MarkSessionRead(_) | Effect::Session {
                             request: SessionRequest::Submit {..} | SessionRequest::Queue(_) | SessionRequest::Cancel {..}, ..
                         });
                         if writes_gateway { waiting.push_back(effect); } else { reads.push(execute(client, effect)); }
@@ -190,6 +190,10 @@ async fn execute(client: &Client, effect: Effect) -> Option<Message> {
         Effect::Subscribe(_) => None,
         Effect::ReleaseSession(id) => {
             let _ = client.state_release_session(&id).await;
+            None
+        }
+        Effect::MarkSessionRead(id) => {
+            let _ = client.state_mark_session_read(&id).await;
             None
         }
         Effect::Session { id, epoch, request } => {

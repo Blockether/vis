@@ -36,6 +36,9 @@ struct PendingTerminal {
 #[derive(Clone, Debug, PartialEq)]
 pub struct SessionState {
     pub id: String,
+    pub unread: bool,
+    pub(crate) focused: bool,
+    agent_is_subagent: bool,
     pub summary: Session,
     pub epoch: u64,
     pub cursor: i64,
@@ -83,6 +86,9 @@ impl SessionState {
     pub fn new(summary: Session) -> Self {
         Self {
             id: summary.id.clone(),
+            unread: false,
+            focused: false,
+            agent_is_subagent: false,
             summary,
             epoch: 0,
             cursor: 0,
@@ -143,6 +149,9 @@ impl SessionState {
         let Some(row) = data.as_object() else {
             return;
         };
+        if let Some(value) = row.get("agent") {
+            self.agent_is_subagent = value["role"] == "subagent";
+        }
         if let Some(value) = row.get("archived_at") {
             self.archived = !value.is_null();
         }
@@ -755,6 +764,17 @@ impl SessionState {
             let mut settled = active.turn;
             settled.trace = active.trace.entries();
             settled.merge(turn);
+            if settled.status == TurnStatus::Completed
+                && settled.request_kind.as_deref() != Some("council")
+                && !self.agent_is_subagent
+                && settled.wire["subagent"] != true
+            {
+                if self.focused {
+                    out.effects.push(Effect::MarkSessionRead(self.id.clone()));
+                } else {
+                    self.unread = true;
+                }
+            }
             let generation = active.generation;
             if settled.content.is_empty()
                 && matches!(settled.status, TurnStatus::Completed | TurnStatus::Failed)
@@ -897,7 +917,21 @@ impl SessionState {
         for row in rows {
             let status = TurnStatus::from_wire(&row["status"]).unwrap_or(TurnStatus::Completed);
             if status.is_terminal() {
-                self.commit_turn(Turn::from_wire(&row, status));
+                let turn = Turn::from_wire(&row, status);
+                // A history page is not a terminal signal. It can arrive after
+                // this turn started, parked, or settled through the live feed.
+                let id = turn.id.as_deref();
+                let client_id = turn.client_id.as_deref();
+                if self
+                    .active_turn
+                    .as_ref()
+                    .is_some_and(|a| a.turn.matches(id, client_id))
+                    || self.pending.iter().any(|p| p.turn.matches(id, client_id))
+                    || self.turns.iter().any(|t| t.matches(id, client_id))
+                {
+                    continue;
+                }
+                self.commit_turn(turn);
             }
         }
     }
@@ -913,6 +947,12 @@ impl SessionState {
             return;
         }
         self.repair_in_flight = None;
+        if self.repair_requested_at.is_some() {
+            // A rewind arrived while this snapshot was in flight. Its cursor
+            // belongs to the old feed and cannot hydrate the new feed.
+            self.request_repair(now, false, out);
+            return;
+        }
         if let Ok(data) = result {
             self.read_history(&data["history"], false);
             let ready = &data["ready"];
