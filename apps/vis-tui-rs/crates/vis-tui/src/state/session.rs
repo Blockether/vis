@@ -792,7 +792,7 @@ impl SessionState {
                     },
                 );
             } else {
-                self.commit_turn(settled);
+                self.commit_live_turn(settled, out);
             }
             self.text = TextBlocks::default();
             if let Some(next) = self.deferred_starts.pop_front() {
@@ -809,7 +809,7 @@ impl SessionState {
             pending.turn.merge(turn);
             if !pending.turn.content.is_empty() {
                 let pending = self.pending.remove(index).unwrap();
-                self.commit_turn(pending.turn);
+                self.commit_live_turn(pending.turn, out);
             }
             return;
         }
@@ -820,7 +820,7 @@ impl SessionState {
         {
             let mut deferred = self.deferred_starts.remove(index).unwrap();
             deferred.merge(turn);
-            self.commit_turn(deferred);
+            self.commit_live_turn(deferred, out);
         } else if !turn.request.is_empty()
             || !turn.content.is_empty()
             || self.turns.iter().any(|t| t.id.as_deref() == Some(&id))
@@ -835,6 +835,16 @@ impl SessionState {
                 },
             );
         }
+    }
+
+    fn commit_live_turn(&mut self, mut turn: Turn, out: &mut Update) {
+        if !self.agent_is_subagent {
+            turn.finish_content();
+            if let Some(answer) = super::voice::live_answer(&turn) {
+                out.voice_answers.push((self.id.clone(), answer));
+            }
+        }
+        self.commit_turn(turn);
     }
 
     fn commit_turn(&mut self, mut turn: Turn) {
@@ -1030,7 +1040,7 @@ impl SessionState {
         while i < self.pending.len() {
             if now >= self.pending[i].deadline {
                 let pending = self.pending.remove(i).unwrap();
-                self.commit_turn(pending.turn);
+                self.commit_live_turn(pending.turn, out);
                 out.repaint = true;
             } else {
                 i += 1;
@@ -1402,7 +1412,7 @@ impl SessionState {
                     if !covers_trace(&pending.turn.trace, &trace) {
                         pending.turn.trace = trace;
                     }
-                    self.commit_turn(pending.turn);
+                    self.commit_live_turn(pending.turn, out);
                 } else {
                     self.commit_turn(row);
                 }

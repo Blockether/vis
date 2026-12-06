@@ -1,8 +1,11 @@
 //! Network effects for the first screen. This module never draws to the TTY.
 
-use crate::cli::version;
 use crate::state::{
     Effect, Message, QueueCommand, SessionRequest, TurnRead, ingress, request_body,
+};
+use crate::{
+    cli::version,
+    voice::{VoiceEffect, VoiceRuntime},
 };
 use futures::{
     StreamExt,
@@ -11,6 +14,7 @@ use futures::{
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
+    sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::{
@@ -26,6 +30,7 @@ pub enum Request {
     Refresh,
     Open(String),
     Effect(Effect),
+    Voice(VoiceEffect),
 }
 
 pub async fn run(
@@ -43,6 +48,7 @@ pub async fn run(
         },
         _ = &mut shutdown => return,
     };
+    let client = Arc::new(client);
     {
         let session_loop = serve(&client, open, recent, &messages, &mut requests);
         tokio::select! {
@@ -74,7 +80,7 @@ fn now_ms() -> u64 {
 }
 
 async fn serve(
-    client: &Client,
+    client: &Arc<Client>,
     open: Option<String>,
     recent: bool,
     messages: &mpsc::Sender<Message>,
@@ -87,6 +93,8 @@ async fn serve(
     let fleet_listener = events::run(client, fleet_feed, fleet_events);
     let session_listener = events::run(client, session_feed, session_events);
     let dispatcher = async {
+        let voice = VoiceRuntime::default();
+        let (voice_out, mut voice_in) = mpsc::unbounded_channel();
         let mut selected = open;
         let mut refresh = true;
         let mut recent = recent;
@@ -155,11 +163,17 @@ async fn serve(
                     None => break,
                 },
                 _ = timer.tick() => Some(Message::Tick(now_ms())),
+                message = voice_in.recv() => message.map(Message::Voice),
                 result = reads.next(), if !reads.is_empty() => result.flatten(),
                 result = writes.next(), if !writes.is_empty() => result.flatten(),
                 request = requests.recv() => match request {
                     Some(Request::Refresh) => { refresh = true; None }
                     Some(Request::Open(id)) => { selected = Some(id); None }
+                    Some(Request::Voice(effect)) => {
+                        let out = voice_out.clone();
+                        voice.run(effect, client.clone(), move |message| { let _ = out.send(message); });
+                        None
+                    }
                     Some(Request::Effect(Effect::Subscribe(ids))) => {
                         if ids.is_empty() { let _ = sub.send(Subscription::Off); }
                         else { let _ = sub.send(Subscription::Sessions(ids)); }
