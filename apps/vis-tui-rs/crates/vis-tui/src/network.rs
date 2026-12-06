@@ -15,7 +15,7 @@ use futures::{
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
-    sync::Arc,
+    sync::{Arc, OnceLock},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::{
@@ -259,6 +259,7 @@ impl Feature {
 
 pub async fn run(
     target: Target,
+    connected: Arc<OnceLock<Arc<Client>>>,
     open: Option<String>,
     recent: bool,
     messages: mpsc::Sender<Message>,
@@ -273,6 +274,7 @@ pub async fn run(
         _ = &mut shutdown => return,
     };
     let client = Arc::new(client);
+    let _ = connected.set(Arc::clone(&client));
     {
         let session_loop = serve(&client, open, recent, &messages, &mut requests);
         tokio::select! {

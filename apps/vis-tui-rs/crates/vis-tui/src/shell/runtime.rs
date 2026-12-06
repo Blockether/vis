@@ -385,12 +385,28 @@ impl Runtime {
                 code: KeyCode::Esc, ..
             }) => TranscriptMsg::Find(FindAction::Close),
             Event::Key(KeyEvent {
-                code: KeyCode::Enter | KeyCode::Down,
+                code: KeyCode::Enter,
                 ..
             }) => TranscriptMsg::Find(FindAction::Next),
             Event::Key(KeyEvent {
-                code: KeyCode::Up, ..
-            }) => TranscriptMsg::Find(FindAction::Previous),
+                code: KeyCode::Char('n' | 'N'),
+                modifiers,
+                ..
+            }) if modifiers.contains(KeyModifiers::CONTROL) => {
+                TranscriptMsg::Find(FindAction::Next)
+            }
+            Event::Key(KeyEvent {
+                code: KeyCode::Char('p' | 'P'),
+                modifiers,
+                ..
+            }) if modifiers.contains(KeyModifiers::CONTROL) => {
+                TranscriptMsg::Find(FindAction::Previous)
+            }
+            Event::Key(KeyEvent {
+                code: KeyCode::Char('c' | 'C'),
+                modifiers,
+                ..
+            }) if modifiers.contains(KeyModifiers::ALT) => TranscriptMsg::Find(FindAction::Case),
             Event::Key(KeyEvent {
                 code: KeyCode::Backspace,
                 ..
@@ -409,6 +425,7 @@ impl Runtime {
                 TranscriptMsg::FindQuery(query)
             }
             Event::Paste(text) => TranscriptMsg::FindQuery(format!("{}{text}", state.find.query)),
+            Event::Key(_) => return Some(Input::default()),
             _ => return None,
         };
         Some(self.apply_transcript(sid, message))
@@ -445,14 +462,31 @@ impl Runtime {
             self.dragging_scrollbar = false;
         }
         let area = content(area);
-        let point = state.document_point(area, Position::new(mouse.column, mouse.row));
+        let point = state.document_point(
+            area,
+            Position::new(
+                mouse
+                    .column
+                    .clamp(area.x, area.right().saturating_sub(1).max(area.x)),
+                mouse
+                    .row
+                    .clamp(area.y, area.bottom().saturating_sub(1).max(area.y)),
+            ),
+        );
         let wheel = transcript::wheel_step(area.height.into());
         let msg = match mouse.kind {
             MouseEventKind::ScrollUp => TranscriptMsg::ScrollUp(wheel),
             MouseEventKind::ScrollDown => TranscriptMsg::ScrollDown(wheel),
             MouseEventKind::Down(MouseButton::Left) => TranscriptMsg::BeginSelection(point),
             MouseEventKind::Drag(MouseButton::Left) => TranscriptMsg::ExtendSelection(point),
-            MouseEventKind::Up(MouseButton::Left) => TranscriptMsg::EndSelection,
+            MouseEventKind::Up(MouseButton::Left) => {
+                if state.selection.is_some()
+                    && area.contains(Position::new(mouse.column, mouse.row))
+                {
+                    self.apply_transcript(sid, TranscriptMsg::ExtendSelection(point));
+                }
+                TranscriptMsg::EndSelection
+            }
             _ => return Input::default(),
         };
         self.apply_transcript(sid, msg)
@@ -467,7 +501,8 @@ impl Runtime {
                 .area(super::layout::Slot::Transcript)
                 .height,
         );
-        let step = transcript::wheel_step(visible);
+        // The transcript rectangle includes two margin rows. Keep two rows of context.
+        let step = visible.saturating_sub(4).max(1);
         let mut input = Input {
             repaint: true,
             ..Input::default()
@@ -651,4 +686,124 @@ fn team_open(effects: Vec<agent_team::Effect>) -> Option<String> {
         agent_team::Effect::OpenSession { id } => Some(id),
         _ => None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn find_owns_emacs_keys_and_clears_on_abort() {
+        let mut runtime = Runtime::default();
+        let mut state = TranscriptState::default();
+        transcript::update(
+            &mut state,
+            TranscriptMsg::Resize {
+                columns: 60,
+                rows: 20,
+                answer_band: false,
+            },
+        );
+        transcript::update(
+            &mut state,
+            TranscriptMsg::Replace {
+                bubbles: vec![transcript::Bubble::user("turn", "one one")],
+                has_older: false,
+            },
+        );
+        transcript::update(&mut state, TranscriptMsg::OpenFind);
+        transcript::update(&mut state, TranscriptMsg::FindQuery("one".into()));
+        runtime.transcript.insert("sid".into(), state);
+        let mut press = |code, mods| {
+            assert!(
+                runtime
+                    .find_input("sid", &Event::Key(KeyEvent::new(code, mods)))
+                    .is_some()
+            );
+            let find = &runtime.transcript["sid"].find;
+            (
+                find.index,
+                find.case_sensitive,
+                find.active,
+                find.query.clone(),
+            )
+        };
+        assert_eq!(press(KeyCode::Char('n'), KeyModifiers::CONTROL).0, 1);
+        assert_eq!(press(KeyCode::Down, KeyModifiers::NONE).0, 1);
+        assert_eq!(press(KeyCode::Char('p'), KeyModifiers::CONTROL).0, 0);
+        assert!(press(KeyCode::Char('c'), KeyModifiers::ALT).1);
+        assert_eq!(
+            press(KeyCode::Esc, KeyModifiers::NONE),
+            (0, false, false, String::new())
+        );
+    }
+
+    #[test]
+    fn transcript_mouse_copies_a_drag_but_not_one_cell() {
+        let mut runtime = Runtime::default();
+        let mut state = TranscriptState::default();
+        transcript::update(
+            &mut state,
+            TranscriptMsg::Resize {
+                columns: 40,
+                rows: 8,
+                answer_band: false,
+            },
+        );
+        transcript::update(
+            &mut state,
+            TranscriptMsg::Replace {
+                bubbles: vec![transcript::Bubble::user("turn", "words to copy")],
+                has_older: false,
+            },
+        );
+        let area = Rect::new(0, 0, 41, 10);
+        // Find the rendered text rather than assuming a bubble's internal offsets.
+        let mut row = None;
+        for y in 1..9 {
+            let point =
+                state.document_point(super::super::viewport::content(area), Position::new(2, y));
+            transcript::update(&mut state, TranscriptMsg::BeginSelection(point));
+            transcript::update(
+                &mut state,
+                TranscriptMsg::ExtendSelection(transcript::Point { col: 30, ..point }),
+            );
+            if state
+                .copy_selection()
+                .is_some_and(|text| text.contains("words to copy"))
+            {
+                row = Some(y);
+                break;
+            }
+        }
+        let row = row.unwrap();
+        runtime.transcript.insert("sid".into(), state);
+        let mut mouse = |kind, column| {
+            runtime.transcript_mouse(
+                "sid",
+                area,
+                MouseEvent {
+                    kind,
+                    column,
+                    row,
+                    modifiers: KeyModifiers::NONE,
+                },
+            )
+        };
+        mouse(MouseEventKind::Down(MouseButton::Left), 2);
+        assert!(
+            mouse(MouseEventKind::Up(MouseButton::Left), 2)
+                .copy
+                .is_none()
+        );
+        mouse(MouseEventKind::Down(MouseButton::Left), 2);
+        mouse(MouseEventKind::Drag(MouseButton::Left), 32);
+        assert!(
+            mouse(MouseEventKind::Up(MouseButton::Left), 32)
+                .copy
+                .unwrap()
+                .contains("words to copy")
+        );
+        assert!(runtime.transcript["sid"].selection.is_none());
+    }
 }

@@ -5,11 +5,80 @@ use serde_json::{Value, json};
 
 use crate::{
     composer::{
-        self, ComposerEffect, ComposerMsg, ComposerState, Submission, attachments::Attachment,
-        keymap::Action, paste,
+        self, ComposerEffect, ComposerMsg, ComposerState, Submission,
+        attachments::{self, Admission, Attachment, Capability},
+        keymap::Action,
+        paste,
     },
     state::{App, Draft, Message, QueueMsg, SessionMsg},
 };
+
+#[derive(Default)]
+pub struct PasteIntake {
+    capabilities: Option<Capability>,
+}
+
+impl PasteIntake {
+    /// Resolve file drops and empty clipboard pastes before text reaches the prompt.
+    pub async fn admit(
+        &mut self,
+        client: Option<&vis_tui_wire::Client>,
+        text: &str,
+        current: &[Attachment],
+    ) -> Option<Admission> {
+        enum Source {
+            Image(Vec<u8>),
+            Files(Vec<std::path::PathBuf>),
+        }
+        let source = if text.is_empty() {
+            Source::Image(crate::media::clipboard_png().await?)
+        } else {
+            let text = text.to_owned();
+            Source::Files(
+                tokio::task::spawn_blocking(move || {
+                    let root = std::env::current_dir().unwrap_or_default();
+                    let home = std::env::var_os("HOME")
+                        .map(std::path::PathBuf::from)
+                        .unwrap_or_default();
+                    attachments::dropped_files(&text, &root, &home)
+                })
+                .await
+                .ok()??,
+            )
+        };
+        if self.capabilities.is_none()
+            && let Some(client) = client
+        {
+            self.capabilities = client
+                .capabilities()
+                .await
+                .ok()
+                .as_ref()
+                .and_then(Capability::from_wire);
+        }
+        let capability = self.capabilities.clone();
+        let current = current
+            .iter()
+            .map(|a| Attachment {
+                id: a.id.clone(),
+                ..Attachment::default()
+            })
+            .collect::<Vec<_>>();
+        let result = tokio::task::spawn_blocking(move || match source {
+            Source::Image(bytes) => attachments::admit_png(capability.as_ref(), &current, &bytes),
+            Source::Files(paths) => attachments::snapshot_files(attachments::admit(
+                capability.as_ref(),
+                &current,
+                &paths,
+            )),
+        })
+        .await;
+        Some(result.unwrap_or_else(|_| Admission {
+            rejected: vec!["Could not read the attachment.".into()],
+            ..Admission::default()
+        }))
+    }
+}
 
 #[derive(Default)]
 pub struct Prompt {
@@ -78,6 +147,11 @@ impl Prompt {
             _ => return Input::default(),
         };
         let effects = composer::update(&mut self.editor, msg);
+        self.finish(effects, now_ms)
+    }
+
+    pub fn add_files(&mut self, items: Vec<Attachment>, now_ms: u64) -> Input {
+        let effects = composer::update(&mut self.editor, ComposerMsg::AcceptAttachments(items));
         self.finish(effects, now_ms)
     }
 
@@ -151,6 +225,7 @@ fn retain_attachments(attachments: &[Attachment], previous: &[Value]) -> Vec<Val
         previous.iter().find(|row| row["id"].as_str() == Some(&a.id)).cloned().unwrap_or_else(|| json!({
             "id": a.id, "filename": a.filename, "media_type": a.media_type, "size": a.size,
             "base64": a.restored_base64,
+            "width": a.dimensions.map(|d| d.0), "height": a.dimensions.map(|d| d.1),
             "reference": a.image_number.map(paste::image_reference),
         }))
     }).collect()
@@ -188,6 +263,95 @@ mod tests {
             press(&mut prompt, KeyCode::Char('r'), KeyModifiers::NONE).action,
             Some(Action::Verb("pick-reasoning".into()))
         );
+    }
+
+    #[test]
+    fn clipboard_image_is_staged_with_bytes_and_a_reference() {
+        let cap = Capability::from_wire(
+            &json!({"max_files":1,"max_file_bytes":1024,"media_types":["image/png"]}),
+        )
+        .unwrap();
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgba8(1, 1)
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        let admission = attachments::admit_png(Some(&cap), &[], bytes.get_ref());
+        assert!(admission.rejected.is_empty());
+        let mut prompt = Prompt {
+            session: Some("current".into()),
+            ..Prompt::default()
+        };
+        let output = prompt.add_files(admission.added, 1);
+        let [
+            Message::Session {
+                action: SessionMsg::SetDraft(draft),
+                ..
+            },
+        ] = output.messages.as_slice()
+        else {
+            panic!("expected a draft update");
+        };
+        assert_eq!(draft.text, "[IMAGE #1]");
+        let wire = &draft.attachments[0];
+        let restored = Attachment::from_wire(wire);
+        assert_eq!(restored.dimensions, Some((1, 1)));
+        assert_eq!(restored.image_number, Some(1));
+        assert_eq!(restored.inline_payload().unwrap()["base64"], wire["base64"]);
+        assert!(wire.get("path").is_none());
+        let duplicate = attachments::admit_png(Some(&cap), &[restored], bytes.get_ref());
+        assert!(duplicate.added.is_empty());
+        assert_eq!(duplicate.rejected.len(), 1);
+    }
+
+    #[test]
+    fn gateway_slash_completion_runs_on_enter_and_completes_only_on_tab() {
+        let build = || {
+            let mut prompt = Prompt {
+                session: Some("current".into()),
+                ..Prompt::default()
+            };
+            prompt.editor.commands =
+                vec![json!({"name":"/workspace list", "doc":"List workspaces"})];
+            prompt
+        };
+        let mut prompt = build();
+        prompt.input(Event::Paste("/works".into()), 1);
+        let tab = press(&mut prompt, KeyCode::Tab, KeyModifiers::NONE);
+        assert_eq!(prompt.editor.editor.text(), "/workspace list ");
+        assert_eq!(tab.messages.len(), 1);
+        let mut prompt = build();
+        prompt.input(Event::Paste("/works".into()), 1);
+        let enter = press(&mut prompt, KeyCode::Enter, KeyModifiers::NONE);
+        assert!(matches!(enter.messages.as_slice(), [
+            Message::Session { action: SessionMsg::SetDraft(draft), .. },
+            Message::Session { action: SessionMsg::Submit { .. }, .. }
+        ] if draft.text == "/workspace list "));
+    }
+
+    #[tokio::test]
+    async fn file_drop_uses_the_gateway_contract_and_keeps_paths_out_of_the_draft() {
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        use std::io::Write;
+        image::DynamicImage::new_rgba8(4, 3)
+            .write_to(&mut file, image::ImageFormat::Png)
+            .unwrap();
+        file.flush().unwrap();
+        let text = format!("'{}'", file.path().display());
+        let mut paste = PasteIntake::default();
+        assert!(paste.admit(None, "just pasted prose", &[]).await.is_none());
+        let unavailable = paste.admit(None, &text, &[]).await.unwrap();
+        assert_eq!(unavailable.rejected.len(), 1);
+        assert!(unavailable.added.is_empty());
+        paste.capabilities = Capability::from_wire(
+            &json!({"max_files":1,"max_file_bytes":1024,"media_types":["image/png"]}),
+        );
+        let admission = paste.admit(None, &text, &[]).await.unwrap();
+        assert!(admission.rejected.is_empty());
+        drop(file);
+        let item = &admission.added[0];
+        assert!(item.path.is_none());
+        assert_eq!(item.dimensions, Some((4, 3)));
+        assert!(item.inline_payload().unwrap()["base64"].is_string());
     }
 
     #[test]

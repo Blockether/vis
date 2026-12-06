@@ -415,8 +415,10 @@ fn key_event(state: &mut ComposerState, key: KeyEvent, effects: &mut Vec<Compose
         }
         return;
     }
-    if matches!(key.code, K::Enter | K::Tab | K::BackTab | K::Up | K::Down)
-        && !ctrl
+    if matches!(
+        key.code,
+        K::Enter | K::Tab | K::BackTab | K::Up | K::Down | K::PageUp | K::PageDown
+    ) && !ctrl
         && !alt
         && (!shift || key.code == K::BackTab)
     {
@@ -424,12 +426,21 @@ fn key_event(state: &mut ComposerState, key: KeyEvent, effects: &mut Vec<Compose
         if !suggestions.is_empty() {
             let selected = suggest::clamp(state.selected_suggestion, 0, suggestions.len());
             match key.code {
-                K::Enter | K::Tab => state.apply_suggestion(selected),
+                K::Enter | K::Tab => {
+                    state.apply_suggestion(selected);
+                    if key.code == K::Enter && suggestions[selected].path.is_none() {
+                        effects.push(E::Submit(state.submit()));
+                    }
+                }
                 K::Up | K::BackTab => {
                     state.selected_suggestion = suggest::clamp(selected, -1, suggestions.len())
                 }
                 K::Down => {
                     state.selected_suggestion = suggest::clamp(selected, 1, suggestions.len())
+                }
+                K::PageUp | K::PageDown => {
+                    let delta = if key.code == K::PageUp { -6 } else { 6 };
+                    state.selected_suggestion = suggest::clamp(selected, delta, suggestions.len());
                 }
                 _ => (),
             }

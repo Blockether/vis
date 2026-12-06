@@ -146,6 +146,38 @@ pub fn set_theme(
 mod input;
 pub use input::{Input, InputEvent};
 
+/// The reference gives every key consumer the same Escape for Ctrl+G.
+pub fn normalize_abort(mut event: crossterm::event::Event) -> crossterm::event::Event {
+    use crossterm::event::{Event, KeyCode, KeyModifiers};
+    if let Event::Key(key) = &mut event
+        && matches!(key.code, KeyCode::Char('g' | 'G'))
+        && key.modifiers.contains(KeyModifiers::CONTROL)
+    {
+        key.code = KeyCode::Esc;
+        key.modifiers = KeyModifiers::NONE;
+    }
+    event
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+
+    #[test]
+    fn normalizes_abort_without_treating_paste_as_keys() {
+        assert_eq!(
+            normalize_abort(Event::Key(KeyEvent::new(
+                KeyCode::Char('G'),
+                KeyModifiers::CONTROL | KeyModifiers::ALT
+            ))),
+            Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
+        );
+        let paste = Event::Paste("\x07".into());
+        assert_eq!(normalize_abort(paste.clone()), paste);
+    }
+}
+
 /// Query on the same reader as the event loop so input typed at startup stays queued.
 pub async fn probe_theme(
     terminal: &mut Tui,

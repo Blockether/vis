@@ -480,7 +480,7 @@ impl TranscriptState {
     }
     fn find_move(&mut self, action: FindAction) {
         match action {
-            FindAction::Close => self.find.active = false,
+            FindAction::Close => self.find = Find::default(),
             FindAction::Case => {
                 self.find.case_sensitive = !self.find.case_sensitive;
                 self.find.index = 0;
@@ -613,9 +613,12 @@ pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
             }
         }
         TranscriptMsg::EndSelection => {
-            if let Some(text) = state.copy_selection().filter(|s| !s.is_empty()) {
+            if state.selection.is_some_and(|s| s.anchor != s.focus)
+                && let Some(text) = state.copy_selection().filter(|s| !s.trim().is_empty())
+            {
                 effects.push(Effect::Copy(text));
             }
+            state.selection = None;
         }
         TranscriptMsg::ClearSelection => state.selection = None,
         TranscriptMsg::Activate(target) => match target {

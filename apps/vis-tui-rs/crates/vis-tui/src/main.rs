@@ -3,6 +3,7 @@ use crossterm::event::{Event, KeyCode, KeyModifiers};
 use std::{
     io::{self, Write},
     process::ExitCode,
+    sync::{Arc, OnceLock},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::{
@@ -11,13 +12,11 @@ use tokio::{
 };
 use vis_tui::{
     cli::{self, Command, Options},
-    composer::{
-        clipboard::{self, Multiplexer},
-        keymap::Action as PromptAction,
-    },
+    composer::{clipboard::Clipboard, keymap::Action as PromptAction},
     diagnostic, network,
     shell::{
         self, Effect as ShellEffect, ShellMsg, ShellState,
+        compose::PasteIntake,
         layout::Slot,
         runtime::{Input as FeatureInput, Runtime},
     },
@@ -132,6 +131,8 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
     terminal::set_theme(&mut tty, app.theme(), auto, background_polled)?;
     let mut host = ShellState::default();
     let mut runtime = Runtime::default();
+    let mut clipboard = Clipboard::default();
+    let mut paste_intake = PasteIntake::default();
     paint(&mut tty, &app, &mut host, &mut runtime)?;
 
     let (message_out, mut messages) = mpsc::channel(32);
@@ -139,8 +140,10 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
     let (reply_out, mut feature_replies) = mpsc::channel(16);
     let auto_create = opts.session_id.is_none();
     let (stop, shutdown) = oneshot::channel();
+    let client = Arc::new(OnceLock::new());
     let worker = tokio::spawn(network::run(
         target,
+        Arc::clone(&client),
         opts.session_id,
         opts.continue_recent,
         message_out.clone(),
@@ -200,7 +203,10 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                     }
                     message => message,
                 },
-                event = input.next() => match event? {
+                event = input.next() => match event?.map(|event| match event {
+                    terminal::InputEvent::Terminal(event) => terminal::InputEvent::Terminal(terminal::normalize_abort(event)),
+                    event => event,
+                }) {
                     None => break Ok(0),
                     Some(terminal::InputEvent::Scheme(new)) => {
                         if auto && (!matches!(report, Some(Report::Dsr(_))) || matches!(new, Report::Dsr(_))) {
@@ -238,7 +244,12 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                         ShellEffect::Activate(hit) => runtime.click(&app, hit, clock_ms()),
                                         ShellEffect::Input(Slot::Overlay, event) => runtime.overlay_input(event),
                                         ShellEffect::Input(slot, event) => {
-                                            if let Some(change) = sid.and_then(|sid| runtime.live_event(sid, slot, &event)) {
+                                            if let (Slot::Transcript, Event::Mouse(mouse), Some(sid)) = (slot, &event, sid)
+                                                && matches!(mouse.kind, crossterm::event::MouseEventKind::Drag(_) | crossterm::event::MouseEventKind::Up(_))
+                                                && (host.frame.layout.at(ratatui::layout::Position::new(mouse.column, mouse.row)) != Some(slot))
+                                            {
+                                                runtime.transcript_mouse(sid, host.frame.layout.area(slot), *mouse)
+                                            } else if let Some(change) = sid.and_then(|sid| runtime.live_event(sid, slot, &event)) {
                                                 change
                                             } else if slot == Slot::Sidebar {
                                                 use vis_tui::navigator::NavigatorMsg;
@@ -258,7 +269,30 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                                 && ((!host.session_picker && runtime.prompt.accepts(&event)) || runtime.prompt.editor.prefix_group().is_some())
                                                 && matches!(event, Event::Key(_) | Event::Paste(_))
                                             {
-                                                let result = runtime.prompt.input(event, clock_ms());
+                                                let now = clock_ms();
+                                                let admission = match &event {
+                                                    Event::Paste(text) if sid.is_some() => paste_intake.admit(
+                                                        client.get().map(Arc::as_ref), text,
+                                                        &runtime.prompt.editor.attachments,
+                                                    ).await,
+                                                    _ => None,
+                                                };
+                                                let result = if let Some(admission) = admission {
+                                                    if !admission.rejected.is_empty() {
+                                                        use vis_tui::agent_team::notifications::{Level, Notice};
+                                                        runtime.team.notifications.push(Notice {
+                                                            id: format!("paste-{now}"),
+                                                            text: admission.rejected.join("; "),
+                                                            session_id: sid.map(str::to_owned),
+                                                            level: Level::Warn,
+                                                            ttl_ms: Some(Level::Warn.ttl()),
+                                                            ..Notice::default()
+                                                        }, now as i64);
+                                                    }
+                                                    runtime.prompt.add_files(admission.added, now)
+                                                } else {
+                                                    runtime.prompt.input(event, now)
+                                                };
                                                 if result.quit { return Ok(0); }
                                                 let agent = result.agent_row.map_or_else(FeatureInput::default, |row| runtime.open_agent(&app, row));
                                                 FeatureInput {
@@ -300,10 +334,10 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                         change.merge(outcome);
                                     }
                                     if let Some(id) = change.open { action = Some(network::Request::Open(id)); }
-                                    if let Some(text) = change.copy {
-                                        let mux = Multiplexer::detect(std::env::var_os("TMUX").is_some(), std::env::var_os("STY").is_some(), std::env::var("TERM").ok().as_deref());
-                                        tty.backend_mut().write_all(clipboard::osc52(&text, mux).as_bytes())?;
-                                        tty.backend_mut().flush()?;
+                                    if let Some(text) = change.copy
+                                        && clipboard.copy(tty.backend_mut(), &text).is_err()
+                                    {
+                                        log.note("Could not write to the clipboard");
                                     }
                                     features.extend(change.requests);
                                     inputs.extend(change.messages);

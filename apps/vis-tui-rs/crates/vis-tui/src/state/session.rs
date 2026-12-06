@@ -425,14 +425,21 @@ impl SessionState {
 
     fn is_command(&self, text: &str) -> bool {
         let trimmed = text.trim_start();
-        let token = trimmed.split_whitespace().next().unwrap_or_default();
         let bash = trimmed
             .strip_prefix('!')
             .is_some_and(|tail| !tail.trim_start_matches('&').trim().is_empty());
         bash || array(&self.slashes["commands"]).iter().any(|command| {
-            command["name"]
-                .as_str()
-                .is_some_and(|name| token == name || token.strip_prefix('/') == Some(name))
+            let name = crate::composer::suggest::command_name(command);
+            trimmed.strip_prefix('/').is_some_and(|rest| {
+                !name.is_empty()
+                    && rest.get(..name.len()).is_some_and(|head| {
+                        head.eq_ignore_ascii_case(name)
+                            && rest[name.len()..]
+                                .chars()
+                                .next()
+                                .is_none_or(char::is_whitespace)
+                    })
+            })
         })
     }
 

@@ -44,6 +44,7 @@ pub struct ShellState {
     pub pointer: Option<Position>,
     pub session_picker: bool,
     pub frame: FrameMeta,
+    pub drag_origin: Option<Slot>,
 }
 
 #[derive(Debug, Default)]
@@ -87,12 +88,16 @@ pub fn update(state: &mut ShellState, message: ShellMsg) -> Vec<Effect> {
             {
                 state.focus = Focus::Chat;
             }
+            if frame.overlay_active {
+                state.drag_origin = None;
+            }
             state.frame = frame;
             Vec::new()
         }
         ShellMsg::Input(Event::Resize(_, _)) => vec![Effect::Resize],
         ShellMsg::Input(Event::FocusLost) => {
             state.pointer = None;
+            state.drag_origin = None;
             vec![Effect::Repaint]
         }
         ShellMsg::Input(Event::Key(key)) => route_key(state, key),
@@ -111,7 +116,21 @@ pub fn update(state: &mut ShellState, message: ShellMsg) -> Vec<Effect> {
             {
                 effects.push(Effect::Repaint);
             }
+            let left = crossterm::event::MouseButton::Left;
+            if mouse.kind == MouseEventKind::Up(left)
+                && let Some(origin) = state.drag_origin.take()
+            {
+                effects.push(Effect::Input(origin, Event::Mouse(mouse)));
+                return effects;
+            }
+            if mouse.kind == MouseEventKind::Drag(left)
+                && let Some(origin) = state.drag_origin
+            {
+                effects.push(Effect::Input(origin, Event::Mouse(mouse)));
+                return effects;
+            }
             if matches!(mouse.kind, MouseEventKind::Down(_)) {
+                state.drag_origin = None;
                 if let Some(region) = state.frame.hits.hit(pos) {
                     if region.enabled
                         && mouse.kind == MouseEventKind::Down(crossterm::event::MouseButton::Left)
@@ -119,6 +138,9 @@ pub fn update(state: &mut ShellState, message: ShellMsg) -> Vec<Effect> {
                         effects.push(Effect::Activate(region.action.clone()));
                     }
                     return effects;
+                }
+                if mouse.kind == MouseEventKind::Down(left) && slot == Slot::Transcript {
+                    state.drag_origin = Some(slot);
                 }
                 let focus = match slot {
                     Slot::Sidebar => Focus::Sidebar,
@@ -440,6 +462,35 @@ mod tests {
         }
         update(&mut state, ShellMsg::Painted(FrameMeta::default()));
         assert_eq!(state.focus, Focus::Chat);
+    }
+
+    #[test]
+    fn sends_drag_release_to_transcript_when_pointer_leaves_it() {
+        use crossterm::event::{MouseButton, MouseEvent};
+        let mut state = ShellState::default();
+        state.frame.layout = layout::frame(
+            Rect::new(0, 0, 30, 20),
+            Heights {
+                composer: 3,
+                ..Heights::default()
+            },
+        );
+        let mut mouse = |kind, row| {
+            let event = Event::Mouse(MouseEvent {
+                kind,
+                column: 3,
+                row,
+                modifiers: KeyModifiers::NONE,
+            });
+            assert_eq!(
+                update(&mut state, ShellMsg::Input(event.clone())),
+                vec![Effect::Input(Slot::Transcript, event)]
+            );
+        };
+        mouse(MouseEventKind::Down(MouseButton::Left), 2);
+        mouse(MouseEventKind::Drag(MouseButton::Left), 18);
+        mouse(MouseEventKind::Up(MouseButton::Left), 18);
+        assert!(state.drag_origin.is_none());
     }
 
     #[test]
