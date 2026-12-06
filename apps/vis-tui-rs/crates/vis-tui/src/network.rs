@@ -772,6 +772,7 @@ async fn read_or_write(
     request: &SessionRequest,
 ) -> Result<Value, Error> {
     match request {
+        SessionRequest::Repair(base) if base.queue_only => client.state_queued_turns(id).await,
         SessionRequest::Repair(_) => {
             let (history, queue, live, input, apps) = tokio::join!(
                 client.state_transcript(id, 0, 10),

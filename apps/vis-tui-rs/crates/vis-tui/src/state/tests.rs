@@ -1207,7 +1207,78 @@ fn a_new_reset_rejects_an_older_read_and_acknowledges_only_complete_state() {
         e,
         Effect::Applied(Ack {
             stamp: Stamp { stream: 2, .. },
-            cold_ready: true,
+            resume: ResumeStatus::Ready,
+            ..
+        })
+    )));
+}
+
+#[test]
+fn a_failed_queue_read_blocks_resume_until_the_new_attach_reads_the_queue() {
+    let mut app = open();
+    let repair = |out: Update, queue_only: bool| {
+        out.effects
+            .into_iter()
+            .find_map(|effect| match effect {
+                Effect::Session {
+                    request: SessionRequest::Repair(base),
+                    ..
+                } if base.queue_only == queue_only => Some(SessionRequest::Repair(base)),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let active = json!({"epoch":"same","seq":5,"reset":true,"turn":null});
+    let initial = repair(snapshot(&mut app, 1, active.clone()), false);
+    reply(
+        &mut app,
+        initial,
+        Ok(json!({"queue":{"turns":[
+            {"turn_id":"one","request":"First"}, {"turn_id":"two","request":"Second"}
+        ]}})),
+        101,
+    );
+    scoped(&mut app, SessionMsg::Queue(QueueMsg::SelectNewest));
+    scoped(&mut app, SessionMsg::Queue(QueueMsg::MoveSelected(-1)));
+    let out = reply(
+        &mut app,
+        SessionRequest::Queue(QueueCommand::Move {
+            turn_id: "two".into(),
+            position: 0,
+        }),
+        Err("move failed".into()),
+        102,
+    );
+    assert!(out.effects.iter().any(|e| matches!(
+        e,
+        Effect::Applied(Ack {
+            stamp: Stamp { stream: 1, .. },
+            resume: ResumeStatus::Blocked,
+            ..
+        })
+    )));
+    let failed = repair(out, true);
+    assert!(
+        reply(&mut app, failed, Err("queue read failed".into()), 103)
+            .effects
+            .is_empty()
+    );
+
+    let fresh = repair(snapshot(&mut app, 2, active), false);
+    let out = reply(
+        &mut app,
+        fresh,
+        Ok(json!({"queue":{"turns":[
+            {"turn_id":"canonical","request":"Canonical row"}
+        ]}})),
+        104,
+    );
+    assert_eq!(session(&app).queue.rows[0].draft.text, "Canonical row");
+    assert!(out.effects.iter().any(|e| matches!(
+        e,
+        Effect::Applied(Ack {
+            stamp: Stamp { stream: 2, .. },
+            resume: ResumeStatus::Ready,
             ..
         })
     )));

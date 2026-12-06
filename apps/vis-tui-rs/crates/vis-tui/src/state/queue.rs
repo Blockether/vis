@@ -117,7 +117,11 @@ pub struct QueueState {
 
 impl QueueState {
     pub(crate) fn reset_mirror(&mut self) {
-        self.rows.retain(|row| row.turn_id.is_none());
+        for index in (0..self.rows.len()).rev() {
+            if self.rows[index].turn_id.is_some() {
+                self.remove_index(index);
+            }
+        }
         self.paused = None;
         self.moves.clear();
         self.changed.clear();

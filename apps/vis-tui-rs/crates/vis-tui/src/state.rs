@@ -24,7 +24,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use vis_tui_theme::{Scheme, Theme};
 use vis_tui_wire::{
-    events::{Ack, Stamp, Watch},
+    events::{Ack, ResumeStatus, Stamp, Watch},
     model::Session,
 };
 
@@ -602,7 +602,7 @@ impl App {
                 session: id,
                 stamp,
                 seq,
-                cold_ready: false,
+                resume: ResumeStatus::Unchanged,
             }));
         }
     }

@@ -11,7 +11,7 @@ use super::{
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
 use vis_tui_wire::{
-    events::{Ack, Stamp},
+    events::{Ack, ResumeStatus, Stamp},
     model::Session,
 };
 
@@ -24,6 +24,7 @@ pub struct RepairBaseline {
     pub token: u64,
     pub queue: u64,
     pub views: u64,
+    pub queue_only: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -69,7 +70,8 @@ pub struct SessionState {
     // event or another tab's session, even if requests finish out of order.
     repair_token: u64,
     repair_in_flight: Option<u64>,
-    repair_requested_at: Option<u64>,
+    repair_retry: Option<(u64, bool)>,
+    queue_unconfirmed: bool,
     stamp: Option<Stamp>,
     attach_epoch: Option<String>,
     cold_pending: bool,
@@ -126,7 +128,8 @@ impl SessionState {
             generation: 0,
             repair_token: 0,
             repair_in_flight: None,
-            repair_requested_at: None,
+            repair_retry: None,
+            queue_unconfirmed: false,
             stamp: None,
             attach_epoch: None,
             cold_pending: false,
@@ -260,6 +263,8 @@ impl SessionState {
             self.set_group_archived(true);
         }
         self.repair_in_flight = None;
+        self.repair_retry = None;
+        self.queue_unconfirmed = false;
         self.reading_older = false;
         self.last_stream_ms = None;
         self.stamp = None;
@@ -373,7 +378,7 @@ impl SessionState {
                 }
             }
             SessionMsg::View(msg) => self.view(msg, out),
-            SessionMsg::RequestRepair { now_ms } => self.request_repair(now_ms, out),
+            SessionMsg::RequestRepair { .. } => self.request_repair(false, out),
         }
         out.repaint = true;
     }
@@ -617,7 +622,7 @@ impl SessionState {
                 .retain(|_, view| view.data["is_closed"] == true);
             self.views.input.clear();
             self.repair_in_flight = None;
-            self.repair_requested_at = None;
+            self.repair_retry = None;
         }
     }
 
@@ -716,7 +721,9 @@ impl SessionState {
         }
         if self.cold_pending {
             self.refresh_extensions(out);
-            self.request_repair(now, out);
+            self.request_repair(false, out);
+        } else if self.queue_unconfirmed {
+            self.resume_status(ResumeStatus::Blocked, out);
         }
         out.repaint = true;
     }
@@ -1120,19 +1127,31 @@ impl SessionState {
         });
     }
 
-    fn request_repair(&mut self, _now: u64, out: &mut Update) {
+    fn resume_status(&self, resume: ResumeStatus, out: &mut Update) {
+        if let Some(stamp) = self.stamp {
+            out.effects.push(Effect::Applied(Ack {
+                session: self.id.clone(),
+                stamp,
+                seq: None,
+                resume,
+            }));
+        }
+    }
+
+    fn request_repair(&mut self, queue_only: bool, out: &mut Update) {
         if self.repair_in_flight.is_some() {
             return;
         }
         self.repair_token = self.repair_token.wrapping_add(1);
         self.repair_in_flight = Some(self.repair_token);
-        self.repair_requested_at = None;
+        self.repair_retry = None;
         self.send(
             out,
             SessionRequest::Repair(RepairBaseline {
                 token: self.repair_token,
                 queue: self.queue.revision,
                 views: self.views.revision,
+                queue_only,
             }),
         );
     }
@@ -1198,45 +1217,45 @@ impl SessionState {
             return;
         }
         self.repair_in_flight = None;
-        if let Ok(data) = result {
+        let data = result.unwrap_or_default();
+        if !base.queue_only {
             self.read_history(&data["history"], false);
-            if data["queue"]["turns"].is_array() {
-                if self.queue.revision == base.queue {
-                    self.queue.paused = present(&data["queue"]["queue_paused"]);
-                }
-                let rows = array(&data["queue"]["turns"])
-                    .into_iter()
-                    .filter(|row| {
-                        let id = row["turn_id"].as_str().or_else(|| row["id"].as_str());
-                        !self
-                            .turns
-                            .iter()
-                            .any(|turn| id.is_some() && turn.id.as_deref() == id)
-                            && !self.active_turn.as_ref().is_some_and(|active| {
-                                active.turn.matches(id, row["idempotency_key"].as_str())
-                            })
-                    })
-                    .collect::<Vec<_>>();
-                let commands = self.queue.repair(&rows, base.queue);
-                self.send_queue(commands, out);
-            }
             if data["live"].is_array() && data["input"].is_array() {
                 self.views
                     .repair(&array(&data["live"]), &array(&data["input"]), base.views);
             }
-            if self.cold_pending
-                && let Some(stamp) = self.stamp
-            {
+        }
+        let queue = if base.queue_only {
+            &data
+        } else {
+            &data["queue"]
+        };
+        if queue["turns"].is_array() {
+            if self.queue.revision == base.queue {
+                self.queue.paused = present(&queue["queue_paused"]);
+            }
+            let rows = array(&queue["turns"])
+                .into_iter()
+                .filter(|row| {
+                    let id = row["turn_id"].as_str().or_else(|| row["id"].as_str());
+                    !self
+                        .turns
+                        .iter()
+                        .any(|turn| id.is_some() && turn.id.as_deref() == id)
+                        && !self.active_turn.as_ref().is_some_and(|active| {
+                            active.turn.matches(id, row["idempotency_key"].as_str())
+                        })
+                })
+                .collect::<Vec<_>>();
+            let commands = self.queue.repair(&rows, base.queue);
+            self.send_queue(commands, out);
+            if self.cold_pending || self.queue_unconfirmed {
                 self.cold_pending = false;
-                out.effects.push(Effect::Applied(Ack {
-                    session: self.id.clone(),
-                    stamp,
-                    seq: None,
-                    cold_ready: true,
-                }));
+                self.queue_unconfirmed = false;
+                self.resume_status(ResumeStatus::Ready, out);
             }
         } else {
-            self.repair_requested_at = Some(now.saturating_add(REPAIR_RETRY_MS));
+            self.repair_retry = Some((now.saturating_add(REPAIR_RETRY_MS), base.queue_only));
         }
         out.repaint = true;
     }
@@ -1260,8 +1279,11 @@ impl SessionState {
         {
             self.read_provider_limits(provider, now, out);
         }
-        if self.repair_requested_at.is_some_and(|at| now >= at) && self.repair_in_flight.is_none() {
-            self.request_repair(now, out);
+        if let Some((at, queue_only)) = self.repair_retry
+            && now >= at
+            && self.repair_in_flight.is_none()
+        {
+            self.request_repair(queue_only, out);
         }
         let mut i = 0;
         while i < self.pending.len() {
@@ -1371,7 +1393,7 @@ impl SessionState {
                 }
             }
             SessionRequest::Submit { row } => self.submitted(*row, result, now, out),
-            SessionRequest::Queue(command) => self.queue_response(command, result, now, out),
+            SessionRequest::Queue(command) => self.queue_response(command, result, out),
             SessionRequest::Cancel {
                 turn_id,
                 generation,
@@ -1636,7 +1658,6 @@ impl SessionState {
         &mut self,
         command: QueueCommand,
         result: Result<Value, String>,
-        now: u64,
         out: &mut Update,
     ) {
         let failed = !result.as_ref().is_ok_and(|data| data["accepted"] != false);
@@ -1676,7 +1697,13 @@ impl SessionState {
                     row.delivery = old;
                 }
             }
-            QueueCommand::Move { .. } if failed => self.request_repair(now, out),
+            QueueCommand::Move { .. } if failed => {
+                // A failed write does not prove that the gateway kept the old order.
+                self.queue_unconfirmed = true;
+                self.resume_status(ResumeStatus::Blocked, out);
+                self.repair_in_flight = None;
+                self.request_repair(!self.cold_pending, out);
+            }
             QueueCommand::SendNow if failed => {
                 for row in &mut self.queue.rows {
                     if let Some(old) = row

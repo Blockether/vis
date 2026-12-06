@@ -37,7 +37,14 @@ pub struct Ack {
     pub session: String,
     pub stamp: Stamp,
     pub seq: Option<u64>,
-    pub cold_ready: bool,
+    pub resume: ResumeStatus,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResumeStatus {
+    Unchanged,
+    Ready,
+    Blocked,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -163,7 +170,11 @@ impl Feed {
         if ack.seq.is_some_and(|seq| seq <= delivered) {
             resume.seq = resume.seq.max(ack.seq);
         }
-        resume.ready |= ack.cold_ready;
+        match ack.resume {
+            ResumeStatus::Unchanged => {}
+            ResumeStatus::Ready => resume.ready = true,
+            ResumeStatus::Blocked => resume.ready = false,
+        }
     }
 
     fn missing(&mut self, reply: AttachResponse) -> Vec<Watch> {
@@ -252,15 +263,15 @@ pub async fn run(
     out: mpsc::Sender<Signal>,
 ) {
     let mut held = Held::new();
+    let mut feed = Feed::new(0, ATTACH_MAX_SESSIONS);
     let mut generation = 0;
     let mut attempt = 0;
     loop {
         generation += 1;
         let started = Instant::now();
-        let mut feed = Feed::new(generation, ATTACH_MAX_SESSIONS);
         tokio::select! {
             () = out.closed() => return,
-            _ = one_feed(client, &mut feed, &mut wanted, &mut ack, &mut held, &out) => {},
+            _ = one_feed(client, generation, &mut feed, &mut wanted, &mut ack, &mut held, &out) => {},
         }
         if out.send(Signal::Disconnected).await.is_err() {
             return;
@@ -286,6 +297,7 @@ pub async fn run(
 
 async fn one_feed(
     client: &Client,
+    generation: u64,
     feed: &mut Feed,
     wanted: &mut watch::Receiver<Vec<Watch>>,
     ack: &mut mpsc::UnboundedReceiver<Ack>,
@@ -318,13 +330,17 @@ async fn one_feed(
     if ready.stream_id.is_empty() || ready.epoch.is_empty() || ready.max_sessions <= 0 {
         return Err(Error::Decode);
     }
-    feed.epoch = Some(ready.epoch);
-    feed.limit = usize::try_from(ready.max_sessions)
-        .map_err(|_| Error::Decode)?
-        .min(ATTACH_MAX_SESSIONS);
+    let limit = usize::try_from(ready.max_sessions).map_err(|_| Error::Decode)?;
     out.send(Signal::Connected)
         .await
         .map_err(|_| Error::Unavailable)?;
+    // The reducer may finish a read while the next stream is opening. Apply
+    // those acknowledgments to the old generation before it loses its stamps.
+    while let Ok(applied) = ack.try_recv() {
+        feed.acknowledge(applied, held);
+    }
+    *feed = Feed::new(generation, limit);
+    feed.epoch = Some(ready.epoch);
     let mut changed = true;
     let mut pending = None;
     let result = loop {
@@ -586,7 +602,7 @@ mod tests {
                     session: SID.into(),
                     stamp,
                     seq: Some(5),
-                    cold_ready: true,
+                    resume: ResumeStatus::Ready,
                 })
                 .unwrap();
             tabs.send(vec![tab(SID, 1), tab(OTHER, 2)]).unwrap();
@@ -653,6 +669,40 @@ mod tests {
     }
 
     #[test]
+    fn a_revoked_cursor_is_omitted_even_after_more_frames_are_applied() {
+        let mut current = Feed::new(1, 1);
+        let mut held = Held::new();
+        let wanted = [tab(SID, 9)];
+        current.plan(&wanted, &mut held);
+        let Some(Signal::Session { stamp, .. }) = current.frame(
+            json!({"type":"session.attached","attach_id":1,"session_id":SID,"epoch":"same","seq":5,"reset":true,"turn":null}),
+            &mut held,
+        ) else { panic!("expected a snapshot"); };
+        let ack = |stamp, resume, seq| Ack {
+            session: SID.into(),
+            stamp,
+            resume,
+            seq,
+        };
+        current.acknowledge(ack(stamp, ResumeStatus::Ready, Some(5)), &mut held);
+        current.acknowledge(
+            ack(Stamp { stream: 0, ..stamp }, ResumeStatus::Blocked, None),
+            &mut held,
+        );
+        let plan = Feed::new(2, 1).plan(&wanted, &mut held).attach.unwrap();
+        assert_eq!(plan[0].after, Some(5));
+        current.acknowledge(ack(stamp, ResumeStatus::Blocked, None), &mut held);
+        current.frame(
+            json!({"type":"turn.progress","session_id":SID,"seq":6}),
+            &mut held,
+        );
+        current.acknowledge(ack(stamp, ResumeStatus::Unchanged, Some(6)), &mut held);
+        let plan = Feed::new(2, 1).plan(&wanted, &mut held).attach.unwrap();
+        assert_eq!(plan[0].after, None);
+        assert_eq!(plan[0].epoch, None);
+    }
+
+    #[test]
     fn attach_fixtures_pass_the_wire_generation_and_sequence_guards() {
         let fixture: Value = serde_json::from_str(include_str!("../../../../../../packages/vis-contract/resources/vis-contract/fixtures/attach-stream.json")).unwrap();
         for case in fixture["attaches"].as_array().unwrap() {
@@ -714,7 +764,7 @@ mod tests {
                     session: SID.into(),
                     stamp,
                     seq: Some(seq),
-                    cold_ready: true,
+                    resume: ResumeStatus::Ready,
                 },
                 &mut held,
             );
