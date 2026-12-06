@@ -202,6 +202,7 @@ impl Runtime {
             },
         );
         let effects = apps::update(&mut state, AppsMsg::Open { view, placement });
+        state.log_in_chat = placement == Placement::Chat;
         let Some(view) = state.view.as_ref() else {
             return Input::default();
         };

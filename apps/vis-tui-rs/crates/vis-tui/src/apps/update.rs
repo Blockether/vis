@@ -41,6 +41,7 @@ pub fn update(state: &mut AppsState, msg: AppsMsg) -> Vec<Effect> {
                         now_ms: state.now_ms,
                         request: state.request,
                         utc_offset_seconds: state.utc_offset_seconds,
+                        log_in_chat: state.log_in_chat,
                         placement,
                         ..AppsState::default()
                     };
