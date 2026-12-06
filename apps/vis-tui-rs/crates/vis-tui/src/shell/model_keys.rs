@@ -1,6 +1,6 @@
 //! Session model and thinking shortcuts.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use vis_tui_wire::{
     Client, Error,
     settings::{Scope, SettingWrite},
@@ -10,7 +10,7 @@ use super::runtime::{Input, Runtime};
 use crate::{
     dialogs::{self, Dialog, DialogResult, DialogsMsg, Item, Modal, Picker, PickerOptions},
     network::Feature,
-    state::{App, Message},
+    state::{App, Message, SessionMsg},
 };
 
 pub(super) const REASONING_PREFIX: &str = "session-reasoning:";
@@ -28,7 +28,7 @@ pub enum ModelKey {
 #[derive(Debug)]
 pub enum ResultRow {
     NoChange,
-    Model,
+    Model(Value),
     Setting(&'static str, Value),
     ReasoningPicker {
         title: String,
@@ -51,6 +51,94 @@ fn effective(value: &Value) -> Option<(&str, &str)> {
         .or_else(|| pair(&value["default"]))
 }
 
+fn entries(fleet: &Value) -> Vec<(&str, &str)> {
+    rows(fleet, "providers")
+        .iter()
+        .flat_map(|row| {
+            let provider = row["id"].as_str();
+            rows(row, "models")
+                .iter()
+                .filter_map(move |model| Some((provider?, model.as_str()?)))
+        })
+        .collect()
+}
+
+fn details<'a>(provider: &'a Value, model: &str) -> Option<&'a Value> {
+    rows(provider, "model_details")
+        .iter()
+        .find(|row| row["name"] == model)
+}
+
+fn project_route(route: &mut Value, fleet: &Value) {
+    let Some((provider, model)) = pair(route) else {
+        return;
+    };
+    let entries = entries(fleet);
+    let cycle = entries
+        .iter()
+        .position(|&entry| entry == (provider, model))
+        .map(|index| json!([index + 1, entries.len()]));
+    let Some(provider) = rows(fleet, "providers")
+        .iter()
+        .find(|row| row["id"] == provider)
+    else {
+        return;
+    };
+    let detail = details(provider, model);
+    let controls = detail.map(|detail| {
+        json!({
+            "reasoning": detail["is_reasoning_effort_configurable"],
+            "verbosity": !detail["verbosity_style"].is_null(),
+            "thinking_summary": !detail["thinking_display_style"].is_null(),
+        })
+    });
+    if let Some(cycle) = cycle {
+        route["cycle"] = cycle;
+    }
+    if let Some(controls) = controls {
+        route["controls"] = controls;
+    }
+    if let Some(limits) = provider.get("limits") {
+        route["limits"] = limits.clone();
+    }
+}
+
+pub(crate) async fn refresh_model(client: &Client, sid: &str) -> Result<Value, Error> {
+    let mut answer = client.state_session_model(sid).await?;
+    if effective(&answer).is_some()
+        && let Ok(fleet) = client.settings_router(Some(sid), false).await
+    {
+        for field in ["model", "default"] {
+            if let Some(route) = answer.get_mut(field) {
+                project_route(route, &fleet);
+            }
+        }
+        if pair(&answer["model"])
+            .or_else(|| pair(&answer["default"]))
+            .is_some()
+        {
+            let field = if pair(&answer["model"]).is_some() {
+                "model"
+            } else {
+                "default"
+            };
+            if answer[field]["controls"]["thinking_summary"] == true {
+                let scope = Scope {
+                    name: "session",
+                    target_id: Some(sid),
+                };
+                if let Ok(row) = client.setting(scope, "thinking_summary").await
+                    && let Some(enabled) =
+                        row["value"].as_bool().or_else(|| row["enabled"].as_bool())
+                {
+                    answer[field]["thinking_summary"] = json!(enabled);
+                }
+            }
+        }
+    }
+    Ok(answer)
+}
+
 async fn write(
     client: &Client,
     scope: Scope<'_>,
@@ -59,10 +147,15 @@ async fn write(
 ) -> Result<ResultRow, Error> {
     let answer = client.change_setting(scope, id, change).await?;
     let row = answer.get("setting").unwrap_or(&answer);
-    Ok(row
-        .get("value")
-        .cloned()
-        .map_or(ResultRow::NoChange, |value| ResultRow::Setting(id, value)))
+    let value = match id {
+        "thinking_summary" => row["enabled"].as_bool().map(Value::Bool),
+        "codex_fast_mode" => row["enabled"]
+            .as_bool()
+            .map(|on| json!(if on { "fast" } else { "normal" })),
+        _ => None,
+    }
+    .or_else(|| row.get("value").filter(|value| !value.is_null()).cloned());
+    Ok(value.map_or(ResultRow::NoChange, |value| ResultRow::Setting(id, value)))
 }
 
 impl ModelKey {
@@ -86,15 +179,7 @@ impl ModelKey {
         )?;
         let current = effective(&session);
         if matches!(self, Self::Cycle) {
-            let entries: Vec<_> = rows(&fleet, "providers")
-                .iter()
-                .flat_map(|row| {
-                    let provider = row["id"].as_str();
-                    rows(row, "models")
-                        .iter()
-                        .filter_map(move |model| Some((provider?, model.as_str()?)))
-                })
-                .collect();
+            let entries = entries(&fleet);
             if entries.is_empty() {
                 return Ok(ResultRow::NoChange);
             }
@@ -102,10 +187,15 @@ impl ModelKey {
                 .iter()
                 .position(|&entry| Some(entry) == current)
                 .map_or(0, |i| (i + 1) % entries.len());
-            client
+            let mut answer = client
                 .change_session_model(sid, Some(entries[next]))
                 .await?;
-            return Ok(ResultRow::Model);
+            let mut route = answer["model"].take();
+            if pair(&route).is_none() {
+                return Ok(ResultRow::NoChange);
+            }
+            project_route(&mut route, &fleet);
+            return Ok(ResultRow::Model(route));
         }
         let Some((provider, model)) = current else {
             return Ok(ResultRow::NoChange);
@@ -116,11 +206,7 @@ impl ModelKey {
         let detail = rows(&fleet, "providers")
             .iter()
             .find(|row| row["id"] == provider)
-            .and_then(|row| {
-                rows(row, "model_details")
-                    .iter()
-                    .find(|row| row["name"] == model)
-            });
+            .and_then(|row| details(row, model));
         let Some(detail) = detail else {
             return Ok(ResultRow::NoChange);
         };
@@ -133,12 +219,15 @@ impl ModelKey {
             }
             Self::Reasoning if detail["is_reasoning_effort_configurable"] == true => {
                 let options = rows(detail, "reasoning_effort_options");
-                if options.is_empty()
-                    || client
+                let simplified = if options.is_empty() {
+                    true
+                } else {
+                    let row = client
                         .setting(Scope::default(), "simplified_thinking_modes")
-                        .await?["value"]
-                        != false
-                {
+                        .await?;
+                    row["enabled"].as_bool().or_else(|| row["value"].as_bool()) != Some(false)
+                };
+                if simplified {
                     return write(client, scope, "reasoning_level", SettingWrite::Cycle).await;
                 }
                 let setting = client.setting(scope, "reasoning_effort").await?;
@@ -224,14 +313,17 @@ impl Runtime {
     ) -> Input {
         match result {
             Ok(ResultRow::NoChange) => Input::default(),
-            Ok(ResultRow::Model) => {
-                self.model_settings.remove(&sid);
-                Input {
-                    messages: vec![Message::SettingsChanged],
-                    repaint: true,
-                    ..Input::default()
-                }
-            }
+            Ok(ResultRow::Model(route)) => Input {
+                messages: vec![
+                    Message::Session {
+                        id: sid,
+                        action: SessionMsg::Model(route),
+                    },
+                    Message::SettingsChanged,
+                ],
+                repaint: true,
+                ..Input::default()
+            },
             Ok(ResultRow::Setting(id, value)) => {
                 let settings = self.model_settings.entry(sid).or_default();
                 match id {

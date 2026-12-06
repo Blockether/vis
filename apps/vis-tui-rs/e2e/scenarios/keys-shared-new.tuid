@@ -1,0 +1,8 @@
+# Create a session in the active group.
+wait-text "Scratch pad" 120000
+wait-idle 500
+keys C-x s n
+wait-text "Untitled" 15000
+wait-text "#7d6ad4cf" 15000
+wait-idle 500
+snap new-session

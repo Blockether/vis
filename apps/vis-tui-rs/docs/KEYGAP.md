@@ -40,7 +40,7 @@ are separate from the actions within the bands.
 | Key | Action | Clojure contract | Rust route |
 |---|---|---|---|
 | `C-x h` | `toggle-help` | `keymap.json:74` | `shell/runtime.rs::open_help` |
-| `C-x s n` | `new-session` | `keymap.json:80` | PARTIAL: carries launch options and the active project or group; requires a creation replay |
+| `C-x s n` | `new-session` | `keymap.json:80` | DONE: `keys-shared-new` verifies a saved group-scoped tab from the gateway in both themes |
 | `C-x s s` | `show-sessions` | `keymap.json:87` | `shell/surfaces.rs::open_browser` |
 | `C-x s r` | `rename-session` | `keymap.json:94` | `shell/runtime.rs::command` → `session_action` |
 | `C-x s d` | `delete-session` | `keymap.json:101` | `shell/runtime.rs::command` → `session_action` |
@@ -57,12 +57,12 @@ are separate from the actions within the bands.
 | `C-x g s` | `group-settings` | `keymap.json:186` | `shell/runtime.rs::command` → scoped settings |
 | `C-x g a` | `group-archive` | `keymap.json:194` | MISSING: no matching shell action |
 | `C-x g d` | `group-delete` | `keymap.json:202` | MISSING: no matching shell action |
-| `C-x m m` | `cycle-model` | `keymap.json:210` | PARTIAL: reads the session route and cycles its configured models; requires a provider replay |
+| `C-x m m` | `cycle-model` | `keymap.json:210` | PARTIAL: proof to run after integration; `keys-shared-model` checks the default and the next configured provider model in both themes |
 | `C-x m c` | `pick-model` | `keymap.json:217` | `network.rs::Feature::Models` |
-| `C-x m r` | `pick-reasoning` | `keymap.json:224` | PARTIAL: cycles simplified levels or opens the detailed choices; requires a provider replay |
+| `C-x m r` | `pick-reasoning` | `keymap.json:224` | DIFFERENT by intent: `apps/vis-tui/src/com/blockether/vis/tui/state.clj:8010`; `keys-shared-model-settings` checks that the Rust chip reflects the saved simplified level in both themes; the detailed picker still needs a replay |
 | `C-x m f` | `cycle-codex-speed` | `keymap.json:231` | PARTIAL: writes speed at session scope for Codex; requires a provider replay |
 | `C-x m l` | `cycle-verbosity` | `keymap.json:240` | PARTIAL: writes verbosity at session scope only when the model supports it; requires a provider replay |
-| `C-x m t` | `toggle-thinking-summary` | `keymap.json:247` | PARTIAL: writes the session setting only when the model supports it; requires a provider replay |
+| `C-x m t` | `toggle-thinking-summary` | `keymap.json:247` | DIFFERENT by intent: `apps/vis-tui/src/com/blockether/vis/tui/state.clj:8010`; `keys-shared-model-settings` checks the Rust chip changes from summarized to omitted after a saved toggle in both themes |
 | `C-x m p` | `providers` | `keymap.json:254` | `shell/runtime.rs::command` → settings |
 | `C-x b f` | `search-open` | `keymap.json:261` | DONE: `keys-slash/chord-find` |
 | `C-x b j` | `recenter` | `keymap.json:268` | `TranscriptMsg::Latest` |

@@ -1113,7 +1113,7 @@ async fn read_or_write(
             client.state_provider_limits(id, provider).await
         }
         SessionRequest::RefreshModel { .. } => {
-            settings::runtime::read_session_model(client, id).await
+            crate::shell::model_keys::refresh_model(client, id).await
         }
         SessionRequest::Subagents { .. } => {
             client

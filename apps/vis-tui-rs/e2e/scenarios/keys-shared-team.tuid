@@ -1,0 +1,24 @@
+# Refresh a populated team and open the first child from its picker.
+wait-text "Report review" 240000
+wait-text "The sample reports are ready for review." 15000
+wait-text "details" 15000
+wait-idle 500
+keys C-x t t
+wait-text "Refresh team" 15000
+wait-idle 500
+snap team-picker
+keys End Enter
+wait-text "Refresh team" 15000
+wait-idle 600
+snap team-refreshed
+keys "Read the records"
+wait-idle 500
+snap team-filtered
+keys Enter
+wait-text "The record list has three rows." 15000
+wait-idle 700
+snap team-child
+keys C-x t b
+wait-text "Report review" 15000
+wait-idle 500
+snap team-return
