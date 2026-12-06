@@ -425,7 +425,7 @@ fn directory_listing_is_reused_and_mkdir_commits_the_project() {
         NavigatorMsg::Mutation(mkdir, Ok(json!({"path":"/work/vis/new"})), 24),
     );
     assert!(
-        matches!(effects.as_slice(), [Effect::Mutate(Mutation::CreateProject { name, root })] if name == "new" && root == "/work/vis/new")
+        matches!(effects.as_slice(), [Effect::Mutate(Mutation::EnsureProject { root, name: None })] if root == "/work/vis/new")
     );
     assert!(state.folder.is_none());
 }

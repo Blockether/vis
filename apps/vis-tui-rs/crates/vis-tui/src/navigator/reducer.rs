@@ -452,9 +452,9 @@ fn project_for_folder(moving: Option<&str>, path: &str) -> Mutation {
             id: id.into(),
             edit: json!({"workspace_root": path}),
         },
-        None => Mutation::CreateProject {
-            name: project_label(&json!({"workspace_root": path})).into(),
+        None => Mutation::EnsureProject {
             root: path.into(),
+            name: None,
         },
     }
 }
@@ -1111,9 +1111,9 @@ pub fn update(state: &mut NavigatorState, msg: NavigatorMsg) -> Vec<Effect> {
                             effects.push(Effect::SessionDeleted(id.to_owned()));
                         }
                     }
-                    Mutation::CreateProject { .. } | Mutation::EditProject { .. } => {
-                        state.folder = None
-                    }
+                    Mutation::CreateProject { .. }
+                    | Mutation::EnsureProject { .. }
+                    | Mutation::EditProject { .. } => state.folder = None,
                     Mutation::CreateDirectory { .. } => {
                         if let Some(folder) = state.folder.as_mut() {
                             folder.saving = false;

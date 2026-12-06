@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use std::{path::PathBuf, time::Duration};
+use std::{path::PathBuf, sync::LazyLock, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
@@ -7,11 +7,12 @@ use tokio::{
     time::timeout,
 };
 use vis_tui_wire::{
-    Client, Target,
+    ActivityExport, Client, Error, Target,
     events::{self, Signal, Subscription},
     model::{
         ClientLease, ClientLeaseRequest, MIN_GATEWAY_PROTOCOL, PROTOCOL, RuntimeList, SessionSeq,
     },
+    navigator::{Mutation, Query},
 };
 
 const GATEWAY: &str = include_str!(
@@ -159,4 +160,415 @@ async fn http_uses_bearer_lease_and_protocol_headers_and_sse_resumes_after_rewin
     .await
     .unwrap();
     mock.abort();
+}
+
+static EXCHANGES: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(include_str!(
+        "../../../../../packages/vis-contract/resources/vis-contract/fixtures/sdk-exchanges.json"
+    ))
+    .unwrap()
+});
+
+struct Exchange {
+    request: String,
+    body: Value,
+    status: u16,
+    content_type: &'static str,
+    response: String,
+    header: Option<&'static str>,
+    extra: Option<&'static str>,
+}
+
+impl Exchange {
+    fn json(request: &str, body: Value, response: &Value) -> Self {
+        Self {
+            request: request.into(),
+            body,
+            status: 200,
+            content_type: "application/json",
+            response: response.to_string(),
+            header: None,
+            extra: None,
+        }
+    }
+
+    fn recorded(route: &str, index: usize, query: &str) -> Self {
+        let recorded = &EXCHANGES["exchanges"][route][index];
+        let path = recorded["request"]["path"].as_str().unwrap();
+        let mut step = Self::json(
+            &format!("{} {path}{query}", route.split_once(' ').unwrap().0),
+            recorded["request"]["body"]["json"].clone(),
+            &recorded["response"]["body"]["json"],
+        );
+        step.status = recorded["response"]["status"].as_u64().unwrap() as u16;
+        if let Some(text) = recorded["response"]["body"]["text"].as_str() {
+            step.response = text.to_owned();
+            step.content_type = "text/plain";
+        }
+        step
+    }
+
+    fn segment(&self, n: usize) -> String {
+        self.request
+            .split_once(' ')
+            .unwrap()
+            .1
+            .split('?')
+            .next()
+            .unwrap()
+            .split('/')
+            .nth(n)
+            .unwrap()
+            .to_owned()
+    }
+
+    fn value(&self) -> Value {
+        serde_json::from_str(&self.response).unwrap()
+    }
+}
+
+async fn mock_calls(steps: Vec<Exchange>, run: impl AsyncFnOnce(Client)) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let target = Target::resolve(
+        Some(&listener.local_addr().unwrap().to_string()),
+        Some("fixture"),
+        None,
+        PathBuf::new(),
+    )
+    .unwrap();
+    let fixture = answers();
+    let startup = [
+        Exchange::json(
+            "GET /healthz",
+            Value::Null,
+            &EXCHANGES["exchanges"]["GET /healthz"][0]["response"]["body"]["json"],
+        ),
+        Exchange::json(
+            "POST /v1/clients",
+            json!({"kind":"tui-client"}),
+            &fixture["POST /v1/clients"],
+        ),
+    ];
+    timeout(Duration::from_secs(5), async {
+        let server = async {
+            for exchange in startup.into_iter().chain(steps) {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut head = Vec::new();
+                let mut byte = [0];
+                while !head.ends_with(b"\r\n\r\n") {
+                    socket.read_exact(&mut byte).await.unwrap();
+                    head.push(byte[0]);
+                }
+                let head = String::from_utf8(head).unwrap();
+                assert_eq!(head.lines().next(), Some(format!("{} HTTP/1.1", exchange.request).as_str()));
+                let headers = head.to_ascii_lowercase();
+                assert!(headers.contains("accept: application/json\r\n"));
+                assert!(headers.contains("accept-encoding: gzip\r\n"));
+                if let Some(header) = exchange.header { assert!(headers.contains(header)); }
+                let len = head.lines().find_map(|line| {
+                    let (key, value) = line.split_once(':')?;
+                    key.eq_ignore_ascii_case("content-length").then(|| value.trim().parse::<usize>().unwrap())
+                }).unwrap_or(0);
+                let mut bytes = vec![0; len];
+                socket.read_exact(&mut bytes).await.unwrap();
+                if exchange.body.is_null() {
+                    assert!(bytes.is_empty());
+                } else {
+                    assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap(), exchange.body);
+                    assert!(headers.contains("content-type: application/json\r\n"));
+                }
+                let text = format!("HTTP/1.1 {} Fixture\r\ncontent-type: {}\r\ncontent-length: {}\r\nconnection: close\r\n{}\r\n{}", exchange.status, exchange.content_type, exchange.response.len(), exchange.extra.unwrap_or_default(), exchange.response);
+                socket.write_all(text.as_bytes()).await.unwrap();
+            }
+        };
+        tokio::join!(server, async { run(Client::connect(target, "dev").await.unwrap()).await; });
+    }).await.unwrap();
+}
+
+#[tokio::test]
+async fn refresh_revalidates_windows_by_full_url() {
+    let a = "/v1/projects/overview?dirty=one%2Ctwo";
+    let b = "/v1/projects/overview?dirty=three";
+    let mut first = Exchange::json(
+        &format!("GET {a}"),
+        Value::Null,
+        &json!({"projects":[{"id":"a"}]}),
+    );
+    first.extra = Some("ETag: \"v1\"\r\n");
+    let mut unchanged = Exchange::json(&format!("GET {a}"), Value::Null, &Value::Null);
+    unchanged.status = 304;
+    unchanged.header = Some("if-none-match: \"v1\"\r\n");
+    unchanged.response.clear();
+    let second = Exchange::json(&format!("GET {b}"), Value::Null, &json!({"projects":[]}));
+    let original = first.value();
+    let distinct = second.value();
+    mock_calls(vec![first, second, unchanged], async move |client| {
+        let first = Query::Overview {
+            dirty: vec!["one".into(), "two".into()],
+        };
+        let second = Query::Overview {
+            dirty: vec!["three".into()],
+        };
+        assert_eq!(client.navigator_query(&first).await.unwrap(), original);
+        assert_eq!(client.navigator_query(&second).await.unwrap(), distinct);
+        assert_eq!(client.navigator_query(&first).await.unwrap(), original);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn reads_capabilities() {
+    let step = Exchange::recorded("GET /v1/capabilities", 0, "");
+    let expected = step.value();
+    mock_calls(vec![step], async move |client| {
+        assert_eq!(client.capabilities().await.unwrap(), expected)
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn reads_workspace() {
+    let step = Exchange::recorded("GET /v1/sessions/:sid/workspace", 0, "");
+    let sid = step.segment(3);
+    let expected = step.value()["workspace"].clone();
+    mock_calls(vec![step], async move |client| {
+        assert_eq!(client.session_workspace(&sid).await.unwrap(), expected)
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn reads_keybindings_and_treats_an_absent_route_as_empty() {
+    let step = Exchange::recorded("GET /v1/sessions/:sid/keybindings", 0, "");
+    let sid = step.segment(3);
+    let mut absent = Exchange::json(
+        &step.request,
+        Value::Null,
+        &json!({"error":{"type":"not-found"}}),
+    );
+    absent.status = 404;
+    mock_calls(vec![step, absent], async move |client| {
+        assert!(client.session_keybindings(&sid).await.unwrap().is_empty());
+        assert!(client.session_keybindings(&sid).await.unwrap().is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn runs_the_named_extension_binding() {
+    let step = Exchange::recorded("POST /v1/sessions/:sid/keybindings/run", 0, "");
+    let sid = step.segment(3);
+    let expected = step.value();
+    mock_calls(vec![step], async move |client| {
+        assert_eq!(
+            client
+                .run_session_keybinding(&sid, "fixture", "a", None)
+                .await
+                .unwrap(),
+            expected
+        )
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn ensures_the_project_at_a_workspace_root() {
+    let step = Exchange::recorded("POST /v1/projects/actions/ensure", 0, "");
+    let expected = step.value();
+    mock_calls(vec![step], async move |client| {
+        let mutation = Mutation::EnsureProject {
+            root: "/fixture/work".into(),
+            name: None,
+        };
+        assert_eq!(
+            client.navigator_mutation(&mutation).await.unwrap(),
+            expected
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn reorders_a_project_in_one_write() {
+    let step = Exchange::recorded("PATCH /v1/projects/:pid/sessions", 0, "");
+    let id = step.segment(3);
+    let ordered_ids = serde_json::from_value(step.body["order"].clone()).unwrap();
+    let expected = step.value();
+    mock_calls(vec![step], async move |client| {
+        let mutation = Mutation::ReorderProjectSessions { id, ordered_ids };
+        assert_eq!(
+            client.navigator_mutation(&mutation).await.unwrap(),
+            expected
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn cancel_current_always_sends_the_original_owner_key() {
+    let step = Exchange::recorded("POST /v1/sessions/:sid/cancel-current", 0, "");
+    let sid = step.segment(3);
+    let expected = step.value();
+    mock_calls(vec![step], async move |client| {
+        assert!(client.state_cancel_current(&sid, "").await.is_err());
+        assert_eq!(
+            client.state_cancel_current(&sid, "owner").await.unwrap(),
+            expected
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn drains_idle_queue_without_a_body() {
+    let step = Exchange::recorded("POST /v1/sessions/:sid/drain-queue", 0, "");
+    let sid = step.segment(3);
+    let expected = step.value();
+    mock_calls(vec![step], async move |client| {
+        assert_eq!(client.state_drain_idle(&sid).await.unwrap(), expected)
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn detached_cancel_can_list_all_turns_not_just_the_queue() {
+    let step = Exchange::recorded("GET /v1/sessions/:sid/turns", 0, "");
+    let sid = step.segment(3);
+    let expected = step.value();
+    mock_calls(vec![step], async move |client| {
+        assert_eq!(client.state_turns(&sid).await.unwrap(), expected)
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn history_export_rejects_conflict_and_only_the_terminal_incomplete_marker() {
+    let step = Exchange::recorded(
+        "GET /v1/sessions/:sid/activity/:aid/export",
+        0,
+        "?revision=2",
+    );
+    let sid = step.segment(3);
+    let id = step.segment(5);
+    let marker = "\n\nINCOMPLETE EXPORT: Activity changed. Reload and retry.\n";
+    let mut complete = Exchange::recorded(
+        "GET /v1/sessions/:sid/activity/:aid/export",
+        0,
+        "?revision=2",
+    );
+    complete.response.push_str(marker);
+    complete.response.push_str("still complete");
+    let mut incomplete = Exchange::recorded(
+        "GET /v1/sessions/:sid/activity/:aid/export",
+        0,
+        "?revision=2",
+    );
+    incomplete.response.push_str(marker);
+    let mut conflict = Exchange::json(
+        &step.request,
+        Value::Null,
+        &json!({"error":{"type":"activity-changed"}}),
+    );
+    conflict.status = 409;
+    let expected = [
+        ActivityExport::Complete(step.response.clone()),
+        ActivityExport::Complete(complete.response.clone()),
+        ActivityExport::Changed,
+        ActivityExport::Changed,
+    ];
+    mock_calls(
+        vec![step, complete, incomplete, conflict],
+        async move |client| {
+            for expected in expected {
+                assert_eq!(
+                    client
+                        .state_activity_export(&sid, &id, Some(2))
+                        .await
+                        .unwrap(),
+                    expected
+                );
+            }
+        },
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn absent_task_is_not_a_transport_failure() {
+    let found = Exchange::recorded("GET /v1/sessions/:sid/tasks/:task-id", 0, "");
+    let gone = Exchange::recorded("GET /v1/sessions/:sid/tasks/:task-id", 1, "");
+    let first_sid = found.segment(3);
+    let second_sid = gone.segment(3);
+    let expected = found.value()["task"].clone();
+    mock_calls(vec![found, gone], async move |client| {
+        assert_eq!(
+            client.state_task(&first_sid, "t1").await.unwrap(),
+            Some(expected)
+        );
+        assert_eq!(client.state_task(&second_sid, "t1").await.unwrap(), None);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn list_global_app_summaries() {
+    let step = Exchange::recorded("GET /v1/apps", 0, "?summary=true");
+    let expected = step.value()["views"].clone();
+    mock_calls(vec![step], async move |client| {
+        assert_eq!(client.global_apps().await.unwrap(), expected)
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn read_global_app_can_ask_for_a_delta() {
+    let step = Exchange::recorded("GET /v1/apps/:view-id", 0, "?since=0");
+    let id = step.segment(3);
+    let expected = step.value();
+    mock_calls(vec![step], async move |client| {
+        assert_eq!(client.app_read(None, &id, Some(0)).await.unwrap(), expected)
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn global_app_action_keeps_semantic_refusal() {
+    let step = Exchange::recorded("POST /v1/apps/:view-id/actions", 0, "");
+    let id = step.segment(3);
+    let action = step.body.clone();
+    let mut refused = Exchange::json(
+        &step.request,
+        action.clone(),
+        &json!({"is_accepted":true,"reason":"revision-conflict"}),
+    );
+    refused.status = 409;
+    mock_calls(vec![step, refused], async move |client| {
+        let good = client.app_action(None, &id, &action).await;
+        assert_eq!(good["is_accepted"], true);
+        let refused = client.app_action(None, &id, &action).await;
+        assert_eq!(refused["is_accepted"], false);
+        assert_eq!(refused["reason"], "revision-conflict");
+        assert_eq!(refused["http_status"], 409);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn browser_launch_keeps_the_receipt_in_the_fragment() {
+    let step = Exchange::recorded("POST /v1/web/launches", 0, "");
+    let absent = Exchange::json(&step.request, Value::Null, &json!({}));
+    mock_calls(vec![step, absent], async move |client| {
+        let launch = client
+            .mcp_app_url("session one", "iteration", 3)
+            .await
+            .unwrap();
+        let (_, fragment) = launch.split_once("/#").unwrap();
+        assert!(fragment.starts_with("launch=%5Bredacted%5D&gw="));
+        assert!(fragment.ends_with("&open=%23%2Fs%2Fsession%2520one%3Fapp%3Diteration%252F3"));
+        assert!(matches!(
+            client.mcp_app_url("session one", "iteration", 3).await,
+            Err(Error::Http(_))
+        ));
+    })
+    .await;
 }

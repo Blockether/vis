@@ -65,8 +65,8 @@ pub async fn run(
             result = one_feed(client, &subscription, &mut cursors, &out) => {
                 if matches!(result, Ok(Stop::OutputClosed)) { return; }
             }
-            changed = subscriptions.changed() => {
-                if changed.is_err() { return; }
+            () = changed_set(&mut subscriptions, &subscription) => {
+                if subscriptions.has_changed().is_err() { return; }
                 attempt = 0;
                 continue;
             }
@@ -82,6 +82,19 @@ pub async fn run(
                 attempt = 0;
             }
             () = out.closed() => return,
+        }
+    }
+}
+
+async fn changed_set(receiver: &mut watch::Receiver<Subscription>, running: &Subscription) {
+    while receiver.changed().await.is_ok() {
+        let requested = receiver.borrow_and_update();
+        let same = match (&*requested, running) {
+            (Subscription::Sessions(a), Subscription::Sessions(b)) => a.keys().eq(b.keys()),
+            (a, b) => a == b,
+        };
+        if !same {
+            break;
         }
     }
 }
@@ -116,7 +129,7 @@ async fn one_feed(
             .join(",");
         req = req.query(&[("sids", sids)]);
     }
-    let Ok(result) = timeout(OPEN_WAIT, client.send(req)).await else {
+    let Ok(result) = timeout(OPEN_WAIT, client.raw(req)).await else {
         return Ok(Stop::Dropped);
     };
     let mut response = result?;
@@ -168,7 +181,7 @@ fn next_cursor(current: i64, event: &mut Value) -> i64 {
 /// Keep partial UTF-8 bytes between chunks. Drop invalid/oversize events and
 /// require a blank line before dispatch, just as the reference reader does.
 #[derive(Default)]
-struct Frames {
+pub(crate) struct Frames {
     line: Vec<u8>,
     data: Vec<u8>,
     skip: bool,
@@ -176,7 +189,7 @@ struct Frames {
 }
 
 impl Frames {
-    fn push(&mut self, byte: u8) -> Option<Value> {
+    pub(crate) fn push(&mut self, byte: u8) -> Option<Value> {
         let after_cr = std::mem::replace(&mut self.after_cr, byte == b'\r');
         if after_cr && byte == b'\n' {
             return None;
@@ -198,7 +211,9 @@ impl Frames {
             self.skip = false;
         } else if let Some(data) = self.line.strip_prefix(b"data:") {
             let data = data.strip_prefix(b" ").unwrap_or(data);
-            if self.data.len() + data.len() > SSE_FRAME_MAX_BYTES {
+            if self.data.len() + usize::from(!self.data.is_empty()) + data.len()
+                > SSE_FRAME_MAX_BYTES
+            {
                 self.skip = true;
             }
             if !self.skip {
@@ -234,5 +249,35 @@ mod tests {
         assert_eq!(event["is_repair"], true);
         assert_eq!(reconnect_delay(0), Duration::from_millis(250));
         assert_eq!(reconnect_delay(25), Duration::from_secs(5));
+    }
+}
+
+#[cfg(test)]
+mod subscription_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_initial_cursor_change_does_not_replace_a_live_session_subscription() {
+        let sessions = |id: &str, seq| Subscription::Sessions([(id.to_owned(), seq)].into());
+        let running = sessions("s", 1);
+        let (control, mut subscriptions) = watch::channel(running.clone());
+        control.send(sessions("s", 10)).unwrap();
+        assert!(
+            timeout(
+                Duration::from_millis(10),
+                changed_set(&mut subscriptions, &running)
+            )
+            .await
+            .is_err()
+        );
+        control.send(sessions("other", 0)).unwrap();
+        assert!(
+            timeout(
+                Duration::from_secs(1),
+                changed_set(&mut subscriptions, &running)
+            )
+            .await
+            .is_ok()
+        );
     }
 }

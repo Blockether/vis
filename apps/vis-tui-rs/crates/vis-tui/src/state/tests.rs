@@ -1160,3 +1160,53 @@ fn live_voice_answer_is_spoken_once_and_snapshots_do_not_speak() {
     );
     assert!(update.voice.is_empty());
 }
+
+#[test]
+fn escape_before_started_cancels_the_locally_owned_submit() {
+    let mut app = open();
+    draft(&mut app, "send now");
+    scoped(
+        &mut app,
+        SessionMsg::Submit {
+            client_id: "owned".into(),
+            now_ms: 10,
+        },
+    );
+    let first = scoped(&mut app, SessionMsg::Cancel { now_ms: 11 });
+    let SessionRequest::CancelCurrent {
+        owner_key,
+        generation,
+    } = request(&first)
+    else {
+        panic!("expected a cancel with the submit owner key");
+    };
+    assert_eq!(owner_key, "owned");
+    assert!(
+        scoped(&mut app, SessionMsg::Cancel { now_ms: 12 })
+            .effects
+            .is_empty()
+    );
+    reply(
+        &mut app,
+        SessionRequest::CancelCurrent {
+            owner_key,
+            generation,
+        },
+        Ok(json!({"status":"cancelling", "turn_id":"t"})),
+        13,
+    );
+    assert!(session(&app).active_turn.is_none());
+}
+
+#[test]
+fn a_resume_with_idle_queued_rows_requests_a_drain() {
+    let mut app = App::new(None);
+    let update = app.reduce(Message::OpenedAt { session: row("s"), cursor: 7, data: json!({"resume":{"queued_turns":[{"turn_id":"head", "status":"queued", "request":"next"}]}}), now_ms: 0 });
+    assert!(update.effects.iter().any(|effect| matches!(
+        effect,
+        Effect::Session {
+            request: SessionRequest::DrainIdle,
+            ..
+        }
+    )));
+}
