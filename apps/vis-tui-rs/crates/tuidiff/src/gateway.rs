@@ -234,11 +234,18 @@ fn serve(port: u16, handle: impl Fn(Request) + Send + Sync + 'static) -> Result<
     Ok(())
 }
 
-fn handle(mut request: Request, f: impl FnOnce(Incoming) -> Result<(Reply, Box<dyn Read + Send>)>) {
+fn handle(
+    mut request: Request,
+    replay: bool,
+    f: impl FnOnce(Incoming) -> Result<(Reply, Box<dyn Read + Send>)>,
+) {
     let result = Incoming::read(&mut request).and_then(f);
     let result = match result {
         Ok((reply, reader)) => match reply.body {
-            Body::Sse { .. } => stream(request, reply.status, reply.headers, reader),
+            Body::Sse { .. } => stream(request, reply.status, reply.headers, reader, replay),
+            Body::Http { data } if replay => {
+                replay_http(request, reply.status, reply.headers, data.as_slice())
+            }
             Body::Http { data } => {
                 let headers = reply
                     .headers
@@ -264,6 +271,43 @@ fn handle(mut request: Request, f: impl FnOnce(Incoming) -> Result<(Reply, Box<d
     }
 }
 
+// Do not reuse a replay connection for concurrent reads and an open stream.
+// The recorder forwards to a gateway, which does not have this constraint.
+fn replay_http(
+    request: Request,
+    status: u16,
+    headers: Vec<(String, String)>,
+    data: &[u8],
+) -> io::Result<()> {
+    let body_allowed = status >= 200 && !matches!(status, 204 | 304);
+    let head = request.method() == &tiny_http::Method::Head;
+    let mut writer = request.into_writer();
+    let reason = StatusCode(status).default_reason_phrase();
+    write!(
+        writer,
+        "HTTP/1.1 {status} {reason}\r\nConnection: close\r\n"
+    )?;
+    if body_allowed {
+        write!(writer, "Content-Length: {}\r\n", data.len())?;
+    }
+    write_headers(&mut writer, headers)?;
+    if body_allowed && !head {
+        writer.write_all(data)?;
+    }
+    writer.flush()
+}
+
+fn write_headers(writer: &mut dyn io::Write, headers: Vec<(String, String)>) -> io::Result<()> {
+    for (name, value) in headers {
+        if RESPONSE_HEADERS.contains(&name.as_str())
+            && let Ok(header) = Header::from_bytes(name, value)
+        {
+            write!(writer, "{header}\r\n")?;
+        }
+    }
+    writer.write_all(b"\r\n")
+}
+
 // tiny_http buffers chunked replies. Write and flush each SSE chunk explicitly so a
 // client can receive the first event while the upstream waits for another event.
 fn stream(
@@ -271,18 +315,17 @@ fn stream(
     status: u16,
     headers: Vec<(String, String)>,
     mut reader: Box<dyn Read + Send>,
+    replay: bool,
 ) -> io::Result<()> {
     let mut writer = request.into_writer();
     write!(
         writer,
         "HTTP/1.1 {status} \r\nTransfer-Encoding: chunked\r\n"
     )?;
-    for (name, value) in headers {
-        if let Ok(header) = Header::from_bytes(name, value) {
-            write!(writer, "{header}\r\n")?;
-        }
+    if replay {
+        writer.write_all(b"Connection: close\r\n")?;
     }
-    writer.write_all(b"\r\n")?;
+    write_headers(&mut writer, headers)?;
     writer.flush()?;
     let mut buf = [0; 8192];
     loop {
@@ -472,7 +515,7 @@ pub fn record(port: u16, upstream: &str, token: &str, path: &Path) -> Result<()>
     };
     let record = Arc::new(Mutex::new((path.to_owned(), state)));
     serve(port, move |request| {
-        handle(request, |req| {
+        handle(request, false, |req| {
             forward(req, &upstream, &token, &client, &record)
         })
     })
@@ -548,7 +591,7 @@ pub fn replay(port: u16, path: &Path, timing: bool) -> Result<()> {
     }
     let map = Mutex::new(map);
     serve(port, move |request| {
-        handle(request, |req| {
+        handle(request, true, |req| {
             let key = req.key.for_replay();
             let reply = map
                 .lock()
