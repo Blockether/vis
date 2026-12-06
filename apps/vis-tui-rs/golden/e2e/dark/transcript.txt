@@ -1,0 +1,40 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Audit the sample                                                                                            #0d3140a1
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+                                                                                                                      │
+    RESULT ▾                                                                                                          │
+                                                                                                                      │
+      4                                                                                                               │
+                                                                                                                      │
+    ACTIVITY ▾                                                                                                COPY    │
+                                                                                                                      │
+    ✓ wc -l src/com/blockether/vis/internal/activity/*.clj ▾                                                   1.2s   │
+      $ wc -l src/com/blockether/vis/internal/activity/*.clj                                                          │
+           241 src/com/blockether/vis/internal/activity/block.clj                                                     │
+           514 src/com/blockether/vis/internal/activity/core.clj                                                      │
+           911 src/com/blockether/vis/internal/activity/event.clj                                                     │
+           879 src/com/blockether/vis/internal/activity/presenter.clj                                                 │
+          2545 total                                                                                                  │
+                                                                                                                      │
+                                                                                                                      │
+  Sample result                                                                                                       │
+  ─────────────                                                                                                       │
+                                                                                                                      │
+  The answer is four.                                                                                                 │
+                                                                                                                      │
+                                                                                                                      │
+    print(2 + 2)                                                                                                      │
+                                                                                                                      │
+                                                                                                                      │
+                                                                                                                      │
+                                                                                                                      │
+                                                                                                                 1.3s │
+                                                                                                                      │
+                                                                                                                      █
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   reasoning: balanced (C-x m r)                                                                                No git
+  Limits
