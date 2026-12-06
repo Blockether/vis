@@ -1,23 +1,29 @@
 # Remove the active session from its group, then put it back.
 clock 1796527200000
-wait-text "Scratch pad" 120000
-wait-idle 500
+wait-text "Scratch pad" 240000
+wait-at 2 2 "Scratch pad"
+wait-at -1 3 "Limits"
 keys C-x s m
-wait-text "Move session to group…" 15000
-wait-idle 500
+wait-text "Move session to group…"
+wait-text "Enter move"
 snap move-picker
 keys End Enter
-wait-text "Removed session from group" 15000
-wait-idle 500
+wait-gone "Move session to group…"
+wait-text "Removed session from group"
+tick 1
+wait-text "Removed session from group"
 snap move-removed
 tick 1600
-wait-gone "Removed session from group" 15000
+wait-gone "Removed session from group"
 keys C-x s m
-wait-text "Move session to group…" 15000
+wait-text "Move session to group…"
+wait-text "Enter move"
 keys "Sample"
-wait-idle 500
+wait-text "> Sample"
 snap move-filter
 keys Enter
-wait-text "Moved session to group" 15000
-wait-idle 500
+wait-gone "Move session to group…"
+wait-text "Moved session to group"
+tick 1
+wait-text "Moved session to group"
 snap move-saved
