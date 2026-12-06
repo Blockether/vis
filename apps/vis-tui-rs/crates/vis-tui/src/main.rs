@@ -208,11 +208,14 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
             };
             if let Some(action) = action { let _ = requests.try_send(action); }
             let old_theme = app.theme().name.as_str();
-            let changed = message.is_some_and(|msg| app.update(msg));
+            let update = message.map_or_else(Default::default, |msg| app.reduce(msg));
+            for effect in update.effects {
+                if requests.send(network::Request::Effect(effect)).await.is_err() { break; }
+            }
             if sync_theme || old_theme != app.theme().name {
                 terminal::set_theme(&mut tty, app.theme(), auto, background_polled)?;
             }
-            if repaint || changed {
+            if repaint || update.repaint {
                 log.note("Update visible state");
                 paint(&mut tty, &app, &mut host)?;
             }

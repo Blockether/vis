@@ -1,0 +1,1384 @@
+use super::{
+    ActiveTurn, Draft, Effect, History, QueueCommand, QueueMsg, QueueRow, QueueState, SessionMsg,
+    SessionRequest, TaskState, TeamState, Turn, TurnRead, TurnStatus, Update, ViewMsg, ViewsState,
+    ingress::{Event, EventAction, TextBlocks},
+    iteration::{array, present, resume, string},
+    turn::{
+        CANCEL_RETRY_MS, PROBE_ARM_MS, PROBE_SPACING_MS, STREAM_SILENCE_MS, TERMINAL_GRACE_MS,
+        covers_trace,
+    },
+};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, VecDeque};
+use vis_tui_wire::model::Session;
+
+const HISTORY_PAGE_SIZE: u64 = 10;
+const REPAIR_RETRY_MS: u64 = 500;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RepairBaseline {
+    pub token: u64,
+    pub bootstrap: bool,
+    pub cursor: i64,
+    pub queue: u64,
+    pub views: u64,
+    pub task_seq: Option<i64>,
+    pub turn: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct PendingTerminal {
+    turn: Turn,
+    generation: u64,
+    deadline: u64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SessionState {
+    pub id: String,
+    pub summary: Session,
+    pub epoch: u64,
+    pub cursor: i64,
+    pub draft: Draft,
+    pub history: History,
+    pub queue: QueueState,
+    pub active_turn: Option<ActiveTurn>,
+    pub team: TeamState,
+    pub tasks: TaskState,
+    pub views: ViewsState,
+    pub group_id: Option<String>,
+    pub project_id: Option<String>,
+    pub archived: bool,
+    pub group_archived: bool,
+    pub goal: Option<String>,
+    pub model: Option<Value>,
+    pub provider_limits: BTreeMap<String, Value>,
+    pub slashes: Value,
+    pub notice: Option<String>,
+    pub turns: Vec<Turn>,
+    pub has_older: bool,
+    pub reading_older: bool,
+    pending: VecDeque<PendingTerminal>,
+    text: TextBlocks,
+    generation: u64,
+    // Repairs carry an epoch and a baseline. No read can overwrite a newer
+    // event or another tab's session, even if requests finish out of order.
+    repair_token: u64,
+    repair_in_flight: Option<u64>,
+    repair_requested_at: Option<u64>,
+    repairs_rewind: bool,
+    last_stream_ms: Option<u64>,
+    offset: u64,
+    history_loaded: bool,
+    limits_revision: BTreeMap<String, u64>,
+    model_revision: u64,
+    attachment_words: BTreeMap<String, (i64, Vec<Value>)>,
+    attachment_requests: BTreeMap<String, i64>,
+    queue_deletes: BTreeMap<String, (usize, QueueRow)>,
+    queue_delivery: BTreeMap<String, super::Delivery>,
+    deferred_starts: VecDeque<Turn>,
+}
+
+impl SessionState {
+    pub fn new(summary: Session) -> Self {
+        Self {
+            id: summary.id.clone(),
+            summary,
+            epoch: 0,
+            cursor: 0,
+            draft: Draft::default(),
+            history: History::default(),
+            queue: QueueState::default(),
+            active_turn: None,
+            team: TeamState::default(),
+            tasks: TaskState::default(),
+            views: ViewsState::default(),
+            group_id: None,
+            project_id: None,
+            archived: false,
+            group_archived: false,
+            goal: None,
+            model: None,
+            provider_limits: BTreeMap::new(),
+            slashes: Value::Null,
+            notice: None,
+            turns: Vec::new(),
+            has_older: false,
+            reading_older: false,
+            pending: VecDeque::new(),
+            text: TextBlocks::default(),
+            generation: 0,
+            repair_token: 0,
+            repair_in_flight: None,
+            repair_requested_at: None,
+            repairs_rewind: false,
+            last_stream_ms: None,
+            offset: 0,
+            history_loaded: false,
+            limits_revision: BTreeMap::new(),
+            model_revision: 0,
+            attachment_words: BTreeMap::new(),
+            attachment_requests: BTreeMap::new(),
+            queue_deletes: BTreeMap::new(),
+            queue_delivery: BTreeMap::new(),
+            deferred_starts: VecDeque::new(),
+        }
+    }
+
+    pub fn history_enabled(&self) -> bool {
+        !self.archived && !self.group_archived
+    }
+    pub fn set_group_archived(&mut self, archived: bool) {
+        self.group_archived = archived;
+        self.clear_archived_history();
+    }
+
+    fn clear_archived_history(&mut self) {
+        if !self.history_enabled() {
+            self.history.clear();
+        }
+    }
+
+    fn metadata(&mut self, data: &Value) {
+        let Some(row) = data.as_object() else {
+            return;
+        };
+        if let Some(value) = row.get("archived_at") {
+            self.archived = !value.is_null();
+        }
+        if let Some(value) = row.get("group_id") {
+            let id = string(value);
+            if self.group_id != id {
+                self.group_archived = false;
+            }
+            self.group_id = id;
+        }
+        if let Some(value) = row.get("group_archived_at") {
+            self.group_archived = !value.is_null();
+        }
+        if let Some(value) = row.get("project_id") {
+            self.project_id = string(value);
+        }
+        if let Some(value) = row.get("goal") {
+            self.goal = string(value);
+        }
+        if let Some(value) = row.get("model_pref") {
+            self.model = present(value);
+        }
+        self.clear_archived_history();
+    }
+
+    pub fn latest_turn(&self) -> Option<&Turn> {
+        self.active_turn
+            .as_ref()
+            .map(|a| &a.turn)
+            .or_else(|| self.turns.last())
+    }
+    /// The parked trace is still visible after the spinner stops and before
+    /// the grace read returns. It belongs to its original turn, not a resend.
+    pub fn transcript_turns(&self) -> Vec<Turn> {
+        let mut turns = self.turns.clone();
+        turns.extend(self.pending.iter().map(|pending| pending.turn.clone()));
+        if let Some(active) = &self.active_turn {
+            let mut turn = active.turn.clone();
+            turn.trace = active.trace.entries();
+            turns.push(turn);
+        }
+        turns.sort_by_key(|turn| {
+            (
+                turn.position.unwrap_or(u64::MAX),
+                turn.created_ms.unwrap_or(u64::MAX),
+            )
+        });
+        turns
+    }
+
+    pub fn cancelling(&self) -> bool {
+        self.active_turn
+            .as_ref()
+            .is_some_and(|a| a.cancelling_since_ms.is_some())
+    }
+    pub fn is_loading(&self) -> bool {
+        self.active_turn.is_some()
+    }
+
+    fn send(&self, out: &mut Update, request: SessionRequest) {
+        out.effects.push(Effect::Session {
+            id: self.id.clone(),
+            epoch: self.epoch,
+            request,
+        });
+    }
+
+    fn send_queue(&self, commands: impl IntoIterator<Item = QueueCommand>, out: &mut Update) {
+        for command in commands {
+            let request = match command {
+                QueueCommand::Enqueue(row) => SessionRequest::Submit { row, attempt: 0 },
+                command => SessionRequest::Queue(command),
+            };
+            self.send(out, request);
+        }
+    }
+
+    pub(crate) fn open(&mut self, data: Value, known_archived: bool, now: u64, out: &mut Update) {
+        self.metadata(&data);
+        if known_archived {
+            self.set_group_archived(true);
+        }
+        self.repair_in_flight = None;
+        self.reading_older = false;
+        self.last_stream_ms = None;
+        let queue = if data["resume"].is_object() {
+            &data["resume"]
+        } else {
+            &data
+        };
+        if queue.get("queue_paused").is_some() {
+            self.queue.paused = present(&queue["queue_paused"]);
+        }
+        if queue["queued_turns"].is_array() {
+            let commands = self
+                .queue
+                .repair(&array(&queue["queued_turns"]), self.queue.revision);
+            self.send_queue(commands, out);
+        }
+        if let Some(turn_id) = data["current_turn_id"]
+            .as_str()
+            .filter(|_| data["live"] == true)
+        {
+            let row = json!({"turn_id":turn_id, "request":data["running_request"], "request_kind":data["running_request_kind"], "council":data["running_council"], "started_at":data["running_started_at"], "position":data["running_position"], "created_at":data["running_created_at"], "idempotency_key":data["resume"]["running_client_id"]});
+            self.start(Turn::from_wire(&row, TurnStatus::Running), now, out);
+        }
+        self.refresh_extensions(out);
+        self.read_repair(now, false, data["resume"].is_object(), out);
+    }
+
+    pub(crate) fn refresh_extensions(&mut self, out: &mut Update) {
+        self.model_revision = self.model_revision.wrapping_add(1);
+        self.send(
+            out,
+            SessionRequest::RefreshModel {
+                revision: self.model_revision,
+            },
+        );
+        self.send(out, SessionRequest::Slashes);
+    }
+
+    pub(crate) fn action(&mut self, action: SessionMsg, out: &mut Update) {
+        match action {
+            SessionMsg::SetDraft(draft) => {
+                self.draft = draft;
+                self.history.finish_recall();
+            }
+            SessionMsg::ClearDraft => {
+                self.draft = Draft::default();
+                self.history.finish_recall();
+            }
+            SessionMsg::HistoryPrevious => {
+                if self.draft.text.is_empty()
+                    && self.history.index().is_none()
+                    && !self.queue.rows.is_empty()
+                {
+                    self.queue_action(QueueMsg::Edit(None), out);
+                } else if self.history_enabled() {
+                    self.history.previous(&mut self.draft);
+                }
+            }
+            SessionMsg::HistoryNext => {
+                if self.history_enabled() {
+                    self.history.next(&mut self.draft);
+                }
+            }
+            SessionMsg::SetSaveableCommands(commands) => self.history.saveable = commands,
+            SessionMsg::RememberInput(text) => {
+                if self.history_enabled() {
+                    self.history.remember(&text);
+                }
+            }
+            SessionMsg::Metadata(data) => self.metadata(&data),
+            SessionMsg::Queue(msg) => self.queue_action(msg, out),
+            SessionMsg::Submit { client_id, now_ms } => self.submit(client_id, now_ms, out),
+            SessionMsg::Cancel { now_ms } => self.cancel(now_ms, out),
+            SessionMsg::RestoreOwnedQueue => {
+                let before = self.queue.rows.clone();
+                let commands = self.queue.restore_owned(&mut self.draft);
+                self.remember_deletes(&before, &commands);
+                self.send_queue(commands, out);
+            }
+            SessionMsg::ReadOlder => {
+                if self.has_older && !self.reading_older {
+                    self.reading_older = true;
+                    self.send(
+                        out,
+                        SessionRequest::History {
+                            offset: self.offset,
+                            limit: HISTORY_PAGE_SIZE,
+                        },
+                    );
+                }
+            }
+            SessionMsg::View(msg) => self.view(msg, out),
+            SessionMsg::RequestRepair { now_ms } => self.request_repair(now_ms, false, out),
+        }
+        out.repaint = true;
+    }
+
+    fn queue_action(&mut self, msg: QueueMsg, out: &mut Update) {
+        let durable = matches!(
+            msg,
+            QueueMsg::ToggleDelivery(_)
+                | QueueMsg::SendNow
+                | QueueMsg::Edit(_)
+                | QueueMsg::EditSelected
+                | QueueMsg::DeleteSelected { .. }
+        );
+        let before = durable.then(|| self.queue.rows.clone());
+        let commands = self.queue.update(msg, &mut self.draft);
+        if let Some(before) = before {
+            self.remember_deletes(&before, &commands);
+            for command in &commands {
+                for row in &before {
+                    if let Some(id) = row.turn_id.as_deref()
+                        && (matches!(command, QueueCommand::Deliver { turn_id, .. } if turn_id == id)
+                            || matches!(command, QueueCommand::SendNow))
+                    {
+                        self.queue_delivery.insert(id.into(), row.delivery);
+                    }
+                }
+            }
+        }
+        self.send_queue(commands, out);
+    }
+
+    fn remember_deletes(&mut self, before: &[QueueRow], commands: &[QueueCommand]) {
+        for command in commands {
+            if let QueueCommand::Delete(id) = command
+                && let Some((index, row)) = before
+                    .iter()
+                    .enumerate()
+                    .find(|(_, row)| row.turn_id.as_ref() == Some(id))
+            {
+                self.queue_deletes.insert(id.clone(), (index, row.clone()));
+                self.queue.remove(id);
+            }
+        }
+    }
+
+    fn submit(&mut self, client_id: String, now: u64, out: &mut Update) {
+        if !self.draft.is_dirty() || client_id.is_empty() {
+            return;
+        }
+        if self.cancelling() {
+            self.notice = Some("Wait for the cancel to finish.".into());
+            return;
+        }
+        if self.queue.duplicate(&self.draft, now) {
+            self.notice = Some("This message is already queued.".into());
+            return;
+        }
+        let draft = std::mem::take(&mut self.draft);
+        self.history.finish_recall();
+        if self.history_enabled() {
+            self.history.remember(&draft.text);
+        }
+        let command = self.is_command(&draft.text);
+        let row = QueueRow {
+            client_id: Some(client_id.clone()),
+            draft,
+            owned: true,
+            awaiting_ack: true,
+            command,
+            created_ms: Some(now),
+            ..QueueRow::default()
+        };
+        self.queue.remember_owner(&client_id);
+        if self.active_turn.is_some() || !self.queue.rows.is_empty() || self.queue.paused.is_some()
+        {
+            self.queue.enqueue_local(row.clone());
+        } else {
+            let turn = Turn {
+                client_id: Some(client_id),
+                request: row.draft.text.clone(),
+                attachments: row.draft.attachments.clone(),
+                request_kind: command.then(|| "slash".into()),
+                ..Turn::default()
+            };
+            self.start_local(turn, now);
+        }
+        self.send(
+            out,
+            SessionRequest::Submit {
+                row: Box::new(row),
+                attempt: 0,
+            },
+        );
+    }
+
+    fn is_command(&self, text: &str) -> bool {
+        let trimmed = text.trim_start();
+        let token = trimmed.split_whitespace().next().unwrap_or_default();
+        let bash = trimmed
+            .strip_prefix('!')
+            .is_some_and(|tail| !tail.trim_start_matches('&').trim().is_empty());
+        bash || array(&self.slashes["commands"]).iter().any(|command| {
+            command["name"]
+                .as_str()
+                .is_some_and(|name| token == name || token.strip_prefix('/') == Some(name))
+        })
+    }
+
+    fn start_local(&mut self, turn: Turn, now: u64) {
+        self.generation = self.generation.wrapping_add(1);
+        self.text = TextBlocks::default();
+        self.active_turn = Some(ActiveTurn {
+            turn,
+            generation: self.generation,
+            local_started_ms: now,
+            ..ActiveTurn::default()
+        });
+    }
+
+    fn start(&mut self, mut turn: Turn, now: u64, out: &mut Update) {
+        let Some(id) = turn.id.clone() else {
+            return;
+        };
+        if self.turns.iter().any(|t| t.id.as_deref() == Some(&id))
+            || self
+                .pending
+                .iter()
+                .any(|p| p.turn.id.as_deref() == Some(&id))
+        {
+            return;
+        }
+        let cid = turn.client_id.clone();
+        if let Some(row) = self.queue.remove_for_start(&id, cid.as_deref()) {
+            if turn.request.is_empty() {
+                turn.request = row.draft.text;
+            }
+            if turn.attachments.is_empty() {
+                turn.attachments = row.draft.attachments;
+            }
+            if row.command {
+                turn.request_kind = Some("slash".into());
+            }
+        }
+        if self.queue.is_retracted(cid.as_deref()) {
+            self.send(
+                out,
+                SessionRequest::Cancel {
+                    turn_id: id,
+                    generation: 0,
+                },
+            );
+            return;
+        }
+        if let Some(active) = &mut self.active_turn {
+            if active.turn.matches(Some(&id), cid.as_deref()) {
+                active.turn.merge(turn);
+                if active.needs_cancel {
+                    active.needs_cancel = false;
+                    let generation = active.generation;
+                    self.send(
+                        out,
+                        SessionRequest::Cancel {
+                            turn_id: id,
+                            generation,
+                        },
+                    );
+                }
+            } else if !self
+                .deferred_starts
+                .iter()
+                .any(|started| started.id.as_deref() == Some(&id))
+            {
+                self.deferred_starts.push_back(turn);
+            }
+        } else {
+            self.start_local(turn, now);
+        }
+    }
+
+    fn cancel(&mut self, now: u64, out: &mut Update) {
+        let Some(active) = &mut self.active_turn else {
+            return;
+        };
+        if active.cancelling_since_ms.is_some() {
+            return;
+        }
+        active.cancelling_since_ms = Some(now);
+        let generation = active.generation;
+        if let Some(id) = active.turn.id.clone() {
+            self.send(
+                out,
+                SessionRequest::Cancel {
+                    turn_id: id,
+                    generation,
+                },
+            );
+        } else {
+            active.needs_cancel = true;
+        }
+    }
+
+    pub(crate) fn accepts(&mut self, event: &Event, now: u64) -> bool {
+        self.last_stream_ms = Some(now);
+        if matches!(event.action, EventAction::Ready(_)) || event.rewind {
+            if let Some(cursor) = event.cursor {
+                self.cursor = cursor;
+            }
+        } else if let Some(seq) = event.seq {
+            if seq <= self.cursor {
+                return false;
+            }
+            self.cursor = seq;
+        }
+        true
+    }
+
+    pub(crate) fn event(
+        &mut self,
+        action: EventAction,
+        seq: Option<i64>,
+        rewind: bool,
+        now: u64,
+        out: &mut Update,
+    ) {
+        match action {
+            EventAction::Ready(data) => self.ready(&data, rewind, now, out),
+            EventAction::Elided { turn_id } => {
+                self.text = TextBlocks::default();
+                self.tasks.ready(&self.id, &Value::Null, rewind);
+                self.request_repair(now, rewind, out);
+                if let Some(active) = &self.active_turn
+                    && let Some(tid) = active.turn.id.as_ref()
+                    && turn_id.as_ref() == Some(tid)
+                {
+                    self.send(
+                        out,
+                        SessionRequest::Turn {
+                            turn_id: tid.clone(),
+                            purpose: TurnRead::Trace {
+                                generation: active.generation,
+                            },
+                        },
+                    );
+                }
+            }
+            EventAction::TurnStarted(data) => {
+                self.start(Turn::from_wire(&data, TurnStatus::Running), now, out)
+            }
+            EventAction::TurnTerminal { data, status } => {
+                self.terminal(Turn::from_wire(&data, status), now, out)
+            }
+            EventAction::Queued(data) => self.queued(&data, out),
+            EventAction::QueueRemoved {
+                turn_id,
+                data,
+                restore,
+            } => {
+                self.queue_deletes.remove(&turn_id);
+                if let Some(mut row) = self.queue.remove(&turn_id)
+                    && restore
+                {
+                    if let Some(text) = data["request"].as_str().filter(|s| !s.is_empty())
+                        && row.draft.pastes.is_empty()
+                    {
+                        row.draft.text = text.into();
+                    }
+                    let attachments = array(&data["attachments"]);
+                    if !attachments.is_empty() {
+                        row.draft.attachments = attachments;
+                    }
+                    self.draft.append(row.draft);
+                }
+            }
+            EventAction::QueueMoved(order) => self.queue.remote_order(&order),
+            EventAction::QueuePaused(marker) => self.queue.paused = marker,
+            EventAction::Activity {
+                turn_id,
+                position,
+                delta,
+                metadata,
+            } => {
+                self.turn_metadata(&metadata);
+                if let Some(active) = &mut self.active_turn
+                    && (turn_id.is_none() || active.turn.id.as_ref() == turn_id.as_ref())
+                    && let Some(chunk) = self.text.apply(delta)
+                {
+                    active.trace.apply(position, chunk);
+                }
+            }
+            EventAction::AttachmentWords { turn_id } => {
+                let seq = seq.unwrap_or_default();
+                self.attachment_requests.insert(turn_id.clone(), seq);
+                self.send(out, SessionRequest::AttachmentWords { turn_id, seq });
+            }
+            EventAction::Team(data) => self.team.apply(&data),
+            EventAction::Task { ended, data } => {
+                if let Some(seq) = seq {
+                    self.tasks.apply(&self.id, seq, ended, data);
+                }
+            }
+            EventAction::View(msg) => self.view(msg, out),
+            EventAction::Model(model) => {
+                self.model_revision = self.model_revision.wrapping_add(1);
+                self.model = model["provider"]
+                    .as_str()
+                    .zip(model["model"].as_str())
+                    .map(|_| model.clone());
+            }
+            EventAction::AgentName(name) => self.summary.agent_name = name.unwrap_or_default(),
+            EventAction::Goal(goal) => self.goal = goal,
+            EventAction::ProviderLimits(provider) => {
+                let provider =
+                    provider.or_else(|| self.model.as_ref().and_then(|m| string(&m["provider"])));
+                if let Some(provider) = provider {
+                    self.provider_limits.remove(&provider);
+                    let revision = self.limits_revision.entry(provider.clone()).or_default();
+                    *revision = revision.wrapping_add(1);
+                    let revision = *revision;
+                    self.send(out, SessionRequest::ProviderLimits { provider, revision });
+                }
+            }
+            EventAction::Metadata(data) => self.turn_metadata(&data),
+            EventAction::Unknown
+            | EventAction::Title { .. }
+            | EventAction::Deleted
+            | EventAction::Reload(_)
+            | EventAction::Notice(_) => return,
+        }
+        out.repaint = true;
+    }
+
+    fn turn_metadata(&mut self, data: &Value) {
+        let Some(id) = data["turn_id"].as_str() else {
+            return;
+        };
+        let next = Turn::from_wire(data, TurnStatus::Running);
+        if let Some(active) = &mut self.active_turn
+            && active.turn.id.as_deref() == Some(id)
+        {
+            active.turn.merge(next);
+        } else if let Some(turn) = self.turns.iter_mut().find(|t| t.id.as_deref() == Some(id)) {
+            turn.merge(next);
+        }
+    }
+
+    fn queued(&mut self, data: &Value, out: &mut Update) {
+        let row = QueueRow::from_wire(data);
+        if self.active_turn.as_ref().is_some_and(|a| {
+            a.turn
+                .matches(row.turn_id.as_deref(), row.client_id.as_deref())
+        }) || self
+            .turns
+            .iter()
+            .any(|t| t.matches(row.turn_id.as_deref(), row.client_id.as_deref()))
+            || self.pending.iter().any(|p| {
+                p.turn
+                    .matches(row.turn_id.as_deref(), row.client_id.as_deref())
+            })
+        {
+            return;
+        }
+        if let Some(command) = self.queue.upsert(data) {
+            self.send_queue([command], out);
+        }
+    }
+
+    fn view(&mut self, msg: ViewMsg, out: &mut Update) {
+        if let Some((id, since)) = self.views.apply(msg) {
+            self.send(
+                out,
+                SessionRequest::View {
+                    id,
+                    since,
+                    revision: self.views.revision,
+                },
+            );
+        }
+    }
+
+    fn ready(&mut self, data: &Value, rewind: bool, now: u64, out: &mut Update) {
+        self.team.ready(data);
+        self.tasks.ready(&self.id, data, rewind);
+        if let Some(name) = string(&data["agent_name"]) {
+            self.summary.agent_name = name;
+        }
+        if let Some(goal) = string(&data["goal"]) {
+            self.goal = Some(goal);
+        }
+        if rewind {
+            self.text = TextBlocks::default();
+            self.request_repair(now, true, out);
+        } else if self.active_turn.is_none() && data["is_live"] == true {
+            if let Some(id) = data["current_turn_id"].as_str() {
+                self.request_repair(now, false, out);
+                self.send(
+                    out,
+                    SessionRequest::Turn {
+                        turn_id: id.into(),
+                        purpose: TurnRead::Probe { generation: 0 },
+                    },
+                );
+            }
+        } else if let Some(active) = &mut self.active_turn
+            && let Some(turn_id) = active.turn.id.clone()
+        {
+            let confirmed = data["is_live"] == true && data["current_turn_id"] == turn_id;
+            if !confirmed
+                && active
+                    .last_probe_ms
+                    .is_none_or(|last| now.saturating_sub(last) >= PROBE_SPACING_MS)
+            {
+                active.last_probe_ms = Some(now);
+                let generation = active.generation;
+                self.send(
+                    out,
+                    SessionRequest::Turn {
+                        turn_id,
+                        purpose: TurnRead::Probe { generation },
+                    },
+                );
+            }
+        }
+    }
+
+    fn terminal(&mut self, turn: Turn, now: u64, out: &mut Update) {
+        let Some(id) = turn.id.clone() else {
+            return;
+        };
+        self.queue.remove(&id);
+        if let Some(active) = &self.active_turn
+            && active.turn.matches(Some(&id), turn.client_id.as_deref())
+        {
+            let active = self.active_turn.take().unwrap();
+            let mut settled = active.turn;
+            settled.trace = active.trace.entries();
+            settled.merge(turn);
+            let generation = active.generation;
+            if settled.content.is_empty()
+                && matches!(settled.status, TurnStatus::Completed | TurnStatus::Failed)
+            {
+                self.pending.push_back(PendingTerminal {
+                    turn: settled,
+                    generation,
+                    deadline: now.saturating_add(TERMINAL_GRACE_MS),
+                });
+                self.send(
+                    out,
+                    SessionRequest::Turn {
+                        turn_id: id,
+                        purpose: TurnRead::Terminal { generation },
+                    },
+                );
+            } else {
+                self.commit_turn(settled);
+            }
+            self.text = TextBlocks::default();
+            if let Some(next) = self.deferred_starts.pop_front() {
+                self.start(next, now, out);
+            }
+            return;
+        }
+        if let Some(index) = self
+            .pending
+            .iter()
+            .position(|p| p.turn.id.as_deref() == Some(&id))
+        {
+            let pending = &mut self.pending[index];
+            pending.turn.merge(turn);
+            if !pending.turn.content.is_empty() {
+                let pending = self.pending.remove(index).unwrap();
+                self.commit_turn(pending.turn);
+            }
+            return;
+        }
+        if let Some(index) = self
+            .deferred_starts
+            .iter()
+            .position(|t| t.id.as_deref() == Some(&id))
+        {
+            let mut deferred = self.deferred_starts.remove(index).unwrap();
+            deferred.merge(turn);
+            self.commit_turn(deferred);
+        } else if !turn.request.is_empty()
+            || !turn.content.is_empty()
+            || self.turns.iter().any(|t| t.id.as_deref() == Some(&id))
+        {
+            self.commit_turn(turn);
+        } else {
+            self.send(
+                out,
+                SessionRequest::Turn {
+                    turn_id: id,
+                    purpose: TurnRead::Terminal { generation: 0 },
+                },
+            );
+        }
+    }
+
+    fn commit_turn(&mut self, mut turn: Turn) {
+        let Some(id) = turn.id.as_deref() else {
+            return;
+        };
+        if let Some((_, words)) = self.attachment_words.get(id) {
+            merge_words(&mut turn.attachments, words);
+        }
+        if let Some(old) = self.turns.iter_mut().find(|t| t.id.as_deref() == Some(id)) {
+            old.merge(turn);
+            old.finish_content();
+        } else {
+            turn.finish_content();
+            self.turns.push(turn);
+        }
+        self.turns.sort_by_key(|t| {
+            (
+                t.position.unwrap_or(u64::MAX),
+                t.created_ms.unwrap_or(u64::MAX),
+            )
+        });
+    }
+
+    fn request_repair(&mut self, now: u64, rewind: bool, out: &mut Update) {
+        self.read_repair(now, rewind, false, out);
+    }
+
+    fn read_repair(&mut self, now: u64, rewind: bool, bootstrap: bool, out: &mut Update) {
+        self.repairs_rewind |= rewind;
+        if self.repair_in_flight.is_some() {
+            if rewind {
+                self.repair_requested_at = Some(now);
+            }
+            return;
+        }
+        self.repair_token = self.repair_token.wrapping_add(1);
+        self.repair_in_flight = Some(self.repair_token);
+        self.repair_requested_at = None;
+        let baseline = RepairBaseline {
+            token: self.repair_token,
+            bootstrap,
+            cursor: self.cursor,
+            queue: self.queue.revision,
+            views: self.views.revision,
+            task_seq: self.tasks.seq,
+            turn: self.active_turn.as_ref().map(|a| a.generation),
+        };
+        self.send(out, SessionRequest::Repair(baseline));
+    }
+
+    fn read_history(&mut self, page: &Value, older: bool) {
+        if !page["turns"].is_array() {
+            return;
+        }
+        let rows = array(&page["turns"]);
+        let texts = rows
+            .iter()
+            .filter(|row| row["request_kind"] != "council")
+            .filter_map(|row| row["request"].as_str().filter(|s| !s.is_empty()));
+        if self.history_enabled() {
+            if older {
+                self.history.prepend(texts);
+            } else if !self.history_loaded {
+                if self.history.entries().is_empty() {
+                    self.history.hydrate(texts);
+                } else {
+                    self.history.prepend(texts);
+                }
+                self.history_loaded = true;
+            }
+        }
+        if older || !self.history_loaded || self.offset == 0 {
+            self.has_older = page["has_more"] == true;
+            self.offset = page["offset"]
+                .as_u64()
+                .unwrap_or_default()
+                .saturating_add(rows.len() as u64);
+        }
+        for row in rows {
+            let status = TurnStatus::from_wire(&row["status"]).unwrap_or(TurnStatus::Completed);
+            if status.is_terminal() {
+                self.commit_turn(Turn::from_wire(&row, status));
+            }
+        }
+    }
+
+    fn repair(
+        &mut self,
+        base: RepairBaseline,
+        result: Result<Value, String>,
+        now: u64,
+        out: &mut Update,
+    ) {
+        if self.repair_in_flight != Some(base.token) {
+            return;
+        }
+        self.repair_in_flight = None;
+        if let Ok(data) = result {
+            self.read_history(&data["history"], false);
+            let ready = &data["ready"];
+            if self.cursor <= base.cursor && !ready.is_null() {
+                self.team.ready(ready);
+                if let Some(name) = string(&ready["agent_name"]) {
+                    self.summary.agent_name = name;
+                }
+                if let Some(goal) = string(&ready["goal"]) {
+                    self.goal = Some(goal);
+                }
+            }
+            if self.tasks.seq == base.task_seq && !ready.is_null() {
+                self.tasks.ready(&self.id, ready, self.repairs_rewind);
+            }
+            if data["queue"]["turns"].is_array() {
+                if self.queue.revision == base.queue {
+                    self.queue.paused = present(&data["queue"]["queue_paused"]);
+                }
+                let rows = array(&data["queue"]["turns"])
+                    .into_iter()
+                    .filter(|row| {
+                        let id = row["turn_id"].as_str().or_else(|| row["id"].as_str());
+                        !self
+                            .turns
+                            .iter()
+                            .any(|turn| id.is_some() && turn.id.as_deref() == id)
+                            && !self.active_turn.as_ref().is_some_and(|active| {
+                                active.turn.matches(id, row["idempotency_key"].as_str())
+                            })
+                    })
+                    .collect::<Vec<_>>();
+                let commands = self.queue.repair(&rows, base.queue);
+                self.send_queue(commands, out);
+            }
+            if data["live"].is_array() && data["input"].is_array() {
+                self.views
+                    .repair(&array(&data["live"]), &array(&data["input"]), base.views);
+            }
+            if let Some(active) = &self.active_turn
+                && base.turn == Some(active.generation)
+                && let Some(id) = active.turn.id.clone()
+            {
+                let purpose = if ready["is_live"] == true && ready["current_turn_id"] == id {
+                    TurnRead::Trace {
+                        generation: active.generation,
+                    }
+                } else {
+                    TurnRead::Probe {
+                        generation: active.generation,
+                    }
+                };
+                if self.repairs_rewind {
+                    self.send(
+                        out,
+                        SessionRequest::Turn {
+                            turn_id: id,
+                            purpose,
+                        },
+                    );
+                }
+            }
+            self.repairs_rewind = false;
+        } else {
+            self.repair_requested_at = Some(now.saturating_add(REPAIR_RETRY_MS));
+        }
+        out.repaint = true;
+    }
+
+    pub(crate) fn tick(&mut self, now: u64, out: &mut Update) {
+        if self.repair_requested_at.is_some_and(|at| now >= at) && self.repair_in_flight.is_none() {
+            self.request_repair(now, false, out);
+        }
+        let mut i = 0;
+        while i < self.pending.len() {
+            if now >= self.pending[i].deadline {
+                let pending = self.pending.remove(i).unwrap();
+                self.commit_turn(pending.turn);
+                out.repaint = true;
+            } else {
+                i += 1;
+            }
+        }
+        if let Some(active) = &mut self.active_turn
+            && let Some(id) = active.turn.id.clone()
+        {
+            let generation = active.generation;
+            if let Some(since) = active.cancelling_since_ms {
+                if now.saturating_sub(since) >= CANCEL_RETRY_MS {
+                    active.cancelling_since_ms = Some(now);
+                    self.send(
+                        out,
+                        SessionRequest::Cancel {
+                            turn_id: id,
+                            generation,
+                        },
+                    );
+                }
+            } else if now.saturating_sub(active.local_started_ms) >= PROBE_ARM_MS
+                && self
+                    .last_stream_ms
+                    .is_none_or(|last| now.saturating_sub(last) >= STREAM_SILENCE_MS)
+                && active
+                    .last_probe_ms
+                    .is_none_or(|last| now.saturating_sub(last) >= PROBE_SPACING_MS)
+            {
+                active.last_probe_ms = Some(now);
+                self.send(
+                    out,
+                    SessionRequest::Turn {
+                        turn_id: id,
+                        purpose: TurnRead::Probe { generation },
+                    },
+                );
+            }
+        }
+    }
+
+    pub(crate) fn response(
+        &mut self,
+        request: SessionRequest,
+        result: Result<Value, String>,
+        now: u64,
+        out: &mut Update,
+    ) {
+        match request {
+            SessionRequest::Repair(base) => self.repair(base, result, now, out),
+            SessionRequest::History { .. } => {
+                self.reading_older = false;
+                if let Ok(page) = result {
+                    self.read_history(&page, true);
+                }
+            }
+            SessionRequest::Submit { row, attempt } => {
+                self.submitted(*row, attempt, result, now, out)
+            }
+            SessionRequest::Queue(command) => self.queue_response(command, result, now, out),
+            SessionRequest::Cancel {
+                turn_id,
+                generation,
+            } => {
+                let matches = self.active_turn.as_ref().is_some_and(|active| {
+                    active.generation == generation && active.turn.id.as_deref() == Some(&turn_id)
+                });
+                if matches {
+                    match result {
+                        Ok(data)
+                            if data["status"] == "cancelling" || data["status"] == "deleted" =>
+                        {
+                            let row = json!({"turn_id":turn_id});
+                            self.terminal(Turn::from_wire(&row, TurnStatus::Cancelled), now, out);
+                            let before = self.queue.rows.clone();
+                            let commands = self.queue.restore_owned(&mut self.draft);
+                            self.remember_deletes(&before, &commands);
+                            self.send_queue(commands, out);
+                        }
+                        Ok(data) if data["accepted"] == false => {
+                            if let Some(active) = &mut self.active_turn {
+                                active.cancelling_since_ms = None;
+                            }
+                            self.notice = Some("The turn could not be cancelled.".into());
+                            self.send(
+                                out,
+                                SessionRequest::Turn {
+                                    turn_id,
+                                    purpose: TurnRead::Probe { generation },
+                                },
+                            );
+                        }
+                        _ => {} // A transport failure leaves the cancel retry armed.
+                    }
+                }
+            }
+            SessionRequest::Turn { turn_id, purpose } => {
+                self.turn_read(&turn_id, purpose, result, now, out)
+            }
+            SessionRequest::AttachmentWords { turn_id, seq } => {
+                if self.attachment_requests.get(&turn_id) == Some(&seq)
+                    && let Ok(data) = result
+                {
+                    let words = array(&data["attachments"]);
+                    self.attachment_words
+                        .insert(turn_id.clone(), (seq, words.clone()));
+                    self.attachment_requests.remove(&turn_id);
+                    if let Some(active) = &mut self.active_turn
+                        && active.turn.id.as_deref() == Some(&turn_id)
+                    {
+                        merge_words(&mut active.turn.attachments, &words);
+                    }
+                    if let Some(turn) = self
+                        .turns
+                        .iter_mut()
+                        .find(|t| t.id.as_deref() == Some(&turn_id))
+                    {
+                        merge_words(&mut turn.attachments, &words);
+                    }
+                    if let Some(row) = self
+                        .queue
+                        .rows
+                        .iter_mut()
+                        .find(|t| t.turn_id.as_deref() == Some(&turn_id))
+                    {
+                        merge_words(&mut row.draft.attachments, &words);
+                    }
+                }
+            }
+            SessionRequest::View { id, revision, .. } => {
+                if revision == self.views.revision
+                    && self.views.live.contains_key(&id)
+                    && let Ok(mut data) = result
+                {
+                    if data.is_object() && data["view_id"].is_null() {
+                        data["view_id"] = json!(id);
+                    }
+                    self.views.apply(ViewMsg::Open {
+                        kind: "live".into(),
+                        data,
+                    });
+                }
+            }
+            SessionRequest::ProviderLimits { provider, revision } => {
+                if self.limits_revision.get(&provider) == Some(&revision)
+                    && let Ok(data) = result
+                {
+                    self.provider_limits.insert(provider, data);
+                }
+            }
+            SessionRequest::RefreshModel { revision } => {
+                if revision == self.model_revision
+                    && let Ok(data) = result
+                {
+                    self.model = present(&data["model"]).or_else(|| present(&data["default"]));
+                }
+            }
+            SessionRequest::Slashes => {
+                if let Ok(data) = result {
+                    self.history.saveable = array(&data["commands"])
+                        .into_iter()
+                        .filter(|c| c["is_saveable"] == true || c["saveable"] == true)
+                        .filter_map(|c| string(&c["name"]))
+                        .map(|name| {
+                            if name.starts_with('/') {
+                                name
+                            } else {
+                                format!("/{name}")
+                            }
+                        })
+                        .collect();
+                    self.slashes = data;
+                }
+            }
+        }
+        out.repaint = true;
+    }
+
+    fn submitted(
+        &mut self,
+        mut row: QueueRow,
+        attempt: u8,
+        result: Result<Value, String>,
+        now: u64,
+        out: &mut Update,
+    ) {
+        let Some(cid) = row.client_id.clone() else {
+            return;
+        };
+        let direct = self
+            .active_turn
+            .as_ref()
+            .is_some_and(|a| a.turn.client_id.as_deref() == Some(&cid));
+        let Ok(mut data) = result else {
+            if self.queue.is_retracted(Some(&cid))
+                || self
+                    .turns
+                    .iter()
+                    .any(|t| t.client_id.as_deref() == Some(&cid))
+            {
+                return;
+            }
+            if attempt < 2 {
+                self.send(
+                    out,
+                    SessionRequest::Submit {
+                        row: Box::new(row),
+                        attempt: attempt + 1,
+                    },
+                );
+            } else if direct {
+                self.active_turn = None;
+                if !self.draft.is_dirty() {
+                    self.draft = row.draft;
+                } else {
+                    self.draft.append(row.draft);
+                }
+                self.notice = Some("The gateway did not accept the message.".into());
+            } else if let Some(found) = self
+                .queue
+                .rows
+                .iter_mut()
+                .find(|r| r.client_id.as_deref() == Some(&cid))
+            {
+                found.awaiting_ack = false;
+                self.notice = Some("The message is still queued in this client.".into());
+            }
+            return;
+        };
+        if !data.is_object() {
+            return;
+        }
+        if data["idempotency_key"].is_null() {
+            data["idempotency_key"] = json!(cid);
+        }
+        let status = TurnStatus::from_wire(&data["status"]).unwrap_or(TurnStatus::Running);
+        match status {
+            TurnStatus::Running => self.start(Turn::from_wire(&data, status), now, out),
+            TurnStatus::Queued => {
+                if direct
+                    && self
+                        .active_turn
+                        .as_ref()
+                        .is_some_and(|a| a.turn.id.is_none())
+                {
+                    self.active_turn = None;
+                    row.awaiting_ack = true;
+                    self.queue.enqueue_local(row);
+                }
+                self.queued(&data, out);
+            }
+            _ => self.terminal(Turn::from_wire(&data, status), now, out),
+        }
+    }
+
+    fn queue_response(
+        &mut self,
+        command: QueueCommand,
+        result: Result<Value, String>,
+        now: u64,
+        out: &mut Update,
+    ) {
+        let failed = !result.as_ref().is_ok_and(|data| data["accepted"] != false);
+        match command {
+            QueueCommand::Delete(id) => {
+                if let Some((position, row)) = self.queue_deletes.remove(&id)
+                    && failed
+                {
+                    let terminal = result.as_ref().is_ok_and(|data| {
+                        matches!(
+                            data["turn_status"].as_str(),
+                            Some(
+                                "running"
+                                    | "completed"
+                                    | "failed"
+                                    | "cancelled"
+                                    | "sent"
+                                    | "deleted"
+                            )
+                        )
+                    });
+                    if !terminal {
+                        self.queue.refuse_delete(&id);
+                        self.queue
+                            .rows
+                            .insert(position.min(self.queue.rows.len()), row);
+                    }
+                }
+            }
+            QueueCommand::Deliver { turn_id, delivery } => {
+                if let Some(old) = self.queue_delivery.remove(&turn_id)
+                    && failed
+                    && let Some(row) = self.queue.rows.iter_mut().find(|row| {
+                        row.turn_id.as_deref() == Some(&turn_id) && row.delivery == delivery
+                    })
+                {
+                    row.delivery = old;
+                }
+            }
+            QueueCommand::Move { .. } if failed => self.request_repair(now, false, out),
+            QueueCommand::SendNow if failed => {
+                for row in &mut self.queue.rows {
+                    if let Some(old) = row
+                        .turn_id
+                        .as_deref()
+                        .and_then(|id| self.queue_delivery.remove(id))
+                    {
+                        row.delivery = old;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn turn_read(
+        &mut self,
+        id: &str,
+        purpose: TurnRead,
+        result: Result<Value, String>,
+        now: u64,
+        out: &mut Update,
+    ) {
+        let Ok(data) = result else {
+            return;
+        };
+        match purpose {
+            TurnRead::Trace { generation } => {
+                if let Some(active) = &mut self.active_turn
+                    && active.generation == generation
+                    && active.turn.id.as_deref() == Some(id)
+                {
+                    active
+                        .trace
+                        .repair(resume(&array(&data["iterations"]), false));
+                }
+            }
+            TurnRead::Probe { generation } => {
+                if generation != 0
+                    && !self.active_turn.as_ref().is_some_and(|a| {
+                        a.generation == generation && a.turn.id.as_deref() == Some(id)
+                    })
+                {
+                    return;
+                }
+                if let Some(status) = TurnStatus::from_wire(&data["status"]) {
+                    let turn = Turn::from_wire(&data, status);
+                    if status.is_terminal() {
+                        self.terminal(turn, now, out);
+                    } else if status == TurnStatus::Running && generation == 0 {
+                        self.start(turn, now, out);
+                    }
+                }
+            }
+            TurnRead::Terminal { generation } => {
+                let Some(status) =
+                    TurnStatus::from_wire(&data["status"]).filter(|s| s.is_terminal())
+                else {
+                    return;
+                };
+                let row = Turn::from_wire(&data, status);
+                if let Some(index) = self
+                    .pending
+                    .iter()
+                    .position(|p| p.generation == generation && p.turn.id.as_deref() == Some(id))
+                {
+                    let mut pending = self.pending.remove(index).unwrap();
+                    let trace = pending.turn.trace.clone();
+                    pending.turn.merge(row);
+                    if !covers_trace(&pending.turn.trace, &trace) {
+                        pending.turn.trace = trace;
+                    }
+                    self.commit_turn(pending.turn);
+                } else {
+                    self.commit_turn(row);
+                }
+            }
+        }
+    }
+}
+
+fn merge_words(attachments: &mut [Value], words: &[Value]) {
+    for row in attachments {
+        if let Some(next) = words
+            .iter()
+            .find(|w| !w["id"].is_null() && w["id"] == row["id"])
+            && let (Some(row), Some(next)) = (row.as_object_mut(), next.as_object())
+        {
+            row.extend(next.clone());
+        }
+    }
+}
