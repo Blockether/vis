@@ -10,6 +10,7 @@ mod find;
 mod model;
 mod paint;
 mod prose;
+pub mod rich;
 mod scroll;
 mod selection;
 

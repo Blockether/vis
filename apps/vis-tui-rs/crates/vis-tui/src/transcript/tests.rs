@@ -347,13 +347,28 @@ fn reference_bubble_grids() {
                 .draw(|frame| {
                     let a = frame.area();
                     let b = frame.buffer_mut();
-                    let rows = bubble::layout(&bubble, cols, &folds, answer_band);
                     let mut p = Painter::new(a, b, &palette);
                     for y in 0..usize::from(a.height) {
                         p.fill(0, y, usize::from(a.width), PAPER);
                     }
-                    for (i, row) in rows.iter().enumerate() {
-                        p.row(1, i + 2, row);
+                    if let Some(rows) =
+                        super::rich::layout(&input["block"], cols, &Default::default())
+                    {
+                        assert_eq!(rows.len(), expected.rows);
+                        for (i, row) in rows.iter().enumerate() {
+                            Painter::new(a, b, &palette).fill(
+                                0,
+                                i,
+                                2,
+                                vis_tui_text::Style::new("code-block-fg", "code-block-bg"),
+                            );
+                            row.render(Rect::new(2, i as u16, cols as u16, 1), b, &palette);
+                        }
+                    } else {
+                        let rows = bubble::layout(&bubble, cols, &folds, answer_band);
+                        for (i, row) in rows.iter().enumerate() {
+                            p.row(1, i + 2, row);
+                        }
                     }
                 })
                 .unwrap();
@@ -364,9 +379,10 @@ fn reference_bubble_grids() {
             if diff.is_empty() {
                 tally.0 += 1;
                 assert_grid(buffer, &file);
-            } else if theme.name == "blockether-dark" && name.ends_with("-36.json") {
+            } else if tally.2.len() < 7 {
                 let mut text = vec![format!(
-                    "{name}: {} cells differ; {:?}",
+                    "{}/{name}: {} cells differ; {:?}",
+                    theme.name,
                     diff.cells.len(),
                     diff.errors
                 )];

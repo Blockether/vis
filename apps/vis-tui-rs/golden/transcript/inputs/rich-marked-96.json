@@ -1,0 +1,12 @@
+{
+  "block":
+  {
+    "language": "clojure",
+    "marks": [41],
+    "start_line": 40,
+    "text": "(defn restore [sid]\n  (let [sid (read-manifest)]\n    (commit! sid)))",
+    "type": "code"
+  },
+  "id": "rich-marked",
+  "width": 96
+}

@@ -8,14 +8,32 @@
             [com.blockether.vis.tui.golden.grid :as grid]
             [com.blockether.vis.tui.interactions :as interactions]
             [com.blockether.vis.tui.render :as render]
+            [com.blockether.vis.tui.rich-activity-test :as rich]
             [com.blockether.vis.tui.shared-theme :as shared-theme]
             [com.blockether.vis.tui.theme :as theme]
             [com.blockether.vis.tui.virtual :as virtual])
   (:import [com.googlecode.lanterna.graphics TextGraphics]))
 
+(defn- rich-cases
+  []
+  (map (fn [[id block]]
+         {:id (str "rich-" id) :block block})
+       [["tally" @#'rich/tally] ["steps" @#'rich/steps] ["badges" @#'rich/badges]
+        ["compare" @#'rich/comparison] ["marked" @#'rich/code]
+        ["stacked"
+         (assoc @#'rich/comparison
+           :rows [{:label "actual" :text "false" :tone "error"}
+                  {:label "only in second argument" :text "abc" :tone "ok"}])]
+        ["wrapped"
+         (assoc @#'rich/code
+           :start-line 9
+           :marks [10]
+           :text (str "one\n" (apply str (repeat 120 "x")) "\nlast"))]]))
+
 (defn- cases
   []
-  (concat (for [[id entry]
+  (concat (rich-cases)
+          (for [[id entry]
                 [["git" #'blocks/git-fence-entry] ["value" #'blocks/plain-value-entry]
                  ["value-error" #'blocks/value-error-entry] ["cancelled" #'blocks/cancelled-entry]
                  ["timeout" #'blocks/timeout-entry] ["merged" #'blocks/merged-fences-entry]]]
@@ -87,6 +105,37 @@
                           opts)))
          (finally (.reset interactions/hit-map)))))
 
+(defn- paint-component
+  [block width opts]
+  (let [entries (#'render/activity-content-entries [block] (+ width 4) 0 "golden" false)]
+    (last
+      (:frames
+        (grid/capture! {:cols (+ width 4)
+                        :rows (count entries)
+                        :paint! (fn [{:keys [^TextGraphics g]}]
+                                  (doto g
+                                    (.setBackgroundColor theme/terminal-bg)
+                                    (.setForegroundColor theme/text-fg)
+                                    (.fill \space))
+                                  (doseq [[y {:keys [line meta]}] (map-indexed vector entries)]
+                                    (#'render/draw-bubble-row!
+                                     g
+                                     {:answer-start 0
+                                      :bg-color theme/terminal-bg
+                                      :btop 0
+                                      :bubble-w (+ width 2)
+                                      :bx 0
+                                      :fg-color theme/dialog-fg
+                                      :h-pad 2
+                                      :line-meta [meta]
+                                      :lines [line]
+                                      :lines-offset y
+                                      :viewport-top 0
+                                      :zone-bg theme/terminal-bg
+                                      :zone-fg theme/dialog-fg}
+                                     y)))}
+                       opts)))))
+
 (defn export!
   "Write the transcript grids and return their count."
   [out-dir]
@@ -110,7 +159,7 @@
                  width
                  widths
 
-                 {:keys [id] :as case}
+                 {:keys [id block] :as case}
                  cases
 
                  :let [name
@@ -122,13 +171,16 @@
                        opts
                        {:id (str theme-id "/" name)
                         :theme theme-id
-                        :source {:renderer "com.blockether.vis.tui.render/draw-chat-bubble!"
+                        :source {:renderer (if block
+                                             "com.blockether.vis.tui.render/draw-bubble-row!"
+                                             "com.blockether.vis.tui.render/draw-chat-bubble!")
                                  :input input}
                         :palette colors}]]
 
            (#'gallery/write-input!
             (io/file out-dir "inputs" (str name ".json"))
             (assoc case :width width))
-           (grid/write-grid! (io/file out-dir theme-id (str name ".json")) (paint case width opts)))
+           (grid/write-grid! (io/file out-dir theme-id (str name ".json"))
+                             (if block (paint-component block width opts) (paint case width opts))))
          (* (count ids) (count widths) (count cases))
          (finally (theme/apply-theme! previous)))))

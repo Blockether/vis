@@ -25,6 +25,7 @@ pub(super) struct Row {
     pub fill: Option<(usize, usize, Style)>,
     pub runs: Vec<(usize, StyledRun)>,
     pub hits: Vec<(usize, usize, Target)>,
+    pub component: Option<(usize, super::rich::ComponentRow)>,
 }
 
 impl Row {
@@ -33,6 +34,7 @@ impl Row {
             fill: None,
             runs: Vec::new(),
             hits: Vec::new(),
+            component: None,
         }
     }
 
@@ -72,7 +74,11 @@ impl Row {
                 col += w;
             }
         }
-        cells.concat().trim_end().to_owned()
+        if let Some((col, component)) = &self.component {
+            format!("{}{}", " ".repeat(*col), component.text().trim_end())
+        } else {
+            cells.concat().trim_end().to_owned()
+        }
     }
 }
 
@@ -92,14 +98,31 @@ impl<'a> Painter<'a> {
     }
 
     pub fn put(&mut self, col: usize, row: usize, text: &str, style: Style) {
+        self.put_colors(
+            col,
+            row,
+            text,
+            self.palette.color(style.fg).unwrap_or(Color::Reset),
+            self.palette.color(style.bg).unwrap_or(Color::Reset),
+            style,
+        );
+    }
+
+    pub fn put_colors(
+        &mut self,
+        col: usize,
+        row: usize,
+        text: &str,
+        fg: Color,
+        bg: Color,
+        style: Style,
+    ) {
         let Some(y) = u16::try_from(row)
             .ok()
             .filter(|y| (self.area.top()..self.area.bottom()).contains(y))
         else {
             return;
         };
-        let fg = self.palette.color(style.fg).unwrap_or(Color::Reset);
-        let bg = self.palette.color(style.bg).unwrap_or(Color::Reset);
         let mut mods = Modifier::empty();
         mods.set(Modifier::BOLD, style.bold);
         mods.set(Modifier::ITALIC, style.italic);
@@ -150,6 +173,9 @@ impl<'a> Painter<'a> {
         }
         for (col, run) in &row.runs {
             self.put(x + col, y, &run.text, run.style);
+        }
+        if let Some((col, component)) = &row.component {
+            component.paint(self, x + col, y, self.palette);
         }
     }
 }
