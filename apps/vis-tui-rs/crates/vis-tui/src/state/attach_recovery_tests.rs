@@ -205,7 +205,7 @@ fn last_queue_flight_keeps_one_trailing_read_for_new_mark() {
     );
 }
 #[test]
-fn quiet_live_turn_without_debt_does_not_issue_periodic_turn_reads() {
+fn quiet_live_turn_probes_by_id_after_stream_silence() {
     let mut app = open();
     attached(&mut app);
     push(
@@ -213,30 +213,30 @@ fn quiet_live_turn_without_debt_does_not_issue_periodic_turn_reads() {
         json!({"type":"turn.started","turn_id":"t","seq":6,"request":"Work"}),
         120,
     );
-    let mut count = 0;
-    for time in [60_000, 120_000, 180_000] {
-        count += app
-            .reduce(Message::Tick(time))
-            .effects
-            .iter()
-            .filter(|e| {
-                matches!(
-                    e,
-                    Effect::Session {
-                        request: SessionRequest::Turn {
-                            purpose: TurnRead::Probe { .. },
-                            ..
-                        },
-                        ..
-                    }
-                )
-            })
-            .count();
-    }
-    assert_eq!(
-        count, 0,
-        "canonical by-ID liveness reads without proof debt"
+    push(
+        &mut app,
+        json!({"type":"turn.progress","turn_id":"t","seq":7,"progress":"provider-call"}),
+        2_000,
     );
+    assert!(find_probe(&app.reduce(Message::Tick(16_999))).is_none());
+    let read = find_probe(&app.reduce(Message::Tick(17_000))).expect("quiet turn probe");
+    assert!(matches!(&read, SessionRequest::Turn { turn_id, .. } if turn_id == "t"));
+    reply(
+        &mut app,
+        read,
+        Ok(json!({"turn_id":"t","status":"running"})),
+        17_001,
+    );
+    assert!(find_probe(&app.reduce(Message::Tick(31_999))).is_none());
+    let read = find_probe(&app.reduce(Message::Tick(32_000))).expect("probe after one heartbeat");
+    reply(
+        &mut app,
+        read,
+        Ok(json!({"turn_id":"t","status":"completed","content":[]})),
+        32_001,
+    );
+    assert!(session(&app).active_turn.is_none());
+    assert!(find_probe(&app.reduce(Message::Tick(600_000))).is_none());
 }
 
 #[test]
@@ -351,10 +351,15 @@ fn slow_parked_read_is_not_dispatched_again_by_explicit_reattach() {
     let r = repair(&snapshot(&mut app, 2, cold(7)));
     let out = reply(&mut app, r, Ok(baseline(json!([]))), 701);
     let [first] = reads(&out).try_into().expect("one parked read");
-    let out = warm(&mut app, 3, 8);
+    let out = attach_snapshot(
+        &mut app,
+        3,
+        json!({"epoch":"same","seq":8,"reset":false,"missed":[],"turn":null}),
+        true,
+    );
     assert!(
         reads(&out).is_empty(),
-        "first read has not finished, but another issued for same ID"
+        "automatic attach does not repeat the read"
     );
     let late = reply(&mut app, first, Err("500".into()), 801);
     assert!(reads(&late).is_empty());
@@ -617,3 +622,148 @@ fn reopen_with_summary(app: &mut App, i: u64) -> Update {
 
 #[path = "attach_dispatch_tests.rs"]
 mod dispatch;
+
+#[test]
+fn a_cold_full_view_body_proves_its_elided_patch() {
+    let mut app = open();
+    attached(&mut app);
+    view_mark(&mut app, 6);
+    let read = repair(&snapshot(&mut app, 2, cold(7)));
+    let view =
+        json!({"view_id":"v","seq":6,"nodes":[{"id":"label","type":"plaintext","text":"Latest"}]});
+    let mut body = baseline(json!([]));
+    body["live"] = json!([view]);
+    let out = reply(&mut app, read, Ok(body), 701);
+    assert_eq!(session(&app).views.live["v"].data, view);
+    assert!(status(&out, ResumeStatus::Ready));
+    assert!(recover_view(&out).is_none());
+}
+
+#[test]
+fn an_active_stream_gap_needs_the_uncut_frame_in_its_snapshot() {
+    for truncated in [false, true] {
+        let mut app = open();
+        attached(&mut app);
+        let start = json!({"type":"turn.started","turn_id":"t","seq":6,"request":"Work"});
+        let completed = json!({"type":"iteration.completed","turn_id":"t","seq":7,"iteration":1,"thinking":"earlier","done":true});
+        push(&mut app, start.clone(), 600);
+        stub(&mut app, "iteration.completed", "t", 7);
+        let mut frame = cold(8);
+        frame["turn"] = json!({"turn_id":"t","iteration":1,"is_truncated":truncated,"frames":[start,completed]});
+        let read = repair(&snapshot(&mut app, 2, frame));
+        let out = reply(&mut app, read, Ok(baseline(json!([]))), 801);
+        assert_eq!(status(&out, ResumeStatus::Ready), !truncated);
+    }
+}
+
+#[test]
+fn a_partial_trace_does_not_spend_the_other_marks_proof() {
+    let mut app = open();
+    attached(&mut app);
+    let row = json!({"turn_id":"a","status":"completed","iteration_count":2,"content":[],"iterations":[{"position":1,"thinking":"first"}]});
+    history_rows(&mut app, json!([{"turn_id":"a","status":"completed"}]));
+    stub(&mut app, "iteration.completed", "a", 6);
+    let read = repair(&snapshot(&mut app, 2, cold(7)));
+    let out = reply(&mut app, read, Ok(baseline(json!([row]))), 701);
+    let [first] = reads(&out)
+        .try_into()
+        .expect("partial history is not trace proof");
+    reply(&mut app, first, Ok(row), 702);
+    assert_eq!(
+        reads(&warm(&mut app, 3, 8)).len(),
+        1,
+        "partial by-ID trace is not proof either"
+    );
+}
+
+#[test]
+fn explicit_attach_during_parked_read_keeps_one_trailing_retry() {
+    let mut app = open();
+    attached(&mut app);
+    history_rows(&mut app, json!([{"turn_id":"a","status":"completed"}]));
+    stub(&mut app, "iteration.completed", "a", 6);
+    let r = repair(&snapshot(&mut app, 2, cold(7)));
+    let [first] = reads(&reply(&mut app, r, Ok(baseline(json!([]))), 701))
+        .try_into()
+        .unwrap();
+    for i in 0..2 {
+        assert!(reads(&warm(&mut app, 3 + i, 8 + i)).is_empty());
+    }
+    let [again] = reads(&reply(&mut app, first, Err("500".into()), 901))
+        .try_into()
+        .expect("one trailing explicit attach");
+    assert!(reads(&reply(&mut app, again, Err("500".into()), 902)).is_empty());
+    let out = attach_snapshot(
+        &mut app,
+        5,
+        json!({"epoch":"same","seq":10,"reset":false,"missed":[],"turn":null}),
+        true,
+    );
+    assert!(reads(&out).is_empty());
+    let [last] = reads(&warm(&mut app, 6, 11))
+        .try_into()
+        .expect("third and last try");
+    reply(&mut app, last, Err("500".into()), 1101);
+    assert!(reads(&warm(&mut app, 7, 12)).is_empty());
+}
+
+#[test]
+fn a_successful_queue_flight_dispatches_one_trailing_read() {
+    let mut app = open();
+    attached(&mut app);
+    let first = repair(&stub(&mut app, "queue.paused", "unused", 6));
+    assert!(find_repair(&stub(&mut app, "queue.resumed", "unused", 7)).is_none());
+    assert!(find_repair(&stub(&mut app, "queue.paused", "unused", 8)).is_none());
+    let out = reply(&mut app, first, Ok(json!({"turns":[]})), 801);
+    let next = repair(&out);
+    let out = reply(
+        &mut app,
+        next,
+        Ok(json!({"turns":[],"queue_paused":{"reason":"held"}})),
+        802,
+    );
+    assert!(status(&out, ResumeStatus::Ready));
+    assert!(find_repair(&out).is_none());
+    assert!(find_repair(&app.reduce(Message::Tick(600_000))).is_none());
+}
+
+#[test]
+fn a_view_still_open_is_not_proof_of_an_elided_close() {
+    let mut app = open();
+    attached(&mut app);
+    push(
+        &mut app,
+        json!({"type":"event.elided","event_type":"view.close","view_id":"v","seq":6}),
+        600,
+    );
+    let read = repair(&snapshot(&mut app, 2, cold(7)));
+    let mut body = baseline(json!([]));
+    body["live"] = json!([{"view_id":"v","seq":1,"nodes":[]}]);
+    let out = reply(&mut app, read, Ok(body), 701);
+    assert!(!status(&out, ResumeStatus::Ready));
+    let read = recover_view(&out).expect("look for the close body");
+    let out = reply(
+        &mut app,
+        read,
+        Ok(json!({"view":{"view_id":"v","is_closed":true}})),
+        702,
+    );
+    assert!(status(&out, ResumeStatus::Ready));
+}
+
+#[test]
+fn a_detached_parked_read_needs_an_explicit_attach_to_retry() {
+    let mut app = open();
+    attached(&mut app);
+    history_rows(&mut app, json!([{"turn_id":"a","status":"completed"}]));
+    stub(&mut app, "iteration.completed", "a", 6);
+    let r = repair(&snapshot(&mut app, 2, cold(7)));
+    let [first] = reads(&reply(&mut app, r, Ok(baseline(json!([]))), 701))
+        .try_into()
+        .unwrap();
+    assert!(reads(&warm(&mut app, 3, 8)).is_empty());
+    app.reduce(Message::StreamDisconnected);
+    assert!(reads(&reply(&mut app, first, Err("500".into()), 801)).is_empty());
+    assert!(reads(&app.reduce(Message::Tick(100_000))).is_empty());
+    assert_eq!(reads(&warm(&mut app, 4, 9)).len(), 1);
+}

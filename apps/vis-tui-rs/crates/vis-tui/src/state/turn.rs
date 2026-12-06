@@ -4,7 +4,6 @@ use serde_json::{Value, json};
 pub(crate) const TERMINAL_GRACE_MS: u64 = 500;
 pub(crate) const CANCEL_RETRY_MS: u64 = 8000;
 pub(crate) const PROBE_ARM_MS: u64 = 10000;
-pub(crate) const PROBE_SPACING_MS: u64 = 5000;
 pub(crate) const STREAM_SILENCE_MS: u64 = 15000;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -216,4 +215,16 @@ pub struct ActiveTurn {
     pub last_probe_ms: Option<u64>,
     pub cancelling_since_ms: Option<u64>,
     pub needs_cancel: bool,
+}
+
+pub(crate) fn complete_trace(turn: &Value, trace: &Value) -> bool {
+    trace["iterations"].as_array().is_some_and(|rows| {
+        !rows.is_empty()
+            && turn["iteration_count"]
+                .as_u64()
+                .is_none_or(|n| rows.len() as u64 == n)
+            && rows.iter().enumerate().all(|(i, row)| {
+                row["position"].as_u64() == Some(i as u64 + 1) && row["is_partial"] != true
+            })
+    })
 }

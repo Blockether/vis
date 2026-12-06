@@ -14,6 +14,7 @@ pub use draft::{Draft, HISTORY_LIMIT, History};
 pub use mirror::{TaskState, TeamState, ViewMsg, ViewRecord, ViewsState};
 pub use queue::{Delivery, QueueCommand, QueueMsg, QueueRow, QueueState};
 pub use session::{ReadPermit, RepairBaseline, RepairPart, SessionState};
+pub(crate) use turn::complete_trace;
 pub use turn::{ActiveTurn, Turn, TurnStatus};
 
 pub use queue::request_body;

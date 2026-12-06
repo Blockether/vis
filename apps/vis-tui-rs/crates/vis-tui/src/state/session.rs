@@ -4,7 +4,7 @@ use super::{
     ingress::{Event, EventAction, TextBlocks},
     iteration::{array, present, resume, string},
     turn::{
-        CANCEL_RETRY_MS, PROBE_ARM_MS, PROBE_SPACING_MS, STREAM_SILENCE_MS, TERMINAL_GRACE_MS,
+        CANCEL_RETRY_MS, PROBE_ARM_MS, STREAM_SILENCE_MS, TERMINAL_GRACE_MS, complete_trace,
         covers_trace,
     },
 };
@@ -29,7 +29,7 @@ fn view_id(data: &Value) -> Option<&str> {
 }
 
 fn full_view(data: &Value) -> bool {
-    data["is_closed"] == true || data["nodes"].is_array()
+    data["is_summary"] != true && (data["is_closed"] == true || data["nodes"].is_array())
 }
 
 const HISTORY_PAGE_SIZE: u64 = 10;
@@ -55,6 +55,8 @@ struct ColdViews {
     live: Vec<Value>,
     apps: Vec<Value>,
     input: Vec<Value>,
+    live_seen: Option<u64>,
+    apps_seen: Option<u64>,
     input_seen: Option<u64>,
 }
 
@@ -208,6 +210,7 @@ pub struct SessionState {
     repair_token: u64,
     repair_in_flight: Option<RepairBaseline>,
     repair_retry: Option<(u64, bool)>,
+    queue_trailing: bool,
     queue_unconfirmed: bool,
     repair_failures: u8,
     gaps: BTreeMap<(u64, u64), Gap>,
@@ -219,6 +222,7 @@ pub struct SessionState {
     cold_remaining: u8,
     cold_views: ColdViews,
     trace_reads: BTreeSet<String>,
+    trace_trailing: BTreeMap<String, (Stamp, u64)>,
     view_reads: BTreeMap<String, ViewRead>,
     stamp: Option<Stamp>,
     attach_epoch: Option<String>,
@@ -283,6 +287,7 @@ impl SessionState {
             repair_token: 0,
             repair_in_flight: None,
             repair_retry: None,
+            queue_trailing: false,
             queue_unconfirmed: false,
             repair_failures: 0,
             gaps: BTreeMap::new(),
@@ -294,6 +299,7 @@ impl SessionState {
             cold_remaining: 0,
             cold_views: ColdViews::default(),
             trace_reads: BTreeSet::new(),
+            trace_trailing: BTreeMap::new(),
             view_reads: BTreeMap::new(),
             stamp: None,
             attach_epoch: None,
@@ -962,8 +968,17 @@ impl SessionState {
                 .trace
                 .replace_open_step(before);
         }
+        let mut stream_proof = BTreeMap::new();
         if let Some(values) = turn["frames"].as_array_mut() {
             for raw in values.iter_mut().map(Value::take) {
+                if self.truncated_step.is_none()
+                    && let (Some(tid), Some(seq), Some(kind)) =
+                        (id.as_deref(), raw["seq"].as_u64(), raw["type"].as_str())
+                    && raw["turn_id"] == tid
+                    && vis_tui_wire::model::TURN_STREAM_EVENTS.contains(&kind)
+                {
+                    stream_proof.insert(seq, kind.to_owned());
+                }
                 let event = super::ingress::decode(raw, now);
                 // Seed data sets state. It cannot emit notices, close a pane or
                 // execute queue effects from a replayed turn lifecycle event.
@@ -982,6 +997,11 @@ impl SessionState {
         if let Some(active) = &self.active_turn
             && let Some(tid) = id.filter(|id| active.turn.id.as_ref() == Some(id))
         {
+            self.gaps.retain(|&(epoch, seq), gap| {
+                epoch != self.gap_epoch
+                    || gap.turn.as_deref().is_some_and(|id| id != tid)
+                    || stream_proof.get(&seq) != Some(&gap.kind)
+            });
             let generation = active.generation;
             if before
                 > active
@@ -1010,7 +1030,7 @@ impl SessionState {
         } else {
             self.retry_missed_terminals(out);
             if let Ok(seq) = u64::try_from(self.cursor) {
-                self.recover_held_turns(seq, out);
+                self.recover_held_turns(seq, None, out);
             }
             if self.needs_queue_repair() {
                 self.request_repair(true, out);
@@ -1039,12 +1059,12 @@ impl SessionState {
     }
 
     pub(crate) fn accepts(&mut self, event: &Event, now: u64) -> bool {
-        self.last_stream_ms = Some(now);
         if let Some(seq) = event.seq {
             if seq <= self.cursor {
                 return false;
             }
             self.cursor = seq;
+            self.last_stream_ms = Some(now);
         }
         true
     }
@@ -1235,7 +1255,12 @@ impl SessionState {
             _ => None,
         };
         if let (Some(id), Some(seq)) = (proof, seq.and_then(|seq| u64::try_from(seq).ok())) {
-            self.prove_view(id, self.gap_epoch, seq);
+            self.prove_view(
+                id,
+                self.gap_epoch,
+                seq,
+                matches!(msg, ViewMsg::Close { .. }),
+            );
         }
         if let Some((id, since)) = self.views.apply(msg) {
             self.send(
@@ -1287,6 +1312,8 @@ impl SessionState {
             return;
         };
         self.accepted.remove(id);
+        let settled = settled_body && status.is_terminal();
+        let trace_body = settled && complete_trace(data, data);
         self.gaps.retain(|_, gap| {
             if gap.turn.as_deref() != Some(id) {
                 return true;
@@ -1298,12 +1325,11 @@ impl SessionState {
                 );
                 return removed && status == TurnStatus::Queued;
             }
-            let settled = settled_body && status.is_terminal();
             if gap.kind == "turn.started" {
                 return !(status == TurnStatus::Running || settled);
             }
             let trace = vis_tui_wire::model::TURN_STREAM_EVENTS.contains(&gap.kind.as_str());
-            !(gap.trace() && settled && (!trace || data["iterations"].is_array()))
+            !(gap.trace() && if trace { trace_body } else { settled })
         });
     }
 
@@ -1327,7 +1353,7 @@ impl SessionState {
         self.gaps.insert((self.gap_epoch, seq), gap);
         if queue {
             self.resume_status(ResumeStatus::Blocked, out);
-            self.request_repair(!self.cold_pending, out);
+            self.request_queue_repair(out);
         } else {
             if let Some(id) = view {
                 self.read_view_gap(&id, seq, out);
@@ -1336,9 +1362,11 @@ impl SessionState {
         }
     }
 
-    fn prove_view(&mut self, id: &str, epoch: u64, through: u64) {
+    fn prove_view(&mut self, id: &str, epoch: u64, through: u64, closed: bool) {
         self.gaps.retain(|&(at_epoch, seq), gap| {
-            gap.view.as_deref() != Some(id) || at_epoch == epoch && seq > through
+            gap.view.as_deref() != Some(id)
+                || at_epoch == epoch && seq > through
+                || gap.kind == "view.close" && !closed
         });
         self.retire_view_read(id);
     }
@@ -1443,7 +1471,7 @@ impl SessionState {
         }
     }
 
-    fn recover_held_turns(&mut self, through: u64, out: &mut Update) {
+    fn recover_held_turns(&mut self, through: u64, only: Option<&str>, out: &mut Update) {
         let Some(stamp) = self.stamp else { return };
         let active = self.active_turn.as_ref().and_then(|a| a.turn.id.as_deref());
         let held = self
@@ -1464,13 +1492,19 @@ impl SessionState {
             .iter()
             .filter_map(|(&key, gap)| {
                 let id = gap.turn.as_deref()?;
-                (eligible(key, gap, id) && !self.trace_reads.contains(id))
-                    .then_some((gap.tries, key, id))
+                (eligible(key, gap, id) && only.is_none_or(|only| only == id))
+                    .then_some((gap.tries, key, id, gap.parked))
             })
             .collect::<Vec<_>>();
         candidates.sort_unstable();
         let mut selected = BTreeMap::<String, Vec<(u64, u64)>>::new();
-        for (_, key, id) in candidates {
+        for (_, key, id, parked) in candidates {
+            if self.trace_reads.contains(id) {
+                if parked && !self.automatic_recovery {
+                    self.trace_trailing.insert(id.into(), (stamp, through));
+                }
+                continue;
+            }
             if selected.len() < REPAIR_TURN_LIMIT || selected.contains_key(id) {
                 selected.entry(id.into()).or_default().push(key);
             }
@@ -1658,6 +1692,7 @@ impl SessionState {
     }
 
     fn cancel_repair(&mut self) {
+        self.queue_trailing = false;
         if let Some(base) = self.repair_in_flight.take() {
             base.cancel();
         }
@@ -1672,6 +1707,14 @@ impl SessionState {
         {
             self.cancel_repair();
             self.repair_failures = 0;
+        }
+    }
+
+    fn request_queue_repair(&mut self, out: &mut Update) {
+        if self.repair_in_flight.is_some() {
+            self.queue_trailing = true;
+        } else {
+            self.request_repair(!self.cold_pending, out);
         }
     }
 
@@ -1824,8 +1867,15 @@ impl SessionState {
                 failed &= !(part as u8);
             }
         }
-        if base.needs(RepairPart::Input) && data["input"].is_array() {
-            self.cold_views.input_seen = u64::try_from(base.seen).ok();
+        let through = u64::try_from(base.seen).ok();
+        for (part, seen) in [
+            (RepairPart::Live, &mut self.cold_views.live_seen),
+            (RepairPart::Apps, &mut self.cold_views.apps_seen),
+            (RepairPart::Input, &mut self.cold_views.input_seen),
+        ] {
+            if base.needs(part) && failed & part as u8 == 0 {
+                *seen = through;
+            }
         }
         let queue = if base.queue_only {
             &data
@@ -1887,8 +1937,17 @@ impl SessionState {
                 (RepairPart::Live as u8) | (RepairPart::Apps as u8) | (RepairPart::Input as u8);
             if base.parts & views & !failed != 0 && self.cold_remaining & views == 0 {
                 let mut views = std::mem::take(&mut self.cold_views);
+                let live_count = views.live.len();
                 views.live.append(&mut views.apps);
                 self.views.repair(&views.live, &views.input, views.revision);
+                for (rows, through) in [
+                    (&views.live[..live_count], views.live_seen),
+                    (&views.live[live_count..], views.apps_seen),
+                ] {
+                    if let Some(through) = through {
+                        self.prove_cold_views(rows, through);
+                    }
+                }
                 if let Some(through) = views.input_seen {
                     self.prove_input_opens(&views.input, through);
                 }
@@ -1897,14 +1956,15 @@ impl SessionState {
                 self.finish_cold_baseline(out);
             }
         }
-        // A queue elision can arrive after this flight started. Give it one
-        // trailing read even if the earlier marks used all their attempts.
-        let trailing = self.gaps.iter().any(|(&(epoch, seq), gap)| {
-            gap.queue()
-                && epoch == base.epoch
-                && i64::try_from(seq).is_ok_and(|seq| seq > base.seen)
-        });
-        if (failed != 0 || self.needs_queue_repair()) && (self.repair_failures < 2 || trailing) {
+        // A trigger during the flight needs at most one trailing read. Do
+        // not run it if another source already supplied the proof.
+        let trailing = std::mem::take(&mut self.queue_trailing) && self.needs_queue_repair();
+        if trailing && failed == 0 {
+            self.repair_failures = 0;
+            self.request_repair(!self.cold_pending, out);
+        } else if (failed != 0 || self.needs_queue_repair())
+            && (self.repair_failures < 2 || trailing)
+        {
             self.repair_failures = self.repair_failures.saturating_add(1).min(2);
             self.repair_retry = Some((
                 now.saturating_add(REPAIR_RETRY_MS << (self.repair_failures - 1)),
@@ -1916,6 +1976,7 @@ impl SessionState {
         if failed == 0 {
             self.update_resume(out);
             if !self.cold_pending
+                && !self.automatic_recovery
                 && self.gaps.values().any(|gap| {
                     !gap.parked && !gap.queue() && gap.kind != "turn.started" && gap.view.is_none()
                 })
@@ -1938,12 +1999,27 @@ impl SessionState {
         }
     }
 
+    fn prove_cold_views(&mut self, rows: &[Value], through: u64) {
+        for row in rows {
+            if let Some(id) = view_id(row)
+                && full_view(row)
+                && self
+                    .views
+                    .live
+                    .get(id)
+                    .is_some_and(|view| !view.behind && &view.data == row)
+            {
+                self.prove_view(id, self.gap_epoch, through, row["is_closed"] == true);
+            }
+        }
+    }
+
     fn finish_cold_baseline(&mut self, out: &mut Update) {
         self.cold_pending = false;
         self.cold_missed_turn = None;
         self.retry_missed_terminals(out);
         if let Some(seq) = self.cold_seq.take() {
-            self.recover_held_turns(seq, out);
+            self.recover_held_turns(seq, None, out);
             let views = self
                 .gaps
                 .iter()
@@ -1978,17 +2054,19 @@ impl SessionState {
                     return true;
                 }
                 if !gap.trace() {
-                    return false;
+                    return true; // A baseline is not proof of an unrelated frame.
                 }
-                if gap
-                    .turn
-                    .as_deref()
-                    .is_some_and(|id| Some(id) == active || loaded.contains(id))
-                {
+                let Some(id) = gap.turn.as_deref() else {
+                    return true; // Missing identity is not proof of an off-window turn.
+                };
+                if Some(id) == active {
+                    return true; // An active turn can still supply stream proof.
+                }
+                if loaded.contains(id) {
                     gap.parked = true;
                     return true;
                 }
-                false // No loaded row to repair. History will hydrate it if requested.
+                false // The identified settled row is outside the loaded window.
             });
         }
     }
@@ -2026,11 +2104,8 @@ impl SessionState {
     }
 
     fn probe_deadline(&self, active: &ActiveTurn) -> Option<u64> {
-        // An attached session uses snapshot and stream evidence. Do not poll it
-        // merely because the model has not sent a frame for a while.
-        if self.stamp.is_some() {
-            return None;
-        }
+        // The watchdog checks only a known active turn after a silent stream.
+        // Unlike elision recovery it does not refresh the attach or transcript.
         active.turn.id.as_ref()?;
         Some(
             active
@@ -2038,12 +2113,14 @@ impl SessionState {
                 .saturating_add(PROBE_ARM_MS)
                 .max(
                     self.last_stream_ms
-                        .map_or(0, |at| at.saturating_add(STREAM_SILENCE_MS)),
+                        .unwrap_or_default()
+                        .max(active.local_started_ms)
+                        .saturating_add(STREAM_SILENCE_MS),
                 )
                 .max(
                     active
                         .last_probe_ms
-                        .map_or(0, |at| at.saturating_add(PROBE_SPACING_MS)),
+                        .map_or(0, |at| at.saturating_add(STREAM_SILENCE_MS)),
                 ),
         )
     }
@@ -2339,7 +2416,7 @@ impl SessionState {
                             kind: "live".into(),
                             data: view.clone(),
                         });
-                        self.prove_view(&id, epoch, through);
+                        self.prove_view(&id, epoch, through, view["is_closed"] == true);
                         self.update_resume(out);
                     }
                 }
@@ -2529,10 +2606,12 @@ impl SessionState {
         if accepted_id
             .as_ref()
             .is_some_and(|id| self.accepted.contains(id))
-            && self.repair_in_flight.is_none()
-            && self.repair_retry.is_none()
         {
-            self.repair_retry = Some((now.saturating_add(REPAIR_RETRY_MS), !self.cold_pending));
+            if self.repair_in_flight.is_some() {
+                self.queue_trailing = true;
+            } else if self.repair_retry.is_none() {
+                self.repair_retry = Some((now.saturating_add(REPAIR_RETRY_MS), !self.cold_pending));
+            }
         }
         match status {
             TurnStatus::Running => {
@@ -2602,7 +2681,7 @@ impl SessionState {
                 // A failed write does not prove that the gateway kept the old order.
                 self.queue_unconfirmed = true;
                 self.resume_status(ResumeStatus::Blocked, out);
-                self.request_repair(!self.cold_pending, out);
+                self.request_queue_repair(out);
             }
             QueueCommand::SendNow if failed => {
                 for row in &mut self.queue.rows {
@@ -2619,6 +2698,43 @@ impl SessionState {
         }
     }
 
+    fn recover_stored_turn(&mut self, id: &str, data: Value, out: &mut Update) {
+        let Some(status) = TurnStatus::from_wire(&data["status"]).filter(|s| s.is_terminal())
+        else {
+            return;
+        };
+        let restored = Turn::from_wire(&data, status);
+        if restored.id.as_deref() != Some(id) {
+            return;
+        }
+        if let Some(row) = self
+            .turns
+            .iter_mut()
+            .find(|row| row.id.as_deref() == Some(id))
+        {
+            row.merge(restored);
+            row.finish_content();
+        } else if let Some(pending) = self
+            .pending
+            .iter_mut()
+            .find(|row| row.turn.id.as_deref() == Some(id))
+        {
+            pending.turn.merge(restored);
+        } else if let Some(active) = self
+            .active_turn
+            .as_mut()
+            .filter(|row| row.turn.id.as_deref() == Some(id))
+        {
+            active.trace.repair(restored.trace.clone());
+            active.turn.merge(restored);
+        } else {
+            return; // A by-ID recovery is not a transcript row insertion.
+        }
+        self.prove_turn(&data, status, true);
+        self.update_resume(out);
+        out.repaint = true;
+    }
+
     fn turn_read(
         &mut self,
         id: &str,
@@ -2630,49 +2746,22 @@ impl SessionState {
         if let TurnRead::Recovery { stamp, .. } = purpose {
             // Keep the slot until its result arrives, also across attach changes.
             // Stale data must not replace the current generation.
-            if !self.trace_reads.remove(id) || self.stamp != Some(stamp) || self.attach_not_live {
+            if !self.trace_reads.remove(id) {
                 return;
             }
-            let Ok(data) = result else { return };
-            let Some(status) = TurnStatus::from_wire(&data["status"]).filter(|s| s.is_terminal())
-            else {
-                return;
-            };
-            let restored = Turn::from_wire(&data, status);
-            if restored.id.as_deref() != Some(id) {
-                return;
-            }
-            if let Some(row) = self
-                .turns
-                .iter_mut()
-                .find(|row| row.id.as_deref() == Some(id))
+            let trailing = self.trace_trailing.remove(id);
+            if self.stamp == Some(stamp)
+                && !self.attach_not_live
+                && let Ok(data) = result
             {
-                row.merge(restored);
-                row.finish_content();
-            } else if let Some(pending) = self
-                .pending
-                .iter_mut()
-                .find(|row| row.turn.id.as_deref() == Some(id))
-            {
-                pending.turn.merge(restored);
-            } else if let Some(active) = self
-                .active_turn
-                .as_mut()
-                .filter(|row| row.turn.id.as_deref() == Some(id))
-            {
-                active.trace.repair(restored.trace.clone());
-                active.turn.merge(restored);
-            } else {
-                return; // A by-ID recovery is not a transcript row insertion.
+                self.recover_stored_turn(id, data, out);
             }
-            self.prove_turn(&data, status, true);
-            if data["iterations"].is_array() {
-                self.gaps.retain(|_, gap| {
-                    !(gap.parked && gap.turn.as_deref() == Some(id) && gap.trace())
-                });
+            if let Some((stamp, through)) = trailing
+                && self.stamp == Some(stamp)
+                && !self.attach_not_live
+            {
+                self.recover_held_turns(through, Some(id), out);
             }
-            self.update_resume(out);
-            out.repaint = true;
             return;
         }
         if let TurnRead::Terminal { generation } = purpose

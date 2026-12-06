@@ -1153,18 +1153,6 @@ async fn write_when_attached(
     execute(client, effect).await
 }
 
-fn complete_trace(turn: &Value, trace: &Value) -> bool {
-    trace["iterations"].as_array().is_some_and(|rows| {
-        !rows.is_empty()
-            && turn["iteration_count"]
-                .as_u64()
-                .is_none_or(|n| rows.len() as u64 == n)
-            && rows.iter().enumerate().all(|(i, row)| {
-                row["position"].as_u64() == Some(i as u64 + 1) && row["is_partial"] != true
-            })
-    })
-}
-
 async fn read_terminal_trace(client: &Client, session: &str, id: &str, row: &mut Value) {
     if matches!(
         row["status"].as_str(),
@@ -1367,7 +1355,7 @@ async fn read_or_write(
                     && row["turn_id"] == turn_id.as_str()
                     && TurnStatus::from_wire(&row["status"]).is_some_and(TurnStatus::is_terminal)
                     && let Ok(body) = client.state_trace(id, turn_id).await
-                    && complete_trace(&row, &body)
+                    && crate::state::complete_trace(&row, &body)
                 {
                     row["iterations"] = body["iterations"].clone();
                 }
