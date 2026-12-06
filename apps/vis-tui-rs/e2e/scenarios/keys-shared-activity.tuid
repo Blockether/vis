@@ -1,3 +1,5 @@
+# Keep the fold notice live in both clients while the labels are captured.
+clock 1796527200000
 wait-text "Records are ready." 120000
 wait-idle 500
 snap collapsed
