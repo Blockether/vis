@@ -18,7 +18,6 @@ use ratatui::{
 };
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::Path};
-use vis_tui::dialogs;
 use vis_tui_theme::Palette;
 
 struct GridPalette(Value);

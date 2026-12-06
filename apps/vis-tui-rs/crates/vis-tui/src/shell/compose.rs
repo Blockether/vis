@@ -500,6 +500,22 @@ mod tests {
     }
 
     #[test]
+    fn settings_suggestions_do_not_search_palette_descriptions() {
+        let prompt = Prompt::default();
+        let commands = super::super::palette::slash_aliases(prompt.editor.keymap(), true, false);
+        let rows = crate::composer::suggest::slash("/settings", &commands, 0, usize::MAX);
+        assert_eq!(
+            rows.iter().map(|row| row.name.as_str()).collect::<Vec<_>>(),
+            [
+                "settings",
+                "group-settings",
+                "session-settings",
+                "project-settings"
+            ]
+        );
+    }
+
+    #[test]
     fn commands_without_local_intent_keep_the_text_for_gateway_submission() {
         for text in [
             "/workspace ",
