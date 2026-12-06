@@ -424,7 +424,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                 terminal::set_theme(&mut tty, app.theme(), auto, background_polled)?;
             }
             if repaint {
-                log.note("Update visible state");
+                log.detail("Update visible state");
                 paint(&mut tty, &app, &mut host, &mut runtime, full_frame)?;
                 if graphics {
                     if runtime.dialogs.is_active() {
