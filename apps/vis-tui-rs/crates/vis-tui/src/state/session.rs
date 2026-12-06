@@ -191,6 +191,7 @@ impl SessionState {
         if let Some(active) = &self.active_turn {
             let mut turn = active.turn.clone();
             turn.trace = active.trace.entries();
+            turn.started_ms = Some(active.local_started_ms);
             turns.push(turn);
         }
         turns.sort_by_key(|turn| {
@@ -459,6 +460,10 @@ impl SessionState {
         {
             return;
         }
+        let started_here = turn
+            .started_ms
+            .zip(turn.wire["ts"].as_u64())
+            .map(|(start, sampled)| now.saturating_sub(sampled.saturating_sub(start)));
         let cid = turn.client_id.clone();
         if let Some(row) = self.queue.remove_for_start(&id, cid.as_deref()) {
             if turn.request.is_empty() {
@@ -484,6 +489,9 @@ impl SessionState {
         if let Some(active) = &mut self.active_turn {
             if active.turn.matches(Some(&id), cid.as_deref()) {
                 active.turn.merge(turn);
+                if let Some(started) = started_here {
+                    active.local_started_ms = started;
+                }
                 if active.needs_cancel {
                     active.needs_cancel = false;
                     let generation = active.generation;
@@ -503,7 +511,7 @@ impl SessionState {
                 self.deferred_starts.push_back(turn);
             }
         } else {
-            self.start_local(turn, now);
+            self.start_local(turn, started_here.unwrap_or(now));
         }
     }
 
@@ -792,7 +800,18 @@ impl SessionState {
                     },
                 );
             } else {
+                let needs_read = settled.status == TurnStatus::Completed;
                 self.commit_live_turn(settled, out);
+                if needs_read {
+                    // The terminal event can carry the reply but omit usage and trace metadata.
+                    self.send(
+                        out,
+                        SessionRequest::Turn {
+                            turn_id: id,
+                            purpose: TurnRead::Terminal { generation },
+                        },
+                    );
+                }
             }
             self.text = TextBlocks::default();
             if let Some(next) = self.deferred_starts.pop_front() {
