@@ -663,9 +663,7 @@ fn iteration(
     let forms = list(step, "forms");
     let prose_text = text(step, "assistant_prose");
     if !prose_text.trim().is_empty() {
-        if bubble.progress.is_none() {
-            rows.push(Row::new());
-        }
+        rows.push(Row::new());
         rows.extend(prose::rows(prose_text, cols, 0, LayoutKind::Answer));
     }
     let thinking = if bubble.show_thinking {
