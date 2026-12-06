@@ -51,7 +51,7 @@ pub struct Runtime {
     pub seen_notices: BTreeSet<String>,
     pub live: BTreeMap<String, LiveViewsState>,
     pub live_panel: bool,
-    pub transcript_map: Option<(String, crate::apps::AppsState)>,
+    pub(crate) session_app: Option<super::session_apps::SessionApp>,
     pub(super) live_control: Option<super::live_keys::LiveControl>,
     pub(super) log_search_request: u64,
     pub live_band_area: Option<Rect>,
@@ -74,6 +74,7 @@ pub struct Input {
     pub open: Option<String>,
     pub copy: Option<String>,
     pub command: Option<String>,
+    pub focus: Option<super::Focus>,
     pub repaint: bool,
 }
 
@@ -84,6 +85,7 @@ impl Input {
         self.open = next.open.or(self.open.take());
         self.copy = next.copy.or(self.copy.take());
         self.command = next.command.or(self.command.take());
+        self.focus = next.focus.or(self.focus.take());
         self.repaint |= next.repaint;
     }
 }
@@ -252,9 +254,9 @@ impl Runtime {
         if self
             .dialogs
             .top()
-            .is_some_and(|m| m.id == super::live_keys::TRANSCRIPT_MAP)
+            .is_some_and(|m| m.id == super::session_apps::ID)
         {
-            return self.transcript_map_input(event);
+            return self.session_app_input(event);
         }
         if self
             .dialogs
@@ -611,6 +613,24 @@ impl Runtime {
                         "mcp" => Some("MCP servers".into()),
                         _ => None,
                     },
+                });
+            }
+            "session-apps" => {
+                if let Some(sid) = sid {
+                    input.requests.push(Feature::SessionAppList(sid.into()));
+                }
+                return input;
+            }
+            "queue-edit" | "queue-send-all-now" => {
+                return sid.map_or(input, |sid| {
+                    super::queue::action(
+                        sid,
+                        if verb == "queue-edit" {
+                            crate::state::QueueMsg::SelectNewest
+                        } else {
+                            crate::state::QueueMsg::SendNow
+                        },
+                    )
                 });
             }
             "close-tab" => {

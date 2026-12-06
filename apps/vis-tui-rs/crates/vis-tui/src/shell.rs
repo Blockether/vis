@@ -18,6 +18,7 @@ pub mod paths;
 mod prefix;
 pub mod runtime;
 pub(crate) mod queue;
+pub(crate) mod session_apps;
 mod settings_editor;
 mod surfaces;
 mod team_keys;

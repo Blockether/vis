@@ -292,6 +292,8 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                                 && (host.frame.layout.at(ratatui::layout::Position::new(mouse.column, mouse.row)) != Some(slot))
                                             {
                                                 runtime.transcript_mouse(sid, host.frame.layout.area(slot), *mouse)
+                                            } else if slot == Slot::Panel && let Some(change) = sid.and_then(|sid| runtime.session_app_panel_input(sid, &event)) {
+                                                change
                                             } else if let Some(change) = sid.and_then(|sid| runtime.live_event(sid, slot, &event)) {
                                                 change
                                             } else if slot == Slot::Sidebar && !runtime.prompt.prefix_input(&event) {
@@ -315,7 +317,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                                 change
                                             } else if let (Slot::Transcript, Event::Mouse(mouse), Some(sid)) = (slot, &event, sid) {
                                                 runtime.transcript_mouse(sid, host.frame.layout.area(slot), *mouse)
-                                            } else if (slot == Slot::Composer || slot == Slot::Sidebar && runtime.prompt.prefix_input(&event))
+                                            } else if (slot == Slot::Composer || matches!(slot, Slot::Sidebar | Slot::Panel) && runtime.prompt.prefix_input(&event))
                                                 && ((!host.session_picker && runtime.prompt.accepts(&event)) || runtime.prompt.editor.prefix_group().is_some())
                                                 && matches!(event, Event::Key(_) | Event::Paste(_))
                                             {
@@ -386,6 +388,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                         let outcome = runtime.command(&app, &mut host, &verb);
                                         change.merge(outcome);
                                     }
+                                    if let Some(focus) = change.focus { host.focus = focus; }
                                     if let Some(id) = change.open { action = Some(network::Request::Open(id)); }
                                     if let Some(text) = change.copy
                                         && clipboard.copy(tty.backend_mut(), &text).is_err()

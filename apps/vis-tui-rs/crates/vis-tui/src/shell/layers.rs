@@ -623,6 +623,9 @@ impl Runtime {
         let full = layout.area(Slot::Overlay);
         let transcript = layout.area(Slot::Transcript);
         let footer = layout.area(Slot::Footer).y;
+        let panel_app = app
+            .active_session()
+            .is_some_and(|s| self.has_session_app_panel(&s.id));
         if let Some(state) = app.active_session().and_then(|s| self.live.get_mut(&s.id)) {
             let area = Rect::new(transcript.x, full.y, transcript.width, full.height);
             let prompt = full.bottom().saturating_sub(layout.area(Slot::Composer).y);
@@ -665,6 +668,11 @@ impl Runtime {
                     );
                 }
             }
+        }
+        if self.live_panel && layout.area(Slot::Panel).is_empty() && panel_app {
+            let geo = live_views::panel_geometry(full.width);
+            let panel = Rect::new(full.x + geo.left, full.y, geo.width, full.height);
+            self.paint_session_app(panel, buf, palette, now);
         }
         let notices = &self.team.notifications;
         for card in toasts::cards(
