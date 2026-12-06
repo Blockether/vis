@@ -97,7 +97,7 @@ list in `shell/palette.rs`; adding a row there does not add a dispatcher.
 | Palette ID | Reference | Rust route | Local slash route |
 |---|---|---|---|
 | `show-sessions` | `dialogs.clj:9711` | DONE: `keys-palette-lifecycle/switch-session` checks the picker and session switch. | DIFFERENT: the reference counts its command text as a dirty draft; Rust clears the local alias. |
-| `new-session` | `dialogs.clj:9712` | PARTIAL: grouped creation reaches the saved tab; the palette has no optimistic Starting tab. | PARTIAL: `/new-session TEXT` sends the expanded seed in the new tab. `keys-palette-new-session` checks the saved turn; the optimistic tab is not ported. |
+| `new-session` | `dialogs.clj:9712` | PARTIAL: grouped creation reaches the saved tab; the palette has no optimistic Starting tab. | PARTIAL: `keys-palette-new-session` matches the finished seed turn in both themes. The optimistic tab is not ported. |
 | `rename-session` | `dialogs.clj:9713` | DONE: `keys-palette-rename` checks the saved title after the write. | DONE: `keys-palette-session/slash-rename` checks the same prompt and uses the same write. |
 | `fork-session` | `dialogs.clj:9719` | DONE: `keys-palette-saved-fork` checks the new tab. | DONE: `keys-palette-lifecycle/forked-tab` checks the saved fork. |
 | `fork-at-turn` | `dialogs.clj:9724` | DONE: `keys-palette-fork-turn-saved` checks the picker and saved fork. | DONE: `keys-palette-fork-transfer/slash-fork-at-turn` checks the same picker and uses the same write. |
