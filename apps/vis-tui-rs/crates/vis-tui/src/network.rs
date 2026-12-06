@@ -68,6 +68,7 @@ pub enum Feature {
         body: Value,
     },
     OpenTarget(String),
+    OpenStagedAttachment(Value),
     OpenMedia {
         node: Value,
         before: bool,
@@ -83,6 +84,7 @@ pub enum FeatureReply {
     Created(Result<Value, Error>),
     Mutated(vis_tui_wire::navigator::Mutation, Result<Value, String>),
     Written(Result<Value, String>),
+    StagedPreview(Option<tempfile::TempDir>),
     Activity {
         sid: String,
         id: String,
@@ -233,6 +235,9 @@ impl Feature {
                         .map(|_| Value::Null)
                         .map_err(|_| "Cannot open the target.".into()),
                 )
+            }
+            Self::OpenStagedAttachment(row) => {
+                FeatureReply::StagedPreview(media::open_staged_attachment(row).await)
             }
             Self::OpenMedia { node, before } => {
                 let cwd = std::env::current_dir().unwrap_or_default();

@@ -63,6 +63,7 @@ pub struct Runtime {
     pub cell_size: crate::media::terminal_image::Pixels,
     pub show_details: bool,
     pub zen: bool,
+    pub(super) staged_previews: Vec<tempfile::TempDir>,
 }
 
 #[derive(Default)]
@@ -777,7 +778,19 @@ impl Runtime {
                     return self.live_click(sid, id, action);
                 }
             }
-            Action::InspectAttachment(_) => self.inspect(app),
+            Action::InspectAttachment(id) => {
+                if let Some(row) = app.active_session().and_then(|session| {
+                    session
+                        .draft
+                        .attachments
+                        .iter()
+                        .find(|row| row["id"].as_str() == Some(&id))
+                }) {
+                    input
+                        .requests
+                        .push(Feature::OpenStagedAttachment(row.clone()));
+                }
+            }
             Action::Model => input.command = Some("pick-model".into()),
             Action::Reasoning => input.command = Some("pick-reasoning".into()),
             Action::ThinkingSummary => input.command = Some("toggle-thinking-summary".into()),

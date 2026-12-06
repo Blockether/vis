@@ -35,6 +35,7 @@ shutil.copyfile(Path("golden/media/inputs/moving-bar.mp4"), video)
 scenario = Path("e2e/scenarios/term-attachment-paste.tuid").read_text()
 scenario += f'\npaste "{video.as_uri()}"\nwait-text "drop video.mp4" 10000\n'
 scenario += 'wait-idle 500\nsnap staged-outside-video\n'
+scenario += 'mouse click 34 8\nwait-idle 600\nsnap inspected-video\n'
 (out / "attachment-paste.tuid").write_text(scenario)
 world["exchanges"].append({
     "request": {"path": "/v1/capabilities", "method": "GET"},
@@ -57,11 +58,22 @@ printf 'wl-paste %s\n' "$*" >>"$TUIDIFF_HELPERS"
 exec /bin/cat "$TUIDIFF_CLIPBOARD"
 SH
 chmod +x "$out/bin/pngpaste" "$out/bin/wl-paste"
-export PATH="$out/bin:$PATH"
+for helper in open xdg-open; do
+  cat >"$out/bin/$helper" <<'SH'
+#!/bin/sh
+cmp "$1" "$TUIDIFF_INSPECT_VIDEO" || exit 1
+printf 'video\n' >>"$TUIDIFF_OPEN_LOG"
+SH
+  chmod +x "$out/bin/$helper"
+done
+export PATH="$out/bin:$PATH" TUIDIFF_INSPECT_VIDEO="$out/outside/drop video.mp4"
 for client in reference candidate; do
-  TUIDIFF_HELPERS="$out/$client.helpers" e2e/"$client.sh" session dark "$out/$client"
+  TUIDIFF_HELPERS="$out/$client.helpers" TUIDIFF_OPEN_LOG="$out/$client.open" e2e/"$client.sh" session dark "$out/$client"
 done
 printf 'pngpaste -\nwl-paste --type image/png\n' >"$out/expected.helpers"
 cmp "$out/expected.helpers" "$out/reference.helpers"
 cmp "$out/expected.helpers" "$out/candidate.helpers"
+printf 'video\n' >"$out/expected.open"
+cmp "$out/expected.open" "$out/reference.open"
+cmp "$out/expected.open" "$out/candidate.open"
 "$tuidiff" compare "$out/reference" "$out/candidate"

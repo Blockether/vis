@@ -422,6 +422,10 @@ impl Runtime {
                 }
                 input
             }
+            FeatureReply::StagedPreview(dir) => {
+                self.staged_previews.extend(dir);
+                Input::default()
+            }
             FeatureReply::Media(Some(message)) => {
                 crate::media::update(&mut self.media, message);
                 Input {
