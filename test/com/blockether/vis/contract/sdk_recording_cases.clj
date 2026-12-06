@@ -1,7 +1,8 @@
 (ns com.blockether.vis.contract.sdk-recording-cases
   "Request real gateway exchanges using a test store and no outside services."
   (:require
-    [clojure.java.io :as io]
+    [com.blockether.vis.internal.gateway.replay-helpers :as replay]
+            [clojure.java.io :as io]
     [clojure.string :as str]
     [com.blockether.svar.core :as svar]
     [com.blockether.vis.contract.gateway :as gateway]
@@ -268,7 +269,7 @@
                              :failure (some
                                         #(when (= "turn.failed" (get % "type"))
                                            (select-keys % ["error" "content" "activity" "message"]))
-                                        (state/events-since sid 0))
+                                        (replay/events-since sid 0))
                              :turn (select-keys (:body (call app :get (str base "/turns/" tid)))
                                                 ["status" "error" "content"])})))
                  (agent-controls-on-turn! app conn home sid children)

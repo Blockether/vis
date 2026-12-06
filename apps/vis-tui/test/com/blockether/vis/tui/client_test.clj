@@ -3,7 +3,7 @@
             [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.vis.contract.document :as document]
-            [com.blockether.vis.contract.gateway]
+            [com.blockether.vis.contract.gateway :as gateway]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.tui.client :as client]
             [com.blockether.vis.tui.paths :as paths]
@@ -45,9 +45,8 @@
             (expect (= {"queue_position" 2} payload))
             (expect (document/valid-json? "gateway" "turn_queue_edit" payload)))))))
 
-;; Review: a tab that opened read each app body two times: in the replay list of
-;; the session and in the read of the app.
-(defdescribe replay-list-has-no-app-body
+;; Read the list without app bodies. Read a body only when the tab needs it.
+(defdescribe view-list-has-no-app-body
              (it "asks the gateway for each app without its body"
                  (let [app
                        {"id" "a1" "placement" "attachment" "seq" 3}
@@ -98,45 +97,13 @@
                                             {:status 200 :body "{\"client_id\":\"test-lease\"}"})}
             (fn []
               (#'client/ensure-client! entry)
-              (#'client/gw-send! entry "GET" "/v1/events" {:as :stream})
+              (#'client/gw-send! entry "GET" "/v1/attach?fleet=true" {:as :stream})
               (expect (= local? (boolean (re-find #"\"pid\"" (:body (first @requests))))))
               (expect (= (when local? (str (.pid (java.lang.ProcessHandle/current))))
                          (get-in (last @requests) [:headers "X-Vis-Client-Pid"])))))))))
 
-(defdescribe multiplexed-listeners-share-the-session-subscription
-             (it "multiplexed listeners share the session subscription"
-                 (let [state
-                       (atom {:subs {} :epoch 0 :future nil :stream nil})
-
-                       restarts
-                       (atom 0)]
-
-                   (with-redefs-fn {#'client/mux state
-                                    #'client/client-finalizing? (atom false)
-                                    #'client/ensure-release-hook! (fn []
-                                                                    nil)
-                                    #'client/restart-mux! #(swap! restarts inc)}
-                     (fn []
-                       (let [stop-a
-                             (client/mux-subscribe! "sid"
-                                                    (fn [_])
-                                                    10)
-
-                             stop-b
-                             (client/mux-subscribe! "sid"
-                                                    (fn [_])
-                                                    10)]
-
-                         (expect (= 1 @restarts))
-                         (expect (= 2 (count (get-in @state [:subs "sid" :sinks]))))
-                         (stop-a)
-                         (expect (= 1 @restarts))
-                         (stop-b)
-                         (expect (= 2 @restarts))
-                         (expect (empty? (:subs @state)))))))))
-
-(defdescribe shutdown-stops-the-multiplexed-reader
-             (it "shutdown stops the multiplexed reader"
+(defdescribe shutdown-stops-the-attach-reader
+             (it "shutdown stops the attach reader"
                  (let [closed
                        (atom false)
 
@@ -150,8 +117,8 @@
                          java.io.Closeable
                            (close [_] (reset! closed true)))]
 
-                   (with-redefs-fn {#'client/mux
-                                    (atom {:subs {} :epoch 0 :future pending :stream stream})}
+                   (with-redefs-fn {#'client/attach-hub
+                                    (atom {:sessions {} :future pending :stream stream})}
                      (fn []
                        (#'client/shutdown-subscriptions!)
                        (expect @closed)
@@ -967,20 +934,6 @@
                         nil
                         (catch clojure.lang.ExceptionInfo e (ex-message e))))))))
 
-(defdescribe submit-turn-sync-reads-a-rejected-body-under-json-names
-             (it "submit turn sync reads a rejected body under json names"
-                 ;; Issue #291: a gateway body arrives JSON-keyed, so a rejected submission is
-                 ;; read under "error" and "message" only.
-                 (with-redefs-fn {#'client/submit-turn! (fn [_ _]
-                                                          {"error" "busy"
-                                                           "message" "Session is busy."})}
-                   (fn []
-                     (let [failure (try (client/submit-turn-sync! "sid" {})
-                                        nil
-                                        (catch clojure.lang.ExceptionInfo e e))]
-                       (expect (= "Session is busy." (ex-message failure)))
-                       (expect (= "busy" (get (ex-data failure) "error"))))))))
-
 (defdescribe
   scoped-settings-routing-test
   (it "keeps targets on reads, explicit false writes, inheritance and MCP mutations"
@@ -1019,164 +972,33 @@
               ["POST" "/v1/mcp/servers/docs/auth/logout" target]]
              @asked)))))
 
+(defdescribe submit-turn-refusal-test
+  (it "submit turn sync reads a rejected body under json names"
+      ;; Issue #291: read the message and preserve the error code from the JSON body.
+      (let [message "Session is busy."
+            body (gateway/error-body :turn-in-progress message {})]
+        (with-redefs-fn {#'client/target! (constantly {})
+                         #'client/ensure-client! (constantly nil)
+                         #'client/gw-send! (fn [_ method path _]
+                                             (expect (= ["POST" "/v1/sessions/sid/turns"] [method path]))
+                                             {:status 409 :body (wire/json-str body)})}
+          (fn []
+            (let [failure (try (client/submit-turn! "sid" {:request "Review"})
+                               nil
+                               (catch clojure.lang.ExceptionInfo e e))]
+              (expect (= message (ex-message failure)))
+              (expect (= (get body "error") (get (ex-data failure) "error")))
+              (expect (= 409 (:http-status (ex-data failure))))))))))
+
 (defn- rv
   "Resolve a (possibly private) var in the client namespace for with-redefs-fn."
   [sym]
   (ns-resolve 'com.blockether.vis.tui.client sym))
 
-(defdescribe
-  sse-event-action-test
-  (it "own turn terminal returns the event"
-      (expect (= [:terminal {"type" "turn.completed" "turn_id" "t1"}]
-                 (client/sse-event-action {"type" "turn.completed" "turn_id" "t1"} "t1"))))
-  (it "ends the wait on deletion without inventing an execution event"
-      (let [event {"type" "turn.queued.deleted" "turn_id" "t1"}]
-        (expect (= [:terminal event] (client/sse-event-action event "t1")))))
-  (it "own queued record sent into the running turn synthesizes a sent terminal (no hang)"
-      ;; `→ Send now`: the running turn takes the queued message at its next
-      ;; step, so the queued turn never starts. The waiter ends with a receipt
-      ;; that names where the message went instead of blocking forever.
-      (let [[action event']
-            (client/sse-event-action
-              {"type" "turn.queued.sent" "turn_id" "t1" "into_turn_id" "r0" "iteration" 2}
-              "t1")]
-        (expect (= :terminal action))
-        (expect (= "turn.completed" (get event' "type")))
-        (expect (= "sent" (get event' "status")))
-        (expect (= "r0" (get event' "into_turn_id")))
-        (expect (= 2 (get event' "iteration")))))
-  (it "a SIBLING turn's queue lifecycle events forward (cross-TUI queue mirror)"
-      (doseq [type ["turn.queued" "turn.queued.updated" "turn.queued.deleted" "turn.queued.drained"
-                    "turn.queued.sent" "turn.queued.moved"]]
-        (expect (= :forward (first (client/sse-event-action {"type" type "turn_id" "OTHER"} "t1")))
-                type)))
-  (it "a sibling turn's non-queue events are dropped"
-      (expect (= :skip
-                 (first (client/sse-event-action {"type" "block.output" "turn_id" "OTHER"}
-                                                 "t1"))))))
-
-(defdescribe
-  read-sse-stream!-recovers-a-sent-receipt
-  (it "a queued turn the running turn already took ends on subscription.ready from the stored row"
-      ;; `turn.queued.sent` is live-only: a reader that subscribes after it fired
-      ;; never sees it in the replay. The stored row says `sent`, and the daemon
-      ;; registers the subscription before `subscription.ready`, so one lookup on
-      ;; that frame recovers the receipt without a race.
-      (let [looked-up
-            (atom [])
-
-            forwarded
-            (atom [])]
-
-        (with-redefs-fn {(rv 'open-sse-events!)
-                         (fn [_sid _cursor _cursor* handle]
-                           (or (handle {"type" "subscription.ready" "current_turn_id" "r0"})
-                               (handle {"type" "block.output" "turn_id" "r0"})
-                               [:closed]))
-                         #'client/get-turn
-                         (fn [sid tid]
-                           (swap! looked-up conj [sid tid])
-                           {"turn_id" tid "status" "sent" "into_turn_id" "r0" "iteration" 2})}
-          (fn []
-            (expect (= [:terminal
-                        {"type" "turn.completed"
-                         "turn_id" "q1"
-                         "status" "sent"
-                         "into_turn_id" "r0"
-                         "iteration" 2}]
-                       ((rv 'read-sse-stream!) "s" 0 "q1" #(swap! forwarded conj %) (atom 0))))
-            (expect (= [["s" "q1"]] @looked-up))
-            (expect (= [] @forwarded) "nothing to repaint: the queued turn never ran")))))
-  (it "a completed row recovers the blocking result with one lookup"
-      (let [looked-up (atom [])
-            blocks [{"type" "prose" "markdown" "Done."}]]
-        (with-redefs-fn {(rv 'open-sse-events!)
-                         (fn [_sid _cursor _cursor* handle]
-                           (or (handle {"type" "subscription.ready" "current_turn_id" "r0"})
-                               [:closed]))
-                         #'client/get-turn
-                         (fn [sid tid]
-                           (swap! looked-up conj [sid tid])
-                           {"turn_id" tid "status" "completed" "content" blocks})}
-          (fn []
-            (expect (= blocks (get (client/attach-turn-sync! "s" "t" {}) "content")))
-            (expect (= [["s" "t"]] @looked-up))))))
-  (it "the daemon's current turn is never looked up and a waiting row keeps reading"
-      (let [looked-up
-            (atom 0)
-
-            ready-then-eof
-            (fn [current-turn-id]
-              (fn [_sid _cursor _cursor* handle]
-                (or (handle {"type" "subscription.ready" "current_turn_id" current-turn-id})
-                    [:closed])))]
-
-        (with-redefs-fn {(rv 'open-sse-events!) (ready-then-eof "q1")
-                         #'client/get-turn (fn [_ _]
-                                             (swap! looked-up inc)
-                                             nil)}
-          (fn []
-            (expect (= [:closed] ((rv 'read-sse-stream!) "s" 0 "q1" nil (atom 0))))
-            (expect (= 0 @looked-up) "the running turn cannot be a sent queued row")))
-        (with-redefs-fn {(rv 'open-sse-events!) (ready-then-eof "r0")
-                         #'client/get-turn (fn [_ _]
-                                             (swap! looked-up inc)
-                                             {"turn_id" "q1" "status" "queued"})}
-          (fn []
-            (expect (= [:closed] ((rv 'read-sse-stream!) "s" 0 "q1" nil (atom 0))))
-            (expect (= 1 @looked-up)))))))
-
 (defn- sse-body
   [events]
   (let [body (apply str (map #(str "data: " (wire/json-str %) "\n\n") events))]
     (java.io.ByteArrayInputStream. (.getBytes ^String body "UTF-8"))))
-
-(defdescribe session-cursor-after-delivery
-  (it "does not acknowledge or read past a failed blocking handler"
-      (let [cursor (atom 3)
-            seen (atom [])
-            failure (ex-info "handler failed" {})
-            events [{"session_id" "s" "seq" 4} {"session_id" "s" "seq" 5}]]
-        (with-redefs-fn {(rv 'sse-response!) (fn [_ _] {:status 200 :body (sse-body events)})}
-          (fn []
-            (expect (identical? failure
-                                (try ((rv 'open-sse-events!) "s" @cursor cursor
-                                      (fn [event]
-                                        (swap! seen conj (get event "seq"))
-                                        (throw failure)))
-                                     (catch Exception e e))))
-            (expect (= [4] @seen))
-            (expect (= 3 @cursor))))))
-  (it "reconnects the mux before a later frame can skip a failed sink"
-      (let [cursor (atom 3)
-            seen (atom [])
-            paths (atom [])
-            failed? (atom false)
-            failure (ex-info "sink failed" {})
-            sink (fn [event]
-                   (when-let [seq (get event "seq")]
-                     (when (compare-and-set! failed? false true) (throw failure))
-                     (swap! seen conj seq)))
-            mux (atom {:epoch 1 :subs {"s" {:cursor-atom cursor :sinks {:listener sink}}}})]
-        (with-redefs-fn {(rv 'mux) mux
-                         (rv 'target!) (constantly nil)
-                         (rv 'ensure-client!) (constantly nil)
-                         (rv 'gw-send!) (fn [_ _ path _]
-                                          (swap! paths conj path)
-                                          (let [requested (parse-long (second (re-find #"sids=s:(\d+)" path)))
-                                                events (mapv (fn [seq] {"session_id" "s" "seq" seq})
-                                                             (filter #(< requested %) [4 5]))]
-                                            {:status 200 :body (sse-body events)}))}
-          (fn []
-            (expect (identical? failure
-                                (try ((rv 'open-mux-events!) 1)
-                                     (catch Exception e e))))
-            (expect (empty? @seen))
-            (expect (= 3 @cursor))
-            (expect (= [:closed] ((rv 'open-mux-events!) 1)))
-            (expect (= [4 5] @seen))
-            (expect (= 5 @cursor))
-            (expect (= ["3" "3"] (mapv #(second (re-find #"sids=s:(\d+)" %)) @paths))))))))
 
 (defdescribe speech-elision-recovers-the-job
   (it "reads the full job before checking whether it completed"
@@ -1192,49 +1014,159 @@
             (expect (= job (#'client/await-speech-job! "s" direction "job" #(swap! progress conj %))))
             (expect (= [job] @progress)))))))
 
-(defdescribe blocking-stream-recovers-cursor-rewinds
-  (it "reconnects after the new cursor and reports the gap"
-      (doseq [reset [{"type" "event.elided" "reason" "replay_unavailable" "cursor" 5}
-                     {"type" "subscription.ready" "current_turn_id" "t" "cursor" 5
-                      "audit_after_ms" (get-in (document/schema-document "gateway")
-                                              ["$defs" "subscription_ready_payload" "properties" "audit_after_ms" "const"])}]]
-        (let [cursors (atom [])
-              seen (atom [])
-              end {"type" "turn.completed" "turn_id" "t" "seq" 7}]
-          (with-redefs-fn {#'client/sse-response!
-                           (fn [_ cursor]
-                             (swap! cursors conj cursor)
-                             {:status 200
-                              :body (sse-body (if (= 1 (count @cursors))
-                                                [reset {"type" "block.output" "turn_id" "t" "seq" 6}]
-                                                [end]))})
-                           #'client/sse-reconnect-backoff-ms 0
-                           #'client/get-turn (constantly nil)}
-            (fn []
-              (expect (= end (#'client/read-events-until! "s" 40 "t" #(swap! seen conj %))))
-              (expect (= [40 6] @cursors))
-              (expect (or (= "event.elided" (get (first @seen) "type"))
-                          (true? (get (first @seen) "is_repair"))))))))))
+(defn- attach-hub
+  [sinks]
+  (atom {:sessions (into {} (map-indexed (fn [recent [sid sink]]
+                                          [sid {:sink sink :recent recent :token (Object.)}])) sinks)
+         :remote {} :next-id 0 :max-sessions 2 :fleet {} :foreground "a"}))
+
+(defn- plan!
+  [hub]
+  (let [[next request] (#'client/attach-plan @hub)]
+    (reset! hub next)
+    request))
+
+(defn- snapshot
+  [sid id seq reset?]
+  (cond-> {"type" "session.attached" "session_id" sid "attach_id" id "epoch" "e1"
+           "seq" seq "reset" reset? "turn" nil}
+    (not reset?) (assoc "missed" [])))
+
+(defdescribe attach-generations
+  (it "drops stale generations and events until their snapshot has applied"
+      (let [seen (atom [])
+            hub (attach-hub [["a" #(swap! seen conj %)]])
+            forms (volatile! {})
+            read! #(#'client/apply-attach-frame! hub forms %)
+            live {"type" "turn.started" "session_id" "a" "seq" 12}]
+        (expect (= {:attach [{:session_id "a" :attach_id 1}] :detach []} (plan! hub)))
+        (read! live)
+        (read! (snapshot "a" 99 5 true))
+        (expect (empty? @seen))
+        (read! (snapshot "a" 1 11 true))
+        (read! (assoc live "seq" 11))
+        (read! live)
+        (read! {"type" "session.detail" "session_id" "a" "attach_id" 99})
+        (read! {"type" "session.detail" "session_id" "a" "attach_id" 1})
+        (expect (= ["session.attached" "turn.started" "session.detail"] (mapv #(get % "type") @seen)))
+        (expect (= 12 (get-in @hub [:sessions "a" :applied-seq])))
+        ;; Closing and reopening the same tab gives it new state, even in one control.
+        (swap! hub assoc-in [:sessions "a" :token] (Object.))
+        (swap! hub update-in [:sessions "a"] dissoc :epoch :applied-seq)
+        (expect (= {:attach [{:session_id "a" :attach_id 2}] :detach []} (plan! hub)))
+        (read! live)
+        (read! (snapshot "a" 1 20 true))
+        (expect (= 3 (count @seen)))
+        (read! (snapshot "a" 2 20 false))
+        (expect (= false (get (last @seen) "reset")))
+        (#'client/attach-stream-lost! hub)
+        (swap! hub assoc :remote {} :next-id 0)
+        (expect (= {:attach [{:session_id "a" :attach_id 1 :after 20 :epoch "e1"}] :detach []}
+                   (plan! hub)))
+        (read! (assoc (snapshot "a" 1 2 true) "epoch" "e2"))
+        (expect (= {"epoch" "e2" "seq" 2} (select-keys (last @seen) ["epoch" "seq"]))))))
+
+(defdescribe attach-in-place-replacement
+  (it "sends a higher attach ID without detaching the replaced tab"
+      (let [hub (attach-hub [["a" identity] ["b" identity]])
+            changes (java.util.concurrent.Semaphore. 1)
+            sent (atom [])]
+        (plan! hub)
+        (swap! hub assoc :changes changes
+               :sessions {"a" {:sink identity :recent 2 :token (Object.)}})
+        (with-redefs-fn {#'client/send-attach-control!
+                         (fn [_ body]
+                           (swap! sent conj body)
+                           (swap! hub dissoc :changes)
+                           (.release changes)
+                           {"attached" [{"session_id" "a" "attach_id" 3}]
+                            "detached" ["b"] "missing" []})}
+          #(#'client/run-attach-controls! hub changes nil "stream"))
+        (expect (= [{:attach [{:session_id "a" :attach_id 3}] :detach ["b"]}] @sent)))))
+
+(defdescribe attach-cold-cursor
+  (it "omits an incomplete cursor and ignores completion of an old attach"
+      (let [seen (atom [])
+            hub (attach-hub [["a" #(swap! seen conj %)]])
+            forms (volatile! {})
+            read! #(#'client/apply-attach-frame! hub forms %)
+            reconnect! (fn []
+                         (#'client/attach-stream-lost! hub)
+                         (swap! hub assoc :remote {} :next-id 0)
+                         (plan! hub))]
+        (plan! hub)
+        (read! (snapshot "a" 1 11 true))
+        (let [stale! (:complete-reset! (meta (last @seen)))]
+          (expect (= [{:session_id "a" :attach_id 1}] (:attach (reconnect!))))
+          (read! (snapshot "a" 1 13 true))
+          (stale!)
+          (expect (false? (get-in @hub [:sessions "a" :can-resume?])))
+          ((:complete-reset! (meta (last @seen))))
+          (expect (= [{:session_id "a" :attach_id 1 :after 13 :epoch "e1"}]
+                     (:attach (reconnect!))))))))
+
+(defdescribe attach-foreground-and-sibling
+  (it "opens and closes another tab without disturbing live frames of the first tab"
+      (let [seen (atom [])
+            hub (attach-hub [["a" #(swap! seen conj %)]])
+            forms (volatile! {})
+            read! #(#'client/apply-attach-frame! hub forms %)
+            live {"type" "turn.started" "session_id" "a" "seq" 12}]
+        (plan! hub)
+        (read! (snapshot "a" 1 10 true))
+        (swap! hub assoc-in [:sessions "b"] {:sink identity :recent 1 :token (Object.)})
+        (expect (= {:attach [{:session_id "b" :attach_id 2}] :detach []} (plan! hub)))
+        (read! live)
+        (read! (snapshot "b" 2 30 true))
+        (swap! hub update :sessions dissoc "b")
+        (expect (= {:attach [] :detach ["b"]} (plan! hub)))
+        (read! (assoc live "seq" 13))
+        (expect (= [10 12 13] (mapv #(get % "seq") @seen)))
+        (expect (= 1 (get-in @hub [:sessions "a" :attach-id])))))
+  (it "keeps the active tab and the most recent tabs within the server limit"
+      (let [hub (attach-hub [["a" identity] ["b" identity] ["c" identity]])]
+        (expect (= ["a" "c"] (mapv :session_id (:attach (plan! hub)))))
+        (swap! hub assoc :foreground "b")
+        (expect (= {:attach [{:session_id "b" :attach_id 3}] :detach ["a"]} (plan! hub))))))
+
+(defdescribe attach-delivery-before-ack
+  (it "keeps the last applied sequence when delivery fails"
+      (let [fail (ex-info "Sink failed" {})
+            hub (attach-hub [["a" #(when (= 12 (get % "seq")) (throw fail))]])
+            forms (volatile! {})]
+        (plan! hub)
+        (#'client/apply-attach-frame! hub forms (snapshot "a" 1 11 true))
+        (expect (identical? fail
+                            (try (#'client/apply-attach-frame! hub forms {"session_id" "a" "seq" 12})
+                                 (catch Exception e e))))
+        (expect (= 11 (get-in @hub [:sessions "a" :applied-seq]))))))
+
+(defdescribe stored-turn-result
+  (it "reads a completed or sent row without a second stream"
+      (doseq [[row result] [[{"turn_id" "t" "status" "completed" "content" [{"type" "prose" "markdown" "Done."}]}
+                             {"content" [{"type" "prose" "markdown" "Done."}]}]
+                            [{"turn_id" "t" "status" "sent" "iteration" 3 "into_turn_id" "other"}
+                             {"status" "sent" "iteration" 3 "into_turn_id" "other"}]]]
+        (let [reads (atom [])]
+          (with-redefs [client/get-turn (fn [sid tid] (swap! reads conj [sid tid]) row)
+                        client/request! (fn [& _] (throw (ex-info "Unexpected request" {})))]
+            (expect (= result (select-keys (client/await-turn-result! "s" "t") (keys result))))
+            (expect (= [["s" "t"]] @reads))))))
+  (it "settles a deleted queued turn without another stream"
+      (with-redefs [client/get-turn (constantly nil)]
+        (expect (= {"status" "deleted" "session_turn_id" "t"}
+                   (client/await-turn-result! "s" "t"))))))
 
 (defdescribe compact-activity-frames-arrive-whole
-             (it "rebuilds the shared stream fixture frames into whole events"
-                 (let [{:strs [events frames]}
-                       (wire/parse-json (slurp (io/resource
-                                                 "vis-contract/fixtures/activity-stream.json")))
-
-                       body
-                       (apply str (map #(str "data: " (wire/json-str %) "\n\n") frames))
-
-                       seen
-                       (atom [])]
-
-                   ((rv 'read-sse-frames!)
-                     (java.io.ByteArrayInputStream. (.getBytes ^String body "UTF-8"))
-                     (fn [event]
-                       (swap! seen conj event)
-                       nil)
-                     nil)
-                   (expect (= events @seen)))))
+  (it "rebuilds the shared stream fixture frames into whole events"
+      (let [{:strs [events frames]} (wire/parse-json (slurp (io/resource "vis-contract/fixtures/activity-stream.json")))
+            forms (volatile! {})
+            seen (atom [])]
+        ((rv 'read-sse-frames!) (sse-body frames)
+         (fn [event]
+           (swap! seen conj (#'client/decode-activity! forms event))
+           nil) nil)
+        (expect (= events @seen)))))
 
 (defdescribe compressed-stream-frames-arrive-at-once
              ;; Report: over a gzip stream the TUI got each small frame late, and the idle

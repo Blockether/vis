@@ -156,10 +156,19 @@
   (when (nil? source) (throw (IllegalArgumentException. "Windows jail source is required")))
   (str (.stage jail (Path/of (str source) (make-array String 0)) relative-destination)))
 
+(defn grant-windows-jail!
+  "Let the child of a [[windows-jail]] read, or with `write?` also write, an existing
+   host directory and everything under it. Call before the first spawn; closing the
+   jail takes the grant back."
+  [^WindowsJail jail directory write?]
+  (when (nil? directory) (throw (IllegalArgumentException. "Windows jail grant directory is required")))
+  (.grant jail (Path/of (str directory) (make-array String 0)) (boolean write?)))
+
 (defn spawn-windows-process!
   "Run a command in a [[windows-jail]], returning `java.lang.Process`.
-   The executable must be absolute, inside its staged app or Windows System32.
-   `:directory` is work-relative (nil means work); `:environment` replaces the host environment.
+   The executable must be absolute, inside its staged app, Windows System32 or Program Files.
+   `:directory` is work-relative (nil means work) or absolute at or below a grant;
+   `:environment` replaces the host environment.
    TEMP/TMP/LOCALAPPDATA stay private; SystemRoot is OS-derived. Pipes are the default.
    `:pty?` needs positive `:rows`/`:columns`; unknown, network, host-path or credential options throw.
    Both destroy methods terminate the process job and its descendants."

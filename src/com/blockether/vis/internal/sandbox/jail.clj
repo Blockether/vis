@@ -67,6 +67,8 @@
 
 (defn supported? "True when this host can confine a child at all." [] (nil? (unenforceable-reason)))
 
+(defn- windows-host? [] (str/starts-with? (str (System/getProperty "os.name")) "Windows"))
+
 (defn signal-scope-gap
   "Nil when a confined child can signal only the processes of its own jail, else why not
    (#471). Linux needs the Landlock signal scope; Seatbelt always has it."
@@ -82,7 +84,9 @@
    process is itself already confined (the child inherits) or the host can
    confine. Decides whether the child gets the scrubbed environment."
   [policy]
-  (boolean (and policy (not (:disabled? policy)) (or (jail-native/jailed?) (supported?)))))
+  (boolean (and policy
+                (not (:disabled? policy))
+                (or (jail-native/jailed?) (supported?) (windows-host?)))))
 
 (defn- inbound-ports
   "Distinct integers in the legal TCP range; nil, junk and out-of-range values are
@@ -591,6 +595,16 @@
 
 (def ^:private env-passthrough-prefixes ["LC_"])
 
+(def ^:private windows-env-passthrough-names
+  "Non-secret Windows variables, in upper case, that a confined child may inherit.
+   Windows compares variable names without case. Programs cannot find a command
+   without `PATHEXT`, and many start only with the system directory variables."
+  #{"PATH" "PATHEXT" "SYSTEMROOT" "SYSTEMDRIVE" "WINDIR" "COMSPEC" "OS" "PROCESSOR_ARCHITECTURE"
+    "PROCESSOR_IDENTIFIER" "PROCESSOR_LEVEL" "PROCESSOR_REVISION" "NUMBER_OF_PROCESSORS"
+    "PROGRAMFILES" "PROGRAMFILES(X86)" "PROGRAMW6432" "COMMONPROGRAMFILES" "COMMONPROGRAMFILES(X86)"
+    "COMMONPROGRAMW6432" "PROGRAMDATA" "USERNAME" "USERDOMAIN" "COMPUTERNAME" "LANG" "TZ" "TERM"
+    "VIS_RUNTIME_DIR"})
+
 ;; ── Variables that hijack the PRE-POLICY child bootstrap ───────────────────────
 ;;
 ;; `libvisjail` creates the child and installs its kernel policy before the requested
@@ -626,8 +640,10 @@
 (defn- env-passthrough?
   [^String k]
   (and (not (pre-exec-hijack? k))
-       (or (contains? env-passthrough-names k)
-           (boolean (some #(str/starts-with? k %) env-passthrough-prefixes)))))
+       (if (windows-host?)
+         (contains? windows-env-passthrough-names (str/upper-case k))
+         (or (contains? env-passthrough-names k)
+             (boolean (some #(str/starts-with? k %) env-passthrough-prefixes))))))
 
 (def ^:private ambient-env-drops
   "Names that no child inherits from the operator's ambient environment.
@@ -755,6 +771,57 @@
        (.putAll environment ^java.util.Map scratch))
      environment)))
 
+(defn windows-grants
+  "The host directory grants of a Windows jail for a [[runtime-policy]] value, as
+   `[directory write?]` pairs. Each existing directory comes once; write wins for
+   the same directory. The Windows jail refuses grants that overlap, so a directory
+   inside an earlier grant is dropped and the outer grant keeps its own access.
+   A Windows grant has no deny rules: a deny path inside a grant stays open."
+  [{:keys [read-write read-only]}]
+  (let [access (reduce (fn [m [p write?]]
+                         (let [f (File. (str p))]
+                           (if (.isDirectory f)
+                             (update m (.toPath (.getCanonicalFile f)) #(boolean (or % write?)))
+                             m)))
+                       {}
+                       (concat (map vector read-write (repeat true))
+                               (map vector read-only (repeat false))))]
+    (reduce (fn [kept [^Path p write?]]
+              (if (some (fn [[^Path outer _]] (.startsWith p outer)) kept)
+                kept
+                (conj kept [p write?])))
+            []
+            (sort-by (fn [[^Path p _]] [(.getNameCount p) (str p)]) access))))
+
+(defn- case-insensitive-environment
+  "One entry per name ignoring case, as Windows reads it. A later entry wins."
+  ^java.util.Map [environment]
+  (let [m (java.util.TreeMap. String/CASE_INSENSITIVE_ORDER)]
+    (doseq [[k v] environment] (.remove m k) (.put m k v))
+    m))
+
+(defn- spawn-windows!
+  "Spawn `argv` in a new Windows jail that may use the policy's directories. The
+   jail ends when the process exits. Windows has no path policy, so this is the
+   only Windows process boundary, also for a disabled policy."
+  ^Process [argv directory policy environment {:keys [pty? merge-stderr? rows columns]}]
+  (let [jail (jail-native/windows-jail (System/getProperty "java.io.tmpdir"))]
+    (try (doseq [[dir write?] (windows-grants (runtime-policy policy))]
+           (jail-native/grant-windows-jail! jail dir write?))
+         (let [^Process process
+               (jail-native/spawn-windows-process! jail
+                                                   (mapv str argv)
+                                                   {:environment (case-insensitive-environment environment)
+                                                    :directory (some-> directory
+                                                                       str)
+                                                    :pty? (boolean pty?)
+                                                    :merge-stderr? (boolean merge-stderr?)
+                                                    :rows (int (or rows 0))
+                                                    :columns (int (or columns 0))})]
+           (.thenRun (.onExit process) ^Runnable (fn [] (.close jail)))
+           process)
+         (catch Throwable t (.close jail) (throw t)))))
+
 (defn spawn!
   "Spawn `argv` through the runtime-owned process boundary. An enabled policy
    becomes a [[runtime-policy]] value the native jail enforces (it refuses the spawn
@@ -773,7 +840,11 @@
        (when (and confined? (= "Linux" (System/getProperty "os.name")))
          (paths/ensure-extension-approvals-dir!))
        (let [^Process process
-             (jail-native/spawn-process!
+             (if (windows-host?)
+               (spawn-windows! argv directory policy
+                               (or environment (process-environment policy extra-environment))
+                               {:pty? pty? :merge-stderr? merge-stderr? :rows rows :columns columns})
+               (jail-native/spawn-process!
                (mapv str argv)
                {:environment (or environment (process-environment policy extra-environment))
                 :directory (some-> directory
@@ -783,7 +854,7 @@
                 :pty? (boolean pty?)
                 :merge-stderr? (boolean merge-stderr?)
                 :rows (int (or rows 0))
-                :columns (int (or columns 0))})]
+                :columns (int (or columns 0))}))]
          (when release!
            (.thenRun (.onExit process) ^Runnable (fn [] (release!))))
          process)

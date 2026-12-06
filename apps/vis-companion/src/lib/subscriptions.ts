@@ -1,226 +1,181 @@
+import { activityStreamDecoder } from './activity';
 import type { GatewayStreamReason } from './diagnostics';
-import type { BackgroundTask, GatewayClient } from './gateway';
-import { approxBytes, registerMemoryOwner, type MemoryCell } from './perf';
-import { bufferStreamEvent } from './session-stream';
-import { MAX_SUBSCRIBED_SESSIONS } from './storage';
+import {
+  applyAgentChanges, GatewayError, mergeAgents, taskFromWire, teamChangesFromWire,
+  teamClocksFromWire, teamRowsFromWire, TURN_TERMINAL_EVENT_TYPES,
+  type AgentChange, type AttachControl, type BackgroundTask, type GatewayClient, type StreamReady,
+} from './gateway';
+import { registerMemoryOwner, type MemoryCell } from './perf';
+import type { SessionAttached, SseEvent, Subagent, TeamClock } from './types';
 import { onAway, onWake } from './wake';
-import type { SseEvent, Subagent, TeamClock } from './types';
-import { applyAgentChanges, mergeAgents, REWIND_CURSOR, teamChangesFromWire, teamClocksFromWire, teamRowsFromWire, taskFromWire } from './gateway';
 
 type SessionListener = (event: SseEvent) => void;
-type FleetListener = (event: SseEvent) => void;
-type FleetStateListener = (streaming: boolean) => void;
 type ConnectionListener = (connected: boolean) => void;
-type TeamListener = () => void;
+type ResumePoint = { after: number; epoch: string };
+type Generation =
+  | { kind: 'detached'; resume?: ResumePoint }
+  | { kind: 'attaching'; id: number; resume?: ResumePoint }
+  | { kind: 'attached'; id: number; epoch: string; appliedSeq: number; isLive: boolean; hasDetail: boolean };
+type Session = {
+  state: Generation;
+  listeners: Set<SessionListener>;
+  teamListeners: Set<() => void>;
+  idleSince?: number;
+  decode: ReturnType<typeof activityStreamDecoder>;
+  taskChanges: Map<string, { seq: number; row: BackgroundTask | null }>;
+  teamChanges: Map<string, AgentChange>;
+  teamClockChanges: Map<string, TeamClock>;
+  goalChanged: boolean;
+  nameChanged: boolean;
+};
+type Stream = {
+  ready: StreamReady;
+  signal: AbortSignal;
+  lastId: number;
+  registered: Set<string>;
+  sending: boolean;
+};
 
-const MAX_BUFFERED_EVENTS = 2_048;
-
-// A session the hub has not streamed yet. On the wire a negative cursor is the
-// gateway's REWIND request — it resolves to the running turn's first frame and
-// replays that whole turn — so this is the honest answer to "where did I get
-// to?" and never a cheap live-only subscribe. `GatewayClient` turns it into the
-// cursor it last served this device, and `subscription.ready` echoes the cursor
-// the gateway actually resumed from before any normal event arrives.
-const NO_CURSOR = -1;
-
-// The frames that END a turn. After one of these the turn's story is told by the
-// transcript, never by the event buffer.
-const TURN_TERMINAL_EVENTS = new Set(['turn.completed', 'turn.failed', 'turn.cancelled']);
-
-// iOS/Android fire visibilitychange, online and pageshow together on wake, and
-// each handler calls resync(). Without a floor that is 3 stream teardowns and 3
-// reconnects against the gateway in one tick; one is enough.
+const MAX_RECENT_SESSIONS = 7;
+const RECENT_IDLE_MS = 5 * 60_000;
 const RESYNC_MIN_INTERVAL_MS = 1_000;
-
-// A DELIBERATE reconnect (wake, watchdog) replaces a working-enough socket with
-// a fresh one and is normally open again in well under a second. Announcing
-// `connected = false` for that gap makes the whole app flinch — the header flips
-// to "Reconnecting", the "Vis is running: …" ticker is replaced, composer
-// affordances change — a visible reflow for something that was never an outage.
-// So a graceful restart keeps the last known state and only downgrades if the
-// replacement stream has still not opened after this long, i.e. when it really
-// IS an outage. Involuntary drops (onError/onClosed) still report immediately.
 const RECONNECT_GRACE_MS = 4_000;
-
-// The stream's supervisor tick. `streamSessionEvents` retries on its own, but it
-// can still END (the caller aborted, or it gave up); nothing else in the app
-// notices, and while you stay inside one session NO wake event ever fires to
-// call resync(). Without this the chat you are typing in silently stops
-// updating until you leave and re-open it.
 const SUPERVISOR_INTERVAL_MS = 10_000;
+const TASK_EVENTS = new Set(['task.started', 'task.updated', 'task.ended']);
 
-/**
- * One long-lived, multiplexed gateway subscription for recent visited sessions.
- * Session views may mount/unmount without stopping their stream; a bounded
- * current-turn buffer lets a revisited chat immediately catch up.
- */
+function resumePoint(state: Generation): ResumePoint | undefined {
+  return state.kind === 'attached' ? { after: state.appliedSeq, epoch: state.epoch } : state.resume;
+}
+
+/** One stream carries fleet frames and independent session attaches. */
 export class SessionSubscriptionHub {
   private readonly client: GatewayClient;
-  private readonly watched = new Set<string>();
-  private readonly cursors = new Map<string, number>();
+  private readonly sessions = new Map<string, Session>();
   private readonly deleted = new Set<string>();
-  private readonly sessionListeners = new Map<string, Set<SessionListener>>();
-  private readonly fleetListeners = new Set<FleetListener>();
-  private readonly fleetStateListeners = new Set<FleetStateListener>();
-  private stopFleetStream: (() => void) | null = null;
-  private fleetStreaming = false;
+  private readonly fleetListeners = new Set<SessionListener>();
   private readonly connectionListeners = new Set<ConnectionListener>();
-  private readonly buffers = new Map<string, SseEvent[]>();
-  // Sessions whose last seen lifecycle frame ENDED a turn, with that turn's id ('' when
-  // the frame named none). Absence means "unknown" (e.g. the hub attached mid-turn),
-  // which is treated as in-flight.
-  private readonly ended = new Map<string, string>();
-  // Sessions whose last `subscription.ready` said that no turn runs, until a turn starts.
-  private readonly idle = new Set<string>();
-  // The cursor after which this hub received every frame of a session: the lowest
-  // `subscription.ready` echo. A hub built later than a cached running-turn bubble
-  // resumes at the device's newer cursor, so the frames between them never arrive.
-  private readonly coveredFrom = new Map<string, number>();
-  // The oldest cached bubble cursor a screen asked for before the first echo came.
-  private readonly wantedFrom = new Map<string, number>();
-  // Sessions resumed below their delivered frames, until the echo of that resume.
-  private readonly replaying = new Set<string>();
-  // Sessions with a queued replay. Their frames until then come again in the replay.
-  private readonly superseded = new Set<string>();
-  // The newest frame given to each session's listeners. A replay below it goes only
-  // to the listeners that asked for those frames.
-  private readonly delivered = new Map<string, number>();
-  private readonly listenerFrom = new WeakMap<SessionListener, number>();
-  // The agent team of each session, from its last `subscription.ready` and the
-  // `session.team_updated` pushes after it. The hub is the one writer.
   private readonly teams = new Map<string, readonly Subagent[]>();
-  // The stored clock of each team of each session, by leader turn, from the same frames.
   private readonly clocks = new Map<string, ReadonlyMap<string, TeamClock>>();
-  // The deleted children of each session, from the `removed` of its pushes.
   private readonly gone = new Map<string, ReadonlySet<string>>();
-  private readonly teamListeners = new Map<string, Set<TeamListener>>();
   private readonly background = new Map<string, { seq: number; rows: readonly BackgroundTask[] }>();
-  private stopStream: (() => void) | null = null;
-  private watchChangePending = false;
+  private openSid?: string;
+  private stream?: Stream;
+  private stopStream?: () => void;
+  private transportGeneration = 0;
+  private pending = false;
   private connected = false;
   private disposed = false;
   private suspended = false;
-  private lastResyncAt = 0;
-  private graceTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastResyncAt = -Infinity;
+  private graceTimer?: ReturnType<typeof setTimeout>;
   private readonly stopWake: () => void;
   private readonly stopAway: () => void;
-  private supervisor: ReturnType<typeof setInterval> | null = null;
+  private readonly supervisor: ReturnType<typeof setInterval>;
   private readonly stopMemoryReport: () => void;
 
   constructor(client: GatewayClient) {
     this.client = client;
     this.stopMemoryReport = registerMemoryOwner('session streams', this, (hub) => hub.memoryCells());
-    // The stream is the app's only push channel. Retire it while the webview is
-    // still live, BEFORE the OS parks its fetch reader; otherwise a gateway that
-    // dies while the app is away leaves WebKit sockets that can block every later
-    // request. Wake then opens fresh streams and catches up from their cursors.
     this.stopAway = onAway(() => this.suspend());
     this.stopWake = onWake(() => this.resync('wake'));
-    // Second safety net, for the case wake events cannot cover: the app stays
-    // in the foreground on one session and the stream dies anyway.
     this.supervisor = setInterval(() => {
-      if (!this.stopStream && this.cursors.size) this.restart('supervisor');
-      this.ensureFleetStream('supervisor');
+      this.trimRecent();
+      this.scheduleControl();
+      this.ensureStream('supervisor');
     }, SUPERVISOR_INTERVAL_MS);
   }
 
-  watchSessions(sessionIds: Iterable<string>): void {
-    let changed = false;
-    // Storage lists most recent first. Set insertion order is oldest first so
-    // trimming leaves the same recent window alive across visits and reloads.
-    for (const sid of Array.from(sessionIds).reverse()) {
-      if (!sid || this.deleted.has(sid)) continue;
-      if (this.watched.delete(sid)) {
-        this.watched.add(sid);
-        continue;
-      }
-      this.watched.add(sid);
-      this.cursors.set(sid, NO_CURSOR);
-      changed = true;
+  /** Put the visible session first. A pane can become visible without mounting. */
+  setOpenSession(sid: string | undefined): void {
+    this.openSid = sid;
+    this.scheduleControl();
+  }
+
+  /** A screen that mounts needs a snapshot even if this session was kept open. */
+  subscribeOpenSession(sid: string, listener: SessionListener): () => void {
+    const entry = this.sessions.get(sid);
+    if (entry) entry.state = { kind: 'detached' };
+    return this.subscribeSession(sid, listener);
+  }
+
+  subscribeSession(sid: string, listener: SessionListener): () => void {
+    if (this.deleted.has(sid)) {
+      listener({ type: 'session.deleted', session_id: sid });
+      return () => {};
     }
-    for (const sid of this.watched) {
-      if (this.watched.size <= MAX_SUBSCRIBED_SESSIONS) break;
-      // A mounted screen must keep its event feed even if another visit pushes
-      // its session outside the recent window.
-      if (this.sessionListeners.get(sid)?.size) continue;
-      this.watched.delete(sid);
-      this.cursors.delete(sid);
-      this.buffers.delete(sid);
-      this.ended.delete(sid);
-      this.forgetCoverage(sid);
-      this.setTeam(sid, undefined);
-      this.background.delete(sid);
-      changed = true;
+    const entry = this.retain(sid);
+    entry.listeners.add(listener);
+    const state = entry.state;
+    if (state.kind === 'attached') {
+      // A new reader of a View or input needs its own cold read.
+      listener({ type: 'session.attached', session_id: sid, attach_id: state.id,
+        epoch: state.epoch, seq: state.appliedSeq, reset: true, is_live: state.isLive });
     }
-    if (changed && this.stopStream) this.batchWatchChange();
-    else if (!this.stopStream && this.cursors.size) this.restart();
-  }
-
-  get gatewayUrl(): string {
-    return this.client.base;
-  }
-
-  isWatching(sid: string): boolean {
-    return this.watched.has(sid);
-  }
-
-  /**
-   * Has the turn this session was streaming already reached a terminal frame?
-   *
-   * A screen seeding its running-turn bubble from a cache needs to know that the answer
-   * it remembers has since finished — the settled row is in the transcript, and
-   * repainting the bubble would render it twice. With `turnId`, only that turn's own
-   * terminal frame counts: an earlier turn's ending never settles a later turn.
-   */
-  hasEndedTurn(sid: string, turnId?: string): boolean {
-    const ended = this.ended.get(sid);
-    if (ended === undefined) return false;
-    return !turnId || !ended || ended === turnId;
-  }
-
-  /**
-   * The agent team of `sid` that this hub streamed, or undefined before the first
-   * `subscription.ready` of `sid`. The value keeps its identity until the team changes.
-   */
-  team(sid: string): readonly Subagent[] | undefined {
-    return this.teams.get(sid);
-  }
-
-  /**
-   * The stored clock of each team of `sid` that this hub streamed, by leader turn, or undefined
-   * before the first `subscription.ready` of `sid`. The value keeps its identity until a clock changes.
-   */
-  teamClocks(sid: string): ReadonlyMap<string, TeamClock> | undefined {
-    return this.clocks.get(sid);
-  }
-
-  /**
-   * The deleted children of `sid` that this hub streamed, or undefined when it knows none. A
-   * transcript turn can still hold their rows. The value keeps its identity until a child is deleted.
-   */
-  teamGone(sid: string): ReadonlySet<string> | undefined {
-    return this.gone.get(sid);
-  }
-
-  /** Call `listener` after each change of `team(sid)`, `teamClocks(sid)` or `teamGone(sid)`. */
-  subscribeTeam(sid: string, listener: TeamListener): () => void {
-    let listeners = this.teamListeners.get(sid);
-    if (!listeners) {
-      listeners = new Set();
-      this.teamListeners.set(sid, listeners);
-    }
-    listeners.add(listener);
     return () => {
-      const current = this.teamListeners.get(sid);
-      current?.delete(listener);
-      if (current?.size === 0) this.teamListeners.delete(sid);
+      entry.listeners.delete(listener);
+      this.release(sid, entry);
     };
   }
 
-  /** Running Tasks of this session. The row identity stays fixed between Task events. */
-  tasks(sid: string): readonly BackgroundTask[] | undefined {
-    return this.background.get(sid)?.rows;
+  subscribeTeam(sid: string, listener: () => void): () => void {
+    if (this.deleted.has(sid)) return () => {};
+    const entry = this.retain(sid);
+    entry.teamListeners.add(listener);
+    return () => {
+      entry.teamListeners.delete(listener);
+      this.release(sid, entry);
+    };
   }
+
+  private retain(sid: string): Session {
+    let entry = this.sessions.get(sid);
+    if (!entry) {
+      entry = {
+        state: { kind: 'detached' }, listeners: new Set(), teamListeners: new Set(),
+        decode: activityStreamDecoder(TURN_TERMINAL_EVENT_TYPES),
+        taskChanges: new Map(), teamChanges: new Map(), teamClockChanges: new Map(),
+        goalChanged: false, nameChanged: false,
+      };
+    }
+    entry.idleSince = undefined;
+    this.sessions.delete(sid);
+    this.sessions.set(sid, entry);
+    this.ensureStream();
+    this.scheduleControl();
+    return entry;
+  }
+
+  private release(sid: string, entry: Session): void {
+    if (this.sessions.get(sid) !== entry || entry.listeners.size || entry.teamListeners.size) return;
+    entry.idleSince = Date.now();
+    this.sessions.delete(sid);
+    this.sessions.set(sid, entry);
+    this.trimRecent();
+    this.scheduleControl();
+  }
+
+  private trimRecent(): void {
+    let kept = 0;
+    for (const [sid, entry] of [...this.sessions].reverse()) {
+      if (entry.idleSince === undefined) continue;
+      if (++kept <= MAX_RECENT_SESSIONS && Date.now() - entry.idleSince < RECENT_IDLE_MS) continue;
+      this.sessions.delete(sid);
+      this.clearDetail(sid);
+    }
+    this.retireIfUnused();
+  }
+
+  private clearDetail(sid: string): void {
+    this.teams.delete(sid);
+    this.clocks.delete(sid);
+    this.gone.delete(sid);
+    this.background.delete(sid);
+  }
+
+  team(sid: string): readonly Subagent[] | undefined { return this.teams.get(sid); }
+  teamClocks(sid: string): ReadonlyMap<string, TeamClock> | undefined { return this.clocks.get(sid); }
+  teamGone(sid: string): ReadonlySet<string> | undefined { return this.gone.get(sid); }
+  tasks(sid: string): readonly BackgroundTask[] | undefined { return this.background.get(sid)?.rows; }
 
   /** Refresh one Task without replacing newer stream updates or its siblings. */
   async refreshTask(sid: string, id: string): Promise<void> {
@@ -234,561 +189,360 @@ export class SessionSubscriptionHub {
     if (row?.state === 'running') rows[index] = row;
     else rows.splice(index, 1);
     this.background.set(sid, { ...current, rows });
-    for (const listener of this.sessionListeners.get(sid) ?? []) {
+    for (const listener of this.sessions.get(sid)?.listeners ?? []) {
       listener({ type: 'task.refreshed', session_id: sid });
     }
   }
 
-  private noteTasks(sid: string, event: SseEvent): void {
-    if (event.type === 'subscription.ready') {
-      const cursor = event.tasks_seq ?? event.cursor;
-      const seq = typeof cursor === 'number' ? cursor : -1;
-      const rows = Array.isArray(event.tasks) ? event.tasks.flatMap((raw) => {
-        const row = taskFromWire(raw);
-        return row?.session_id === sid && row.state === 'running' ? [row] : [];
-      }) : [];
-      this.background.set(sid, { seq, rows });
-      return;
+  private noteTask(sid: string, entry: Session, event: SseEvent): void {
+    const row = taskFromWire(event.task);
+    if (row?.session_id !== sid || typeof event.seq !== 'number') return;
+    const next = event.type === 'task.ended' || row.state !== 'running' ? null : row;
+    if (entry.state.kind !== 'attached' || !entry.state.hasDetail) {
+      entry.taskChanges.set(row.id, { seq: event.seq, row: next });
     }
     const previous = this.background.get(sid);
-    const row = taskFromWire(event.task);
-    if (!previous || typeof event.seq !== 'number' || event.seq <= previous.seq || row?.session_id !== sid) return;
-    const rows = previous.rows.slice();
-    const index = rows.findIndex((old) => old.id === row.id);
-    if (event.type === 'task.ended' || row.state !== 'running') {
-      if (index >= 0) rows.splice(index, 1);
-    } else if (index >= 0) rows[index] = row;
-    else rows.push(row);
-    this.background.set(sid, { seq: event.seq, rows });
+    if (previous && event.seq <= previous.seq) return;
+    const rows = new Map(previous?.rows.map((task) => [task.id, task]));
+    if (next) rows.set(row.id, next);
+    else rows.delete(row.id);
+    this.background.set(sid, { seq: event.seq, rows: [...rows.values()] });
   }
 
-  private setTeam(sid: string, rows: readonly Subagent[] | undefined): void {
-    if (this.teams.get(sid) === rows) return;
-    if (rows) this.teams.set(sid, rows);
-    else {
-      this.teams.delete(sid);
-      this.clocks.delete(sid);
-    }
-    // The device keeps the team for the next app start.
-    if (rows) this.client.rememberAgents?.(sid, rows);
-    this.teamChanged(sid);
+  private teamChanged(sid: string, entry: Session, rows: readonly Subagent[]): void {
+    this.teams.set(sid, rows);
+    this.client.rememberAgents?.(sid, rows);
+    for (const listener of entry.teamListeners) listener();
   }
 
-  private teamChanged(sid: string): void {
-    for (const listener of [...(this.teamListeners.get(sid) ?? [])]) listener();
-  }
-
-  /**
-   * The ready frame gives the whole team of `sid`: it replaces the rows, and a frame without
-   * `agents` means no team. A `session.team_updated` after it replaces the rows with the same
-   * `session_id` and adds the new ones at the end, then applies its `changes` to the known rows.
-   * The gateway never replays a push, so a reconnect gets the team again only from its ready frame.
-   * The `team_clocks` of the ready frame replace the clocks of `sid`, and each clock of a push
-   * replaces the clock of the same leader turn. The row of each deleted child in `removed` of a
-   * push goes away.
-   */
-  private noteTeam(sid: string, event: SseEvent): void {
+  private noteTeam(sid: string, entry: Session, event: SseEvent): void {
     const clocks = teamClocksFromWire(event.team_clocks).map((clock): [string, TeamClock] => [clock.turn_id, clock]);
-    if (event.type === 'subscription.ready') {
-      this.clocks.set(sid, new Map(clocks));
-      const rows = event.agents === undefined ? [] : teamRowsFromWire(event.agents);
-      if (rows) this.setTeam(sid, rows);
-      else this.teamChanged(sid);
-      return;
-    }
-    const base = this.teams.get(sid);
-    if (!base) return;
-    if (clocks.length) this.clocks.set(sid, new Map([...(this.clocks.get(sid) ?? []), ...clocks]));
-    const changed = teamRowsFromWire(event.agents) ?? [];
+    const rows = teamRowsFromWire(event.agents) ?? [];
     const changes = teamChangesFromWire(event.changes) ?? [];
     const removed = new Set(Array.isArray(event.removed) ? event.removed.filter((id): id is string => typeof id === 'string') : []);
+    if (entry.state.kind !== 'attached' || !entry.state.hasDetail) {
+      for (const row of rows) entry.teamChanges.set(row.session_id, { ...row });
+      for (const change of changes) entry.teamChanges.set(change.session_id, { ...entry.teamChanges.get(change.session_id), ...change });
+      for (const [id, clock] of clocks) entry.teamClockChanges.set(id, clock);
+    }
     if (removed.size) this.gone.set(sid, new Set([...(this.gone.get(sid) ?? []), ...removed]));
-    if (changed.length || changes.length || removed.size) {
-      const rows = applyAgentChanges(mergeAgents(base, changed), changes);
-      this.setTeam(sid, removed.size ? rows.filter((row) => !removed.has(row.session_id)) : rows);
-    } else if (clocks.length) this.teamChanged(sid);
+    if (clocks.length) this.clocks.set(sid, new Map([...(this.clocks.get(sid) ?? []), ...clocks]));
+    const previous = this.teams.get(sid);
+    if (!previous && (entry.state.kind !== 'attached' || !entry.state.hasDetail)) return;
+    const next = applyAgentChanges(mergeAgents(previous ?? [], rows), changes);
+    this.teamChanged(sid, entry, next.filter((row) => !removed.has(row.session_id)));
   }
 
-  watchedSessionIds(): ReadonlySet<string> {
-    return this.watched;
-  }
-
-  /**
-   * Deliver one session's frames to `listener`, with the buffered running turn first.
-   * `from` is the cursor of a cached bubble that the listener already painted: the hub
-   * then also replays every frame after it that this hub never streamed. A negative
-   * `from` means that the listener holds nothing of the running turn: the hub then
-   * replays that turn from its first frame when its buffer does not start there.
-   */
-  subscribeSession(
-    sid: string,
-    listener: SessionListener,
-    { replay = true, from, onAwaitReady }: { replay?: boolean; from?: number; onAwaitReady?: () => void } = {},
-  ): () => void {
-    if (this.deleted.has(sid)) {
-      listener({ type: 'session.deleted', session_id: sid });
-      return () => {};
+  private noteDetail(sid: string, entry: Session, event: SseEvent): void {
+    const seq = typeof event.tasks_seq === 'number' ? event.tasks_seq : 0;
+    const rows = new Map<string, BackgroundTask>();
+    for (const raw of Array.isArray(event.tasks) ? event.tasks : []) {
+      const row = taskFromWire(raw);
+      if (row?.session_id === sid && row.state === 'running') rows.set(row.id, row);
     }
-    let listeners = this.sessionListeners.get(sid);
-    if (!listeners) {
-      listeners = new Set();
-      this.sessionListeners.set(sid, listeners);
+    let newest = seq;
+    for (const [id, change] of entry.taskChanges) {
+      if (change.seq <= seq) continue;
+      if (change.row) rows.set(id, change.row);
+      else rows.delete(id);
+      newest = Math.max(newest, change.seq);
     }
-    listeners.add(listener);
-    if (!this.coveredFrom.has(sid)) onAwaitReady?.();
-    this.watchSessions([sid]);
+    this.background.set(sid, { seq: newest, rows: [...rows.values()] });
+    entry.taskChanges.clear();
 
-    // Check the gap first. A replay drops the buffer, which starts after the gap,
-    // and streams the turn again in order.
-    if (from !== undefined && from >= 0) {
-      this.listenerFrom.set(listener, from);
-      this.requireFrom(sid, from);
-    } else if (from !== undefined && !this.holdsRunningTurn(sid)) {
-      this.listenerFrom.set(listener, REWIND_CURSOR);
-      this.requireFrom(sid, REWIND_CURSOR);
+    const clocks = new Map(teamClocksFromWire(event.team_clocks).map((clock) => [clock.turn_id, clock]));
+    for (const [id, clock] of entry.teamClockChanges) {
+      if ((clocks.get(id)?.worked_ms ?? 0) <= clock.worked_ms) clocks.set(id, clock);
     }
-    if (replay) {
-      // A copy: a listener may feed the hub while the replay is still running.
-      const buffered = [...(this.buffers.get(sid) ?? [])];
-      for (const event of buffered) listener(event);
-    }
-
-    return () => {
-      this.listenerFrom.delete(listener);
-      const current = this.sessionListeners.get(sid);
-      current?.delete(listener);
-      if (current?.size === 0) this.sessionListeners.delete(sid);
-      // Deliberately keep sid watched: visited sessions remain subscribed.
-    };
+    this.clocks.set(sid, clocks);
+    const changed = [...entry.teamChanges.values()];
+    const agents = applyAgentChanges(mergeAgents(teamRowsFromWire(event.agents) ?? [], changed.flatMap((row) =>
+      typeof row.team_id === 'string' && typeof row.status === 'string' ? [row as unknown as Subagent] : [])), changed);
+    const gone = this.gone.get(sid);
+    entry.teamChanges.clear();
+    entry.teamClockChanges.clear();
+    this.teamChanged(sid, entry, gone ? agents.filter((row) => !gone.has(row.session_id)) : agents);
+    const detail = { ...event };
+    if (entry.goalChanged) delete detail.goal;
+    if (entry.nameChanged) delete detail.agent_name;
+    this.notify(entry, detail);
   }
 
-  /** Last delivered session event, if the hub has a cursor for this session. */
-  deliveredSessionSeq(sid: string): number | undefined {
-    return this.delivered.get(sid);
-  }
+  get gatewayUrl(): string { return this.client.base; }
 
-  /** Resume `sid` at `from` when this hub never streamed the frames after it. */
-  private requireFrom(sid: string, from: number): void {
-    const covered = this.coveredFrom.get(sid);
-    if (covered === undefined) {
-      this.wantedFrom.set(sid, Math.min(this.wantedFrom.get(sid) ?? from, from));
-      return;
-    }
-    if (from < covered) this.replayFrom(sid, from);
-  }
-
-  /** Whether the buffer gives a new listener all of the running turn of `sid`, or no turn runs. */
-  private holdsRunningTurn(sid: string): boolean {
-    return this.idle.has(sid) || this.ended.has(sid) || this.buffers.get(sid)?.[0]?.type === 'turn.started';
-  }
-
-  /** Record the cursor that the gateway resumed `sid` from. */
-  private noteCovered(sid: string, cursor: number): void {
-    const covered = Math.min(this.coveredFrom.get(sid) ?? cursor, cursor);
-    this.coveredFrom.set(sid, covered);
-    // A plain resume restarts the count. A replay keeps it, so only its asker gets the frames.
-    if (!this.replaying.delete(sid)) this.delivered.set(sid, cursor);
-    const wanted = this.wantedFrom.get(sid);
-    this.wantedFrom.delete(sid);
-    if (wanted === undefined || wanted >= covered) return;
-    if (wanted === REWIND_CURSOR && this.holdsRunningTurn(sid)) return;
-    // The stream stores this echo as its cursor after this frame, so resume after that.
-    this.superseded.add(sid);
-    queueMicrotask(() => this.replayFrom(sid, wanted));
-  }
-
-  private replayFrom(sid: string, from: number): void {
-    this.superseded.delete(sid);
-    if (this.disposed || !this.watched.has(sid)) return;
-    this.stopStream?.();
-    this.stopStream = null;
-    this.cursors.set(sid, from);
-    this.coveredFrom.set(sid, from);
-    this.replaying.add(sid);
-    // The replay rebuilds the turn's buffer in order. The old buffer starts after the gap.
-    this.buffers.delete(sid);
-    this.restart('resync');
-  }
-
-  private forgetCoverage(sid: string): void {
-    this.coveredFrom.delete(sid);
-    this.wantedFrom.delete(sid);
-    this.replaying.delete(sid);
-    this.superseded.delete(sid);
-    this.delivered.delete(sid);
-    this.idle.delete(sid);
-  }
-
-  /**
-   * EVERY session's lifecycle on this machine, not only visited sessions.
-   * The fleet feed shares the session socket while sessions are watched; a list
-   * without watched sessions uses its own fleet-only stream. Either way, the
-   * feed runs only while somebody is listening.
-   *
-   * Frames from the multiplexed session stream also reach these listeners.
-   */
-  subscribeFleet(listener: FleetListener): () => void {
+  subscribeFleet(listener: SessionListener): () => void {
     this.fleetListeners.add(listener);
-    if (this.cursors.size > 0) {
-      if (this.fleetListeners.size === 1) this.restart('watch_changed');
-    } else {
-      this.ensureFleetStream();
-    }
+    this.ensureStream();
     return () => {
       this.fleetListeners.delete(listener);
-      if (this.fleetListeners.size === 0) {
-        this.stopFleet();
-        if (this.cursors.size > 0) this.restart('watch_changed');
-      }
+      this.retireIfUnused();
     };
   }
 
-  /**
-   * Is the fleet stream delivering right now? A list keeps a poll as its safety
-   * net, and this is what tells it whether that net is the only thing holding it
-   * up: a live stream earns the slow cadence, a dead one does not.
-   */
-  subscribeFleetState(listener: FleetStateListener): () => void {
-    this.fleetStateListeners.add(listener);
-    listener(this.fleetStreaming);
-    return () => this.fleetStateListeners.delete(listener);
+  subscribeFleetState(listener: ConnectionListener): () => void {
+    return this.subscribeConnection(listener);
   }
 
   subscribeConnection(listener: ConnectionListener): () => void {
     this.connectionListeners.add(listener);
     listener(this.connected);
-    return () => this.connectionListeners.delete(listener);
+    return () => { this.connectionListeners.delete(listener); };
   }
 
-  /**
-   * Force the multiplexed SSE stream to reconnect NOW, resuming each watched
-   * session at its last-seen cursor. Safety net for iOS/Android backgrounding:
-   * a fetch-body reader can silently park on wake with no error firing, so a
-   * visibility/online/pageshow handler calls this to guarantee catch-up.
-   */
+  /** Ask for fresh state for one session without retiring the stream. */
+  refreshSession(sid: string, { resume = false } = {}): void {
+    const entry = this.sessions.get(sid);
+    if (!entry || (resume && entry.state.kind !== 'attached')) return;
+    entry.state = { kind: 'detached', resume: resume ? resumePoint(entry.state) : undefined };
+    this.scheduleControl();
+  }
+
   resync(reason: GatewayStreamReason = 'resync'): void {
-    if (this.disposed) return;
+    if (this.disposed || Date.now() - this.lastResyncAt < RESYNC_MIN_INTERVAL_MS) return;
+    this.lastResyncAt = Date.now();
     this.suspended = false;
-    const now = Date.now();
-    if (now - this.lastResyncAt < RESYNC_MIN_INTERVAL_MS) return;
-    this.lastResyncAt = now;
-    // Reconnect the active transport once: a combined session/fleet stream
-    // resubscribes both feeds, while a fleet-only stream refreshes its window.
-    if (this.cursors.size === 0) {
-      this.restartFleet(reason);
-      return;
+    this.replaceStream(reason);
+  }
+
+  private replaceStream(reason: GatewayStreamReason): void {
+    this.retireStream();
+    if (this.connected) {
+      clearTimeout(this.graceTimer);
+      this.graceTimer = setTimeout(() => this.setConnected(false), RECONNECT_GRACE_MS);
     }
-    // Graceful: this is a precaution, not an observed failure — do not paint one.
-    this.restart(reason);
+    this.ensureStream(reason);
   }
 
-  /** Retire transports before the native webview itself is suspended. */
   private suspend(): void {
-    if (this.disposed) return;
     this.suspended = true;
-    this.lastResyncAt = 0;
-    this.clearGrace();
-    const stop = this.stopStream;
-    this.stopStream = null;
-    stop?.();
+    this.lastResyncAt = -Infinity;
+    this.retireStream();
     this.setConnected(false);
-    this.stopFleet();
   }
 
-  dispose(): void {
-    this.disposed = true;
-    this.stopMemoryReport();
-    this.stopAway();
-    this.stopWake();
-    if (this.supervisor) clearInterval(this.supervisor);
-    this.supervisor = null;
+  private retireStream(): void {
+    this.transportGeneration++;
     this.stopStream?.();
-    this.stopStream = null;
-    this.setConnected(false);
-    this.sessionListeners.clear();
-    this.stopFleet();
-    this.fleetListeners.clear();
-    this.fleetStateListeners.clear();
-    this.connectionListeners.clear();
-    this.watched.clear();
-    this.cursors.clear();
-    this.deleted.clear();
-    this.buffers.clear();
-    this.ended.clear();
-    this.idle.clear();
-    this.teams.clear();
-    this.background.clear();
-    this.clocks.clear();
-    this.gone.clear();
-    this.teamListeners.clear();
+    this.stopStream = undefined;
+    this.loseStream();
   }
 
-  private batchWatchChange(): void {
-    if (this.watchChangePending) return;
-    this.watchChangePending = true;
+  private loseStream(): void {
+    this.stream = undefined;
+    for (const entry of this.sessions.values()) {
+      entry.state = { kind: 'detached', resume: resumePoint(entry.state) };
+    }
+  }
+
+  private hasConsumers(): boolean {
+    return this.sessions.size > 0 || this.fleetListeners.size > 0;
+  }
+
+  private retireIfUnused(): void {
+    if (this.hasConsumers()) return;
+    if (this.stopStream) this.retireStream();
+    this.setConnected(false);
+  }
+
+  private ensureStream(reason: GatewayStreamReason = 'subscribe'): void {
+    if (this.disposed || this.suspended || this.stopStream || !this.hasConsumers()) return;
+    const generation = ++this.transportGeneration;
+    this.stopStream = this.client.streamAttach(
+      (event) => { if (this.transportGeneration === generation && this.stream) this.ingest(event); },
+      {
+        reason,
+        onReady: (ready, signal) => {
+          if (this.transportGeneration !== generation) return;
+          this.stream = { ready, signal, lastId: 0, registered: new Set(), sending: false };
+          this.setConnected(true);
+          this.scheduleControl();
+          for (const listener of this.fleetListeners) listener({ type: 'stream.ready' });
+        },
+        onError: () => {
+          if (this.transportGeneration !== generation) return;
+          this.loseStream();
+          this.setConnected(false);
+        },
+        onClosed: () => {
+          if (this.transportGeneration !== generation) return;
+          this.stopStream = undefined;
+          this.loseStream();
+          this.setConnected(false);
+        },
+      },
+    );
+  }
+
+  private scheduleControl(): void {
+    if (this.pending || this.disposed) return;
+    this.pending = true;
     queueMicrotask(() => {
-      if (this.watchChangePending) this.restart('watch_changed');
+      this.pending = false;
+      const stream = this.stream;
+      if (stream && !stream.sending) void this.control(stream);
     });
   }
 
-  private restart(reason: GatewayStreamReason = 'subscribe'): void {
-    this.watchChangePending = false;
-    if (this.disposed || this.suspended) return;
-    this.stopStream?.();
-    this.stopStream = null;
-    this.clearGrace();
-    if (this.connected) {
-      this.graceTimer = setTimeout(() => {
-        this.graceTimer = null;
-        this.setConnected(false);
-      }, RECONNECT_GRACE_MS);
+  private async control(stream: Stream): Promise<void> {
+    const ids = [...this.sessions.keys()].reverse();
+    if (this.openSid && this.sessions.has(this.openSid)) {
+      ids.splice(ids.indexOf(this.openSid), 1);
+      ids.unshift(this.openSid);
     }
-    if (this.cursors.size === 0) {
-      this.setConnected(false);
-      this.setFleetStreaming(false);
-      this.ensureFleetStream(reason);
-      return;
+    const body: AttachControl = { attach: [], detach: [] };
+    for (const sid of stream.registered) {
+      if (!this.sessions.has(sid)) body.detach.push(sid);
     }
-    const includeFleet = this.fleetListeners.size > 0;
-    if (includeFleet) this.stopFleet();
-    const stop = this.client.streamSessionEvents(
-      this.cursors,
-      (event) => {
-        this.noticeReload(event);
-        if (event.scope === 'fleet') {
-          if (event.type === 'subscription.ready') this.setFleetStreaming(true);
-          if (event.type === 'session.deleted') this.ingest(event);
-          else for (const listener of [...this.fleetListeners]) listener(event);
-        } else {
-          this.ingest(event);
+    let free = stream.ready.max_sessions - stream.registered.size + body.detach.length;
+    for (const sid of ids) {
+      const entry = this.sessions.get(sid)!;
+      const replaces = stream.registered.has(sid);
+      if (entry.state.kind !== 'detached' || (!replaces && free <= 0)) continue;
+      const resume = resumePoint(entry.state);
+      const id = ++stream.lastId;
+      entry.state = { kind: 'attaching', id, resume };
+      body.attach.push({ session_id: sid, attach_id: id, ...resume });
+      if (!replaces) free--;
+    }
+    if (!body.detach.length && !body.attach.length) return;
+    stream.sending = true;
+    // Record registrations before POST: the snapshot may arrive before its reply.
+    for (const sid of body.detach) stream.registered.delete(sid);
+    for (const item of body.attach) stream.registered.add(item.session_id);
+    try {
+      const result = await this.client.updateAttach(stream.ready.stream_id, body, stream.signal);
+      if (this.stream !== stream) return;
+      for (const sid of result.missing) this.deleteSession(sid, { type: 'session.deleted', session_id: sid });
+    } catch (error) {
+      if (this.stream !== stream || stream.signal.aborted) return;
+      if (error instanceof GatewayError && error.status === 404) this.replaceStream('resync');
+      else {
+        // Retry only the failed control. Do not retire a healthy fleet feed.
+        for (const { session_id, attach_id } of body.attach) {
+          const entry = this.sessions.get(session_id);
+          if (entry?.state.kind === 'attaching' && entry.state.id === attach_id) {
+            entry.state = { kind: 'detached', resume: entry.state.resume };
+          }
         }
-      },
-      {
-        includeFleet,
-        reason,
-        onOpen: () => this.setConnected(true),
-        onError: () => {
-          this.setConnected(false);
-          if (includeFleet) this.setFleetStreaming(false);
-        },
-        // Only clear the handle when it is still OURS: a later restart() has
-        // already installed its own stream and must not be torn down by the
-        // old one's exit.
-        onClosed: () => {
-          if (this.stopStream !== stop) return;
-          this.stopStream = null;
-          this.setConnected(false);
-          if (includeFleet) this.setFleetStreaming(false);
-        },
-      },
-    );
-    this.stopStream = stop;
-  }
-
-  /**
-   * Start the fleet stream when it is NOT running and somebody is listening. The
-   * hub owns its liveness the same way it owns the session stream's: the handle is
-   * nulled the moment the retry loop exits, so a dead stream is detectable instead
-   * of looking connected.
-   */
-  private ensureFleetStream(reason: GatewayStreamReason = 'subscribe'): void {
-    if (
-      this.disposed ||
-      this.suspended ||
-      this.cursors.size > 0 ||
-      this.stopFleetStream ||
-      this.fleetListeners.size === 0
-    ) {
-      return;
+        for (const sid of body.detach) stream.registered.add(sid);
+        await new Promise<void>((resolve) => setTimeout(resolve, 400));
+      }
+    } finally {
+      stream.sending = false;
+      if (this.stream === stream) this.scheduleControl();
     }
-    const stop = this.client.streamFleetStatus(
-      (event) => {
-        this.noticeReload(event);
-        if (event.type === 'session.deleted') this.ingest(event);
-        else for (const listener of [...this.fleetListeners]) listener(event);
-      },
-      {
-        reason,
-        onOpen: () => this.setFleetStreaming(true),
-        onError: () => this.setFleetStreaming(false),
-        onClosed: () => {
-          // Only clear the handle when it is still OURS (see `restart`).
-          if (this.stopFleetStream !== stop) return;
-          this.stopFleetStream = null;
-          this.setFleetStreaming(false);
-        },
-      },
-    );
-    this.stopFleetStream = stop;
   }
 
-  private stopFleet(): void {
-    this.stopFleetStream?.();
-    this.stopFleetStream = null;
-    this.setFleetStreaming(false);
+  private notify(entry: Session, event: SseEvent): void {
+    for (const listener of [...entry.listeners]) listener(event);
   }
 
-  private restartFleet(reason: GatewayStreamReason): void {
-    if (this.fleetListeners.size === 0) return;
-    this.stopFleet();
-    this.ensureFleetStream(reason);
-  }
-
-  private setFleetStreaming(streaming: boolean): void {
-    if (this.fleetStreaming === streaming) return;
-    this.fleetStreaming = streaming;
-    for (const listener of [...this.fleetStateListeners]) listener(streaming);
-  }
-
-  /**
-   * The gateway sends `extensions.reloaded` to every client after each reload, on the
-   * fleet feed and on each session stream. Extensions register providers, so the fleet
-   * is read again (#393). The client skips a reload id that it already handled.
-   */
-  private noticeReload(event: SseEvent): void {
-    // A setting saved in any client: an open settings view shows the new value.
-    if (event.type === 'settings.changed') this.client.settingsChanged();
-    if (event.type !== 'extensions.reloaded') return;
-    this.client.extensionsReloaded(typeof event.reload_id === 'string' ? event.reload_id : undefined);
+  private deleteSession(sid: string, event: SseEvent): void {
+    if (this.deleted.has(sid)) return;
+    this.deleted.add(sid);
+    this.client.forgetDeletedSession(sid);
+    this.stream?.registered.delete(sid);
+    this.clearDetail(sid);
+    const entry = this.sessions.get(sid);
+    this.sessions.delete(sid);
+    if (entry) {
+      for (const listener of entry.teamListeners) listener();
+      this.notify(entry, event);
+    }
+    for (const listener of this.fleetListeners) listener(event);
+    this.retireIfUnused();
+    this.scheduleControl();
   }
 
   private ingest(event: SseEvent): void {
     const sid = event.session_id ?? event.sid;
-    if (!sid || this.deleted.has(sid)) return;
-    if (event.type !== 'session.deleted' && !this.watched.has(sid)) return;
-    if (event.type === 'session.deleted') {
-      this.deleted.add(sid);
-      this.client.forgetDeletedSession(sid);
-      const wasWatched = this.watched.delete(sid);
-      this.cursors.delete(sid);
-      this.buffers.delete(sid);
-      this.ended.delete(sid);
-      this.forgetCoverage(sid);
-      this.teams.delete(sid);
-      this.clocks.delete(sid);
-      this.gone.delete(sid);
-      this.background.delete(sid);
-      this.teamChanged(sid);
-      this.teamListeners.delete(sid);
-      for (const listener of [...(this.sessionListeners.get(sid) ?? [])]) listener(event);
-      this.sessionListeners.delete(sid);
-      for (const listener of [...this.fleetListeners]) listener(event);
-      if (wasWatched) this.restart();
+    if (event.type === 'session.deleted' && sid) return this.deleteSession(sid, event);
+    if (event.scope === 'fleet') {
+      if (event.type === 'settings.changed') this.client.settingsChanged();
+      this.noteExtensionReload(event);
+      for (const listener of this.fleetListeners) listener(event);
       return;
     }
-    // `subscription.ready` is the server's verdict about THIS subscribe, not a
-    // transcript frame: it names the turn the daemon is running for the session
-    // right now, before any replay. It is therefore handed to the session's
-    // listeners directly and never buffered, never counted as lifecycle — a
-    // screen uses it to decide whether the turn it paints is still the daemon's,
-    // which is the one thing a reconnect cannot infer from its own cursor.
-    if (event.type === 'event.elided') {
-      this.buffers.delete(sid);
-      this.forgetCoverage(sid);
-      for (const listener of this.sessionListeners.get(sid) ?? []) listener(event);
-      if (typeof event.cursor === 'number') this.delivered.set(sid, event.cursor);
-      else if (typeof event.seq === 'number') {
-        this.delivered.set(sid, Math.max(event.seq, this.delivered.get(sid) ?? -1));
+    const entry = sid ? this.sessions.get(sid) : undefined;
+    if (!sid || !entry) return;
+    const state = entry.state;
+    if (event.type === 'session.attached') {
+      if (state.kind !== 'attaching' || event.attach_id !== state.id || event.epoch !== this.stream?.ready.epoch) return;
+      const snapshot = event as SessionAttached;
+      entry.decode = activityStreamDecoder(TURN_TERMINAL_EVENT_TYPES);
+      entry.taskChanges.clear();
+      entry.teamChanges.clear();
+      entry.teamClockChanges.clear();
+      entry.goalChanged = entry.nameChanged = false;
+      if (snapshot.reset) {
+        this.clearDetail(sid);
+        for (const listener of entry.teamListeners) listener();
+      } else {
+        for (const missed of snapshot.missed ?? []) this.applyLive(sid, entry, missed);
       }
+      for (const frame of snapshot.turn?.frames ?? []) entry.decode(frame);
+      this.notify(entry, snapshot);
+      // A listener can retire the attach during delivery.
+      if (entry.state !== state) return;
+      entry.state = { kind: 'attached', id: state.id, epoch: snapshot.epoch,
+        appliedSeq: snapshot.seq, isLive: snapshot.is_live, hasDetail: false };
       return;
     }
-    if (event.type === 'subscription.ready') {
-      if (event.is_live === false) this.idle.add(sid);
-      else this.idle.delete(sid);
-      if (!event.is_repair && typeof event.cursor === 'number') this.noteCovered(sid, event.cursor);
-      this.noteTeam(sid, event);
-      this.noteTasks(sid, event);
-      for (const listener of this.sessionListeners.get(sid) ?? []) listener(event);
+    if (state.kind !== 'attached') return;
+    if (event.type === 'session.detail') {
+      if (event.attach_id !== state.id || state.hasDetail) return;
+      state.hasDetail = true;
+      this.noteDetail(sid, entry, event);
       return;
     }
-    if (event.type === 'task.started' || event.type === 'task.updated' || event.type === 'task.ended') {
-      this.noteTasks(sid, event);
-      for (const listener of this.sessionListeners.get(sid) ?? []) listener(event);
-      return;
-    }
-    if (event.type === 'session.team_updated') this.noteTeam(sid, event);
-    // A `notification` is live only. The gateway never replays it, so the hub never
-    // buffers it: a screen that mounts later must not show an old notice again.
-    if (event.type === 'notification') {
-      const seq = typeof event.seq === 'number' ? event.seq : null;
-      if (seq !== null && seq <= (this.delivered.get(sid) ?? -1)) return;
-      for (const listener of this.sessionListeners.get(sid) ?? []) listener(event);
-      if (seq !== null) this.delivered.set(sid, seq);
-      return;
-    }
-    if (this.superseded.has(sid)) return;
-
-    // The buffer replays the turn that is STILL STREAMING to a screen that was
-    // reopened mid-flight. A FINISHED turn must never be replayed: its
-    // `turn.started` flips the composer to "running" and its progress frames
-    // paint an activity line, so reopening an idle session showed work that had
-    // long completed — corrected only by an async refetch, and not at all when
-    // the terminal frame itself was missed. So: a turn's frames are buffered
-    // between `turn.started` and its terminal frame, and the terminal frame
-    // drops the buffer outright.
-    if (TURN_TERMINAL_EVENTS.has(event.type)) {
-      this.ended.set(sid, typeof event.turn_id === 'string' ? event.turn_id : '');
-      this.buffers.delete(sid);
-    } else if (event.type === 'turn.started') {
-      this.ended.delete(sid);
-      this.idle.delete(sid);
-      this.buffers.set(sid, [event]);
-    } else if (!this.ended.has(sid)) {
-      const buffered = this.buffers.get(sid) ?? [];
-      // Keep each block's latest text and Activity, not every revision of them: a
-      // long turn otherwise buffered thousands of whole-block copies per session.
-      bufferStreamEvent(buffered, event);
-      if (buffered.length > MAX_BUFFERED_EVENTS) {
-        // Trim from the front, but NEVER evict the head `turn.started`: that is
-        // the frame which RESETS a replaying screen's running-turn bubble. Drop it and a
-        // reconnect replays this turn's deltas onto content the screen already
-        // rendered, i.e. the same answer twice.
-        const head = buffered[0];
-        const isHeadStart = head?.type === 'turn.started';
-        buffered.splice(isHeadStart ? 1 : 0, buffered.length - MAX_BUFFERED_EVENTS);
-      }
-      this.buffers.set(sid, buffered);
-    }
-
-    const seq = typeof event.seq === 'number' ? event.seq : null;
-    if (seq !== null && seq <= (this.delivered.get(sid) ?? -1)) {
-      // A frame that `replayFrom` asked for again: only the listeners behind it take it.
-      for (const listener of this.sessionListeners.get(sid) ?? []) {
-        const from = this.listenerFrom.get(listener);
-        if (from !== undefined && seq > from) listener(event);
-      }
-      return;
-    }
-    for (const listener of this.sessionListeners.get(sid) ?? []) listener(event);
-    for (const listener of this.fleetListeners) listener(event);
-    // The transport can replay a frame if a listener throws. Do not suppress it.
-    if (seq !== null) this.delivered.set(sid, seq);
+    if (typeof event.seq === 'number' && event.seq <= state.appliedSeq) return;
+    this.applyLive(sid, entry, event);
+    if (typeof event.seq === 'number') state.appliedSeq = event.seq;
+    if (event.type === 'turn.started') state.isLive = true;
+    if (TURN_TERMINAL_EVENT_TYPES.has(event.type)) state.isLive = false;
   }
 
-  /** What the hub holds per session, for the memory overlay (`perf.ts`). */
+  private noteExtensionReload(event: SseEvent): void {
+    if (event.type === 'extensions.reloaded') this.client.extensionsReloaded(typeof event.reload_id === 'string' ? event.reload_id : undefined);
+  }
+
+  private applyLive(sid: string, entry: Session, event: SseEvent): void {
+    this.noteExtensionReload(event);
+    if (TASK_EVENTS.has(event.type)) this.noteTask(sid, entry, event);
+    if (event.type === 'session.team_updated') this.noteTeam(sid, entry, event);
+    if (event.type === 'session.goal_updated') entry.goalChanged = true;
+    if (event.type === 'session.agent_name_updated') entry.nameChanged = true;
+    this.notify(entry, entry.decode(event) as SseEvent);
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.suspend();
+    this.stopMemoryReport();
+    this.stopAway();
+    this.stopWake();
+    clearInterval(this.supervisor);
+    this.sessions.clear();
+    this.fleetListeners.clear();
+    this.connectionListeners.clear();
+    this.background.clear();
+    this.teams.clear();
+    this.clocks.clear();
+    this.gone.clear();
+    this.deleted.clear();
+  }
+
   private *memoryCells(): Iterable<MemoryCell> {
     yield { source: 'stream hubs', bytes: 0, entries: 1 };
-    for (const sid of this.watched) {
-      const buffered = this.buffers.get(sid) ?? [];
-      yield { source: 'watched streams', session: sid, bytes: 0, entries: 1 };
-      // Per frame: frames never change, while the buffer changes in place.
-      let bytes = 16 + buffered.length * 8;
-      for (const frame of buffered) bytes += approxBytes(frame);
-      yield { source: 'stream buffer', session: sid, bytes, entries: buffered.length };
-      const listeners = this.sessionListeners.get(sid)?.size ?? 0;
-      yield { source: 'stream listeners', session: sid, bytes: 0, entries: listeners };
+    for (const [sid, entry] of this.sessions) {
+      yield { source: 'session attaches', session: sid, bytes: 0, entries: 1 };
+      yield { source: 'stream listeners', session: sid, bytes: 0, entries: entry.listeners.size + entry.teamListeners.size };
     }
-  }
-
-  private clearGrace(): void {
-    if (this.graceTimer) clearTimeout(this.graceTimer);
-    this.graceTimer = null;
   }
 
   private setConnected(next: boolean): void {
-    // Any definitive verdict settles the pending downgrade, in both directions.
-    this.clearGrace();
-    if (this.connected === next) return;
+    clearTimeout(this.graceTimer);
+    if (next === this.connected) return;
     this.connected = next;
     for (const listener of this.connectionListeners) listener(next);
   }

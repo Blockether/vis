@@ -4,7 +4,8 @@
    pr-str'd op-error map (which nests host trace/data chains), and is omitted
    entirely when an errored op in the form's sink slice already renders the
    same failure as an op card — the web thread painted that failure twice."
-  (:require [clojure.java.io :as io]
+  (:require [com.blockether.vis.internal.gateway.replay-helpers :as replay]
+            [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.vis.internal.gateway.wiring :as wiring]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
@@ -21,6 +22,7 @@
             [com.blockether.vis.internal.gateway.event-store :as event-store]
             [com.blockether.vis.internal.gateway.voice :as voice]
             [com.blockether.vis.contract.activity :as activity-contract]
+            [com.blockether.vis.contract.attach :as attach]
             [com.blockether.vis.contract.document :as contract]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.loop :as lp]
@@ -151,7 +153,7 @@
                (state/append-event! sid "voice.admission" receipt)
                (state/append-event! sid "voice.admission" rejected)
                (reset! registry {})
-               (expect (empty? (state/events-since sid 0)))
+               (expect (empty? (replay/events-since sid 0)))
                (expect (= [receipt rejected] (:receipts (voice/snapshot-for sid voice-id))))
                (expect (= "off" (get-in (voice/snapshot-for sid voice-id) [:state :capture])))
                (expect (nil? (voice/runtime-for sid voice-id)))
@@ -1121,10 +1123,10 @@
         (reset! registry {(str a) {:next-seq 0} (str b) {:next-seq 0}})
         (#'state/broadcast-title-event! a "Tidal Forces")
         (let [a-events
-              (state/events-since a 0)
+              (replay/events-since a 0)
 
               b-events
-              (state/events-since b 0)]
+              (replay/events-since b 0)]
 
           ;; the titled session keeps its own stored event
           (expect (= 1 (count a-events)))
@@ -1135,7 +1137,7 @@
           ;; `session_id` ALWAYS names the ring the event was appended to — the
           ;; foreign copy names its subject separately. Re-stamping `session_id`
           ;; here handed a's high seq to b's per-session cursor on both ends of
-          ;; the multiplexed SSE stream and silently killed b's live stream.
+          ;; the session SSE stream and silently killed b's live stream.
           (expect (= (str b) (get (first b-events) "session_id")))
           (expect (= (str a) (get (first b-events) "titled_session_id")))
           (expect (nil? (get (first a-events) "titled_session_id"))))
@@ -2133,7 +2135,7 @@
              (expect (= [sid "q1"] @launched))
              (expect (= "streaming" (get (state/get-turn sid "q1") "status")))
              (expect (= ["turn.queued.drained"] (mapv #(get % "type") @seen)))
-             (expect (= @seen (state/events-since sid 0)))
+             (expect (= @seen (replay/events-since sid 0)))
              (finally (swap! registry dissoc sid))))))
 
 (defdescribe
@@ -3263,12 +3265,14 @@
                    started-ms))
 
         probe!
-        (fn [sid events]
+        (fn [sid events token]
           (swap! @#'state/registry assoc
             sid
             {:next-seq 0
              :events []
              :current-turn "t1"
+             :open-step (attach/compact attach/limits nil {"type" "turn.started" "turn_id" "t1" "seq" 0})
+             :turns {"t1" {:cancel-token token}}
              :subscribers {"probe" #(swap! events conj %)}}))]
 
     (it
@@ -3407,11 +3411,11 @@
             writing
             (advance call {:phase :tool-input :iteration 3 :chars 40} 26500)]
 
-        (try (probe! sid events)
-             (publish! sid "t1" call shown 25000)
-             (publish! sid "t1" call shown 26000)
-             (publish! sid "t1" writing shown 27000)
-             (publish! sid "t1" writing shown 28000)
+        (try (probe! sid events nil)
+             (publish! sid "t1" nil call shown 25000)
+             (publish! sid "t1" nil call shown 26000)
+             (publish! sid "t1" nil writing shown 27000)
+             (publish! sid "t1" nil writing shown 28000)
              (expect (= [["turn.progress" "provider-wait"] ["turn.progress" "provider-call"]]
                         (mapv (juxt #(get % "type") #(get % "progress")) @events)))
              (expect (= {"turn_id" "t1"
@@ -3430,8 +3434,23 @@
              ;; latest ticker without clocks: the provider call.
              (expect (= [["turn.progress" "provider-call"]]
                         (mapv (juxt #(get % "type") #(get % "progress"))
-                              (state/events-since sid 0))))
+                              (replay/events-since sid 0))))
              (finally (swap! @#'state/registry dissoc sid)))))
+    (it "does not publish the prior step's progress after the next step starts"
+        (let [sid (str (random-uuid))
+              events (atom [])
+              call (called 0)
+              writing (advance call {:phase :tool-input :iteration 3 :chars 40} 26500)
+              shown (volatile! nil)]
+          (try (probe! sid events nil)
+               (state/append-event! sid "turn.started" {:turn-id "t1"})
+               (publish! sid "t1" nil call shown 25000)
+               (state/append-event! sid "block.started" {:turn-id "t1" :iteration 4 :form-index 0 :code "work()"})
+               (reset! events [])
+               (publish! sid "t1" nil writing shown 27000)
+               (publish! sid "t1" nil call shown 28000)
+               (expect (empty? @events))
+               (finally (#'state/drop-session! sid)))))
     (it "comes from the turn watchdog while the model is silent"
         (let [sid
               (str "wait-" (random-uuid))
@@ -3448,7 +3467,7 @@
               stall
               (atom (advance (called (- now 25000)) {:phase :reasoning :delta ""} (- now 10000)))]
 
-          (try (probe! sid events)
+          (try (probe! sid events token)
                (@#'state/start-turn-stall-watchdog! sid "t1" token stall)
                (loop [n 0]
                  (when (and (empty? @events) (< n 200)) (Thread/sleep 25) (recur (inc n))))
@@ -3475,6 +3494,7 @@
         (try
           (swap! registry assoc sid {:current-turn tid
                                      :turns {tid {:turn_id tid :status "running" :cancel-token token}}})
+          (state/append-event! sid "turn.started" {:turn-id tid :request "Start."} {:store? false})
           (with-redefs-fn
             {#'state/TURN_WATCHDOG_TICK_MS 25
              #'state/append-event! (fn [session-id type payload opts]
@@ -3493,12 +3513,12 @@
                 (expect (= {"turn_id" tid "progress" "extension-readiness"
                             "extension_wait" {"stage" "preparing" "package" "vis-spel" "since_ms" now}}
                            (select-keys frame ["turn_id" "progress" "extension_wait"])))
-                (expect (= [frame] (state/events-since sid 0))))
+                (expect (= [frame] (replay/events-since sid 0))))
               (Thread/sleep 100)
               (reset! cell nil)
               (let [frame (deref cleared 1500 ::timeout)]
                 (expect (= "starting" (get frame "progress")))
-                (expect (= [frame] (state/events-since sid 0))))
+                (expect (= [frame] (replay/events-since sid 0))))
               (expect (= [false false] @events))
               (expect (= now (:last-ms @stall)))))
           (finally (cancellation/cancel! token) (swap! registry dissoc sid))))))
@@ -3560,7 +3580,7 @@
 
       (try (swap! registry assoc sid {:next-seq 0 :current-turn tid})
            (with-redefs [state/append-event!
-                         (fn [_sid kind _payload]
+                         (fn [_sid kind _payload _opts]
                            (swap! events conj kind)
                            nil)
 
@@ -5431,55 +5451,6 @@
                    (expect (= (ids worked) (ids touched))))))
 
 (defdescribe
-  running-turn-start-cursor-test
-  "A live-only join to a session with a turn already running (started in the TUI
-   or another client) must be able to replay the WHOLE in-flight turn, not only
-   the deltas after connect — that is what lets the companion paint the same live
-   'Vis is running: …' bubble instead of a bare 'running' row."
-  (it "returns the cursor just below the running turn's start seq"
-      (let [sid
-            (str (java.util.UUID/randomUUID))
-
-            registry
-            @#'state/registry
-
-            saved
-            @registry]
-
-        (try (reset! registry {sid {:next-seq 12
-                                    :current-turn "t-run"
-                                    :turns {"t-run" {:event_start_seq 7}}}})
-             ;; rewinds to replay the in-flight turn from its `turn.started`
-             (expect (= 6 (state/running-turn-start-cursor sid)))
-             (finally (reset! registry saved)))))
-  (it "is nil with no running turn (a live-only join stays live-only)"
-      (let [sid
-            (str (java.util.UUID/randomUUID))
-
-            registry
-            @#'state/registry
-
-            saved
-            @registry]
-
-        (try (reset! registry {sid {:next-seq 4 :current-turn nil :turns {}}})
-             (expect (nil? (state/running-turn-start-cursor sid)))
-             (finally (reset! registry saved)))))
-  (it "is nil when the running turn has no recorded start seq (foreign, unhydrated)"
-      (let [sid
-            (str (java.util.UUID/randomUUID))
-
-            registry
-            @#'state/registry
-
-            saved
-            @registry]
-
-        (try (reset! registry {sid {:next-seq 4 :current-turn "t-x" :turns {"t-x" {}}}})
-             (expect (nil? (state/running-turn-start-cursor sid)))
-             (finally (reset! registry saved))))))
-
-(defdescribe
   running-form-activity-resume-test
   "A reconnect replays one materialized Activity snapshot, not the revisions that led to it."
   (it
@@ -5519,10 +5490,8 @@
                                            :counts {:running 2 :succeeded 0 :failed 0 :cancelled 0}
                                            :rows []}}
                                {:store? false})
-          (let [replay (state/subscribe! sid
-                                         "activity-resume"
-                                         (fn [_])
-                                         (state/running-turn-start-cursor sid))
+          (let [replay (get-in (replay/attachment-snapshot sid "activity-resume")
+                        ["turn" "frames"])
                 activities (filterv #(= "block.activity" (get % "type")) replay)]
 
             (expect (= 1 (count activities)))
@@ -5539,7 +5508,7 @@
                                "block.output"
                                {:turn_id tid :iteration 1 :form_index 0 :stdout "done"})
           (let [activities (filterv #(= "block.activity" (get % "type"))
-                             (state/events-since sid 0))]
+                             (replay/events-since sid 0))]
             (expect (= 1 (count activities)))
             (expect (= 3 (get-in activities [0 "activity" "counts" "running"]))))
           (finally (state/unsubscribe! sid "activity-resume") (reset! registry saved)))))))
@@ -5580,10 +5549,8 @@
                                "turn.progress"
                                {:turn_id tid :progress "running-block" :iteration 1 :busy_ms 60000}
                                {:store? false})
-          (let [replay (state/subscribe! sid
-                                         "progress-resume"
-                                         (fn [_])
-                                         (state/running-turn-start-cursor sid))
+          (let [replay (get-in (replay/attachment-snapshot sid "progress-resume")
+                        ["turn" "frames"])
                 progress (filterv #(= "turn.progress" (get % "type")) replay)]
 
             (expect (= 1 (count progress)))
@@ -5774,10 +5741,10 @@
             @registry]
 
         (try (reset! registry {sid {:next-seq 9 :evicted-through 4}})
-             (expect (= 4 (state/replay-floor sid)))
+             (expect (= 4 (replay/replay-floor sid)))
              ;; A ring that dropped nothing has no floor - and neither does a
              ;; session this process has never seen.
-             (expect (= 0 (state/replay-floor (str (java.util.UUID/randomUUID)))))
+             (expect (= 0 (replay/replay-floor (str (java.util.UUID/randomUUID)))))
              (finally (reset! registry saved)))))
   (it "marks journal positions that are not in a new gateway's replay window"
       (let [sid (str (random-uuid))]
@@ -5786,7 +5753,7 @@
           (fn []
             (#'state/ensure-session-entry! sid)
             (expect (= 12 (state/current-seq sid)))
-            (expect (= 12 (state/replay-floor sid)))))))
+            (expect (= 12 (replay/replay-floor sid)))))))
   (it "waits for a global turn permit and lets cancellation win without execution"
       (let [semaphore
             (java.util.concurrent.Semaphore. 1 true)
@@ -6615,7 +6582,7 @@
                                                  (swap! events conj [type payload opts])
                                                  nil)}
           (fn []
-            (let [taken (#'state/take-marked-queued! sid "r0" 2)]
+            (let [taken (#'state/take-marked-queued! sid "r0" 2 (constantly true))]
               ;; Queue order, with the full attachments for the engine.
               (expect (= [{:queued-turn-id "q1"
                            :request "one"
@@ -6638,7 +6605,7 @@
                           ["turn.queued.sent" {:turn_id "q3" :into_turn_id "r0" :iteration 2} nil]]
                          (filterv (comp #{"turn.queued.sent"} first) @events)))
               (let [[input] (filterv (comp #{"turn.input"} first) @events)]
-                (expect (nil? (nth input 2)))
+                (expect (:store? (nth input 2)))
                 (expect (= {:turn_id "r0"
                             :iteration 2
                             :messages [{:queued_turn_id "q1"
@@ -6652,7 +6619,7 @@
                 (expect (not (str/includes? (pr-str (second input)) "AAAA")))))
             ;; Nothing marked: nothing taken, nothing emitted.
             (reset! events [])
-            (expect (nil? (#'state/take-marked-queued! sid "r0" 3)))
+            (expect (nil? (#'state/take-marked-queued! sid "r0" 3 (constantly true))))
             (expect (= [] @events))))
         (finally (swap! registry dissoc sid)))))
   (it "replays the sent receipt when no live subscriber got it"
@@ -6669,9 +6636,9 @@
                          #'event-store/read-event identity
                          #'event-store/discard-replaced! (fn [& _])}
           (fn []
-            (#'state/take-marked-queued! sid "r0" 2)
+            (#'state/take-marked-queued! sid "r0" 2 (constantly true))
             (expect (= [["turn.queued.sent" tid "r0" 2]]
-                       (->> (state/events-since sid 7)
+                       (->> (replay/events-since sid 7)
                             (filter #(= "turn.queued.sent" (get % "type")))
                             (mapv (juxt #(get % "type") #(get % "turn_id")
                                         #(get % "into_turn_id") #(get % "iteration"))))))))))
@@ -6695,7 +6662,7 @@
                                                              :deliver "next_iteration"
                                                              :queued_at 100}}
                                                 :turn-order [tid]}))
-                (#'state/take-marked-queued! sid into 2)
+                (#'state/take-marked-queued! sid into 2 (constantly true))
                 (reset! registry {})
                 (expect (empty? (:turns (persistance/db-list-pending-turns store))))
                 (let [receipt (state/stored-turn sid tid)]
@@ -6732,12 +6699,12 @@
                                                       (throw (ex-info "journal down" {})))}
                (fn []
                  (expect (= [{:queued-turn-id "q1" :request "one"}]
-                            (#'state/take-marked-queued! sid "r0" 2)))
+                            (#'state/take-marked-queued! sid "r0" 2 (constantly true))))
                  (expect (= ["r0"] (get-in @registry [sid :turn-order])))
                  (expect (= "sent" (get (state/get-turn sid "q1") "status")))
                  (expect (empty? (state/list-queued-turns sid)))
                  ;; Taken once: the next step finds nothing to deliver again.
-                 (expect (nil? (#'state/take-marked-queued! sid "r0" 3)))))
+                 (expect (nil? (#'state/take-marked-queued! sid "r0" 3 (constantly true))))))
              (finally (swap! registry dissoc sid)))))
   (it
     "answers a replayed submit with the sent receipt instead of a second delivery"
@@ -6774,7 +6741,7 @@
 
                  (expect (= "queued" (get-in first-res [:turn "status"])))
                  (state/update-queued-turn! sid tid {:deliver "next_iteration"})
-                 (expect (= [tid] (mapv :queued-turn-id (#'state/take-marked-queued! sid "r0" 1))))
+                 (expect (= [tid] (mapv :queued-turn-id (#'state/take-marked-queued! sid "r0" 1 (constantly true)))))
                  (let [replay (state/submit-turn! sid {:request "hello" :idempotency-key "cid-1"})]
                    (expect (true? (:idempotent? replay)))
                    (expect (= tid (get-in replay [:turn "turn_id"])))
@@ -7066,7 +7033,8 @@
                         (on-chunk
                           {:phase :iteration-final :iteration 2 :thinking "beta." :done? true}))
                       {:status :ok :answer nil})]
-        (#'state/run-turn! sid tid "hi" {})
+        (do (state/append-event! sid "turn.started" {:turn-id tid :request "Hi."})
+            (#'state/run-turn! sid tid "hi" {}))
         (expect (= tid (:session-turn-id @seen-opts))))
       (let [types
             (mapv #(get % "type") (:events (get @@#'state/registry sid)))
@@ -7078,7 +7046,7 @@
                                                 (str/ends-with? (str (get event "block_id"))
                                                                 (str ":" iteration)))
                                        idx))
-                                   (state/events-since sid 0))))
+                                   (replay/events-since sid 0))))
 
             idx-of
             (fn [type]
@@ -7120,10 +7088,11 @@
     (try (with-redefs [lp/send! (fn [_ _ opts]
                                   (doseq [chunk chunks]
                                     ((get-in opts [:hooks :on-chunk]) chunk))
-                                  (reset! before-terminal (state/events-since sid 0))
+                                  (reset! before-terminal (replay/events-since sid 0))
                                   {:status :ok :answer "The full text answer remains available."})]
+           (state/append-event! sid "turn.started" {:turn-id tid :request "Explain the test."})
            (#'state/run-turn! sid tid "Explain the test." {:turn-features features}))
-         {:events (state/events-since sid 0) :before-terminal @before-terminal}
+         {:events (replay/events-since sid 0) :before-terminal @before-terminal}
          (finally (swap! @#'state/registry dissoc sid)))))
 
 (defdescribe
@@ -7305,6 +7274,42 @@
              (@on-chunk {:phase :reasoning :iteration 2 :thinking "too late"})
              (expect (= before (:events (get @registry sid)))))
            (finally (swap! registry dissoc sid) (#'state/release-turn-terminal-claim! sid tid))))))
+
+(defdescribe old-run-callback-test
+  (it "drops a blocked callback after a new run takes the same turn id"
+      (let [sid (str (random-uuid))
+            tid (str (random-uuid))
+            token (cancellation/cancellation-token)
+            restored (cancellation/cancellation-token)
+            entered (promise)
+            release (promise)
+            callback-done (promise)
+            finish (promise)
+            registry @#'state/registry]
+        (try
+          (swap! registry assoc sid {:next-seq 0 :events [] :current-turn tid
+                                     :turns {tid {:turn_id tid :status "running" :cancel-token token}}})
+          (state/append-event! sid "turn.started" {:turn-id tid :request "Start."})
+          (with-redefs [state/store-resume-row! (constantly nil)
+                        lp/send! (fn [_ _ opts]
+                                   (let [callback (get-in opts [:hooks :on-chunk])]
+                                     (future (try (callback {:phase :reasoning :iteration 2 :thinking "old"})
+                                                   (finally (deliver callback-done true))))
+                                     @finish
+                                     {:status :parked}))]
+            (let [worker (future (#'state/run-turn! sid tid "Start."
+                                                   {:cancel-token token
+                                                    :engine-opts {:hooks {:on-chunk (fn [_] (deliver entered true) @release)}}}))]
+              (try
+                (expect (deref entered 3000 false))
+                (swap! registry assoc-in [sid :turns tid :cancel-token] restored)
+                (state/append-event! sid "turn.started" {:turn-id tid :request "Resume."})
+                (let [before (state/current-seq sid)]
+                  (deliver release true)
+                  (expect (deref callback-done 3000 false))
+                  (expect (= before (state/current-seq sid))))
+                (finally (deliver release true) (deliver finish true) (deref worker 3000 nil)))))
+          (finally (#'state/drop-session! sid))))))
 
 (defdescribe
   cancel-terminal-backstop-test
@@ -7750,7 +7755,7 @@
                             #'state/fleet-sinks (atom {::deletion #(swap! notified conj
                                                                      [@deleted %])})
                             #'lp/db-info (constantly :db)
-                            #'persistance/db-delete-session-tree! (fn [_db id]
+                            #'persistance/delete-session-tree-with-fence! (fn [_db id _]
                                                                     (swap! deleted conj id))}
              (fn []
                (let [started
@@ -7785,7 +7790,7 @@
           (expect (= "worker_death" (get-in (task/status sid id true) [:task :cancel-reason])))
           (with-redefs [lp/db-info (constantly :db)
                         lp/close! (fn [_])
-                        persistance/db-delete-session-tree! (fn [_ _])]
+                        persistance/delete-session-tree-with-fence! (fn [_ _ _])]
             (.get ^java.util.concurrent.Future (state/close-session! sid)))
           (expect (nil? (task/status sid id true)))
           (finally (task/sweep! sid :session-close)))))
@@ -7851,7 +7856,7 @@
           (swap! registry assoc sid {:turns {} :subscribers {::deletion #(swap! notified conj %)}})
           (with-redefs-fn {#'state/fleet-sinks (atom {::deletion #(swap! notified conj %)})
                            #'lp/db-info (constantly :db)
-                           #'persistance/db-delete-session-tree!
+                           #'persistance/delete-session-tree-with-fence!
                            (fn [& _]
                              (throw (ex-info "Database unavailable" {})))}
             #(expect (= "Database unavailable"
@@ -8900,7 +8905,7 @@
                    (try (state/append-event! (str sid) "session.title_updated" {:title "r1"})
                         (expect (= ["session.title_updated"] (mapv #(get % "type") @seen)))
                         (expect (= ["session.title_updated"]
-                                   (mapv #(get % "type") (state/events-since sid 0))))
+                                   (mapv #(get % "type") (replay/events-since sid 0))))
                         (finally (state/unsubscribe! sid "sub-1")))))
              (it "reads one session's state under either spelling"
                  (let [sid
@@ -8913,7 +8918,7 @@
                    (try (state/append-event! sid "session.title_updated" {:title "r2"})
                         (expect (= ["session.title_updated"] (mapv #(get % "type") @seen)))
                         (expect (= (state/current-seq sid) (state/current-seq (str sid))))
-                        (expect (= 1 (count (state/events-since (str sid) 0))))
+                        (expect (= 1 (count (replay/events-since (str sid) 0))))
                         (finally (state/unsubscribe! (str sid) "sub-2"))))))
 
 ;; Regression, session e8c9dbc9-388d-43a4-8264-9dd5adec4449: the message typed into a
@@ -9044,9 +9049,10 @@
                                    :thinking "beta thought."
                                    :done? true}))
                       {:status :ok :answer nil})]
-        (#'state/run-turn! sid tid "hi" {}))
+        (do (state/append-event! sid "turn.started" {:turn-id tid :request "Hi."})
+            (#'state/run-turn! sid tid "hi" {})))
       (let [events
-            (state/events-since sid 0)
+            (replay/events-since sid 0)
 
             of-type
             (fn [type]
@@ -9101,8 +9107,9 @@
                           (on-chunk
                             {:phase :reasoning :iteration 1 :thinking "alpha beta" :done? true}))
                         {:status :ok :answer nil})]
-          (#'state/run-turn! sid tid "hi" {}))
-        (let [events (state/events-since sid 0)]
+          (do (state/append-event! sid "turn.started" {:turn-id tid :request "Hi."})
+            (#'state/run-turn! sid tid "hi" {})))
+        (let [events (replay/events-since sid 0)]
           (expect (= ["alpha" " beta"]
                      (mapv #(get % "text")
                            (filterv #(= "content.block.delta" (get % "type")) events))))
@@ -9140,8 +9147,9 @@
                         ;; The provider rewrites its text to a shorter one.
                         (on-chunk {:phase :assistant-prose :iteration 1 :text "Bye." :done? true}))
                       {:status :ok :answer nil})]
-        (#'state/run-turn! sid tid "hi" {}))
-      (let [deltas (filterv #(= "content.block.delta" (get % "type")) (state/events-since sid 0))]
+        (do (state/append-event! sid "turn.started" {:turn-id tid :request "Hi."})
+            (#'state/run-turn! sid tid "hi" {})))
+      (let [deltas (filterv #(= "content.block.delta" (get % "type")) (replay/events-since sid 0))]
         (expect (= [[0 "Hello."] [6 " World."] [0 "Bye."]]
                    (mapv (juxt #(get % "offset") #(get % "text")) deltas)))
         (expect (not-any? #(contains? % "cumulative") deltas))
@@ -9936,6 +9944,8 @@
                         (constantly {:id sid})]
 
             (#'state/update-session! sid (constantly (running-entry sid token)))
+            (state/append-event! sid "turn.started" {:turn-id "r1" :request "Busy."})
+            (expect (some? (:open-step (#'state/session-entry sid))))
             ;; The worker parks where the drain cancels it.
             (cancellation/on-cancel! token
                                      #(#'state/park-turn!
@@ -9947,6 +9957,7 @@
             (expect (= {:parked 1 :forced 1 :running 0}
                        (state/drain! {:timeout-ms 0 :grace-ms 2000})))
             (expect (= :gateway-drain (cancellation/cancel-reason token)))
+            (expect (nil? (:open-step (#'state/session-entry sid))))
             (expect (zero? (long (state/running-turn-count))))
             (expect (false? (#'state/claim-turn-terminal! sid "r1" token)))
             (let [[row] (:turns (persistance/db-list-pending-turns store))]
@@ -10017,13 +10028,41 @@
                                                {:session-id from :activation-id "sender" :self-wake? true :source "host"}
                                                {:content "New facts" :ping [sid]})]
                (expect (seq (persistance/db-council-pending store sid (:activation-id before) gid 0 20)))
-               (#'state/store-resume-row! sid tid {:request "busy" :engine-opts {}} false)
+               (#'state/store-resume-row! sid tid {:request "busy" :engine-opts {}} false false)
                (forget-session! sid)
                (with-redefs-fn {#'state/launch-turn-worker! (fn [& _] nil)}
                  #(expect (= 1 (:resumed (state/restore-pending-turns!)))))
                (let [{:keys [activation-id input-state]} (get (state/council-runtime store sid) sid)
                      batch (council/prepare-input! store sid activation-id gid input-state [tid 0] 8192)]
                  (expect (= [(:entry_id published)] (mapv :entry_id (:entries batch)))))))
+           (finally (forget-session! sid) (sqlite/db-close! store)))))
+   (it "omits an out-of-bounds parked key from the start but keeps its exact stored value"
+       (let [store (sqlite/db-open! :memory)
+             sid (str (h/store-session! store {:channel :api}))
+             tid (str (persistance/db-store-session-turn! store {:parent-session-id sid
+                                                                :user-request "busy"}))
+             old-key (apply str (repeat 1025 "x"))
+             events (atom [])]
+         (try
+           (parked-row store sid tid {:turn {:request "busy" :idempotency_key old-key}})
+           (with-redefs-fn {#'lp/db-info (constantly store)
+                            #'lp/by-id (constantly {:id sid})
+                            #'state/start-turn-stall-watchdog! (constantly nil)
+                            #'state/run-turn! (constantly nil)
+                            #'journal/publish! (constantly nil)
+                            #'journal/sync-watching! (constantly nil)
+                            #'state/team-subscribed! (constantly nil)}
+             (fn []
+               (state/subscribe-live! sid "restore-start" #(swap! events conj %))
+               (expect (= 1 (:resumed (state/restore-pending-turns!))))
+               (let [frame (first (filter #(= "turn.started" (get % "type")) @events))
+                     payload (dissoc frame "schema" "seq" "ts" "session_id" "type")
+                     entry (#'state/session-entry sid)]
+                 (expect (= [tid true "busy"] (mapv payload ["turn_id" "resumed" "request"])))
+                 (expect (contract/valid-json? "gateway" "turn_started_payload" payload))
+                 (expect (not (contains? payload "idempotency_key")))
+                 (expect (= old-key (get-in entry [:turns tid :idempotency_key])))
+                 (expect (= tid (get-in entry [:idempotency old-key]))))))
            (finally (forget-session! sid) (sqlite/db-close! store)))))
   (it "interrupts a parked turn when a newer turn of its session ran"
       ;; Session 33ee41e0: a gateway resumed turn 3 after turns 4-7 ran. The later
@@ -10397,7 +10436,8 @@
             (atom nil)]
 
         (try (let [sid (str (h/store-session! store {:channel :api}))]
-               (with-redefs [lp/db-info (constantly store)
+               (with-redefs [state/registry (atom {})
+                             lp/db-info (constantly store)
                              lp/by-id (constantly {:id sid})
                              lp/send! (fn [_ _ opts]
                                         (reset! hooks (:hooks opts))
@@ -10410,7 +10450,9 @@
                  (expect (= "r1" (:current-turn (#'state/session-entry sid))))
                  (expect (zero? (long (state/running-turn-count))))
                  (let [[row] (:turns (persistance/db-list-pending-turns store))]
-                   (expect (= ["r1" true] [(:turn-id row) (get-in row [:payload :clean?])])))
+                   (expect (= ["r1" true true] [(:turn-id row)
+                                                    (get-in row [:payload :clean?])
+                                                    (get-in row [:payload :publisher-parked?])])))
                  (forget-session! sid)))
              (finally (sqlite/db-close! store)))))
   (it "resumes a drained turn any number of times inside the time limit"

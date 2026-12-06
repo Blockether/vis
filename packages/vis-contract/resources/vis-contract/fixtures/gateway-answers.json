@@ -2174,6 +2174,16 @@
         }
       }
     },
+    "POST /v1/attach/:stream_id": {
+      "attached": [
+        {
+          "attach_id": 1,
+          "session_id": "c5c93a88-00dd-486f-af0b-6444a9c2edd3"
+        }
+      ],
+      "detached": [],
+      "missing": []
+    },
     "POST /v1/clients": {
       "client_id": "8ff13433-9c1d-4074-b176-79bb8bca906f",
       "status": {

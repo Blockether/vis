@@ -24,8 +24,7 @@
                      #'vis/remove-title-pending-listener! (fn [& _])
                      #'vis/refresh-session-model! (fn [& _])
                      #'vis/worker-future (fn [& _])
-                     #'vis/gateway-current-seq (constantly 0)
-                     #'vis/gateway-mux-subscribe! (fn [_ s _]
+                     #'vis/subscribe-tab! (fn [_ s]
                                                     (reset! sink s)
                                                     (fn []))
                      #'vis/setting (constantly {"enabled" true})
@@ -43,28 +42,30 @@
 (defn- statuses [sid] (mapv #(get % "status") (:agents (team/summary sid))))
 
 (defdescribe ready-frame-team-test
-             ;; Requirement (leader task "remove GET /agents", 2026-11): the gateway answers the team read
-             ;; no more. The rows of subscription.ready are the team, and pushed rows merge after them.
-             (it "shows the agents of subscription.ready without a team read"
+             ;; The attach detail gives the team. Later frames update it.
+             (it "shows the agents and clocks of session.detail without a team read"
                  (let [requests (atom [])]
                    (with-live-session
                      "ready-leader"
                      requests
                      (fn [sink]
-                       (sink {"type" "subscription.ready"
+                       (sink {"type" "session.detail"
                               "session_id" "ready-leader"
-                              "agents" [(row "c1" "running") (row "c2" "completed")]})
+                              "agents" [(row "c1" "running") (row "c2" "completed")]
+                              "team_clocks" [{"turn_id" "turn-1" "worked_ms" 80000}]})
                        (expect (wait-for #(= ["running" "completed"] (statuses "ready-leader"))))
                        (expect (= "Agents 1 active/2 cached"
                                   (team/header-label "ready-leader" false)))
+                       (expect (= 80000 (get-in (team/summary "ready-leader")
+                                                [:clocks "turn-1" "worked_ms"])))
                        (Thread/sleep 300)
                        (expect (= [] @requests) "No request reads the team")))))
-             (it "merges the rows of session.team_updated after the ready frame rows"
+             (it "merges the rows of session.team_updated after the detail frame"
                  (with-live-session
                    "push-leader"
                    (atom [])
                    (fn [sink]
-                     (sink {"type" "subscription.ready"
+                     (sink {"type" "session.detail"
                             "session_id" "push-leader"
                             "agents" [(row "c1" "running")]})
                      (sink {"type" "session.team_updated"
@@ -76,7 +77,7 @@
                  (with-live-session "count-leader"
                                     (atom [])
                                     (fn [sink]
-                                      (sink {"type" "subscription.ready"
+                                      (sink {"type" "session.detail"
                                              "session_id" "count-leader"
                                              "agents" [(row "c1" "running")]})
                                       (expect (wait-for #(= ["running"] (statuses "count-leader"))))
@@ -87,36 +88,35 @@
                                       (expect (= ["running"] (statuses "count-leader")))))))
 
 (defdescribe team-reconnect-test
-             ;; The gateway does not replay session.team_updated. An agent that starts during a dropped
-             ;; stream shows only through the rows of the next subscription.ready.
+             ;; The next attach detail replaces the stale team.
              (describe "a reconnected event stream"
-                       (it "replaces the team with the rows of the new ready frame"
+                       (it "replaces the team with the rows of the new detail frame"
                            (with-live-session
                              "gap-leader"
                              (atom [])
                              (fn [sink]
-                               (sink {"type" "subscription.ready"
+                               (sink {"type" "session.detail"
                                       "session_id" "gap-leader"
                                       "agents" [(row "c1" "running")]})
                                (expect (wait-for #(= ["running"] (statuses "gap-leader"))))
-                               (sink {:type "gateway.disconnected"})
+                               (sink {"type" "gateway.disconnected"})
                                (expect (wait-for #(= "Agents stale"
                                                      (team/header-label "gap-leader" false))))
-                               (sink {"type" "subscription.ready"
+                               (sink {"type" "session.detail"
                                       "session_id" "gap-leader"
                                       "agents" [(row "c1" "completed") (row "c2" "running")]})
                                (expect (wait-for #(= "Agents 1 active/2 cached"
                                                      (team/header-label "gap-leader" false)))))))
-                       (it "shows no rows when the new ready frame has no agents"
+                       (it "shows no rows when the new detail frame has no agents"
                            (with-live-session
                              "emptied-leader"
                              (atom [])
                              (fn [sink]
-                               (sink {"type" "subscription.ready"
+                               (sink {"type" "session.detail"
                                       "session_id" "emptied-leader"
                                       "agents" [(row "c1" "running")]})
                                (expect (wait-for #(= ["running"] (statuses "emptied-leader"))))
-                               (sink {"type" "subscription.ready" "session_id" "emptied-leader"})
+                               (sink {"type" "session.detail" "session_id" "emptied-leader" "agents" []})
                                (expect (wait-for #(= [] (statuses "emptied-leader")))))))))
 
 ;; Protocol 23: a push sends only the changed keys of a known row, so the 8 KB task of a child
@@ -127,7 +127,7 @@
                    "change-leader"
                    (atom [])
                    (fn [sink]
-                     (sink {"type" "subscription.ready"
+                     (sink {"type" "session.detail"
                             "session_id" "change-leader"
                             "agents" [(assoc (row "c1" "running") "activity" "Read a.clj")]})
                      (sink {"type" "session.team_updated"

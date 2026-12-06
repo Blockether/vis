@@ -25,6 +25,7 @@
             [com.blockether.vis.internal.runtime.guest-wait :as guest-wait]
             [com.blockether.vis.internal.runtime.session-tasks :as session-tasks]
             [com.blockether.vis.internal.task :as task]
+            [com.blockether.vis.internal.util :as util]
             [com.blockether.vis.internal.workspace.core :as workspace])
   (:import [java.util Base64]))
 
@@ -62,7 +63,7 @@
   (let [{:keys [val] :as row} (bound-row ctx id)]
     (when-not val (fail! "The tool is not bound to this block."))
     ;; The shell door already returns its process handle.
-    (if-let [spec (when-not (= "bash" id) (host/task-tool-spec row))]
+    (if-let [spec (when-not (= util/shell-verb id) (host/task-tool-spec row))]
       {"__vis_host_task__" (select-keys (host/start-guest-task! session id val args spec nil)
                                         [:id :name :kind])}
       (apply val args))))
@@ -89,7 +90,7 @@
 
 (defn- bash-capability!
   [{:keys [session] :as ctx} {:strs [id token]}]
-  (let [cap (when (and (string? id) (bound-row ctx "bash"))
+  (let [cap (when (and (string? id) (bound-row ctx util/shell-verb))
               (task/shell-capability session id "tool"))]
     (when-not (and cap (= token (:token cap)))
       (fail! "The bash handle does not belong to this session."))

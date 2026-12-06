@@ -6,6 +6,7 @@
    asserted against a Lanterna virtual terminal back-buffer, the same
    harness `dialogs-test` uses."
   (:require [clojure.string :as str]
+            [com.blockether.vis.tui.chat :as chat]
             [com.blockether.vis.tui.client :as vis]
             [com.blockether.vis.tui.human-input :as hi]
             [com.blockether.vis.tui.render :as render]
@@ -1779,8 +1780,8 @@
           (fn [event]
             (@sink (assoc event "session_id" "leader-1")))
 
-          ready
-          {"type" "subscription.ready" "cursor" 20 "is_live" false}
+          snapshot
+          {"type" "session.attached" "seq" 20 "reset" true}
 
           active
           #(hi/request-id (:human-input @state/app-db))]
@@ -1811,8 +1812,11 @@
                     (fn [& _]
                       nil)
 
-                    vis/gateway-current-seq
-                    (constantly 0)
+                    vis/queued-turns
+                    (constantly [])
+
+                    chat/history-page
+                    (constantly {:messages []})
 
                     vis/gateway-input-views
                     (fn [sid]
@@ -1828,8 +1832,8 @@
                     vis/gateway-app-summaries
                     (constantly [])
 
-                    vis/gateway-mux-subscribe!
-                    (fn [_ handler _]
+                    vis/subscribe-tab!
+                    (fn [_ handler]
                       (reset! sink handler)
                       (fn []))
 
@@ -1839,7 +1843,7 @@
 
         (let [stop (#'screen/subscribe-session-live! "leader-1")]
           (try (reset! pending [(wire 0)])
-               (emit ready)
+               (emit snapshot)
                (expect (= "req-0" (active)))
                (emit {"type" "view.close" "kind" "input" "view_id" "req-0"})
                (emit {"type" "view.open" "kind" "input" "view_id" "req-1" "view" (wire 1)})
@@ -1856,7 +1860,7 @@
                (expect (= "req-1" (active)))
                (reset! pending [(wire 2) (wire 3) (wire 4)])
                (reset! during-read #(emit {"type" "view.close" "kind" "input" "view_id" "req-3"}))
-               (emit ready)
+               (emit snapshot)
                (expect (= "req-2" (active)))
                (emit {"type" "view.close" "kind" "input" "view_id" "req-2"})
                (expect (= "req-4" (active)))

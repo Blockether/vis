@@ -111,17 +111,18 @@
 (defdescribe live-metadata-arrives-even-without-visible-progress
              (it "live metadata arrives even without visible progress"
                  (let [chunks (atom [])]
-                   (with-redefs [client/gateway-attach-turn-sync!
-                                 (fn [_ _ {:keys [on-event]}]
-                                   (on-event {"type" "content.block.started"
+                   (with-redefs [client/subscribe-tab!
+                                 (fn [_ sink]
+                                   (sink {"type" "content.block.started"
                                               "turn_id" "turn-42"
                                               "position" 42
                                               "created_at" 1789115400000})
-                                   {"content" []})]
-                     (chat/attach! {:id "session-1"} "turn-42" {:on-chunk #(swap! chunks conj %)}))
+                                   (fn []))]
+                     (chat/subscribe-session-events! "session-1" #(swap! chunks conj %)))
                    (expect (= [{:phase :turn-metadata
                                 :turn-id "turn-42"
                                 :turn-position 42
+                                :stream-turn-id "turn-42"
                                 :created-at-ms 1789115400000}]
                               @chunks)))))
 

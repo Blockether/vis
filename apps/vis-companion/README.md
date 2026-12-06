@@ -8,8 +8,8 @@ Native push notifications use the [notification relay](../vis-companion-relay/RE
 
 - **Pair with a gateway** by scanning the QR from `vis-agent gateway pair`, opening the
   `vis://gateway?url=…&token=…` deep link, or pasting the URL + bearer token.
-- **Sessions** — list, create, open, send turns, and watch replies stream live
-  over SSE (`GET /v1/events?sids=<sid>`).
+- **Sessions** — list, create, and open sessions. Send turns and follow replies on the
+  [attachment stream](../../resources/vis-docs/sessions-api.md#attach-to-live-sessions).
 - **Voice dictation** — uploads a WAV recording and follows its transcription
   job through `GET /v1/sessions/:sid/voice/jobs/:id/events`. Match the
   `voice.job` event name, not the payload shape. This stream is separate from
@@ -195,8 +195,8 @@ The overlay shows:
   watched by observers and object URLs. A red counter means something was left on a
   removed element.
 - **Memory by session**: a row per session and a column per cache, such as cached
-  transcripts and session snapshots (`transcript`, `session`), events kept to replay
-  a stream (`stream buffer`) and the screens listening to it (`stream listeners`).
+  transcripts (`transcript`), session snapshots (`session`), attached sessions
+  (`session attaches`), and stream listeners (`stream listeners`).
   Cells show approximate bytes; select **Show items** for counts. The session you
   have open is outlined and its name is bold.
 - **Listeners added since the baseline**: select **Set baseline**, use the app (for

@@ -7,9 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [v0.10.0] - 2026-12-05
+
+### Added
+
+- Runtime: Vis runs sessions, extension tools and package commands in installed runtime packages. `runtimes.lock` pins the bundled runtime packages. Each package runs in a confined worker, and a session selects its runtime by id.
+- Extensions: Vis discovers loose extension files without `vis-extension.json`. The person reviews the access of a loose extension, and its resource access stays in its directory. A manifest is necessary only for more grants.
+- Docs: the manual reads the pages of the installed runtimes and shows them under **Runtime manuals**.
+- Prompt audit: a page shows the assembled system prompt of each runtime and role.
+- Windows: a bundled runtime package runs on Windows. Model commands run in PowerShell 7 in the Windows jail. vis-jail v0.2.0 gives host directory grants on Windows.
+- Contract: host gateway stream frames, browser runtime launches and SDK access requests.
+
 ### Changed
 
 - Sandbox: the gateway keeps up to 128 live sandboxes (`VIS_ENV_CACHE_MAX`). Before, the limit was 8, and a lead with many subagents lost each idle sandbox within one minute.
+- Prompt: the system prompt has common rules and rules from the runtime package.
+- Apps: Vis always shows apps. The three app switches are removed.
+- Activity: the live ticker shows `waiting for N subagents` during a Council wait.
+- Display: syntax colors stay in each client. The TUI keeps its own highlighters, and Companion keeps Prism.
+
+### Removed
+
+- Evals: evaluation support, the `evals` CLI and the gateway evaluation routes.
+
+### Fixed
+
+- Council: Vis stops each child when the leader turn fails or stops. The leader turn waits while a subagent runs.
+- Activity: a cancelled step shows as stopped, not failed.
+- Jail: Vis refuses writes to synthetic mount paths and keeps package workers alive on Linux.
 
 ### Removed
 

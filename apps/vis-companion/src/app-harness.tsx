@@ -8,6 +8,8 @@
 // paint the next test's first frame — so a test that is ABOUT addresses (the
 // durability order lives in `lib/endpoints`, which reads the HOST) names its
 // own `url`/`alts` and owns the reuse it takes on.
+import { ReadableStream } from 'node:stream/web';
+import { TextEncoder } from 'node:util';
 import { act, render, waitFor } from '@testing-library/react';
 
 // Resolve the lazy graph before measuring shell interactions, not Vite transforms.
@@ -16,8 +18,10 @@ import { act, render, waitFor } from '@testing-library/react';
 await import('./screens/SessionScreen').catch(() => {});
 import { App } from './App';
 import type { WebLaunch } from './lib/web-launch';
+import { attached } from './lib/attach-test-fixture';
 import { APP_MIN_GATEWAY_PROTOCOL, APP_PROTOCOL } from './lib/compat';
 import { searchAnswer, sessionsWindow } from './screens/sessions-screen-harness';
+import type { AttachControl } from './lib/gateway';
 import type { GatewayConn, Session } from './lib/types';
 
 export interface AppMachine {
@@ -101,7 +105,9 @@ export function renderApp({
   /** Every request the fakes answered, newest last, as hrefs. */
   const requests: string[] = [];
   const previousFetch = globalThis.fetch;
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
+  let streamNumber = 0;
+  const streams = new Map<string, (event: object) => void>();
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(
       typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
     );
@@ -114,6 +120,29 @@ export function renderApp({
     const machine = entry.machine;
     if (machine.routes && url.pathname in machine.routes)
       return answer(machine.routes[url.pathname]);
+    if (url.pathname === '/v1/attach') {
+      const id = `test-stream-${++streamNumber}`;
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          const send = (event: object) => controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`));
+          streams.set(id, send);
+          send({ type: 'stream.ready', stream_id: id, epoch: 'epoch-1', max_sessions: 32 });
+        },
+        cancel() { streams.delete(id); },
+      });
+      return { ok: true, status: 200, body } as unknown as Response;
+    }
+    if (url.pathname.startsWith('/v1/attach/') && init?.method === 'POST') {
+      const send = streams.get(url.pathname.slice('/v1/attach/'.length));
+      if (!send) return new Response(null, { status: 404 });
+      const control = JSON.parse(String(init.body)) as Partial<AttachControl> | null;
+      if (!Array.isArray(control?.attach) || !Array.isArray(control.detach)) return new Response(null, { status: 400 });
+      const { attach, detach } = control;
+      for (const { session_id, attach_id } of attach) send(attached(session_id, { attach_id }));
+      return answer({ attached: attach, detached: detach, missing: [] });
+    }
+    const sid = /^\/v1\/sessions\/([^/]+)$/.exec(url.pathname)?.[1];
+    if (sid) return answer(machine.sessions?.find((row) => row.id === decodeURIComponent(sid)) ?? {});
     if (url.pathname === '/v1/machines/order')
       return answer({
         machine_ids: (

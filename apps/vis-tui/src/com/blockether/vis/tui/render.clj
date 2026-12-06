@@ -4474,8 +4474,8 @@
    `:iterations` vec is rebuilt by `(vec (vals @timeline))` on every
    progress chunk."
   [{:keys [thinking assistant-prose content-stream forms recaps provider-fallbacks error
-           repeat-count attachments iteration-id user-input app-rows]}]
-  [(text-fingerprint thinking) (mapv form-fingerprint forms) recaps provider-fallbacks
+           repeat-count attachments iteration-id user-input app-rows is-partial]}]
+  [(text-fingerprint thinking) (mapv form-fingerprint forms) recaps provider-fallbacks is-partial
    ;; `:error` is USUALLY a map, but some paths (e.g. CONSULT failures) carry a
    ;; plain String. `select-keys` only works on associatives and throws on a
    ;; String — which crashed the render thread every frame. Guard it
@@ -9010,7 +9010,7 @@
   ;; `show-header?` argument is retained as a no-op for callers; we
   ;; never paint the right-aligned ITERATION N band any more.
   (let [{:keys [thinking content-stream assistant-prose forms recaps provider-fallbacks error
-                repeat-count attachments user-input app-rows]}
+                repeat-count attachments user-input app-rows is-partial]}
         entry
 
         ;; Summarized steps share one source and Activity per adjacent Python run;
@@ -9089,7 +9089,7 @@
         [recaps provider-fallbacks]
 
         recap-lines
-        []
+        (when is-partial [(line-entry "Some live details are not available.")])
 
         thinking-lines
         (fn [thinking-text-or-texts]
@@ -10188,11 +10188,11 @@
    thinking / prose renders above the merged forms — but breaks the run on an
    INTERIOR iteration so mid-burst commentary never floats out of place."
   [entry summarize?]
-  (let [{:keys [forms recaps provider-fallbacks error attachments]} entry]
+  (let [{:keys [forms recaps provider-fallbacks error attachments is-partial]} entry]
     (when
       (and (seq forms)
            (or summarize?
-               (and (nil? error) (empty? attachments) (empty? recaps) (empty? provider-fallbacks))))
+               (and (not is-partial) (nil? error) (empty? attachments) (empty? recaps) (empty? provider-fallbacks))))
       (vec forms))))
 
 (defn- iteration-narration?

@@ -16,6 +16,7 @@
             [com.blockether.vis.tui.terminal-image :as timg]
             [com.blockether.vis.tui.attachments :as attach]
             [com.blockether.vis.tui.iteration :as iteration]
+            [com.blockether.vis.tui.progress :as progress]
             [com.blockether.vis.tui.recordings :as recordings]
             [taoensso.telemere :as t])
   (:import [java.io PrintWriter StringWriter]))
@@ -795,6 +796,15 @@
          (not (get att "base64"))
          (or (str/starts-with? media "image/") (timg/video-mime? media)))))
 
+(defn stored-request-fields
+  "Build the visible text and media of a stored request."
+  [turn-id request attachments]
+  (let [recordings (recordings/persisted-recordings turn-id attachments)]
+    (cond-> {:text (user-request-with-images request attachments)
+             :attachment-words (attachment-words-markdown (attachment-transcripts attachments))}
+      (seq recordings) (assoc :recordings recordings)
+      (some remote-image? attachments) (assoc :history-media {:request request :attachments attachments}))))
+
 (defn- turns->messages
   "Wire transcript turns (oldest-first) -> the TUI's flat message vector.
    Returns a vec of {:role :user|:assistant :text str :timestamp #inst ...}.
@@ -815,35 +825,18 @@
         []
         (mapcat
           (fn [q]
-            (let [turn-recordings (recordings/persisted-recordings (get q "turn_id") (get q "attachments"))
-                  user-message (cond-> (assoc (user-message (user-request-with-images
-                                                              (or (get q "request") "")
-                                                              (get q "attachments"))
-                                                            (or (some-> (get q "created_at")
-                                                                        long
-                                                                        ((fn [^long ms]
-                                                                           (java.util.Date. ms))))
-                                                                (java.util.Date.)))
-                                         ;; Reloaded/persisted turns carry no :client-turn-id, so without this
-                                         ;; `turn-identity` returns nil and every `[Pasted #N]` disclosure collapses
-                                         ;; to the same unscoped node-id (`user:paste:dN`) — clicking one paste would
-                                         ;; toggle every paste in the session. Stamp the gateway turn id (same one the
-                                         ;; assistant message carries) so reloaded paste ids are turn-scoped, exactly
-                                         ;; like the live send path scopes them by :client-turn-id.
-                                         :session-turn-id (get q "turn_id")
-                                         :turn-position (get q "position")
-                                         :attachment-words (attachment-words-markdown
-                                                             (attachment-transcripts (get q "attachments")))
-                                         :request-kind (some-> (get q "request_kind")
-                                                               keyword)
-                                         :council (get q "council"))
-                                 ;; C-x a p plays the recordings of the turn.
-                                 (seq turn-recordings)
-                                 (assoc :recordings turn-recordings))
-                  user-message (cond-> user-message
-                                 (some remote-image? (get q "attachments"))
-                                 (assoc :history-media {:request (or (get q "request") "")
-                                                        :attachments (get q "attachments")}))
+            (let [{:keys [text] :as fields} (stored-request-fields (get q "turn_id")
+                                                                   (or (get q "request") "")
+                                                                   (get q "attachments"))
+                  user-message (merge (user-message text (if-let [ms (get q "created_at")]
+                                                           (java.util.Date. (long ms))
+                                                           (java.util.Date.)))
+                                      fields
+                                      ;; Use the turn ID to scope disclosure and copy actions.
+                                      {:session-turn-id (get q "turn_id")
+                                       :turn-position (get q "position")
+                                       :request-kind (some-> (get q "request_kind") keyword)
+                                       :council (get q "council")})
                   ;; `:prior-outcome :cancelled` is how the
                   ;; persistance layer marks an aborted turn (the
                   ;; sweep + cancel paths both write that value).
@@ -1249,17 +1242,15 @@
      :error error
      :event route-event}))
 
-(defonce ^:private stream-blocks
-  ;; block-id -> {:base offset :text text}: the live text of each open model stream
-  ;; block. Every subscription of this process feeds the same span, so frames that two
-  ;; subscriptions both deliver are harmless.
-  (atom {}))
+(def ^:dynamic ^:private *stream-blocks* nil)
+(def ^:dynamic ^:private *received-at* nil)
+
+(defn- received-at [] (or *received-at* (clock/now-ms)))
 
 (defn- apply-block-delta
-  "The block `span` after one delta. A delta inside the known span keeps the text
-   before its offset and appends its own text, so a repeated frame changes nothing.
-   Any other delta starts a new span: a gap shows the newest text, and a replay from
-   offset 0 rebuilds the whole block."
+  "The block `span` after one delta. An offset in the span, including either
+   end, keeps the prefix before that offset and replaces the rest with the new
+   text. An offset outside the span starts a new span."
   [{:keys [base text] :as span} offset delta]
   (let [base
         (long (or base 0))
@@ -1277,7 +1268,9 @@
 (defn- block-delta-text!
   "The full live text of `block-id` after its delta at `offset`."
   [block-id offset delta]
-  (:text (get (swap! stream-blocks update block-id apply-block-delta offset delta) block-id)))
+  (if *stream-blocks*
+    (:text (get (swap! *stream-blocks* update block-id apply-block-delta offset delta) block-id))
+    (str delta)))
 
 (defn- gateway-lifecycle-event->chunk
   "Project a queue, turn, session or view gateway event into its chunk.
@@ -1286,7 +1279,7 @@
   (let [{:keys [type iteration]} locals]
     (case type
       ;; Queue lifecycle for a DIFFERENT (queued) turn on this session — the
-      ;; gateway sync/attach subscriptions forward these so every attached TUI
+      ;; attach stream sends these frames so every attached TUI
       ;; mirrors the queued backlog live (see state/:sync-queued-turn).
       "turn.queued"
       ;; The submitter's own correlation id (the `idempotency_key` it sent) rides
@@ -1346,8 +1339,8 @@
           (into [] (keep composer-attachments/staged-from-wire) (event-get event :attachments))))
 
       ;; The queue head left the queue because the gateway auto-STARTED it.
-      ;; Drop the mirrored entry — the drain/attach machinery renders the
-      ;; turn itself; a replayed log nets to zero (queued … drained).
+      ;; Remove the queue row. The tab shows the turn when it gets
+      ;; `turn.started` or the attach snapshot.
       "turn.queued.drained"
       {:phase :queue-sync :op :delete :turn-id (event-get event :turn-id)}
 
@@ -1358,8 +1351,8 @@
       {:phase :queue-sync :op :delete :turn-id (event-get event :turn-id)}
 
       ;; The messages a running turn received at step `iteration` (`→ Send now`).
-      ;; They paint as ONE "You" block at the top of that step, live and on
-      ;; replay alike (the step record keeps them as `user_input`).
+      ;; Show one "You" block at the top of the step. The stored step
+      ;; has the same messages in `user_input`.
       "turn.input"
       {:phase :user-input
        :iteration iteration
@@ -1407,10 +1400,8 @@
          :turn-id (event-get event :turn-id)
          :seq (event-get event :seq)})
 
-      ;; Terminal lifecycle events are also consumed by the persistent per-tab
-      ;; subscription. The blocking submit/attach request normally sees the same
-      ;; terminal, but it may be stranded across a transport/restart gap; this
-      ;; independent projection lets the tab reconcile its optimistic spinner.
+      ;; The terminal frame on the attach stream stops the tab spinner
+      ;; before the result read returns the full answer.
       "turn.completed"
       (cond-> {:phase :turn-terminal
                :turn-id (event-get event :turn-id)
@@ -1548,36 +1539,19 @@
 
         nil)
 
-      ;; The mux's synthetic `gateway.connected` / `gateway.disconnected` transport
-      ;; edges are deliberately NOT projected: the edge alone is no evidence of a
-      ;; gap (the mux resubscribes at this client's cursor, so the ordinary
-      ;; reconnect replays what it owes), and acting on it was a guess. The frame
-      ;; below carries the daemon's actual turn state, which is what the UI acts on.
       "event.elided"
-      (cond-> {:phase :gateway-elided :turn-id (event-get event :turn-id)}
-         (get event "is_repair") (assoc :is-repair true))
+      {:phase :gateway-elided :turn-id (event-get event :turn-id)
+       :event-type (event-get event :event-type) :reason (event-get event :reason)
+       :view-id (event-get event :view-id) :iteration (event-get event :iteration)}
 
-      "subscription.ready"
-      (cond-> {:phase :gateway-ready
-               :gateway-turn-id (event-get event :current-turn-id)
-                :is-repair (get event "is_repair")
-               :is-state-known (some? (event-get event :is-live))
-                :tasks (event-get event :tasks)
-                :task-seq (or (event-get event :tasks-seq) (event-get event :cursor))}
-        (some? (event-get event :agent-name))
-        (assoc :agent-name (event-get event :agent-name))
-
-        (some? (event-get event :goal))
-        (assoc :goal (event-get event :goal))
-
-        ;; The team rows of this session (gateway.json `subscription_ready`). They replace the
-        ;; cached team, so the ready frame is the only team read.
-        (some? (event-get event :agents))
-        (assoc :agents (event-get event :agents))
-
-        ;; The stored clock of each team of this session.
-        (some? (event-get event :team-clocks))
-        (assoc :team-clocks (event-get event :team-clocks)))
+      "session.detail"
+      {:phase :session-detail
+       :tasks (event-get event :tasks)
+       :task-seq (event-get event :tasks-seq)
+       :agent-name (event-get event :agent-name)
+       :goal (event-get event :goal)
+       :agents (event-get event :agents)
+       :team-clocks (event-get event :team-clocks)}
 
       nil)))
 
@@ -1623,7 +1597,7 @@
       ;; The frame carries only new text and its offset; the progress reducer repaints
       ;; from the block's full live text.
       "content.block.delta"
-      (let [full (block-delta-text! block-id (event-get event :offset) (event-get event :text))]
+      (let [full (block-delta-text! [block-id (event-get event :field)] (event-get event :offset) (event-get event :text))]
         (cond (= "text" (event-get event :field))
               {:phase :reasoning :iteration iteration :thinking full}
               (str/includes? (str block-id) ":assistant-prose:")
@@ -1637,7 +1611,9 @@
 
       ;; The settled text arrives on `iteration.completed`; the live span is done.
       "content.block.completed"
-      (do (swap! stream-blocks dissoc block-id) nil)
+      (do (when *stream-blocks*
+             (swap! *stream-blocks* #(into {} (remove (fn [[[id] _]] (= id block-id))) %)))
+           nil)
 
       "block.preview"
       (merge {:phase :tool-preview :iteration iteration :position form-index :code code}
@@ -1715,7 +1691,7 @@
               {:phase :extension-readiness
                :extension-wait (cond-> {:stage stage
                                         :since-ms (if (nat-int? server-ms)
-                                                    (- (clock/now-ms)
+                                                    (- (received-at)
                                                        (max 0 (- (long server-ms) (long since-ms))))
                                                     since-ms)}
                                  (string? package) (assoc :package package))}))
@@ -1748,7 +1724,7 @@
                    :iteration iteration
                    :silent-ms (event-get event :silent-ms)
                    :awaiting-output? (boolean (event-get event :awaiting-output))
-                   :received-ms (clock/now-ms)}
+                   :received-ms (received-at)}
             (event-get event :model)
             (assoc :model (str (event-get event :model)))
 
@@ -1768,7 +1744,7 @@
             (assoc :busy-ms
               (event-get event :busy-ms) :deadline-in-ms
               (event-get event :deadline-in-ms) :received-ms
-              (clock/now-ms))
+              (received-at))
 
             (event-get event :cpu-percent)
             (assoc :cpu-percent (event-get event :cpu-percent)))
@@ -1796,66 +1772,80 @@
 
       (gateway-lifecycle-event->chunk event {:type type :iteration iteration}))))
 
-(defn- deliver-gateway-event!
-  "Deliver turn header metadata independently of an event's visible progress."
-  [on-chunk event]
-  (when on-chunk
-    (let [chunk (gateway-event->chunk event)
-          words? (= :turn-attachment-words (:phase chunk))
-          turn-id
-          (event-get event :turn-id)
+(defn- gateway-event->chunks
+  [event]
+  (let [chunk (gateway-event->chunk event)
+        turn-id (event-get event :turn-id)
+        position (event-get event :position)
+        created-at (event-get event :created-at)
+        metadata (when (and turn-id (or (pos-int? position) (nat-int? created-at)))
+                   (cond-> {:phase :turn-metadata :turn-id turn-id}
+                     (pos-int? position) (assoc :turn-position position)
+                     (nat-int? created-at) (assoc :created-at-ms created-at)))]
+    (cond-> []
+      (and metadata (= :turn-attachment-words (:phase chunk))) (conj metadata)
+      chunk (conj chunk)
+      (and metadata (not= :turn-attachment-words (:phase chunk))) (conj metadata))))
 
-          position
-          (event-get event :position)
+(defn- progress-chunk?
+  [chunk]
+  (not (#{:turn-metadata :turn-start :turn-terminal :gateway-elided} (:phase chunk))))
 
-          created-at
-          (event-get event :created-at)]
-
-      (when (and chunk (not words?)) (on-chunk chunk))
-      (when (and turn-id (or (pos-int? position) (nat-int? created-at)))
-        (on-chunk (cond-> {:phase :turn-metadata :turn-id turn-id}
-                    (pos-int? position)
-                    (assoc :turn-position position)
-
-                    (nat-int? created-at)
-                    (assoc :created-at-ms created-at))))
-      (when words? (on-chunk chunk)))))
+(defn fold-turn-frames
+  "Fold open-step frames as state. Seed the live block spans from the same fold."
+  [blocks frames now-ms]
+  (binding [*stream-blocks* blocks *received-at* now-ms]
+    (reduce (fn [state event]
+              (reduce (fn [state chunk]
+                        (case (:phase chunk)
+                          :turn-start (assoc state :start chunk)
+                          :turn-metadata (update state :metadata merge chunk)
+                          :extension-readiness (assoc state :extension-wait (:extension-wait chunk))
+                          (if (progress-chunk? chunk)
+                            (update state :timeline progress/reduce-chunk chunk)
+                            state)))
+                      state (gateway-event->chunks event)))
+            {:timeline (sorted-map)} frames)))
 
 (defn subscribe-session-events!
-  "PERSISTENT live event subscription for one open session tab.
+  "Project the frames of one tab. A snapshot emits one state change, not chunks."
+  [session-id on-chunk]
+  (let [blocks (atom {})
+        open-step (volatile! nil)]
+    (vis/subscribe-tab!
+      session-id
+      (fn [event]
+        (case (get event "type")
+          "gateway.disconnected" (on-chunk {:phase :stream-lost})
 
-   The blocking submit/attach SSE loops exist only WHILE a turn runs in this
-   process, so an idle tab is deaf: a sibling TUI/web queueing, editing or
-   deleting a message — or starting a whole turn — never reached it (the
-   queue-desync + frozen-idle-tab bugs). This subscribes to the session's
-   live event stream (from the CURRENT cursor — no replay churn) for the
-   tab's whole lifetime and forwards every projectable event as a chunk to
-   `on-chunk` (`:queue-sync`, `:turn-start`, …). The caller filters phases
-   and dispatches; the TUI handlers are idempotent, so overlap with an
-   active attach subscription is harmless. Returns a zero-arg cleanup fn."
-  [session-id on-chunk & [event-cursor]]
-  (let [sid
-        (str session-id)
+          "session.attached"
+          (let [turn (get event "turn")
+                open-iteration (get turn "iteration")
+                now (System/currentTimeMillis)]
+            (reset! blocks {})
+            (vreset! open-step open-iteration)
+            (on-chunk {:phase :session-attached
+                       :epoch (get event "epoch")
+                        :reset? (true? (get event "reset"))
+                        :complete-reset! (:complete-reset! (meta event))
+                       :missed (into [] (mapcat gateway-event->chunks) (get event "missed"))
+                       :turn (when turn (assoc (fold-turn-frames blocks (get turn "frames") now)
+                                               :id (get turn "turn_id")
+                                               :open-iteration open-iteration
+                                               :truncated? (true? (get turn "is_truncated"))))}))
 
-        cursor
-        (or event-cursor (try (vis/gateway-current-seq sid) (catch Throwable _ 0)))
-
-        ;; ONE process-wide multiplexed SSE connection carries every open tab's
-        ;; session (demuxed by :session_id), so N tabs = 1 socket + 1 server
-        ;; heartbeat thread, not N. Returns this tab's cleanup fn.
-        cleanup
-        (vis/gateway-mux-subscribe! sid
-                                    (fn [event]
-                                      (try (if (= "gateway.disconnected" (:type event))
-                                             ;; The mux's own drop edge. Only the cached agent
-                                             ;; team uses it, to show that it can be stale.
-                                             (on-chunk {:phase :stream-lost})
-                                             (deliver-gateway-event! on-chunk event))
-                                           (catch Throwable _ nil)))
-                                    cursor)]
-
-    (fn []
-      (try (cleanup) (catch Throwable _ nil)))))
+          (let [type (get event "type")
+                iteration (get event "iteration")]
+            (when (or (= "turn.started" type)
+                      (and (pos-int? iteration) (> iteration (long (or @open-step 0)))))
+              (reset! blocks {})
+              (vreset! open-step iteration))
+            (binding [*stream-blocks* blocks]
+              (doseq [chunk (gateway-event->chunks event)]
+                (on-chunk (if (contains? gateway-contract/turn-stream-event-types type)
+                            (cond-> (assoc chunk :stream-turn-id (get event "turn_id"))
+                              (= "content.block.delta" type) (assoc :stream-delta? true))
+                            chunk))))))))))
 
 (defonce ^:private launch-session-options* (atom {}))
 
@@ -1905,8 +1895,7 @@
              :title (not-empty (get resp "title"))
              :history []}
       (get resp "resume")
-      (assoc :workspace (get-in resp ["resume" "workspace"])
-             :event-cursor (get-in resp ["resume" "cursor"])))))
+      (assoc :workspace (get-in resp ["resume" "workspace"])))))
 
 (defn make-session
   "Create a fresh `:tui` session at this client's invocation root. The gateway
@@ -1938,12 +1927,7 @@
                   (when (= 1 (count rows)) (get (first rows) "id")))))]
     (when-let [row (and sid (vis/gateway-soul sid :resume))]
       (let [resume (get row "resume")
-            ;; An older gateway ignores include=resume. Read its cursor before
-            ;; the queue so that any later drain is included in the replay.
-            cursor (or (get resume "cursor")
-                       (try (vis/gateway-current-seq sid) (catch Exception _ 0))
-                       0)
-            soul (if resume row (vis/gateway-soul sid :queued))]
+            soul row]
         (when soul
           (let [id (java.util.UUID/fromString (get soul "id"))
                 _ (apply-open-tools! id)
@@ -1957,7 +1941,6 @@
                 current (get soul "current_turn_id")
                 stale-current? (contains? settled current)]
             (merge {:id id
-                    :event-cursor cursor
                     :runtime-id (get soul "runtime_id")
                     :history (:messages page)
                     :history-cursor (select-keys page [:offset :total :has-more])
@@ -1993,70 +1976,22 @@
                    (when resume {:workspace (get resume "workspace")}))))))))
 
 (defn turn!
-  "Submit a user request through the canonical in-process gateway. Blocking."
-  ([session text] (turn! session text {}))
-  ([{:keys [id]} text
-    {:keys [on-chunk cancel-token reasoning-default extra-body turn-features workspace
-            idempotency-key display-text attachments]}]
-   (try
-     (vis/gateway-submit-turn-sync! id
-                                    (cond-> {:request text
-                                             :on-event #(deliver-gateway-event! on-chunk %)}
-                                      ;; Client-minted correlation id: makes the submit
-                                      ;; idempotent AND lets this tab recognise its own
-                                      ;; turn in queue events by id, not by text.
-                                      idempotency-key
-                                      (assoc :idempotency-key idempotency-key)
-
-                                      cancel-token
-                                      (assoc :cancel-token cancel-token)
-
-                                      reasoning-default
-                                      (assoc :reasoning-default reasoning-default)
-
-                                      extra-body
-                                      (assoc :extra-body extra-body)
-
-                                      turn-features
-                                      (assoc :turn-features turn-features)
-
-                                      ;; The user's COLLAPSED copy (paste/image tokens
-                                      ;; still folded into their `vis-paste`/`vis-image`
-                                      ;; fences). `:request` is the expanded agent text, so
-                                      ;; without this every channel paints the raw
-                                      ;; `/var/folders/…/clipboard-….png` the model reads.
-                                      display-text
-                                      (assoc :display-request display-text)
-
-                                      (seq attachments)
-                                      (assoc :attachments attachments)
-
-                                      (seq workspace)
-                                      (assoc :workspace workspace)))
-     (catch Exception e
-       (cond (:gateway-disconnected (ex-data e)) (throw e)
-             (vis/cancellation? e) {"content" [{"id" (str (java.util.UUID/randomUUID))
-                                                "type" "notice"
-                                                "code" "turn_cancelled"
-                                                "message" "Cancelled by user."}]
-                                    "status" "cancelled"
-                                    "is_local_cancel" true}
-             :else {"error" (or (ex-message e) (str e))})))))
-
-(defn attach!
-  "Attach to an already submitted gateway turn and return canonical content."
-  ([session tid] (attach! session tid {}))
-  ([{:keys [id]} tid {:keys [on-chunk]}]
-   (try (vis/gateway-attach-turn-sync! id tid {:on-event #(deliver-gateway-event! on-chunk %)})
-        (catch Exception e
-          (cond (:gateway-disconnected (ex-data e)) (throw e)
-                (vis/cancellation? e) {"content" [{"id" (str (java.util.UUID/randomUUID))
-                                                   "type" "notice"
-                                                   "code" "turn_cancelled"
-                                                   "message" "Cancelled by user."}]
-                                       "status" "cancelled"
-                                       "is_local_cancel" true}
-                :else {"error" (or (ex-message e) (str e))})))))
+  "Submit through the tab's attach and wait for the stored result."
+  [session text {:keys [reasoning-default extra-body turn-features workspace
+                        idempotency-key display-text attachments]}]
+  (let [sid (:id session)]
+    (vis/await-tab-attach! sid)
+    (let [response (vis/gateway-submit-turn! sid (cond-> {:request text}
+                                                  idempotency-key (assoc :idempotency-key idempotency-key)
+                                                  reasoning-default (assoc :reasoning-default reasoning-default)
+                                                  extra-body (assoc :extra-body extra-body)
+                                                  turn-features (assoc :turn-features turn-features)
+                                                  display-text (assoc :display-request display-text)
+                                                  (seq attachments) (assoc :attachments attachments)
+                                                  (seq workspace) (assoc :workspace workspace)))]
+      (if-let [tid (get-in response [:turn "turn_id"])]
+        (vis/await-turn-result! sid tid)
+        {"error" (or (get response "message") (get response "error") "Turn submission failed.")}))))
 
 (defn dispose!
   "Release the TUI's env handle. Session data stays in

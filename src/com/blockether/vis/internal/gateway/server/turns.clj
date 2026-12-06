@@ -3,6 +3,7 @@
    traces, and upload or fetch attachments."
   (:require [clojure.string :as str]
             [com.blockether.vis.contract.app :as app]
+    [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.gateway :as gateway-contract]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.attachment.audio-compact :as audio-compact]
@@ -179,8 +180,12 @@
         body
         (http/body-json request)]
 
-    (if (nil? sid)
-      (http/session-404 (get-in request [:path-params :sid]))
+    (cond
+      (nil? sid) (http/session-404 (get-in request [:path-params :sid]))
+      (not (document/valid-json? "gateway" "turn_request"
+                                 (select-keys body ["request" "display_request" "idempotency_key" "attachments"])))
+      (http/error-response 400 :invalid-request "The turn request does not match the contract.")
+      :else
       (let [;; READ-ONLY: an archived session - its own stamp, or the stamp on the group
             ;; holding it - takes no new work, and nothing is resolved or queued on its
             ;; behalf. The app and the TUI disable their composer, so this answers a
@@ -199,11 +204,23 @@
               (let [refs (get body "comments")]
                 (when (sequential? refs) (gw-view/turn-comments sid refs))))
 
+            turn-text
+            (with-comments (get body "request") (:text comments))
+
+            display-text
+            (some-> (get body "display_request") (with-comments (:text comments)))
+
+            valid-attachments?
+            (or (empty? attachments)
+                (document/valid-json? "gateway" "turn_request"
+                                      {"attachments" (wire/canonical
+                                                       (mapv #(dissoc % :base64) attachments))}))
+
             result
-            (when-not (or archived? missing-upload?)
+            (when-not (or archived? missing-upload? (not valid-attachments?))
               (state/check-session-runtime! sid)
               (state/submit-turn! sid
-                                  {:request (with-comments (get body "request") (:text comments))
+                                  {:request turn-text
                                    :idempotency-key (get body "idempotency_key")
                                    :provider (get body "provider")
                                    :model (get body "model")
@@ -214,8 +231,7 @@
                                    :attachments attachments
                                    ;; The submitter's own pre-expansion prose. Dropping it here
                                    ;; is what made a queued image render as a raw /var/folders path.
-                                   :display-request (some-> (get body "display_request")
-                                                            (with-comments (:text comments)))}))]
+                                   :display-request display-text}))]
 
         (when (:turn result) (gw-view/clear-comments! sid (:drafts comments)))
         (cond archived? (http/session-archived-409 sid)
@@ -319,7 +335,7 @@
             (if (zero? wait-ms)
               {:status 204 :headers {} :body nil}
               ;; Read again after subscribing to close the race. Do not fetch a replay.
-              (try (state/subscribe! sid sub-id sink cursor :settled (constantly nil))
+              (try (state/subscribe-live! sid sub-id sink)
                    (or (owner-turn-result sid tid owner)
                        (do (deref wake wait-ms nil)
                            (or (owner-turn-result sid tid owner)

@@ -664,7 +664,7 @@
             (with-redefs [state/soul (constantly {})
                           state/get-turn (fn [_ _] @turn)
                           state/current-seq (constantly 6)
-                          state/subscribe! (fn [_ _ notify _ _ _]
+                          state/subscribe-live! (fn [_ _ notify]
                                              (reset! sink notify)
                                              (deliver @listening true))
                           state/unsubscribe! (fn [_ _] (reset! sink nil))]

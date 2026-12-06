@@ -24,7 +24,7 @@
 
 (defonce ^:private pending
   ;; Work for the refresh worker, by session id. Only the worker takes it.
-  ;; `:rows` holds the `agents` of the newest `subscription.ready` and `:clocks` its
+  ;; `:rows` holds the `agents` of the newest `session.detail` and `:clocks` its
   ;; `team_clocks`: they replace the team.
   ;; `:updates` holds the `session.team_updated` events after it as
   ;; `{:agents :changes :clocks :removed}`, in arrival order: a change needs the row before it. `:setting?` reads the Subagents setting
@@ -116,7 +116,7 @@
 
 (defn team-updated!
   "Take the `session.team_updated` chunk of `sid`. Its `:agents` rows and then its `:changes`
-   apply to the team after the rows of the last `subscription.ready`, and each clock of its
+   apply to the team after the rows of the last `session.detail`, and each clock of its
    `:team-clocks` replaces the clock of the same leader turn. The row of each deleted child of its
    `:removed` goes away. An event without usable rows, changes, clocks or deleted children changes
    nothing."
@@ -146,9 +146,9 @@
   (want! sid #(assoc % :lost? true)))
 
 (defn stream-ready!
-  "Take the `agents` and the `team_clocks` of `subscription.ready` of `sid`. The gateway sends
-   this frame at each connect and reconnect, so its rows and clocks replace the team of `sid`: no
-   `agents` gives no rows. Older `session.team_updated` rows do not apply after it."
+  "Use `agents` and `team_clocks` from `session.detail` for `sid`. The gateway sends
+   this frame after each attach snapshot. Its rows and clocks replace the team,
+   including when `agents` is empty. Earlier `session.team_updated` rows do not apply."
   ([sid agents] (stream-ready! sid agents nil))
   ([sid agents clocks]
    (want! sid
@@ -281,7 +281,7 @@
 (defn- sync!
   "Do the queued `work` of `sid` and store its new snapshot. Returns the snapshot.
 
-   The rows of `subscription.ready` replace the team, and the `session.team_updated` updates
+   The rows of `session.detail` replace the team, and the `session.team_updated` updates
    apply after them in arrival order. Nothing reads the team from the gateway. A failed setting
    read keeps the last Subagents state, so one error does not hide the dock."
   [sid {:keys [rows clocks updates setting? lost?] :as work}]
@@ -317,7 +317,7 @@
 
 (defn header-label
   "Make unknown and stale observations explicit in the header. A snapshot is stale only after
-   its event stream dropped, until the next `subscription.ready`."
+   its event stream dropped, until the next `session.detail`."
   [sid child?]
   (let [{:keys [agents checked-at stale?]}
         (summary sid)
@@ -2319,7 +2319,7 @@
 (defn start-refresh!
   "One screen-owned worker keeps the team of the active session. It reads the Subagents
    setting when the active session changes, and then does only queued work:
-   `subscription.ready`, `session.team_updated`, a dropped stream or a settings change. The
+   `session.detail`, `session.team_updated`, a dropped stream or a settings change. The
    team rows come only from the event stream, so the worker never reads the team. Call the
    returned cleanup on screen teardown. No network work runs in paint."
   [session-id changed!]

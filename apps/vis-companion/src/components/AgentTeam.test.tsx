@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { attachTransport } from '../lib/attach-test-fixture';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -562,19 +563,20 @@ describe('leader row', () => {
 
 /** A real session hub over a fake stream: a test emits gateway frames into it. */
 function streamHub(rememberAgents = vi.fn()) {
-  const streams: ((event: SseEvent) => void)[] = [];
-  const client = {
-    streamSessionEvents: (_cursors: Map<string, number>, emit: (event: SseEvent) => void) => {
-      streams.push(emit);
-      return vi.fn();
-    },
-    streamFleetStatus: () => vi.fn(),
-    rememberAgents,
-  } as unknown as GatewayClient;
-  const hub = new SessionSubscriptionHub(client);
-  // The session screen watches the session, which opens the stream.
+  const transport = attachTransport({ rememberAgents }, { autoAttach: true });
+  const hub = new SessionSubscriptionHub(transport.client);
   hub.subscribeSession('leader', () => {});
-  return { hub, emit: (event: Record<string, unknown>) => act(() => streams.at(-1)!(event as SseEvent)) };
+  return {
+    hub,
+    emit: (event: Record<string, unknown>) => act(() => transport.streams[0].emit(event as SseEvent)),
+    async refresh() {
+      await act(async () => { hub.refreshSession('leader'); });
+    },
+    detail(agents: Subagent[] = [], extra: Record<string, unknown> = {}) {
+      const attachId = transport.control.mock.calls.at(-1)?.[1].attach[0]?.attach_id;
+      this.emit({ type: 'session.detail', session_id: 'leader', attach_id: attachId, agents, ...extra });
+    },
+  };
 }
 
 function TeamView({ client, sid, stored }: { client: GatewayClient; sid: string; stored?: Subagent[] }) {
@@ -593,8 +595,6 @@ function Team({ hub = null, ...props }: { client: GatewayClient; sid: string; st
 
 const fakeClient = (more: Record<string, unknown> = {}) => ({ ...more }) as unknown as GatewayClient;
 
-const ready = (agents?: Subagent[]) => ({ type: 'subscription.ready', session_id: 'leader', cursor: 1, ...(agents ? { agents } : {}) });
-
 describe('agent team reader', () => {
   let hub: SessionSubscriptionHub | null = null;
   afterEach(() => {
@@ -602,62 +602,69 @@ describe('agent team reader', () => {
     hub = null;
   });
 
-  // Protocol 22: the ready frame of each stream connect is the only team read. A reconnect
+  // The detail frame of each attach gives the team. A fresh detail
   // replaces the team, so a row that the stream lost while it was down does not stay.
-  it('shows the rows of the ready frame, merges each push, and replaces them on a reconnect', () => {
+  it('shows the rows of the detail frame, merges each push, and replaces them on a reconnect', async () => {
     const remember = vi.fn();
     const stream = streamHub(remember);
     hub = stream.hub;
     render(<Team client={fakeClient()} sid="leader" hub={hub} />);
-    stream.emit(ready([child]));
+    await act(async () => {});
+    stream.detail([child]);
     expect(rowTexts()).toEqual([expect.stringMatching(/running$/)]);
     stream.emit({ type: 'session.team_updated', session_id: 'leader', team: { active: 1, total: 2 },
       agents: [{ ...child, session_id: 'second', status: 'queued' }] });
     expect(rowTexts().filter((text) => text?.startsWith('—#'))).toHaveLength(2);
-    stream.emit(ready([{ ...child, status: 'completed' }]));
+    await stream.refresh();
+    stream.detail([{ ...child, status: 'completed' }]);
     expect(screen.getByText('done')).toBeInTheDocument();
     expect(rowTexts().filter((text) => text?.startsWith('—#'))).toHaveLength(1);
     expect(remember).toHaveBeenLastCalledWith('leader', [{ ...child, status: 'completed' }]);
-    stream.emit(ready());
+    await stream.refresh();
+    stream.detail();
     expect(screen.queryByRole('button', { name: /^—#1/ })).not.toBeInTheDocument();
   });
 
-  // User report 2026-11-22: the gateway gives the stored clock of each team. The ready frame
+  // User report 2026-11-22: the gateway gives the stored clock of each team. The detail frame
   // replaces the clocks, and a push replaces the clock of its leader turn.
-  it('shows the team clock of the ready frame, then the clock of each push', () => {
+  it('shows the team clock of the detail frame, then the clock of each push', async () => {
     vi.useFakeTimers({ now: T0 + 90_000 });
     const stream = streamHub();
     hub = stream.hub;
     render(<SessionEventsContext.Provider value={hub}><ClockView client={fakeClient()} sid="leader" /></SessionEventsContext.Provider>);
     const line = () => screen.getByRole('region', { name: 'Subagents' }).querySelector('[data-team-line]');
-    stream.emit({ ...ready([child]), team_clocks: [{ turn_id: 'turn-1', worked_ms: 0, busy_since: T0 }] });
+    await act(async () => {});
+    stream.detail([child], { team_clocks: [{ turn_id: 'turn-1', worked_ms: 0, busy_since: T0 }] });
     expect(line()).toHaveTextContent(`team${formatAgentTime(90_000)}`);
     stream.emit({ type: 'session.team_updated', session_id: 'leader', team: { active: 0, total: 1 },
       agents: [{ ...child, status: 'completed', finished_at: T0 + 60_000 }], team_clocks: [{ turn_id: 'turn-1', worked_ms: 60_000 }] });
     expect(line()).toHaveTextContent(`team${formatAgentTime(60_000)}`);
-    stream.emit(ready([{ ...child, status: 'completed' }]));
+    await stream.refresh();
+    stream.detail([{ ...child, status: 'completed' }]);
     expect(line()).toHaveTextContent(/^team$/);
   });
 
-  // Before the first ready frame of this app run, the team of the last visit shows at once.
+  // Before the first detail frame of this app run, the team of the last visit shows at once.
   // A transcript row is newer than that cached row, but older than a stream row.
-  it('shows the cached team before the ready frame, under the transcript rows', () => {
+  it('shows the cached team before the detail frame, under the transcript rows', async () => {
     const stream = streamHub();
     hub = stream.hub;
     const cachedAgents = vi.fn().mockReturnValue([child]);
     render(<Team client={fakeClient({ cachedAgents })} sid="leader" stored={[{ ...child, status: 'completed' }]} hub={hub} />);
     expect(screen.getByText('done')).toBeInTheDocument();
-    stream.emit(ready([{ ...child, status: 'running' }]));
+    await act(async () => {});
+    stream.detail([{ ...child, status: 'running' }]);
     expect(rowTexts()).toEqual([expect.stringMatching(/running$/)]);
   });
 
   // Cross-check 2026-11-22: the delete of a child that worked left its row and its running clock
   // in the app until the next connect.
-  it('drops the row of a deleted child, also the row that a transcript turn gave', () => {
+  it('drops the row of a deleted child, also the row that a transcript turn gave', async () => {
     const stream = streamHub();
     hub = stream.hub;
     render(<Team client={fakeClient()} sid="leader" stored={[child]} hub={hub} />);
-    stream.emit({ ...ready([child]), team_clocks: [{ turn_id: 'turn-1', worked_ms: 0, busy_since: T0 }] });
+    await act(async () => {});
+    stream.detail([child], { team_clocks: [{ turn_id: 'turn-1', worked_ms: 0, busy_since: T0 }] });
     expect(rowTexts()).toEqual([expect.stringMatching(/running$/)]);
     stream.emit({ type: 'session.team_updated', session_id: 'leader', team: { active: 0, total: 0 },
       agents: [], removed: [child.session_id], team_clocks: [{ turn_id: 'turn-1', worked_ms: 0 }] });

@@ -106,9 +106,9 @@ jobs:
         run: |
           python -m ruff check packages
           python -m ruff format --check packages
-      # Publication uses the SDK version of the selected Vis build.
-      - name: Set the release package version
-        if: inputs.version != ''
+      # The SDK has the version of the selected Vis build. VIS_VERSION owns it; the
+      # runtime repository keeps the SDK source.
+      - name: Set the package version
         env:
           SDK_VERSION: ${{ inputs.version }}
         run: |
@@ -117,8 +117,9 @@ jobs:
           import re
           from pathlib import Path
           from subprocess import check_output
+          version = os.environ['SDK_VERSION'] or Path('VIS_VERSION').read_text().strip()
           pyproject = Path(check_output(['bin/sdk-source'], text=True).strip()) / 'pyproject.toml'
-          text, count = re.subn(r'(?m)^version = "[^"]*"$', f'version = "{os.environ["SDK_VERSION"]}"',
+          text, count = re.subn(r'(?m)^version = "[^"]*"$', f'version = "{version}"',
                                 pyproject.read_text())
           assert count == 1, 'pyproject.toml needs exactly one version line'
           pyproject.write_text(text)

@@ -1,9 +1,8 @@
 /**
- * Prepare the multiplexed session-SSE batch after Live View has claimed its frames.
+ * Prepare the session event batch without the Live View frames.
  * Queue, lifecycle and model-control frames pass through unchanged; only adjacent
  * token deltas are coalesced before the screen applies the batch.
  */
-import { activityProjectionFromWire } from './activity';
 import { isLiveViewEvent } from './live-view';
 import type { SseEvent } from './types';
 
@@ -70,57 +69,4 @@ function coalesceContentDeltas(events: SseEvent[]): SseEvent[] {
 
 export function sessionEventBatch(events: SseEvent[]): SseEvent[] {
   return coalesceContentDeltas(events.filter((event) => !isLiveViewEvent(event)));
-}
-
-/**
- * The stream whose frames one buffered frame can hold, or `null`. Deltas of one block
- * join into one frame from the first offset, and a `block.activity` frame carries its
- * form's whole Activity, so a newer frame on the same stream replaces the older one.
- */
-export function supersedingStreamKey(event: SseEvent): string | null {
-  if (event.type === 'content.block.delta') {
-    const stream = [eventIterationPosition(event), eventBlockKey(event), eventString(event, 'field')];
-    return `delta\u0000${stream.join('\u0000')}`;
-  }
-  if (event.type === 'block.activity') {
-    return `activity\u0000${eventIterationPosition(event)}\u0000${eventFormKey(event)}`;
-  }
-  return null;
-}
-
-/**
- * An Activity frame the running-turn reducer would not apply over `current`: it is
- * malformed, or an older revision of the same history that arrived late.
- */
-function staleActivity(event: SseEvent, current: SseEvent): boolean {
-  const next = activityProjectionFromWire(event.activity);
-  if (!next) return true;
-  const held = activityProjectionFromWire(current.activity)?.history;
-  return Boolean(held && next.history?.id === held.id && next.history.revision < held.revision);
-}
-
-/**
- * Append `event` to a turn's replay buffer, in place, joining it with the frame of its
- * stream. The rest keeps its stream order, so a replay rebuilds what the live frames
- * built; a late or malformed Activity frame never replaces the one the reducer kept.
- */
-export function bufferStreamEvent(buffered: SseEvent[], event: SseEvent): void {
-  const stream = supersedingStreamKey(event);
-  let next = event;
-  if (stream !== null) {
-    for (let index = buffered.length - 1; index >= 0; index -= 1) {
-      const entry = buffered[index];
-      if (entry.type !== event.type || supersedingStreamKey(entry) !== stream) continue;
-      if (event.type === 'block.activity') {
-        if (staleActivity(event, entry)) return;
-      } else {
-        const joined = mergeBlockDeltas(entry, event);
-        if (!joined) break;
-        next = joined;
-      }
-      buffered.splice(index, 1);
-      break;
-    }
-  }
-  buffered.push(next);
 }

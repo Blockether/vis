@@ -35,8 +35,7 @@ it('refreshes an idle goal from the canonical reconnect snapshot', async () => {
   await screen.findByText(/^Goal: Active/);
   act(() =>
     hub.emit({
-      type: 'subscription.ready',
-      is_live: false,
+      type: 'session.detail',
       goal: { ...STORY_GOAL, revision: 4, status: 'paused' },
     } as never),
   );

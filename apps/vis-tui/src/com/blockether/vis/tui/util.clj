@@ -152,9 +152,8 @@
           (str/replace elision-marker-pattern "")))
 
 (defn normalize-thinking-text
-  "Canonical thinking text for every surface — gateway SSE, poll/replay, session
-   transcript and the TUI timeline all normalize HERE so no consumer is the
-   first place a difference appears.
+  "Normalize thinking text from attach frames, transcript reads and the TUI
+   timeline in the same way.
 
    Reasoning streams arrive with paragraph-style blank-line runs and
    whitespace-padded blank rows; collapse those, then drop the provider's
@@ -205,7 +204,7 @@
 
 (defn settled-thinking-text
   "Canonical thinking text for a SETTLED iteration — what a transcript, a
-   timeline entry or a replayed row keeps — or nil when the provider showed
+   timeline entry or a stored iteration keeps — or nil when the provider showed
    nothing usable.
 
    `normalize-thinking-text`, CLIPPED to the last complete thought: a closed

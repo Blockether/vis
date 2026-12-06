@@ -182,6 +182,13 @@
                    "([ \\t]+)"
                    secret-value-pattern)))
 
+(def shell-verb
+  "The name of the model's shell verb: `powershell` on native Windows, else
+   `bash`. Both run the same implementation; only the command language changes.
+   Under WSL the JVM reports `os.name=Linux`, so WSL keeps its own real `bash`.
+   An extension SDK call still names the service `bash` on every host."
+  (if (str/starts-with? (str (System/getProperty "os.name")) "Windows") "powershell" "bash"))
+
 (defn secret-key?
   "Whether a named data key denotes credentials. Non-name keys are not secrets."
   [key]

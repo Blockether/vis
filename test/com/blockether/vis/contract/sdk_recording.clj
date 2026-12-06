@@ -288,6 +288,15 @@
             (if (get-in m path) (assoc-in m path "[redacted]") m)))]
 
     (case route
+      "GET /v1/attach"
+      (update-in result ["response" "body" "events"]
+                 (fn [events]
+                   (mapv #(if (= "stream.ready" (get % "event"))
+                            (assoc-in % ["data" "stream_id"] "AAAAAAAAAAAAAAAAAAAAAA") %) events)))
+
+      "POST /v1/attach/:stream_id"
+      (assoc-in result ["request" "path"] "/v1/attach/AAAAAAAAAAAAAAAAAAAAAA")
+
       "POST /v1/hooks/:automation-id"
       (update-in result
                  ["request" "headers"]
@@ -360,7 +369,7 @@
 
 (defn regenerate!
   "Run the gateway tests once in a new Vis home and write their HTTP exchanges."
-  [{:keys [output]}]
+  [{:keys [output attach-only?]}]
   (let [records
         (atom (sorted-map))
 
@@ -387,7 +396,12 @@
                                    (get-in response ["headers" "content-type"] "")]]
 
                               (swap! records update-in [route key] #(or % sample)))))
-                        #(do (scenarios/record! temp) (vreset! dedicated? false) (recorded-tests)))
+                        #(if attach-only?
+                            ((requiring-resolve 'com.blockether.vis.internal.gateway.attach-server-test/record-attach!))
+                            (do (scenarios/record! temp)
+                                ((requiring-resolve 'com.blockether.vis.internal.gateway.attach-server-test/record-attach!))
+                                (vreset! dedicated? false)
+                                (recorded-tests))))
 
                refs
                (into (sorted-map)

@@ -6,6 +6,7 @@
             [com.blockether.vis.tui.app-model :as model]
             [com.blockether.vis.tui.capture :as cap]
             [com.blockether.vis.tui.app-surface :as surface]
+            [com.blockether.vis.tui.chat :as chat]
             [com.blockether.vis.tui.client :as vis]
             [com.blockether.vis.tui.dialogs :as dlg]
             [com.blockether.vis.tui.input :as input]
@@ -628,7 +629,7 @@
         (reset! state/app-db
           {:session {:id "s1"} :tabs [] :live-views [] :app-views {} :render-version 0})
         (state/dispatch [:live-view-open (assoc view :session-id "s1")])
-        ;; A replayed frame is not news.
+        ;; Ignore a sequence already held.
         (state/dispatch [:app-view-behind "app-1" 4])
         (expect (false? (gap?)))
         (state/dispatch [:app-view-behind "app-1" 6])
@@ -755,14 +756,12 @@
       (let [sink
             (atom nil)
 
-            dispatch
-            state/dispatch
-
             newest
             (get patch "seq")]
 
         (reset! state/app-db
-          {:session {:id "s1"} :tabs [] :live-views [] :app-views {} :render-version 0})
+          {:session {:id "s1"} :active-tab-id "tab" :tabs [{:id "tab" :session-id "s1"}]
+           :live-views [] :app-views {} :render-version 0})
         (state/dispatch [:app-view-loaded held])
         (with-redefs [vis/add-title-listener!
                       (fn [& _])
@@ -779,8 +778,11 @@
                       vis/refresh-session-model!
                       (fn [& _])
 
-                      vis/gateway-current-seq
-                      (constantly 0)
+                      vis/queued-turns
+                      (constantly [])
+
+                      chat/history-page
+                      (constantly {:messages []})
 
                       vis/gateway-input-views
                       (constantly [])
@@ -788,8 +790,8 @@
                       vis/gateway-live-views
                       (constantly [])
 
-                      vis/gateway-mux-subscribe!
-                      (fn [_ s _]
+                      vis/subscribe-tab!
+                      (fn [_ s]
                         (reset! sink s)
                         (fn []))
 
@@ -805,21 +807,14 @@
 
                       vis/worker-future
                       (fn [_ f]
-                        (f))
-
-                      state/tab-id-for-session
-                      (constantly "tab")
-
-                      state/dispatch
-                      (fn [[id :as event]]
-                        (when (= :app-view-loaded id) (dispatch event)))]
+                        (f))]
 
           (let [cleanup (#'screen/subscribe-session-live! "s1")]
-            (try (@sink {"type" "subscription.ready" "session_id" "s1" "cursor" 0})
+            (try (@sink {"type" "session.attached" "session_id" "s1" "seq" 0 "reset" true})
                  (finally (cleanup)))))
-        (expect (= [true newest held]
-                   ((juxt :is-gap :behind-seq :view)
-                     (get-in @state/app-db [:app-views "live-one"]))))))
+        (let [{:keys [is-gap behind-seq view]} (get-in @state/app-db [:app-views "live-one"])]
+          (expect (= [true newest newest] [is-gap behind-seq (:seq view)]))
+          (expect (empty? (:nodes view))))))
     ;; Report: the transcript shows an app, but only an open surface read its gap.
     (it "reads an app of the tab that is behind, without an open surface and one time"
         (let [held-in-tab

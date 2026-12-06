@@ -733,9 +733,9 @@
           "        globals().get(__vis_table__, {}).pop(__vis_n__, None)\n"
           "del __vis_n__, __vis_table__"))
       ;; An unbound `bash` keeps its discovery page, so `apropos` does not go silent.
-      (when (some #{"bash"} names)
+      (when (some #{util/shell-verb} names)
         (install-command-wait! session)
-        (update-json! session "__vis_docs__" {"bash" shell-off-doc})))
+        (update-json! session "__vis_docs__" {util/shell-verb shell-off-doc})))
     nil))
 
 (defn remove-python-binding!
@@ -788,7 +788,7 @@
       (update-json! session "__vis_task_tools__"
                     (into {} (map (fn [{:keys [name task? task-kind]}]
                                     [name (cond
-                                            (or (= :mcp task-kind) (and (= "bash" name) task?)) "rpc"
+                                            (or (= :mcp task-kind) (and (= util/shell-verb name) task?)) "rpc"
                                             :else (boolean (or task? task-kind)))]) entries)))
       (doseq [{:keys [name val]}
               entries
@@ -817,7 +817,7 @@
             "    __vis_stamp_tools__("
             (py-json-literal stamped)
             ")")))
-      (when (some #(= "bash" (:name %)) entries)
+      (when (some #(= util/shell-verb (:name %)) entries)
         (install-command-wait! session))
       (set-python-binding-contracts! session (into {} (map (juxt :sym :contract)) entries)))
     nil))
@@ -1434,9 +1434,9 @@ def __vis_bind_ctx__(g, data, roots, home, catalogs, Path=__import__('pathlib').
     ;; process can be started in this product". It can; the toggle closes the
     ;; MODEL's door only.
     (when-not (some (fn [[sym _]]
-                      (= "bash" (sym->py-name sym)))
+                      (= util/shell-verb (sym->py-name sym)))
                     (or custom-bindings {}))
-      (seed-json! session "__vis_docs__" {"bash" shell-off-doc}))
+      (seed-json! session "__vis_docs__" {util/shell-verb shell-off-doc}))
     ;; The runtime says these sentences from a handle that outlived its tool.
     (seed-json! session "__vis_process_surface__" PROCESS_SURFACE)
     (perf/timed :sandbox/shims

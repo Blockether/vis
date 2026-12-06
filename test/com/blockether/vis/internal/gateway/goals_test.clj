@@ -1,15 +1,12 @@
 (ns com.blockether.vis.internal.gateway.goals-test
-  (:require [charred.api :as json]
-            [clojure.string :as str]
-            [com.blockether.vis.internal.foundation.introspection :as introspection]
+  (:require [com.blockether.vis.internal.foundation.introspection :as introspection]
             [com.blockether.vis.internal.gateway.server :as server]
             [com.blockether.vis.internal.gateway.state :as state]
             [com.blockether.vis.internal.loop :as lp]
             [com.blockether.vis.internal.persistance.sqlite.test-helpers :as h]
             [com.blockether.vis.internal.session.goals :as goals]
             [lazytest.core :refer [around-each defdescribe expect it set-ns-context!]]
-            [com.blockether.vis.internal.gateway.event-check :as event-check])
-  (:import (java.io ByteArrayOutputStream)))
+            [com.blockether.vis.internal.gateway.event-check :as event-check]))
 
 ;; Each published event payload must match its payload schema (#487).
 (set-ns-context! [(around-each [f] (event-check/checked f))])
@@ -51,13 +48,7 @@
             (expect (= "active" (:goal-status row)))
             (expect (= "active" (:goal-status inspected)))
             (expect (not-any? #(contains? % :goal) [descriptor row inspected])))
-          (with-open [out (ByteArrayOutputStream.)]
-            (#'server/sse-ready! out (str sid) 0 [] (state/soul sid))
-            (let [frame (->> (str/split-lines (.toString out "UTF-8"))
-                             (some #(when (str/starts-with? % "data:") (subs % 5)))
-                             json/read-json)]
-              (expect (str/includes? (.toString out "UTF-8") "event: subscription.ready"))
-              (expect (= goal (get frame "goal")))))
+          (expect (= goal (get (#'server/raw-ready sid 0 nil) "goal")))
           (expect (= goal
                      (get (first (:sessions (state/list-sessions-page :all
                                                                       {:ids [(str sid)]

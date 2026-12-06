@@ -74,7 +74,11 @@
               "subscription.ready"
               "subscription_ready"
 
-              (if (gateway/job-event-types event) "job_event_payload" "session_event"))]
+               "stream.ready" "stream_ready"
+               "session.attached" "session_attached"
+               "session.detail" "session_detail"
+
+               (if (gateway/job-event-types event) "job_event_payload" "session_event"))]
     (assert-schema! ref data (str route " event " event))
     (when (= ref "session_event")
       (expect (= event (get data "type")) route)

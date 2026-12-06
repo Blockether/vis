@@ -952,18 +952,14 @@
         (expect (= {"session_id" "c1" "b" nil}
                    (change {"session_id" "c1" "b" 2} {"session_id" "c1" "b" nil}))))))
 
-(defn- ready-frame
-  "The `subscription.ready` frame that a new stream of session `sid` gets first."
+(defn- detail-frame
+  "The session detail sent after an attachment."
   [sid]
-  (with-open [out (java.io.ByteArrayOutputStream.)]
-    (#'server/sse-ready! out sid 0 [] (state/soul sid))
-    (->> (str/split-lines (.toString out "UTF-8"))
-         (some #(when (str/starts-with? % "data:") (subs % 5)))
-         json/read-json)))
+  (#'server/session-detail-frame sid 1))
 
 ;; A team pushed rows to nobody: without an open client, each child step still read the store.
-;; The clients then read the team with GET /agents. The ready frame of each stream holds it now.
-(defdescribe subscription-ready-read-count-test
+;; The clients get the team from the session detail.
+(defdescribe session-detail-read-count-test
   (it "reads the roster and clocks once and batches notes for the visible live children"
       (with-team
         {:statuses ["running" "running" "completed"]}
@@ -987,17 +983,17 @@
                 sql (atom [])
                 run jdbc/execute!
                 owner (Thread/currentThread)
-                ;; Count JDBC reads only in the ready frame, not in the supplied soul.
+                ;; Count JDBC reads for the session detail, not for the supplied session.
                 frame (with-redefs [state/soul (constantly {})
                                     jdbc/execute! (fn [ds statement & opts]
                                                     (when (identical? owner (Thread/currentThread))
                                                       (swap! sql conj statement))
                                                     (apply run ds statement opts))]
-                        (ready-frame one))
+                        (detail-frame one))
                 queries (map first @sql)
                 notes (filter #(str/includes? (first %) "llm_assistant_prose") @sql)
                 old-agents (wire/canonical (mapv (fn [sid] (#'state/agent-view db (agents/info db sid))) children))]
-            (expect (document/valid-json? "gateway" "subscription_ready" frame))
+            (expect (document/valid-json? "gateway" "session_detail" frame))
             (expect (= {one "First" two "Second" ended nil}
                        (into {} (map (juxt #(get % "session_id") #(get % "note")))
                              (get frame "agents"))))
@@ -1010,7 +1006,7 @@
 
 (defdescribe
   team-watcher-test
-  (it "builds nothing without a watcher and gives the whole team in the ready frame of a stream"
+  (it "builds nothing without a watcher and gives the whole team in the session detail"
       (with-team
         {:statuses ["running" "completed"]}
         (fn [{:keys [db leader children events]}]
@@ -1025,16 +1021,15 @@
                               "client-1"
                               (fn [_])
                               0)
-            (let [frame (ready-frame leader)]
-              (expect (document/valid-json? "gateway" "subscription_ready" frame))
+            (let [frame (detail-frame leader)]
+              (expect (document/valid-json? "gateway" "session_detail" frame))
               (expect (= (set children) (set (map #(get % "session_id") (get frame "agents"))))
                       "The frame has each child, the ended one too")
               (expect (= #{leader} (set (map #(get % "parent_id") (get frame "agents"))))))
             (expect (= (set children)
-                       (set (map #(get % "session_id") (get (ready-frame running) "agents"))))
+                       (set (map #(get % "session_id") (get (detail-frame running) "agents"))))
                     "A subagent stream gets its team")
-            (expect (not (contains? (ready-frame (str (h/store-session! db {:channel :api})))
-                                    "agents"))
+            (expect (empty? (get (detail-frame (str (h/store-session! db {:channel :api}))) "agents"))
                     "A session without a team has no rows")
             (expect (.exists (#'journal/watch-file leader)) "Other processes see the watcher")
             (state/unsubscribe! leader "client-1")
@@ -1492,7 +1487,7 @@
 (defdescribe
   team-clock-wire-test
   (it
-    "gives the stored clock of a team in the ready frame, in the push of an end and in its turn"
+    "gives the stored clock of a team in the session detail, in the end event and in its turn"
     (with-team
       {:statuses ["running" "running"] :watched? true}
       (fn [{:keys [db leader children events]}]
@@ -1520,14 +1515,14 @@
                 (ps/db-agent-update! db child {:started_at start}))
 
               frame
-              (ready-frame leader)]
+              (detail-frame leader)]
 
-          (expect (document/valid-json? "gateway" "subscription_ready" frame))
+          (expect (document/valid-json? "gateway" "session_detail" frame))
           (expect (= [[start nil] [start nil]]
                      (mapv (juxt #(get % "busy_since") #(get % "started_at")) (get frame "agents")))
                   "An agent row gives the start of the work that runs now, as its team does")
           (expect (= [busy] (get frame "team_clocks")))
-          (expect (= [busy] (get (ready-frame one) "team_clocks"))
+          (expect (= [busy] (get (detail-frame one) "team_clocks"))
                   "A subagent stream gets the clock of its team")
           (doseq [child children]
             (state/append-event! child "turn.started" {:turn_id "t"}))
@@ -1563,7 +1558,7 @@
               (:team_id (ps/db-agent-info db working))]
 
           (expect (ps/db-agent-claim-iteration! db working))
-          (expect (some #(get % "busy_since") (get (ready-frame leader) "team_clocks")))
+          (expect (some #(get % "busy_since") (get (detail-frame leader) "team_clocks")))
           (with-redefs-fn {#'state/teardown-session-async! (constantly nil)}
             #(state/close-session! working))
           (drain!)
@@ -1578,7 +1573,7 @@
               (= [{"turn_id" team "worked_ms" 0}] (get event "team_clocks"))
               "Only a queued agent is left, so the clock of the team has no time and does not run")
             (expect (= [waiting]
-                       (mapv #(get % "session_id") (get (ready-frame leader) "agents")))))))))
+                       (mapv #(get % "session_id") (get (detail-frame leader) "agents")))))))))
   ;; Cross-check 2026-11-22: an open subagent session kept the rows and the clock of its team from
   ;; the moment it opened. Each push went to the stream of the leader only.
   (it

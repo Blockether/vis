@@ -19,7 +19,9 @@
     [clojure.java.io :as io]
     [clojure.string :as str]
     [com.blockether.vis.contract.activity :as activity-contract]
-    [com.blockether.vis.contract.gateway :as gateway-contract]
+    [com.blockether.vis.contract.attach :as attach]
+     [com.blockether.vis.contract.document :as document]
+     [com.blockether.vis.contract.gateway :as gateway-contract]
     [com.blockether.vis.contract.voice :as voice-contract]
     [com.blockether.vis.contract.openapi :as openapi-contract]
     [com.blockether.vis.internal.config.core :as config]
@@ -99,7 +101,8 @@
            [java.nio.charset StandardCharsets]
            [java.nio.file Files LinkOption OpenOption Path]
            [java.nio.file.attribute FileAttribute PosixFilePermissions]
-           [java.util.concurrent ArrayBlockingQueue TimeUnit]
+           [java.util.concurrent ArrayBlockingQueue Callable CancellationException ExecutionException FutureTask Semaphore TimeUnit TimeoutException]
+           [java.util.function Predicate]
            [java.util.zip GZIPInputStream GZIPOutputStream ZipException]
            [org.eclipse.jetty.io Connection Connection$Listener EndPoint]
            [org.eclipse.jetty.server ConnectionFactory HttpConfiguration HttpConnectionFactory
@@ -618,17 +621,6 @@
               parse-long)
       0))
 
-(defn- sse-replay
-  "Replay mode requested by a client. `replay=full` follows every stored frame, as
-   the SDK does; by default a turn that settled while the client was away replays
-   its lifecycle frames only, because rendering clients show it from its transcript."
-  [request]
-  (if (= "full"
-         (some-> (get-in request [:query-params "replay"])
-                 str/trim))
-    :full
-    :settled))
-
 (defn- request-client-pid
   "OS pid of the LOCAL vis process that opened this connection, from the
    `X-Vis-Client-Pid` header every gateway client sends. Remote clients (phone,
@@ -659,21 +651,33 @@
     (comp (if (asked? "app_opens" "summary") gw-view/summarized-app-open identity)
           (if (asked? "app_patches" "elided") gw-view/elided-app-patch identity))))
 
+(defn- encode-activity
+  [forms event]
+  (activity-contract/encode-stream-event forms event gateway-contract/turn-terminal-event-types))
+
+(defn- seed-activity
+  [forms {:strs [session_id] :as snapshot}]
+  (reduce (fn [known frame] (first (encode-activity known frame)))
+          (into {} (remove #(= session_id (first (key %)))) forms)
+          (get-in snapshot ["turn" "frames"])))
+
+(defn- forget-activity
+  [forms sid]
+  (into {} (remove #(= (str sid) (first (key %)))) forms))
+
 (defn- stream-outbound
-  "Outbound transform for ONE event stream. A form's later Activity receipts carry
-   only the rows that changed since this stream's previous receipt of that form
-   (`activity-contract/encode-stream-event`). `app-frames` changes the app frames
-   as the client asked (see [[app-frames]]). Call it once per written frame."
-  [app-frames]
-  (let [forms (volatile! {})]
-    (fn [event]
-      (let [[next-forms event] (activity-contract/encode-stream-event
-                                 @forms
-                                 (app-frames (without-settled-picture event))
-                                 gateway-contract/turn-terminal-event-types)
-            {:keys [bytes elided?]} (sse/encode-frame event)]
-        (vreset! forms (if elided? {} next-forms))
-        bytes))))
+  "Project before encoding. Return the new Activity state without changing the writer."
+  [project]
+  (fn [{:keys [forms forget capture event stored]}]
+    (if forget
+      [nil (forget-activity forms forget)]
+      (let [event (if capture (state/attach-frame capture stored) event)
+            [next-forms frame] (if capture [(seed-activity forms event) event]
+                                 (encode-activity forms (project event)))
+            {:keys [bytes elided?]} (sse/encode-frame frame)]
+        [bytes (cond elided? {}
+                     (= "session.deleted" (get event "type")) (forget-activity next-forms (get event "session_id"))
+                     :else next-forms)]))))
 
 (defn- write-sse! [^OutputStream out ^bytes bytes]
   (.write out bytes)
@@ -744,7 +748,7 @@
 (defn- sse-closer
   "Stop one SSE connection. Wake an idle writer before cleanup. On overflow,
    run cleanup on a separate thread: closing a gzip stream can write to the socket."
-  [^OutputStream out ^ArrayBlockingQueue queue dead? unsubscribe!]
+  [^OutputStream out ^ArrayBlockingQueue queue dead? unsubscribe! & [invalidate!]]
   (let [cleanup! (fn []
                    (try (unsubscribe!) (catch Throwable _ nil))
                    (try (.close out) (catch Throwable _ nil)))]
@@ -752,6 +756,7 @@
       ([] (close! false))
       ([overflow?]
        (when (compare-and-set! dead? false true)
+         (when invalidate! (invalidate!))
          (.offer queue sse-wake)
          (if overflow?
            (Thread/startVirtualThread cleanup!)
@@ -763,8 +768,9 @@
    bounded `queue`, never touch the socket. On overflow (the client is not
    draining) mark the subscriber dead and move cleanup off the appending thread."
   [^ArrayBlockingQueue queue close!]
-  (fn [event]
-    (when-not (.offer queue event) (close! true))))
+  (with-meta (fn [event]
+               (when-not (.offer queue event) (close! true)))
+    {::state/bounded-sse true}))
 
 (defn- pump-sse!
   "Drain `queue` onto the connection — the SINGLE writer loop, run on the SSE
@@ -819,345 +825,358 @@
                      StandardCharsets/UTF_8))
   (.flush out))
 
-(defn- resolve-sse-cursor
-  "Effective replay cursor and whether the request exceeded high-water. A NEGATIVE requested
-   cursor is the live-only sentinel: it lets a client restore a bounded watch
-   list without replaying every ring or issuing N `/seq` requests first. A
-   live-only join to a session whose turn is ALREADY running rewinds to that
-   turn's `turn.started` so the in-flight bubble replays in full — the same live
-   'Vis is running: …' the originating channel shows — not a bare post-connect
-   tail.
+(defn- raw-ready
+  [sid cursor tid]
+  (gateway-contract/subscription-ready-event
+    {:session-id sid :cursor cursor :current-turn-id tid :is-live (some? tid)
+     :server-time-ms (util/now-ms) :goal (get (state/soul sid) "goal")}))
 
-   A cursor ABOVE the session's high-water is treated EXACTLY like the sentinel.
-   A client's cursor is a monotonic max it keeps across reconnects, while the
-   gateway's counter is per-process: a restarted daemon (or any entry seeded at
-   zero) numbers BELOW what the app already saw, and then every frame of the new
-   turn fails both the `seq > cursor` replay filter and the per-connection
-   dedup guard — a connected, heartbeating stream that silently delivers
-   NOTHING for that session until the app is killed. Clamping here heals the
-   resume in one place: the client learns the real cursor from the
-   `subscription.ready` echo. The stream then reports the replay gap.
-
-   A cursor BELOW the ring's floor (`state/replay-floor`) is the sentinel too.
-   The ring is bounded, so ONE long turn evicts thousands of its own frames: a
-   client that dropped out mid-turn resumes at a cursor whose neighbourhood is
-   gone, and `seq > cursor` answers the surviving TAIL — deltas for blocks whose
-   `content.block.started` was evicted, activity for forms it never saw opened —
-   megabytes of it, and a partial picture neither side can detect. Rewinding
-   replays the running turn WHOLE, exactly what a fresh join is served, and
-   falls back to the live tail when nothing is running so the durable transcript
-   fills the history in.
-
-   Shared by every session stream the daemon serves, so `/v1/events?sids=…` and the
-   fleet feed resolve a cursor identically."
-  [sid requested]
-  (let [requested
-        (long requested)
-
-        current
-        (long (state/current-seq sid))
-
-        floor
-        (long (state/replay-floor sid))
-
-        ahead?
-        (> requested current)]
-
-    {:cursor (if (or (neg? requested) ahead? (< requested floor))
-               (long (or (state/running-turn-start-cursor sid) current))
-               requested)
-     :ahead? ahead?}))
-
-(defn- latest-replay-iteration
-  "Highest 1-based iteration for the current turn in an atomically captured SSE
-   replay. The ready frame sends this HEAD before the replay body, so a joining
-   UI can state where the live turn is now while it backfills older frames."
-  ^long [replay turn-id]
-  (if-let [wanted (some-> turn-id
-                          str)]
-    (reduce (fn [^long latest event]
-              (let [event-turn (some-> (get event "turn_id")
-                                       str)
-                    position (get event "iteration")]
-
-                (if (and (= wanted event-turn) (number? position))
-                  (max latest (long position))
-                  latest)))
-            0
-            replay)
-    0))
-
-(defn- ready-event
-  "Build the current session state for a subscription or snapshot read."
-  [sid cursor replay session]
-  (let [{:keys [tasks tasks-seq]}
-        (task/at-publication-cursor sid #(state/current-seq sid))
-
-        tid
-        (state/current-turn-id sid)
-
-        latest-iteration
-        (latest-replay-iteration replay tid)
-
-        {:keys [agents team-clocks]}
-        (state/subscription-team sid)]
-    (gateway-contract/subscription-ready-event {:session-id sid
-                                                    :cursor cursor
-                                                    :current-turn-id tid
-                                                    :is-live (some? tid)
-                                                    :server-time-ms (util/now-ms)
-                                                    :goal (get session "goal")
-                                                    :agent-name (get session "agent_name")
-                                                    :tasks tasks
-                                                    :tasks-seq tasks-seq
-                                                    :agents agents
-                                                    :team-clocks team-clocks
-                                                    :latest-iteration (when (pos? latest-iteration)
-                                                                        latest-iteration)})))
-
-(defn- sse-ready!
-  ([^OutputStream out sid cursor replay session]
-   (sse-ready! out sid cursor replay session (comp :bytes sse/encode-frame)))
-  ([^OutputStream out sid cursor replay session outbound]
-   (write-sse! out (outbound (ready-event sid cursor replay session)))))
-
-(defn- parse-multi-sids
-  "Parse the `sids` query param of the multiplexed events endpoint: a comma
-   list of `sid` or `sid:cursor` tokens (cursor defaults to 0). Returns
-   `[[sid cursor] …]` for syntactically valid UUIDs. Keep missing sessions so
-   reconnecting clients receive a deletion verdict instead of silently hanging.
-
-   Each sid is parsed to a `java.util.UUID` — the SAME key type `path-sid`
-   hands every other route — because the gateway registry is UUID-keyed. A
-   string sid here registered the SSE sink under a GHOST string entry, so idle
-   tabs never received queue or turn events until their next submit parsed the
-   sid correctly.
-
-   When the request carries a `Last-Event-ID` header AND resolves to exactly
-   ONE sid, that header overrides the sole sid's cursor. This lets a NATIVE
-   EventSource (browser / react-native-sse) whose reconnect carries only a
-   single `Last-Event-ID` resume losslessly — `sids=<sid>` IS the single-session
-   subscription, and there is no per-session route beside it.
-   Multi-sid callers (the hand-rolled TUI mux) manage per-session cursors in the
-   `sids=` param and never send `Last-Event-ID`, so they are unaffected: a single
-   header cannot disambiguate N independent per-session seq counters."
+(defn- raw-cursor
   [request]
-  (let [parsed
-        (let [raw (get-in request [:query-params "sids"])]
-          (when (seq raw)
-            (->> (str/split raw #",")
-                 (keep (fn [tok]
-                         (let [[sid c] (str/split (str/trim tok) #":" 2)
-                               sid (some-> (str/trim (str sid))
-                                           parse-uuid)]
-
-                           (when sid
-                             [sid
-                              (or (some-> c
-                                          str/trim
-                                          parse-long)
-                                  0)]))))
-                 (distinct)
-                 (vec))))
-
-        last-event-id
-        (some-> (get-in request [:headers "last-event-id"])
-                str/trim
-                parse-long)]
-
-    (if (and last-event-id (= 1 (count parsed))) [[(ffirst parsed) last-event-id]] parsed)))
+  (let [raw (get-in request [:query-params "sids"])
+        [_ id cursor] (when (string? raw)
+                        (re-matches #"([A-Fa-f0-9-]{36})(?::(-?[0-9]+))?" raw))
+        sid (some-> id parse-uuid)
+        after (or (some-> (get-in request [:headers "last-event-id"]) str/trim parse-long)
+                  (if cursor (parse-long cursor) 0))]
+    (when (and sid (some? after) (not (neg? (long after)))) [sid after])))
 
 (defn- track-sse!
-  [sub-id owner-pid client-id close! ^ArrayBlockingQueue queue dead?]
-  (let [wake! (fn [] (reset! dead? true) (.offer queue sse-wake))
+  [sub-id owner-pid client-id close! & [stream-id stream]]
+  (let [wake! #(close! true)
         state (swap! instance/server-state
                      (fn [st]
                        (when st
                          (if (or (nil? client-id) (contains? (:clients st) client-id))
-                           (-> st
-                               (assoc :saw-client? true)
-                               (assoc-in [:sse-clients sub-id]
-                                         {:pid owner-pid :client-id client-id
-                                          :close! close! :wake! wake!}))
+                           (cond-> (-> st
+                                       (assoc :saw-client? true)
+                                       (assoc-in [:sse-clients sub-id]
+                                                 {:pid owner-pid :client-id client-id
+                                                  :close! close! :wake! wake!}))
+                             stream-id (assoc-in [:attach-streams stream-id] stream))
                            st))))]
     (when-not (contains? (:sse-clients state) sub-id) (wake!))))
 
-(defn- multi-sse-body
-  "SSE body fanning MANY sessions down ONE connection — the multiplexed twin
-   of [[sse-body]]. Every session registers the SAME non-blocking enqueue sink
-   onto one bounded queue; this body thread is the only socket writer. A
-   per-session `last-seq` guard dedups each session independently. Optionally
-   carries the fleet status feed on that same connection, marked with
-   `scope=fleet` so its independent sequence cannot advance a session cursor.
-   Replays each session past its cursor in `replay` mode (see [[sse-replay]];
-   default `:settled`), then drains live and heartbeats; a
-   dead client unsubscribes every feed. `app-frames` changes the app frames as the
-   client asked (see [[app-frames]])."
-  [sid+cursors proxied? owner-pid & [include-fleet? replay gzip? app-frames client-id]]
+(defn- forget-stream!
+  [sub-id stream-id]
+  (swap! instance/server-state
+         #(when % (cond-> (update % :sse-clients dissoc sub-id)
+                    stream-id (update :attach-streams dissoc stream-id))))
+  (maybe-stop-when-idle!))
+
+(defn- replay-gap-frame
+  [sid head]
+  (gateway-contract/elided-event
+    (gateway-contract/stamp-session-event {} sid head (util/now-ms) "replay")
+    "replay_unavailable"))
+
+(defn- write-raw-replay!
+  [write! sid {:keys [cursor descriptors gap? through turn-id]}]
+  (write! (raw-ready sid cursor turn-id))
+  (if gap?
+    (write! (replay-gap-frame sid through))
+    (try (loop [descriptors descriptors]
+           (when (seq descriptors)
+             (let [{:keys [events remaining]} (state/read-replay-page! sid descriptors)]
+               (run! write! events)
+               (recur remaining))))
+         (catch clojure.lang.ExceptionInfo e
+           (if (= ::state/replay-unavailable (:type (ex-data e)))
+             (write! (replay-gap-frame sid through))
+             (throw e))))))
+
+(defn- raw-sse-body
+  [sid cursor proxied? owner-pid gzip? client-id]
   (reify
     ring-protocols/StreamableResponseBody
-      (write-body-to-stream [_ _ output-stream]
-        (let [^OutputStream out
-              (sse-stream output-stream gzip?)
+    (write-body-to-stream [_ _ output-stream]
+      (let [^OutputStream out (sse-stream output-stream gzip?)
+            sub-id (str (random-uuid))
+            queue (ArrayBlockingQueue. (int SSE_QUEUE_CAP))
+            dead? (atom false)
+            cleanup! #(state/unsubscribe! sid sub-id)
+            close! (sse-closer out queue dead? cleanup!)
+            write! #(write-sse! out (:bytes (sse/encode-frame %)))
+            current? #(and (not @dead?) (state/session-exists? sid))]
+        (track-sse! sub-id owner-pid client-id close!)
+        (try (when proxied? (sse-proxy-pad! out gzip?))
+             (when-not @dead?
+               (if-let [plan (state/subscribe-replay! sid sub-id (sse-sink queue close!) cursor current?)]
+                 (do (write-raw-replay! write! sid plan)
+                     (pump-sse! out queue dead? write!))
+                 (when-not @dead?
+                   (write! (gateway-contract/stamp-session-event
+                             {} sid (inc cursor) (util/now-ms) "session.deleted")))))
+             (catch IOException _ nil)
+             (finally (close!) (forget-stream! sub-id nil)))))))
 
-              app-frames
-              (or app-frames identity)
+(def ^:private stream-random (delay (java.security.SecureRandom.)))
 
-              outbound
-              (stream-outbound app-frames)
+(defn- new-stream-id
+  []
+  (let [bytes (byte-array 16)]
+    (.nextBytes ^java.security.SecureRandom @stream-random bytes)
+    (.encodeToString (.withoutPadding (java.util.Base64/getUrlEncoder)) bytes)))
 
-              sub-id
-              (str (java.util.UUID/randomUUID))
+(defn- watches?
+  [{:keys [dead? watch-state client-id]} sid attach-id]
+  (and (not @dead?)
+       (or (nil? client-id) (contains? (:clients @instance/server-state) client-id))
+       (or (nil? sid) (= attach-id (get-in @watch-state [:watches sid])))))
 
-              last-seqs
-              (atom {})
+(defn- cancel-read!
+  [reading match?]
+  (when-let [[sid attach-id ^FutureTask task :as active] @reading]
+    (when (and (match? sid attach-id) (compare-and-set! reading active nil))
+      (.cancel task true))))
 
-              queue
-              (ArrayBlockingQueue. (int SSE_QUEUE_CAP))
+(defn- start-read!
+  [^Semaphore permits ^FutureTask task]
+  (try (Thread/startVirtualThread
+         (fn []
+           (try (.run task)
+                ;; Cancellation can return before the read exits.
+                (finally (.release permits)))))
+       (catch Throwable t
+         (.release permits)
+         (throw t))))
 
-              dead?
-              (atom false)
+(defn- materialize!
+  "Wait for a read without letting cancelled workers exceed the stream limit."
+  [{:keys [reading ^Semaphore permits] :as stream} sid attach-id f]
+  (when (.tryAcquire permits)
+    (let [task (FutureTask. ^Callable f)
+          active [sid attach-id task]]
+      (reset! reading active)
+      (when-not (watches? stream sid attach-id) (.cancel task false))
+      (try
+        (start-read! permits task)
+        (.get task (long (:materialize-ms attach/limits)) TimeUnit/MILLISECONDS)
+        (catch CancellationException _ ::aborted)
+        (catch TimeoutException _ nil)
+        (catch ExecutionException _ nil)
+        (finally
+          (compare-and-set! reading active nil)
+          (.cancel task true))))))
 
-              unsubscribe-all!
-              (fn []
-                (doseq [[sid _] sid+cursors]
-                  (state/unsubscribe! sid sub-id))
-                (when include-fleet? (state/unsubscribe-fleet! sub-id)))
+(defn- read-capture!
+  "Send only range coordinates to the read worker, not a turn capture."
+  [{:keys [^Semaphore permits] :as stream} sid attach-id {:keys [request epoch floor head]} project]
+  (when (and (pos? (.availablePermits permits))
+             (attach/replay-range? {"epoch" epoch "floor" floor "head" head} request))
+    (let [after (get request "after")]
+      (if (= after head) []
+        (materialize! stream sid attach-id #(state/read-attach-range sid after head project))))))
 
-              close!
-              (sse-closer out queue dead? unsubscribe-all!)
+(defn- invalidate-generation!
+  [{:keys [reading ^ArrayBlockingQueue queue]} sid attach-id]
+  (let [old? (fn [s id] (and (= sid s) (= attach-id id)))]
+    (cancel-read! reading old?)
+    (.removeIf queue (reify Predicate (test [_ item]
+                                       (and (vector? item) (old? (nth item 0) (nth item 1))))))))
 
-              sink
-              (sse-sink queue close!)
-
-              write!
-              (fn [event]
-                (if (= "fleet" (get event "scope"))
-                  (write-sse! out (outbound event))
-                  (let [esid (str (get event "session_id"))
-                        seq (long (get event "seq"))]
-                    (when (> seq (long (get @last-seqs esid Long/MIN_VALUE)))
-                      (write-sse! out (outbound event))
-                      (swap! last-seqs assoc esid seq)))))]
-
-          (track-sse! sub-id owner-pid client-id close! queue dead?)
-          (try (when proxied? (sse-proxy-pad! out gzip?))
-               (doseq [[sid requested-cursor] sid+cursors]
-                 (let [{:keys [cursor ahead?]} (when (state/session-exists? sid)
-                                                     (resolve-sse-cursor sid requested-cursor))
-                       replay (when (some? cursor)
-                                ;; Seed the guard before atomic registration.
-                                (swap! last-seqs assoc (str sid) cursor)
-                                (state/subscribe-replay! sid sub-id sink cursor (or replay :settled)))
-                       ;; Deletion may win between the first read and registration.
-                       session (when (some? cursor) (state/soul sid))]
-
-                   (if session
-                     (do (sse-ready! out sid cursor (:descriptors replay) session outbound)
-                         (when-some [floor (:floor replay)]
-                           (when (or ahead? (< cursor floor) (<= 0 requested-cursor (dec floor)))
-                             (let [gap-seq (max cursor floor)
-                                   gap (gateway-contract/elided-event
-                                         (gateway-contract/stamp-session-event
-                                           {} sid gap-seq (util/now-ms) "replay")
-                                         "replay_unavailable")]
-                               (write-sse! out (outbound (cond-> gap ahead? (assoc "cursor" gap-seq))))
-                               (swap! last-seqs assoc (str sid) gap-seq))))
-                         (try (loop [descriptors (:descriptors replay)]
-                                (when (seq descriptors)
-                                  (let [{:keys [events remaining]} (state/read-replay-page! sid descriptors)]
-                                    (run! write! events)
-                                    (recur remaining))))
-                              (catch clojure.lang.ExceptionInfo e
-                                (if (= ::state/replay-unavailable (:type (ex-data e)))
-                                  (write! (gateway-contract/elided-event
-                                            (gateway-contract/stamp-session-event
-                                              {} sid (:through replay) (util/now-ms) "replay")
-                                            "replay_unavailable"))
-                                  (throw e)))))
-                     ;; There is no ring left to replay. Advance past either cursor
-                     ;; so a disconnected client cannot deduplicate the verdict away.
-                     (write! (gateway-contract/stamp-session-event
-                               {}
-                               (str sid)
-                               (inc (max 0 (long requested-cursor) (long (or cursor 0))))
-                               (util/now-ms)
-                               "session.deleted")))))
-               (when include-fleet?
-                 ;; Register before ready: a list read on ready overlaps the live
-                 ;; feed, so a transition cannot fall between the two.
-                 (state/subscribe-fleet! sub-id #(sink (assoc % "scope" "fleet")))
-                 (write! {"schema" 1
-                          "type" "subscription.ready"
-                          "scope" "fleet"
-                          "seq" 0
-                          "ts" (util/now-ms)}))
-               (pump-sse! out queue dead? write!)
-               (catch Throwable _ nil)
-               (finally (unsubscribe-all!)
-                        (swap! instance/server-state update :sse-clients dissoc sub-id)
-                        (maybe-stop-when-idle!)
-                        (try (.close out) (catch Throwable _ nil))))))))
-
-(defn- fleet-sse-body
-  "SSE body carrying the FLEET's status deltas down ONE connection: which
-   sessions started running, went idle, or parked on a human — never what
-   happens INSIDE a turn.
-
-   A session list used to learn all of that by re-reading its window on a timer,
-   paying a whole window per tick to discover that usually nothing moved. Here a
-   real change costs about a hundred bytes and arrives at once. The windowed read
-   stays as the COLD read — first paint, reconnect, foreground — and is also the
-   only resync: this stream has no replay and no cursor, so a gap heals with one
-   ordinary read instead of a rewind. `app-frames` changes the frames of the
-   global apps as the client asked (see [[app-frames]])."
-  [proxied? owner-pid gzip? & [app-frames client-id]]
+(defn- attach-sse-body
+  [fleet? proxied? owner-pid gzip? transform client-id]
   (reify
     ring-protocols/StreamableResponseBody
-      (write-body-to-stream [_ _ output-stream]
-        (let [^OutputStream out
-              (sse-stream output-stream gzip?)
+    (write-body-to-stream [_ _ output-stream]
+      (let [^OutputStream out (sse-stream output-stream gzip?)
+            sub-id (str (random-uuid))
+            stream-id (new-stream-id)
+            epoch (:attach-epoch @instance/server-state)
+            queue (ArrayBlockingQueue. (int SSE_QUEUE_CAP))
+            dead? (atom false)
+            reading (atom nil)
+            permits (Semaphore. (int (:materialize-reads attach/limits)))
+            watch-state (atom {:last-id 0 :watches {}})
+            cleanup! (fn []
+                       (when fleet? (state/unsubscribe-fleet! sub-id))
+                       (doseq [sid (keys (:watches @watch-state))] (state/unsubscribe! sid sub-id)))
+            close! (sse-closer out queue dead? cleanup!
+                               (fn []
+                                 (cancel-read! reading (constantly true))
+                                 (.clear queue)
+                                 (swap! instance/server-state #(when % (update % :attach-streams dissoc stream-id)))))
+            offer! (fn [item]
+                     (when-not @dead?
+                       (if (.offer queue item)
+                         (if @dead? (do (.remove queue item) false) true)
+                         (do (close! true) false))))
+            stream {:client-id client-id :watch-state watch-state :dead? dead? :reading reading :permits permits :queue queue
+                    :control-lock (Object.) :sub-id sub-id :epoch epoch :offer! offer!}
+            project (comp transform without-settled-picture)
+            outbound (stream-outbound project)
+            forms (volatile! {})
+            write! (fn [[sid attach-id {:keys [event capture reference] :as item}]]
+                     (when (watches? stream sid attach-id)
+                       (let [data (cond capture (read-capture! stream sid attach-id capture project)
+                                        reference (materialize! stream sid attach-id #(state/read-event-reference sid reference)))
+                             item (cond-> (assoc item :forms @forms)
+                                    capture (assoc :stored data)
+                                    reference (assoc :event (or data reference)))]
+                         (when (and (not= ::aborted data) (watches? stream sid attach-id))
+                           (let [[bytes next-forms] (outbound item)]
+                             (when (watches? stream sid attach-id)
+                               (when bytes (write-sse! out bytes))
+                               (vreset! forms next-forms)))
+                           (when (and sid (= "session.deleted" (get event "type")))
+                             (swap! watch-state
+                                    #(if (= attach-id (get-in % [:watches sid]))
+                                       (update % :watches dissoc sid) %))
+                             (invalidate-generation! stream sid attach-id))))))]
+        (track-sse! sub-id owner-pid client-id close! stream-id stream)
+        (try (when (and fleet? (not @dead?))
+               (state/subscribe-fleet! sub-id #(offer! [nil nil {:event (assoc % "scope" "fleet")}])))
+             (when-not @dead?
+               (when proxied? (sse-proxy-pad! out gzip?))
+               (write! [nil nil {:event {"type" "stream.ready" "stream_id" stream-id "epoch" epoch
+                                         "server_time_ms" (util/now-ms) "max_sessions" (:max-sessions attach/limits)}}])
+               (pump-sse! out queue dead? write!))
+             (catch IOException _ nil)
+             (finally
+               (close!)
+               ;; Fleet registration can race with the closer on another thread.
+               (when fleet? (state/unsubscribe-fleet! sub-id))
+               (forget-stream! sub-id stream-id)))))))
 
-              sub-id
-              (str (java.util.UUID/randomUUID))
+(defn- session-detail-frame
+  [sid attach-id]
+  (when-let [session (state/soul sid)]
+    (let [{:keys [tasks tasks-seq]} (task/at-publication-cursor sid #(state/current-seq sid))
+          {:keys [agents team-clocks]} (state/subscription-team sid)]
+      (cond-> {"type" "session.detail" "session_id" (str sid) "attach_id" attach-id
+               "goal" (get session "goal") "tasks" (wire/->wire tasks) "tasks_seq" tasks-seq
+               "agents" (wire/->wire (vec agents)) "team_clocks" (wire/->wire (vec team-clocks))}
+        (get session "agent_name") (assoc "agent_name" (get session "agent_name"))))))
 
-              queue
-              (ArrayBlockingQueue. (int SSE_QUEUE_CAP))
+(defn- push-session-detail!
+  [stream sid attach-id enqueue!]
+  (Thread/startVirtualThread
+    (fn []
+      (try
+        (when (watches? stream sid attach-id)
+          (when-let [frame (session-detail-frame sid attach-id)]
+            (when (state/session-exists? sid) (enqueue! frame))))
+        (catch Exception _ nil)))))
 
-              dead?
-              (atom false)
+(defn- attach-one!
+  [{:keys [sub-id epoch offer! ^ArrayBlockingQueue queue] :as stream} {:strs [session_id attach_id] :as request}]
+  (let [sid (parse-uuid session_id)
+        current? #(watches? stream sid attach_id)
+        enqueue! (fn [payload]
+                   (when (current?)
+                     (let [item [sid attach_id payload]]
+                       (when (offer! item)
+                         (if (current?) true (do (.remove queue item) false))))))
+        event! (with-meta (fn [event]
+                           (when (= "session.deleted" (get event "type"))
+                             (invalidate-generation! stream sid attach_id))
+                           (enqueue! (if-let [reference (::state/live-reference event)]
+                                       {:reference reference} {:event event})))
+                 {::state/attach-sse true})]
+    (when (state/subscribe-attach! sid sub-id event! current? #(enqueue! {:capture %}) epoch request)
+      (push-session-detail! stream sid attach_id event!)
+      true)))
 
-              close!
-              (sse-closer out
-                          queue
-                          dead?
-                          (fn []
-                            (state/unsubscribe-fleet! sub-id)))
+(defn- attach-plan
+  [{:keys [watches last-id]} {:strs [attach detach]}]
+  (let [detach (mapv parse-uuid detach)
+        detached (into [] (filter (set (keys watches))) (distinct detach))
+        ;; An idempotent retry does not remove a session from the watch set.
+        initial {:watches (apply dissoc watches detach) :last-id last-id :detached detached :entries []}]
+    (reduce (fn [{:keys [watches last-id] :as plan} {:strs [session_id attach_id] :as entry}]
+              (let [sid (parse-uuid session_id)
+                    entry (assoc entry "session_id" (str sid))]
+                (cond
+                  (= (get watches sid) attach_id) (update plan :entries conj [entry true])
+                  (<= attach_id last-id) (reduced nil)
+                  :else (-> plan
+                            (assoc :last-id attach_id)
+                            (assoc-in [:watches sid] attach_id)
+                            (update :entries conj [entry false])))))
+            initial attach)))
 
-              sink
-              (sse-sink queue close!)
+(defn- on-virtual-thread!
+  "Run one ordered attach on its own virtual thread and return when registered."
+  [f]
+  (let [result (promise)]
+    (Thread/startVirtualThread #(deliver result (try [(f)] (catch Throwable t [nil t]))))
+    (let [[value error] @result]
+      (if error (throw error) value))))
 
-              write!
-              (fn [event]
-                (.write out
-                        ^bytes (:bytes (sse/encode-frame ((or app-frames identity) event))))
-                (.flush out))]
+(defn- attach-control!
+  [{:keys [watch-state control-lock sub-id offer!] :as stream} body]
+  (locking control-lock
+    (let [closed (http/error-response 404 :not-found "The stream is closed or unknown.")]
+      (if-not (watches? stream nil nil)
+        closed
+        (if-let [{:keys [watches last-id detached entries]} (attach-plan @watch-state body)]
+          (if (> (count watches) (:max-sessions attach/limits))
+            (http/error-response 409 :conflict "The stream has too many sessions.")
+            (let [[previous _] (swap-vals! watch-state #(-> % (assoc :last-id last-id)
+                                                            (update :watches (fn [m] (apply dissoc m detached)))))
+                  stop-watch! (fn [sid id]
+                                (invalidate-generation! stream sid id)
+                                (state/unsubscribe! sid sub-id))
+                  forget! #(offer! [nil nil {:forget %}])]
+              (doseq [sid detached]
+                (stop-watch! sid (get-in previous [:watches sid]))
+                (forget! sid))
+              (let [seed {:attached [] :detached (mapv str detached) :missing []}
+                    result (reduce
+                             (fn [result [{:strs [session_id attach_id] :as entry} retry?]]
+                               (let [sid (parse-uuid session_id)
+                                     current? #(watches? stream sid attach_id)
+                                     attached? (if retry?
+                                                 (state/attachment-registered? sid sub-id current?)
+                                                 (let [[before _] (swap-vals! watch-state assoc-in [:watches sid] attach_id)]
+                                                   (when-let [old-id (get-in before [:watches sid])]
+                                                     (stop-watch! sid old-id))
+                                                   (on-virtual-thread! #(attach-one! stream entry))))]
+                                 (if attached?
+                                   (update result :attached conj (select-keys entry ["session_id" "attach_id"]))
+                                   (do (swap! watch-state
+                                              #(if (= attach_id (get-in % [:watches sid]))
+                                                 (update % :watches dissoc sid) %))
+                                       (stop-watch! sid attach_id)
+                                       (forget! sid)
+                                       (update result :missing conj session_id)))))
+                             seed entries)]
+                (if (watches? stream nil nil) (http/json-response result) closed))))
+          (http/error-response 400 :bad-request "An attach id must be larger than the previous id."))))))
 
-          (track-sse! sub-id owner-pid client-id close! queue dead?)
-          (try
-            (when proxied? (sse-proxy-pad! out gzip?))
-            ;; Attach before ready: the client's resync must overlap an active
-            ;; subscription, otherwise a transition between its read and this
-            ;; registration disappears. The queue keeps ready first on the wire.
-            (state/subscribe-fleet! sub-id #(sink (assoc % "scope" "fleet")))
-            (write!
-              {"schema" 1 "type" "subscription.ready" "scope" "fleet" "seq" 0 "ts" (util/now-ms)})
-            (pump-sse! out queue dead? write!)
-            (catch Throwable _ nil)
-            (finally (state/unsubscribe-fleet! sub-id)
-                     (swap! instance/server-state update :sse-clients dissoc sub-id)
-                     (maybe-stop-when-idle!)
-                     (try (.close out) (catch Throwable _ nil))))))))
+(defn- attach-body
+  [request]
+  (when-let [body (:body request)]
+    (with-open [^InputStream in (io/input-stream body)]
+      (let [limit (int (:control-body-bytes attach/limits))
+            bytes (.readNBytes in (inc limit))]
+        (if (> (alength bytes) limit)
+          ::attach-body-too-large
+          (wire/parse-json (String. bytes StandardCharsets/UTF_8)))))))
+
+(defn- distinct-attach-sessions?
+  [{:strs [attach detach]}]
+  (let [a (mapv #(parse-uuid (get % "session_id")) attach)
+        d (set (map parse-uuid detach))]
+    (and (= (count a) (count (set a))) (not-any? d a))))
+
+(defn- attach-control-handler
+  [request]
+  (let [stream (get-in @instance/server-state [:attach-streams (get-in request [:path-params :stream_id])])
+        client-id (get-in request [:headers "x-vis-client-id"])]
+    (cond
+      (:vis.host/exchange request) (http/error-response 403 :permission-denied "A host cannot attach sessions.")
+      (not (and stream (watches? stream nil nil) (or (nil? (:client-id stream)) (= client-id (:client-id stream)))))
+      (http/error-response 404 :not-found "The stream is closed or unknown.")
+      :else
+      (let [body (try (attach-body request) (catch Exception _ nil))]
+        (cond
+          (= ::attach-body-too-large body)
+          (http/error-response 413 :payload-too-large "The attachment request exceeds the control body limit.")
+          (and (document/valid-json? "gateway" "attach_request" body) (distinct-attach-sessions? body))
+          (attach-control! stream body)
+          :else (http/error-response 400 :bad-request "The attachment request is not valid."))))))
 
 (defn- topic-stream
   [request caller _]
@@ -1188,54 +1207,39 @@
 
 (def ^:private topic-events-handler (sdk-api/with-caller nil topic-stream))
 
-(defn- multi-events-handler
-  "GET /v1/events?sids=a:10,b,c:3 carries every listed session on one SSE
-   connection. Add scope=both to carry whole-machine status changes on that
-   connection too. scope=fleet remains the fleet-only feed. With
-   app_patches=elided, a large patch of an app comes without its patch (view.json
-   `patch_event`). With app_opens=summary, the `view.open` of a large app carries
-   its summary (view.json `open_event`)."
+(defn- proxied-sse?
   [request]
-  (let [proxied?
-        (boolean (some #(get-in request [:headers %])
-                       ["cf-ray" "cf-connecting-ip" "x-forwarded-for" "via"]))
+  (boolean (some #(get-in request [:headers %]) ["cf-ray" "cf-connecting-ip" "x-forwarded-for" "via"])))
 
-        scope
-        (some-> (get-in request [:query-params "scope"])
-                str/trim)
+(defn- raw-events-handler
+  [request]
+  (let [params (:query-params request)
+        client-id (get-in request [:headers "x-vis-client-id"])
+        gzip? (sse-gzip? request)]
+    (cond
+      (contains? params "topic") (topic-events-handler request)
+      (:vis.host/exchange request) (http/error-response 403 :permission-denied "The host needs a topic")
+      (or (contains? params "scope") (contains? params "session")
+          (not (contains? #{nil "full"} (get params "replay"))))
+      (http/error-response 400 :bad-request "Only one raw session stream is supported.")
+      :else
+      (if-let [[sid cursor] (raw-cursor request)]
+        {:status 200 :headers (sse-encoding-headers gzip?)
+         :body (raw-sse-body sid cursor (proxied-sse? request) (request-client-pid request) gzip? client-id)}
+        (http/error-response 400 :bad-request "Supply one session id and a nonnegative cursor.")))))
 
-        fleet?
-        (= "fleet" scope)
-
-        combined?
-        (= "both" scope)
-
-        sid+cursors
-        (parse-multi-sids request)
-
-        gzip?
-        (sse-gzip? request)
-
-        client-id
-        (get-in request [:headers "x-vis-client-id"])]
-
-    (cond (contains? (:query-params request) "topic") (topic-events-handler request)
-          (:vis.host/exchange request) (http/error-response 403 :permission-denied "The host needs a topic")
-          fleet? {:status 200
-                  :headers (sse-encoding-headers gzip?)
-                  :body
-                  (fleet-sse-body proxied? (request-client-pid request) gzip? (app-frames request) client-id)}
-          (seq sid+cursors) {:status 200
-                             :headers (sse-encoding-headers gzip?)
-                             :body (multi-sse-body sid+cursors
-                                                   proxied?
-                                                   (request-client-pid request)
-                                                   combined?
-                                                   (sse-replay request)
-                                                   gzip?
-                                                   (app-frames request)
-                                                   client-id)}
-          :else (http/error-response 400 :bad-request "no valid sids"))))
+(defn- attach-stream-handler
+  [request]
+  (let [gzip? (sse-gzip? request)
+        fleet (get-in request [:query-params "fleet"])]
+    (cond
+      (:vis.host/exchange request) (http/error-response 403 :permission-denied "A host cannot attach sessions.")
+      (not (contains? #{nil "true" "false"} fleet))
+      (http/error-response 400 :bad-request "The fleet parameter must be true or false.")
+      :else
+      {:status 200 :headers (sse-encoding-headers gzip?)
+       :body (attach-sse-body (= fleet "true") (proxied-sse? request) (request-client-pid request)
+                             gzip? (app-frames request) (get-in request [:headers "x-vis-client-id"]))})))
 
 ;; /metrics (§6.5)
 
@@ -1499,38 +1503,27 @@
   (if-let [{:keys [events cursor]} (state/task-events-since sid cursor)]
     {:events events :cursor cursor}
     (let [{:keys [tasks tasks-seq]}
-          (task/at-publication-cursor sid #(state/current-seq sid))]
-      {:events [(gateway-contract/subscription-ready-event {:session-id sid
-                                                            :cursor tasks-seq
-                                                            :tasks tasks
-                                                            :tasks-seq tasks-seq
-                                                            :is-live (boolean (state/current-turn-id sid))
-                                                            :server-time-ms (util/now-ms)})]
+          (task/at-publication-cursor sid #(state/current-seq sid))
+          baseline (gateway-contract/subscription-ready-event
+                     {:session-id sid :cursor tasks-seq :is-live (some? (state/current-turn-id sid))
+                      :server-time-ms (util/now-ms)})]
+      {:events [(assoc baseline "tasks" (wire/->wire tasks) "tasks_seq" tasks-seq)]
        :cursor tasks-seq})))
 
 (defn- events-since-handler
   [request]
   (if-let [sid (http/path-sid request)]
-    (let [cursor (sse-cursor request)]
+    (let [cursor (sse-cursor request)
+          tasks? (= "true" (http/query-str request "tasks"))]
       (cond
-        (= "true" (http/query-str request "snapshot"))
-        (if-let [session (state/soul sid)]
-          (let [through (state/current-seq sid)]
-            (http/json-response {:events [(ready-event sid through [] session)] :cursor through}))
-          (http/session-404 (get-in request [:path-params :sid])))
-
-        (= "true" (http/query-str request "tasks"))
-        (if (state/session-exists? sid)
-          (http/json-response (task-events-page sid cursor))
-          (http/session-404 (get-in request [:path-params :sid])))
-
-        :else
-        (if (state/session-exists? sid)
-          (let [{:keys [events cursor]} (state/events-page sid cursor (sse-replay request))]
-            {:status 200
-             :headers {"Content-Type" "application/json"}
-             :body (wire/canonical-json-str {"events" events "cursor" cursor})})
-          (http/session-404 (get-in request [:path-params :sid])))))
+        (or (contains? (:query-params request) "snapshot")
+            (and (not tasks?) (or (neg? cursor)
+                                  (not (contains? #{nil "full"} (http/query-str request "replay"))))))
+        (http/error-response 400 :bad-request "The replay parameters are not valid.")
+        (not (state/session-exists? sid)) (http/session-404 sid)
+        tasks? (http/json-response (task-events-page sid cursor))
+        :else (let [{:keys [events cursor]} (state/events-page sid cursor)]
+                (http/canonical-json-response {"events" events "cursor" cursor}))))
     (http/session-404 (get-in request [:path-params :sid]))))
 
 ;; Router and middleware
@@ -1716,6 +1709,11 @@
                                    :protocol (protocol/handshake)
                                    :compatibility v}))))))))
 
+(defn- request-log-uri
+  [request]
+  (let [uri (:uri request)]
+    (if (str/starts-with? (str uri) "/v1/attach/") "/v1/attach/:stream_id" uri)))
+
 (defn- wrap-errors
   [handler]
   (fn [request]
@@ -1725,8 +1723,8 @@
            ;; the cause chain and a bounded stack, or the next one is not diagnosable.
            (tel/log! {:level :error :id ::unhandled-request
                       :data (assoc (loop-errors/format-exception-short t)
-                              :method (:request-method request) :uri (:uri request))}
-                     ["gateway: unhandled request error" (:uri request) (.getName (class t)) (ex-message t)])
+                              :method (:request-method request) :uri (request-log-uri request))}
+                     ["gateway: unhandled request error" (request-log-uri request) (.getName (class t)) (ex-message t)])
            ;; "No AI provider is usable" keeps its TYPE on the wire. Flattened into
            ;; :engine-error no caller could tell the most likely first-run state
            ;; from a real crash, so `vis-agent tui` printed a stack trace instead
@@ -1769,7 +1767,7 @@
         (tel/log! {:level :warn
                    :id ::slow-request
                    :data {:method (:request-method request)
-                          :uri (:uri request)
+                          :uri (request-log-uri request)
                           :status (:status response)
                           :ms (Math/round ms)
                           :request-bytes (some-> (get-in request [:headers "content-length"])
@@ -1955,7 +1953,9 @@
    [:get "/readyz"] health-handler
    [:get "/openapi.json"] openapi-handler
    [:get "/metrics"] metrics-handler
-   [:get "/v1/events"] multi-events-handler
+   [:get "/v1/events"] raw-events-handler
+   [:get "/v1/attach"] attach-stream-handler
+   [:post "/v1/attach/:stream_id"] attach-control-handler
    [:post "/v1/clients"] client-register-handler
    [:delete "/v1/clients/:cid"] client-release-handler
    [:get "/v1/admin/status"] status-handler
@@ -2714,6 +2714,8 @@
         :db db
         :clients {}
         :sse-clients {}
+        :attach-streams {}
+        :attach-epoch (str (random-uuid))
         :client-registrations-total 0
         :client-releases-total 0
         :client-replacements-total 0

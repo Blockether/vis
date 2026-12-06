@@ -11,7 +11,7 @@ import { watchViewSnapshot } from './view-snapshot';
 /**
  * Every live view this session is showing, kept current.
  *
- * The snapshot is read on mount and on every reconnect, and the three events
+ * Read the view list on a cold attach. The three events
  * fold into it as they arrive — the same two doors the parked-form dialog uses,
  * for the same reason: a phone woken by a push never saw the frames that opened
  * the view it is about to paint.
@@ -31,7 +31,7 @@ const RECORD_REREAD_MS = [250, 750, 2_000, 5_000];
 
 type ReadFiledRecord = (viewId: string, turnId: string | undefined, signal: AbortSignal, seq?: number) => Promise<boolean>;
 
-/** A ready frame can spend the next retry before its timer expires. */
+/** A resumed attach can spend the next retry before its timer expires. */
 function filedRecordReader(sid: string, readRecord?: ReadFiledRecord) {
   const pending = new Map<string, { retry: () => void; stop: () => void }>();
   /** Reads that found the record or used all retries; only a reset reads them again. */
@@ -170,7 +170,7 @@ export function useLiveViews(
     const receive = (event: SseEvent) => {
       if (event.type === 'event.elided') {
         const type = event.event_type;
-        if (type === 'replay' || type === 'view.open' || type === 'view.patch' || type === 'view.close') {
+        if (type === 'view.open' || type === 'view.patch' || type === 'view.close') {
           flushPatches();
           snapshot.reload();
           if (type === 'view.close' && typeof event.view_id === 'string') revealRecord(event.view_id);
@@ -204,10 +204,16 @@ export function useLiveViews(
       }
     };
     const snapshot = watchViewSnapshot({ hub: subscriptions, sid, read: (signal) => client.liveViews(sid, signal),
-      keepFirstRead: true,
-      onRewind: filedRecords.reset,
+      reset: () => {
+        if (patchTimer !== null) clearTimeout(patchTimer);
+        patchTimer = null;
+        pendingPatches = [];
+        mounted.clear();
+        setViews(NO_SESSION_VIEWS);
+        filedRecords.reset();
+      },
       observe: (event) => {
-        if (event.type === 'subscription.ready') {
+        if (event.type === 'session.attached' && event.reset === false) {
           filedRecords.retryFailed();
         } else if (event.type === VIEW_CLOSE_EVENT && isLiveViewEvent(event)
           && typeof event.view_id === 'string' && typeof event.record_turn_id === 'string') {

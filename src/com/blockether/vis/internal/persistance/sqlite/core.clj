@@ -2898,39 +2898,46 @@
                                            [:= :claimed_at nil]]})))))
 
 (defn db-delete-session-tree!
-  [db-info session-soul-id]
-  (when (and (ds db-info) session-soul-id)
-    (sqlite-write-tx!
-      db-info
-      (fn [tx-info]
-        (let [id
-              (str (->id session-soul-id))
+  ([db-info session-soul-id] (db-delete-session-tree! db-info session-soul-id nil))
+  ([db-info session-soul-id before-delete!]
+   (when (and (ds db-info) session-soul-id)
+     (sqlite-write-tx!
+       db-info
+       (fn [tx-info]
+         (let [id
+               (str (->id session-soul-id))
 
-              tree
-              (query-sql! tx-info
-                          [(str (extension-descendants-sql false)
-                                " SELECT t.id, e.id AS extension_id FROM tree t"
-                                " LEFT JOIN extensions e ON e.id = t.id") id])
+               tree
+               (query-sql! tx-info
+                           [(str (extension-descendants-sql false)
+                                 " SELECT t.id, e.id AS extension_id FROM tree t"
+                                 " LEFT JOIN extensions e ON e.id = t.id") id])
 
-              ;; The delete takes the agent rows of this session and of its children. Their
-              ;; leader keeps the clocks of its teams, so those follow the rows that stay.
-              leaders
-              (into []
-                    (comp (map :leader_id) (remove #{id}))
-                    (query! tx-info
-                            {:select-distinct [:leader_id]
-                             :from :session_agent
-                             :where [:or [:= :session_id id] [:= :parent_id id]]}))
+               ids
+               (mapv :id tree)
 
-              result
-              (execute! tx-info {:delete-from :session_soul :where [:= :id id]})
+               _
+               (when before-delete! (before-delete! ids))
 
-              deleted?
-              (pos? (long (or (:next.jdbc/update-count (first result)) 0)))]
+               ;; The delete takes the agent rows of this session and of its children. Their
+               ;; leader keeps the clocks of its teams, so those follow the rows that stay.
+               leaders
+               (into []
+                     (comp (map :leader_id) (remove #{id}))
+                     (query! tx-info
+                             {:select-distinct [:leader_id]
+                              :from :session_agent
+                              :where [:or [:= :session_id id] [:= :parent_id id]]}))
 
-          (run! #(refresh-teams! tx-info %) leaders)
-          {:extension-session-ids (into [] (keep :extension_id) tree)
-           :deleted-session-ids (if deleted? (mapv :id tree) [])})))))
+               result
+               (execute! tx-info {:delete-from :session_soul :where [:= :id id]})
+
+               deleted?
+               (pos? (long (or (:next.jdbc/update-count (first result)) 0)))]
+
+           (run! #(refresh-teams! tx-info %) leaders)
+           {:extension-session-ids (into [] (keep :extension_id) tree)
+            :deleted-session-ids (if deleted? ids [])}))))))
 
 ;; Projects (cross-channel) + movable project sessions + ownership  (V6/V7)
 

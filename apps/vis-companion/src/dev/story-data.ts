@@ -1816,9 +1816,15 @@ export const STORY_COMPOSER_CLIENT = new Proxy(composerStoryAnswers, {
   },
 }) as unknown as GatewayClient;
 export const STORY_COMPOSER_SUBSCRIPTIONS = {
-  hasEndedTurn: () => false,
-  resync: composerStoryNoop,
-  subscribeSession: () => composerStoryNoop,
+  subscribeSession: (sid: string, listener: (event: { type: string; session_id: string; reset: boolean; turn: null }) => void) => {
+    listener({ type: 'session.attached', session_id: sid, reset: true, turn: null });
+    return composerStoryNoop;
+  },
+  subscribeOpenSession: (sid: string, listener: (event: { type: string; session_id: string; reset: boolean; turn: null }) => void) => {
+    listener({ type: 'session.attached', session_id: sid, reset: true, turn: null });
+    return composerStoryNoop;
+  },
+  refreshSession: composerStoryNoop,
   tasks: () => undefined,
   subscribeConnection: () => composerStoryNoop,
 } as unknown as SessionSubscriptionHub;

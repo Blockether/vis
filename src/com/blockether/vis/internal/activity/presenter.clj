@@ -24,6 +24,7 @@
    "cat" ["Reading" "Read" "Read failed"]
    "patch" ["Patching" "Patched" "Patch refused"]
    "bash" ["Running" "Ran" "Command failed"]
+   "powershell" ["Running" "Ran" "Command failed"]
    "change" ["Changing" "Changed" "Change failed"]
    "mkdir" ["Creating" "Created" "Create failed"]
    "write" ["Writing" "Wrote" "Write failed"]
