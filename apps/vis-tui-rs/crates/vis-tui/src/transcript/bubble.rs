@@ -373,12 +373,15 @@ fn assistant_body(
     }
     if has_trace {
         // Lanterna changes only the background on an empty answer pad.
-        let (inherited, fill_width) = rows
-            .last()
-            .and_then(|row| row.fill)
-            .map_or((CODE.fg, cols), |(_, n, s)| {
+        let (inherited, fill_width) = match rows.last() {
+            Some(row) if row.hits.iter().any(|(_, _, target)| {
+                matches!(target, Target::LiveArtifact { receipt: true, .. })
+            }) => (BUTTON.fg, cols),
+            Some(row) => row.fill.map_or((CODE.fg, cols), |(_, n, s)| {
                 (s.fg, if s.fg == "turn-separator-fg" { n } else { cols })
-            });
+            }),
+            None => (CODE.fg, cols),
+        };
         rows.push(Row::band(fill_width, ink(vis_tui_text::ANSWER, inherited)));
     }
     if !bubble.text.trim().is_empty() {
@@ -537,6 +540,7 @@ fn iteration(
         && !digest_thinking
         && list(step, "errors").is_empty()
     {
+        artifact::recorded_rows(rows, step, cols);
         artifact::files(rows, bubble, step, index, cols, folds);
         return;
     }
@@ -589,6 +593,13 @@ fn iteration(
     } else {
         String::new()
     };
+    let (latest, count) = artifact::recordings(step)
+        .fold((None, 0), |(_, count), value| (Some(value), count + 1));
+    let live_label = if count <= 1 {
+        "live".to_owned()
+    } else {
+        format!("{count} live")
+    };
     let style = ink(
         PAPER,
         if states[1] > 0 || states[2] > 0 {
@@ -601,15 +612,22 @@ fn iteration(
     );
     rows.push(Row::new());
     let mut digest = Row::band(cols, style);
-    activity::suffix(
-        &mut digest,
-        0,
-        &format!("{} {caption}", if open { "▾" } else { "▸" }),
-        &tail,
-        cols,
-        bold(style),
-    );
+    let mut summary = format!("{} {caption}", if open { "▾" } else { "▸" });
+    if latest.is_some() {
+        let room = cols.saturating_sub(
+            width(&live_label) + 4 + if tail.is_empty() { 0 } else { width(&tail) + 2 },
+        );
+        summary = format!("{} · {live_label}", ellipsize(&summary, room));
+    }
+    activity::suffix(&mut digest, 0, &summary, &tail, cols, bold(style));
     digest.hit(0, cols, Target::Toggle(id.clone()));
+    if let Some(value) = latest {
+        digest.hit(
+            width(&summary) - width(&live_label),
+            width(&live_label),
+            Target::LiveArtifact { value: value.clone(), receipt: false },
+        );
+    }
     rows.push(digest);
     if !open {
         artifact::files(rows, bubble, step, index, cols, folds);
@@ -651,6 +669,7 @@ fn iteration(
     for error in list(step, "errors") {
         trace_error(rows, error, 1, cols);
     }
+    artifact::recorded_rows(rows, step, cols);
     artifact::files(rows, bubble, step, index, cols, folds);
 }
 

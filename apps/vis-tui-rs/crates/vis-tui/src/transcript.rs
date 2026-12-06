@@ -205,6 +205,7 @@ pub enum Target {
     },
     Path(String),
     Artifact(Value),
+    LiveArtifact { value: Value, receipt: bool },
     ActivitySearch(String),
     ClearActivitySearch(String),
     ActivityPage {
@@ -818,7 +819,7 @@ pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
             }
             Target::Link { url, user } => effects.push(Effect::OpenLink { url, user }),
             Target::Path(path) => effects.push(Effect::OpenPath(path)),
-            Target::ActivitySearch(_) | Target::Artifact(_) => {}
+            Target::ActivitySearch(_) | Target::Artifact(_) | Target::LiveArtifact { .. } => {}
             Target::ClearActivitySearch(id) => {
                 effects.extend(state.read_activity(id, 0, None, None))
             }

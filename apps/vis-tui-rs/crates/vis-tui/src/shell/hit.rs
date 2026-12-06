@@ -53,6 +53,7 @@ pub enum Disclosure {
         session: String,
         iteration: String,
         index: usize,
+        receipt: bool,
     },
     QueueSend {
         session: String,

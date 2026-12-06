@@ -47,6 +47,13 @@ impl Row {
         }
     }
 
+    pub fn is_live(&self) -> bool {
+        self.media_type.split(';').next().is_some_and(|mime| {
+            mime.trim()
+                .eq_ignore_ascii_case("application/vnd.vis.live+ndjson")
+        })
+    }
+
     pub fn reference(&self) -> bool {
         self.value["storage"] == "reference"
     }

@@ -1,0 +1,14 @@
+wait-text "The ledger was recorded." 120000
+wait-idle 500
+snap digest
+keys C-x b z
+wait-idle 700
+snap badges
+keys a
+wait-idle 400
+keys C-x b j
+wait-idle 500
+snap receipt
+keys C-x b z
+wait-idle 500
+snap receipt-badges

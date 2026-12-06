@@ -641,6 +641,21 @@ impl Runtime {
                     ..Input::default()
                 }
             }
+            FeatureReply::RecordedView(sid, pane) => {
+                if let Some(mut pane) = pane {
+                    let state = self.live.entry(sid).or_default();
+                    pane.viewer = true;
+                    pane.reopened = false;
+                    state.panes.retain(|old| old.id() != pane.id());
+                    state.panes.push(*pane);
+                } else {
+                    return self.command_notice("Live view record unavailable. Click to retry.".into(), crate::agent_team::notifications::Level::Warn);
+                }
+                Input {
+                    repaint: true,
+                    ..Input::default()
+                }
+            }
             FeatureReply::FilePicker { sid, result } => self.show_file_picker(app, &sid, result),
             FeatureReply::FilesAttached { sid, result } => {
                 self.files_attached(app, &sid, result, now)

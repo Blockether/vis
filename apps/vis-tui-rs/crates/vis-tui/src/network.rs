@@ -149,6 +149,7 @@ pub enum FeatureReply {
     Automations(crate::shell::automations::Reply),
     Settings(Result<settings::runtime::Reply, String>),
     Models(String, Vec<settings::provider::ModelEntry>),
+    RecordedView(String, Option<Box<live_views::Pane>>),
     FilePicker {
         sid: String,
         result: Option<crate::shell::attachment_keys::FilePicker>,
@@ -209,6 +210,26 @@ pub enum FeatureReply {
     },
     LocalNotice(Message),
     Media(Option<media::MediaMsg>),
+}
+
+async fn read_recorded_view(
+    client: &Client,
+    sid: &str,
+    row: &media::artifact_inspector::Row,
+) -> Option<live_views::Pane> {
+    // Recorded views can include logs. Bound the fetch before parsing the NDJSON.
+    const MAX_RECORD_BYTES: u64 = 64 * 1024 * 1024;
+    let bytes = client
+        .attachment_bytes(&row.attachment(sid)?, MAX_RECORD_BYTES)
+        .await
+        .ok()?;
+    let sid = sid.to_owned();
+    tokio::task::spawn_blocking(move || {
+        live_views::Pane::recorded(std::str::from_utf8(&bytes).ok()?, &sid).ok()
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 impl Feature {
@@ -442,6 +463,10 @@ impl Feature {
                 }
             }
             Self::OpenArtifact { sid, row } => {
+                if row.is_live() {
+                    let pane = read_recorded_view(client, &sid, &row).await;
+                    return FeatureReply::RecordedView(sid, pane.map(Box::new));
+                }
                 let downloads = crate::shell::paths::saved_artifacts_dir();
                 let result = media::open_artifact(client, &sid, &row, downloads).await;
                 FeatureReply::ArtifactOpened { sid, result }

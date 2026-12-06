@@ -996,7 +996,9 @@ impl Runtime {
             Action::RemoveAttachment(id) => {
                 input.messages.extend(self.prompt.remove(id, now).messages)
             }
-            Action::Transcript(transcript::Target::Artifact(value)) => {
+            Action::Transcript(
+                transcript::Target::Artifact(value) | transcript::Target::LiveArtifact { value, .. },
+            ) => {
                 if let Some(sid) = sid {
                     let row = crate::media::artifact_inspector::Row::produced(&value);
                     input.requests.push(Feature::OpenArtifact {

@@ -38,6 +38,14 @@ pub(crate) fn register_transcript_hit(hits: &mut HitMap, session: &str, hit: Hit
         }),
         Target::ActivitySearch(id) => Some(Disclosure::ActivitySearch { session: session.into(), history: id.clone() }),
         Target::ClearActivitySearch(id) => Some(Disclosure::ActivityPage { session: session.into(), history: id.clone(), after: Some("0".into()) }),
+        Target::LiveArtifact { value, receipt } => (|| {
+            Some(Disclosure::LiveArtifact {
+                session: session.into(),
+                iteration: value["iteration_id"].as_str()?.into(),
+                index: usize::try_from(value["index"].as_u64()?).ok()?,
+                receipt: *receipt,
+            })
+        })(),
         Target::Path(url) => Some(Disclosure::File {
             session: session.into(),
             url: url.clone(),
