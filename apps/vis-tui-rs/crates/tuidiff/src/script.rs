@@ -107,15 +107,12 @@ fn step(fields: &[&str]) -> Result<Step> {
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')) =>
         {
-            let mut triples = markers.chunks_exact(3);
+            let (triples, remainder) = markers.as_chunks::<3>();
+            ensure!(remainder.is_empty(), "expected ROW COL TEXT for each mark");
             let marks = triples
-                .by_ref()
-                .map(|m| mark(m[0], m[1], m[2]))
+                .iter()
+                .map(|[row, col, text]| mark(row, col, text))
                 .collect::<Result<_>>()?;
-            ensure!(
-                triples.remainder().is_empty(),
-                "expected ROW COL TEXT for each mark"
-            );
             Step::Snap((*name).to_owned(), marks)
         }
         _ => bail!("invalid script step"),
@@ -327,6 +324,10 @@ mod tests {
         assert!(step(&["snap", "state", "2", "1"]).is_err());
         assert!(step(&["wait-at", "0", "1", "title"]).is_err());
         assert!(step(&["wait-idle", "-1"]).is_err());
+        assert_eq!(
+            step(&["wait-gone", "Notice", "2000"]).unwrap(),
+            Step::WaitText("Notice".into(), false, Duration::from_secs(2))
+        );
         assert_eq!(
             step(&["resize", "120", "40"]).unwrap(),
             Step::Resize(120, 40)
