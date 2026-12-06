@@ -222,14 +222,29 @@ impl Client {
     }
 
     pub async fn state_task_log(&self, sid: &str, id: &str) -> Result<Value, Error> {
-        self.json(
-            self.request(
-                Method::GET,
-                &path(sid, &format!("/tasks/{}/log", encoded(id))),
-            ),
-            READ_WAIT,
-        )
-        .await
+        let response = self
+            .raw(
+                self.request(
+                    Method::GET,
+                    &path(sid, &format!("/tasks/{}/log", encoded(id))),
+                )
+                .timeout(READ_WAIT),
+            )
+            .await?;
+        let status = response.status();
+        let page: Value = response.json().await.map_err(|_| Error::Decode)?;
+        if status.is_success() {
+            Ok(page)
+        } else {
+            Err(Error::Status {
+                status,
+                code: page["error"]["type"].as_str().map(str::to_owned),
+                message: page["error"]["message"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| format!("gateway HTTP {}", status.as_u16())),
+            })
+        }
     }
 
     pub async fn state_view_action(

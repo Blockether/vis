@@ -257,8 +257,8 @@ it could not read the output. Form answer failure keeps the form open without
 showing its submitted values.
 
 Open: the settings, media, navigator and startup error surfaces still need a
-reference review. Form field validation, log polling and the matching error
-screens are not yet proved.
+reference review. Form field validation and the error toast and inline retry
+screens are not yet proved by replay.
 
 ## Attach v2 boundary
 
@@ -308,3 +308,37 @@ start and closes. Only the retry at `:1` returns the terminal event and lets
 the client read the saved answer. Compare the settled transcript in dark and
 light. Use the fleet replay commands above with `reconnect.json` and
 `reconnect.tuid` in place of the fleet files.
+
+### Error replays
+
+`error-submit` refuses a direct submit before the gateway assigns a turn ID.
+The script sets a fixed clock for the header and elapsed time. The transcript
+shows the gateway text and the composer holds the submitted draft again.
+`error-task-log` returns HTTP 503 after the user opens a background task.
+The full-screen task log shows `Could not read the output: gateway HTTP 503`.
+The log keeps the reference's tail controls and reads again once a second.
+
+From `apps/vis-tui-rs`, run both clients for all replay scenes:
+
+```sh
+CARGO_BUILD_JOBS=4 nice -n 10 cargo build -p tuidiff -p vis-tui
+out=$(mktemp -d)
+for scene in empty session interaction fleet-global-app reconnect error-submit error-task-log; do
+  mode=session
+  world=$scene
+  timing=1
+  case $scene in
+    empty) mode=empty; timing=0 ;;
+    session) timing=0 ;;
+    interaction) world=session; timing=0 ;;
+  esac
+  export TUIDIFF_WORLD="e2e/worlds/$world.json"
+  export TUIDIFF_SCENARIO="e2e/scenarios/$scene.tuid"
+  export TUIDIFF_TIMING=$timing
+  for theme in dark light; do
+    bash e2e/reference.sh "$mode" "$theme" "$out/ref-$scene-$theme"
+    bash e2e/candidate.sh "$mode" "$theme" "$out/rust-$scene-$theme"
+    target/debug/tuidiff compare "$out/ref-$scene-$theme" "$out/rust-$scene-$theme"
+  done
+done
+```

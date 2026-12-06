@@ -234,11 +234,13 @@ impl Runtime {
                 }),
                 OpenTaskLog { sid, row } => {
                     let title = row.label().to_owned();
-                    input.requests.push(Feature::TaskLog {
+                    let log = crate::network::TaskLog {
                         sid,
                         id: row.id,
                         title,
-                    })
+                    };
+                    self.task_log = Some((log.clone(), None));
+                    input.requests.push(Feature::TaskLog(log))
                 }
                 OpenView { id } => input.merge(
                     self.live_input(&self.background.sid.clone(), LiveViewsMsg::Restore(id)),

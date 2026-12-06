@@ -17,6 +17,18 @@ use crate::{
 use super::runtime::{Input, Runtime};
 
 impl Runtime {
+    pub fn poll_task_log(&mut self, force: bool) -> Option<Feature> {
+        if !self.dialogs.top().is_some_and(|m| m.id == "task-log") {
+            return None;
+        }
+        let (log, due) = self.task_log.as_mut()?;
+        if force || due.is_some_and(|due| std::time::Instant::now() >= due) {
+            due.take()?;
+            return Some(Feature::TaskLog(log.clone()));
+        }
+        None
+    }
+
     pub fn open_browser(&mut self, app: &App) -> Input {
         if self.browser.sessions.is_empty() {
             self.browser.sessions = app
@@ -502,17 +514,30 @@ impl Runtime {
                     ..Input::default()
                 }
             }
-            FeatureReply::TaskLog { sid, title, lines }
-                if app.active_session().is_some_and(|s| s.id == sid) =>
+            FeatureReply::TaskLog(log, lines)
+                if app.active_session().is_some_and(|s| s.id == log.sid)
+                    && self
+                        .task_log
+                        .as_ref()
+                        .is_some_and(|(current, _)| *current == log) =>
             {
-                dialogs::update(
-                    &mut self.dialogs,
+                if let Some((_, due)) = &mut self.task_log {
+                    *due = Some(std::time::Instant::now() + std::time::Duration::from_secs(1));
+                }
+                let id = "task-log";
+                let message = if self.dialogs.top().is_some_and(|m| m.id == id) {
+                    DialogsMsg::RefreshText {
+                        id: id.into(),
+                        lines,
+                    }
+                } else {
                     DialogsMsg::Open(dialogs::Modal::new(
-                        "task-log",
-                        title,
-                        dialogs::Dialog::Text(dialogs::TextView::new(lines, false, true)),
-                    )),
-                );
+                        id,
+                        log.title,
+                        dialogs::Dialog::Text(dialogs::TextView::log(lines, true, true)),
+                    ))
+                };
+                dialogs::update(&mut self.dialogs, message);
                 Input {
                     repaint: true,
                     ..Input::default()
@@ -537,7 +562,7 @@ impl Runtime {
                     text,
                     level: "error",
                     ttl_ms: 5000,
-                    now_ms: crate::network::now_ms(),
+                    now_ms: crate::clock::now_ms(),
                 }],
                 repaint: true,
                 ..Input::default()

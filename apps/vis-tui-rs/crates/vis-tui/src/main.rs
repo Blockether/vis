@@ -202,6 +202,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                 message = messages.recv(), if !messages.is_closed() => match message {
                     Some(Message::Scheme(_)) if report.is_some() => None,
                     Some(Message::Tick(now)) => {
+                        features.extend(runtime.poll_task_log(false));
                         let change = runtime.fleet_sidebar_tick(&app, now);
                         features.extend(change.requests);
                         repaint |= change.repaint;

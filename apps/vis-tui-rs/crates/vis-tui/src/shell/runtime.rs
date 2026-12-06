@@ -54,6 +54,7 @@ pub struct Runtime {
     pub agents: Vec<Agent>,
     pub clocks: Vec<TeamClock>,
     pub background: Background,
+    pub(super) task_log: Option<(crate::network::TaskLog, Option<std::time::Instant>)>,
     pub background_geometry: Option<agent_team::background::Geometry>,
     pub media: MediaState,
     pub(super) inspector_sid: Option<String>,
@@ -260,6 +261,12 @@ impl Runtime {
                     dialogs::Effect::CustomKey { id, key } if id == "help" => self.help_key(key),
                     dialogs::Effect::CustomKey { id, key } if id == "media" => {
                         input.merge(self.media_key(key))
+                    }
+                    dialogs::Effect::RefreshText { id } if id == "task-log" => {
+                        input.requests.extend(self.poll_task_log(true));
+                    }
+                    dialogs::Effect::Finished { id, .. } if id == "task-log" => {
+                        self.task_log = None;
                     }
                     dialogs::Effect::Finished { id, .. } if id == "media" => {
                         media::update(&mut self.media, MediaMsg::Close);

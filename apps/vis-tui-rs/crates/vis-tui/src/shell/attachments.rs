@@ -5,11 +5,12 @@ use std::path::PathBuf;
 use serde_json::Value;
 
 use crate::{
+    clock::now_ms,
     composer::attachments::{self, Admission, Attachment, Capability, PickerItem},
     dialogs::{
         self, Dialog, DialogResult, DialogsMsg, Item, Modal, PickMode, Picker, PickerOptions,
     },
-    network::{Feature, now_ms},
+    network::Feature,
     state::{App, Message},
 };
 

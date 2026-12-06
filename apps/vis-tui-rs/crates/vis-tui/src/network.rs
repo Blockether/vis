@@ -65,11 +65,7 @@ pub enum Feature {
         kind: FleetAction,
         body: Value,
     },
-    TaskLog {
-        sid: String,
-        id: String,
-        title: String,
-    },
+    TaskLog(TaskLog),
     Live {
         sid: String,
         effect: live_views::Effect,
@@ -96,6 +92,13 @@ pub enum Feature {
         before: bool,
     },
     Media(media::Effect),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskLog {
+    pub sid: String,
+    pub id: String,
+    pub title: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,11 +129,7 @@ pub enum FeatureReply {
         revision: Option<u64>,
         page: Result<Value, String>,
     },
-    TaskLog {
-        sid: String,
-        title: String,
-        lines: Vec<String>,
-    },
+    TaskLog(TaskLog, Vec<String>),
     FormAnswered {
         sid: String,
         id: String,
@@ -226,8 +225,8 @@ impl Feature {
                 let outcome = client.app_action(None, &id, &body).await;
                 FeatureReply::FleetAppAction { id, kind, outcome }
             }
-            Self::TaskLog { sid, id, title } => {
-                let lines = match client.state_task_log(&sid, &id).await {
+            Self::TaskLog(log) => {
+                let lines = match client.state_task_log(&log.sid, &log.id).await {
                     Ok(page) => match page["lines"].as_array() {
                         None => vec!["This task keeps no output.".into()],
                         Some(lines) if lines.is_empty() => vec!["No output yet.".into()],
@@ -236,12 +235,9 @@ impl Feature {
                             .filter_map(|line| line.as_str().map(str::to_owned))
                             .collect(),
                     },
-                    Err(Error::Status { status, .. }) if status.as_u16() == 404 => {
-                        vec!["This task keeps no output.".into()]
-                    }
                     Err(error) => vec![format!("Could not read the output: {error}")],
                 };
-                FeatureReply::TaskLog { sid, title, lines }
+                FeatureReply::TaskLog(log, lines)
             }
             Self::ViewAction { sid, id, body } => FeatureReply::Written(
                 client
