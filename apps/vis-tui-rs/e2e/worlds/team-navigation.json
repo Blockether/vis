@@ -1393,6 +1393,23 @@
         "type": "http",
         "data": "{\"turns\":[]}"
       }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/2ce45005-b365-4109-bbd7-c69eb245dafb/forks"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"turns\":[]}"
+      }
     }
   ]
 }

@@ -8,6 +8,10 @@ wait-text "Sessions" 15000
 wait-text "Review se" 15000
 wait-idle 600
 snap team-many-sessions
+keys PageUp
+wait-text "No messages yet." 15000
+wait-idle 500
+snap team-session-scroll
 keys "Review set 01"
 wait-text "Review set 01" 15000
 wait-idle 700
