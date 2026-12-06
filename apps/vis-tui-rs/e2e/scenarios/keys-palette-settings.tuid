@@ -1,4 +1,5 @@
 # Open scoped settings and the two focused global views.
+clock 1796527200000
 wait-text "Scratch pad" 120000
 wait-idle 650
 keys C-x p
@@ -29,8 +30,10 @@ wait-idle 650
 paste "/group-settings "
 keys Enter
 wait-text "This session has no group" 15000
+tick 250
 snap slash-group-settings-no-group
-sleep 5500
+tick 10001
+wait-gone "This session has no group" 15000
 wait-idle 650
 paste "/providers "
 keys Enter
@@ -64,8 +67,10 @@ wait-text "Settings for this session group" 15000
 wait-idle 500
 keys Enter
 wait-text "This session has no group" 15000
+tick 250
 snap palette-group-no-group
-sleep 5500
+tick 10001
+wait-gone "This session has no group" 15000
 wait-idle 650
 keys C-x p
 wait-text "Command Palette" 15000
