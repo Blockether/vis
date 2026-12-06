@@ -657,6 +657,13 @@ impl Runtime {
                     ..Input::default()
                 }
             }
+            FeatureReply::SavedPicture { sid, id, picture } => Input {
+                repaint: self
+                    .transcript
+                    .get_mut(&sid)
+                    .is_some_and(|state| state.save_picture(id, picture)),
+                ..Input::default()
+            },
             FeatureReply::FilePicker { sid, result } => self.show_file_picker(app, &sid, result),
             FeatureReply::FilesAttached { sid, result } => {
                 self.files_attached(app, &sid, result, now)

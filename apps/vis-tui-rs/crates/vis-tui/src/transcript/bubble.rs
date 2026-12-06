@@ -213,7 +213,10 @@ fn user_body(
     let surface = Style::new("user-bubble-fg", "user-bubble-bg");
     let fill = (body
         .iter()
-        .map(|r| width(&r.text()))
+        .map(|r| {
+            r.source_width
+                .map_or_else(|| width(&r.text()), |w| usize::from(w.get()) + 1)
+        })
         .max()
         .unwrap_or_default()
         + 3)
@@ -227,6 +230,9 @@ fn user_body(
     rows.push(pad.clone());
     for row in &mut body {
         if !queued {
+            if row.source_width.is_some() {
+                row.push(1, " ", ink(surface, role));
+            }
             if let Some((x, w, style)) = row.fill.as_mut()
                 && style.bg == surface.bg
             {

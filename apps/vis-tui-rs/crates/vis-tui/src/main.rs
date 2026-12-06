@@ -495,6 +495,14 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
             if repaint {
                 log.detail("Update visible state");
                 paint(&mut tty, &app, &mut host, &mut runtime, full_frame, now)?;
+                if let Some(session) = app.active_session()
+                    && let Some(state) = runtime.transcript.get_mut(&session.id)
+                    && let Some(picture) = state.next_visible_picture(session)
+                {
+                    let _ = requests.send(network::Request::Feature(
+                        network::Feature::LoadSavedPicture(picture), reply_out.clone(),
+                    )).await;
+                }
                 if graphics {
                     if let Some(gallery) = runtime.gallery.as_ref().filter(|_| {
                         runtime.dialogs.top().is_some_and(|modal| modal.id == vis_tui::media::gallery::ID)
@@ -506,7 +514,6 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                         let (scope, images) = view::native_images(&app, &host, &runtime);
                         native.paint(tty.backend_mut(), scope, images, runtime.cell_size)?;
                     }
-                }
                 if now != painted_ms {
                     painted_ms = now;
                     clock::painted(now)?;

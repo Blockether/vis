@@ -14,6 +14,8 @@ pub mod gallery;
 pub mod native;
 #[path = "media/picture.rs"]
 pub mod picture;
+#[path = "media/saved_picture.rs"]
+pub mod saved_picture;
 #[path = "media/terminal_image.rs"]
 pub mod terminal_image;
 #[path = "media/video.rs"]
