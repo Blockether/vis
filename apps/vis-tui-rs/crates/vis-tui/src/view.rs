@@ -38,20 +38,6 @@ struct PromptView<'a> {
     pointer: Option<Position>,
     panel_focused: bool,
     shown: bool,
-    queued: Vec<queue::Row>,
-}
-
-impl PromptView<'_> {
-    fn queue_tray(&self) -> queue::Tray<'_> {
-        let session = self.app.active_session();
-        queue::Tray {
-            rows: &self.queued,
-            session_id: session.map_or("", |s| s.id.as_str()),
-            running: session.is_some_and(|s| s.is_loading()),
-            under_team: self.shows(Slot::Dock),
-            ..queue::Tray::default()
-        }
-    }
 }
 
 impl Features for PromptView<'_> {
@@ -73,25 +59,26 @@ impl Features for PromptView<'_> {
                 let Some(session) = self.app.active_session() else {
                     return 0;
                 };
-                let queue = shell::queue::View::new(session, self.now_ms);
-                let mut team = 0;
-                if let Some(state) = self.runtime.team.docks.get(&session.id) {
-                    let chords = self.runtime.chords();
-                    let input = self.runtime.team_input(
-                        &session.id,
-                        session
-                            .active_turn
-                            .as_ref()
-                            .and_then(|a| a.turn.id.as_deref()),
-                        &chords,
-                        self.now_ms,
-                    );
-                    team = dock::height(area.width, state, &input.dock);
-                }
-                u16::try_from(team + composer::queue::height(queue.tray(session, team > 0)))
-                    .unwrap_or(u16::MAX)
+                let Some(state) = self.runtime.team.docks.get(&session.id) else {
+                    return 0;
+                };
+                let chords = self.runtime.chords();
+                let input = self.runtime.team_input(
+                    &session.id,
+                    session
+                        .active_turn
+                        .as_ref()
+                        .and_then(|a| a.turn.id.as_deref()),
+                    &chords,
+                    self.now_ms,
+                );
+                dock::height(area.width, state, &input.dock).min(area.height.into()) as u16
             }
-            Slot::Queue => queue::height(self.queue_tray()).min(area.height.into()) as u16,
+            Slot::Queue => self.app.active_session().map_or(0, |session| {
+                let queue = shell::queue::View::new(session, self.now_ms);
+                composer::queue::height(queue.tray(session, self.shows(Slot::Dock)))
+                    .min(area.height.into()) as u16
+            }),
             Slot::Attachments => {
                 composer::attachment_height(self.runtime.prompt.editor.attachments.len()) as u16
             }
@@ -103,11 +90,18 @@ impl Features for PromptView<'_> {
             Slot::Overlay => self.runtime.dialogs.is_active(),
             Slot::Sidebar => self.runtime.navigator.open,
             Slot::Panel => self.runtime.live_panel,
-            Slot::Dock => self.app.active_session().is_some_and(|s| {
-                !s.queue.rows.is_empty() || self.runtime.team.docks.contains_key(&s.id)
-            }),
+            Slot::Dock => self
+                .app
+                .active_session()
+                .is_some_and(|s| self.runtime.team.docks.contains_key(&s.id)),
             Slot::Composer => self.shown,
-            Slot::Queue => self.shown && !self.queued.is_empty(),
+            Slot::Queue => {
+                self.shown
+                    && self
+                        .app
+                        .active_session()
+                        .is_some_and(|s| !s.queue.rows.is_empty() || s.queue.paused.is_some())
+            }
             Slot::Attachments => self.shown && !self.runtime.prompt.editor.attachments.is_empty(),
             _ => false,
         }
@@ -215,36 +209,9 @@ impl Features for PromptView<'_> {
                     &chords,
                     self.now_ms,
                 );
-                let queue = shell::queue::View::new(session, self.now_ms);
-                let reserved = composer::queue::height(queue.tray(session, true))
-                    .min(area.height as usize) as u16;
-                input.dock.max_lines = Some(area.height.saturating_sub(reserved).into());
-                let team_height = self
-                    .runtime
-                    .team
-                    .docks
-                    .get(&session.id)
-                    .map_or(0, |state| dock::height(area.width, state, &input.dock))
-                    .min(area.height as usize) as u16;
-                let team_area = Rect::new(area.x, area.y, area.width, team_height);
-                for hit in agent_team::render(team_area, buf, &self.runtime.team, &input, palette) {
+                input.dock.max_lines = Some(area.height.into());
+                for hit in agent_team::render(area, buf, &self.runtime.team, &input, palette) {
                     hits.register(hit.bounds, Action::Dock(hit.action));
-                }
-                let queue_area = Rect::new(
-                    area.x,
-                    area.y.saturating_add(team_height),
-                    area.width,
-                    area.height.saturating_sub(team_height),
-                );
-                for hit in composer::queue::render(
-                    queue_area,
-                    buf,
-                    queue.tray(session, team_height > 0),
-                    palette,
-                    self.keymap(),
-                    palette.color("dialog-hint").unwrap_or_default(),
-                ) {
-                    hits.register(hit.bounds, Action::Queue(hit.action));
                 }
                 None
             }
@@ -311,10 +278,10 @@ impl Features for PromptView<'_> {
                                 settings::dialog::paint(layout, buf, &runtime.settings, palette)
                             }
                             "media" => {
-                                if let media::Surface::Inspector(inspector) = &runtime.media.surface {
-                                    let mut hints = vec![
-                                        ("↑/↓", "move"), ("Enter", "read"), ("o", "external"),
-                                    ];
+                                if let media::Surface::Inspector(inspector) = &runtime.media.surface
+                                {
+                                    let mut hints =
+                                        vec![("↑/↓", "move"), ("Enter", "read"), ("o", "external")];
                                     if inspector.rows.iter().any(|row| {
                                         row.source == media::artifact_inspector::Source::Staged
                                     }) {
@@ -335,22 +302,22 @@ impl Features for PromptView<'_> {
             }
 
             Slot::Queue => {
-                queue::render(
+                let session = self.app.active_session()?;
+                let queue = shell::queue::View::new(session, self.now_ms);
+                let paper = palette.color("terminal-bg").unwrap_or_default();
+                let ink = palette.color("text-fg").unwrap_or_default();
+                let raised =
+                    vis_tui_theme::mix_color(vis_tui_theme::mix_color(paper, ink, 0.1), ink, 0.1);
+                for hit in queue::render(
                     area,
                     buf,
-                    self.queue_tray(),
+                    queue.tray(session, self.shows(Slot::Dock)),
                     palette,
                     self.keymap(),
-                    vis_tui_theme::mix_color(
-                        vis_tui_theme::mix_color(
-                            palette.color("terminal-bg").unwrap_or_default(),
-                            palette.color("text-fg").unwrap_or_default(),
-                            0.1,
-                        ),
-                        palette.color("text-fg").unwrap_or_default(),
-                        0.1,
-                    ),
-                );
+                    raised,
+                ) {
+                    hits.register(hit.bounds, Action::Queue(hit.action));
+                }
                 None
             }
             Slot::Composer => {
@@ -504,18 +471,6 @@ pub fn draw(
             pointer: host.pointer,
             panel_focused: host.focus == shell::Focus::Panel,
             shown: app.opened.is_some() && !host.session_picker,
-            queued: session
-                .into_iter()
-                .flat_map(|s| &s.queue.rows)
-                .map(|row| queue::Row {
-                    text: row.draft.text.clone(),
-                    preview: row.preview.clone(),
-                    turn_id: row.turn_id.clone(),
-                    client_id: row.client_id.clone(),
-                    unsent: row.awaiting_ack,
-                    deliver: queue::Delivery::from_wire(row.delivery.wire()),
-                })
-                .collect(),
         },
         theme,
     );
