@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 
+import { attached } from '../lib/attach-test-fixture';
 import { renderSessionScreen, sessionFixture, subscriptionHub } from './session-screen-harness';
 import type { SseEvent, TranscriptTurn } from '../lib/types';
 
@@ -132,8 +133,7 @@ describe('a subagent turn that its leader stopped', () => {
     const bubble = {
       id: 'gw-leader-stop',
       request: 'check the parser',
-      answer: '',
-      content: [{ id: 'p1', type: 'prose' as const, markdown: 'STREAMED WORK' }],
+      answer: 'STREAMED WORK',
       iterations: [],
       startedAt: Date.now(),
       status: 'running' as const,
@@ -314,7 +314,7 @@ describe('a turn cancelled from this screen', () => {
   // the screen jumped up to the previous answer. A reconcile (a wake, or the 30 s tick)
   // can bring in the hollow `interrupted` row before the client applies `turn.cancelled`.
   // It retired the bubble without the streamed copy, so the stopped work vanished.
-  it('keeps the work when a reconcile lands the cancelled row before its frame', async () => {
+  it('keeps the work when a cold attach reads the cancelled row before its frame', async () => {
     const events = subscriptionHub();
     let finished = false;
     const partial = {
@@ -348,7 +348,7 @@ describe('a turn cancelled from this screen', () => {
 
     expect(await shownWork()).toBeInTheDocument();
     finished = true;
-    window.dispatchEvent(new Event('online'));
+    await act(async () => events.emit(attached('s1')));
     await waitFor(() => expect(document.querySelector('[data-live="true"]')).toBeNull());
     events.emit({
       type: 'turn.cancelled',
@@ -409,69 +409,27 @@ describe('a turn cancelled from this screen', () => {
     expect(screen.getAllByText('inspect the queue')).toHaveLength(1);
   });
 });
-// Regression, reported from an iPhone: "the stream finished, the answer is
-// ready, but it is not showing — I have to go back to the session list and
-// reopen the session". The terminal frame was lost with the suspended socket,
-// so only the 5 s reconcile could retire the bubble — and it judged coverage
-// ONLY on the tick that fetched a transcript page. The tick that did fetch was
-// vetoed by a registry that still named the turn as current, every later tick
-// revalidated to "nothing moved" and never asked again, and the stale bubble
-// sat on top of the persisted answer until the screen was remounted.
-describe('a handover the registry vetoed once', () => {
+// Regression, reported from an iPhone: the stored answer was hidden until reopen.
+it('settles an idle attach from the stored turn while the transcript page waits', async () => {
+  const events = subscriptionHub();
   const bubble = {
-    id: 'gw-9',
-    request: 'explain the failure',
-    answer: '',
+    id: 'gw-9', request: 'explain the failure', answer: '',
     iterations: [{ position: 0, thinking: 'weighing it up' }],
-    startedAt: Date.now(),
-    status: 'running' as const,
+    startedAt: Date.now(), status: 'running' as const,
   };
-  const answered = {
-    turn_id: 'gw-9',
-    request: 'explain the failure',
-    status: 'done',
-    created_at: Date.now(),
-    content: [{ id: 'b9', type: 'prose', markdown: 'THE FINAL ANSWER' }],
-    iterations: [{ position: 0, thinking: 'weighing it up' }],
-  };
-
-  it('retires the bubble on a later tick, with no new transcript page', async () => {
-    let registryLive = true;
-    let cached: typeof answered[] = [];
-    renderSessionScreen({
-      client: {
-        cachedRunningTurn: () => ({ turn: bubble, seq: 5 }),
-        cachedTranscript: () => cached,
-        session: () =>
-          Promise.resolve(
-            sessionFixture(
-              registryLive ? { live: true, current_turn_id: 'gw-9' } : { live: false },
-            ),
-          ),
-        // The transcript moves exactly once; every later revalidation answers
-        // `null`, the way a session that has stopped moving does.
-        transcriptIfMoved: () => {
-          if (cached.length) return Promise.resolve(null);
-          cached = [answered];
-          return Promise.resolve(cached);
-        },
-        transcript: () => Promise.resolve([]),
-      },
-    });
-
-    expect(await screen.findByText('explain the failure')).toBeInTheDocument();
-
-    // Wake once while the registry still claims the turn: the page lands, the
-    // handover is vetoed.
-    window.dispatchEvent(new Event('online'));
-    await linger(500);
-    registryLive = false;
-    // …and again, now that the gateway agrees the turn is over.
-    window.dispatchEvent(new Event('online'));
-    await waitFor(() => expect(document.querySelector('[data-live="true"]')).toBeNull());
-    expect(screen.getByText('THE FINAL ANSWER')).toBeInTheDocument();
-    expect(screen.getAllByText('explain the failure')).toHaveLength(1);
+  const turnStatus = vi.fn(async () => ({ status: 'completed',
+    content: [{ id: 'b9', type: 'prose', markdown: 'THE FINAL ANSWER' }] }));
+  renderSessionScreen({
+    session: sessionFixture({ live: true, current_turn_id: bubble.id }),
+    client: { cachedRunningTurn: () => ({ turn: bubble }), turnStatus,
+      transcript: () => new Promise<never>(() => {}) },
+    subscriptions: events,
   });
+  expect(await screen.findByText('explain the failure')).toBeInTheDocument();
+  await act(async () => events.emit(attached('s1', { reset: false })));
+  expect(turnStatus).toHaveBeenCalledExactlyOnceWith('s1', bubble.id, expect.any(AbortSignal));
+  expect(await screen.findByText('THE FINAL ANSWER')).toBeVisible();
+  expect(screen.getAllByText('explain the failure')).toHaveLength(1);
 });
 
 // Regression, same report, the half the fix above did not reach: "I write a
@@ -486,7 +444,8 @@ describe('a handover the registry vetoed once', () => {
 // phase, no clock and no placeholder for a `completed` turn, and every delta
 // that arrives afterwards lands in a turn that has stopped running.
 describe('a message whose POST is still on the wire', () => {
-  it('survives a reconcile against a registry not yet asked to run it', async () => {
+  it('survives an idle attach while its submit is in flight', async () => {
+    const events = subscriptionHub();
     const idle = sessionFixture({ status: 'idle', live: false });
     const posted = deferred<unknown>();
 
@@ -501,6 +460,7 @@ describe('a message whose POST is still on the wire', () => {
         submitTurn: () => posted.promise,
       },
       subscriptions: {
+        ...events,
         subscribeConnection: (on: (connected: boolean) => void) => {
           on(true);
           return () => {};
@@ -514,8 +474,7 @@ describe('a message whose POST is still on the wire', () => {
     expect(await screen.findByText('run the tests')).toBeInTheDocument();
     expect(live()).toMatch(/Vis sent your message/);
 
-    window.dispatchEvent(new Event('online'));
-    await linger(400);
+    await act(async () => events.emit(attached('s1', { reset: false })));
 
     // Still saying what it is doing. A rail that says only "Vis" is the bug.
     expect(live()).toMatch(/Vis sent your message/);

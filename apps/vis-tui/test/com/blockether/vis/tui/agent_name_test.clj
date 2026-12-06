@@ -211,7 +211,7 @@
                                    :workspace {"agent_name" "Vis"}
                                    :tab-locals {"b" {:workspace {"agent_name" "Vis"}}}})
              (doseq [event [{"type" "session.agent_name_updated" "agent_name" "Ada"}
-                            {"type" "subscription.ready" "is_live" false "agent_name" "助手"}]]
+                            {"type" "session.detail" "agent_name" "助手"}]]
                (let [chunk (#'chat/gateway-event->chunk event)]
                  (expect (= (get event "agent_name") (:agent-name chunk)))
                  (state/dispatch [:sync-agent-name "b" chunk])

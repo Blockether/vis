@@ -115,9 +115,7 @@
               (expect (= "Grace" (config/agent-name (.getPath other))))
               (expect (= "Grace" (get (state/soul sid) "agent_name")))
               (expect (= "Grace" (get (state/session-workspace-info sid) "agent_name")))
-              (let [out (java.io.ByteArrayOutputStream.)]
-                (#'server/sse-ready! out sid 0 [] (state/soul sid))
-                (expect (str/includes? (.toString out "UTF-8") "\"agent_name\":\"Grace\"")))
+              (expect (= "Grace" (get (#'server/session-detail-frame sid 1) "agent_name")))
               (expect (str/starts-with? (prompt/build-system-prompt {:workspace-root (.getPath
                                                                                        project)})
                                         "You are Grace."))

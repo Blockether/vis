@@ -2870,7 +2870,12 @@
     (it "ends the notice when the block ends"
         (let [timeline (busy {})]
           (expect (str/includes? (spinner timeline received) "Vis is running Echo code (iter 1)"))
-          (expect (not (str/includes? (spinner timeline received) "no tool call")))))))
+          (expect (not (str/includes? (spinner timeline received) "no tool call")))))
+    ;; Regression: a cold attach gives only the open step, and the row said `iter 1`.
+    (it "names the step of the only row that a cold attach gives"
+        (let [{:keys [on-chunk get-timeline]} (progress/make-progress-tracker)]
+          (on-chunk {:phase :running-block :iteration 3 :display-language "Echo" :received-ms received})
+          (expect (str/includes? (spinner (get-timeline) received) "Vis is running Echo code (iter 3)"))))))
 
 ;; Regression, issue #152: a run SHOWING its work on the band was reported as
 ;; "Vis is thinking (iter 30)... 10m 1s" — the live panel and its Interrupt sat

@@ -93,7 +93,8 @@ if goal:
 `session.read()` returns a `Session` with `goal_state`. If the session has no goal, `goal_state` is
 `None`.
 
-The `subscription.ready` event includes `goal` even when the session is idle. The goal has no reason
+The raw log includes `goal` in `subscription.ready`. The [attachment stream](sessions-api.md#attach-to-live-sessions)
+sends `goal` in `session.detail`. Both include it when the session is idle. The goal has no reason
 text. Read the turn's final reply for the evidence or blocker.
 
 | Field | Value |

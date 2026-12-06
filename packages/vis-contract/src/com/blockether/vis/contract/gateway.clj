@@ -184,7 +184,7 @@
 (def ^:private session-event-variants (get-in @source ["$defs" "session_event_type" "oneOf"]))
 
 (def session-event-types
-  "Closed built-in vocabulary carried by the session journal and multiplexed SSE stream."
+  "Closed built-in vocabulary carried by the session journal and session SSE stream."
   (set (map #(get % "const") session-event-variants)))
 
 (def session-event-payloads
@@ -411,7 +411,7 @@
 (defn elided-event
   "Keep the sequence and resource identity, never the omitted body."
   [event reason]
-  (assoc (select-keys event ["session_id" "turn_id" "view_id" "scope" "cursor"])
+  (assoc (select-keys event ["session_id" "turn_id" "view_id" "scope"])
     "schema" (get event "schema" 1)
     "seq" (or (get event "seq") (get event "cursor"))
     "ts" (or (get event "ts") (get event "server_time_ms") 0)
@@ -442,34 +442,16 @@
   (get-in @source ["$defs" "subscription_ready_payload" "properties" "audit_after_ms" "const"]))
 
 (defn subscription-ready-event
-  "Build the canonical first frame for one session subscription."
-  [{:keys [session-id cursor current-turn-id is-live server-time-ms latest-iteration goal agent-name
-           agents team-clocks tasks tasks-seq]}]
-  (cond-> {"type" (get-in @source ["$defs" "subscription_ready" "properties" "type" "const"])
-           "session_id" (str session-id)
-           "cursor" cursor
-           "audit_after_ms" session-metadata-audit-ms
-           "current_turn_id" (some-> current-turn-id
-                                     str)
-           "is_live" (boolean is-live)
-           "server_time_ms" server-time-ms
-           "goal" goal}
-    (some? agent-name)
-    (assoc "agent_name" agent-name)
-
-    (some? latest-iteration)
-    (assoc "latest_iteration" latest-iteration)
-
-    (seq agents)
-    (assoc "agents" (vec agents))
-
-    (seq team-clocks)
-    (assoc "team_clocks" (vec team-clocks))
-
-    (some? tasks-seq)
-    (assoc "tasks_seq"
-      tasks-seq "tasks"
-      (wire/->wire tasks))))
+  "Build the first frame of a raw event stream."
+  [{:keys [session-id cursor current-turn-id is-live server-time-ms goal]}]
+  {"type" (get-in @source ["$defs" "subscription_ready" "properties" "type" "const"])
+   "session_id" (str session-id)
+   "cursor" cursor
+   "audit_after_ms" session-metadata-audit-ms
+   "current_turn_id" (some-> current-turn-id str)
+   "is_live" (boolean is-live)
+   "server_time_ms" server-time-ms
+   "goal" goal})
 
 (def event-types
   "All event names on session, dedicated-job and relay-push streams."

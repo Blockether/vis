@@ -96,21 +96,6 @@
 
 (defonce ^:private release-hook-installed? (atom false))
 
-(defonce ^:private client-finalizing? (atom false))
-
-;; Multiplexed subscription: ONE SSE connection for MANY sessions.
-;;
-;; A channel watching N sessions previously opened N SSE sockets (+N client
-;; futures +N server heartbeat threads). `mux-subscribe!` instead folds every
-;; watched session down a SINGLE process-wide connection to `/v1/events?sids=…`,
-;; demuxed by each event's `:session_id`. Opening/closing a tab just edits the
-;; session set and reconnects (resuming each session from its advanced cursor).
-
-(defonce ^:private mux
-  ;; {:subs {sid {:sinks {sub-id fn} :cursor-atom atom<long>}}
-  ;;  :epoch long :future f :stream in}
-  (atom {:subs {} :epoch 0 :future nil :stream nil}))
-
 (def ^:private client-label
   "How this process names itself in the version handshake — what the mismatch
    panel prints as the client half."
@@ -677,25 +662,6 @@
     (reset! cached-entry entry)
     (assert-compatible! entry)))
 
-(defn- shutdown-subscriptions!
-  "Close the multiplexed stream and cancel its reader without reconnecting.
-   Clear the registry before closing so EOF and reconnect guards observe the
-   terminal state even when shutdown hooks and socket callbacks race."
-  []
-  (reset! client-finalizing? true)
-  (let [[before _] (swap-vals! mux
-                               (fn [state]
-                                 (-> state
-                                     (update :epoch inc)
-                                     (assoc :subs {}
-                                            :future nil
-                                            :stream nil))))]
-    (when-let [stream (:stream before)]
-      (try (.close ^java.io.Closeable stream) (catch Throwable _ nil)))
-    (when-let [future (:future before)]
-      (future-cancel future)))
-  nil)
-
 (defn- release-client!
   []
   (when-let [cid @client-id]
@@ -713,8 +679,6 @@
                                  ;; Shutdown hooks run concurrently. Flip the barrier FIRST so
                                  ;; no per-stream reconnect path can create a fresh future while
                                  ;; another hook is tearing the JVM down.
-                                 (reset! client-finalizing? true)
-                                 (shutdown-subscriptions!)
                                  (release-client!))
                                "vis-gateway-client-shutdown"))))
 
@@ -2791,12 +2755,6 @@
 
 (defn current-seq [sid] (get (send-json! "GET" (str "/v1/sessions/" (enc sid) "/seq")) "seq"))
 
-(defn events-since
-  [sid cursor]
-  (get (send-json! "GET"
-                   (str "/v1/sessions/" (enc sid) "/events-since?cursor=" (long (or cursor 0))))
-       "events"))
-
 (defn- terminal-event->result
   "Resolve a terminal event against the turn row fetched over HTTP; the shared
    contract owns the result shape."
@@ -2807,11 +2765,7 @@
   "Open the gateway SSE stream for `sid` resuming at `cursor`. Returns the
    babashka.http-client response map whose `:body` is a live `InputStream`.
 
-   ONE session is just the smallest set the multiplexed route serves. The daemon
-   has a SINGLE session-event endpoint (`/v1/events?sids=…`) and it emits the
-   same `subscription.ready` + replay-then-live frames for every session it
-   carries, so a blocking turn and the live mirror ask for `sids=<sid>:<cursor>`
-   instead of a per-session route of their own."
+   The raw stream holds one session."
   [sid cursor]
   (let [entry (ensure-gateway!)]
     (gw-send! entry
@@ -3095,254 +3049,12 @@
       (read-sse-frames! in
                         (fn [event]
                           (let [outcome (handle event)]
-                            (when-let [s (get event "seq")]
-                              (swap! cursor* max (long s)))
+                            (if (= "subscription.ready" (get event "type"))
+                              (reset! cursor* (long (get event "cursor")))
+                              (when-let [s (get event "seq")]
+                                (swap! cursor* max (long s))))
                             outcome))
                         nil))))
-
-(defn- mux-sids-param
-  "Comma list of `sid:cursor` for the current session set (UUIDs are URL-safe,
-   so no encoding needed). Cursors are read live, so a reconnect resumes each
-   session from the highest seq already delivered — no replay churn, no gaps."
-  [subs]
-  (->> subs
-       (map (fn [[sid {:keys [cursor-atom]}]]
-              (str sid ":" (long @cursor-atom))))
-       (str/join ",")))
-
-(defn- mux-advance-cursor!
-  "Move one session's replay cursor after a frame was delivered.
-
-   An ordinary event advances it to the highest `\"seq\"` seen, so a reconnect
-   resumes exactly where this client stopped. `subscription.ready` is different:
-   it echoes the cursor the daemon ACTUALLY resumed from (server.clj's
-   `resolve-sse-cursor` / `sse-ready!`), and it OVERRIDES the running max rather
-   than joining it.
-
-   Without that override a RESTARTED daemon is unrecoverable for this client.
-   The gateway's counter is per-process, so a restart renumbers BELOW what we
-   already saw; every reconnect then asks for a cursor above that session's
-   high-water, the server clamps it to the running turn (or to live-only), and
-   the session replays nothing but a tail — for good, since a monotonic max
-   never comes back down. The symptom is a connected, heartbeating stream that
-   silently never delivers the `turn.completed` the TUI is waiting for. The echo
-   is the documented heal; the companion client already honours it (gateway.ts)."
-  [cursor-atom event]
-  (if (or (= "subscription.ready" (get event "type"))
-          (and (= "event.elided" (get event "type"))
-               (= "subscription.ready" (get event "event_type"))))
-    (let [cursor (get event "cursor")]
-      (when (number? cursor) (reset! cursor-atom (long cursor))))
-    (when-let [s (get event "seq")]
-      (swap! cursor-atom max (long s))))
-  nil)
-
-(defn- mux-broadcast!
-  "Deliver a synthetic connection event to EVERY live sink (shared stream =
-   shared connection state), so each tab still paints a live/lost indicator."
-  [type]
-  (doseq [[_ {:keys [sinks]}]
-          (:subs @mux)
-
-          [_ sink]
-          sinks]
-
-    (try (sink {:type type}) (catch Throwable _ nil))))
-
-(defn- open-mux-events!
-  "Open ONE multiplexed SSE connection for the current session set and read it
-   with [[read-sse-frames!]]. Each parsed event is demuxed by `:session_id`:
-   call its sinks, then advance that session's cursor. A sink failure stops the
-   attempt so the next connection can replay the frame. Bails with
-   `[:epoch-changed]` the moment the session set is edited (so the caller
-   reconnects with the new set) and `[:closed]` on EOF/drop. Throws with
-   `:http-status` on a non-200."
-  [my-epoch]
-  (let [entry
-        (ensure-gateway!)
-
-        _
-        (ensure-client! entry)
-
-        response
-        (gw-send! entry "GET" (str "/v1/events?sids=" (mux-sids-param (:subs @mux))) {:as :stream})]
-
-    (when-not (= 200 (:status response))
-      (throw (ex-info (str "gateway mux SSE HTTP " (:status response))
-                      {:http-status (:status response)})))
-    (with-open [^InputStream in (:body response)]
-      (swap! mux assoc :stream in)
-      (mux-broadcast! "gateway.connected")
-      (read-sse-frames! in
-                        (fn [event]
-                          (let [esid (str (get event "session_id"))
-                                {:keys [sinks cursor-atom]} (get (:subs @mux) esid)]
-
-                            (when (seq sinks)
-                              (doseq [[_ sink] sinks]
-                                (sink event))
-                              (mux-advance-cursor! cursor-atom event)))
-                          nil)
-                        (fn []
-                          (when (not= my-epoch (:epoch @mux)) [:epoch-changed]))))))
-
-(defn- mux-run!
-  "Background reconnect loop owning epoch `my-epoch`. Reconnects (resuming from
-   each session's advanced cursor) whenever the daemon drops the stream, and
-   stops for good once a newer epoch takes over, the session set empties, or the
-   set was edited (a fresh run already owns the new set)."
-  [my-epoch]
-  (future
-    (when-not @client-finalizing?
-      (loop [attempt 0]
-        (let [dropped? (try (not= [:epoch-changed] (open-mux-events! my-epoch))
-                            (catch Throwable _ true))]
-          (when
-            (and dropped? (not @client-finalizing?) (= my-epoch (:epoch @mux)) (seq (:subs @mux)))
-            (mux-broadcast! "gateway.disconnected")
-            (let [delay-ms (long (min 5000
-                                      (* (long sse-reconnect-backoff-ms) (inc (long attempt)))))
-                  interrupted?
-                  (try (Thread/sleep delay-ms) false (catch InterruptedException _ true))]
-
-              (when (and (not interrupted?) (not @client-finalizing?)) (recur (inc attempt))))))))))
-
-(defn- restart-mux!
-  "Bump the epoch, close the live stream (unblocking the parked reader), cancel
-   the old run, and — if any session remains — start a fresh run for the new
-   set. Called after every subscribe/unsubscribe."
-  []
-  (let [{:keys [epoch stream future]} (swap! mux update :epoch inc)]
-    (when stream (try (.close ^java.io.Closeable stream) (catch Throwable _ nil)))
-    (when future (future-cancel future))
-    (if (and (not @client-finalizing?) (seq (:subs @mux)))
-      (swap! mux assoc :future (mux-run! epoch) :stream nil)
-      (swap! mux assoc :future nil :stream nil))))
-
-(defn mux-unsubscribe!
-  "Drop one local listener from the multiplexed stream and reconnect only when
-   the last listener for that sid is gone (or tear the connection down when it
-   was the last watched session)."
-  ([sid] (mux-unsubscribe! sid nil))
-  ([sid sub-id]
-   (let [sid
-         (str sid)
-
-         changed-session-set?
-         (volatile! false)]
-
-     (swap! mux (fn [m]
-                  (let [path
-                        [:subs sid]
-
-                        entry
-                        (get-in m path)
-
-                        entry'
-                        (if sub-id (update entry :sinks dissoc sub-id) nil)]
-
-                    (if (seq (:sinks entry'))
-                      (assoc-in m path entry')
-                      (do (when entry (vreset! changed-session-set? true))
-                          (update m :subs dissoc sid))))))
-     (when @changed-session-set? (restart-mux!))
-     nil)))
-
-(defn mux-subscribe!
-  "Add `sid`'s `sink` to the ONE process-wide multiplexed event stream, starting
-   at `cursor` (its `current-seq` for a live-only stream). The connection is
-   (re)opened only when the session set changes; multiple local listeners for
-   the SAME session share one cursor and one remote subscription. Returns a
-   zero-arg cleanup fn. Every sink sees gateway.connected / gateway.disconnected
-   on connection changes."
-  [sid sink cursor]
-  (if @client-finalizing?
-    (fn [])
-    (do (ensure-release-hook!)
-        (let [sid
-              (str sid)
-
-              sub-id
-              (str (java.util.UUID/randomUUID))
-
-              changed-session-set?
-              (volatile! false)]
-
-          (swap! mux (fn [m]
-                       (let [existing (get-in m [:subs sid])]
-                         (when-not existing (vreset! changed-session-set? true))
-                         (assoc-in m
-                           [:subs sid]
-                           (-> (or existing {:cursor-atom (atom (long (or cursor 0))) :sinks {}})
-                               (update :sinks assoc sub-id sink))))))
-          (if @changed-session-set?
-            (restart-mux!)
-            (try (sink {:type "gateway.connected"}) (catch Throwable _ nil)))
-          (fn []
-            (mux-unsubscribe! sid sub-id))))))
-
-(defn fleet-subscribe!
-  "Watch the FLEET stream — `GET /v1/events?scope=fleet` — and hand every frame
-   to `sink`. One frame per session whose list-visible state changed
-   (`session.status`: `is_live` / `is_awaiting_input` / `current_turn_id`) or
-   that was renamed (`session.title_updated`). Returns a zero-arg stop fn.
-
-   This is what a session LIST subscribes to instead of asking about sessions one
-   by one: the fleet answers WHICH sessions changed, so a picker holding a
-   windowed read never polls a row again. There is no replay and no cursor — the
-   feed is a delta layered on a cold `/v1/sessions` window, so a reconnect costs
-   nothing to arrange and a missed frame heals on the next read. `sink` runs on
-   the reader thread and must not block it; drops reconnect with the multiplexed
-   mirror's backoff until the returned fn is called."
-  [sink]
-  (if @client-finalizing?
-    (fn [])
-    (let [_
-          (ensure-release-hook!)
-
-          running?
-          (atom true)
-
-          stream*
-          (atom nil)
-
-          fut
-          (future
-            (loop [attempt 0]
-              (when (and @running? (not @client-finalizing?))
-                (let [dropped?
-                      (try (let [entry (ensure-gateway!)
-                                 _ (ensure-client! entry)
-                                 response
-                                 (gw-send! entry "GET" "/v1/events?scope=fleet" {:as :stream})]
-
-                             (when-not (= 200 (:status response))
-                               (throw (ex-info (str "gateway fleet SSE HTTP " (:status response))
-                                               {:http-status (:status response)})))
-                             (with-open [^InputStream in (:body response)]
-                               (reset! stream* in)
-                               (read-sse-frames! in
-                                                 (fn [event]
-                                                   (try (sink event) (catch Throwable _ nil))
-                                                   nil)
-                                                 (fn []
-                                                   (when-not @running? [:stopped]))))
-                             true)
-                           (catch Throwable _ true))]
-                  (when (and dropped? @running? (not @client-finalizing?))
-                    (let [delay-ms
-                          (long (min 5000 (* (long sse-reconnect-backoff-ms) (inc (long attempt)))))
-                          interrupted?
-                          (try (Thread/sleep delay-ms) false (catch InterruptedException _ true))]
-
-                      (when-not interrupted? (recur (inc attempt)))))))))]
-
-      (fn []
-        (reset! running? false)
-        (when-let [in @stream*]
-          (try (.close ^java.io.Closeable in) (catch Throwable _ nil)))
-        (future-cancel fut)
-        nil))))
 
 (defn sse-event-action
   "Pure classifier for one parsed SSE event while blocking on `wanted-turn-id`.

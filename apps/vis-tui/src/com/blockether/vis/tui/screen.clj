@@ -76,7 +76,7 @@
            [java.lang.management GarbageCollectorMXBean ManagementFactory]
            [java.nio.charset Charset]
            [java.util IdentityHashMap]
-           [java.util.concurrent TimeUnit]
+           [java.util.concurrent Executors Future ScheduledExecutorService ThreadFactory TimeUnit]
            [java.util.concurrent.atomic AtomicReference]
            [java.util.concurrent.locks ReentrantLock]
            [sun.misc Signal SignalHandler]))
@@ -1315,30 +1315,6 @@
 (defn- pending-input-forms
   [sid]
   (into [] (comp (keep hi/request<-wire) (map hi/init-form)) (vis/gateway-input-views sid)))
-
-(defn- read-human-input!
-  "Read the pending forms of `session-id`. Stream events can arrive during the read."
-  [session-id]
-  (let [token (Object.)]
-    (state/dispatch [:human-input-read session-id token])
-    (vis/worker-future "tui-human-input-read"
-                       #(state/dispatch [:human-input-read-result session-id token
-                                         (try (pending-input-forms session-id)
-                                              (catch Exception _ nil))]))))
-
-(defn- replay-live-views!
-  "Mount every live view `session-id` is SHOWING right now, oldest first.
-
-   A view can be opened BEFORE this tab attaches — a run watched from the daemon,
-   or a stream whose replay ring already rolled past the open — and a patch for a
-   pane nothing ever mounted paints nothing at all. The gateway answers with the
-   materialized views, so a terminal joining mid-run gets the whole picture rather
-   than the rest of it. Deduped by `:live-view-open` against the live event."
-  [session-id]
-  (try (doseq [wire (vis/gateway-live-views session-id)]
-         (when-let [view (hi/live-view<-wire wire)]
-           (state/dispatch [:live-view-open view])))
-       (catch Throwable _ nil)))
 
 (defn- human-input-owns-key?
   "Forms own editing keys, but the existing C-x navigation remains available."
@@ -3211,7 +3187,7 @@
       (vis/notify! "No view uses the side panel in this session." :level :info))))
 
 (defn- read-global-apps!
-  "Read the global apps again: the fleet stream keeps no replay."
+  "Read the global apps again. The fleet stream gives live changes only."
   []
   (vis/worker-future "vis-global-apps"
                      (fn []
@@ -3265,22 +3241,6 @@
                                            :error e
                                            :msg "Session app views read failed"}))))))
   (read-global-apps!))
-
-(defn- read-app-states!
-  "Read the state of each app of session `sid` again, without the bodies. The gateway
-   stores no `view.patch` of an app, so a change that came while the event stream was
-   away shows only here. A newer seq marks the held app for a read."
-  [sid]
-  (vis/worker-future "vis-app-states"
-                     (fn []
-                       (try (doseq [view (keep hi/live-view<-wire (vis/gateway-app-summaries sid))]
-                              (state/dispatch [:app-view-loaded view]))
-                            (state/dispatch [:bump-render-version])
-                            (catch Throwable e
-                              (tel/log! {:level :debug
-                                         :id ::app-states-read-failed
-                                         :error e
-                                         :msg "Session app states read failed"}))))))
 
 (defn- live-panel-key!
   "Keys of the focused side panel. ↑ and ↓ select a view, ← folds it, → unfolds it,
@@ -6322,8 +6282,8 @@
 
 (defn- history-media-revision
   [message]
-  ;; Repair replaces the message, not the turn ID. In particular its fresh
-  ;; transcript has no viewport paths, even when some pictures hit the cache.
+  ;; A transcript tail read replaces the message but keeps its turn ID.
+  ;; The new message has no viewport paths, even if the cache has its pictures.
   (select-keys message [:history-media :history-media-paths]))
 
 (defn- read-visible-history-media!
@@ -7209,296 +7169,271 @@
       (doseq [cleanup cleanups]
         (cleanup)))))
 
-(defn- repair-session!
-  [pending generation sid tab-id]
-  (let [owns? #(and (identical? generation @pending)
-                    (= tab-id (state/tab-id-for-session @state/app-db sid)))
-        tasks-before (get-in @state/app-db [:background-tasks (str sid)])
-        ready (some-> (vis/session-events-snapshot sid) chat/gateway-event->chunk)
-        page (chat/history-page sid {:limit chat/resume-tail-turns})]
-    (when (and ready (not (:failed page)))
-      (let [before (state/repair-baseline @state/app-db tab-id)
-            views (into [] (keep hi/live-view<-wire) (vis/gateway-live-views sid))
-            queue (vis/queued-turns sid)
-            token (Object.)
-            read-input? (locking pending
-                          (when (owns?)
-                            (state/dispatch [:human-input-read sid token])
-                            true))]
-        (when read-input?
-          (let [forms (pending-input-forms sid)]
-            (locking pending
-              (when (owns?)
-                (state/dispatch [:repair-transcript tab-id sid (:messages page)])
-                (state/dispatch [:repair-session-mirrors tab-id sid before views queue])
-                (state/dispatch [:sync-background-tasks sid ready tasks-before])
-                (agent-team/stream-ready! sid (:agents ready) (:team-clocks ready))
-                (state/dispatch [:sync-agent-name tab-id ready])
-                (state/dispatch [:sync-gateway-ready tab-id (assoc ready :is-repair true)])
-                (state/dispatch [:human-input-read-result sid token forms])
-                (vis/refresh-session-model! sid)
-                (let [after (state/repair-baseline @state/app-db tab-id)]
-                  (= (select-keys before [:pane-close-revision :queue-delete-revision])
-                     (select-keys after [:pane-close-revision :queue-delete-revision])))))))))))
+(def ^:private cold-read-backoff-ms 250)
+(def ^:private cold-read-retry-limit 3)
 
-(defn- wait-repair-retry!
-  []
-  (Thread/sleep 500))
+(defn- cold-attach-reads!
+  [tab-id sid token {:keys [complete-reset! recovery epoch seq]}]
+  (let [current? #(state/cold-attach-current? tab-id token)
+        read! (fn [f] (try (f) (catch Exception _ nil)))
+        domains {:inputs [#(pending-input-forms sid)
+                          #(state/dispatch [:human-input-read-result sid token %])]
+                 :views [#(some->> (vis/gateway-live-views sid) (into [] (keep hi/live-view<-wire)))
+                         #(state/dispatch [:cold-views-loaded tab-id token %])]
+                 :apps [#(some->> (vis/gateway-app-summaries sid) (into [] (keep hi/live-view<-wire)))
+                        #(state/dispatch [:cold-views-loaded tab-id token %])]
+                 :transcript [#(let [page (chat/history-page sid {:limit chat/resume-tail-turns})]
+                                 (when (and (not (:failed page)) (sequential? (:messages page)))
+                                   (:messages page)))
+                              #(state/dispatch [:merge-transcript-tail tab-id sid % token])]}]
+    (letfn [(run! [pending attempt]
+              (let [results (atom {})
+                    ready! (fn [domain ok?]
+                             (let [done (swap! results assoc domain ok?)]
+                               (when (and (= (count pending) (count done)) (current?))
+                                 (let [failed (into #{} (keep (fn [[part ok?]] (when-not ok? part))) done)]
+                                   (if (and (not-empty failed) (< (long attempt) (long cold-read-retry-limit)))
+                                     (vis/worker-future "tui-retry-cold-attach"
+                                                        #(do (Thread/sleep (* (long cold-read-backoff-ms) (inc (long attempt))))
+                                                             (when (current?) (run! failed (inc (long attempt))))))
+                                     (let [complete? (empty? failed)]
+                                       (state/dispatch [:finish-cold-reads tab-id token epoch seq complete?])
+                                       (when (and complete-reset! complete?) (complete-reset!))))))))
+                    details (disj pending :queue)]
+                (when (pending :queue)
+                  (state/dispatch [:request-queue-read tab-id sid token #(ready! :queue %)]))
+                (when (not-empty details)
+                  (vis/worker-future
+                    "tui-cold-attach"
+                    (fn []
+                      (let [done (into {} (map (fn [domain]
+                                                 (let [[read install!] (domains domain)
+                                                       result (when (current?) (read! read))]
+                                                   (when (and (some? result) (current?)) (install! result))
+                                                   [domain (some? result)]))) details)]
+                        (when (and (zero? attempt) (current?))
+                          (let [needed #(state/cold-recovery-turns tab-id sid token epoch seq)]
+                            (doseq [tid (needed)]
+                              (when (contains? (needed) tid)
+                                (when-let [messages (some-> (read! #(vis/gateway-get-turn sid tid)) chat/stored-terminal-messages not-empty)]
+                                  (state/dispatch [:cold-stored-start-loaded tab-id sid token tid messages])))))
+                          (state/read-cold-stream-traces! tab-id sid token epoch seq (nil? recovery)))
+                        (doseq [[domain ok?] done] (ready! domain ok?))
+                        (when (and (zero? attempt) recovery)
+                          (state/dispatch [:finish-turn-recovery tab-id sid recovery]))))))))]
+      (run! #{:queue :inputs :views :apps :transcript} 0)))
+  (vis/refresh-session-model! sid))
 
-(defn- run-session-repair!
-  [pending sid]
-  (loop []
-    (let [token @pending]
-      (when (and token (not= :closed token))
-        (if-let [tab-id (state/tab-id-for-session @state/app-db sid)]
-          (if (try (repair-session! pending token sid tab-id)
-                   (catch Exception e
-                     (tel/log! {:level :debug :id ::session-repair-failed :error e
-                                :msg "Session repair read failed"})
-                     false))
-            (when-not (compare-and-set! pending token nil) (recur))
-            (when-not (= :closed @pending)
-              (wait-repair-retry!)
-              (recur)))
-          (when-not (compare-and-set! pending token nil) (recur)))))))
+(state/reg-fx :read-attach-elided-view
+        (fn [tab-id sid view-id seq]
+          (vis/worker-future
+            "tui-read-elided-view"
+            #(when (state/elided-view-pending? tab-id sid view-id seq)
+               (when-let [view (try (some-> (get (vis/gateway-app-read sid view-id nil) "view") hi/live-view<-wire)
+                                    (catch Exception _ nil))]
+                 (state/dispatch [:live-view-open view])
+                 (state/dispatch [:live-pane-loaded view])
+                 (state/dispatch [:attach-view-proof tab-id sid view-id seq]))))))
+
+(defn- read-elided-domain!
+  [dispatch! sid tab-id {:keys [event-type turn-id view-id iteration reason seq] :as chunk}]
+  (dispatch! [:note-attach-elision tab-id sid chunk])
+  (when (= "frame_size" reason)
+    (cond
+      (contains? gateway-contract/turn-terminal-event-types event-type)
+      (dispatch! [:check-attached-turn-result tab-id sid turn-id])
+
+      (or (str/starts-with? (str event-type) "turn.queued") (#{"queue.paused" "queue.resumed"} event-type))
+      (dispatch! [:request-queue-read tab-id sid])
+
+      (= "turn.started" event-type)
+      (dispatch! [:check-accepted-turn tab-id sid turn-id])
+
+      (contains? gateway-contract/turn-stream-event-types event-type)
+      (dispatch! [:note-truncated-iteration tab-id turn-id iteration])
+
+      (and view-id (contains? gateway-contract/session-event-types event-type)
+           (str/starts-with? event-type "view."))
+      (dispatch! [:read-attach-elided-view tab-id sid view-id seq]))))
+
+(defonce ^:private ^ScheduledExecutorService progress-flush-scheduler
+  (Executors/newSingleThreadScheduledExecutor
+    (reify ThreadFactory
+      (newThread [_ r]
+        (doto (Thread. ^Runnable r "vis-tui-progress-flush") (.setDaemon true))))))
+
+(defn- schedule-progress-flush! [^Runnable task delay-ms]
+  (.schedule ^ScheduledExecutorService progress-flush-scheduler task (long delay-ms) TimeUnit/MILLISECONDS))
+
+(defn- progress-clock-ms [] (quot (System/nanoTime) 1000000))
+
+(defn- make-progress-batcher
+  "Paint the first delta at once and fold later deltas into one paint per tick."
+  [dispatch!]
+  (let [lock (Object.)
+        pending (volatile! [])
+        timer (volatile! nil)
+        last-paint (volatile! nil)
+        stopped? (volatile! false)]
+    (letfn [(cancel! []
+              (when-let [[_ ^Future scheduled] @timer]
+                (vreset! timer nil)
+                (when scheduled (.cancel scheduled false))))
+            (paint! []
+              (cancel!)
+              (when (seq @pending)
+                (let [events @pending]
+                  (vreset! pending [])
+                  (vreset! last-paint (progress-clock-ms))
+                  (dispatch! events))))
+            (clear! []
+              (cancel!)
+              (vreset! pending [])
+              (vreset! last-paint nil))]
+      {:submit! (fn [chunk]
+                  (locking lock
+                    (when-not @stopped?
+                      (vswap! pending conj chunk)
+                      (let [left (if-some [last @last-paint]
+                                   (- (long spinner-tick-ms) (- (progress-clock-ms) (long last)))
+                                   0)]
+                        (cond (or (not (:stream-delta? chunk)) (not (pos? left))) (paint!)
+                              (nil? @timer)
+                              (let [token (Object.)
+                                    task #(locking lock
+                                            (when (identical? token (first @timer))
+                                              (paint!)))]
+                                (vreset! timer [token (schedule-progress-flush! task left)])))))))
+       :flush! #(locking lock (paint!))
+       :discard! #(locking lock (clear!))
+       :stop! #(locking lock (vreset! stopped? true) (clear!))})))
+
+(defn- session-chunk!
+  [dispatch! sid tab-id chunk]
+  (case (:phase chunk)
+    :session-deleted (dispatch! [:session-deleted sid])
+    :queue-sync (do (if (= :move (:op chunk))
+                      (dispatch! [:attach-read-change tab-id [:queue-order] (:queue chunk)])
+                      (dispatch! [:attach-read-change tab-id [:queue (:turn-id chunk)] chunk]))
+                    (dispatch! [:sync-queued-turn tab-id chunk])
+                    (dispatch! [:attach-queue-proof tab-id sid chunk])
+                    (when (:started? chunk)
+                      (dispatch! [:expect-turn-frame tab-id sid (:turn-id chunk) false])))
+    :queue-paused (do (dispatch! [:attach-read-change tab-id [:pause-changed?] true])
+                      (dispatch! [:sync-queue-paused tab-id chunk])
+                      (dispatch! [:attach-queue-proof tab-id sid {:op :pause}]))
+    :turn-start (do (dispatch! [:sync-turn-clock tab-id chunk])
+                    (dispatch! [:sibling-turn-started tab-id chunk])
+                    (dispatch! [:attach-turn-proof tab-id sid (:turn-id chunk) :started]))
+    :turn-metadata (dispatch! [:sync-turn-metadata tab-id chunk])
+    :turn-terminal (do (dispatch! [:sync-turn-terminal tab-id chunk])
+                       (dispatch! [:attach-turn-proof tab-id sid (:turn-id chunk) :live-terminal]))
+    :turn-attachment-words (dispatch! [:refresh-turn-attachment-words sid chunk])
+    :title-sync (dispatch! [:set-title (or (:title chunk) "") (or (:session-id chunk) sid)])
+    :provider-limits-changed (dispatch! [:force-provider-limits-refresh])
+    :extensions-reloaded (do (vis/refresh-session-model! sid)
+                             (refresh-slash-commands-after-reload! sid (:reload-id chunk)))
+    :notification (when-not (str/blank? (str (:text chunk)))
+                    (apply vis/notify!
+                           (str (:text chunk))
+                           (cond-> [:level (get {"success" :success "warn" :warn "error" :error}
+                                               (str (:level chunk)) :info)]
+                             (not-empty (:notice-id chunk)) (conj :id (:notice-id chunk))
+                             (not-empty (:title chunk)) (conj :title (:title chunk))
+                             (not-empty (:extension chunk)) (conj :source (:extension chunk))
+                             (pos-int? (:duration-ms chunk)) (conj :ttl-ms (:duration-ms chunk))
+                             (= "session" (:scope chunk)) (conj :session-id sid))))
+    :model-sync (do (vis/note-session-model! sid
+                                           (when (and (not-empty (str (:provider chunk)))
+                                                      (not-empty (str (:model chunk))))
+                                             {:provider (str (:provider chunk)) :model (str (:model chunk))}))
+                    (dispatch! [:sync-session-model tab-id chunk]))
+    :agent-name-sync (dispatch! [:sync-agent-name tab-id chunk])
+    :goal-sync (dispatch! [:sync-session-goal tab-id chunk])
+    :team-sync (agent-team/team-updated! (or (:session-id chunk) sid) chunk)
+    :task-sync (dispatch! [:sync-background-tasks sid chunk])
+    :stream-lost (do (dispatch! [:abort-cold-reads tab-id sid])
+                      (agent-team/stream-lost! sid))
+    :human-input-open (when-let [request (hi/request<-wire (:request chunk))]
+                        (dispatch! [:human-input-open (hi/init-form request) sid]))
+    :human-input-close (dispatch! [:human-input-close (:request-id chunk)])
+    :live-view-open (when-let [view (hi/live-view<-wire (:view chunk))]
+                      (dispatch! [:attach-read-change tab-id [:views (:id view)] (:seq view)])
+                      (dispatch! [:live-view-open view]))
+    :live-view-patch (when-let [patch (hi/live-patch<-wire (:patch chunk))]
+                       (dispatch! [:attach-read-change tab-id [:views (:view-id patch)] (:seq patch)])
+                       (dispatch! [:live-view-patch patch (:first-seq chunk)]))
+    :app-view-behind (do (dispatch! [:attach-read-change tab-id [:views (:view-id chunk)] (:last-seq chunk)])
+                        (dispatch! [:app-view-behind (:view-id chunk) (:last-seq chunk)]))
+    :live-view-close (when-let [view-id (:view-id chunk)]
+                       (dispatch! [:attach-read-change tab-id [:views view-id] :closed])
+                       (dispatch! [:live-view-close view-id (hi/live-result<-wire (:result chunk)) sid])
+                       (dispatch! [:attach-view-proof tab-id sid view-id nil]))
+    :gateway-elided (read-elided-domain! dispatch! sid tab-id chunk)
+    :session-detail (do (dispatch! [:sync-background-tasks sid chunk])
+                        (agent-team/stream-ready! sid (:agents chunk) (:team-clocks chunk))
+                        (dispatch! [:sync-agent-name tab-id chunk])
+                        (dispatch! [:sync-session-goal tab-id chunk]))
+    (when (:stream-turn-id chunk)
+      (dispatch! [:stream-progress tab-id chunk]))))
 
 (defn- attach-session!
-  "Seed the tab before the event stream can dispatch newer state."
+  "Seed the queue from the open read. Only the stream seeds the live turn."
   [{:keys [id queue-paused] :as session}]
   (let [tab-id (state/tab-id-for-session @state/app-db id)]
     (state/dispatch [:sync-queue-paused tab-id {:queue-paused queue-paused}])
-    (state/dispatch [:attach-running-turn tab-id session])))
+    (state/dispatch [:attach-running-turn tab-id (dissoc session :current-turn-id)])))
 
 (defn- subscribe-session-live!
-  "Per-OPEN-session live subscription bundle. Returns a zero-arg cleanup fn.
-
-   1. Host title writes (`titling/set-title-with-broadcast!` — async
-      auto-title generation or a rename) dispatch `[:set-title]` so the next
-      render frame paints the new title without polling. One listener stays
-      subscribed per OPEN session (not just the active one), so a background
-      tab's async auto-title lands live.
-
-   2. A PERSISTENT gateway event stream (chat/subscribe-session-events!):
-      queue-sync and turn-start events land even while the tab is IDLE (no
-      blocking attach loop), so sibling TUIs/web stay in lockstep — a
-      queued/edited/deleted message mirrors instantly, and a turn started
-      elsewhere attaches this tab instead of leaving it frozen-idle."
-  [session-id & [cursor]]
-  (let [session-id
-        (str session-id)
-
-        listener
-        (vis/add-title-listener! session-id
-                                 (fn [new-title]
-                                   ;; Dispatch for EVERY session (focused or not), carrying our
-                                   ;; session-id so `:set-title` can relabel the owning tab even
-                                   ;; when it's in the background.
-                                   (state/dispatch [:set-title (or new-title "") session-id])))
-
-        ;; Host signals when auto-title generation starts/ends so the
-        ;; header can spinner the active tab. Scoped to the active session,
-        ;; same as the value listener — a background generation must not
-        ;; spinner the tab you're looking at.
-        pending-listener
-        (vis/add-title-pending-listener! session-id
-                                         (fn [pending?]
-                                           (when (= session-id (current-session-id))
-                                             (state/dispatch [:title-loading (boolean pending?)]))))
-
-        pending (atom nil)
-        repair! (fn [chunk]
-                  (let [token (Object.)
-                        previous (locking pending
-                                   (let [previous @pending]
-                                     (when-not (= :closed previous)
-                                       (reset! pending token)
-                                       (when (:is-repair chunk)
-                                         (state/dispatch [:sync-background-tasks session-id chunk])))
-                                     previous))]
-                    (when (nil? previous)
-                      (vis/worker-future "tui-session-repair" (fn [] (run-session-repair! pending session-id))))))
-
-        events-cleanup
-        (try
-          (chat/subscribe-session-events!
-            session-id
-            (fn [chunk]
-              (when-let [tab-id (state/tab-id-for-session @state/app-db session-id)]
-                (case (:phase chunk)
-                  :session-deleted
-                  (state/dispatch [:session-deleted session-id])
-
-                  :queue-sync
-                  (state/dispatch [:sync-queued-turn tab-id chunk])
-
-                  ;; The gateway paused/resumed this session's queue after a
-                  ;; provider failure — surface it next to the Queued strip.
-                  :queue-paused
-                  (state/dispatch [:sync-queue-paused tab-id chunk])
-
-                  :turn-start
-                  (do (state/dispatch [:sync-turn-clock tab-id chunk])
-                      (state/dispatch [:sibling-turn-started tab-id chunk]))
-
-                  :turn-metadata
-                  (state/dispatch [:sync-turn-metadata tab-id chunk])
-
-                  :turn-terminal
-                  (state/dispatch [:sync-turn-terminal tab-id chunk])
-
-                  :turn-attachment-words
-                  (state/dispatch [:refresh-turn-attachment-words session-id chunk])
-
-                  :title-sync
-                  ;; Title generated/renamed in a SIBLING process (another
-                  ;; TUI / web / the serve daemon) — the in-process value
-                  ;; listener above never fires for those. :set-title
-                  ;; resolves the OWNING tab from the titled session's id
-                  ;; (a foreign copy may concern a different session; an
-                  ;; unresolvable id is a no-op).
-                  (state/dispatch [:set-title (or (:title chunk) "")
-                                   (or (:session-id chunk) session-id)])
-
-                  ;; Auth can complete while this tab is idle or waiting for its first token.
-                  :provider-limits-changed
-                  (state/dispatch [:force-provider-limits-refresh])
-
-                  ;; Extensions in another client changed the slash commands.
-                  :extensions-reloaded
-                  (do (vis/refresh-session-model! session-id)
-                      (refresh-slash-commands-after-reload! session-id (:reload-id chunk)))
-
-                  ;; An extension of this session called vis.notice.
-                  :notification
-                  (when-not (str/blank? (str (:text chunk)))
-                    (apply vis/notify!
-                      (str (:text chunk))
-                      (cond-> [:level
-                               (get {"success" :success "warn" :warn "error" :error}
-                                    (str (:level chunk))
-                                    :info)]
-                        (not-empty (:notice-id chunk))
-                        (conj :id (:notice-id chunk))
-
-                        (not-empty (:title chunk))
-                        (conj :title (:title chunk))
-
-                        (not-empty (:extension chunk))
-                        (conj :source (:extension chunk))
-
-                        (pos-int? (:duration-ms chunk))
-                        (conj :ttl-ms (:duration-ms chunk))
-
-                        ;; A session notice waits until its tab is in front.
-                        (= "session" (:scope chunk))
-                        (conj :session-id session-id))))
-
-                  ;; Model preference changed for THIS session somewhere else —
-                  ;; keep the tab's chip in sync with the shared store.
-                  :model-sync
-                  (do (vis/note-session-model! session-id
-                                               (when (and (not-empty (str (:provider chunk)))
-                                                          (not-empty (str (:model chunk))))
-                                                 {:provider (str (:provider chunk))
-                                                  :model (str (:model chunk))}))
-                      (state/dispatch [:sync-session-model tab-id chunk]))
-
-                  :agent-name-sync
-                  (state/dispatch [:sync-agent-name tab-id chunk])
-
-                  :goal-sync
-                  (state/dispatch [:sync-session-goal tab-id chunk])
-
-                  ;; The changed rows merge after the rows of the last ready frame.
-                  :team-sync
-                  (agent-team/team-updated! (or (:session-id chunk) session-id) chunk)
-
-                  :task-sync
-                  (state/dispatch [:sync-background-tasks session-id chunk])
-
-                  :stream-lost
-                  (agent-team/stream-lost! session-id)
-
-                  ;; A run is BLOCKED on the operator in a process that is NOT
-                  ;; this one — typically the serve daemon. The in-process `:tui`
-                  ;; channel bus never crosses a JVM, so this stream is the only
-                  ;; way that request reaches a terminal at all (issue #122).
-                  ;; `hi/request<-wire` rehydrates the ENGINE's own view, and
-                  ;; `:human-input-open` is idempotent by request id, so a
-                  ;; request parked locally — which arrives on both routes —
-                  ;; still opens exactly one dialog.
-                  :human-input-open
-                  (when-let [request (hi/request<-wire (:request chunk))]
-                    (state/dispatch [:human-input-open (hi/init-form request) session-id]))
-
-                  ;; ANY surface answered it, or it timed out.
-                  :human-input-close
-                  (state/dispatch [:human-input-close (:request-id chunk)])
-
-                  ;; The PICTURE takes the same route out of the daemon as the form,
-                  ;; and the terminal has had panes for it all along — it just never
-                  ;; heard about a view raised in ANOTHER process, so a watched run
-                  ;; painted on the phone and nowhere in the terminal. Every dispatch
-                  ;; here is idempotent (open by view id, patch by seq, close by
-                  ;; settled pane), so a view raised in THIS process — which arrives
-                  ;; on both routes — is still painted exactly once.
-                  :live-view-open
-                  (when-let [view (hi/live-view<-wire (:view chunk))]
-                    (state/dispatch [:live-view-open view]))
-
-                  :live-view-patch
-                  (when-let [patch (hi/live-patch<-wire (:patch chunk))]
-                    (state/dispatch [:live-view-patch patch (:first-seq chunk)]))
-
-                  :app-view-behind
-                  (state/dispatch [:app-view-behind (:view-id chunk) (:last-seq chunk)])
-
-                  :live-view-close
-                  (when-let [view-id (:view-id chunk)]
-                    (state/dispatch [:live-view-close view-id
-                                     (hi/live-result<-wire (:result chunk)) session-id]))
-
-                  ;; The server's `subscription.ready` verdict: it names the turn the
-                  ;; DAEMON is running for this session right now, before any replay.
-                  ;; Disagreement with the turn painted here is proof of a gap.
-                   :gateway-elided
-                   (repair! chunk)
-
-                   :gateway-ready
-                   (if (:is-repair chunk)
-                     (repair! chunk)
-                     (do (state/dispatch [:sync-background-tasks session-id chunk])
-                         (agent-team/stream-ready! session-id (:agents chunk) (:team-clocks chunk))
-                         (vis/refresh-session-model! session-id)
-                         (read-human-input! session-id)
-                         (read-app-states! session-id)
-                         (state/dispatch [:sync-agent-name tab-id chunk])
-                         (state/dispatch [:sync-gateway-ready tab-id chunk])))
-
-                  nil)))
-            cursor)
-          (catch Throwable _
-            (fn [])))
-
-        _
-        (vis/worker-future "tui-live-view-replay" #(replay-live-views! session-id))
-
-        ;; The footer reads the model pref from this cache and never sends a request.
-        _
-        (vis/refresh-session-model! session-id)
-
-        cleanup
-        #(do (locking pending (reset! pending :closed))
-             (vis/remove-title-listener! session-id listener)
-             (vis/remove-title-pending-listener! session-id pending-listener)
-             (events-cleanup))]
-
-    ;; `run-chat!` owns these cleanups and drains them in its `finally`.
-    ;; Do NOT install one JVM shutdown hook per tab: Java runs those hooks
-    ;; concurrently, and removing N sessions one-by-one restarts the shared mux
-    ;; while the JVM is finalizing. The gateway client has one process-level
-    ;; finalization barrier that closes the mux without reconnecting.
-    cleanup))
+  "Subscribe a tab to the shared stream and its local title updates."
+  [session-id]
+  (let [sid (str session-id)
+        received-name? (volatile! false)
+        {:keys [submit! flush! discard! stop!]}
+        (make-progress-batcher (fn [chunks]
+                                 (when-let [tab-id (state/tab-id-for-session @state/app-db sid)]
+                                   (state/dispatch [:stream-progress tab-id chunks]))))
+        dispatch! (fn [[event _ chunk :as action]]
+                    (if (= :stream-progress event) (submit! chunk) (state/dispatch action)))
+        listener (vis/add-title-listener! sid #(state/dispatch [:set-title (or % "") sid]))
+        pending-listener (vis/add-title-pending-listener! sid
+                                                         #(when (= sid (current-session-id))
+                                                            (state/dispatch [:title-loading (boolean %)])))
+        sink (fn [chunk]
+            (when-let [tab-id (state/tab-id-for-session @state/app-db sid)]
+              (if (= :session-attached (:phase chunk))
+                (let [events (volatile! [])
+                      token (when (:reset? chunk) (Object.))]
+                  (discard!)
+                  (vreset! received-name? false)
+                  (doseq [missed (:missed chunk)]
+                    (session-chunk! #(vswap! events conj %) sid tab-id missed))
+                  (state/dispatch [:session-attached tab-id sid chunk token @events])
+                  (doseq [elision (:elisions chunk)]
+                    (read-elided-domain! dispatch! sid tab-id elision))
+                  (if token
+                     (cold-attach-reads! tab-id sid token chunk)
+                     (do (vis/worker-future "tui-cold-attach"
+                                            #(state/read-cold-stream-traces! tab-id sid nil (:epoch chunk) (:seq chunk)
+                                                                              (nil? (:recovery chunk))))
+                         (when-let [recovery (:recovery chunk)]
+                           (state/dispatch [:finish-turn-recovery tab-id sid recovery])))))
+                (do (case (:phase chunk)
+                      :agent-name-sync (vreset! received-name? true)
+                      :session-deleted (discard!)
+                      (:turn-start :turn-terminal :stream-lost :gateway-elided) (flush!)
+                      nil)
+                    (session-chunk! dispatch! sid tab-id
+                                    (cond-> chunk
+                                      (and @received-name? (= :session-detail (:phase chunk)))
+                                      (dissoc :agent-name)))))))
+        cleanup (chat/subscribe-session-events!
+                  sid (with-meta sink {:unresolved-elision? #(state/resume-blocked-by-elision? sid)}))]
+    (fn []
+      (stop!)
+      (vis/remove-title-listener! sid listener)
+      (vis/remove-title-pending-listener! sid pending-listener)
+      (cleanup))))
 
 (defn- session-summary
   "Summary row for the session picker. The gateway folds `turn_count` + `modified_at`
@@ -7580,6 +7515,7 @@
 (defn- select-session-target!
   "Focus a retained tab before scheduling its metadata refresh. Resume new sessions normally."
   [target-id open! refresh!]
+  (vis/resync-attach!)
   (when-not (= (str target-id) (current-session-id))
     (if (retained-session? @state/app-db target-id)
       (do (state/dispatch [:select-tab-by-session target-id]) (refresh! true))
@@ -8266,12 +8202,14 @@
 
       "session.title_updated"
       (let [title (str (get event "title"))]
+        (state/dispatch [:set-title title sid])
         (state/dispatch [:project-session-retitled sid title])
         (patch-picker-rows! sid #(assoc % "title" title))
         nil)
 
       "session.deleted"
-      (do (state/dispatch [:project-session-removed sid])
+      (do (state/dispatch [:session-deleted sid])
+          (state/dispatch [:project-session-removed sid])
           (patch-picker-rows! sid (constantly nil))
           :counts)
 
@@ -11868,7 +11806,16 @@
            (volatile! nil)
 
            session-live-listeners
-           (volatile! {})
+           (atom {})
+
+           focus-watch
+           (Object.)
+
+           _
+           (add-watch state/app-db focus-watch
+                      (fn [_ db-ref before after]
+                        (when (not= (get-in before [:session :id]) (get-in after [:session :id]))
+                          (vis/focus-session! (get-in @db-ref [:session :id])))))
 
            ;; Background bubble pre-warm is owned by `virtual/rewarm!` -
            ;; one managed worker process-wide; see its ns comment for the
@@ -11941,15 +11888,14 @@
        ;; measures its own CSS cell and needs no tty probe.
        (when-not (:html? opts) (probe-terminal-cell-size!))
        ;; `:close-tab` fires this when the LAST view of an idle session closes:
-       ;; invoke + drop that session's SSE live subscription bundle (host title +
-       ;; queue-sync/attach stream) so a closed tab stops holding a live
-       ;; subscription. Paired with `:release-session-runtime` (state.clj), which
+       ;; stop listening for title updates and detach that tab from the shared
+       ;; attach stream. Paired with `:release-session-runtime` (state.clj), which
        ;; stops the daemon-side runtime. Idempotent + best-effort.
        (state/reg-fx :release-session-listener
                      (fn [sid]
                        (let [sid (str sid)]
                          (when-let [cleanup (get @session-live-listeners sid)]
-                           (vswap! session-live-listeners dissoc sid)
+                           (swap! session-live-listeners dissoc sid)
                            (try (cleanup) (catch Throwable _ nil))))))
        (state/reg-fx
          :load-older-history
@@ -11957,12 +11903,8 @@
          ;; the reader is near the top of what is loaded, or waits there
          ;; (`state/older-history-request`).
          ;;
-         ;; Fetch ONE older page on a worker (never the input or render thread),
-         ;; MEASURE it with the same warm the painter's height cache reads, and
-         ;; splice it in with that exact row shift — `virtual/layout` deliberately
-         ;; skips its own anchoring on the frame the message COUNT changes, so the
-         ;; shift has to be handed to it or the viewport jumps a page backwards.
-         ;; Warming here also means the newly reachable bubbles are already hot.
+         ;; Measure the page on a worker. The merge uses these heights to keep
+         ;; the viewport on the same row when a page inserts older turns.
          (fn [sid offset]
            (vis/worker-future
              "tui-load-older-history"
@@ -11973,14 +11915,12 @@
                         (let [size (screen-size screen)
                               bubble-w (max 1 (- (.getColumns size) render/MESSAGE_SIDE_PAD))
                               settings (or (:settings @state/app-db) {})
-                              shift (virtual/warm-heights! (:messages page)
-                                                           bubble-w
-                                                           settings
-                                                           {:session-id sid
-                                                            :detail-expansions (:detail-expansions
-                                                                                 @state/app-db)})]
+                              opts {:session-id sid :detail-expansions (:detail-expansions @state/app-db)}
+                              heights (into {} (map (fn [[tid rows]]
+                                                      [tid (virtual/warm-heights! rows bubble-w settings opts)]))
+                                            (group-by :session-turn-id (:messages page)))]
 
-                          (state/dispatch [:prepend-history sid page shift])
+                          (state/dispatch [:prepend-history sid page heights])
                           (state/dispatch [:bump-render-version]))))
                     (catch Throwable _ (state/dispatch [:older-history-loading sid false])))))))
        (state/reg-fx
@@ -12127,10 +12067,10 @@
                  ;; session keeps its own title listener (so background
                  ;; auto-titles land live); prewarm re-binds to the front tab.
                  ensure-session-live!
-                 (fn [id & [cursor]]
+                 (fn [id]
                    (let [sid (str id)]
                      (when-not (get @session-live-listeners sid)
-                       (vswap! session-live-listeners assoc sid (subscribe-session-live! id cursor)))))
+                       (swap! session-live-listeners assoc sid (subscribe-session-live! id)))))
                  open-session-tab!
                  (fn [{:keys [id history] :as session-result} _ & [background?]]
                    (when id
@@ -12142,7 +12082,8 @@
                      (when-let [title (:title session-result)]
                        (state/dispatch [:set-title title id]))
                      (attach-session! session-result)
-                     (ensure-session-live! id (:event-cursor session-result))
+                     (ensure-session-live! id)
+                     (when-not background? (vis/resync-attach!))
                      (warm-session-render! session-result)
                      (persist-tabs!)))
                  ;; PENDING (name-only, pre-allocated — see restore-project-tabs!)
@@ -12197,7 +12138,7 @@
                      (vis/worker-future
                        "tui-new-session-bind"
                        (fn []
-                         (try (let [{:keys [id history group-id project-id runtime-id event-cursor] :as session}
+                         (try (let [{:keys [id history group-id project-id runtime-id] :as session}
                                     (create-tab-session! config db opts source-sid)]
                                 (state/dispatch [:bind-built-session build-id
                                                  {:id id :group-id group-id :project-id project-id
@@ -12205,7 +12146,7 @@
                                                  history (if (contains? session :workspace)
                                                            (:workspace session)
                                                            (session-workspace id))])
-                                (ensure-session-live! id event-cursor)
+                                (ensure-session-live! id)
                                 (persist-tabs!))
                               (catch Throwable e
                                 (vis/notify! (str "Failed to open new session: " (ex-message e))
@@ -12553,13 +12494,13 @@
                        (vreset! startup-task ::settling)
                        (let [{:keys [session workspace error]} @task]
                          (cond session
-                               (let [{:keys [id history title event-cursor] :as startup-session} session]
+                               (let [{:keys [id history title] :as startup-session} session]
                                  (state/dispatch [:bind-built-session startup-build-id
                                                   (select-keys startup-session tab-session-keys)
                                                   history workspace])
                                  (when title (state/dispatch [:set-title title id]))
                                  (attach-session! startup-session)
-                                 (ensure-session-live! id event-cursor)
+                                 (ensure-session-live! id)
                                  (warm-session-render! startup-session)
                                  (mark-startup! :bound)
                                  (tel/log! {:level :info
@@ -12741,6 +12682,7 @@
                (try (.join ^Thread t 500) (catch Throwable _ nil)))
              (when-let [t @workspace-refresh-thread]
                (try (.join ^Thread t 500) (catch Throwable _ nil)))
+             (remove-watch state/app-db focus-watch)
              (doseq [[_ cleanup] @session-live-listeners]
                (try (cleanup) (catch Throwable _ nil)))
              (release-workspace-sessions!)

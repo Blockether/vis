@@ -8,6 +8,7 @@
             [com.blockether.vis.tui.header :as header]
             [com.blockether.vis.tui.footer :as footer]
             [com.blockether.vis.tui.interactions :as interactions]
+            [com.blockether.vis.tui.screen :as screen]
             [com.blockether.vis.tui.state :as state]
             [lazytest.core :refer [defdescribe expect it]])
   (:import [com.googlecode.lanterna.screen TerminalScreen]))
@@ -49,7 +50,7 @@
                   {"type" "session.goal_updated" "session_id" session-id "goal" goal})))
       (expect (= goal
                  (:goal (#'chat/gateway-event->chunk
-                         {"type" "subscription.ready" "is_live" false "goal" goal})))))
+                         {"type" "session.detail" "goal" goal})))))
   (it "loads a persisted goal with the session instead of inventing one"
       (doseq [current [nil goal]]
         (with-redefs [client/gateway-soul (fn [& _]
@@ -93,7 +94,9 @@
              (expect (= done (get-in @state/app-db [:tab-locals "b" :session :goal]))))
            (state/dispatch [:sync-session-goal "a" {:session-id session-id :goal replacement}])
            (expect (nil? (get-in @state/app-db [:session :goal])))
-           (state/dispatch [:sync-gateway-ready "b" {:is-state-known true :goal replacement}])
+           (#'screen/session-chunk! state/dispatch session-id "b"
+                                     (#'chat/gateway-event->chunk
+                                       {"type" "session.detail" "session_id" session-id "goal" replacement}))
            (expect (= replacement (get-in @state/app-db [:tab-locals "b" :session :goal])))
            ;; /goal --clear arrives as a newer revision; an older snapshot cannot bring the goal back.
            (let [cleared (assoc replacement

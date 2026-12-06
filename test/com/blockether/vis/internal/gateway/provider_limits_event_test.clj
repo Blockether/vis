@@ -1,5 +1,6 @@
 (ns com.blockether.vis.internal.gateway.provider-limits-event-test
-  (:require [com.blockether.vis.internal.gateway.journal :as journal]
+  (:require [com.blockether.vis.internal.gateway.replay-helpers :as replay]
+            [com.blockether.vis.internal.gateway.journal :as journal]
             [com.blockether.vis.internal.gateway.state :as state]
             [com.blockether.vis.internal.provider.limits :as limits]
             [lazytest.core :refer [around-each defdescribe expect it set-ns-context!]]
@@ -16,7 +17,7 @@
                                     #'journal/publish! (fn [& _])}
                      #(do (limits/auth-changed! :corp)
                           (doseq [sid ["active" "idle"]]
-                            (let [events (state/events-since sid 0)]
+                            (let [events (replay/events-since sid 0)]
                               (expect (= 1 (count events)))
                               (expect (= "provider.limits_changed" (get (first events) "type")))
                               (expect (= "corp" (get (first events) "provider_id")))

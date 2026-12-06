@@ -1,5 +1,6 @@
 (ns com.blockether.vis.internal.gateway.session-runtime-package-test
-  (:require [babashka.fs :as fs]
+  (:require [com.blockether.vis.internal.gateway.replay-helpers :as replay]
+            [babashka.fs :as fs]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.svar.core :as svar]
@@ -10,7 +11,6 @@
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.gateway.event-check :as event-check]
             [com.blockether.vis.internal.gateway.server :as server]
-            [com.blockether.vis.internal.gateway.state :as state]
             [com.blockether.vis.internal.gateway.wiring :as wiring]
             [com.blockether.vis.internal.loop :as loop]
             [com.blockether.vis.internal.loop.environment :as environment]
@@ -85,7 +85,7 @@
       (or (some #(when (and (= tid (get % "turn_id"))
                             (#{"turn.completed" "turn.failed" "turn.cancelled"} (get % "type")))
                    %)
-                (state/events-since sid 0))
+                (replay/events-since sid 0))
           (when (< (System/nanoTime) deadline) (Thread/sleep 30) (recur))))))
 
 (def ^:private fixture-path
@@ -129,7 +129,7 @@
         (expect (str/includes? (pr-str (:messages (first @requests))) "Use the Toy rules."))
         (expect (str/includes? (pr-str (:messages (first @requests))) "Live capabilities"))
         (let [transcript (response! 200 "transcript" (call handler :get (str uri "/transcript")))
-              events (state/events-since sid 0)
+              events (replay/events-since sid 0)
               started (some #(when (= "block.started" (get % "type")) %) events)
               output (some #(when (= "block.output" (get % "type")) %) events)
               block (get-in transcript ["turns" 0 "iterations" 0 "forms" 0])]

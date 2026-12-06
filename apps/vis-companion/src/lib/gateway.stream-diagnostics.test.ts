@@ -7,9 +7,8 @@ const finish = vi.hoisted(() => vi.fn());
 const start = vi.hoisted(() => vi.fn(() => ({ request_id: 'req-stream', finish })));
 vi.mock('./diagnostics', () => ({ startGatewayRequestDiagnostic: start }));
 
-import { GatewayClient } from './gateway';
+import { GatewayClient, onGatewayIncompatible, onGatewayUnauthorized } from './gateway';
 
-type StreamKind = 'sessions' | 'fleet';
 let stop: (() => void) | undefined;
 
 beforeEach(() => {
@@ -27,14 +26,11 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-function subscribe(kind: StreamKind) {
+function subscribe() {
   const client = new GatewayClient({ url: 'https://gateway.example.com', token: 'private-token' });
   const onEvent = vi.fn();
   const options = { reason: 'wake' as const };
-  stop =
-    kind === 'sessions'
-      ? client.streamSessionEvents(new Map([['session-one', -1]]), onEvent, options)
-      : client.streamFleetStatus(onEvent, options);
+  stop = client.streamAttach(onEvent, options);
   return onEvent;
 }
 
@@ -48,6 +44,7 @@ function responseStream() {
       body: new ReadableStream<Uint8Array>({
         start(value) {
           controller = value;
+          value.enqueue(new TextEncoder().encode('data: {"type":"stream.ready","stream_id":"private-stream","epoch":"e","max_sessions":32}\n\n'));
         },
       }),
     })),
@@ -58,10 +55,10 @@ function responseStream() {
   };
 }
 
-describe.each<StreamKind>(['sessions', 'fleet'])('%s stream diagnostics', (kind) => {
+describe('attach stream diagnostics', () => {
   it('records byte and comment timing without logging stream content', async () => {
     const stream = responseStream();
-    const onEvent = subscribe(kind);
+    const onEvent = subscribe();
     await vi.advanceTimersByTimeAsync(15_000);
     stream.write(': pi');
     await vi.advanceTimersByTimeAsync(1_000);
@@ -73,7 +70,7 @@ describe.each<StreamKind>(['sessions', 'fleet'])('%s stream diagnostics', (kind)
     await vi.advanceTimersByTimeAsync(0);
 
     expect(start).toHaveBeenCalledTimes(1);
-    expect(start).toHaveBeenCalledWith(expect.objectContaining({ reason: 'wake', stream: kind }));
+    expect(start).toHaveBeenCalledWith(expect.objectContaining({ reason: 'wake', stream: 'sessions' }));
     expect(onEvent).toHaveBeenCalledTimes(1);
     expect(finish).toHaveBeenCalledWith(
       'info',
@@ -88,13 +85,14 @@ describe.each<StreamKind>(['sessions', 'fleet'])('%s stream diagnostics', (kind)
     const diagnostics = JSON.stringify([start.mock.calls, finish.mock.calls]);
     expect(diagnostics).not.toContain('private-event');
     expect(diagnostics).not.toContain('private-token');
+    expect(diagnostics).not.toContain('private-stream');
   });
 
   // A proxy can end a CRLF frame in one read and send its last LF in the next.
   // The frame then waited for the next frame, up to one heartbeat later.
   it('delivers a CRLF frame at once when its last LF comes in the next read', async () => {
     const stream = responseStream();
-    const onEvent = subscribe(kind);
+    const onEvent = subscribe();
     await vi.advanceTimersByTimeAsync(0);
     stream.write('data: {"type":"private-event"}\r\n\r');
     stream.write('\n');
@@ -102,12 +100,28 @@ describe.each<StreamKind>(['sessions', 'fleet'])('%s stream diagnostics', (kind)
     expect(onEvent).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps one stream while only heartbeats arrive', async () => {
+    const stream = responseStream();
+    const onEvent = subscribe();
+    for (let tick = 0; tick < 6; tick++) {
+      await vi.advanceTimersByTimeAsync(15_000);
+      stream.write(': ping\n\n');
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    expect(start).toHaveBeenCalledOnce();
+    expect(onEvent).not.toHaveBeenCalled();
+    expect(finish).not.toHaveBeenCalled();
+  });
+
   it('distinguishes a stalled body from a connect timeout', async () => {
     const stream = responseStream();
-    subscribe(kind);
+    subscribe();
     await vi.advanceTimersByTimeAsync(15_000);
     stream.write(': ping\n\n');
-    await vi.advanceTimersByTimeAsync(45_000);
+    await vi.advanceTimersByTimeAsync(44_999);
+    expect(start).toHaveBeenCalledOnce();
+    expect(finish).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
     expect(finish).toHaveBeenCalledWith(
       'error',
       expect.objectContaining({
@@ -126,7 +140,7 @@ describe.each<StreamKind>(['sessions', 'fleet'])('%s stream diagnostics', (kind)
 
   it('records a connect timeout even when fetch ignores abort', async () => {
     vi.stubGlobal('fetch', vi.fn(() => new Promise<never>(() => {})));
-    subscribe(kind);
+    subscribe();
     await vi.advanceTimersByTimeAsync(10_400);
     expect(finish).toHaveBeenCalledWith(
       'error',
@@ -145,7 +159,7 @@ describe.each<StreamKind>(['sessions', 'fleet'])('%s stream diagnostics', (kind)
 
   it('does not count the end of a response as another byte', async () => {
     const stream = responseStream();
-    subscribe(kind);
+    subscribe();
     await vi.advanceTimersByTimeAsync(15_000);
     stream.write(': ping\n\n');
     await vi.advanceTimersByTimeAsync(5_000);
@@ -170,8 +184,38 @@ describe.each<StreamKind>(['sessions', 'fleet'])('%s stream diagnostics', (kind)
         return { ok: false, status: 503, body: null };
       }),
     );
-    subscribe(kind);
+    subscribe();
     await vi.advanceTimersByTimeAsync(400);
     expect(start).toHaveBeenLastCalledWith(expect.objectContaining({ reason, attempt: 2 }));
   });
+});
+
+it('does not log the control route capability', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ attached: [], detached: [], missing: [] })));
+  const client = new GatewayClient({ url: 'https://gateway.example.com' });
+  await client.updateAttach('private-stream', { attach: [], detach: [] });
+  expect(start).toHaveBeenCalledWith(expect.objectContaining({ path: '/v1/attach/:stream_id' }));
+  expect(JSON.stringify([start.mock.calls, finish.mock.calls])).not.toContain('private-stream');
+});
+
+
+it.each([401, 403, 426])('reports HTTP %i from attach to the access or upgrade listener', async (status) => {
+  const fetch = vi.fn(async () => new Response(null, { status }));
+  vi.stubGlobal('fetch', fetch);
+  const access = vi.fn();
+  const upgrade = vi.fn();
+  const offAccess = onGatewayUnauthorized(access);
+  const offUpgrade = onGatewayIncompatible(upgrade);
+  const client = new GatewayClient({ url: 'https://gateway.example.com' });
+  try {
+    stop = client.streamAttach(vi.fn());
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(fetch).toHaveBeenCalledOnce();
+    await expect(client.updateAttach('stream', { attach: [], detach: [] })).rejects.toMatchObject({ status });
+    expect(access).toHaveBeenCalledTimes(status === 426 ? 0 : 2);
+    expect(upgrade).toHaveBeenCalledTimes(status === 426 ? 2 : 0);
+  } finally {
+    offAccess();
+    offUpgrade();
+  }
 });

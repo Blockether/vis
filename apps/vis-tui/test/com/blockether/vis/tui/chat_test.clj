@@ -436,70 +436,43 @@
           (expect (= :error (:status trace)))
           (expect (some? (:error trace)))))))
 
-(defdescribe
-  turn-options-test
-  (it "submits through the gateway sync facade without changing content shape"
-      (let [seen (atom nil)]
-        (with-redefs [vis/gateway-submit-turn-sync! (fn [sid opts]
-                                                      (reset! seen [sid opts])
-                                                      {"content"
-                                                       [{"id" "b1" "type" "prose" "markdown" "ok"}]
-                                                       "iteration_count" 1})]
-          (let [result (chat/turn! {:id "c1"}
-                                   "hello"
-                                   {:reasoning-default :deep
-                                    :extra-body {:text {:verbosity "high"}}})]
-            (expect (= "prose" (get-in result ["content" 0 "type"])))
-            (expect (= "ok" (get-in result ["content" 0 "markdown"])))
-            (expect (= 1 (get result "iteration_count")))
-            (expect (= "c1" (first @seen)))
-            (expect (= "hello" (:request (second @seen))))
-            (expect (= :deep (:reasoning-default (second @seen))))
-            (expect (= {:text {:verbosity "high"}} (:extra-body (second @seen))))))))
+(defdescribe turn-options-test
+  (it "attaches before it submits, then reads the stored result"
+      (let [seen (atom [])
+            result {"content" [{"type" "prose" "markdown" "ok"}] "iteration_count" 1}]
+        (with-redefs [vis/await-tab-attach! #(swap! seen conj [:attach %])
+                      vis/gateway-submit-turn! (fn [sid opts]
+                                                 (swap! seen conj [:submit sid opts])
+                                                 {:turn {"turn_id" "t1"}})
+                      vis/await-turn-result! (fn [sid tid]
+                                               (swap! seen conj [:result sid tid])
+                                               result)]
+          (expect (= result (chat/turn! {:id "c1"} "hello"
+                                        {:reasoning-default :deep
+                                         :extra-body {:text {:verbosity "high"}}})))
+          (expect (= [[:attach "c1"]
+                      [:submit "c1" {:request "hello" :reasoning-default :deep
+                                     :extra-body {:text {:verbosity "high"}}}]
+                      [:result "c1" "t1"]]
+                     @seen)))))
   (it "forwards the collapsed display copy as :display-request"
-      ;; Regression: `turn!` DROPPED `:display-text`, so the gateway only ever saw the
-      ;; expanded agent text. A pasted image expands to a bare temp path, which every
-      ;; channel then painted verbatim instead of the `vis-image` fence the user wrote.
-      (let [seen (atom nil)]
-        (with-redefs [vis/gateway-submit-turn-sync! (fn [_ opts]
-                                                      (reset! seen opts)
-                                                      {"content" []})]
-          (chat/turn! {:id "c1"}
-                      "look \n/tmp/shot.png\n"
-                      {:display-text
-                       "\n````vis-image\n[Image #1: shot.png]\n/tmp/shot.png\n````\n"})
-          (expect (= "look \n/tmp/shot.png\n" (:request @seen)))
-          (expect (str/includes? (:display-request @seen) "````vis-image")))))
-  (it "omits :display-request when there is no separate display copy"
-      (let [seen (atom nil)]
-        (with-redefs [vis/gateway-submit-turn-sync! (fn [_ opts]
-                                                      (reset! seen opts)
-                                                      {"content" []})]
-          (chat/turn! {:id "c1"} "plain")
-          (expect (not (contains? @seen :display-request))))))
-  (it "returns canonical notice content when cancellation is raised"
-      (with-redefs [vis/gateway-submit-turn-sync!
-                    (fn [& _]
-                      (throw (InterruptedException. "cancel")))
-
-                    vis/cancellation?
-                    (fn [_]
-                      true)]
-
-        (let [result (chat/turn! {:id "c1"} "hello")]
-          (expect (= "cancelled" (get result "status")))
-          (expect (= "notice" (get-in result ["content" 0 "type"]))))))
-  (it "preserves gateway cancellation content"
-      (with-redefs [vis/gateway-submit-turn-sync! (fn [& _]
-                                                    {"content" [{"id" "b1"
-                                                                 "type" "notice"
-                                                                 "code" "turn_cancelled"
-                                                                 "message" "Cancelled by user."}]
-                                                     "status" "cancelled"})]
-        (let [result (chat/turn! {:id "c1"} "hello")]
-          (expect (= "cancelled" (get result "status")))
-          (expect (= "notice" (get-in result ["content" 0 "type"])))
-          (expect (str/includes? (get-in result ["content" 0 "message"]) "Cancelled by user"))))))
+      (let [seen (atom nil)
+            request "look \n/tmp/shot.png\n"
+            display "\n````vis-image\n[Image #1: shot.png]\n/tmp/shot.png\n````\n"]
+        (with-redefs [vis/await-tab-attach! (constantly nil)
+                      vis/gateway-submit-turn! (fn [_ opts]
+                                                 (reset! seen opts)
+                                                 {:turn {"turn_id" "t1"}})
+                      vis/await-turn-result! (constantly {"content" []})]
+          (chat/turn! {:id "c1"} request {:display-text display})
+          (expect (= {:request request :display-request display} @seen)))))
+  (it "does not wait for a result when the gateway refuses the turn"
+      (with-redefs [vis/await-tab-attach! (constantly nil)
+                    vis/gateway-submit-turn! (fn [_ opts]
+                                               (expect (not (contains? opts :display-request)))
+                                               {"message" "Queue is full."})
+                    vis/await-turn-result! (fn [& _] (throw (ex-info "Unexpected result read" {})))]
+        (expect (= {"error" "Queue is full."} (chat/turn! {:id "c1"} "plain" {}))))))
 
 ;; A NOTICE is prose, not a machine code: the TUI used to lead every notice with
 ;; `**turn_cancelled** Cancelled by user.` while the companion (`ChatContent.tsx`)
@@ -633,7 +606,9 @@
                        "field" "text"
                        "text" text
                        "offset" offset})
-              chunk (do (g->c (frame 0 "pon")) (g->c (frame 3 "dering")))]
+              blocks (atom {})
+               g->c #(with-bindings {#'chat/*stream-blocks* blocks} (@#'chat/gateway-event->chunk %))
+               chunk (do (g->c (frame 0 "pon")) (g->c (frame 3 "dering")))]
 
           (expect (= :reasoning (:phase chunk)))
           (expect (= 2 (:iteration chunk)))
@@ -641,11 +616,18 @@
           ;; A frame that a second subscription repeats changes nothing.
           (expect (= "pondering" (:thinking (g->c (frame 3 "dering")))))
           (expect (nil? (g->c {"type" "content.block.completed" "block_id" "t-delta:reasoning:2"})))
-          ;; After a gap only the newest text shows, and a replay from 0 rebuilds the block.
+          ;; After a gap only the newest text shows. A delta at offset zero starts the block again.
           (expect (= "dering" (:thinking (g->c (frame 3 "dering")))))
           (expect (= "pon" (:thinking (g->c (frame 0 "pon")))))
           (expect (= "pondering" (:thinking (g->c (frame 3 "dering")))))
           (g->c {"type" "content.block.completed" "block_id" "t-delta:reasoning:2"})))
+    (it "uses the last delta when the same offset shortens a block"
+        (let [blocks (atom {})
+              frame {"type" "content.block.delta" "iteration" 2 "block_id" "reasoning"
+                     "field" "text" "offset" 0}
+              texts (with-bindings {#'chat/*stream-blocks* blocks}
+                      (mapv #(:thinking (g->c (assoc frame "text" %))) ["ABCD" "xyz" "x"]))]
+          (expect (= ["ABCD" "xyz" "x"] texts))))
     (it "block.preview remains a block preview rather than reasoning/content"
         (let [chunk (g->c {"type" "block.preview"
                            "iteration" 1
@@ -939,24 +921,56 @@
                    (expect (= "notice" (get-in out [0 "type"])))
                    (expect (= "turn_sent" (get-in out [0 "code"]))))))
 
-(defdescribe
-  gateway-disconnect-propagation-test
-  (let [disconnect (ex-info "SSE disconnected" {:gateway-disconnected true :turn-id "turn-1"})]
-    (it "preserves submit disconnect metadata for the TUI reattach path"
-        (with-redefs [vis/gateway-submit-turn-sync! (fn [& _]
-                                                      (throw disconnect))]
-          (try (chat/turn! {:id "session-1"} "hello")
-               (expect false)
-               (catch clojure.lang.ExceptionInfo e (expect (identical? disconnect e))))))
-    (it "preserves attach disconnect metadata for the TUI reattach path"
-        (with-redefs [vis/gateway-attach-turn-sync! (fn [& _]
-                                                      (throw disconnect))]
-          (try (chat/attach! {:id "session-1"} "turn-1")
-               (expect false)
-               (catch clojure.lang.ExceptionInfo e (expect (identical? disconnect e))))))))
+(defn attach-fixture []
+  (json/read-json (slurp (io/resource "vis-contract/fixtures/attach-stream.json"))))
+
+(defdescribe attach-compaction-test
+  (it "checks the retained state of every shared compaction case"
+      (let [cases (get (attach-fixture) "compactions")]
+        (expect (seq cases))
+        (doseq [{:strs [name log state]} cases]
+          (let [{:strs [turn_id iteration frames is_truncated]} state
+                fold #(chat/fold-turn-frames (atom {}) % 100)
+                kept #(update % :timeline (fn [steps] (into (sorted-map) (subseq steps >= iteration))))
+                terminal? (#{"turn.completed" "turn.failed" "turn.cancelled" "session.deleted"}
+                            (get (last log) "type"))
+                stubs (filterv #(= "event.elided" (get % "type")) frames)
+                size-stubs (into {} (keep #(when (= "frame_size" (get % "reason")) [(get % "seq") %])) stubs)
+                raw (mapv #(get size-stubs (get % "seq") %) log)
+                snapshot (fold frames)]
+            (expect (= (count stubs) (count size-stubs)) name)
+            (when state
+              (let [seed (first frames)]
+                (expect (= "turn.started" (get seed "type")) name)
+                (expect (document/valid-json? "gateway" "session_event" seed) name)
+                (expect (document/valid-json? "gateway" "turn_started_payload"
+                                              (dissoc seed "schema" "seq" "ts" "session_id" "type")) name)))
+            (cond
+              (nil? state) (expect terminal? name)
+
+              is_truncated
+              (let [last-progress (fn [events]
+                                    (last (filter #(and (= "turn.progress" (get % "type"))
+                                                        (= turn_id (get % "turn_id"))
+                                                        (= iteration (get % "iteration")))
+                                                  events)))]
+                (expect (= turn_id (get-in snapshot [:start :turn-id])) name)
+                (expect (= (last-progress log) (last-progress frames)) name)
+                (doseq [stub stubs]
+                  (expect (= (get stub "event_type")
+                             (some #(when (= (get stub "seq") (get % "seq")) (get % "type")) log)) name))
+                ;; This case loses only the oversize event, which the stub replaces.
+                (when (= "an oversize frame becomes an elision stub" name)
+                  (expect (seq size-stubs) name)
+                  (expect (= (kept (fold raw)) snapshot) name)))
+
+              (seq size-stubs)
+              (expect (= (kept (fold raw)) snapshot) name)
+
+              :else (expect (= (kept (fold log)) snapshot) name)))))))
 
 (defdescribe resume-queue-order-test
-  (it "reads one resume projection and one bounded transcript before it subscribes"
+  (it "reads one resume projection and one bounded transcript without a cursor read"
       (let [sid (str (random-uuid))
             base (str "/v1/sessions/" sid)
             calls (atom [])]
@@ -965,67 +979,31 @@
                              (swap! calls conj [method path])
                              (cond (= path (str base "?include=resume"))
                                    {"id" sid "title" "Saved" "status" "idle"
-                                    "resume" {"cursor" 15 "workspace" {"root" "/test"}
+                                    "resume" {"workspace" {"root" "/test"}
                                               "queued_turns" [{"turn_id" "q2" "queued_at" 2}
                                                               {"turn_id" "q1" "queued_at" 1}]}}
                                    (= path (str base "/transcript?limit=10&attachments=descriptors"))
                                    {"turns" [] "total" 247 "offset" 237 "has_more" true}
-                                   :else (throw (ex-info "Unexpected exchange" {:path path}))))
-           #'vis/gateway-mux-subscribe! (fn [session _ cursor]
-                                         (swap! calls conj [:subscribe session cursor])
-                                         (fn []))}
+                                   :else (throw (ex-info "Unexpected exchange" {:path path}))))}
           (fn []
             (let [session (chat/resume-session sid)]
-              ((chat/subscribe-session-events! sid identity (:event-cursor session)))
               (expect (= [["GET" (str base "?include=resume")]
-                          ["GET" (str base "/transcript?limit=10&attachments=descriptors")]
-                          [:subscribe sid 15]] @calls))
+                          ["GET" (str base "/transcript?limit=10&attachments=descriptors")]] @calls))
               (expect (= "Saved" (:title session)))
               (expect (= {"root" "/test"} (:workspace session)))
               (expect (= {:total 247 :offset 237 :has-more true} (:history-cursor session)))
               (expect (= ["q2" "q1"] (mapv :turn-id (:queued-turns session)))))))))
-  (it "samples the legacy cursor before reading the queue"
-      (let [sid (str (random-uuid))
-            base (str "/v1/sessions/" sid)
-            row {"id" sid "status" "idle"}
-            calls (atom [])
-            seq-no (atom 11)
-            drained {"turn_id" "q1" "status" "completed" "request" "look"}]
-        (with-redefs-fn
-          {#'vis/send-json! (fn [_ path]
-                             (swap! calls conj path)
-                             (cond (= path (str base "?include=resume")) row
-                                   (= path (str base "/seq")) {"seq" @seq-no}
-                                   (= path (str base "?include=queued"))
-                                   (do (reset! seq-no 14)
-                                       (assoc row "queued_turns" [{"turn_id" "q1"}]))
-                                   (= path (str base "/transcript?limit=10&attachments=descriptors"))
-                                   {"turns" [drained]}
-                                   :else (throw (ex-info "Unexpected exchange" {:path path}))))
-           #'vis/gateway-mux-subscribe! (fn [_ _ cursor]
-                                         (swap! calls conj cursor)
-                                         (fn []))}
-          (fn []
-            (let [session (chat/resume-session sid)]
-              ((chat/subscribe-session-events! sid identity (:event-cursor session)))
-              (expect (= ["q1" "q1"] (mapv :session-turn-id (:history session))))
-              (expect (empty? (:queued-turns session)))
-              (expect (= [(str base "?include=resume") (str base "/seq")
-                          (str base "?include=queued")
-                          (str base "/transcript?limit=10&attachments=descriptors") 11]
-                         @calls)))))))
-  (it "does not attach a running snapshot that completed before the transcript read"
+  (it "omits queue rows that completed before the transcript read"
       (let [sid (str (random-uuid))]
         (with-redefs [vis/gateway-soul (fn [_ _] {"id" sid "status" "running" "current_turn_id" "t1"
-                                                  "resume" {"cursor" 10 "queued_turns" [{"turn_id" "t2"}]}})
+                                                  "resume" {"queued_turns" [{"turn_id" "t2"}]}})
                       vis/gateway-transcript-page
                       (fn [_ _] {"turns" [{"turn_id" "t1" "status" "completed"}
                                          {"turn_id" "t2" "status" "completed"}]})]
           (let [session (chat/resume-session sid)]
             (expect (= "idle" (:status session)))
             (expect (nil? (:current-turn-id session)))
-            (expect (empty? (:queued-turns session)))
-            (expect (= 10 (:event-cursor session))))))))
+            (expect (empty? (:queued-turns session))))))))
 
 (defdescribe
   queue-sync-event-chunk-test
@@ -1091,8 +1069,8 @@
                     "turn_id" "q1"
                     "reason" "cancelled"
                     "request" "queued words"}))))
-    (it "turn.queued.drained (gateway auto-start) projects to :delete"
-        (expect (= {:phase :queue-sync :op :delete :turn-id "q1"}
+    (it "marks a queue removal that starts a turn"
+        (expect (= {:phase :queue-sync :op :delete :turn-id "q1" :started? true}
                    (g->c {"type" "turn.queued.drained" "turn_id" "q1"}))))
     (it "refreshes recording words, not measures the terminal does not show"
         (let [frame {"type" "turn.attachment_updated" "turn_id" "t1" "attachment_id" "a1" "seq" 7}]
@@ -1158,9 +1136,8 @@
 
 (defdescribe
   terminal-event-chunk-test
-  ;; The persistent mux must carry terminal lifecycle events independently of
-  ;; the blocking submit transport, otherwise a completed backend turn can
-  ;; leave an optimistic TUI spinner alive forever.
+  ;; The attach stream carries the terminal frame. The tab stops its spinner
+  ;; without waiting for the result read.
   (let [g->c @#'chat/gateway-event->chunk]
     (it
       "projects all canonical terminal event variants"
@@ -1273,20 +1250,14 @@
                      (expect (not (str/includes? (:text user) "vis-image")))))))
 
 (defdescribe explicit-turn-attachment-test
-             (it "passes explicit inline attachments to the canonical gateway request"
-                 (let [sent
-                       (atom nil)
-
-                       attachments
-                       [{:filename "screen.png" :media-type "image/png" :base64 "aW1hZ2U="}]]
-
-                   (with-redefs [vis/gateway-submit-turn-sync! (fn [_sid opts]
-                                                                 (reset! sent opts)
-                                                                 {"content" []})]
-                     (chat/turn! {:id "s1"} "describe this" {:attachments attachments})
-                     (expect (= {:request "describe this" :attachments attachments}
-                                (select-keys @sent [:request :attachments])))
-                     (expect (not (str/includes? (:request @sent) "screen.png")))))))
+  (it "passes explicit inline attachments to the gateway"
+      (let [sent (atom nil)
+            attachments [{:filename "screen.png" :media-type "image/png" :base64 "aW1hZ2U="}]]
+        (with-redefs [vis/await-tab-attach! (constantly nil)
+                      vis/gateway-submit-turn! (fn [_ opts] (reset! sent opts) {:turn {"turn_id" "t1"}})
+                      vis/await-turn-result! (constantly {"content" []})]
+          (chat/turn! {:id "s1"} "describe this" {:attachments attachments})
+          (expect (= {:request "describe this" :attachments attachments} @sent))))))
 
 ;; Issue #278 (second cause of the repeated scroll bounce): a session opens on its
 ;; NEWEST turns, so the oldest loaded turn is rarely turn 0 — and with the gateway's
@@ -1434,7 +1405,7 @@
 (defdescribe
   delivered-user-input-chunk-test
   ;; `→ Send now`: the step that read the queued messages shows them as a "You"
-  ;; block, live (the `turn.input` event) and on replay (the iteration row's
+  ;; block, live (the `turn.input` event) and in the transcript (the iteration row's
   ;; `user_input`), through the ONE trace-entry key `:user-input`.
   (let [g->c
         @#'chat/gateway-event->chunk
@@ -1456,12 +1427,12 @@
     (it "turn.input projects to :user-input on its step, dropping blank requests"
         (expect (= {:phase :user-input :iteration 3 :messages rows}
                    (g->c {"type" "turn.input" "turn_id" "t1" "iteration" 3 "messages" wire-rows}))))
-    (it "a replayed iteration row carries the same messages on its trace entry"
+    (it "a stored iteration row carries the same messages on its trace entry"
         (let [[entry] (chat/iteration-rows->trace
                         [{"id" "it-3" "position" 3 "forms" [] "user_input" wire-rows}]
                         false)]
           (expect (= rows (:user-input entry)))))
-    (it "a replayed iteration row without delivered messages has no :user-input"
+    (it "a stored iteration row without delivered messages has no :user-input"
         (let [[entry] (chat/iteration-rows->trace [{"id" "it-1" "position" 1 "forms" []}] false)]
           (expect (nil? (:user-input entry)))))
     (it "a slash turn's synthetic iteration projects to no trace"

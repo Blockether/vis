@@ -148,14 +148,16 @@
     (<= (long until) (long now-ms))))
 
 (defn- latest-channel-status
-  [{:keys [channel-status]}]
-  (let [now-ms (System/currentTimeMillis)]
-    (->> (vals channel-status)
-         (filter #(seq (:text %)))
-         (remove #(= :ready (:phase %)))
-         (remove #(status-expired? % now-ms))
-         (sort-by #(long (or (:updated-at-ms %) 0)))
-         last)))
+  [{:keys [channel-status attach-not-live?]}]
+  (if attach-not-live?
+    {:text "Not connected" :level :warn}
+    (let [now-ms (System/currentTimeMillis)]
+      (->> (vals channel-status)
+           (filter #(seq (:text %)))
+           (remove #(= :ready (:phase %)))
+           (remove #(status-expired? % now-ms))
+           (sort-by #(long (or (:updated-at-ms %) 0)))
+           last))))
 
 ;; `level->fg` (notification color) + the band rule, left notification slot,
 ;; and id-copy badge now live in `components` (band-rule!, notification-slot!,

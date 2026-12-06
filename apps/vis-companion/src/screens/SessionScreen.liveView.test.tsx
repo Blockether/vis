@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { attached } from '../lib/attach-test-fixture';
 import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 
@@ -38,8 +39,10 @@ describe('live views on session open', () => {
       client: { liveViews, turnTrace: () => Promise.resolve([]) },
       subscriptions: {
         subscribeConnection: connected,
-        subscribeSession: (_sid: string, on: (event: Record<string, unknown>) => void) => {
+        subscribeSession: (sid: string, on: (event: Record<string, unknown>) => void) => {
           listeners.add(on);
+          on(attached(sid, { turn: { turn_id: 't-live', iteration: 0, is_truncated: false,
+            frames: [{ type: 'turn.started', turn_id: 't-live', request: 'Watch the fleet scan.' }] } }));
           return () => listeners.delete(on);
         },
       },

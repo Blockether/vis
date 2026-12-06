@@ -4,13 +4,16 @@
             [clojure.string :as str]
             [charred.api :as json]
             [com.blockether.imaging :as img]
+            [com.blockether.vis.contract.attach :as attach]
             [com.blockether.vis.contract.gateway :as gateway]
             [com.blockether.vis.contract.wire :as wire]
             [lazytest.core :refer [defdescribe expect it]])
   (:import (com.sun.net.httpserver HttpExchange HttpHandler HttpServer)
+           (java.io IOException)
            (java.net InetSocketAddress)
            (java.lang ProcessBuilder$Redirect ProcessHandle)
-           (java.util.concurrent TimeUnit)))
+           (java.util UUID)
+           (java.util.concurrent LinkedBlockingQueue TimeUnit)))
 
 (defn- image-attachments
   []
@@ -29,9 +32,66 @@
        "a reasonably even rhythm of spaces instead of alternating between very tight "
        "and very loose arrangements."))
 
+(def ^:private stub-epoch "resize-test")
+
+(defn- stream-attach!
+  [^HttpExchange exchange streams]
+  (let [stream-id
+        (str (UUID/randomUUID))
+
+        path
+        (str "/v1/attach/" stream-id)
+
+        queue
+        (LinkedBlockingQueue.)
+
+        out
+        (.getResponseBody exchange)]
+
+    (swap! streams assoc path queue)
+    (try (.set (.getResponseHeaders exchange) "Content-Type" "text/event-stream")
+         (.sendResponseHeaders exchange 200 0)
+         (loop [frame {"type" "stream.ready"
+                       "stream_id" stream-id
+                       "epoch" stub-epoch
+                       "server_time_ms" (System/currentTimeMillis)
+                       "max_sessions" (:max-sessions attach/limits)}]
+           (let [text (if frame (str "data: " (wire/json-str frame) "\n\n") ": ping\n\n")]
+             (.write out (.getBytes ^String text "UTF-8"))
+             (.flush out))
+           (recur (.poll queue 5 TimeUnit/SECONDS)))
+         (catch IOException _ nil)
+         (catch InterruptedException _ nil)
+         (finally (swap! streams dissoc path)))))
+
+(defn- control-attach!
+  [^LinkedBlockingQueue queue request]
+  (let [{:strs [attach detach]}
+        (json/read-json request)
+
+        attached
+        (mapv #(select-keys % ["session_id" "attach_id"]) attach)]
+
+    (doseq [entry attached]
+      (.add queue
+            (assoc entry
+              "type" "session.attached"
+              "epoch" stub-epoch
+              "seq" 0
+              "reset" true
+              "is_live" true
+              "server_time_ms" (System/currentTimeMillis)
+              "turn" nil)))
+    {"attached" attached "detached" (vec detach) "missing" []}))
+
 (defn- start-gateway-stub!
   [& [slow-model? requests clipboard? images prose?]]
-  (let [server (HttpServer/create (InetSocketAddress. "127.0.0.1" 0) 0)]
+  (let [server
+        (HttpServer/create (InetSocketAddress. "127.0.0.1" 0) 0)
+
+        streams
+        (atom {})]
+
     (.createContext
       server
       "/"
@@ -40,61 +100,68 @@
           (handle [_ exchange]
             (with-open [^HttpExchange exchange exchange]
               (let [path (.getPath (.getRequestURI exchange))
-                    _ (when requests
-                        (swap! requests conj
-                          [(.getRequestMethod exchange) path (slurp (.getRequestBody exchange))]))
-                    _ (when (and slow-model? (str/ends-with? path "/model")) (Thread/sleep 5000))
-                    body (case path
-                           "/healthz"
-                           {"status" "ok"
-                            "protocol" (wire/->wire (gateway/handshake {:version "resize-test"}))}
+                    method (.getRequestMethod exchange)
+                    request (when (or requests (= "POST" method))
+                              (slurp (.getRequestBody exchange)))]
 
-                           "/v1/clients"
-                           {"client_id" "resize-test"}
+                (when requests (swap! requests conj [method path request]))
+                (when (and slow-model? (str/ends-with? path "/model")) (Thread/sleep 5000))
+                (if (and (= "GET" method) (= "/v1/attach" path))
+                  (stream-attach! exchange streams)
+                  (let [body
+                        (case path
+                          "/healthz"
+                          {"status" "ok"
+                           "protocol" (wire/->wire (gateway/handshake {:version "resize-test"}))}
 
-                           "/v1/router"
-                           {"providers" [{"id" "openai"
-                                          "label" "OpenAI"
-                                          "is_default" true
-                                          "default_model" "model-a"
-                                          "models" ["model-a" "model-b"]}]}
+                          "/v1/clients"
+                          {"client_id" "resize-test"}
 
-                           "/v1/sessions"
-                           {"id" "00000000-0000-0000-0000-000000000001"}
+                          "/v1/router"
+                          {"providers" [{"id" "openai"
+                                         "label" "OpenAI"
+                                         "is_default" true
+                                         "default_model" "model-a"
+                                         "models" ["model-a" "model-b"]}]}
 
-                           "/v1/sessions/00000000-0000-0000-0000-000000000001"
-                           {"id" "00000000-0000-0000-0000-000000000001" "status" "idle"}
+                          "/v1/sessions"
+                          {"id" "00000000-0000-0000-0000-000000000001"}
 
-                           "/v1/sessions/00000000-0000-0000-0000-000000000001/transcript"
-                           {"offset" 0
-                            "total" 1
-                            "has_more" false
-                            "turns" [(if images
-                                       {"turn_id" "native-images"
-                                        "status" "completed"
-                                        "request" "Inspect both images."
-                                        "attachments" images
-                                        "content" []}
-                                       {"turn_id" "native-highlighting"
-                                        "status" "completed"
-                                        "request" (cond clipboard? "Copy: Zażółć gęślą jaźń 中文 😀"
-                                                        prose? "Show beautiful prose."
-                                                        :else "Show Python syntax.")
-                                        "content"
-                                        [{"id" "code"
-                                          "type" "prose"
-                                          "markdown"
-                                          (if prose?
-                                            native-prose
-                                            (str "```python\n"
-                                                 "vis_identifier_marker = \"vis_string_marker\"\n"
-                                                 "```"))}]})]}
+                          "/v1/sessions/00000000-0000-0000-0000-000000000001"
+                          {"id" "00000000-0000-0000-0000-000000000001" "status" "idle"}
 
-                           {})
-                    data (.getBytes ^String (json/write-json-str body) "UTF-8")]
+                          "/v1/sessions/00000000-0000-0000-0000-000000000001/transcript"
+                          {"offset" 0
+                           "total" 1
+                           "has_more" false
+                           "turns" [(if images
+                                      {"turn_id" "native-images"
+                                       "status" "completed"
+                                       "request" "Inspect both images."
+                                       "attachments" images
+                                       "content" []}
+                                      {"turn_id" "native-highlighting"
+                                       "status" "completed"
+                                       "request" (cond clipboard? "Copy: Zażółć gęślą jaźń 中文 😀"
+                                                       prose? "Show beautiful prose."
+                                                       :else "Show Python syntax.")
+                                       "content"
+                                       [{"id" "code"
+                                         "type" "prose"
+                                         "markdown"
+                                         (if prose?
+                                           native-prose
+                                           (str "```python\n"
+                                                "vis_identifier_marker = \"vis_string_marker\"\n"
+                                                "```"))}]})]}
 
-                (.sendResponseHeaders exchange 200 (alength data))
-                (.write (.getResponseBody exchange) data))))))
+                          (if-let [queue (when (= "POST" method) (get @streams path))]
+                            (control-attach! queue request)
+                            {}))
+                        data (.getBytes ^String (json/write-json-str body) "UTF-8")]
+
+                    (.sendResponseHeaders exchange 200 (alength data))
+                    (.write (.getResponseBody exchange) data))))))))
     (.setExecutor server (java.util.concurrent.Executors/newVirtualThreadPerTaskExecutor))
     (.start server)
     server))

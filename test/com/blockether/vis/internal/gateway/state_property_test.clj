@@ -39,7 +39,7 @@
                              (range n))
                 tids (mapv :turn_id ledger)
                 into-id (str (random-uuid))
-                deliver (fn [] (#'state/take-marked-queued! sid into-id 2))
+                deliver (fn [] (#'state/take-marked-queued! sid into-id 2 (constantly true)))
                 live? (volatile! (= :held-by-live-owner phase))
                 witness (pr-str [n phase publication-lost?])]
             (isolated store sid

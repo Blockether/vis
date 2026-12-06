@@ -1,5 +1,6 @@
 (ns com.blockether.vis.internal.gateway.turn-metadata-test
-  (:require [com.blockether.vis.internal.gateway.journal :as journal]
+  (:require [com.blockether.vis.internal.gateway.replay-helpers :as replay]
+            [com.blockether.vis.internal.gateway.journal :as journal]
             [com.blockether.vis.internal.gateway.state :as state]
             [com.blockether.vis.internal.gateway.turn-archive :as archive]
             [com.blockether.vis.internal.loop :as lp]
@@ -104,7 +105,7 @@
                  (select-keys soul ["running_position" "running_created_at" "running_started_at"])))
             (expect (= [[42 1234] [42 1234]]
                        (mapv (juxt #(get % "position") #(get % "created_at"))
-                             (rest (state/events-since sid 0)))))
+                             (rest (replay/events-since sid 0)))))
             (expect (= 2 @reads) "Known metadata is cached, not queried for every streamed event.")
             ;; Reopening a running session need not wait for another stream event.
             (swap! registry update-in [sid :turns tid] dissoc :position :created_at)

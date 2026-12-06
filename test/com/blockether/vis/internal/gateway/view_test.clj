@@ -10,7 +10,8 @@
 
    The matching TUI half — one request driving the terminal dialog and this
    bridge at the same time — is the standalone app suite under `apps/vis-tui/test`."
-  (:require [clojure.data.json :as json]
+  (:require [com.blockether.vis.internal.gateway.replay-helpers :as replay]
+            [clojure.data.json :as json]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.vis.contract.document :as document]
@@ -1767,7 +1768,7 @@
   "The `view.patch` events of `view-id` that the replay of session `sid` keeps."
   [sid view-id]
   (filterv #(and (= gateway-contract/view-patch-event (get % "type")) (= view-id (get % "view_id")))
-    (state/events-since sid 0)))
+    (replay/events-since sid 0)))
 
 (defn- journal-types
   "The event types of session `sid` in its cross-process journal file. A durable
@@ -1884,6 +1885,34 @@
                      [{"op" "set" "node_id" "change" "patch" patch "new_revision" revision}]}})
   (gw-hi/flush-live-patches!))
 
+(defn- with-attach-streams
+  [sid options f]
+  (let [handler (requiring-resolve 'com.blockether.vis.internal.gateway.server/attach-stream-handler)
+        control! (requiring-resolve 'com.blockether.vis.internal.gateway.server/attach-control-handler)
+        server-state (atom {:attach-epoch "test-epoch"})]
+    (with-redefs [state/soul (constantly {"id" sid})
+                  state/session-exists? (constantly true)
+                  state/hydrate-foreign-turn! (constantly nil)
+                  instance/server-state server-state]
+      (let [streams (atom [])
+            open! (fn [query]
+                    (let [out (java.io.ByteArrayOutputStream.)
+                          text #(.toString out "UTF-8")
+                          response (handler {:query-params query :headers {}})
+                          pump (future (ring-protocols/write-body-to-stream (:body response) response out))]
+                      (swap! streams conj pump)
+                      (expect (await-true #(str/includes? (text) "stream.ready")))
+                      (let [stream-id (second (re-find #"\"stream_id\":\"([^\"]+)\"" (text)))
+                            payload (wire/json-str {:attach [{:session-id sid :attach-id 1}]})]
+                        (expect (= 200 (:status (control! {:path-params {:stream_id stream-id}
+                                                            :body (java.io.ByteArrayInputStream. (.getBytes ^String payload java.nio.charset.StandardCharsets/UTF_8))}))))
+                        (expect (await-true #(str/includes? (text) "session.attached"))))
+                      text))]
+        (try (f (open! options) (open! {}))
+             (finally
+               (doseq [stream (vals (:sse-clients @server-state))] ((:close! stream)))
+               (doseq [pump @streams] (future-cancel pump))))))))
+
 ;; Report: each step of a session sent the whole patch of the review to the phone,
 ;; also while the review was closed: 900,000 characters a step on a mobile network.
 (defdescribe
@@ -1953,57 +1982,22 @@
                                                                 view-id)))]
                        (expect (= frame (gw-hi/elided-app-patch frame))))
                      (finally (hi/close-live! view-id)))))))))
-  (it
-    "elides only on a stream that asked with app_patches=elided"
-    (gw-hi/install!)
-    (recorded
-      (fn []
-        (let [sid
-              (str (random-uuid))
-
-              view-id
-              (open-app! sid)
-
-              handler
-              (requiring-resolve 'com.blockether.vis.internal.gateway.server/multi-events-handler)
-
-              stream
-              (fn [query]
-                (let [out (java.io.ByteArrayOutputStream.)]
-                  {:out out
-                   :pump (future (try (ring-protocols/write-body-to-stream
-                                        (:body (handler {:query-params (assoc query "sids" sid)
-                                                         :headers {}}))
-                                        {}
-                                        out)
-                                      (catch Throwable _ nil)))}))
-
-              text
-              #(String. (.toByteArray ^java.io.ByteArrayOutputStream (:out %)) "UTF-8")]
-
-          (with-redefs-fn {#'state/soul (constantly {"id" sid})
-                           #'state/session-exists? (constantly true)
-                           #'instance/server-state (atom {})}
-            (fn []
-              (let [asked
-                    (stream {"app_patches" "elided"})
-
-                    plain
-                    (stream {})]
-
-                (try (expect (await-true #(every? (fn [one]
-                                                    (str/includes? (text one) "subscription.ready"))
-                                                  [asked plain])))
-                     (set-app-patch! view-id large-app-patch "fff0001")
-                     (expect (await-true #(every? (fn [one]
-                                                    (str/includes? (text one) "view.patch"))
-                                                  [asked plain])))
-                     (expect (str/includes? (text asked) "\"is_elided\":true"))
-                     (expect (not (str/includes? (text asked) "a line of the change")))
-                     (expect (str/includes? (text plain) "a line of the change"))
-                     (expect (not (str/includes? (text plain) "is_elided")))
-                     (finally (run! #(future-cancel (:pump %)) [asked plain])
-                              (journal/forget! sid)))))))))))
+  (it "elides only on a stream that asked with app_patches=elided"
+      (gw-hi/install!)
+      (recorded
+        (fn []
+          (let [sid (str (random-uuid))
+                view-id (open-app! sid)]
+            (try
+              (with-attach-streams sid {"app_patches" "elided"}
+                (fn [asked plain]
+                  (set-app-patch! view-id large-app-patch "fff0001")
+                  (expect (await-true #(every? (fn [text] (str/includes? (text) "view.patch")) [asked plain])))
+                  (expect (str/includes? (asked) "\"is_elided\":true"))
+                  (expect (not (str/includes? (asked) "a line of the change")))
+                  (expect (str/includes? (plain) "a line of the change"))
+                  (expect (not (str/includes? (plain) "is_elided")))))
+              (finally (journal/forget! sid))))))))
 
 ;; Report: a gateway restart sent the whole view of a large app to each stream two
 ;; times, only to say that its owner left and came back: 932,000 bytes each time.
@@ -2067,50 +2061,17 @@
       (gw-hi/install!)
       (recorded
         (fn []
-          (let [sid
-                (str (random-uuid))
-
-                handler
-                (requiring-resolve 'com.blockether.vis.internal.gateway.server/multi-events-handler)
-
-                stream
-                (fn [query]
-                  (let [out (java.io.ByteArrayOutputStream.)]
-                    {:out out
-                     :pump (future (try (ring-protocols/write-body-to-stream
-                                          (:body (handler {:query-params (assoc query "sids" sid)
-                                                           :headers {}}))
-                                          {}
-                                          out)
-                                        (catch Throwable _ nil)))}))
-
-                text
-                #(String. (.toByteArray ^java.io.ByteArrayOutputStream (:out %)) "UTF-8")]
-
-            (with-redefs-fn {#'state/soul (constantly {"id" sid})
-                             #'state/session-exists? (constantly true)
-                             #'instance/server-state (atom {})}
-              (fn []
-                (let [asked
-                      (stream {"app_opens" "summary"})
-
-                      plain
-                      (stream {})]
-
-                  (try (expect (await-true #(every? (fn [one]
-                                                      (str/includes? (text one)
-                                                                     "subscription.ready"))
-                                                    [asked plain])))
-                       (open-app! sid large-app-patch)
-                       (expect (await-true #(every? (fn [one]
-                                                      (str/includes? (text one) "view.open"))
-                                                    [asked plain])))
-                       (expect (str/includes? (text asked) "\"is_summary\":true"))
-                       (expect (not (str/includes? (text asked) "a line of the change")))
-                       (expect (str/includes? (text plain) "a line of the change"))
-                       (expect (not (str/includes? (text plain) "is_summary")))
-                       (finally (run! #(future-cancel (:pump %)) [asked plain])
-                                (journal/forget! sid)))))))))))
+          (let [sid (str (random-uuid))]
+            (try
+              (with-attach-streams sid {"app_opens" "summary"}
+                (fn [asked plain]
+                  (open-app! sid large-app-patch)
+                  (expect (await-true #(every? (fn [text] (str/includes? (text) "view.open")) [asked plain])))
+                  (expect (str/includes? (asked) "\"is_summary\":true"))
+                  (expect (not (str/includes? (asked) "a line of the change")))
+                  (expect (str/includes? (plain) "a line of the change"))
+                  (expect (not (str/includes? (plain) "is_summary")))))
+              (finally (journal/forget! sid))))))))
 
 ;; Report: a phone that showed a long review read the whole view again after each
 ;; change of one file: 955,000 characters a step.

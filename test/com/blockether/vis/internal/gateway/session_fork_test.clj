@@ -3,7 +3,8 @@
 
    The companion's slide offers both, so both must be answerable from the daemon
    without a terminal: fork the whole session, or fork THROUGH one turn."
-  (:require [clojure.java.io :as io]
+  (:require [com.blockether.vis.internal.gateway.replay-helpers :as replay]
+            [clojure.java.io :as io]
             [clojure.string :as str]
             [charred.api :as json]
             [com.blockether.vis.internal.context.prompt :as prompt]
@@ -109,7 +110,7 @@
                 (try
                   (expect (loop [left 1000]
                             (cond (some #(= rid (get-in % ["view" "id"]))
-                                      (state/events-since sid 0)) true
+                                      (replay/events-since sid 0)) true
                                   (zero? left) false
                                   :else (do (Thread/sleep 10) (recur (dec left))))))
                   (expect (= ["running" true tid true] (mapv (state/soul sid) wire-state)))
@@ -144,7 +145,7 @@
                       (expect (not= ::timeout (deref answer 2000 ::timeout)))
                       (view/close-live! live-id)
                       (expect (empty? @frames))
-                      (expect (empty? (state/events-since fid 0)))
+                      (expect (empty? (replay/events-since fid 0)))
                       (finally (state/unsubscribe! fid sub))))
                   (finally
                     (view/cancel! rid "Test cleanup")

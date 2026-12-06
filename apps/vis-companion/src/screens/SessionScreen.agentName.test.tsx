@@ -26,7 +26,7 @@ describe('gateway-owned coding-agent name', () => {
     await waitFor(() => expect(screen.getByLabelText('Message Grace')).toBeInTheDocument());
     expect(screen.getByText('Grace', { exact: true })).toBeInTheDocument();
     expect(screen.queryByText('Ada', { exact: true })).toBeNull();
-    act(() => hub.emit({ type: 'subscription.ready', is_live: false, agent_name: '助手' }));
+    act(() => hub.emit({ type: 'session.detail', agent_name: '助手' }));
     await waitFor(() => expect(screen.getByLabelText('Message 助手')).toBeInTheDocument());
     expect(screen.getByText('助手', { exact: true })).toBeInTheDocument();
   });
