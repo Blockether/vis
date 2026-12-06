@@ -761,6 +761,9 @@
                                               :result
                                               "Data that satisfies the declared result schema."
                                               :on-error-fn extension/tool-failure-on-error}
+                                       (get tool "contract")
+                                       (assoc :contract (get tool "contract"))
+
                                        activity
                                        (assoc :presenter
                                          (keyword (get activity "presenter")) :activity

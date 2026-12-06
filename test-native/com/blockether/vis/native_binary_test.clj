@@ -573,6 +573,18 @@
                                        :finish_reason "tool_calls"}]
                             :usage {:prompt_tokens 1 :completion_tokens 2 :total_tokens 3}}))))
 
+(defn- installed-sdk-dir
+  "Find the bundled SDK in the test home's runtime store."
+  [^File home]
+  (let [root (io/file home ".vis/runtimes")
+        matches (for [^File runtime (.listFiles root)
+                      ^File version (.listFiles runtime)
+                      :let [sdk (io/file version "sdk/blockether/vis")]
+                      :when (.isFile (io/file sdk "__init__.py"))]
+                  sdk)]
+    (expect (= 1 (count matches)) (str "Expected one bundled SDK in " root))
+    (.getCanonicalPath ^File (first matches))))
+
 (defdescribe
   native-sandbox-extension-sdk-test
   ;; Issue #253: exercise the SDK bundled with the runtime through a real model tool call.
@@ -596,8 +608,7 @@
             "package = Path(sdk.__file__).parent\n"
             "assert package == Path("
             (json/write-json-str
-              (.getCanonicalPath (io/file (.getParentFile (.getCanonicalFile (native-binary)))
-                                          "vis-agent-python/vis-engine-sdk/blockether/vis"))
+              (installed-sdk-dir dir)
               :escape-slash false)
             "), package\n"
             "schema = package / '_data/schema/gateway.json'\n"
@@ -608,11 +619,21 @@
             "assert sdk.activity.ActivityProgress('Inspect SDK', value=1, total=2).value == 1\n"
             "prototype = sdk.Extension(name='native-prototype', description='Local declaration')\n"
             "assert prototype.to_declaration()['name'] == 'native-prototype'\n"
-            "for operation in [lambda: sdk.state.get('key'), lambda: sdk.Bash('exit 0')]:\n"
-            "    try:\n" "        operation()\n" "    except sdk.errors.NotBound:\n" "        pass\n"
-            "    else:\n" "        raise AssertionError('Extension host operation allowed')\n"
-            "try:\n" "    sdk.fs.read('unused')\n" "except sdk.errors.NotBound:\n" "    pass\n" "else:\n"
-            "    raise AssertionError('Trusted filesystem access granted')\n" "try:\n"
+            "from shlex import quote\n"
+            "marker = Path("
+            (json/write-json-str (.getCanonicalPath (io/file dir "unjailed-shell")) :escape-slash false)
+            ")\n"
+            "operations = {'state.get': lambda: sdk.state.get('key'),\n"
+            "              'Bash': lambda: sdk.Bash('touch ' + quote(str(marker)), is_jailed=False),\n"
+            "              'fs.read': lambda: sdk.fs.read('unused')}\n"
+            "for name, operation in operations.items():\n"
+            "    try:\n" "        operation()\n"
+            "    except (sdk.errors.NotBound, sdk.errors.NotSupported):\n" "        pass\n"
+            "    except RuntimeError as error:\n"
+            "        assert name == 'Bash' and str(error).startswith('tool_failed:'), (name, error)\n"
+            "    else:\n" "        raise AssertionError(f'Extension host operation allowed: {name}')\n"
+            "del operation, operations\n"
+            "try:\n"
             "    subprocess.run(['/usr/bin/true'], check=True)\n" "except RuntimeError:\n"
             "    pass\n" "else:\n"
             "    raise AssertionError('Direct process creation allowed')\n"
@@ -646,6 +667,7 @@
                    (expect finished? output)
                    (expect (= 0 exit) output)
                    (expect (= 2 @calls) output)
+                   (expect (not (.exists (io/file dir "unjailed-shell"))))
                    (let [store (ps/db-create-connection! (.getAbsolutePath database))]
                      (try (let [sid (:id (first (ps/db-list-sessions store :all)))
                                 forms (mapcat :forms

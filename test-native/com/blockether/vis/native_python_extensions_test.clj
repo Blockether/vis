@@ -125,8 +125,7 @@
                "    package = Path(vis.__file__).parent\n"
                "    assert package == Path("
                (json/write-json-str
-                 (.getCanonicalPath (io/file (.getParentFile (.getCanonicalFile ^File (#'native/native-binary)))
-                                             "vis-agent-python/vis-engine-sdk/blockether/vis"))
+                 (#'native/installed-sdk-dir dir)
                  :escape-slash false)
                "), package\n"
                "    assert (package / '_data/schema/gateway.json').is_file()\n"
@@ -148,10 +147,7 @@
                            (.getAbsolutePath (io/file dir "sessions")) "-p" "--raw"
                            "Run the supplied Python fixture and finish."]
                           180)
-                         tools (->> @asked
-                                    (mapcat #(get (json/read-json (:body %)) "messages"))
-                                    (filter #(= "tool" (get % "role")))
-                                    (map #(str (get % "content"))))]
+                         tools (#'native/provider-result-messages @asked)]
 
                      (expect finished? output)
                      (expect (= 0 exit) output)

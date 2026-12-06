@@ -78,6 +78,28 @@
                 (expect (= :client_extension_conflict code)))))))))
 
 (defdescribe
+  package-callable-contract
+  (it "keeps the tool return type in the contract sent to the session"
+      (let [returns {"kind" "record" "name" "Pages" "sequence_field" "items"
+                     "fields" [{"name" "items" "required" true "has_default" false
+                                "default_is_none" false
+                                "type" {"kind" "generic" "name" "list"
+                                        "arguments" [{"kind" "scalar" "name" "str"}]}}]}
+            contract {"version" 1 "name" "pages" "tag" "observation"
+                      "description" "Read pages." "signature" "()" "parameters" []
+                      "returns" returns}
+            spec (#'worker/registry-spec
+                   {:origin :discovered
+                    :contract {"name" "fixture" "description" "A fixture."
+                               "tools" [{"id" "pages" "doc" "Read pages." "parameters" []
+                                         "result" true "contract" contract}]}})
+            tool (first (extension/ext-symbols spec))
+            binding (catalog/session-binding (assoc spec ::catalog/package true) tool
+                                             (extension/sandbox-binding spec 'pages) identity)]
+        (expect (document/valid? "symbol" "callable" contract))
+        (expect (= returns (get-in binding [:public-contract "returns"]))))))
+
+(defdescribe
   loose-discovery
   (it "does not let the declaration select a different runtime"
       (let [contract {"contract_version" 2 "runtime" "other" "name" "greeting"
