@@ -64,17 +64,33 @@
     (fail! :runtime/protocol (str "Invalid runtime protocol frame: " definition ".")))
   value)
 
-(defn- read-frame!
-  [^InputStream in]
-  (let [out (ByteArrayOutputStream.)]
-    (loop []
+(def ^:private ^:const frame-chunk 8192)
 
-      (let [b (.read in)]
-        (cond (= -1 b) (fail! :runtime/stopped "The runtime worker closed its control connection.")
-              (= 10 b) (packages/read-object! (.toByteArray out) "Invalid runtime protocol JSON.")
-              (= frame-limit (.size out)) (fail! :runtime/protocol
-                                                 "The runtime frame exceeds the byte limit.")
-              :else (do (.write out b) (recur)))))))
+(defn- newline-index
+  ^long [^bytes chunk ^long n]
+  (loop [i 0] (cond (= i n) -1 (= 10 (aget chunk i)) i :else (recur (inc i)))))
+
+(defn- read-frame!
+  "Read one newline-terminated frame. It reads in chunks and puts back the bytes after the newline,
+  so a frame near the byte limit does not cost one read call per byte."
+  [^BufferedInputStream in]
+  (let [out (ByteArrayOutputStream.)
+        chunk (byte-array frame-chunk)
+        too-large! #(fail! :runtime/protocol "The runtime frame exceeds the byte limit.")]
+    (loop []
+      (.mark in frame-chunk)
+      (let [n (.read in chunk 0 frame-chunk)]
+        (when (= -1 n) (fail! :runtime/stopped "The runtime worker closed its control connection."))
+        (let [i (newline-index chunk n)]
+          (if (neg? i)
+            (do (when (> (+ (.size out) n) (long frame-limit)) (too-large!))
+                (.write out chunk 0 n)
+                (recur))
+            (do (when (> (+ (.size out) i) (long frame-limit)) (too-large!))
+                (.reset in)
+                (.readNBytes in chunk 0 (inc i))
+                (.write out chunk 0 i)
+                (packages/read-object! (.toByteArray out) "Invalid runtime protocol JSON."))))))))
 
 (defn- send!
   [{:keys [^SocketChannel socket write-lock]} definition frame]
