@@ -158,6 +158,7 @@ pub struct Terminal {
     output: Receiver<io::Result<Vec<u8>>>,
     child: Box<dyn Child + Send + Sync>,
     raw: Option<io::BufWriter<std::fs::File>>,
+    closed: bool,
     last_output: Instant,
 }
 
@@ -211,6 +212,7 @@ impl Terminal {
             output,
             child,
             raw: None,
+            closed: false,
             last_output: Instant::now(),
         })
     }
@@ -253,6 +255,16 @@ impl Terminal {
     }
 
     fn recv(&mut self, until: Instant) -> Result<bool> {
+        let received = self.read_output(until)?;
+        ensure!(
+            !self.closed,
+            "PTY closed (child status: {:?})",
+            self.child.try_wait()?
+        );
+        Ok(received)
+    }
+
+    fn read_output(&mut self, until: Instant) -> Result<bool> {
         match self
             .output
             .recv_timeout(until.saturating_duration_since(Instant::now()))
@@ -269,7 +281,29 @@ impl Terminal {
             }
             Err(RecvTimeoutError::Timeout) => Ok(false),
             Ok(Err(err)) if err.raw_os_error() != Some(5) => Err(err).context("read PTY"),
-            _ => bail!("PTY closed (child status: {:?})", self.child.try_wait()?),
+            _ => {
+                self.closed = true;
+                Ok(false)
+            }
+        }
+    }
+
+    pub fn wait_exit(&mut self, code: u32, timeout: Duration) -> Result<()> {
+        let until = Instant::now() + timeout;
+        loop {
+            if self.closed {
+                if let Some(status) = self.child.try_wait()? {
+                    ensure!(
+                        status.exit_code() == code,
+                        "expected exit {code}, got {status}"
+                    );
+                    return Ok(());
+                }
+                thread::sleep(Duration::from_millis(5));
+            } else {
+                self.read_output(until)?;
+            }
+            ensure!(Instant::now() < until, "child did not exit in {timeout:?}");
         }
     }
 

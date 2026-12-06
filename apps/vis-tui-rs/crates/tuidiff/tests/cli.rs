@@ -243,3 +243,28 @@ fn captures_a_pty_twice_and_reports_real_cell_differences() {
             .contains("row 2 col 7")
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn checks_child_status_and_drains_output_after_exit() {
+    let scratch = Scratch::new();
+    let script = scratch.0.join("exit.tuid");
+    let raw = scratch.0.join("exit.raw");
+    fs::write(&script, "wait-exit 2 5000\n").unwrap();
+    let output = cli()
+        .args(["run", "--cols", "30", "--rows", "5", "--script"])
+        .arg(&script)
+        .arg("--out")
+        .arg(&scratch.0)
+        .arg("--raw")
+        .arg(&raw)
+        .args(["--", "sh", "-c", "printf 'last output'; exit 2"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(fs::read(raw).unwrap(), b"last output");
+}

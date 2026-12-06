@@ -12,6 +12,7 @@ use std::{
 enum Step {
     WaitText(String, Duration),
     WaitIdle(Duration),
+    WaitExit(u32, Duration),
     Keys(Vec<String>),
     Paste(String),
     Send(Vec<u8>),
@@ -37,6 +38,7 @@ fn step(fields: &[&str]) -> Result<Step> {
         ["wait-text", text] => Step::WaitText((*text).to_owned(), Duration::from_secs(60)),
         ["wait-text", text, timeout] => Step::WaitText((*text).to_owned(), duration(timeout)?),
         ["wait-idle", ms] => Step::WaitIdle(duration(ms)?),
+        ["wait-exit", code, ms] => Step::WaitExit(code.parse()?, duration(ms)?),
         ["keys", more @ ..] if !more.is_empty() => {
             Step::Keys(more.iter().map(|s| (*s).into()).collect())
         }
@@ -98,7 +100,19 @@ impl Script {
             .with_context(|| format!("{}:{}", path.display(), index + 1))?;
             steps.push((index + 1, next));
         }
-        ensure!(!snaps.is_empty(), "{} has no snapshots", path.display());
+        let exits = matches!(steps.last(), Some((_, Step::WaitExit(..))));
+        ensure!(
+            !snaps.is_empty() || exits,
+            "{} has no snapshots or exit check",
+            path.display()
+        );
+        ensure!(
+            !steps
+                .iter()
+                .take(steps.len().saturating_sub(1))
+                .any(|(_, step)| matches!(step, Step::WaitExit(..))),
+            "wait-exit must be the final step"
+        );
         Ok(Self {
             path: path.to_owned(),
             steps,
@@ -111,6 +125,7 @@ impl Script {
             let result = match step {
                 Step::WaitText(text, timeout) => terminal.wait_text(text, *timeout),
                 Step::WaitIdle(quiet) => terminal.wait_idle(*quiet),
+                Step::WaitExit(code, timeout) => terminal.wait_exit(*code, *timeout),
                 Step::Keys(keys) => terminal.keys(keys),
                 Step::Paste(text) => terminal.paste(text),
                 Step::Send(bytes) => terminal.send(bytes),
