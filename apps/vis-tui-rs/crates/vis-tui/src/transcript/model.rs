@@ -34,7 +34,8 @@ pub(super) fn duration(ms: u64) -> String {
     if ms < 1000 {
         format!("{ms}ms")
     } else if ms < 60_000 {
-        format!("{:.1}s", ms as f64 / 1000.0)
+        let tenths = (ms + 50) / 100;
+        format!("{}.{}s", tenths / 10, tenths % 10)
     } else if ms < 3_600_000 {
         format!("{}m {}s", ms / 60_000, ms / 1000 % 60)
     } else {

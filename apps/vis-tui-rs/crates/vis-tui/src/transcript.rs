@@ -1,14 +1,12 @@
 //! Transcript layout, rendering and local interactions. State owns gateway ingress.
 
-// The skeleton still declares this as a binary-only module. The shell's library
-// exposes the public API when feature slots replace the skeleton draw adapter.
-#![allow(dead_code)]
-
 mod activity;
 mod bubble;
+mod document;
 mod find;
 mod model;
 mod paint;
+mod projection;
 mod prose;
 pub mod rich;
 mod scroll;
@@ -26,15 +24,15 @@ use ratatui::{
     Frame,
     buffer::Buffer,
     layout::{Position, Rect},
-    style::{Modifier, Style},
-    widgets::Paragraph,
+    style::Modifier,
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
 use vis_tui_theme::Palette;
 use vis_tui_wire::model::Session;
 
-use crate::{state::App, view::label};
+use crate::state::{App, SessionState};
+use document::Document;
 use model::{list, text};
 use paint::{PAPER, Painter, Row};
 use selection::take_columns;
@@ -287,8 +285,11 @@ pub enum Effect {
 #[derive(Default)]
 pub struct TranscriptState {
     messages: Vec<Bubble>,
-    offsets: Vec<usize>,
-    lines: Vec<Row>,
+    lines: Document,
+    session: Option<(String, u64)>,
+    pub time_offset: Option<time::UtcOffset>,
+    pub show_thinking: bool,
+    reading_older: bool,
     cols: usize,
     rows: usize,
     answer_band: bool,
@@ -321,55 +322,109 @@ impl TranscriptState {
         let (lo, hi) = selection.ordered();
         let start = lo.row.min(self.lines.len());
         let end = hi.row.saturating_add(1).min(self.lines.len());
-        let text = self.lines[start..end]
-            .iter()
-            .enumerate()
+        let text = self
+            .lines
+            .window(start..end)
             .filter_map(|(i, row)| {
-                let range = selection.range(start + i, self.cols.saturating_sub(4))?;
+                let range = selection.range(i, self.cols.saturating_sub(4))?;
                 Some(take_columns(&row.text(), range.start, range.end))
             })
             .collect::<Vec<_>>()
             .join("\n");
         Some(clean_copied_text(&text))
     }
-    fn relayout(&mut self) {
-        self.lines.clear();
-        self.offsets.clear();
-        for bubble in &self.messages {
-            self.offsets.push(self.lines.len());
-            if self.cols > 4 {
-                self.lines.extend(bubble::layout(
-                    bubble,
-                    self.cols - 4,
-                    &self.folds,
-                    self.answer_band,
-                ));
+    fn layout(&mut self, replacement: Option<Vec<Bubble>>, preserve_anchor: bool) {
+        let bottom = self.bottom();
+        let shown = self.scroll.displayed(bottom);
+        let anchor = (preserve_anchor
+            && (!self.scroll.following() || self.scroll.animating(bottom)))
+        .then(|| self.lines.bubble_at(shown))
+        .flatten()
+        .and_then(|(i, relative)| Some((self.messages.get(i)?.id.clone(), relative)));
+        let old = replacement.map(|bubbles| std::mem::replace(&mut self.messages, bubbles));
+        self.lines.rebuild(
+            old.as_deref().unwrap_or_default(),
+            &self.messages,
+            self.cols,
+            &self.folds,
+            self.answer_band,
+        );
+        if self.find.active {
+            self.find.recompute(self.lines.rows());
+        }
+        if let Some((id, relative)) = anchor
+            && let Some(i) = self.messages.iter().position(|b| b.id == id)
+            && let Some(start) = self.lines.start(i)
+        {
+            let last = self
+                .lines
+                .start(i + 1)
+                .unwrap_or_else(|| self.lines.len())
+                .saturating_sub(1);
+            let new = (start + relative).min(last).min(self.bottom());
+            if new != shown {
+                self.scroll.reanchor(new, new as isize - shown as isize);
             }
         }
-        if self.find.active {
-            self.find.recompute(&self.lines);
-        }
     }
-    fn anchored_layout(&mut self) {
-        let shown = self.scroll.displayed(self.bottom());
-        let i = self
-            .offsets
-            .partition_point(|at| *at <= shown)
-            .saturating_sub(1);
-        let old = self.offsets.get(i).copied();
-        self.relayout();
-        if let Some((old, new)) = old
-            .zip(self.offsets.get(i).copied())
-            .filter(|(o, n)| o != n)
-            && (!self.scroll.following() || self.scroll.animating(self.bottom()))
-        {
-            let delta = new as isize - old as isize;
-            self.scroll
-                .reanchor(shown.saturating_add_signed(delta), delta);
+    /// Per-tab projection from the session reducer. Keep one state for a tab to preserve scroll and folds.
+    pub fn sync(&mut self, session: &SessionState) -> Vec<Effect> {
+        let changed_session = self
+            .session
+            .as_ref()
+            .is_none_or(|(id, epoch)| id != &session.id || *epoch != session.epoch);
+        if changed_session {
+            *self = Self {
+                session: Some((session.id.clone(), session.epoch)),
+                cols: self.cols,
+                rows: self.rows,
+                answer_band: self.answer_band,
+                time_offset: self.time_offset,
+                show_thinking: self.show_thinking,
+                ..Self::default()
+            };
+        }
+        let bubbles = projection::session_bubbles(
+            session,
+            self.time_offset.unwrap_or(time::UtcOffset::UTC),
+            self.show_thinking,
+        );
+        let previous = self.messages.first().map(|b| b.id.as_str());
+        let added = previous
+            .and_then(|id| bubbles.iter().position(|b| b.id == id))
+            .unwrap_or_default();
+        let read_finished = self.reading_older && !session.reading_older;
+        self.reading_older = session.reading_older;
+        if added > 0 {
+            let old = self.messages.len();
+            self.layout(Some(bubbles), false);
+            let delta = self.lines.start(added).unwrap_or(self.lines.len());
+            if old != 0 {
+                self.apply_prepend(delta);
+            }
+            self.read_in_flight = session.reading_older;
+        } else if self.messages != bubbles {
+            self.layout(Some(bubbles), true);
+        }
+        if read_finished && added == 0 {
+            self.read_in_flight = false;
+            self.scroll.no_older();
+        }
+        self.has_older = session.has_older;
+        if !self.has_older {
+            self.scroll.no_older();
+        }
+        self.older().into_iter().collect()
+    }
+    fn apply_prepend(&mut self, delta: usize) {
+        self.scroll.prepend(delta);
+        if let Some(selection) = self.selection.as_mut() {
+            selection.anchor.row = selection.anchor.row.saturating_add(delta);
+            selection.focus.row = selection.focus.row.saturating_add(delta);
         }
     }
     fn older(&mut self) -> Option<Effect> {
-        if !self.has_older || self.read_in_flight || !self.scroll.waiting() {
+        if !self.has_older || self.read_in_flight || self.reading_older || !self.scroll.waiting() {
             return None;
         }
         // A wire turn may have up to two bubbles; remove the UI-only role suffix.
@@ -384,7 +439,7 @@ impl TranscriptState {
             FindAction::Case => {
                 self.find.case_sensitive = !self.find.case_sensitive;
                 self.find.index = 0;
-                self.find.recompute(&self.lines);
+                self.find.recompute(self.lines.rows());
             }
             FindAction::Previous if !self.find.matches.is_empty() => {
                 self.find.index =
@@ -415,35 +470,24 @@ pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
     let mut effects = Vec::new();
     match msg {
         TranscriptMsg::Replace { bubbles, has_older } => {
-            state.messages = bubbles;
             state.has_older = has_older;
             state.read_in_flight = false;
             if !has_older {
                 state.scroll.no_older();
             }
-            state.anchored_layout();
+            state.layout(Some(bubbles), true);
         }
         TranscriptMsg::Prepend {
             mut bubbles,
             has_older,
         } => {
-            let old_count = state.messages.len();
             let added = bubbles.len();
-            bubbles.append(&mut state.messages);
-            state.messages = bubbles;
+            bubbles.extend_from_slice(&state.messages);
             state.has_older = has_older;
             state.read_in_flight = false;
-            state.relayout();
-            let delta = if old_count == 0 {
-                state.line_count()
-            } else {
-                state.offsets[added]
-            };
-            state.scroll.prepend(delta);
-            if let Some(selection) = state.selection.as_mut() {
-                selection.anchor.row += delta;
-                selection.focus.row += delta;
-            }
+            state.layout(Some(bubbles), false);
+            let delta = state.lines.start(added).unwrap_or(state.lines.len());
+            state.apply_prepend(delta);
             if !has_older {
                 state.scroll.no_older();
             }
@@ -456,7 +500,7 @@ pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
             if columns != state.cols || answer_band != state.answer_band {
                 state.cols = columns;
                 state.answer_band = answer_band;
-                state.anchored_layout();
+                state.layout(None, true);
             }
             if state.rows != rows {
                 state.rows = rows;
@@ -476,16 +520,16 @@ pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
         TranscriptMsg::Settle => state.scroll.settle(),
         TranscriptMsg::SetAll(value) => {
             state.folds.set_all(value);
-            state.anchored_layout();
+            state.layout(None, true);
         }
         TranscriptMsg::OpenFind => {
             state.find.active = true;
-            state.find.recompute(&state.lines);
+            state.find.recompute(state.lines.rows());
         }
         TranscriptMsg::FindQuery(query) => {
             state.find.query = query;
             state.find.index = 0;
-            state.find.recompute(&state.lines);
+            state.find.recompute(state.lines.rows());
             state.reveal_match();
         }
         TranscriptMsg::Find(action) => state.find_move(action),
@@ -527,7 +571,7 @@ pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
             Target::Toggle(key) => {
                 let value = !state.folds.open(&key, false);
                 state.folds.set(key, value);
-                state.anchored_layout();
+                state.layout(None, true);
             }
             Target::Copy(text) => effects.push(Effect::Copy(clean_copied_text(&text))),
             Target::Link { url, user } => effects.push(Effect::OpenLink { url, user }),
@@ -552,7 +596,7 @@ pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
 
 fn visible(state: &TranscriptState) -> impl Iterator<Item = (usize, &Row)> {
     let top = state.scroll.displayed(state.bottom());
-    state.lines.iter().enumerate().skip(top).take(state.rows)
+    state.lines.window(top..top.saturating_add(state.rows))
 }
 
 pub fn render(area: Rect, buffer: &mut Buffer, state: &TranscriptState, palette: &dyn Palette) {
@@ -635,19 +679,25 @@ pub fn hits(area: Rect, state: &TranscriptState) -> Vec<Hit> {
             target: Target::Latest,
         });
     }
+    hits.extend(find::hits(area, &state.find));
     hits
 }
 
 pub fn draw(frame: &mut Frame<'_>, area: Rect, app: &App, session: &Session) {
-    frame.render_widget(
-        Paragraph::new(format!(
-            "{}\n{} turns",
-            label(session.title.as_deref().unwrap_or(&session.id)),
-            session.turn_count
-        ))
-        .style(Style::default().fg(app.theme().color("text-fg"))),
-        area,
+    let palette = app.theme();
+    let mut state = TranscriptState::default();
+    update(
+        &mut state,
+        TranscriptMsg::Resize {
+            columns: area.width.into(),
+            rows: area.height.into(),
+            answer_band: palette.color("answer-bg") != palette.color("terminal-bg"),
+        },
     );
+    if let Some(session) = app.session(&session.id) {
+        state.sync(session);
+    }
+    render(area, frame.buffer_mut(), &state, palette);
 }
 
 #[cfg(test)]
