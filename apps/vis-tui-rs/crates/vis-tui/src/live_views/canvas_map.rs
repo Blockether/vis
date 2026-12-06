@@ -1,12 +1,14 @@
 //! Card hierarchy and viewport math shared by live views and apps.
 use super::{
-    layout::{self, Control, DEFAULT_FG, HINT, KEY, Row},
+    Pane,
+    layout::{self, Control, DEFAULT_FG, HINT, Row, Segment, flat, ink},
     model::{flag, items, text},
-    paint::{B, NO},
+    paint::{B, I, NO},
     schema,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+use vis_tui_width::{width, word_wrap};
 
 /// Card reading order and indentation, without links through cyclic parents.
 pub fn card_order(node: &Value) -> Vec<(&Value, usize)> {
@@ -93,54 +95,308 @@ impl Camera {
     }
 }
 
-pub fn rows(node: &Value, id: &str, cols: usize) -> Vec<Row> {
+const STEP_MS: i64 = 100;
+
+fn motion(value: &Value, edge: bool) -> Option<&str> {
+    if edge && !flag(&value["is_active"]) {
+        return None;
+    }
+    let modes = schema::definition(if edge {
+        "canvas_edge_animation"
+    } else {
+        "canvas_animation"
+    });
+    let mode = text(&value["animation"]);
+    if items(&modes["enum"]).iter().any(|v| v == mode) {
+        Some(mode)
+    } else if edge {
+        modes["default"].as_str()
+    } else {
+        None
+    }
+}
+
+fn marker(mode: &str, now: i64) -> &'static str {
+    let s = ((now / STEP_MS).rem_euclid(10)) as usize;
+    match mode {
+        "dot" => ["·", "•", "○", "•", "·"][s % 5],
+        "flow" => ["·", "▸", "▹", "▸", "·"][s % 5],
+        "dash" => ["·", "–", "–", "·", "·"][s % 5],
+        "glow" => {
+            if (3..7).contains(&s) {
+                "◆"
+            } else {
+                "◇"
+            }
+        }
+        "bounce" => {
+            if (4..7).contains(&s) {
+                "˙"
+            } else {
+                "·"
+            }
+        }
+        "shake" => {
+            if (4..7).contains(&s) {
+                "◦"
+            } else {
+                "·"
+            }
+        }
+        _ => {
+            if (2..7).contains(&s) {
+                "•"
+            } else {
+                "·"
+            }
+        }
+    }
+}
+
+fn edge_glyph(edge: &Value) -> &'static str {
+    let defaults = &schema::definition("canvas_edge")["properties"];
+    let marked = |key| {
+        edge[key]
+            .as_str()
+            .or_else(|| defaults[key]["default"].as_str())
+            != Some("none")
+    };
+    match (marked("start_mark"), marked("end_mark")) {
+        (true, true) => "↔",
+        (true, false) => "→",
+        (false, true) => "←",
+        _ => "—",
+    }
+}
+
+fn details(card: &Value) -> Vec<String> {
     let mut out = vec![];
-    for (card, depth) in card_order(node) {
-        let key = text(&card["id"]);
-        let selected = items(&node["selected_ids"])
-            .first()
-            .is_some_and(|s| s == key);
-        let indent = 2 * depth;
-        let title = layout::flat(&card["title"]);
-        let m = if selected {
-            "▾ "
-        } else if card["kind"] == "frame" {
-            "□ "
+    if card["kind"] == "shape"
+        && let Some(shape) = card["shape"].as_str()
+    {
+        out.push(shape.into());
+    }
+    if let Some(value) = card["progress"].as_f64() {
+        out.push(format!("{}%", (100. * value).round() as i64));
+    }
+    if let Some(p) = card.get("picture") {
+        out.push(format!("Picture: {}", flat(&p["alt"])));
+    }
+    if let Some(m) = card.get("media") {
+        out.push(format!("{}: {}", text(&m["kind"]), flat(&m["alt"])));
+        if let Some(url) = m["url"].as_str() {
+            out.push(url.into());
+        }
+    }
+    if let Some(caption) = card.get("caption") {
+        out.push(flat(caption));
+    }
+    out
+}
+
+struct CardRows<'a> {
+    id: &'a str,
+    card: &'a Value,
+    cols: usize,
+    indent: usize,
+    rows: Vec<Row>,
+}
+impl CardRows<'_> {
+    fn push(&mut self, segments: Vec<Segment>) {
+        let mut row = layout::plain(self.id, "", DEFAULT_FG, NO).with_item(text(&self.card["id"]));
+        row.segments = layout::cut(segments, self.cols);
+        self.rows.push(row);
+    }
+    fn body_cols(&self) -> usize {
+        self.cols.saturating_sub(self.indent + 2).max(1)
+    }
+    fn body(&mut self, runs: Vec<Segment>) {
+        let pad = ink(" ".repeat(self.indent + 2), DEFAULT_FG, NO);
+        self.push(std::iter::once(pad).chain(runs).collect());
+    }
+    fn hint(&mut self, detail: &str) {
+        for line in word_wrap(detail, self.body_cols()) {
+            self.body(vec![ink(line, HINT, NO)]);
+        }
+    }
+    fn markdown(&mut self, text: &str) {
+        if !text.trim().is_empty() {
+            for runs in
+                layout::markdown_lines(text, self.body_cols().saturating_sub(4), DEFAULT_FG, NO)
+            {
+                self.body(runs);
+            }
+        }
+    }
+    fn head(&mut self, is_bold: bool, now: i64) {
+        let card = self.card;
+        let role = layout::tone(&card["tone"], DEFAULT_FG);
+        let glyph_role = layout::tone(&card["tone"], HINT);
+        let flags = if is_bold { B } else { NO };
+        let pad = ink(" ".repeat(self.indent), DEFAULT_FG, NO);
+        let prefix = if let Some(mode) = motion(card, false) {
+            vec![
+                pad,
+                ink(marker(mode, now), glyph_role, flags),
+                ink(" ", DEFAULT_FG, NO),
+            ]
         } else {
-            "  "
+            vec![
+                pad,
+                ink(
+                    format!("{} ", layout::glyph(&card["tone"], "•")),
+                    glyph_role,
+                    flags,
+                ),
+            ]
         };
-        let mut r = layout::plain(
-            id,
-            format!("{m}{}", if title.is_empty() { key } else { &title }),
-            if selected { KEY } else { DEFAULT_FG },
-            if selected { B } else { NO },
+        let title = format!(
+            "{} · {}",
+            flat(&card["title"]),
+            card["kind"].as_str().unwrap_or("card")
+        );
+        let mut tail = vec![];
+        if let Some(meta) = card.get("meta") {
+            tail.push(format!(" — {}", flat(meta)));
+        }
+        if !items(&card["badges"]).is_empty() {
+            tail.push(format!(
+                " [{}]",
+                items(&card["badges"])
+                    .iter()
+                    .map(flat)
+                    .collect::<Vec<_>>()
+                    .join("] [")
+            ));
+        }
+        if self.indent + 2 + width(&title) + tail.iter().map(|s| width(s)).sum::<usize>()
+            <= self.cols
+        {
+            self.push(
+                prefix
+                    .into_iter()
+                    .chain([ink(title, role, flags)])
+                    .chain(tail.into_iter().map(|s| ink(s, HINT, NO)))
+                    .collect(),
+            );
+        } else {
+            let lines = word_wrap(&title, self.body_cols());
+            for (i, line) in lines.into_iter().enumerate() {
+                let run = ink(line, role, flags);
+                if i == 0 {
+                    self.push(prefix.iter().cloned().chain([run]).collect());
+                } else {
+                    self.body(vec![run]);
+                }
+            }
+            for text in tail {
+                self.hint(&text);
+            }
+        }
+    }
+    fn edge(&mut self, edge: &Value, title: &str, now: i64) {
+        let mode = motion(edge, true);
+        let mut label = format!("{} {title}", edge_glyph(edge));
+        if let Some(hint) = edge.get("label") {
+            label.push_str(&format!(" ({})", flat(hint)));
+        }
+        for (i, line) in word_wrap(
+            &label,
+            self.body_cols()
+                .saturating_sub(usize::from(mode.is_some()))
+                .max(1),
         )
-        .with_item(key);
-        r.indent = indent;
-        if flag(&node["is_selectable"]) {
-            r.control = Some(Control::Select {
+        .into_iter()
+        .enumerate()
+        {
+            let text = if let Some(mode) = mode.filter(|_| i == 0) {
+                format!("{}{line}", marker(mode, now))
+            } else {
+                line
+            };
+            self.body(vec![ink(text, HINT, NO)]);
+        }
+    }
+    fn thread(&mut self, thread: &Value) {
+        self.hint(if flag(&thread["is_resolved"]) {
+            "Resolved thread"
+        } else {
+            "Open thread"
+        });
+        for msg in items(&thread["messages"]) {
+            let author = msg["author"]["name"]
+                .as_str()
+                .unwrap_or_else(|| text(&msg["author"]["kind"]));
+            self.hint(&format!("{author}:"));
+            self.markdown(text(&msg["body"]));
+        }
+        if let Some(draft) = thread["draft"].as_str() {
+            self.hint(&format!("Draft: {}", flat(&Value::String(draft.into()))));
+        }
+    }
+}
+
+pub fn rows(node: &Value, id: &str, cols: usize) -> Vec<Row> {
+    layout_rows(&Pane::default(), node, id, cols, 0)
+}
+
+pub(super) fn layout_rows(pane: &Pane, node: &Value, id: &str, cols: usize, now: i64) -> Vec<Row> {
+    let ordered = card_order(node);
+    if ordered.is_empty() {
+        return vec![layout::plain(id, "no cards yet", HINT, I)];
+    }
+    let n = if pane.expanded.contains(id) {
+        ordered.len()
+    } else {
+        ordered.len().min(layout::NODE_WINDOW)
+    };
+    let titles: BTreeMap<_, _> = items(&node["cards"])
+        .iter()
+        .map(|card| (text(&card["id"]), flat(&card["title"])))
+        .collect();
+    let mut out = Vec::new();
+    for &(card, depth) in &ordered[..n] {
+        let key = text(&card["id"]);
+        let selected = items(&node["selected_ids"]).iter().any(|s| s == key);
+        let fresh = pane.fresh_items.get(id).is_some_and(|s| s.contains(key));
+        let mut rows = CardRows {
+            id,
+            card,
+            cols,
+            indent: (2 * depth).min(cols / 3),
+            rows: Vec::new(),
+        };
+        rows.head(selected || fresh, now);
+        if flag(&node["is_selectable"])
+            && pane.settlement.is_none()
+            && let Some(row) = rows.rows.first_mut()
+        {
+            row.control = Some(Control::Select {
                 node: id.into(),
                 item: key.into(),
             });
         }
-        out.push(r);
-        if selected {
-            for runs in layout::markdown_lines(
-                text(&card["text"]),
-                cols.saturating_sub(indent + 2),
-                HINT,
-                NO,
-            ) {
-                out.push(
-                    Row {
-                        indent: indent + 2,
-                        segments: runs,
-                        ..layout::plain(id, "", DEFAULT_FG, NO)
-                    }
-                    .with_item(key),
-                );
+        rows.markdown(text(&card["text"]));
+        for detail in details(card) {
+            rows.hint(&detail);
+        }
+        for edge in items(&card["edges"]) {
+            if edge["line"] != "none"
+                && let Some(title) = titles.get(text(&edge["from"]))
+            {
+                rows.edge(edge, title, now);
             }
         }
+        for thread in items(&node["threads"])
+            .iter()
+            .filter(|t| t["item_id"] == key)
+        {
+            rows.thread(thread);
+        }
+        out.extend(rows.rows);
+    }
+    if n < ordered.len() {
+        out.push(layout::more(id, ordered.len() - n, "card"));
     }
     out
 }

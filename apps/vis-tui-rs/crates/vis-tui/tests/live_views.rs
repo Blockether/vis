@@ -142,6 +142,10 @@ fn run_grids(report: bool) {
                 "panel-96",
                 "primitives-44",
                 "primitives-96",
+                "canvas-44",
+                "canvas-96",
+                "picture-44",
+                "picture-96",
                 "recorded-44",
                 "recorded-96",
                 "inline-44",
@@ -311,6 +315,91 @@ fn width_matches_lanterna_on_the_live_corpus() {
 }
 
 #[test]
+fn canvas_keeps_nested_details_and_moves_marks_without_changing_row_widths() {
+    let mut pane = Pane::opened(json!({"id":"v", "nodes":[{
+        "id":"g","type":"canvas","cards":[
+            {"id":"comment","title":"Review","parent":"frame","caption":"Ready to ship","progress":0.25,
+             "picture":{"alt":"Layout"},"media":{"kind":"audio","url":"https://example.com/a","alt":"Notes"},
+             "edges":[{"from":"frame","line":"none","label":"Hidden"},{"from":"frame","label":"Shown","is_active":true,"animation":"dot"}]},
+            {"id":"frame","title":"Group","kind":"frame"},
+            {"id":"a","title":"Cycle A","kind":"frame","parent":"b"},
+            {"id":"b","title":"Cycle B","kind":"frame","parent":"a"},
+            {"id":"missing","title":"Unknown parent","kind":"note","parent":"absent"}
+        ],
+        "threads":[{"id":"review","item_id":"comment","is_resolved":true,"draft":"Saved text",
+          "messages":[{"author":{"name":"Ada"},"body":"Check the layout"}]}]
+    }]}));
+    let plan = live_views::layout::plan(&pane, 32, 1000);
+    let mut ids = plan
+        .rows
+        .iter()
+        .filter_map(|row| row.anchor.as_ref()?.item_id.as_deref())
+        .collect::<Vec<_>>();
+    ids.dedup();
+    assert_eq!(ids, ["frame", "comment", "a", "b", "missing"]);
+    let comment = plan
+        .rows
+        .iter()
+        .filter(|row| {
+            row.anchor
+                .as_ref()
+                .is_some_and(|a| a.item_id.as_deref() == Some("comment"))
+        })
+        .map(live_views::layout::Row::text)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(comment.starts_with("  "));
+    for detail in [
+        "Ada",
+        "Resolved thread",
+        "Ready to ship",
+        "Check the layout",
+        "Draft: Saved text",
+        "25%",
+        "Layout",
+        "audio",
+        "https://example.com/a",
+        "Notes",
+        "Shown",
+    ] {
+        assert!(comment.contains(detail), "Missing {detail}");
+    }
+    assert!(!comment.contains("Hidden"));
+    let lines = |p: &Pane, cols, t| {
+        live_views::layout::plan(p, cols, t)
+            .rows
+            .iter()
+            .map(live_views::layout::Row::text)
+            .collect::<Vec<_>>()
+    };
+    for cols in [20, 32, 40, 60, 80, 120, 200] {
+        let at = lines(&pane, cols, 1000);
+        assert_eq!(at, lines(&pane, cols, 1099));
+        let later = lines(&pane, cols, 1200);
+        assert_ne!(at, later);
+        let widths = |ls: &[String]| {
+            ls.iter()
+                .map(|s| vis_tui_width::width(s))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(widths(&at), widths(&later));
+        assert!(widths(&at).iter().all(|w| *w <= cols));
+    }
+    let selected = plan
+        .rows
+        .iter()
+        .position(|row| row.text().contains("Check the layout"))
+        .unwrap();
+    pane.following = false;
+    pane.measured(&plan, selected, 1);
+    pane.view["nodes"][0]["cards"][1]["text"] = json!("A note above the thread.");
+    let revised = live_views::layout::plan(&pane, 32, 1000);
+    let offset = pane.offset_for(&revised, 1);
+    assert_eq!(offset, selected + 1);
+    assert!(revised.rows[offset].text().contains("Check the layout"));
+}
+
+#[test]
 fn accepted_thread_updates_and_canvas_remove() {
     let mut pane = Pane::opened(json!({"id":"v", "seq":0, "nodes":[
         {"id":"diff", "type":"diff"},
@@ -409,7 +498,10 @@ fn patch_materializer_report() {
         let actual = items(&case["expect"]["at"])
             .iter()
             .fold(&pane.view, |v, part| {
-                if let Some(i) = part.as_u64() {
+                if let Some(i) = part
+                    .as_u64()
+                    .or_else(|| v.is_array().then(|| text(part).parse().ok()).flatten())
+                {
                     &v[i as usize]
                 } else {
                     &v[text(part)]

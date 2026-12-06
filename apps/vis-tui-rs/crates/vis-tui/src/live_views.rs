@@ -56,6 +56,7 @@ pub struct Pane {
     pub fresh_nodes: BTreeSet<String>,
     pub fresh_items: BTreeMap<String, BTreeSet<String>>,
     pub anchor: Option<layout::Anchor>,
+    pub anchor_line: usize,
     pub total: usize,
     pub visible: usize,
     pub stop: Option<String>,
@@ -299,6 +300,13 @@ impl Pane {
             plan.rows
                 .iter()
                 .position(|row| row.anchor.as_ref() == Some(a))
+                .map(|first| {
+                    let same = plan.rows[first..]
+                        .iter()
+                        .take_while(|r| r.anchor.as_ref() == Some(a))
+                        .count();
+                    first + self.anchor_line.min(same.saturating_sub(1))
+                })
                 .or_else(|| {
                     plan.rows
                         .iter()
@@ -313,6 +321,13 @@ impl Pane {
         self.visible = visible;
         self.total = plan.rows.len();
         self.anchor = plan.rows.get(offset).and_then(|r| r.anchor.clone());
+        self.anchor_line = self.anchor.as_ref().map_or(0, |anchor| {
+            plan.rows[..offset]
+                .iter()
+                .rev()
+                .take_while(|r| r.anchor.as_ref() == Some(anchor))
+                .count()
+        });
         self.widths.extend(plan.widths.clone());
     }
 }
