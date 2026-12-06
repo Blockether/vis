@@ -35,7 +35,7 @@
                        :workspace-id (workspace! store root title)
                        :through-turn-id team
                        :agent (cond-> {:parent_id leader :leader_id leader :team_id team
-                                       :task title :title title :role "subagent" :status status
+                                       :task title :title title :role "implement" :status status
                                        :iteration_budget 8 :iterations_used 0
                                        :checkpoint [] :spawn_key (str "seed-" ordinal)
                                        :spawn_fingerprint (str "seed-" ordinal)}

@@ -274,10 +274,10 @@ The empty, saved session, team, live view, and turn worlds use captures of the
 attach v2 gateway. The fleet and error worlds add events or failures to those
 captures. The replay file uses fixture stream IDs in place of capabilities.
 
-The pinned schema accepts the attach control bodies, results, ready frames, and
-snapshots. Captured `session.detail` frames include agent rows with role
-`subagent`. The pinned role schema rejects those rows. This is a difference
-between the reference gateway and the contract, not a replay change.
+The pinned schema accepts the attach control bodies, results, ready frames,
+snapshots, and session details in these worlds. The team fixture stores the
+contract role `implement`. The session metadata still uses `subagent` to
+identify a child session.
 
 ### Direct submit queued before it starts
 
