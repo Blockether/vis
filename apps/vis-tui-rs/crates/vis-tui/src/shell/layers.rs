@@ -59,7 +59,8 @@ impl Runtime {
         let now = now as i64;
         let sid = app.active_session().map(|session| session.id.clone());
         let notifications = &mut self.team.notifications;
-        notifications.show(sid, now);
+        notifications.show(sid.clone(), now);
+        let mut pushed = false;
         for notice in &app.notices {
             let Some(id) = notice["notice_id"]
                 .as_str()
@@ -72,10 +73,14 @@ impl Runtime {
                 row["id"] = Value::String(id.into());
                 if let Ok(notice) = Notice::from_wire(row) {
                     notifications.push(notice, now);
+                    pushed = true;
                 }
             }
         }
-        notifications.tick(now);
+        if pushed {
+            // Start the newly shown page's clock in the frame that first paints it.
+            notifications.show(sid, now);
+        }
         if let Some(session) = app.active_session() {
             self.sync_live(session, now);
         }

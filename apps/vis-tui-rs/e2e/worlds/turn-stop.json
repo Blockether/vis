@@ -602,22 +602,22 @@
           },
           {
             "at_ms": 190,
-            "after_request": 3,
+            "after_request": 4,
             "data": "id: 7\n"
           },
           {
             "at_ms": 191,
-            "after_request": 3,
+            "after_request": 4,
             "data": "event: turn.queued.deleted\n"
           },
           {
             "at_ms": 192,
-            "after_request": 3,
+            "after_request": 4,
             "data": "data: {\"turn_id\":\"69a4d092-212e-4284-9f02-dae41835fe58\",\"schema\":1,\"seq\":7,\"ts\":1796523807373,\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"type\":\"turn.queued.deleted\"}\n"
           },
           {
             "at_ms": 193,
-            "after_request": 3,
+            "after_request": 4,
             "data": "\n"
           }
         ],
@@ -954,7 +954,8 @@
         ],
         "type": "http",
         "data": "{\"status\":\"deleted\"}"
-      }
+      },
+      "trigger": 4
     },
     {
       "request": {
