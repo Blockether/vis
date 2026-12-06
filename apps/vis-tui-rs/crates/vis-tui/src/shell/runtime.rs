@@ -47,6 +47,7 @@ pub struct Runtime {
     scrollbar_grip: Option<u16>,
     pub(super) transcript_wheel: WheelMomentum,
     pub(super) live_wheel: WheelMomentum,
+    pub(super) dock_wheel: WheelMomentum,
     selection_press: Option<(String, u16, Instant)>,
     selection_line: bool,
     pub team: AgentTeamState,
@@ -226,7 +227,7 @@ impl Runtime {
                 now: now as i64,
                 max_lines: None,
                 chords,
-                axis_marks: &|_| Vec::new(),
+                axis_marks: &crate::live_views::time_axis::axis_marks,
             },
         }
     }

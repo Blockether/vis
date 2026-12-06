@@ -307,6 +307,49 @@ impl Runtime {
         }
     }
 
+    pub fn dock_event(&mut self, app: &App, slot: Slot, event: &Event) -> Option<Input> {
+        if slot != Slot::Dock {
+            return None;
+        }
+        let Event::Mouse(mouse) = event else {
+            return None;
+        };
+        if !matches!(
+            mouse.kind,
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+        ) {
+            return None;
+        }
+        let session = app.active_session()?;
+        let mut input = Input::default();
+        if let Some(delta) = self.dock_wheel.step(mouse.kind, std::time::Instant::now()) {
+            let turn = session
+                .active_turn
+                .as_ref()
+                .and_then(|a| a.turn.id.as_deref());
+            let rows = agent_team::model::dock_rows(&self.agents, turn).len();
+            let before = self
+                .team
+                .docks
+                .get(&session.id)
+                .map_or(0, |dock| dock.offset);
+            agent_team::update(
+                &mut self.team,
+                AgentTeamMsg::ScrollDock {
+                    sid: &session.id,
+                    rows,
+                    delta: delta as isize,
+                },
+            );
+            input.repaint = self
+                .team
+                .docks
+                .get(&session.id)
+                .is_some_and(|dock| dock.offset != before);
+        }
+        Some(input)
+    }
+
     pub fn live_event(&mut self, sid: &str, slot: Slot, event: &Event) -> Option<Input> {
         let state = self.live.get(sid)?;
         if let Event::Mouse(mouse) = event {

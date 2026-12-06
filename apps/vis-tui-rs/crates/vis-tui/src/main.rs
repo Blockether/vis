@@ -311,6 +311,8 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                                 && (host.frame.layout.at(ratatui::layout::Position::new(mouse.column, mouse.row)) != Some(slot))
                                             {
                                                 runtime.transcript_mouse(sid, host.frame.layout.area(slot), *mouse)
+                                            } else if let Some(change) = runtime.dock_event(&app, slot, &event) {
+                                                change
                                             } else if let Some(change) = sid.and_then(|sid| runtime.live_event(sid, slot, &event)) {
                                                 change
                                             } else if slot == Slot::Sidebar {
