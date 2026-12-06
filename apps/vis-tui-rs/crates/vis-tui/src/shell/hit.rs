@@ -15,7 +15,6 @@ pub enum Action {
     InspectAttachment(String),
     Transcript(crate::transcript::Target),
     Dock(crate::agent_team::dock::Action),
-    Queue(crate::composer::queue::Control),
     Background,
     Toast {
         id: String,
@@ -43,6 +42,13 @@ pub enum Action {
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub enum Disclosure {
+    QueueSend {
+        session: String,
+        turn: String,
+    },
+    QueueSendAll {
+        session: String,
+    },
     Details {
         session: String,
         node: String,

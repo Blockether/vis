@@ -1,7 +1,7 @@
 //! Compose terminal chrome and route input through the last complete frame.
 
-pub(crate) mod attachments;
 pub(crate) mod attachment_keys;
+pub(crate) mod attachments;
 pub mod compose;
 pub mod footer;
 mod global_apps;
@@ -16,7 +16,6 @@ pub mod model_keys;
 pub mod paint;
 mod palette;
 pub(crate) mod palette_action;
-pub(crate) mod live_keys;
 pub mod paths;
 mod prefix;
 mod queue;

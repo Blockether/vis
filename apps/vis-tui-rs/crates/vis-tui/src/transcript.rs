@@ -886,7 +886,6 @@ pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
             state.selection = None;
             state.line_selection = None;
         }
-        TranscriptMsg::ClearSelection => state.selection = None,
         TranscriptMsg::SearchActivity { id, query } => {
             let query = query.trim();
             if !query.is_empty() {

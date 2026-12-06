@@ -195,11 +195,6 @@ impl Prompt {
         self.finish(effects, now_ms)
     }
 
-    pub(super) fn accept_attachments(&mut self, items: Vec<Attachment>) -> Input {
-        let effects = composer::update(&mut self.editor, ComposerMsg::AcceptAttachments(items));
-        self.finish(effects, 0)
-    }
-
     pub fn remove(&mut self, id: String, now_ms: u64) -> Input {
         let effects = composer::update(&mut self.editor, ComposerMsg::RemoveAttachment(id));
         self.finish(effects, now_ms)

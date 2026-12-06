@@ -270,7 +270,12 @@ impl Runtime {
             .is_some_and(|app| app.sid == sid && app.state.placement == Placement::Sidebar)
     }
 
-    pub fn session_app_panel_input_counted(&mut self, sid: &str, event: &Event, count: i32) -> Option<Input> {
+    pub fn session_app_panel_input_counted(
+        &mut self,
+        sid: &str,
+        event: &Event,
+        count: i32,
+    ) -> Option<Input> {
         if !self.has_session_app_panel(sid)
             || self.live.get(sid).is_some_and(|live| live.form.is_some())
         {

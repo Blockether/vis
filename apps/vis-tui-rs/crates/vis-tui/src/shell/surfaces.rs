@@ -677,7 +677,9 @@ impl Runtime {
             }
             FeatureReply::ModelKey { sid, result } => self.model_key_reply(app, sid, result),
             FeatureReply::TeamEnabled { sid, enabled } => self.team_key_reply(app, &sid, enabled),
-            FeatureReply::AttachmentIndex(sid, result) => self.show_picture_inspector(app, &sid, result),
+            FeatureReply::AttachmentIndex(sid, result) => {
+                self.show_picture_inspector(app, &sid, result)
+            }
             FeatureReply::SavedPicture { sid, id, picture } => Input {
                 repaint: self
                     .transcript
@@ -765,13 +767,21 @@ impl Runtime {
                     match page {
                         Ok(page) => {
                             if let Some(next) = state.continue_activity_walk(&id, &page) {
-                                Self::transcript_effect(&mut input, &sid, next);
+                                self.transcript_effect(&mut input, &sid, next);
                             } else {
                                 input.repaint = state.apply_activity_page(&page, query.as_deref())
-                                    || state.fail_activity_page(&id, after, revision, query.as_deref());
+                                    || state.fail_activity_page(
+                                        &id,
+                                        after,
+                                        revision,
+                                        query.as_deref(),
+                                    );
                             }
                         }
-                        Err(_) => input.repaint = state.fail_activity_page(&id, after, revision, query.as_deref()),
+                        Err(_) => {
+                            input.repaint =
+                                state.fail_activity_page(&id, after, revision, query.as_deref())
+                        }
                     }
                 }
                 input

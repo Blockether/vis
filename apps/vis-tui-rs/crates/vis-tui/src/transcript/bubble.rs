@@ -209,8 +209,9 @@ fn user_body(
     } else if bubble.request_kind == "council" {
         council_body(bubble, cols, folds)
     } else {
-        user_pastes(bubble, cols, folds)
-            .unwrap_or_else(|| prose::rows_with_images(&bubble.text, cols, 2, LayoutKind::User, native))
+        user_pastes(bubble, cols, folds).unwrap_or_else(|| {
+            prose::rows_with_images(&bubble.text, cols, 2, LayoutKind::User, native)
+        })
     };
     let surface = Style::new("user-bubble-fg", "user-bubble-bg");
     let fill = (body
@@ -527,9 +528,14 @@ pub(super) fn copy_trace(bubble: &Bubble, cols: usize) -> String {
         &bubble.text
     };
     lines.extend(
-        prose::rows(answer, cols.saturating_sub(5).max(14), 0, LayoutKind::TracedAnswer)
-            .iter()
-            .map(clipboard_line),
+        prose::rows(
+            answer,
+            cols.saturating_sub(5).max(14),
+            0,
+            LayoutKind::TracedAnswer,
+        )
+        .iter()
+        .map(clipboard_line),
     );
     if !trace.is_empty() {
         lines.push(String::new());

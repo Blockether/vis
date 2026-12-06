@@ -375,8 +375,6 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                                     host.focus = shell::Focus::Chat;
                                                 }
                                                 change
-                                            } else if let Some(change) = runtime.queue_event(&app, &event, clock_ms()) {
-                                                change
                                             } else if let Some(change) = sid.and_then(|sid| runtime.find_input(sid, &event)) {
                                                 change
                                             } else if let (Slot::Transcript, Event::Mouse(mouse), Some(sid)) = (slot, &event, sid) {

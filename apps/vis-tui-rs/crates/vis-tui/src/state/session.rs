@@ -423,6 +423,7 @@ impl SessionState {
             QueueMsg::ToggleDelivery(_)
                 | QueueMsg::ToggleDeliveryFor(_)
                 | QueueMsg::DeliverSelected(_)
+                | QueueMsg::SetFocusedDelivery(_)
                 | QueueMsg::SendNow
                 | QueueMsg::Edit(_)
                 | QueueMsg::EditSelected

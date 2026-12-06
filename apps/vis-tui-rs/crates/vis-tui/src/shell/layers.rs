@@ -247,7 +247,9 @@ impl Runtime {
                     KeyCode::Char('x') if !key.modifiers.contains(KeyModifiers::CONTROL) => {
                         background::Input::Stop
                     }
-                    KeyCode::Char('g') if key.modifiers.contains(KeyModifiers::CONTROL) => background::Input::Escape,
+                    KeyCode::Char('g') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                        background::Input::Escape
+                    }
                     _ => return Some(Input::default()),
                 }
             }
@@ -308,7 +310,8 @@ impl Runtime {
                         .rows
                         .iter()
                         .filter(|row| {
-                            row.cancel_reason.is_none() && !self.background.pending.contains(&row.id)
+                            row.cancel_reason.is_none()
+                                && !self.background.pending.contains(&row.id)
                         })
                         .map(|row| &row.id)
                         .chain(&self.background_agents)

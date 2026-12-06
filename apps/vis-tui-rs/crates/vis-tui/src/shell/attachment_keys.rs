@@ -95,30 +95,6 @@ fn row(item: PickerItem) -> Item {
 }
 
 impl Runtime {
-    pub(super) fn pick_files(&self, session: Option<&SessionState>) -> Input {
-        let Some(session) = session else {
-            return Input::default();
-        };
-        let root = self
-            .navigator
-            .projects
-            .iter()
-            .find_map(|p| {
-                (p["id"].as_str() == session.project_id.as_deref())
-                    .then(|| p["workspace_root"].as_str())
-                    .flatten()
-            })
-            .map(PathBuf::from)
-            .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
-        Input {
-            requests: vec![Feature::PickFiles {
-                sid: session.id.clone(),
-                root,
-            }],
-            ..Input::default()
-        }
-    }
-
     pub(super) fn show_file_picker(
         &mut self,
         app: &App,
@@ -163,7 +139,7 @@ impl Runtime {
         }
     }
 
-    pub(super) fn attachment_query(&mut self, query: String) {
+    pub(super) fn file_picker_query(&mut self, query: String) {
         if let Some(files) = &self.file_picker {
             let items = attachments::typed_path_items(
                 Some(&files.capability),
@@ -242,16 +218,6 @@ impl Runtime {
 }
 
 impl Runtime {
-    pub(super) fn inspect_picture_session(&self, session: Option<&SessionState>) -> Input {
-        Input {
-            requests: session
-                .map(|session| Feature::AttachmentIndex(session.id.clone()))
-                .into_iter()
-                .collect(),
-            ..Input::default()
-        }
-    }
-
     pub(super) fn show_picture_inspector(
         &mut self,
         app: &App,

@@ -74,7 +74,6 @@ pub struct Runtime {
     pub(super) task_log: Option<(crate::network::TaskLog, Option<std::time::Instant>)>,
     pub background_geometry: Option<agent_team::background::Geometry>,
     pub media: MediaState,
-    pub(super) inspector_sid: Option<String>,
     pub(super) background_agents: Vec<String>,
     pub cell_size: crate::media::terminal_image::Pixels,
     pub(super) inspector_session: Option<String>,
@@ -208,7 +207,7 @@ impl Runtime {
             let state = self.transcript.entry(session.id.clone()).or_default();
             transcript::update(state, TranscriptMsg::Clock(now));
             for effect in state.sync(session) {
-                Self::transcript_effect(&mut input, &session.id, effect);
+                self.transcript_effect(&mut input, &session.id, effect);
             }
         } else {
             self.agents.clear();
@@ -460,11 +459,11 @@ impl Runtime {
                     dialogs::Effect::QueryChanged { id, query }
                         if id == super::attachment_keys::ID =>
                     {
-                        self.attachment_query(query);
+                        self.file_picker_query(query);
                     }
                     dialogs::Effect::CustomKey { id, key } if id == "help" => self.help_key(key),
                     dialogs::Effect::CustomKey { id, key } if id == "media" => {
-                        input.merge(self.media_key_legacy(key))
+                        input.merge(self.inspector_key(key, now))
                     }
                     dialogs::Effect::RefreshText { id } if id == "task-log" => {
                         input.requests.extend(self.poll_task_log(true));
@@ -595,90 +594,49 @@ impl Runtime {
         dialogs::update(&mut self.dialogs, DialogsMsg::Open(modal));
     }
 
-    fn media_key_legacy(&mut self, key: Key) -> Input {
-        let message = match key {
-            Key::Up => InspectorMsg::Up,
-            Key::Down => InspectorMsg::Down,
-            Key::PageUp => InspectorMsg::PageUp,
-            Key::PageDown => InspectorMsg::PageDown,
-            Key::Home => InspectorMsg::Home,
-            Key::End => InspectorMsg::End,
-            key @ (Key::Enter
-            | Key::Char {
-                ch: 'o',
-                ctrl: false,
-                alt: false,
-            }) => {
-                if let media::Surface::Inspector(inspector) = &self.media.surface
-                    && let Some(row) = inspector.rows.get(inspector.selected)
-                    && let Some((iteration, index)) = row.mcp_app_locator()
-                    && let Some(sid) = self.inspector_session.take()
-                {
-                    let request = Feature::OpenMcpApp {
-                        sid,
-                        iteration: iteration.into(),
-                        index,
-                    };
-                    dialogs::update(
-                        &mut self.dialogs,
-                        DialogsMsg::Close(dialogs::DialogResult::Closed),
-                    );
-                    media::update(&mut self.media, MediaMsg::Close);
-                    return Input {
-                        requests: vec![request],
-                        repaint: true,
-                        ..Input::default()
-                    };
+    fn inspector_key(&mut self, key: Key, now: u64) -> Input {
+        if matches!(
+            key,
+            Key::Enter
+                | Key::Char {
+                    ch: 'o',
+                    ctrl: false,
+                    alt: false
                 }
-                if matches!(key, Key::Enter) {
-                    InspectorMsg::Read
-                } else {
-                    InspectorMsg::External
-                }
-            }
-            Key::Escape => {
-                dialogs::update(
-                    &mut self.dialogs,
-                    DialogsMsg::Close(dialogs::DialogResult::Closed),
-                );
-                media::update(&mut self.media, MediaMsg::Close);
-                self.inspector_session = None;
-                return Input {
-                    repaint: true,
-                    ..Input::default()
-                };
-            }
-            _ => return Input::default(),
-        };
-        let height = self.dialogs.top().map_or(1, |modal| {
-            dialogs::measure_dialog(self.dialogs.area, modal.host, self.dialogs.metrics)
-                .content
-                .height
-        });
-        let mut input = Input {
-            repaint: true,
-            ..Input::default()
-        };
-        for effect in media::update(
-            &mut self.media,
-            MediaMsg::Inspector {
-                msg: message,
-                height,
-            },
-        ) {
+        ) && let media::Surface::Inspector(inspector) = &self.media.surface
+            && let Some(row) = inspector.rows.get(inspector.selected)
+            && let Some((iteration, index)) = row.mcp_app_locator()
+            && let Some(sid) = self.inspector_session.take()
+        {
+            let request = Feature::OpenMcpApp {
+                sid,
+                iteration: iteration.into(),
+                index,
+            };
             dialogs::update(
                 &mut self.dialogs,
                 DialogsMsg::Close(dialogs::DialogResult::Closed),
             );
-            if let media::Effect::Inspector(media::artifact_inspector::InspectorAction::Open(row)) =
-                effect
-                && row.source == media::artifact_inspector::Source::Produced
-                && let Some(sid) = self.inspector_session.take()
-            {
-                input.requests.push(Feature::OpenArtifact { sid, row });
-            }
+            media::update(&mut self.media, MediaMsg::Close);
+            return Input {
+                requests: vec![request],
+                repaint: true,
+                ..Input::default()
+            };
         }
-        input
+        if matches!(key, Key::Escape) {
+            dialogs::update(
+                &mut self.dialogs,
+                DialogsMsg::Close(dialogs::DialogResult::Closed),
+            );
+            media::update(&mut self.media, MediaMsg::Close);
+            self.inspector_session = None;
+            return Input {
+                repaint: true,
+                ..Input::default()
+            };
+        }
+        self.media_key(key, now)
     }
 
     pub fn apply_transcript(&mut self, sid: &str, msg: TranscriptMsg) -> Input {
@@ -690,62 +648,67 @@ impl Runtime {
             ..Input::default()
         };
         for effect in transcript::update(state, msg) {
-            Self::transcript_effect(&mut input, sid, effect);
+            self.transcript_effect(&mut input, sid, effect);
         }
         input
     }
 
-    pub(super) fn transcript_effect(input: &mut Input, sid: &str, effect: TranscriptEffect) {
-            match effect {
-                TranscriptEffect::ReadBefore { .. } => input.messages.push(Message::Session {
-                    id: sid.into(),
-                    action: SessionMsg::ReadOlder,
-                }),
-                TranscriptEffect::Copy(text) => input.copy = Some(text),
-                TranscriptEffect::ExportActivity { id, revision } => {
-                    input.requests.push(Feature::ExportActivity {
-                        sid: sid.into(),
-                        id,
-                        revision,
-                    })
-                }
-                TranscriptEffect::ReadActivity {
-                    id,
-                    after,
-                    revision,
-                    query,
-                } => input.requests.push(Feature::Activity {
+    pub(super) fn transcript_effect(
+        &mut self,
+        input: &mut Input,
+        sid: &str,
+        effect: TranscriptEffect,
+    ) {
+        match effect {
+            TranscriptEffect::ReadBefore { .. } => input.messages.push(Message::Session {
+                id: sid.into(),
+                action: SessionMsg::ReadOlder,
+            }),
+            TranscriptEffect::Copy(text) => input.copy = Some(text),
+            TranscriptEffect::ExportActivity { id, revision } => {
+                input.requests.push(Feature::ExportActivity {
                     sid: sid.into(),
                     id,
-                    after,
                     revision,
-                    query,
-                }),
-                TranscriptEffect::OpenLink { url, .. } | TranscriptEffect::OpenPath(url) => {
-                    input.requests.push(Feature::OpenTarget(url))
-                }
-                TranscriptEffect::OpenTable { title, csv } => {
-                    if !self.dialogs.is_active() {
-                        dialogs::update(
-                            &mut self.dialogs,
-                            DialogsMsg::Open(Modal::new(
-                                "transcript-table",
-                                title.as_ref(),
-                                Dialog::Table(dialogs::Table::from_csv(&csv)),
-                            )),
-                        );
-                    }
-                }
-                TranscriptEffect::OpenSavedPicture(path) => {
-                    input.requests.push(Feature::OpenSessionImage(path))
-                }
-                TranscriptEffect::Fork { session, turn } => input.requests.push(Feature::Mutate(
-                    vis_tui_wire::navigator::Mutation::ForkSession {
-                        id: session,
-                        through: Some(turn),
-                    },
-                )),
+                })
             }
+            TranscriptEffect::ReadActivity {
+                id,
+                after,
+                revision,
+                query,
+            } => input.requests.push(Feature::Activity {
+                sid: sid.into(),
+                id,
+                after,
+                revision,
+                query,
+            }),
+            TranscriptEffect::OpenLink { url, .. } | TranscriptEffect::OpenPath(url) => {
+                input.requests.push(Feature::OpenTarget(url))
+            }
+            TranscriptEffect::OpenTable { title, csv } => {
+                if !self.dialogs.is_active() {
+                    dialogs::update(
+                        &mut self.dialogs,
+                        DialogsMsg::Open(Modal::new(
+                            "transcript-table",
+                            title.as_ref(),
+                            Dialog::Table(dialogs::Table::from_csv(&csv)),
+                        )),
+                    );
+                }
+            }
+            TranscriptEffect::OpenSavedPicture(path) => {
+                input.requests.push(Feature::OpenSessionImage(path))
+            }
+            TranscriptEffect::Fork { session, turn } => input.requests.push(Feature::Mutate(
+                vis_tui_wire::navigator::Mutation::ForkSession {
+                    id: session,
+                    through: Some(turn),
+                },
+            )),
+        }
     }
 
     pub fn find_input(&mut self, sid: &str, event: &Event) -> Option<Input> {
@@ -1148,7 +1111,6 @@ impl Runtime {
         match action {
             Action::Help => self.open_help(),
             Action::Background => return self.open_background(false),
-            Action::Queue(action) => return self.queue_click(app, action),
             Action::Toast { id, action } => return self.toast_input(&id, action, now),
             Action::Live { id, action } => {
                 if let Some(sid) = sid {
@@ -1250,7 +1212,7 @@ mod artifact_tests {
             result: Ok(vec![json!({"media_type":"application/vnd.vis.mcp-app+json; charset=UTF-8", "filename":"App.json", "iteration_id":"i", "index":4})]),
         }, 0);
         assert!(
-            matches!(runtime.media_key_legacy(Key::Enter).requests.as_slice(), [Feature::OpenMcpApp { sid, iteration, index: 4 }] if sid == "s" && iteration == "i")
+            matches!(runtime.inspector_key(Key::Enter, 0).requests.as_slice(), [Feature::OpenMcpApp { sid, iteration, index: 4 }] if sid == "s" && iteration == "i")
         );
     }
 }

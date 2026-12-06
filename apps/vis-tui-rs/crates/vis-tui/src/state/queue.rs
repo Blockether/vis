@@ -91,6 +91,7 @@ pub enum QueueMsg {
     ToggleDelivery(Option<usize>),
     ToggleDeliveryFor(String),
     DeliverSelected(Delivery),
+    SetFocusedDelivery(Delivery),
     SendNow,
 }
 
@@ -120,7 +121,7 @@ pub struct QueueState {
 
 impl QueueState {
     pub fn can_undo(&self, now: u64) -> bool {
-        self.undo.as_ref().is_some_and(|(until, _, _)| now < *until)
+        self.undo_open(now)
     }
 
     pub fn selected_keys(&self) -> &BTreeSet<String> {

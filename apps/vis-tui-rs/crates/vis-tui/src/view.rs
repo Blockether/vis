@@ -105,11 +105,7 @@ impl Features for PromptView<'_> {
                 );
                 dock::height(area.width, state, &input.dock).min(area.height.into()) as u16
             }
-            Slot::Queue => self.app.active_session().map_or(0, |session| {
-                let queue = shell::queue::View::new(session, self.now_ms);
-                composer::queue::height(queue.tray(session, self.shows(Slot::Dock)))
-                    .min(area.height.into()) as u16
-            }),
+            Slot::Queue => queue::height(self.queue_tray()).min(area.height.into()) as u16,
             Slot::Attachments => {
                 composer::attachment_height(self.runtime.prompt.editor.attachments.len()) as u16
             }
@@ -410,23 +406,7 @@ impl Features for PromptView<'_> {
                 for hit in
                     queue::render(area, buf, self.queue_tray(), palette, self.keymap(), raised)
                 {
-                    let action = match hit.action {
-                        queue::Control::SendAll { session_id } => Action::QueueSendAll {
-                            session: session_id,
-                        },
-                        queue::Control::Edit => Action::QueueEdit {
-                            session: session_id.to_string(),
-                        },
-                        queue::Control::Send {
-                            session_id,
-                            turn_id,
-                            ..
-                        } => Action::QueueSend {
-                            session: session_id,
-                            turn: turn_id,
-                        },
-                    };
-                    hits.register(hit.bounds, action);
+                    shell::labels::register_queue(hits, hit.bounds, session_id, hit.action);
                 }
                 None
             }

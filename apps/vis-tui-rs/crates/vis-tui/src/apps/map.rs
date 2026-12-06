@@ -478,7 +478,13 @@ fn zoom_at(
 }
 
 /// The map owns a drag until release, even if the pointer leaves the map.
-pub(super) fn pointer(map: &mut MapState, node: &Value, area: Rect, mouse: MouseEvent, count: i32) -> bool {
+pub(super) fn pointer(
+    map: &mut MapState,
+    node: &Value,
+    area: Rect,
+    mouse: MouseEvent,
+    count: i32,
+) -> bool {
     if map.drag.is_none() && !area.contains(Position::new(mouse.column, mouse.row)) {
         return false;
     }
@@ -521,9 +527,19 @@ pub(super) fn pointer(map: &mut MapState, node: &Value, area: Rect, mouse: Mouse
             if mouse.modifiers.contains(KeyModifiers::CONTROL) {
                 zoom_at(map, node, viewport, (map.zoom - step).clamp(0, 3), point);
             } else if mouse.modifiers.contains(KeyModifiers::SHIFT) {
-                move_camera(map, node, viewport, (step * count * (viewport.0 / 8).max(1), 0));
+                move_camera(
+                    map,
+                    node,
+                    viewport,
+                    (step * count * (viewport.0 / 8).max(1), 0),
+                );
             } else {
-                move_camera(map, node, viewport, (0, step * count * (viewport.1 / 6).max(1)));
+                move_camera(
+                    map,
+                    node,
+                    viewport,
+                    (0, step * count * (viewport.1 / 6).max(1)),
+                );
             }
         }
         MouseEventKind::ScrollLeft | MouseEventKind::ScrollRight if !locked => {
@@ -532,7 +548,12 @@ pub(super) fn pointer(map: &mut MapState, node: &Value, area: Rect, mouse: Mouse
             } else {
                 1
             };
-            move_camera(map, node, viewport, (step * count * (viewport.0 / 8).max(1), 0));
+            move_camera(
+                map,
+                node,
+                viewport,
+                (step * count * (viewport.0 / 8).max(1), 0),
+            );
         }
         _ => {}
     }

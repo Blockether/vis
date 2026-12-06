@@ -106,7 +106,10 @@ pub enum Feature {
         body: Value,
     },
     TaskLog(TaskLog),
-    CancelTask { sid: String, id: String },
+    CancelTask {
+        sid: String,
+        id: String,
+    },
     Live {
         sid: String,
         effect: live_views::Effect,
@@ -377,7 +380,7 @@ impl Feature {
                 let body = create_body(launch, root.as_deref(), &id);
                 FeatureReply::Created(
                     client
-                        .create_session_with_launch(&body)
+                        .create_session_with_options(&body)
                         .await
                         .and_then(|session| {
                             serde_json::to_value(session).map_err(|_| Error::Decode)
@@ -433,28 +436,6 @@ impl Feature {
                     Err(error) => vec![format!("Could not read the output: {error}")],
                 };
                 FeatureReply::TaskLog(log, lines)
-            }
-            Self::SessionAppList(sid) => {
-                let result = client.session_apps(&sid).await.map_err(error);
-                FeatureReply::SessionAppList { sid, result }
-            }
-            Self::SessionAppRead { sid, id } => {
-                let result = client.app_read(Some(&sid), &id, None).await.map_err(error);
-                FeatureReply::SessionAppRead { sid, id, result }
-            }
-            Self::SessionAppWrite {
-                sid,
-                id,
-                body,
-                receipt,
-            } => {
-                let outcome = client.app_action(Some(&sid), &id, &body).await;
-                FeatureReply::SessionAppWritten {
-                    sid,
-                    id,
-                    receipt,
-                    outcome,
-                }
             }
             Self::SessionAppList(sid) => {
                 let result = client.session_apps(&sid).await.map_err(error);

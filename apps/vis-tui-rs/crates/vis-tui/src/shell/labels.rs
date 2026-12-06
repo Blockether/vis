@@ -52,24 +52,40 @@ pub fn register_transcript(hits: &mut HitMap, sid: &str, hit: Hit) {
     });
 }
 
-pub(crate) fn register_queue(hits: &mut HitMap, bounds: Rect, control: Control) {
-    let disclosure = match &control {
+pub(crate) fn register_queue(hits: &mut HitMap, bounds: Rect, session: &str, control: Control) {
+    let (action, disclosure) = match control {
         Control::Send {
             session_id,
             turn_id,
             ..
-        } => Some(Disclosure::QueueSend {
-            session: session_id.clone(),
-            turn: turn_id.clone(),
-        }),
-        Control::SendAll { session_id } => Some(Disclosure::QueueSendAll {
-            session: session_id.clone(),
-        }),
-        Control::Edit => None,
+        } => (
+            Action::QueueSend {
+                session: session_id.clone(),
+                turn: turn_id.clone(),
+            },
+            Some(Disclosure::QueueSend {
+                session: session_id,
+                turn: turn_id,
+            }),
+        ),
+        Control::SendAll { session_id } => (
+            Action::QueueSendAll {
+                session: session_id.clone(),
+            },
+            Some(Disclosure::QueueSendAll {
+                session: session_id,
+            }),
+        ),
+        Control::Edit => (
+            Action::QueueEdit {
+                session: session.into(),
+            },
+            None,
+        ),
     };
     hits.push(Region {
         bounds,
-        action: Action::Queue(control),
+        action,
         disclosure,
         enabled: true,
     });
