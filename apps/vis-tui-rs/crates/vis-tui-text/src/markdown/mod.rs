@@ -33,6 +33,8 @@ impl Highlighter for Plain {
 #[derive(Clone, Copy)]
 pub struct Options<'a> {
     pub hard_soft_breaks: bool,
+    pub justify: bool,
+    pub full_justify: bool,
     pub code_fence: bool,
     pub code_spacing: bool,
     pub max_lines: Option<usize>,
@@ -44,6 +46,8 @@ impl Default for Options<'_> {
     fn default() -> Self {
         Self {
             hard_soft_breaks: false,
+            justify: true,
+            full_justify: false,
             code_fence: false,
             code_spacing: true,
             max_lines: None,
@@ -318,7 +322,88 @@ pub fn layout(text: &str, cols: usize, options: Options<'_>) -> Vec<Line> {
     if let Some(n) = options.max_lines {
         output.truncate(n);
     }
+    if options.justify {
+        for line in &mut output {
+            if line.wrap && matches!(line.block, Block::Paragraph | Block::List | Block::Quote) {
+                justify_runs(&mut line.runs, cols, options.full_justify && line.optimized);
+            }
+        }
+    }
     output
+}
+
+fn gap(ch: char) -> bool {
+    matches!(ch, ' ' | '\t' | '\r' | '\n' | '\u{b}' | '\u{c}')
+}
+
+fn chunks(mut text: &str) -> impl Iterator<Item = &str> {
+    std::iter::from_fn(move || {
+        let space = gap(text.chars().next()?);
+        let end = text.find(|c| gap(c) != space).unwrap_or(text.len());
+        let (part, rest) = text.split_at(end);
+        text = rest;
+        Some(part)
+    })
+}
+
+/// Justify a line without touching leading list or quote marks or code spaces.
+pub fn justify_runs(runs: &mut [Inline], cols: usize, full: bool) {
+    let used: usize = runs.iter().map(|r| width(&r.text)).sum();
+    if used >= cols {
+        return;
+    }
+    let prefix = runs
+        .iter()
+        .take_while(|r| r.style.marker || r.style.quote || blank(&r.text))
+        .count();
+    let text: String = runs[prefix..]
+        .iter()
+        .flat_map(|r| {
+            r.text
+                .chars()
+                .map(|c| if r.style.code && gap(c) { '\u{a0}' } else { c })
+        })
+        .collect();
+    let count = chunks(&text).filter(|s| s.starts_with(gap)).count();
+    let slack = cols - used;
+    if count == 0 || (full && slack > 2 * count) || (!full && slack >= count) {
+        return;
+    }
+    let width = cols - runs[..prefix].iter().map(|r| width(&r.text)).sum::<usize>();
+    let adjusted = crate::justify_line(&text, width);
+    let widened: Vec<_> = chunks(&adjusted).filter(|s| s.starts_with(gap)).collect();
+    if count != widened.len()
+        || !text
+            .split(gap)
+            .filter(|w| !w.is_empty())
+            .eq(adjusted.split(gap).filter(|w| !w.is_empty()))
+    {
+        return;
+    }
+    let mut prev = false;
+    let mut i = 0;
+    for run in &mut runs[prefix..] {
+        if run.style.code {
+            prev = false;
+            continue;
+        }
+        if run.text.is_empty() {
+            continue;
+        }
+        let mut next = String::with_capacity(run.text.len());
+        for (j, piece) in chunks(&run.text).enumerate() {
+            if piece.starts_with(gap) {
+                if !(j == 0 && prev) {
+                    next.push_str(widened.get(i).copied().unwrap_or(piece));
+                    i += 1;
+                }
+            } else {
+                next.push_str(piece);
+            }
+        }
+        prev = run.text.ends_with(gap);
+        run.text = next;
+    }
 }
 
 fn trim_trailing_runs(line: &mut Line) {
