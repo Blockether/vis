@@ -150,3 +150,13 @@ async fn assert_no_dispatch(effect: Effect) {
         "already proved recovery work still dispatched HTTP: {request:?}"
     );
 }
+
+#[tokio::test]
+async fn queued_terminal_retry_does_not_dispatch_after_history_proof() {
+    let mut app = open();
+    let retry = queue_displaced_retry(&mut app).effects.into_iter().find(|e| {
+        matches!(e, Effect::Session {request: SessionRequest::Turn {turn_id, purpose: TurnRead::Terminal {..}}, ..} if turn_id == "t")
+    }).expect("queued terminal retry");
+    settle_displaced_from_history(&mut app);
+    assert_no_dispatch(retry).await;
+}

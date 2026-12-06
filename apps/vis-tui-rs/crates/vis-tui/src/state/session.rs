@@ -143,7 +143,7 @@ enum TerminalProof {
     Missing {
         attempts: u8,
         attempted_at: Option<Stamp>,
-        in_flight: bool,
+        read: Option<ReadPermit>,
     },
 }
 
@@ -943,20 +943,24 @@ impl SessionState {
                 let active = self.active_turn.take().unwrap();
                 let mut ended = active.turn;
                 ended.trace = active.trace.entries();
+                let permit = ReadPermit::default();
                 self.pending.push_back(PendingTerminal {
                     turn: ended,
                     generation,
                     proof: TerminalProof::Missing {
                         attempts: 1,
                         attempted_at: self.stamp,
-                        in_flight: true,
+                        read: Some(permit.clone()),
                     },
                 });
                 self.send(
                     out,
                     SessionRequest::Turn {
                         turn_id: previous,
-                        purpose: TurnRead::Terminal { generation },
+                        purpose: TurnRead::Terminal {
+                            generation,
+                            pending: Some(permit),
+                        },
                     },
                 );
             }
@@ -1445,22 +1449,24 @@ impl SessionState {
                 let TerminalProof::Missing {
                     attempts,
                     attempted_at,
-                    in_flight,
+                    read,
                 } = &mut pending.proof
                 else {
                     return None;
                 };
-                if *in_flight || *attempted_at == stamp || *attempts >= REPAIR_TURN_ATTEMPTS {
+                if read.is_some() || *attempted_at == stamp || *attempts >= REPAIR_TURN_ATTEMPTS {
                     return None;
                 }
                 let turn_id = pending.turn.id.clone()?;
-                *in_flight = true;
+                let permit = ReadPermit::default();
+                *read = Some(permit.clone());
                 *attempted_at = stamp;
                 *attempts += 1;
                 Some(SessionRequest::Turn {
                     turn_id,
                     purpose: TurnRead::Terminal {
                         generation: pending.generation,
+                        pending: Some(permit),
                     },
                 })
             })
@@ -1474,11 +1480,13 @@ impl SessionState {
     fn recover_held_turns(&mut self, through: u64, only: Option<&str>, out: &mut Update) {
         let Some(stamp) = self.stamp else { return };
         let active = self.active_turn.as_ref().and_then(|a| a.turn.id.as_deref());
-        let held = self
-            .turns
-            .iter()
-            .map(|t| &t.id)
-            .chain(self.pending.iter().map(|p| &p.turn.id));
+        // An unsettled replacement row already has a terminal recovery path.
+        let held = self.turns.iter().map(|t| &t.id).chain(
+            self.pending
+                .iter()
+                .filter(|p| matches!(p.proof, TerminalProof::Event { .. }))
+                .map(|p| &p.turn.id),
+        );
         let rows = held.filter_map(Option::as_deref).collect::<BTreeSet<_>>();
         let eligible = |(epoch, seq): (u64, u64), gap: &Gap, id: &str| {
             (epoch != self.gap_epoch || seq <= through)
@@ -1585,7 +1593,10 @@ impl SessionState {
                     out,
                     SessionRequest::Turn {
                         turn_id: id,
-                        purpose: TurnRead::Terminal { generation },
+                        purpose: TurnRead::Terminal {
+                            generation,
+                            pending: None,
+                        },
                     },
                 );
             } else {
@@ -1597,7 +1608,10 @@ impl SessionState {
                         out,
                         SessionRequest::Turn {
                             turn_id: id,
-                            purpose: TurnRead::Terminal { generation },
+                            purpose: TurnRead::Terminal {
+                                generation,
+                                pending: None,
+                            },
                         },
                     );
                 }
@@ -1622,7 +1636,7 @@ impl SessionState {
             let pending = &mut self.pending[index];
             pending.turn.merge(turn);
             if !pending.turn.content.is_empty() {
-                let pending = self.pending.remove(index).unwrap();
+                let pending = self.take_pending(index);
                 self.commit_live_turn(pending.turn, out);
             }
             return;
@@ -1645,10 +1659,24 @@ impl SessionState {
                 out,
                 SessionRequest::Turn {
                     turn_id: id,
-                    purpose: TurnRead::Terminal { generation: 0 },
+                    purpose: TurnRead::Terminal {
+                        generation: 0,
+                        pending: None,
+                    },
                 },
             );
         }
+    }
+
+    fn take_pending(&mut self, index: usize) -> PendingTerminal {
+        let pending = self.pending.remove(index).unwrap();
+        if let TerminalProof::Missing {
+            read: Some(permit), ..
+        } = &pending.proof
+        {
+            permit.cancel();
+        }
+        pending
     }
 
     fn commit_live_turn(&mut self, mut turn: Turn, out: &mut Update) {
@@ -1809,7 +1837,7 @@ impl SessionState {
                 }
                 // A replacement snapshot moves the prior running turn out of the
                 // active slot. The cold page can prove it ended without the by-ID read.
-                let mut pending = self.pending.remove(index).unwrap().turn;
+                let mut pending = self.take_pending(index).turn;
                 pending.merge(turn);
                 turn = pending;
             }
@@ -2164,7 +2192,7 @@ impl SessionState {
         while i < self.pending.len() {
             if matches!(self.pending[i].proof, TerminalProof::Event { deadline } if now >= deadline)
             {
-                let pending = self.pending.remove(i).unwrap();
+                let pending = self.take_pending(i);
                 self.commit_live_turn(pending.turn, out);
                 out.repaint = true;
             } else {
@@ -2764,14 +2792,23 @@ impl SessionState {
             }
             return;
         }
-        if let TurnRead::Terminal { generation } = purpose
-            && let Some(pending) = self
+        if let TurnRead::Terminal {
+            generation,
+            pending: Some(permit),
+        } = &purpose
+        {
+            let proof = self
                 .pending
                 .iter_mut()
-                .find(|p| p.generation == generation && p.turn.id.as_deref() == Some(id))
-            && let TerminalProof::Missing { in_flight, .. } = &mut pending.proof
-        {
-            *in_flight = false;
+                .find(|p| p.generation == *generation && p.turn.id.as_deref() == Some(id))
+                .map(|p| &mut p.proof);
+            let Some(TerminalProof::Missing { read, .. }) = proof else {
+                return;
+            };
+            if read.as_ref() != Some(permit) {
+                return;
+            }
+            *read = None;
         }
         let Ok(data) = result else {
             if matches!(purpose, TurnRead::Earlier { generation, before } if self.earlier_before == Some(before) && self.active_turn.as_ref().is_some_and(|a| a.generation == generation))
@@ -2848,7 +2885,7 @@ impl SessionState {
                     }
                 }
             }
-            TurnRead::Terminal { generation } => {
+            TurnRead::Terminal { generation, .. } => {
                 let Some(status) =
                     TurnStatus::from_wire(&data["status"]).filter(|s| s.is_terminal())
                 else {
@@ -2865,7 +2902,7 @@ impl SessionState {
                     .iter()
                     .position(|p| p.generation == generation && p.turn.id.as_deref() == Some(id))
                 {
-                    let mut pending = self.pending.remove(index).unwrap();
+                    let mut pending = self.take_pending(index);
                     let trace = pending.turn.trace.clone();
                     pending.turn.merge(row);
                     if !covers_trace(&pending.turn.trace, &trace) {

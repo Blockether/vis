@@ -241,13 +241,26 @@ pub enum SessionRequest {
     ToggleThinkingSummary,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TurnRead {
-    Probe { generation: u64 },
-    Terminal { generation: u64 },
-    Earlier { generation: u64, before: usize },
-    Seed { generation: u64 },
-    Recovery { stamp: Stamp, trace: bool },
+    Probe {
+        generation: u64,
+    },
+    Terminal {
+        generation: u64,
+        pending: Option<ReadPermit>,
+    },
+    Earlier {
+        generation: u64,
+        before: usize,
+    },
+    Seed {
+        generation: u64,
+    },
+    Recovery {
+        stamp: Stamp,
+        trace: bool,
+    },
 }
 
 #[derive(Clone, Debug, Default)]

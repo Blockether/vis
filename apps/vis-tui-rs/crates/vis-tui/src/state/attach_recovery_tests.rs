@@ -767,3 +767,69 @@ fn a_detached_parked_read_needs_an_explicit_attach_to_retry() {
     assert!(reads(&app.reduce(Message::Tick(100_000))).is_empty());
     assert_eq!(reads(&warm(&mut app, 4, 9)).len(), 1);
 }
+
+fn displaced_snapshot(seq: u64) -> Value {
+    json!({"epoch":"same","seq":seq,"reset":true,"turn":{"turn_id":"new","iteration":1,"frames":[{"type":"turn.started","turn_id":"new","seq":seq,"request":"Next"}]}})
+}
+
+fn stored_answer(answer: &str) -> Value {
+    json!({"turn_id":"t","status":"completed","request":"Work","content":[{"type":"prose","markdown":answer}]})
+}
+
+fn start_before_displacement(app: &mut App) {
+    attached(app);
+    push(
+        app,
+        json!({"type":"turn.started","turn_id":"t","seq":6,"request":"Work"}),
+        600,
+    );
+}
+
+fn queue_displaced_retry(app: &mut App) -> Update {
+    start_before_displacement(app);
+    let next = snapshot(app, 2, displaced_snapshot(9));
+    reply(
+        app,
+        missed_terminal_read(&next).unwrap(),
+        Err("500".into()),
+        901,
+    );
+    reply(app, repair(&next), Ok(baseline(json!([]))), 902);
+    let next = snapshot(app, 3, displaced_snapshot(10));
+    reply(app, repair(&next), Ok(baseline(json!([]))), 1001)
+}
+
+fn settle_displaced_from_history(app: &mut App) {
+    let newest = snapshot(app, 4, displaced_snapshot(11));
+    reply(
+        app,
+        repair(&newest),
+        Ok(baseline(json!([stored_answer("Canonical")]))),
+        1101,
+    );
+}
+
+#[test]
+fn a_late_terminal_retry_cannot_overwrite_cold_history() {
+    let mut app = open();
+    let retry = missed_terminal_read(&queue_displaced_retry(&mut app)).unwrap();
+    settle_displaced_from_history(&mut app);
+    reply(&mut app, retry, Ok(stored_answer("Stale")), 1102);
+    assert_eq!(session(&app).turns[0].content[0]["markdown"], "Canonical");
+}
+
+#[test]
+fn parked_recovery_does_not_duplicate_a_displaced_terminal_read() {
+    let mut app = open();
+    start_before_displacement(&mut app);
+    stub(&mut app, "turn.completed", "t", 7);
+    let next = snapshot(&mut app, 2, displaced_snapshot(9));
+    let read = missed_terminal_read(&next).unwrap();
+    let out = reply(&mut app, repair(&next), Ok(baseline(json!([]))), 901);
+    assert!(reads(&out).is_empty());
+    let later = snapshot(&mut app, 3, displaced_snapshot(10));
+    let out = reply(&mut app, repair(&later), Ok(baseline(json!([]))), 1001);
+    assert!(reads(&out).is_empty() && missed_terminal_read(&out).is_none());
+    reply(&mut app, read, Ok(stored_answer("Stored")), 1002);
+    assert_eq!(session(&app).turns[0].content[0]["markdown"], "Stored");
+}

@@ -1212,7 +1212,15 @@ async fn execute(client: &Client, effect: Effect) -> Option<Message> {
         Effect::Session { id, epoch, request } => {
             match &request {
                 SessionRequest::Repair(base) if !base.needed() => return None,
-                SessionRequest::RecoverView { permit, .. } if !permit.begin_dispatch() => {
+                SessionRequest::RecoverView { permit, .. }
+                | SessionRequest::Turn {
+                    purpose:
+                        TurnRead::Terminal {
+                            pending: Some(permit),
+                            ..
+                        },
+                    ..
+                } if !permit.begin_dispatch() => {
                     return None;
                 }
                 _ => {}
