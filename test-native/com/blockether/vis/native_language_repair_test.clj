@@ -124,7 +124,7 @@
                                         "Native block repair verified" "Native write repair queued"
                                         "failure after writes"
                                         "Native file repair and reader validation verified"
-                                        "line 1, column 5: '(' is never closed"]]
+                                        "error: '(' was never closed"]]
                           (expect (some #(str/includes? % marker) tools)
                                   (str marker "\n" output "\nTool results: " (pr-str tools)))))
                       (finally (.stop ^HttpServer server 0))))))
