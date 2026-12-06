@@ -1,6 +1,9 @@
 //! Foreground feature state and input adapters.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::{Duration, Instant},
+};
 
 use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
@@ -43,7 +46,9 @@ pub struct Runtime {
     pub help_max: usize,
     pub help_prefix: bool,
     pub transcript: BTreeMap<String, TranscriptState>,
-    pub(super) dragging_scrollbar: bool,
+    scrollbar_grip: Option<u16>,
+    selection_press: Option<(String, u16, Instant)>,
+    selection_line: bool,
     pub team: AgentTeamState,
     pub seen_notices: BTreeSet<String>,
     pub live: BTreeMap<String, LiveViewsState>,
@@ -57,7 +62,10 @@ pub struct Runtime {
     pub(super) task_log: Option<(crate::network::TaskLog, Option<std::time::Instant>)>,
     pub background_geometry: Option<agent_team::background::Geometry>,
     pub media: MediaState,
-    pub(super) inspector_sid: Option<String>,
+    pub(super) artifact_request_id: u64,
+    inspector_session: Option<String>,
+    pub cell_size: crate::media::terminal_image::Pixels,
+    pub native_images: bool,
     pub show_details: bool,
     pub zen: bool,
 }
@@ -80,6 +88,24 @@ impl Input {
         self.copy = next.copy.or(self.copy.take());
         self.command = next.command.or(self.command.take());
         self.repaint |= next.repaint;
+    }
+}
+
+fn drag_edge_scroll(area: Rect, row: u16) -> Option<TranscriptMsg> {
+    const EDGE: u16 = 6;
+    if area.height == 0 {
+        return None;
+    }
+    if row < area.y.saturating_add(EDGE) {
+        Some(TranscriptMsg::ScrollUp(usize::from(
+            EDGE - row.saturating_sub(area.y),
+        )))
+    } else if row >= area.bottom().saturating_sub(EDGE) {
+        Some(TranscriptMsg::ScrollDown(usize::from(
+            EDGE - (area.bottom() - 1).saturating_sub(row),
+        )))
+    } else {
+        None
     }
 }
 
@@ -219,9 +245,13 @@ impl Runtime {
             .dialogs
             .top()
             .is_some_and(|m| m.id == crate::navigator::modal::BROWSER_ID)
-            && let Event::Key(key) = &event
         {
-            return self.browser_input(crate::navigator::browser::BrowserMsg::Key(*key));
+            use crate::navigator::browser::BrowserMsg;
+            match event {
+                Event::Key(key) => return self.browser_input(BrowserMsg::Key(key)),
+                Event::Paste(text) => return self.browser_input(BrowserMsg::Paste(text)),
+                _ => {}
+            }
         }
         let msg = match event {
             Event::Key(key) => Key::from_terminal(key).map(DialogsMsg::Key),
@@ -335,30 +365,55 @@ impl Runtime {
         let Some(session) = app.active_session() else {
             return Input::default();
         };
-        self.inspector_sid = Some(session.id.clone());
+        self.artifact_request_id = self.artifact_request_id.wrapping_add(1);
+        Input {
+            requests: vec![Feature::InspectArtifacts {
+                sid: session.id.clone(),
+                request_id: self.artifact_request_id,
+            }],
+            ..Input::default()
+        }
+    }
+
+    pub(super) fn show_inspector(
+        &mut self,
+        app: &App,
+        artifacts: Result<Vec<serde_json::Value>, String>,
+    ) {
+        let Some(session) = app.active_session() else {
+            return;
+        };
         let sent = session
             .turns
             .iter()
             .flat_map(|t| t.attachments.iter().cloned())
             .collect();
+        self.inspector_session = Some(session.id.clone());
+        let (produced, error) = match artifacts {
+            Ok(rows) => (rows, None),
+            Err(message) => (Vec::new(), Some(message)),
+        };
         media::update(
             &mut self.media,
             MediaMsg::ShowInspector {
                 staged: session.draft.attachments.clone(),
                 sent,
-                produced: Vec::new(),
-                error: None,
+                produced,
+                error,
             },
         );
-        dialogs::update(
-            &mut self.dialogs,
-            DialogsMsg::Open(Modal::new("media", "Attachments", Dialog::Custom)),
-        );
-        Input {
-            requests: vec![Feature::SessionArtifacts(session.id.clone())],
-            repaint: true,
-            ..Input::default()
+        let mut modal = Modal::new("media", "Attachments", Dialog::Custom);
+        if let media::Surface::Inspector(inspector) = &self.media.surface {
+            let area = self.dialogs.area;
+            modal.host.content_width = Some(self.dialogs.metrics.default_width(area.width));
+            modal.host.content_height = Some(
+                inspector
+                    .line_count()
+                    .max(3)
+                    .min(usize::from(area.height.saturating_sub(8).max(3))),
+            );
         }
+        dialogs::update(&mut self.dialogs, DialogsMsg::Open(modal));
     }
 
     fn media_key(&mut self, key: Key) -> Input {
@@ -369,16 +424,16 @@ impl Runtime {
             Key::PageDown => InspectorMsg::PageDown,
             Key::Home => InspectorMsg::Home,
             Key::End => InspectorMsg::End,
-            Key::Enter
+            key @ (Key::Enter
             | Key::Char {
                 ch: 'o',
                 ctrl: false,
                 alt: false,
-            } => {
+            }) => {
                 if let media::Surface::Inspector(inspector) = &self.media.surface
                     && let Some(row) = inspector.rows.get(inspector.selected)
                     && let Some((iteration, index)) = row.mcp_app_locator()
-                    && let Some(sid) = self.inspector_sid.clone()
+                    && let Some(sid) = self.inspector_session.take()
                 {
                     let request = Feature::OpenMcpApp {
                         sid,
@@ -396,7 +451,11 @@ impl Runtime {
                         ..Input::default()
                     };
                 }
-                return Input::default();
+                if matches!(key, Key::Enter) {
+                    InspectorMsg::Read
+                } else {
+                    InspectorMsg::External
+                }
             }
             Key::Escape => {
                 dialogs::update(
@@ -404,6 +463,7 @@ impl Runtime {
                     DialogsMsg::Close(dialogs::DialogResult::Closed),
                 );
                 media::update(&mut self.media, MediaMsg::Close);
+                self.inspector_session = None;
                 return Input {
                     repaint: true,
                     ..Input::default()
@@ -411,17 +471,35 @@ impl Runtime {
             }
             _ => return Input::default(),
         };
-        media::update(
+        let height = self.dialogs.top().map_or(1, |modal| {
+            dialogs::measure_dialog(self.dialogs.area, modal.host, self.dialogs.metrics)
+                .content
+                .height
+        });
+        let mut input = Input {
+            repaint: true,
+            ..Input::default()
+        };
+        for effect in media::update(
             &mut self.media,
             MediaMsg::Inspector {
                 msg: message,
-                height: self.painted.footprint.height,
+                height,
             },
-        );
-        Input {
-            repaint: true,
-            ..Input::default()
+        ) {
+            dialogs::update(
+                &mut self.dialogs,
+                DialogsMsg::Close(dialogs::DialogResult::Closed),
+            );
+            if let media::Effect::Inspector(media::artifact_inspector::InspectorAction::Open(row)) =
+                effect
+                && row.source == media::artifact_inspector::Source::Produced
+                && let Some(sid) = self.inspector_session.take()
+            {
+                input.requests.push(Feature::OpenArtifact { sid, row });
+            }
         }
+        input
     }
 
     pub fn apply_transcript(&mut self, sid: &str, msg: TranscriptMsg) -> Input {
@@ -480,12 +558,28 @@ impl Runtime {
                 code: KeyCode::Esc, ..
             }) => TranscriptMsg::Find(FindAction::Close),
             Event::Key(KeyEvent {
-                code: KeyCode::Enter | KeyCode::Down,
+                code: KeyCode::Enter,
                 ..
             }) => TranscriptMsg::Find(FindAction::Next),
             Event::Key(KeyEvent {
-                code: KeyCode::Up, ..
-            }) => TranscriptMsg::Find(FindAction::Previous),
+                code: KeyCode::Char('n' | 'N'),
+                modifiers,
+                ..
+            }) if modifiers.contains(KeyModifiers::CONTROL) => {
+                TranscriptMsg::Find(FindAction::Next)
+            }
+            Event::Key(KeyEvent {
+                code: KeyCode::Char('p' | 'P'),
+                modifiers,
+                ..
+            }) if modifiers.contains(KeyModifiers::CONTROL) => {
+                TranscriptMsg::Find(FindAction::Previous)
+            }
+            Event::Key(KeyEvent {
+                code: KeyCode::Char('c' | 'C'),
+                modifiers,
+                ..
+            }) if modifiers.contains(KeyModifiers::ALT) => TranscriptMsg::Find(FindAction::Case),
             Event::Key(KeyEvent {
                 code: KeyCode::Backspace,
                 ..
@@ -504,6 +598,7 @@ impl Runtime {
                 TranscriptMsg::FindQuery(query)
             }
             Event::Paste(text) => TranscriptMsg::FindQuery(format!("{}{text}", state.find.query)),
+            Event::Key(_) => return Some(Input::default()),
             _ => return None,
         };
         Some(self.apply_transcript(sid, message))
@@ -518,17 +613,18 @@ impl Runtime {
             let row = mouse.row;
             let next = match mouse.kind {
                 MouseEventKind::Down(MouseButton::Left) if bar.owns(mouse.column, row) => {
-                    self.dragging_scrollbar = true;
+                    let grip = bar.grip(row);
+                    self.scrollbar_grip = Some(grip);
+                    self.selection_press = None;
                     if bar.is_thumb(row) {
                         return Input::default();
                     }
-                    Some(bar.position(row))
+                    Some(bar.position(row, grip))
                 }
-                MouseEventKind::Drag(MouseButton::Left) if self.dragging_scrollbar => {
-                    Some(bar.position(row))
+                MouseEventKind::Drag(MouseButton::Left) if self.scrollbar_grip.is_some() => {
+                    self.scrollbar_grip.map(|grip| bar.position(row, grip))
                 }
-                MouseEventKind::Up(MouseButton::Left) if self.dragging_scrollbar => {
-                    self.dragging_scrollbar = false;
+                MouseEventKind::Up(MouseButton::Left) if self.scrollbar_grip.take().is_some() => {
                     return Input::default();
                 }
                 _ => None,
@@ -537,17 +633,67 @@ impl Runtime {
                 return self.apply_transcript(sid, TranscriptMsg::ScrollTo(offset));
             }
         } else {
-            self.dragging_scrollbar = false;
+            self.scrollbar_grip = None;
         }
         let area = content(area);
-        let point = state.document_point(area, Position::new(mouse.column, mouse.row));
+        let point = state.document_point(
+            area,
+            Position::new(
+                mouse
+                    .column
+                    .clamp(area.x, area.right().saturating_sub(1).max(area.x)),
+                mouse
+                    .row
+                    .clamp(area.y, area.bottom().saturating_sub(1).max(area.y)),
+            ),
+        );
         let wheel = transcript::wheel_step(area.height.into());
         let msg = match mouse.kind {
             MouseEventKind::ScrollUp => TranscriptMsg::ScrollUp(wheel),
             MouseEventKind::ScrollDown => TranscriptMsg::ScrollDown(wheel),
-            MouseEventKind::Down(MouseButton::Left) => TranscriptMsg::BeginSelection(point),
-            MouseEventKind::Drag(MouseButton::Left) => TranscriptMsg::ExtendSelection(point),
-            MouseEventKind::Up(MouseButton::Left) => TranscriptMsg::EndSelection,
+            MouseEventKind::Down(MouseButton::Left) => {
+                let now = Instant::now();
+                let control = mouse.modifiers.contains(KeyModifiers::CONTROL);
+                let doubled = !control
+                    && self
+                        .selection_press
+                        .take()
+                        .is_some_and(|(previous_sid, row, at)| {
+                            previous_sid == sid
+                                && row == mouse.row
+                                && now.duration_since(at) <= Duration::from_millis(500)
+                        });
+                self.selection_line = doubled;
+                self.selection_press = (!doubled && !control).then(|| (sid.into(), mouse.row, now));
+                if doubled {
+                    TranscriptMsg::SelectLine(point)
+                } else {
+                    TranscriptMsg::BeginSelection(point)
+                }
+            }
+            MouseEventKind::Drag(MouseButton::Left) if self.selection_line => {
+                return Input::default();
+            }
+            MouseEventKind::Drag(MouseButton::Left) => {
+                let scroll = state
+                    .selection
+                    .filter(|s| s.anchor.row != point.row && state.bottom() > 0)
+                    .and_then(|_| drag_edge_scroll(area, mouse.row));
+                let mut out = self.apply_transcript(sid, TranscriptMsg::ExtendSelection(point));
+                if let Some(scroll) = scroll {
+                    out.merge(self.apply_transcript(sid, scroll));
+                }
+                return out;
+            }
+            MouseEventKind::Up(MouseButton::Left) => {
+                if !std::mem::take(&mut self.selection_line)
+                    && state.selection.is_some()
+                    && area.contains(Position::new(mouse.column, mouse.row))
+                {
+                    self.apply_transcript(sid, TranscriptMsg::ExtendSelection(point));
+                }
+                TranscriptMsg::EndSelection
+            }
             _ => return Input::default(),
         };
         self.apply_transcript(sid, msg)
@@ -562,7 +708,8 @@ impl Runtime {
                 .area(super::layout::Slot::Transcript)
                 .height,
         );
-        let step = transcript::wheel_step(visible);
+        // The transcript rectangle includes two margin rows. Keep two rows of context.
+        let step = visible.saturating_sub(4).max(1);
         let mut input = Input {
             repaint: true,
             ..Input::default()
@@ -761,10 +908,11 @@ mod artifact_tests {
         ));
         let mut runtime = Runtime::default();
         assert!(
-            matches!(runtime.inspect(&app).requests.as_slice(), [Feature::SessionArtifacts(sid)] if sid == "s")
+            matches!(runtime.inspect(&app).requests.as_slice(), [Feature::InspectArtifacts { sid, request_id: 1 }] if sid == "s")
         );
-        runtime.feature_reply(&app, FeatureReply::SessionArtifacts {
+        runtime.feature_reply(&app, FeatureReply::Artifacts {
             sid: "s".into(),
+            request_id: 1,
             result: Ok(vec![json!({"media_type":"application/vnd.vis.mcp-app+json; charset=UTF-8", "filename":"App.json", "iteration_id":"i", "index":4})]),
         });
         assert!(
@@ -776,6 +924,130 @@ mod artifact_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn find_owns_emacs_keys_and_clears_on_abort() {
+        let mut runtime = Runtime::default();
+        let mut state = TranscriptState::default();
+        transcript::update(
+            &mut state,
+            TranscriptMsg::Resize {
+                columns: 60,
+                rows: 20,
+                answer_band: false,
+            },
+        );
+        transcript::update(
+            &mut state,
+            TranscriptMsg::Replace {
+                bubbles: vec![transcript::Bubble::user("turn", "one one")],
+                has_older: false,
+            },
+        );
+        transcript::update(&mut state, TranscriptMsg::OpenFind);
+        transcript::update(&mut state, TranscriptMsg::FindQuery("one".into()));
+        runtime.transcript.insert("sid".into(), state);
+        let mut press = |code, mods| {
+            assert!(
+                runtime
+                    .find_input("sid", &Event::Key(KeyEvent::new(code, mods)))
+                    .is_some()
+            );
+            let find = &runtime.transcript["sid"].find;
+            (
+                find.index,
+                find.case_sensitive,
+                find.active,
+                find.query.clone(),
+            )
+        };
+        assert_eq!(press(KeyCode::Char('n'), KeyModifiers::CONTROL).0, 1);
+        assert_eq!(press(KeyCode::Down, KeyModifiers::NONE).0, 1);
+        assert_eq!(press(KeyCode::Char('p'), KeyModifiers::CONTROL).0, 0);
+        assert!(press(KeyCode::Char('c'), KeyModifiers::ALT).1);
+        assert_eq!(
+            press(KeyCode::Esc, KeyModifiers::NONE),
+            (0, false, false, String::new())
+        );
+    }
+
+    #[test]
+    fn transcript_mouse_copies_a_drag_but_not_one_cell() {
+        let mut runtime = Runtime::default();
+        let mut state = TranscriptState::default();
+        transcript::update(
+            &mut state,
+            TranscriptMsg::Resize {
+                columns: 40,
+                rows: 8,
+                answer_band: false,
+            },
+        );
+        transcript::update(
+            &mut state,
+            TranscriptMsg::Replace {
+                bubbles: vec![transcript::Bubble::user("turn", "words to copy")],
+                has_older: false,
+            },
+        );
+        let area = Rect::new(0, 0, 41, 10);
+        // Find the rendered text rather than assuming a bubble's internal offsets.
+        let mut row = None;
+        for y in 1..9 {
+            let point =
+                state.document_point(super::super::viewport::content(area), Position::new(2, y));
+            transcript::update(&mut state, TranscriptMsg::BeginSelection(point));
+            transcript::update(
+                &mut state,
+                TranscriptMsg::ExtendSelection(transcript::Point { col: 30, ..point }),
+            );
+            if state
+                .copy_selection()
+                .is_some_and(|text| text.contains("words to copy"))
+            {
+                row = Some(y);
+                break;
+            }
+        }
+        let row = row.unwrap();
+        runtime.transcript.insert("sid".into(), state);
+        let mut mouse = |kind, column| {
+            runtime.transcript_mouse(
+                "sid",
+                area,
+                MouseEvent {
+                    kind,
+                    column,
+                    row,
+                    modifiers: KeyModifiers::NONE,
+                },
+            )
+        };
+        mouse(MouseEventKind::Down(MouseButton::Left), 2);
+        assert!(
+            mouse(MouseEventKind::Up(MouseButton::Left), 2)
+                .copy
+                .is_none()
+        );
+        assert!(mouse(MouseEventKind::Down(MouseButton::Left), 4).repaint);
+        mouse(MouseEventKind::Drag(MouseButton::Left), 32);
+        assert!(
+            mouse(MouseEventKind::Up(MouseButton::Left), 32)
+                .copy
+                .unwrap()
+                .contains("words to copy")
+        );
+        mouse(MouseEventKind::Down(MouseButton::Left), 2);
+        mouse(MouseEventKind::Drag(MouseButton::Left), 32);
+        assert!(
+            mouse(MouseEventKind::Up(MouseButton::Left), 32)
+                .copy
+                .unwrap()
+                .contains("words to copy")
+        );
+        assert!(runtime.transcript["sid"].selection.is_none());
+    }
+
     use serde_json::json;
     use vis_tui_wire::{events::Signal, model::Session};
 
@@ -791,6 +1063,8 @@ mod tests {
             status: "idle".into(),
             live: false,
             modified_at: None,
+            created_at: None,
+            favorite_rank: None,
             runtime_id: None,
         }));
         let ready = json!({

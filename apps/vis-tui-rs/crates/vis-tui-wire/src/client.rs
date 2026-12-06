@@ -341,6 +341,17 @@ impl Client {
             .cloned()
     }
 
+    /// The reference sends launch filters before the shared request type declares them.
+    pub async fn create_session_with_launch(
+        &self,
+        body: &serde_json::Value,
+    ) -> Result<SessionCreated, Error> {
+        let req = self
+            .request(Method::POST, "/v1/sessions?include=resume")
+            .json(body);
+        self.json(req, COLD_WAIT).await
+    }
+
     pub async fn runtimes(&self) -> Result<RuntimeList, Error> {
         match self
             .json::<RuntimeList>(self.request(Method::GET, "/v1/runtimes"), READ_WAIT)

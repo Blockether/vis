@@ -8,13 +8,15 @@ use vis_tui_theme::system::{self, Report};
 pub enum InputEvent {
     Terminal(Event),
     Scheme(Report),
+    Width(super::width::Report),
+    Window(u8, crate::media::terminal_image::Pixels),
 }
 
 #[cfg(unix)]
 mod unix {
     use super::*;
     use crossterm::event::{
-        KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+        KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
     };
     use std::{
         fs::File,
@@ -71,6 +73,10 @@ mod unix {
                 decoder: Decoder::default(),
                 pending: VecDeque::new(),
             })
+        }
+
+        pub fn width_reports(&mut self, enabled: bool) {
+            self.decoder.width_reports = enabled;
         }
 
         pub fn prepend(&mut self, events: VecDeque<InputEvent>) {
@@ -155,6 +161,7 @@ mod unix {
         output: VecDeque<InputEvent>,
         paste: bool,
         discard_paste: bool,
+        width_reports: bool,
         mouse_button: Option<MouseButton>,
     }
 
@@ -183,7 +190,12 @@ mod unix {
                     self.paste = true;
                     PASTE_START.len()
                 } else {
-                    let (n, event) = decode(buf, flush_escape, &mut self.mouse_button);
+                    let (n, event) = decode(
+                        buf,
+                        flush_escape,
+                        self.width_reports,
+                        &mut self.mouse_button,
+                    );
                     if let Some(event) = event {
                         self.output.push_back(event);
                     }
@@ -201,6 +213,7 @@ mod unix {
     fn decode(
         b: &[u8],
         flush_escape: bool,
+        width_reports: bool,
         mouse: &mut Option<MouseButton>,
     ) -> (usize, Option<InputEvent>) {
         let event = |e| Some(InputEvent::Terminal(e));
@@ -229,10 +242,16 @@ mod unix {
                 let Some(end) = end else {
                     return (if b.len() > SEQUENCE_LIMIT { b.len() } else { 0 }, None);
                 };
-                let report = std::str::from_utf8(&b[..end])
-                    .ok()
-                    .and_then(system::terminal_report);
-                (end, report.map(InputEvent::Scheme))
+                let sequence = std::str::from_utf8(&b[..end]).unwrap_or_default();
+                let report = system::terminal_report(sequence)
+                    .map(InputEvent::Scheme)
+                    .or_else(|| {
+                        width_reports
+                            .then(|| super::super::width::identity_report(sequence))
+                            .flatten()
+                            .map(InputEvent::Width)
+                    });
+                (end, report)
             }
             b'[' | b'O' => {
                 let Some(end) = b[2..]
@@ -245,6 +264,13 @@ mod unix {
                 let sequence = std::str::from_utf8(&b[..=end]).unwrap_or_default();
                 let e = system::terminal_report(sequence)
                     .map(InputEvent::Scheme)
+                    .or_else(|| window_report(sequence))
+                    .or_else(|| {
+                        width_reports
+                            .then(|| super::super::width::width_report(sequence))
+                            .flatten()
+                            .map(InputEvent::Width)
+                    })
                     .or_else(|| csi(&sequence[2..], mouse).and_then(event));
                 (end + 1, e)
             }
@@ -257,6 +283,23 @@ mod unix {
                 }
             }
         }
+    }
+
+    fn window_report(s: &str) -> Option<InputEvent> {
+        use crate::media::terminal_image::Pixels;
+        let mut fields = s.strip_prefix("\x1b[")?.strip_suffix('t')?.split(';');
+        let kind = fields.next()?.parse().ok()?;
+        let height = fields.next()?.parse::<i32>().ok()?;
+        let width = fields.next()?.parse::<i32>().ok()?;
+        (matches!(kind, 4 | 6 | 8) && width > 0 && height > 0 && fields.next().is_none()).then_some(
+            InputEvent::Window(
+                kind,
+                Pixels {
+                    width: width as u32,
+                    height: height as u32,
+                },
+            ),
+        )
     }
 
     fn character(b: &[u8], mods: KeyModifiers) -> (usize, Option<Event>) {
@@ -302,7 +345,12 @@ mod unix {
     }
 
     fn modifiers(value: u32) -> KeyModifiers {
-        KeyModifiers::from_bits_truncate(value.saturating_sub(1) as u8)
+        let bits = value.saturating_sub(1);
+        let mut mods = KeyModifiers::NONE;
+        mods.set(KeyModifiers::SHIFT, bits & 1 != 0);
+        mods.set(KeyModifiers::ALT, bits & (2 | 32) != 0);
+        mods.set(KeyModifiers::CONTROL, bits & 4 != 0);
+        mods
     }
 
     fn number(s: &str) -> Option<u32> {
@@ -313,13 +361,6 @@ mod unix {
         let (head, end) = sequence.split_at(sequence.len().checked_sub(1)?);
         if head.starts_with('<') && matches!(end, "M" | "m") {
             return mouse(head, end, last_mouse);
-        }
-        if head.is_empty() {
-            match end {
-                "I" => return Some(Event::FocusGained),
-                "O" => return Some(Event::FocusLost),
-                _ => {}
-            }
         }
         let mut parts = head.split(';');
         let first = parts.next().unwrap_or_default();
@@ -347,56 +388,153 @@ mod unix {
                 n @ (11..=15) => KeyCode::F((n - 10) as u8),
                 n @ (17..=21) => KeyCode::F((n - 11) as u8),
                 n @ (23..=24) => KeyCode::F((n - 12) as u8),
-                27 => return Some(key(kitty_code(parts.next()?.parse().ok()?)?, mods)),
-                _ => return None,
+                27 => {
+                    return extended_key(
+                        parts.next()?.parse().ok()?,
+                        None,
+                        mods,
+                        KeyEventKind::Press,
+                    );
+                }
+                n => kitty_code(n)?,
             },
             "u" => {
-                use crossterm::event::KeyEventKind;
                 let kind = match second.split(':').nth(1) {
                     Some("2") => KeyEventKind::Repeat,
                     Some("3") => KeyEventKind::Release,
                     _ => KeyEventKind::Press,
                 };
-                let code = kitty_code(number(first)?)?;
-                return Some(Event::Key(KeyEvent::new_with_kind(code, mods, kind)));
+                let shifted = first.split(':').nth(1).and_then(|code| code.parse().ok());
+                return extended_key(number(first)?, shifted, mods, kind);
             }
             // Win32 input mode: virtual key; scan code; unicode; key-down; flags; repeat.
             "_" => {
-                let unicode = number(parts.next()?)?;
-                if number(parts.next()?)? == 0 {
-                    return None;
-                }
-                let flags = number(parts.next()?)?;
-                let mut mods = KeyModifiers::NONE;
-                if flags & 0x10 != 0 {
-                    mods |= KeyModifiers::SHIFT;
-                }
-                if flags & 0x03 != 0 {
-                    mods |= KeyModifiers::ALT;
-                }
-                if flags & 0x0c != 0 {
-                    mods |= KeyModifiers::CONTROL;
-                }
-                let code = match number(first)? {
-                    33 => KeyCode::PageUp,
-                    34 => KeyCode::PageDown,
-                    35 => KeyCode::End,
-                    36 => KeyCode::Home,
-                    37 => KeyCode::Left,
-                    38 => KeyCode::Up,
-                    39 => KeyCode::Right,
-                    40 => KeyCode::Down,
-                    45 => KeyCode::Insert,
-                    46 => KeyCode::Delete,
-                    n @ 112..=135 => KeyCode::F((n - 111) as u8),
-                    _ if unicode == 0 => return None,
-                    _ => kitty_code(unicode)?,
+                let field = |s: Option<&str>| match s.unwrap_or_default() {
+                    "" => Some(0),
+                    digits => digits.parse::<u32>().ok(),
                 };
-                return Some(key(code, mods));
+                let vk = field(Some(first))?;
+                let unicode = u16::try_from(field(parts.next())?).ok()?;
+                let down = field(parts.next())? != 0;
+                let flags = field(parts.next())?;
+                return win32_key(vk, unicode, down, flags);
             }
             _ => return None,
         };
         Some(key(code, mods))
+    }
+
+    // The Win32 stream carries the typed Unicode value and the physical modifier flags.
+    fn win32_key(vk: u32, unicode: u16, down: bool, flags: u32) -> Option<Event> {
+        let event = |code, mods| extended_key(code, None, mods, KeyEventKind::Press);
+        if !down {
+            return if vk == 18 && unicode != 0 {
+                event(unicode.into(), KeyModifiers::NONE)
+            } else {
+                None
+            };
+        }
+        let ctrl_bits = flags & 0x0c;
+        let alt_bits = flags & 0x03;
+        let alt_gr = ctrl_bits != 0 && alt_bits != 0 && unicode > 32 && unicode != 127;
+        let mut mods = KeyModifiers::NONE;
+        mods.set(
+            KeyModifiers::CONTROL,
+            ctrl_bits == 0x0c || (ctrl_bits != 0 && !alt_gr),
+        );
+        mods.set(
+            KeyModifiers::ALT,
+            alt_bits == 0x03 || (alt_bits != 0 && !alt_gr),
+        );
+        let shift = flags & 0x10 != 0;
+        mods.set(KeyModifiers::SHIFT, shift);
+        let code = match vk {
+            8 | 9 | 13 | 27 => return event(vk, mods),
+            33 => KeyCode::PageUp,
+            34 => KeyCode::PageDown,
+            35 => KeyCode::End,
+            36 => KeyCode::Home,
+            37 => KeyCode::Left,
+            38 => KeyCode::Up,
+            39 => KeyCode::Right,
+            40 => KeyCode::Down,
+            45 => KeyCode::Insert,
+            46 => KeyCode::Delete,
+            n @ 112..=130 => KeyCode::F((n - 111) as u8),
+            _ => {
+                let ctrl = mods.contains(KeyModifiers::CONTROL);
+                let alt = mods.contains(KeyModifiers::ALT);
+                if alt && !ctrl && (96..=105).contains(&vk) {
+                    return None;
+                }
+                let mut ch = if unicode != 0 && !(ctrl && vk == 32) {
+                    u32::from(unicode)
+                } else if (ctrl || alt) && matches!(vk, 32 | 48..=57 | 65..=90) {
+                    u32::from((vk as u8).to_ascii_lowercase())
+                } else {
+                    return None;
+                };
+                if ctrl {
+                    ch = match ch {
+                        64..=126 => ch & 31,
+                        32 => 0,
+                        47 => 31,
+                        63 => 127,
+                        50..=56 => [0, 27, 28, 29, 30, 31, 127][(ch - 50) as usize],
+                        _ => ch,
+                    };
+                }
+                let legacy = mods & KeyModifiers::ALT;
+                if let Ok(byte) = u8::try_from(ch)
+                    && byte.is_ascii()
+                {
+                    return character(&[byte], legacy).1;
+                }
+                return Some(key(kitty_code(ch)?, legacy));
+            }
+        };
+        Some(key(code, mods))
+    }
+
+    fn extended_key(
+        code: u32,
+        shifted: Option<u32>,
+        mut mods: KeyModifiers,
+        kind: KeyEventKind,
+    ) -> Option<Event> {
+        let shift = mods.contains(KeyModifiers::SHIFT);
+        let code = match kitty_code(code)? {
+            KeyCode::Tab if shift => KeyCode::BackTab,
+            KeyCode::Char(mut ch) => {
+                let shifted = shifted.and_then(kitty_code).and_then(|code| match code {
+                    KeyCode::Char(ch) => Some(ch),
+                    _ => None,
+                });
+                let mut upper = ch.to_uppercase();
+                let single = upper
+                    .next()
+                    .filter(|_| upper.next().is_none() && ch.is_lowercase());
+                if shift && let Some(value) = shifted.or(single) {
+                    mods.remove(KeyModifiers::SHIFT);
+                    ch = value;
+                }
+                if mods.contains(KeyModifiers::CONTROL) && !mods.contains(KeyModifiers::SHIFT) {
+                    let legacy = match ch {
+                        '[' => Some(KeyCode::Esc),
+                        'i' => Some(KeyCode::Tab),
+                        'j' | 'm' => Some(KeyCode::Enter),
+                        _ => None,
+                    };
+                    if let Some(code) = legacy {
+                        mods.remove(KeyModifiers::CONTROL);
+                        return Some(Event::Key(KeyEvent::new_with_kind(code, mods, kind)));
+                    }
+                }
+                KeyCode::Char(ch)
+            }
+            code => code,
+        };
+        Some(Event::Key(KeyEvent::new_with_kind(code, mods, kind)))
     }
 
     fn kitty_code(n: u32) -> Option<KeyCode> {
@@ -416,7 +554,27 @@ mod unix {
             57356 => KeyCode::Home,
             57357 => KeyCode::End,
             n @ 57364..=57398 => KeyCode::F((n - 57363) as u8),
-            n if (32..57344).contains(&n) || n > 63743 => KeyCode::Char(char::from_u32(n)?),
+            n @ 57399..=57413 => {
+                KeyCode::Char(char::from(b"0123456789./*-+"[(n - 57399) as usize]))
+            }
+            57414 => KeyCode::Enter,
+            57415 => KeyCode::Char('='),
+            57416 => KeyCode::Char(','),
+            n @ 57417..=57426 => [
+                KeyCode::Left,
+                KeyCode::Right,
+                KeyCode::Up,
+                KeyCode::Down,
+                KeyCode::PageUp,
+                KeyCode::PageDown,
+                KeyCode::Home,
+                KeyCode::End,
+                KeyCode::Insert,
+                KeyCode::Delete,
+            ][(n - 57417) as usize],
+            n if (32..57344).contains(&n) || n > 63743 => {
+                KeyCode::Char(char::from_u32(n).filter(|ch| !ch.is_control())?)
+            }
             _ => return None,
         })
     }
@@ -500,6 +658,26 @@ mod unix {
         }
 
         #[test]
+        fn decodes_shifted_csi_u_and_win32_altgr_as_the_reference() {
+            let mut d = Decoder::default();
+            d.bytes.extend(b"\x1b[122:90;2u\x1b[46:62;4u\x1b[9;2u\x1b[57414;2u\x1b[65;30;261;1;9;1_\x1b[88;45;24;1;8;1_\x1b[38;72;0;1;16;1_\x1b[88;45;24;0;8;1_");
+            d.parse(false);
+            let events = [
+                key(KeyCode::Char('Z'), KeyModifiers::NONE),
+                key(KeyCode::Char('>'), KeyModifiers::ALT),
+                key(KeyCode::BackTab, KeyModifiers::SHIFT),
+                key(KeyCode::Enter, KeyModifiers::SHIFT),
+                key(KeyCode::Char('ą'), KeyModifiers::NONE),
+                key(KeyCode::Char('x'), KeyModifiers::CONTROL),
+                key(KeyCode::Up, KeyModifiers::SHIFT),
+            ];
+            assert_eq!(
+                d.output.into_iter().collect::<Vec<_>>(),
+                events.map(InputEvent::Terminal)
+            );
+        }
+
+        #[test]
         fn paste_is_not_a_source_of_theme_reports_or_keys() {
             let mut d = Decoder::default();
             d.bytes.extend(b"\x1b[200~a\x1b[?997;1n\x1b[20");
@@ -532,6 +710,7 @@ impl Input {
     pub fn new() -> io::Result<Self> {
         Ok(Self(crossterm::event::EventStream::new(), VecDeque::new()))
     }
+    pub fn width_reports(&mut self, _enabled: bool) {}
     pub fn prepend(&mut self, queued: VecDeque<InputEvent>) {
         self.1 = queued;
     }

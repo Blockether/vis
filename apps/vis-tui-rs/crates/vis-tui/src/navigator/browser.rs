@@ -433,15 +433,16 @@ impl BrowserState {
             .map(|t| t.session_id.clone())
             .collect();
         dirty.sort();
+        let searching = !self.query.text.trim().is_empty();
         let query = Query::Search(SessionSearch {
             query: self.query.text.clone(),
-            limit: PAGE_SIZE,
+            limit: if searching { 60 } else { PAGE_SIZE },
             after,
             project: self.project_scope.clone(),
             groups: (!self.selected_groups.is_empty())
                 .then(|| self.selected_groups.iter().cloned().collect()),
             dirty,
-            include_archived: false,
+            include_archived: searching,
             only_archived: self.archived,
             ..SessionSearch::default()
         });

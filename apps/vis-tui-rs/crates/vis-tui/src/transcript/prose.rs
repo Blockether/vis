@@ -60,6 +60,7 @@ impl markdown::Diagram for Mermaid {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum LayoutKind {
     Answer,
+    TracedAnswer,
     Error,
     User,
     Council,
@@ -68,13 +69,35 @@ pub(super) enum LayoutKind {
 }
 
 pub(super) fn rows(text: &str, cols: usize, inset: usize, kind: LayoutKind) -> Vec<Row> {
+    rows_with_images(text, cols, inset, kind, false)
+}
+
+pub(super) fn rows_with_images(
+    text: &str,
+    cols: usize,
+    inset: usize,
+    kind: LayoutKind,
+    native: bool,
+) -> Vec<Row> {
     let room = cols
-        .saturating_sub(if kind == LayoutKind::Activity {
-            inset + 5
-        } else {
-            4
+        .saturating_sub(match kind {
+            LayoutKind::Activity => inset + 5,
+            LayoutKind::TracedAnswer => 7,
+            _ => 4,
         })
         .max(1);
+    if matches!(
+        kind,
+        LayoutKind::Answer | LayoutKind::TracedAnswer | LayoutKind::User
+    ) {
+        return super::images::layout(text, cols, inset, room, native, |part| {
+            plain_rows(part, cols, inset, kind, room)
+        });
+    }
+    plain_rows(text, cols, inset, kind, room)
+}
+
+fn plain_rows(text: &str, cols: usize, inset: usize, kind: LayoutKind, room: usize) -> Vec<Row> {
     let user = matches!(kind, LayoutKind::User | LayoutKind::Council);
     let opts = Options {
         highlighter: &Syntax,
@@ -127,7 +150,7 @@ pub(super) fn rows(text: &str, cols: usize, inset: usize, kind: LayoutKind) -> V
         } else {
             let mut paint = markdown::paint_answer(&line);
             let target = match kind {
-                LayoutKind::Answer => None,
+                LayoutKind::Answer | LayoutKind::TracedAnswer => None,
                 LayoutKind::Error => Some(Style::new("footer-error-fg", "warning-bg")),
                 LayoutKind::User | LayoutKind::Council => {
                     Some(Style::new("answer-fg", "user-bubble-bg"))
@@ -157,6 +180,9 @@ pub(super) fn rows(text: &str, cols: usize, inset: usize, kind: LayoutKind) -> V
             };
             let base = style_map(paint.base);
             let mut row = Row::band(cols, base);
+            if line.block != Block::Margin && line.block != Block::TableBorder {
+                row.selection = (x as u16, cols.saturating_sub(4) as u16);
+            }
             if line_fill || !paint.overlays.is_empty() {
                 // Nested code starts within the prose surface; text and copy use only the foreground runs.
                 if let Some((at, style)) = paint.overlays.pop() {
@@ -433,6 +459,7 @@ pub(super) fn code_rows(code: &str, lang: &str, room: usize) -> Vec<String> {
 
 pub(super) fn code_line(cols: usize, text: &str, start: usize) -> Row {
     let mut row = Row::band(cols, CODE);
+    row.selection = (start as u16, cols.saturating_sub(4) as u16);
     let mut at = start;
     for run in ansi::styled_runs(text, CODE, CODE) {
         at = row.push(at, run.text, run.style);

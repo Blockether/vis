@@ -1,0 +1,9 @@
+# Download the newest produced archive through the inspector.
+wait-text "Scratch pad" 120000
+wait-idle 500
+keys C-x a i
+wait-text "test-archive.zip" 15000
+wait-idle 500
+snap archive-inspector
+keys Enter
+wait-text "Saved to" 15000

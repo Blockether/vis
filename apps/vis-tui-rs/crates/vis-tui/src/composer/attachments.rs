@@ -63,6 +63,20 @@ impl Attachment {
         }
     }
 
+    fn snapshot(&mut self) -> io::Result<()> {
+        let path = self.path.as_deref().ok_or(io::ErrorKind::NotFound)?;
+        let mut bytes = Vec::new();
+        File::open(path)?
+            .take(self.size.saturating_add(1))
+            .read_to_end(&mut bytes)?;
+        if bytes.len() as u64 != self.size || digest_id(Sha256::digest(&bytes)) != self.id {
+            return Err(io::Error::other("The file changed during intake"));
+        }
+        self.restored_base64 = Some(STANDARD.encode(bytes));
+        self.path = None;
+        Ok(())
+    }
+
     pub fn inline_payload(&self) -> io::Result<Value> {
         let bytes = if let Some(b64) = &self.restored_base64 {
             b64.clone()
@@ -139,7 +153,7 @@ pub(super) fn byte_label(n: u64, sep: &str) -> String {
     format!("{n}{sep}B")
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Capability {
     pub max_files: usize,
     pub media_types: BTreeSet<String>,
@@ -557,6 +571,44 @@ pub fn typed_path_items(
     } else {
         Vec::new()
     }
+}
+
+/// Keep attachment bytes in the tab draft, not in a local path sent to the gateway.
+pub fn snapshot_files(mut admission: Admission) -> Admission {
+    admission.added.retain_mut(|item| match item.snapshot() {
+        Ok(()) => true,
+        Err(error) => {
+            admission
+                .rejected
+                .push(format!("{}: {error}", item.filename));
+            false
+        }
+    });
+    admission
+}
+
+pub fn admit_png(contract: Option<&Capability>, current: &[Attachment], bytes: &[u8]) -> Admission {
+    let mut result = Admission::default();
+    let id = digest_id(Sha256::digest(bytes));
+    let filename = "Clipboard.png";
+    let status = match contract {
+        None => Err("Attachments are unavailable because the gateway did not advertise a complete attachment contract.".into()),
+        Some(cap) if current.len() >= cap.max_files => Err(format!("{filename}: limit of {} attachments reached", cap.max_files)),
+        Some(cap) if !cap.media_types.contains("image/png") => Err(format!("{filename}: gateway does not accept image/png")),
+        Some(cap) if bytes.len() as u64 > cap.max_file_bytes => Err(format!("{filename}: {} is larger than the gateway limit of {}", byte_label(bytes.len() as u64, ""), byte_label(cap.max_file_bytes, ""))),
+        Some(_) if current.iter().any(|a| a.id == id) => Err(format!("{filename}: already attached")),
+        Some(_) if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") => Err(format!("{filename}: unsupported file format")),
+        Some(_) => Ok(Attachment {
+            id, filename: filename.into(), media_type: "image/png".into(), size: bytes.len() as u64,
+            dimensions: dimensions(bytes), restored_base64: Some(STANDARD.encode(bytes)),
+            ..Attachment::default()
+        }),
+    };
+    match status {
+        Ok(item) => result.added.push(item),
+        Err(error) => result.rejected.push(error),
+    }
+    result
 }
 
 pub enum Intake {

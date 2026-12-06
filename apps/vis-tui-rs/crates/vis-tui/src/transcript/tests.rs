@@ -86,6 +86,7 @@ fn gallery_body(
         usize::from(area.width) - 4,
         &folds,
         answer_band,
+        false,
     );
     let mut p = Painter::new(area, b, palette);
     for y in 0..usize::from(area.height) {
@@ -466,7 +467,7 @@ fn reference_bubble_grids() {
                             row.render(Rect::new(2, i as u16, cols as u16, 1), b, &palette);
                         }
                     } else {
-                        let rows = bubble::layout(&bubble, cols, &folds, answer_band);
+                        let rows = bubble::layout(&bubble, cols, &folds, answer_band, false);
                         for (i, row) in rows.iter().enumerate() {
                             p.row_at_time(1, i + 2, row, now);
                         }
@@ -531,6 +532,8 @@ fn session(id: &str) -> SessionState {
         status: "idle".into(),
         live: false,
         modified_at: None,
+        created_at: None,
+        favorite_rank: None,
         runtime_id: None,
     })
 }
@@ -568,7 +571,7 @@ fn live_and_retained_forms_keep_emission_order_and_show_silent_code() {
         bubble.iterations = vec![super::projection::iteration(entry)];
         let mut folds = Disclosure::default();
         folds.set_all(true);
-        let body = bubble::layout(&bubble, 80, &folds, false)
+        let body = bubble::layout(&bubble, 80, &folds, false, false)
             .iter()
             .map(Row::text)
             .collect::<Vec<_>>()
@@ -580,7 +583,7 @@ fn live_and_retained_forms_keep_emission_order_and_show_silent_code() {
         single.forms = vec![entry.forms[1].clone()];
         bubble.iterations = vec![super::projection::iteration(&single)];
         assert!(
-            bubble::layout(&bubble, 80, &folds, false)
+            bubble::layout(&bubble, 80, &folds, false, false)
                 .iter()
                 .map(Row::text)
                 .any(|line| line.contains(sources[1]))
@@ -814,6 +817,37 @@ fn progress_clock_changes_the_last_row_without_rebuilding_the_trace() {
     assert_ne!(at(now).chars().next(), at(now + 5100).chars().next());
     assert!(update(&mut state, TranscriptMsg::Clock(now + 5100)).is_empty());
     assert_eq!(first, state.lines.get(0).unwrap() as *const Row);
+}
+
+#[test]
+fn live_body_throttle_keeps_the_spinner_fresh_and_expires() {
+    use super::{LiveBodyThrottle, status::LiveProgress, throttle_ms};
+    use std::sync::Arc;
+    assert_eq!(throttle_ms(None), 150);
+    assert_eq!(throttle_ms(Some(" bad ")), 150);
+    assert_eq!(throttle_ms(Some(" -1 ")), 0);
+    assert_eq!(throttle_ms(Some(" 90 ")), 90);
+    let mut throttle = LiveBodyThrottle::default();
+    let live = |body, steps| {
+        let mut bubble = Bubble::assistant("turn", "");
+        bubble.iterations.push(serde_json::json!({"body":body}));
+        let mut progress = LiveProgress::default();
+        progress.steps = steps;
+        bubble.progress = Some(Arc::new(progress));
+        bubble
+    };
+    let mut first = [live("one", 1)];
+    throttle.apply(100, 150, &[], &mut first);
+    let mut early = [live("two", 2)];
+    throttle.apply(110, 150, &first, &mut early);
+    assert_eq!(first[0].iterations, early[0].iterations);
+    assert_eq!(early[0].progress.as_ref().unwrap().steps, 2);
+    let mut late = [live("two", 2)];
+    throttle.apply(250, 150, &early, &mut late);
+    assert_ne!(first[0].iterations, late[0].iterations);
+    let mut unthrottled = [live("three", 3)];
+    throttle.apply(251, 0, &late, &mut unthrottled);
+    assert_ne!(late[0].iterations, unthrottled[0].iterations);
 }
 
 #[test]

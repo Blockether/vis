@@ -154,6 +154,7 @@ impl Features for PromptView<'_> {
                 let session = self.app.active_session()?;
                 let state = self.runtime.transcript.get_mut(&session.id)?;
                 let content = viewport::content(area);
+                state.set_native_images(self.runtime.native_images);
                 transcript::update(
                     state,
                     TranscriptMsg::Resize {
@@ -268,6 +269,20 @@ impl Features for PromptView<'_> {
                             }
                             "media" => {
                                 media::render(layout.content, buf, &runtime.media, palette);
+                                if modal.host.content_height.is_some()
+                                    && let media::Surface::Inspector(inspector) =
+                                        &runtime.media.surface
+                                {
+                                    let mut hints =
+                                        vec![("↑/↓", "move"), ("Enter", "read"), ("o", "external")];
+                                    if inspector.rows.iter().any(|row| {
+                                        row.source == media::artifact_inspector::Source::Staged
+                                    }) {
+                                        hints.push(("Del", "remove"));
+                                    }
+                                    hints.push(("Esc", "close"));
+                                    dialogs::render_hint_bar(layout, buf, palette, &hints);
+                                }
                                 None
                             }
                             _ => None,
@@ -530,6 +545,8 @@ mod voice_tests {
             status: "idle".into(),
             live: false,
             modified_at: None,
+            created_at: None,
+            favorite_rank: None,
             runtime_id: None,
         }));
         let mut runtime = Runtime::default();
@@ -586,4 +603,23 @@ mod voice_tests {
         assert!(!runtime.dialogs.is_active());
         assert!(app.voice.picker().is_none());
     }
+}
+
+/// Place native graphics over transcript cells, below a separate modal surface.
+pub fn native_images<'a>(
+    app: &'a App,
+    host: &ShellState,
+    runtime: &Runtime,
+) -> (&'a str, Vec<media::native::InlineImage>) {
+    if runtime.dialogs.is_active() || host.session_picker {
+        return ("", Vec::new());
+    }
+    let Some(session) = app.active_session() else {
+        return ("", Vec::new());
+    };
+    let Some(state) = runtime.transcript.get(&session.id) else {
+        return ("", Vec::new());
+    };
+    let area = viewport::content(host.frame.layout.area(Slot::Transcript));
+    (&session.id, transcript::inline_images(area, state))
 }
