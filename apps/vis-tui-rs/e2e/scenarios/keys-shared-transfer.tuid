@@ -31,7 +31,7 @@ wait-idle 500
 snap fork-turn-picker
 keys Enter
 wait-text "Forked session at turn" 15000
-wait-text "#92ecf569" 15000
+wait-text "#e58836f3" 15000
 tick 10001
 wait-gone "Forked session at turn" 15000
 wait-text "Audit the sample (fork)" 15000
