@@ -86,7 +86,7 @@ mod unix {
                 if let Some(event) = self.decoder.output.pop_front() {
                     return Ok(Some(event));
                 }
-                let escaping = matches!(self.decoder.bytes.as_slice(), b"\x1b" | b"\x1b\x1b");
+                let escaping = self.decoder.bytes.as_slice() == b"\x1b";
                 tokio::select! {
                     _ = self.resize.recv() => {
                         let (w,h) = crossterm::terminal::size()?;
@@ -216,16 +216,8 @@ mod unix {
             };
         }
         match b[1] {
-            0x1b if b.len() == 2 && !flush_escape => (0, None),
-            // Escape can arrive in the same read as a terminal report. Its
-            // second Escape still starts the report, not an Alt-Escape key.
-            0x1b if matches!(
-                b.get(2),
-                Some(b'[' | b'O' | b']' | b'P' | b'_' | b'^' | b'X')
-            ) =>
-            {
-                (1, event(key(KeyCode::Esc, KeyModifiers::NONE)))
-            }
+            // The first Escape is a key. The second can start a key or a report.
+            0x1b => (1, event(key(KeyCode::Esc, KeyModifiers::NONE))),
             b']' | b'P' | b'_' | b'^' | b'X' => {
                 let end = b[2..].iter().enumerate().find_map(|(i, &v)| {
                     if v == 0x07 && b[1] == b']' {
