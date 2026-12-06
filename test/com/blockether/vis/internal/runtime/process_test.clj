@@ -1,6 +1,7 @@
 (ns com.blockether.vis.internal.runtime.process-test
   (:require [babashka.fs :as fs]
             [clojure.java.io :as io]
+            [clojure.string :as str]
             [com.blockether.svar.core :as svar]
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.wire :as wire]
@@ -597,6 +598,8 @@
             (let [repaired (run! "repair")]
               (expect (= {:display-code "repair" :repaired-source "set" :auto-repaired true}
                          (select-keys repaired [:display-code :repaired-source :auto-repaired])))
+              (expect (str/starts-with? (str (:stdout repaired))
+                                        "Vis repaired this block before running it.\n"))
               (expect (nil? (:error repaired))))
             (expect (= "ChQe" (:value (run! "get"))))))))
   (it

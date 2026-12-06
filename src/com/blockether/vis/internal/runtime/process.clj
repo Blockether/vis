@@ -649,6 +649,15 @@
       (and (not settled) (not error) (not @cancel-id))
       (assoc :error {:message "The runtime did not settle the block."}))))
 
+(defn- repair-note
+  "The line that opens the output of a block the runtime repaired, so the model
+   knows that other source ran and can write complete code next time."
+  [source replacement]
+  (str "Vis repaired this block before running it."
+       (when (str/starts-with? replacement source)
+         (str " It added `" (str/trim (subs replacement (count source))) "` at the end."))
+       "\n"))
+
 (defn- prepare-source!
   [context environment source timeout]
   (bind-context! context environment)
@@ -751,9 +760,8 @@
                  (assoc :display-code source)
 
                  (and replacement (not= source replacement))
-                 (assoc :auto-repaired
-                   true :repaired-source
-                   replacement))))
+                 (-> (assoc :auto-repaired true :repaired-source replacement)
+                     (update :stdout #(str (repair-note source replacement) %))))))
            :on-error (fn [_ cause]
                        ;; The request already stops on protocol faults. A wait interrupted
                        ;; by the turn must unwind the running evaluation instead.

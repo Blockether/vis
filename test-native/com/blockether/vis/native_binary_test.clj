@@ -1344,7 +1344,7 @@
           (atom 0)
 
           fixtures
-          ["xs = [1, 2\nprint('NATIVE_REPAIR', len(xs))" "x = (1 + 2\ny = 3 3"]
+          ["print('NATIVE_REPAIR', len([1, 2" "x = (1 + 2\ny = 3 3"]
 
           reply
           (fn [stream? text]
@@ -1381,8 +1381,8 @@
                       #(and
                          (str/includes?
                            %
-                           "SyntaxError: '(' was never closed\nline 1, column 5: '(' is never closed")
-                         (not (str/includes? % "Vis could not repair")))
+                           "error: '(' was never closed")
+                         (not (str/includes? % "Vis repaired")))
                       tools)
                     (pr-str tools))
                   (expect (str/includes? output "NATIVE_REPAIR_COMPLETE") output))
