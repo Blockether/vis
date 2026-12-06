@@ -1,0 +1,12 @@
+//! Terminal client views and foreground state.
+
+pub mod cli;
+pub mod diagnostic;
+pub mod navigator;
+pub mod network;
+pub mod shell;
+pub mod state;
+pub mod terminal;
+pub mod transcript;
+pub mod view;
+pub mod voice;

@@ -32,17 +32,18 @@ const WIN32: u8 = 2;
 pub struct Surface;
 
 #[cfg(unix)]
-type Out = std::fs::File;
+type RawOut = std::fs::File;
 #[cfg(not(unix))]
-type Out = io::Stdout;
+type RawOut = io::Stdout;
+type Out = io::BufWriter<RawOut>;
 pub type Tui = Terminal<CrosstermBackend<Out>>;
 
 #[cfg(unix)]
-fn output() -> io::Result<Out> {
+fn output() -> io::Result<RawOut> {
     std::fs::OpenOptions::new().write(true).open("/dev/tty")
 }
 #[cfg(not(unix))]
-fn output() -> io::Result<Out> {
+fn output() -> io::Result<RawOut> {
     Ok(io::stdout())
 }
 
@@ -115,12 +116,18 @@ impl Surface {
             )?;
         }
         out.flush()?;
-        Ok((guard, Terminal::new(CrosstermBackend::new(out))?))
+        Ok((
+            guard,
+            Terminal::new(CrosstermBackend::new(io::BufWriter::with_capacity(
+                65_536, out,
+            )))?,
+        ))
     }
 }
 
 pub fn paint(terminal: &mut Tui, paint: impl FnOnce(&mut ratatui::Frame<'_>)) -> io::Result<()> {
-    execute!(terminal.backend_mut(), BeginSynchronizedUpdate)?;
+    use crossterm::queue;
+    queue!(terminal.backend_mut(), BeginSynchronizedUpdate, Hide)?;
     let painted = terminal.draw(paint).map(|_| ());
     let end = execute!(terminal.backend_mut(), EndSynchronizedUpdate);
     painted.and(end)
@@ -136,59 +143,47 @@ pub fn set_theme(
     system::sync_colors(terminal.backend_mut(), theme, follows_system, tmux, polled)
 }
 
-/// Query before the event reader owns the input. Crossterm does not expose OSC
-/// replies; on Unix, a bounded poll reads the startup capability response.
-#[cfg(unix)]
-pub fn probe_theme(terminal: &mut Tui) -> io::Result<Option<system::Report>> {
-    use rustix::{
-        event::{PollFd, PollFlags, Timespec, poll},
-        fs::{Mode, OFlags, open},
-    };
-    use std::{
-        io::Read,
-        time::{Duration, Instant},
-    };
-    let mut input = std::fs::File::from(open(
-        "/dev/tty",
-        OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC,
-        Mode::empty(),
-    )?);
+mod input;
+pub use input::{Input, InputEvent};
+
+/// Query on the same reader as the event loop so input typed at startup stays queued.
+pub async fn probe_theme(
+    terminal: &mut Tui,
+    input: &mut Input,
+) -> io::Result<Option<system::Report>> {
+    use std::{collections::VecDeque, time::Duration};
+    use tokio::time::{Instant, timeout_at};
     terminal.backend_mut().write_all(system::QUERY.as_bytes())?;
     terminal.backend_mut().flush()?;
     let deadline = Instant::now() + Duration::from_millis(150);
-    let mut bytes = Vec::new();
-    while bytes.len() < 4096 {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            break;
-        }
-        let timespec = Timespec {
-            tv_sec: 0,
-            tv_nsec: remaining.subsec_nanos().into(),
-        };
-        if poll(&mut [PollFd::new(&input, PollFlags::IN)], Some(&timespec))? == 0 {
-            break;
-        }
-        let mut buffer = [0; 128];
-        let count = match input.read(&mut buffer) {
-            Ok(count) => count,
-            Err(err) if err.kind() == io::ErrorKind::WouldBlock => continue,
-            Err(err) => return Err(err),
-        };
-        if count == 0 {
-            break;
-        }
-        bytes.extend_from_slice(&buffer[..count]);
-        if let Some(report @ system::Report::Dsr(_)) =
-            system::terminal_report(&String::from_utf8_lossy(&bytes))
-        {
-            return Ok(Some(report));
+    let mut queued = VecDeque::new();
+    let mut report = None;
+    while let Ok(event) = timeout_at(deadline, input.next()).await {
+        match event? {
+            Some(InputEvent::Scheme(dsr @ system::Report::Dsr(_))) => {
+                report = Some(dsr);
+                break;
+            }
+            Some(InputEvent::Scheme(background)) => report = Some(background),
+            Some(event) if queued.len() < 1024 => queued.push_back(event),
+            _ => break,
         }
     }
-    Ok(system::terminal_report(&String::from_utf8_lossy(&bytes)))
+    input.prepend(queued);
+    Ok(report)
 }
 
-#[cfg(not(unix))]
-pub fn probe_theme(_terminal: &mut Tui) -> io::Result<Option<system::Report>> {
-    Ok(None)
+pub fn set_report_mode(terminal: &mut Tui, auto: bool) -> io::Result<()> {
+    let bytes = if auto {
+        system::ENABLE_REPORTS
+    } else {
+        system::DISABLE_REPORTS
+    };
+    terminal.backend_mut().write_all(bytes.as_bytes())?;
+    terminal.backend_mut().flush()
+}
+
+pub fn query_background(terminal: &mut Tui) -> io::Result<()> {
+    terminal.backend_mut().write_all(b"\x1b]11;?\x1b\\")?;
+    terminal.backend_mut().flush()
 }
