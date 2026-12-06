@@ -445,6 +445,28 @@
             (expect (map? (get (media "picture" {"path" "/etc/passwd"}) "__vis_file_error__"))))))))
 
 (defdescribe
+  worker-pid-lookup
+  (it "skips a descendant that does not run the worker, as a jail launcher does"
+      ;; The first descendant is a shell, like Bubblewrap below the jail launcher.
+      (let [^java.util.List command ["sh" "-c" "sh -c 'sleep 30; :' & wait"]
+            ^Process process (.start (ProcessBuilder. command))]
+        (try
+          (let [worker (loop [tries 0]
+                         (let [found (with-open [stream (.descendants process)]
+                                       (some #(when (str/ends-with?
+                                                      (.orElse (.command (.info ^java.lang.ProcessHandle %)) "")
+                                                      "/sleep")
+                                                (.pid ^java.lang.ProcessHandle %))
+                                             (vec (.toList stream))))]
+                           (if (or found (< 200 tries)) found (do (Thread/sleep 10) (recur (inc tries))))))]
+            (expect (some? worker) "The fixture did not start sleep.")
+            (expect (= worker (#'process/worker-pid process "/bin/sleep"))))
+          (finally
+            (with-open [stream (.descendants process)]
+              (run! #(.destroyForcibly ^java.lang.ProcessHandle %) (vec (.toList stream))))
+            (.destroyForcibly process))))))
+
+(defdescribe
   root-slots
   (it "keeps an explicit read-only root inside a writable parent"
       (let [^java.nio.file.Path parent

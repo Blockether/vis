@@ -485,15 +485,17 @@
         named? (fn [^java.lang.ProcessHandle handle]
                  (let [info (.info handle)
                        line (first (str/split (.orElse (.commandLine info) "") #" " 2))]
-                   (some #(= name (.getName (io/file ^String %)))
-                         [(.orElse (.command info) "") line])))]
-    (or (when-not (named? (.toHandle process))
-          (with-open [stream (.descendants process)]
-            (when-let [^java.lang.ProcessHandle worker
-                       (.orElse (.findFirst (.filter stream (reify java.util.function.Predicate
-                                                              (test [_ handle] (named? handle)))))
-                                nil)]
-              (.pid worker))))
+                   (boolean (some #(= name (.getName (io/file ^String %)))
+                                  [(.orElse (.command info) "") line]))))]
+    ;; On Linux the launcher and Bubblewrap are forks of this process without an exec,
+    ;; so they can share the worker's file name. Before its first block, the worker is
+    ;; the named descendant without children.
+    (or (with-open [stream (.descendants process)]
+          (some (fn [^java.lang.ProcessHandle handle]
+                  (when (and (named? handle)
+                             (with-open [children (.children handle)] (zero? (.count children))))
+                    (.pid handle)))
+                (.toList stream)))
         (.pid process))))
 
 (defn- launch!
@@ -894,7 +896,11 @@
                        (when (instance? InterruptedException cause) (cancel-block! context))
                        (failure cause))
            :on-timeout (fn [_]
-                         (cancel-block! context :timeout)
+                         ;; Only a worker with stack diagnostics leaves evidence of a failed
+                         ;; interrupt. Retire any other worker at once.
+                         (if (contains? (:capabilities context) "stack_diagnostics")
+                           (cancel-block! context :timeout)
+                           (finish! context :failed block))
                          (failure (ex-info "The runtime block timed out."
                                            {:type :runtime/timeout})))}))
       (catch Exception e

@@ -156,7 +156,10 @@
               (expect (= "explicit" (result spec env))))
             (catalog/sync-host-catalog! (str *root*))
             (expect (= [{:file (str bad) :project-root (str *root*) :error "Broken loose file."}]
-                       (:failures (catalog/loose-status (str *root*)))))))))
+                       (:failures (catalog/loose-status (str *root*)))))
+            ;; The settings review lists each loaded loose file.
+            (expect (= #{"greeting"}
+                       (set (map :ext-name (vals (:loaded (catalog/loose-status (str *root*))))))))))))
   (it
     "caches discovery, binds checked bytes, and rediscovers on source change and reload"
     (when *root*
