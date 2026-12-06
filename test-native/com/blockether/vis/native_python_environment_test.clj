@@ -222,54 +222,45 @@
 
 (defdescribe
   native-python-extension-environment-isolation-test
-  ;; Regression #226: a shared .pth can cache the wrong dependency before registration.
+  ;; #226: an extension must not import a conflicting copy from shared packages.
   (it
-    "boots a declared-project extension with its own project paths before shared packages"
+    "imports a locked extension dependency instead of the shared copy"
     (with-environment
-      (fn [{:keys [bin home plain project environment site python] :as fixture}]
-        ;; A declared local dependency requires a private environment under the shared-source contract.
-        (with-open [out (io/output-stream (io/file project "vis_cli_fixture-1.0-py3-none-any.whl"))]
-          (.write out ^bytes (#'native/pip-wheel)))
-        (write-file! project
-                     "pyproject.toml"
-                     (str "[project]\nname='native-environment-project'\nversion='0.1.0'\n"
-                          "requires-python='>=3.11'\ndependencies=['vis-cli-fixture==1.0']\n"
-                          "[tool.uv]\npackage=false\n"
-                          "[tool.uv.sources]\n"
-                          "vis-cli-fixture={path='vis_cli_fixture-1.0-py3-none-any.whl'}\n"))
-        ;; Keep the editable path, not CLI-only metadata for the uninstalled root project.
-        (#'native/delete-tree! (io/file site "native_environment_project-0.1.0.dist-info"))
-        (let [synced (run-python fixture
-                                 project
-                                 {}
-                                 ["uv" "sync" "--offline" "--python" (str python)
-                                  "--no-python-downloads"])]
-          (expect (= 0 (:exit synced)) (:output synced)))
-        (write-file!
-          home
-          ".vis/extensions/environment_probe.py"
-          (str
-            "# /// script\n# dependencies = []\n# [tool.vis]\n"
-            "# project = '../../project'\n# ///\n" "import os, sys\n"
-            "from blockether import vis\n"
-            ;; All extensions of a session share one worker, so a module that a shared
-            ;; hook imported first stays. The project's own paths must still come first.
-            "def at(tail):\n"
-            "    return next(i for i, p in enumerate(sys.path) if p.endswith(tail))\n"
-            "assert at(os.sep + 'project' + os.sep + 'editable-code') < at(os.sep + 'shared'), sys.path\n"
-            "import vis_cli_fixture\nassert vis_cli_fixture.VALUE == 42\n"
-            "ext = vis.Extension(name='native-project-isolated', description='Verified project environment and bundled SDK')\n"))
-        (let [lock-before
-              (slurp (io/file project "uv.lock"))
+      (fn [{:keys [^File bin ^File home ^File plain environment shared]}]
+        (let [project
+              (doto (io/file plain "package") .mkdirs)
 
-              result
-              (with-redefs-fn {#'native/native-environment (constantly environment)}
-                (fn []
-                  (#'native/run-binary
-                   plain
-                   [(.getAbsolutePath ^File bin) (str "-Duser.home=" home) "doctor"]
-                   90)))]
+              wheels
+              (doto (io/file project "wheelhouse") .mkdirs)
 
-          (expect (#{0 1} (:exit result)) (:output result))
-          (expect (str/includes? (:output result) "Python extension 'native-project-isolated' loaded") (:output result))
-          (expect (= lock-before (slurp (io/file project "uv.lock")))))))))
+              cli
+              [(.getAbsolutePath bin) (str "-Duser.home=" home)]]
+
+          (with-open [out (io/output-stream (io/file wheels
+                                                     "vis_cli_fixture-1.0-py3-none-any.whl"))]
+            (.write out ^bytes (#'native/pip-wheel)))
+          (write-file! (io/file shared) "vis_cli_fixture/__init__.py" "VALUE = -1\n")
+          (#'native/write-package-contract!
+           project
+           "native-project-isolated"
+           "Native environment fixture")
+          (#'native/add-package-tool! project "isolated_value")
+          (#'native/write-wheel-lock! project)
+          (write-file! project
+                       "extension.py"
+                       (str "from vis_cli_fixture import VALUE\n"
+                            "def isolated_value():\n    return str(VALUE)\n"))
+          (with-redefs-fn {#'native/native-environment (constantly environment)}
+            (fn []
+              (let [installed (#'native/run-binary
+                               plain
+                               (into cli ["extension" "install" "./package" "--project" "--trust"])
+                               90)]
+                (expect (= 0 (:exit installed)) (:output installed)))
+              (let [tools (#'native/native-python-result!
+                           home
+                           plain
+                           (str "assert await native_isolated_value() == '42'\n"
+                                "print('Native isolated dependency ' + 'verified')"))]
+                (expect (some #(str/includes? % "Native isolated dependency verified") tools)
+                        (pr-str tools))))))))))

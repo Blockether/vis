@@ -39,15 +39,8 @@
             [com.blockether.imaging :as imaging]
             [com.blockether.vis.contract.gateway :as gateway-contract]
             [com.blockether.vis.contract.wire :as contract-wire]
-            [com.blockether.vis-python-runtime :as runtime]
-            [com.blockether.vis.internal.config.core :as config]
-            [com.blockether.vis.internal.extension.core :as extension]
-            [com.blockether.vis.internal.loop.environment :as loop-env]
             [com.blockether.vis.internal.persistance.core :as ps]
-            [com.blockether.vis.internal.python.env :as ep]
-            [com.blockether.vis.internal.python.extensions :as pyx]
-            [com.blockether.vis.internal.python.runtime :as python-runtime]
-            [com.blockether.vis.internal.python.worker :as worker]
+            [com.blockether.vis.internal.util :as util]
             [lazytest.core :refer [defdescribe expect it]])
   (:import (com.sun.net.httpserver HttpExchange HttpHandler HttpServer)
            (java.io File)
@@ -1595,15 +1588,12 @@
 (defdescribe
   native-registers-locked-uv-extension-test
   (it
-    "registers a split implementation using a locked uv source in the native image"
+    "imports a split implementation using a locked uv source through the shipped CLI"
     (let [dir
           (temp-dir "vis-native-uv-extension")
 
           project
           (doto (io/file dir "implementation") .mkdirs)
-
-          entries
-          (doto (io/file dir ".vis/extensions") .mkdirs)
 
           source
           (doto (io/file project "src") .mkdirs)
@@ -1633,12 +1623,6 @@
                    "'}\n"))
         (spit (io/file source "fixture_value.py")
               "from vis_cli_fixture import VALUE\ndef answer():\n    return VALUE\n")
-        (spit (io/file entries "fixture.py")
-              (str "# /// script\n# dependencies = []\n# [tool.vis]\n"
-                   "# project = '../../implementation'\n"
-                   "# source_paths = ['../../implementation/src']\n# ///\n"
-                   "from blockether import vis\nfrom fixture_value import answer\n"
-                   "ext = vis.Extension(name='native-uv-value-' + str(answer()), description='Native locked project fixture')\n"))
         (let [locked (run-binary dir
                                  ["uv" "lock" "--project" (str project) "--offline" "--python"
                                   python "--no-python-downloads"]
@@ -1660,11 +1644,14 @@
               result
               (run-binary dir
                           [(.getAbsolutePath bin) (str "-Duser.home=" (.getAbsolutePath dir))
-                           "doctor"]
+                           "python" "uv" "run" "--project" (str project) "--no-sync" "python" "-c"
+                           (str "import sys; sys.path.insert(0, "
+                                (pr-str (str source))
+                                "); from fixture_value import answer; print(answer())")]
                           120)]
 
-          (expect (#{0 1} (:exit result)) (:output result))
-          (expect (str/includes? (:output result) "Python extension 'native-uv-value-42' loaded") (:output result))
+          (expect (= 0 (:exit result)) (:output result))
+          (expect (= "42" (str/trim (:output result))) (:output result))
           (expect (= lock-before (slurp (io/file project "uv.lock"))))
           (expect (.isDirectory (io/file project ".venv"))))
         (finally (delete-tree! dir))))))
@@ -1683,7 +1670,7 @@
 (defdescribe
   native-installs-extension-center-source-test
   (it
-    "loads the packaged SDK parser and installs only after explicit trust"
+    "validates the package manifest and installs only after explicit trust"
     (let [bin
           (require-binary)
 
@@ -1694,7 +1681,7 @@
           (doto (io/file dir "source/plugins/greeting") .mkdirs)
 
           destination
-          (io/file dir ".vis/extensions/native-center-example/current")
+          (io/file dir ".vis/extensions/.runtimes/python/native-center-example/current")
 
           args
           [(.getAbsolutePath bin) (str "-Duser.home=" (.getAbsolutePath dir)) "extension" "install"
@@ -1706,8 +1693,8 @@
                       "requires-python='>=3.11'\ndependencies=['vis-agent>=0.1.0']\n"
                       "[tool.vis]\ncategory='tools'\n"))
            (write-package-contract! project
-                                           "native-center-example"
-                                           "Native catalog installation fixture")
+                                    "native-center-example"
+                                    "Native catalog installation fixture")
            (spit (io/file project "extension.py")
                  "raise RuntimeError('install must not execute code')\n")
            (let [refused (run-binary dir args 60)]
@@ -1717,9 +1704,14 @@
              (expect (= 0 (:exit installed)) (:output installed))
              (expect (Files/isSymbolicLink (.toPath destination)))
              (expect (= "1.0.0" (str (Files/readSymbolicLink (.toPath destination)))))
-             (expect (Files/isSymbolicLink (.toPath (io/file (.getParentFile destination)
-                                                             "1.0.0"))))
-             (expect (= (.getCanonicalFile project) (.getCanonicalFile destination)))
+             (let [snapshot (.getCanonicalFile destination)
+                   receipt (json/read-json (slurp (io/file snapshot "receipt.json")))]
+
+               (expect (= "1.0.0" (.getName snapshot)))
+               (expect (not= (.getCanonicalFile project) snapshot))
+               (expect (= (.getCanonicalPath project) (get receipt "source")))
+               (expect (= (slurp (io/file project "extension.py"))
+                          (slurp (io/file snapshot "extension.py")))))
              (expect (not (.exists (io/file project "uv.lock")))))
            (finally (delete-tree! dir))))))
 
@@ -1727,43 +1719,41 @@
   native-installs-github-project-test
   (it
     "fetches a pinned Git revision and installs only its selected project through the binary"
-    (let
-      [bin
-       (require-binary)
+    (let [bin
+          (require-binary)
 
-       dir
-       (temp-dir "vis-native-github")
+          dir
+          (temp-dir "vis-native-github")
 
-       repository
-       (doto (io/file dir "repository") .mkdirs)
+          repository
+          (doto (io/file dir "repository") .mkdirs)
 
-       project
-       (doto (io/file repository "plugins/greeting") .mkdirs)
+          project
+          (doto (io/file repository "plugins/greeting") .mkdirs)
 
-       shim-dir
-       (doto (io/file dir "fixture-bin") .mkdirs)
+          shim-dir
+          (doto (io/file dir "fixture-bin") .mkdirs)
 
-       git
-       (some (fn [path]
-               (let [candidate (io/file path "git")]
-                 (when (.canExecute candidate) (.getAbsolutePath candidate))))
-             (str/split (System/getenv "PATH") (re-pattern File/pathSeparator)))
+          git
+          (some (fn [path]
+                  (let [candidate (io/file path "git")]
+                    (when (.canExecute candidate) (.getAbsolutePath candidate))))
+                (str/split (System/getenv "PATH") (re-pattern File/pathSeparator)))
 
-       extension-source
-       (str
-         "from pathlib import Path\nfrom blockether import vis\n"
-         "Path(" (pr-str (str (io/file dir "imported")))
-         ").write_text('loaded')\n"
-         "ext = vis.Extension(name='native-github-example', description='Git fixture')\n")
+          extension-source
+          (str "from pathlib import Path\nfrom blockether import vis\n"
+               "Path(" (pr-str (str (io/file dir "imported")))
+               ").write_text('loaded')\n"
+               "ext = vis.Extension(name='native-github-example', description='Git fixture')\n")
 
-       url
-       "https://github.com/example-owner/extensions"
+          url
+          "https://github.com/example-owner/extensions"
 
-       environment
-       (native-environment)
+          environment
+          (native-environment)
 
-       destination
-       (io/file dir ".vis/extensions/native-github-example/current")]
+          destination
+          (io/file dir ".vis/extensions/.runtimes/python/native-github-example/current")]
 
       (try
         (spit (io/file project "pyproject.toml")
@@ -1823,7 +1813,7 @@
                     receipt
                     (json/read-json (slurp (io/file snapshot "receipt.json")) :key-fn keyword)]
 
-                (expect (= (.getCanonicalFile (io/file dir ".vis/extensions/native-github-example"))
+                (expect (= (.getCanonicalFile (.getParentFile destination))
                            (.getParentFile snapshot)))
                 (expect (= "1.0.0" (.getName snapshot)))
                 (expect (not (Files/isSymbolicLink (.toPath snapshot))))
@@ -1832,8 +1822,7 @@
                             :repository_url url
                             :subdirectory "plugins/greeting"
                             :revision revision
-                            :release_tag nil
-                            :previous nil}
+                            :source nil}
                            receipt)))
               (spit (io/file project "extension.py") "VALUE = 'changed after installation'\n")
               (expect (= extension-source (slurp (io/file destination "extension.py"))))
@@ -1846,237 +1835,135 @@
                 ;; This fixture uses the same folder for its home and project.
                 (expect (str/includes? (:output listed) "global  native-github-example  1.0.0")
                         (:output listed))
-                (expect (not (.exists (io/file dir "imported"))))
-                (let [checked (run-binary dir (conj base "doctor") 180)]
-                  (expect (#{0 1} (:exit checked)) (:output checked))
-                  (expect (str/includes? (:output checked)
-                                         "Python extension 'native-github-example' loaded")
-                          (:output checked))
-                  (expect (.exists (io/file dir "imported"))))))))
+                (expect (not (.exists (io/file dir "imported"))))))))
         (finally (delete-tree! dir))))))
 
-(defn- package-check-result
-  [stdout]
-  (let [line (last (filter #(str/starts-with? % "PACKAGE_CHECK ") (str/split-lines stdout)))]
-    (when line (json/read-json (subs line (count "PACKAGE_CHECK ")) :key-fn keyword))))
+(defn- native-python-result!
+  "Run one Python block from a stub model and return the tool results."
+  [^File home ^File workspace code]
+  (let [original-stream
+        @#'stream-body
+
+        original-whole
+        @#'whole-body
+
+        calls
+        (atom 0)
+
+        reply
+        (fn [stream? text]
+          (if (= 1 (swap! calls inc))
+            (python-tool-body code 1 stream?)
+            ((if stream? original-stream original-whole) text)))]
+
+    (with-redefs [stream-body
+                  #(reply true %)
+
+                  whole-body
+                  #(reply false %)]
+
+      (let [{:keys [server asked port]} (start-stub-provider! "Native package check complete")]
+        (try (overlay! workspace port)
+             (let [result (run-binary workspace
+                                      [(.getAbsolutePath (require-binary)) (str "-Duser.home=" home)
+                                       "--db" (.getAbsolutePath (io/file home "sessions")) "-p"
+                                       "--raw" "Run the supplied package fixture and finish."]
+                                      180)]
+               (expect (= 0 (:exit result)) (:output result))
+               (vec (provider-result-messages @asked)))
+             (finally (.stop ^HttpServer server 0)))))))
+
+(defn- write-wheel-lock!
+  [^File project]
+  (spit (io/file project "requirements.lock")
+        (str/join "\n"
+                  (for [^File wheel
+                        (sort (.listFiles (io/file project "wheelhouse")))
+
+                        :let [[distribution version]
+                              (str/split (.getName wheel) #"-" 3)]]
+
+                    (str distribution
+                         "==" version
+                         " --hash=sha256:" (util/sha256-hex (Files/readAllBytes (.toPath
+                                                                                  wheel))))))))
+
+(defn- add-package-tool!
+  [^File project id]
+  (let [manifest (io/file project "vis-extension.json")]
+    (spit manifest
+          (json/write-json-str (assoc (json/read-json (slurp manifest))
+                                 "alias" "native"
+                                 "tools" [{"id" id
+                                           "doc" "Run the package fixture."
+                                           "parameters" []
+                                           "result" {"type" "string"}}])))))
 
 (defdescribe
   native-package-worker-compatibility-test
-  ;; Manual sync must prepare packages that perform real work through extension tools.
-  ;; Trusted native calls run outside the model sandbox, without changing its policy.
   (it
-    "imports project native wheels through uv and isolated JVM/native extension workers"
+    "imports locked native wheels in the package worker, not in the session sandbox"
     (let [dir
           (temp-dir "vis-native-packages")
 
+          workspace
+          (doto (io/file dir "workspace") .mkdirs)
+
           project
-          (doto (io/file dir "implementation") .mkdirs)
+          (doto (io/file workspace "implementation") .mkdirs)
 
-          source
-          (doto (io/file project "src") .mkdirs)
-
-          entries
-          (doto (io/file dir ".vis/extensions") .mkdirs)
-
-          bin
-          (require-binary)
-
-          library
-          (python-library bin)
+          wheelhouse
+          (doto (io/file project "wheelhouse") .mkdirs)
 
           cli
-          [(.getAbsolutePath bin) (str "-Duser.home=" (.getAbsolutePath dir))]
-
-          old-home
-          (System/getProperty "user.home")
-
-          store
-          (ps/db-create-connection! :memory)
-
-          ;; Scoped settings resolve against a stored session, as for every live environment.
-          session-id
-          (ps/db-store-session! store
-                                {:title "Native package check"
-                                 :workspace-id (:id (ps/db-workspace-insert!
-                                                      store
-                                                      {:repo-id "native-package-check"
-                                                       :root (.getAbsolutePath dir)}))})
-
-          index
-          {"python" {"index_url" "https://pypi.org/simple"}}]
+          [(.getAbsolutePath (require-binary)) (str "-Duser.home=" dir)]]
 
       (try
-        (expect library)
-        (runtime/use-library! (.getAbsolutePath library))
-        (spit (io/file dir "vis.yml") "python:\n  index_url: https://pypi.org/simple\n")
-        (spit (io/file project "pyproject.toml")
-              (str "[project]\nname = 'vis-native-package-check'\nversion = '1.0'\n"
-                   "requires-python = '>=3.14,<3.15'\n"
-                   "dependencies = ['numpy==2.5.3', 'scipy==1.18.1', "
-                   "'pydantic==2.14.1', 'cryptography==49.0.0']\n"))
-        (io/copy (io/file "test-native/com/blockether/vis/fixtures/package_checks.py")
-                 (io/file source "package_checks.py"))
-        (spit
-          (io/file entries "packages.py")
-          (str
-            "# /// script\n# dependencies = []\n# [tool.vis]\n"
-            "# project = '../../implementation'\n"
-            "# source_paths = ['../../implementation/src']\n# ///\n"
-            "from blockether import vis\n" "from package_checks import packages_check\n"
-            "from dataclasses import dataclass\n"
-            "@dataclass(frozen=True, slots=True)\nclass PackageStatus:\n    state: str\n"
-            "def packages_status():\n    \"Return a typed extension result.\"\n    return PackageStatus('ready')\n"
-            "ext = vis.Extension(name='package-check', alias='packages', description='Native package compatibility')\next.tool(packages_check)\next.tool(packages_status)\n"))
-        (let [locked (run-binary dir
-                                 (into cli
-                                       ["python" "uv" "lock" "--project" (str project) "--python"
-                                        (com.blockether.vispython.Locations/pythonExecutable
-                                          (str (io/file (.getParentFile library) "python")))
-                                        "--no-python-downloads" "--default-index"
-                                        "https://pypi.org/simple"])
-                                 120)]
-          (expect (= 0 (:exit locked)) (:output locked)))
-        (let [lock-before
-              (slurp (io/file project "uv.lock"))
-
-              synced
-              (run-binary dir
-                          (into cli
-                                ["python" "uv" "sync" "--project" (str project) "--locked"
-                                 "--python"
-                                 (com.blockether.vispython.Locations/pythonExecutable
-                                   (str (io/file (.getParentFile library) "python")))
-                                 "--default-index" "https://pypi.org/simple"])
-                          240)]
-
-          (expect (= 0 (:exit synced)) (:output synced))
-          (System/setProperty "user.home" (.getAbsolutePath dir))
-          (binding [extension/*current-environment* {:db-info store}]
-            (with-redefs [config/load-config-raw (constantly index)
-                          python-runtime/ensure-project! (fn [& _]
-                                                           (throw (ex-info "Unexpected sync" {})))
-                          python-runtime/pip-install! (fn [& _]
-                                                        (throw (ex-info "Unexpected pip" {})))]
-
-              (let [packages (python-runtime/prepared-project project)
-                    project-package? (fn [{:keys [status path]}]
-                                       (and (= "ok" status)
-                                            path
-                                            (.startsWith (.toPath (io/file path))
-                                                         (.toPath ^File packages))))
-                    baseline
-                    (run-binary
-                      dir
-                      (into cli
-                            ["python" "uv" "run" "--project" (str project) "--no-sync" "python" "-c"
-                             (str "import sys, json\nsys.path[:0] = ["
-                                  (pr-str (str source))
-                                  "]\n"
-                                  "from package_checks import packages_check\n"
-                                  "print('PACKAGE_CHECK ' + json.dumps(packages_check()))")])
-                      120)
-                    report (package-check-result (:output baseline))]
-
-                (expect (not= (.getCanonicalFile (io/file (runtime/packages-dir))) packages))
-                (expect (= 0 (:exit baseline)) (:output baseline))
-                (expect (= #{:numpy :scipy :pydantic :cryptography} (set (keys (:packages report))))
-                        (:output baseline))
-                (expect (every? project-package? (vals (:packages report))) (pr-str report))
-                (expect (= {:loaded 1 :failed 0 :changed? true}
-                           (select-keys (pyx/reload-python-extensions! {:dirs [(str entries)]})
-                                        [:loaded :failed :changed?])))
-                (let [jvm-worker @#'worker/child-argv
-                      ext (some #(when (= "package-check" (:ext/name %)) %)
-                                (extension/registered-extensions))]
-
-                  (expect ext)
-                  ;; Exercise both processes with the JVM and packaged native entrypoints.
-                  (doseq [native? [false true]]
-                    (with-redefs-fn
-                      {#'worker/child-argv
-                       (fn [lib socket guest-dir run-directory runtime-roots scratch]
-                         (if native?
-                           (let [executable (runtime/resolve-worker {:path lib})]
-                             (expect executable "The runtime archive must carry its worker")
-                             (into (cond-> [executable (str "-Duser.home=" dir)]
-                                     scratch (conj (str "-Djava.io.tmpdir=" scratch)))
-                                   (into [socket "--resolved-sources"] (conj runtime-roots guest-dir))))
-                           ;; Exercise the JVM even when the archive has a worker.
-                           (with-redefs [runtime/resolve-worker (constantly nil)]
-                             (jvm-worker lib socket guest-dir run-directory runtime-roots scratch))))}
-                      (fn []
-                        (let [made (ep/create-python-context
-                                     {}
-                                     (constantly [(.getCanonicalPath dir)])
-                                     {:worker? true :jail-enabled? true :enabled? false}
-                                     nil)
-                              ctx (:python-context made)
-                              env {:python-context ctx
-                                   :session-id session-id
-                                   :extensions (atom [ext])
-                                   :active-extensions (atom [])
-                                   :db-info store}]
-
-                          (try
-                            (loop-env/sync-active-extension-symbols! env [ext])
-                            (let
-                              [answer
-                               (ep/run-python-block
-                                 ctx
-                                 (str
-                                   "import json, importlib.util\n"
-                                   "assert all(importlib.util.find_spec(name) is None "
-                                   "for name in ('numpy', 'scipy', 'cryptography'))\n"
-                                   ;; #405: the sandbox sees only the pydantic that ships with the SDK.
-                                   "spec = importlib.util.find_spec('pydantic')\n"
-                                   "assert spec is None or 'vis-sdk-packages' in spec.origin, spec\n"
-                                   "status = await packages_status()\n"
-                                   "assert type(status).__name__ == 'PackageStatus' and status.state == 'ready'\n"
-                                   "assert json.loads(json.dumps(status))['state'] == 'ready'\n"
-                                   "report = await packages_check()\n"
-                                   "print('PACKAGE_CHECK ' + json.dumps(report))"))
-                               report (package-check-result (:stdout answer))
-                               statuses (into {}
-                                              (map (fn [[name result]]
-                                                     [name (:status result)]))
-                                              (:packages report))
-                               ^Process process (:process (get @@#'worker/workers ctx))]
-
-                              (expect (nil? (:error answer)) (pr-str answer))
-                              (expect (not= (.pid process) (:pid report)))
-                              (let [trusted-context (:context (get @@#'pyx/session-contexts
-                                                                   [ctx "package-check"]))
-                                    trusted-worker (#'pyx/worker-for trusted-context)]
-
-                                (expect (= (.pid ^Process
-                                                 (:process (get @@#'worker/workers trusted-worker)))
-                                           (:pid report))))
-                              (expect (= {:numpy "ok" :scipy "ok" :pydantic "ok" :cryptography "ok"}
-                                         statuses)
-                                      (pr-str report))
-                              (expect (every? project-package? (vals (:packages report))))
-                              (println "PACKAGE_COMPATIBILITY"
-                                       (if native? :native :jvm)
-                                       (pr-str statuses)))
-                            (finally (ep/dispose-python-context! ctx)))))))))))
-          (expect (= lock-before (slurp (io/file project "uv.lock"))))
-          (expect (.isDirectory (io/file project ".venv")))
-          (expect (.isDirectory (io/file dir ".vis/python/packages")))
-          (expect (not-any? #(= ".vis-packages" (.getName ^File %)) (file-seq dir))))
-        (catch Exception error
-          (doseq [log
-                  (distinct (cons (:log (ex-data error)) (map :log (vals @@#'worker/workers))))
-
-                  :when (and log (.isFile (io/file log)))]
-
-            (let [text (slurp log)]
-              (println "PACKAGE_WORKER_STARTUP" (subs text 0 (min 8000 (count text))))))
-          (throw error))
-        (finally (pyx/reload-python-extensions! {:dirs []})
-                 (ps/db-dispose-connection! store)
-                 (System/setProperty "user.home" old-home)
-                 (runtime/use-library! nil)
-                 (delete-tree! dir))))))
+        (write-package-contract! project "package-check" "Native package compatibility")
+        (add-package-tool! project "packages_check")
+        (spit (io/file project "extension.py")
+              (str (str/replace (slurp "test-native/com/blockether/vis/fixtures/package_checks.py")
+                                "def packages_check()" "def _packages_check()")
+                   "\nimport json\n\ndef packages_check():\n    return json.dumps(_packages_check())\n"))
+        (let [download (run-binary dir
+                                   (into cli
+                                         ["python" "-m" "pip" "--isolated" "download"
+                                          "--only-binary=:all:" "--index-url"
+                                          "https://pypi.org/simple" "--dest" (str wheelhouse)
+                                          "numpy==2.5.3" "scipy==1.18.1" "pydantic==2.14.1"
+                                          "cryptography==49.0.0"])
+                                   180)]
+          (expect (= 0 (:exit download)) (:output download)))
+        (write-wheel-lock! project)
+        (let [installed
+              (run-binary workspace
+                          (into cli ["extension" "install" "./implementation" "--project" "--trust"])
+                          180)]
+          (expect (= 0 (:exit installed)) (:output installed)))
+        (let
+          [results
+           (native-python-result!
+             dir
+             workspace
+             (str
+               "import importlib.util, json, os\n"
+               "assert all(importlib.util.find_spec(name) is None for name in ('numpy', 'scipy', 'cryptography'))\n"
+               "from pathlib import Path\n"
+               "report = json.loads(await native_packages_check())\n"
+               "assert report['pid'] != os.getpid(), report\n"
+               "assert set(report['packages']) == {'numpy', 'scipy', 'pydantic', 'cryptography'}, report\n"
+               "assert all(p['status'] == 'ok' and 'deps' in Path(p['path']).parts for p in report['packages'].values()), report\n"
+               "spec = importlib.util.find_spec('pydantic')\n"
+               "assert spec is None or spec.origin != report['packages']['pydantic']['path'], spec\n"
+               "print('Native package wheels ' + 'verified')"))]
+          (expect (some #(str/includes? % "Native package wheels verified") results)
+                  (str (pr-str results) "\n"
+                       (str/join "\n"
+                                 (for [^File file (file-seq (io/file dir ".vis/logs"))
+                                       :when (str/ends-with? (.getName file) ".problems.jsonl")
+                                       line (take-last 10 (str/split-lines (slurp file)))]
+                                   line)))))
+        (finally (delete-tree! dir))))))
 
 (defdescribe
   native-editable-source-test
@@ -2094,9 +1981,6 @@
 
           module
           (io/file source "vis_editable_fixture.py")
-
-          entries
-          (doto (io/file dir ".vis/extensions") .mkdirs)
 
           bin
           (require-binary)
@@ -2119,11 +2003,6 @@
         (io/copy (io/file "test/com/blockether/vis/internal/python/fixtures/editable_backend.py")
                  (io/file project "backend.py"))
         (spit module "VALUE = 41\n")
-        (spit (io/file entries "editable.py")
-              (str "# /// script\n# [tool.vis]\n# project = '../../project'\n# ///\n"
-                   "from blockether import vis\n"
-                   "from vis_editable_fixture import VALUE\n"
-                   "ext = vis.Extension(name='native-editable-' + str(VALUE), description='Native editable source fixture')\n"))
         (let [locked (run-binary dir
                                  ["uv" "lock" "--project" (str project) "--offline" "--python"
                                   python "--no-python-downloads"]
@@ -2151,15 +2030,10 @@
               [imported
                (run
                  ["python" "uv" "run" "--project" (str project) "--no-sync" "python" "-c"
-                  "import vis_editable_fixture as fixture; print(fixture.VALUE, fixture.__file__)"])
-               registered (run ["doctor"])]
-
+                  "import vis_editable_fixture as fixture; print(fixture.VALUE, fixture.__file__)"])]
               (expect (= 0 (:exit imported)) (:output imported))
               (expect (str/includes? (:output imported) (str value " " (.getCanonicalPath module)))
-                      (:output imported))
-              (expect (#{0 1} (:exit registered)) (:output registered))
-              (expect (str/includes? (:output registered) (str "Python extension 'native-editable-" value "' loaded"))
-                      (:output registered))))
+                      (:output imported))))
           (expect (= lock-before (slurp (io/file project "uv.lock"))))
           (expect (.isDirectory (io/file project ".venv"))))
         (finally (delete-tree! dir))))))
@@ -2193,9 +2067,6 @@
                (filter #(str/starts-with? % "vis-agent python uv "))
                vec)
 
-          registration-command
-          (second (re-find #"`(vis-agent doctor)`" guide))
-
           run
           (fn [command]
             (run-binary
@@ -2209,9 +2080,8 @@
 
           checked
           (fn [command]
-            (let [result (run command)
-                  allowed-exits (if (= command registration-command) #{0 1} #{0})]
-              (expect (contains? allowed-exits (:exit result)) (:output result))
+            (let [result (run command)]
+              (expect (= 0 (:exit result)) (:output result))
               (:output result)))
 
           project
@@ -2225,7 +2095,6 @@
                      "einmal/tests/test_status.py" ".vis/extensions/einmal_tools.py"}
                    (set (keys files))))
         (expect (= 4 (count commands)))
-        (expect (= "vis-agent doctor" registration-command))
         (doseq [[path source] files]
           (let [file (io/file dir path)]
             (io/make-parents file)
@@ -2235,8 +2104,6 @@
           (checked (commands 1))
           (let [imported (checked (commands 2))]
             (expect (str/includes? imported (str "ready " (.getCanonicalPath module))) imported))
-          (let [registered (checked registration-command)]
-            (expect (str/includes? registered "Python extension 'einmal' loaded") registered))
           (expect (str/includes? (checked (commands 3)) "1 passed"))
           (let [mtime (.lastModified module)]
             (spit module (str/replace (slurp module) "ready" "fresh"))
@@ -2245,7 +2112,6 @@
           ;; Neither the install command nor lock generation is repeated for source edits.
           (let [imported (checked (commands 2))]
             (expect (str/includes? imported (str "fresh " (.getCanonicalPath module))) imported))
-          (expect (str/includes? (checked registration-command) "Python extension 'einmal' loaded"))
           (let [test-file (io/file project "tests/test_status.py")]
             (spit test-file (str/replace (slurp test-file) "ready" "fresh")))
           (expect (str/includes? (checked (commands 3)) "1 passed"))
@@ -2276,26 +2142,6 @@
                      "\n"
                      local-source
                      "\n"))
-          ;; Managed loads prepare declared project environments before registration.
-          (expect (str/includes? (checked registration-command) "Python extension 'einmal' loaded"))
-          ;; Each embedded Python owns a `.venv-*` environment; the CLI keeps its own `.venv`.
-          ;; Name it with the engine's rule for the interpreter that the binary resolves.
-          (let [python
-                (com.blockether.vispython.Locations/pythonExecutable
-                  (com.blockether.vispython.Locations/pythonHome (.getAbsolutePath
-                                                                   ^File (python-library bin))))
-
-                ^File managed
-                (io/file project (#'python-runtime/environment-name python))]
-
-            (expect (.isDirectory managed)
-                    (str "No environment " (.getName managed)
-                         " for " python
-                         " in " project
-                         ": " (pr-str (vec (.list project)))))
-            (checked (str "export UV_PROJECT_ENVIRONMENT="
-                          (pr-str (.getAbsolutePath managed))
-                          "\nvis-agent python uv sync --project ./einmal --check")))
           (checked (commands 0))
           (checked (commands 1))
           (expect
@@ -2303,7 +2149,6 @@
               (checked
                 "vis-agent python uv run --project ./einmal --no-sync python -c \"import idna; print(idna.__version__)\"")
               "3.10"))
-          (expect (str/includes? (checked registration-command) "Python extension 'einmal' loaded"))
           (let
             [probe
              "vis-agent python uv run --project ./einmal --no-sync python -c \"import shared_tools; print(shared_tools.VALUE, shared_tools.__file__)\""
