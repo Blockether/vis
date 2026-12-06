@@ -411,18 +411,16 @@ pub fn render_rows(area: Rect, buf: &mut Buffer, rows: &[MediaRow], palette: &dy
 
 /// Open the exact bytes that the person staged, even if the source moved.
 pub async fn open_staged_attachment(
-    item: &crate::composer::attachments::Attachment,
+    filename: &str,
+    bytes: Vec<u8>,
+    reveal: bool,
 ) -> anyhow::Result<()> {
-    use base64::{Engine as _, engine::general_purpose::STANDARD};
-
-    let payload = item.inline_payload()?;
-    let encoded = payload["base64"].as_str().unwrap_or_default();
     let directory = tempfile::Builder::new()
         .prefix("vis-attachment-")
         .tempdir()?;
-    let path = directory.path().join(artifact_basename(&item.filename));
-    tokio::fs::write(&path, STANDARD.decode(encoded)?).await?;
-    external_opener::open_local(&path, item.reveal_in_file_manager())
+    let path = directory.path().join(artifact_basename(filename));
+    tokio::fs::write(&path, bytes).await?;
+    external_opener::open_local(&path, reveal)
         .await
         .map_err(|error| anyhow::anyhow!("{error:?}"))?;
     let _persisted = directory.keep();

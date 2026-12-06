@@ -109,6 +109,19 @@ impl Attachment {
         Ok(())
     }
 
+    pub fn staged_bytes(&self) -> io::Result<Vec<u8>> {
+        if let Some(encoded) = &self.restored_base64 {
+            STANDARD.decode(encoded).map_err(io::Error::other)
+        } else if let Some(path) = &self.path {
+            std::fs::read(path)
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "Attachment has no bytes",
+            ))
+        }
+    }
+
     pub fn inline_payload(&self) -> io::Result<Value> {
         let bytes = if let Some(b64) = &self.restored_base64 {
             b64.clone()

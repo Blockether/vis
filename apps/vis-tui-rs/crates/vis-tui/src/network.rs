@@ -321,12 +321,22 @@ impl Feature {
                         .map_err(|_| "Cannot open the target.".into()),
                 )
             }
-            Self::OpenStagedFile(item) => FeatureReply::Written(
-                media::open_staged_attachment(&item)
+            Self::OpenStagedFile(item) => {
+                let result = async {
+                    media::open_staged_attachment(
+                        &item.filename,
+                        item.staged_bytes()?,
+                        item.reveal_in_file_manager(),
+                    )
                     .await
-                    .map(|_| Value::Null)
-                    .map_err(|_| "Cannot open the attachment.".into()),
-            ),
+                }
+                .await;
+                FeatureReply::Written(
+                    result
+                        .map(|_| Value::Null)
+                        .map_err(|_| "Cannot open the attachment.".into()),
+                )
+            }
             Self::OpenMedia { node, before } => {
                 let cwd = std::env::current_dir().unwrap_or_default();
                 let result = media::open_media(&cwd, &node, before).await;
