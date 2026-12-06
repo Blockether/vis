@@ -812,3 +812,34 @@ fn progress_clock_changes_the_last_row_without_rebuilding_the_trace() {
     assert!(update(&mut state, TranscriptMsg::Clock(now + 5100)).is_empty());
     assert_eq!(first, state.lines.get(0).unwrap() as *const Row);
 }
+
+#[test]
+fn live_body_throttle_keeps_the_spinner_fresh_and_expires() {
+    use super::{LiveBodyThrottle, status::LiveProgress, throttle_ms};
+    use std::sync::Arc;
+    assert_eq!(throttle_ms(None), 150);
+    assert_eq!(throttle_ms(Some(" bad ")), 150);
+    assert_eq!(throttle_ms(Some(" -1 ")), 0);
+    assert_eq!(throttle_ms(Some(" 90 ")), 90);
+    let mut throttle = LiveBodyThrottle::default();
+    let live = |body, steps| {
+        let mut bubble = Bubble::assistant("turn", "");
+        bubble.iterations.push(serde_json::json!({"body":body}));
+        let mut progress = LiveProgress::default();
+        progress.steps = steps;
+        bubble.progress = Some(Arc::new(progress));
+        bubble
+    };
+    let mut first = [live("one", 1)];
+    throttle.apply(100, 150, &[], &mut first);
+    let mut early = [live("two", 2)];
+    throttle.apply(110, 150, &first, &mut early);
+    assert_eq!(first[0].iterations, early[0].iterations);
+    assert_eq!(early[0].progress.as_ref().unwrap().steps, 2);
+    let mut late = [live("two", 2)];
+    throttle.apply(250, 150, &early, &mut late);
+    assert_ne!(first[0].iterations, late[0].iterations);
+    let mut unthrottled = [live("three", 3)];
+    throttle.apply(251, 0, &late, &mut unthrottled);
+    assert_ne!(late[0].iterations, unthrottled[0].iterations);
+}

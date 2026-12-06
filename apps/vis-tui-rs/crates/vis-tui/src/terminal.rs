@@ -3,9 +3,8 @@
 use crossterm::{
     cursor::{Hide, Show},
     event::{
-        DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste,
-        EnableFocusChange, EnableMouseCapture, KeyboardEnhancementFlags,
-        PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+        DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+        KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
     },
     execute,
     terminal::{
@@ -64,7 +63,6 @@ fn clean() {
         let _ = execute!(
             out,
             EndSynchronizedUpdate,
-            DisableFocusChange,
             DisableBracketedPaste,
             DisableMouseCapture,
             LeaveAlternateScreen,
@@ -100,7 +98,6 @@ impl Surface {
             EnterAlternateScreen,
             EnableMouseCapture,
             EnableBracketedPaste,
-            EnableFocusChange,
             Hide
         )?;
         out.write_all(b"\x1b[>4;1m")?;
@@ -125,10 +122,23 @@ impl Surface {
     }
 }
 
-pub fn paint(terminal: &mut Tui, paint: impl FnOnce(&mut ratatui::Frame<'_>)) -> io::Result<()> {
+pub fn paint(
+    terminal: &mut Tui,
+    full: bool,
+    paint: impl FnOnce(&mut ratatui::Frame<'_>),
+) -> io::Result<()> {
     use crossterm::queue;
     queue!(terminal.backend_mut(), BeginSynchronizedUpdate, Hide)?;
-    let painted = terminal.draw(paint).map(|_| ());
+    let painted = (|| {
+        if full {
+            use crossterm::terminal::{Clear, ClearType};
+            // Ratatui's clear reads the cursor with a second terminal reader.
+            // Our input task owns replies. Clear and invalidate the diff here.
+            queue!(terminal.backend_mut(), Clear(ClearType::All))?;
+            terminal.swap_buffers();
+        }
+        terminal.draw(paint).map(|_| ())
+    })();
     let end = execute!(terminal.backend_mut(), EndSynchronizedUpdate);
     painted.and(end)
 }
@@ -145,6 +155,46 @@ pub fn set_theme(
 
 mod input;
 pub use input::{Input, InputEvent};
+
+use crate::media::terminal_image::{self, Pixels, Protocol};
+
+const CELL_QUERY: &[u8] = b"\x1b[16t\x1b[14t\x1b[18t";
+
+#[derive(Default)]
+pub struct CellReports {
+    direct: Option<Pixels>,
+    area: Option<Pixels>,
+    grid: Option<Pixels>,
+}
+
+impl CellReports {
+    pub fn report(&mut self, kind: u8, value: Pixels) -> Option<Pixels> {
+        match kind {
+            4 => self.area = Some(value),
+            6 => self.direct = Some(value),
+            8 => self.grid = Some(value),
+            _ => return None,
+        }
+        self.direct.or_else(|| {
+            let (area, grid) = (self.area?, self.grid?);
+            let (width, height) = (area.width / grid.width, area.height / grid.height);
+            (width != 0 && height != 0).then_some(Pixels { width, height })
+        })
+    }
+}
+
+pub fn image_protocol() -> Protocol {
+    terminal_image::detect(|key| std::env::var(key).ok())
+}
+
+pub fn query_cell_size(terminal: &mut Tui) -> io::Result<()> {
+    terminal.backend_mut().write_all(CELL_QUERY)?;
+    terminal.backend_mut().flush()
+}
+
+pub fn force_full_frame() -> bool {
+    std::env::var_os("VIS_FORCE_FULL_FRAME").is_some()
+}
 
 /// The reference gives every key consumer the same Escape for Ctrl+G.
 pub fn normalize_abort(mut event: crossterm::event::Event) -> crossterm::event::Event {
@@ -165,6 +215,42 @@ mod tests {
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 
     #[test]
+    fn cell_reports_prefer_direct_measurements_and_pair_fallback_in_any_order() {
+        let mut reports = CellReports::default();
+        let grid = Pixels {
+            width: 120,
+            height: 40,
+        };
+        let area = Pixels {
+            width: 1200,
+            height: 800,
+        };
+        let direct = Pixels {
+            width: 12,
+            height: 24,
+        };
+        assert_eq!(reports.report(8, grid), None);
+        assert_eq!(
+            reports.report(4, area),
+            Some(Pixels {
+                width: 10,
+                height: 20
+            })
+        );
+        assert_eq!(reports.report(6, direct), Some(direct));
+        assert_eq!(reports.report(8, grid), Some(direct));
+        let mut reports = CellReports::default();
+        assert_eq!(reports.report(4, area), None);
+        assert_eq!(
+            reports.report(8, grid),
+            Some(Pixels {
+                width: 10,
+                height: 20
+            })
+        );
+    }
+
+    #[test]
     fn normalizes_abort_without_treating_paste_as_keys() {
         assert_eq!(
             normalize_abort(Event::Key(KeyEvent::new(
@@ -182,11 +268,18 @@ mod tests {
 pub async fn probe_theme(
     terminal: &mut Tui,
     input: &mut Input,
+    graphics: bool,
+    cells: &mut CellReports,
+    size: &mut Pixels,
 ) -> io::Result<Option<system::Report>> {
     use std::{collections::VecDeque, time::Duration};
     use tokio::time::{Instant, timeout_at};
     terminal.backend_mut().write_all(system::QUERY.as_bytes())?;
-    terminal.backend_mut().flush()?;
+    if graphics {
+        query_cell_size(terminal)?;
+    } else {
+        terminal.backend_mut().flush()?;
+    }
     let deadline = Instant::now() + Duration::from_millis(150);
     let mut queued = VecDeque::new();
     let mut report = None;
@@ -194,9 +287,21 @@ pub async fn probe_theme(
         match event? {
             Some(InputEvent::Scheme(dsr @ system::Report::Dsr(_))) => {
                 report = Some(dsr);
-                break;
+                if !graphics {
+                    break;
+                }
             }
-            Some(InputEvent::Scheme(background)) => report = Some(background),
+            Some(InputEvent::Scheme(background))
+                if !matches!(report, Some(system::Report::Dsr(_))) =>
+            {
+                report = Some(background)
+            }
+            Some(InputEvent::Scheme(_)) => {}
+            Some(InputEvent::Window(kind, value)) => {
+                if let Some(new) = cells.report(kind, value) {
+                    *size = new;
+                }
+            }
             Some(event) if queued.len() < 1024 => queued.push_back(event),
             _ => break,
         }

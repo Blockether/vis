@@ -308,6 +308,55 @@ pub struct TranscriptState {
     pub scroll: Scroll,
     pub find: Find,
     pub selection: Option<Selection>,
+    live_body: LiveBodyThrottle,
+}
+
+#[derive(Default)]
+struct LiveBodyThrottle {
+    current: Option<(String, u64)>,
+}
+
+fn throttle_ms(value: Option<&str>) -> u64 {
+    value
+        .and_then(|value| value.trim().parse::<i64>().ok())
+        .unwrap_or(150)
+        .max(0) as u64
+}
+
+impl LiveBodyThrottle {
+    fn apply(&mut self, now: u64, interval: u64, old: &[Bubble], projected: &mut [Bubble]) {
+        let Some(next) = projected
+            .iter_mut()
+            .rev()
+            .find(|row| row.progress.is_some())
+        else {
+            self.current = None;
+            return;
+        };
+        let previous = old
+            .iter()
+            .rev()
+            .find(|row| row.id == next.id && row.progress.is_some());
+        if let Some((id, at)) = &self.current
+            && id == &next.id
+            && let Some(previous) = previous
+        {
+            if previous.iterations == next.iterations {
+                return;
+            }
+            if now > *at && now - *at < interval {
+                next.iterations.clone_from(&previous.iterations);
+                return;
+            }
+        }
+        self.current = Some((next.id.clone(), now));
+    }
+}
+
+fn live_body_throttle() -> u64 {
+    static THROTTLE: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *THROTTLE
+        .get_or_init(|| throttle_ms(std::env::var("VIS_LIVE_BODY_THROTTLE_MS").ok().as_deref()))
 }
 
 impl TranscriptState {
@@ -410,6 +459,12 @@ impl TranscriptState {
             self.show_thinking,
         );
         self.pages.overlay(&mut bubbles);
+        self.live_body.apply(
+            self.clock_ms,
+            live_body_throttle(),
+            &self.messages,
+            &mut bubbles,
+        );
         let previous = self.messages.first().map(|b| b.id.as_str());
         let added = previous
             .and_then(|id| bubbles.iter().position(|b| b.id == id))

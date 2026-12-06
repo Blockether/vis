@@ -214,8 +214,8 @@ resolve outside the shared verb registry.
 |---|---|---|
 | Move / hover / leave | `screen.clj:9857,10536` | PARTIAL: `shell.rs` and `dialogs` hit maps; not every hover state has a live route. |
 | Wheel: transcript, overlays, live pane, dock; preserve axis and modifiers; momentum | `screen.clj:9857,10536,11744–11760` | PARTIAL: `shell/runtime.rs::transcript_mouse`, `shell/surfaces.rs`, and dialog input. No reference momentum or axis-aware coalescer. |
-| Scrollbar track press, thumb drag with grip offset | `screen.clj:10536` | PARTIAL: `shell/runtime.rs::transcript_mouse` maps pointer position; no grip offset. |
-| Transcript click, double-click, drag, edge auto-scroll and release | `screen.clj:10009,10288,10536` | PARTIAL: `shell.rs` retains drag ownership and `transcript_mouse` copies a drag; no click-count or edge auto-scroll parity. |
+| Scrollbar track press, thumb drag with grip offset | `screen.clj:10536` | PARTIAL: The shell preserves the grip on the reference one-cell thumb. `transcript_mouse_copies_a_drag_but_not_one_cell` checks the drag math. A PTY track and thumb case is still necessary. |
+| Transcript click, double-click, drag, edge auto-scroll and release | `screen.clj:10009,10288,10536` | PARTIAL: The shell keeps drag ownership, counts clicks within 500 ms, and uses the reference edge speed. `transcript_mouse_copies_a_drag_but_not_one_cell` checks the effects. Double-click selects one painted row, not the full wrapped line. |
 | Link, image, file, table and artifact | `screen.clj:10009,10288` | PARTIAL: `TranscriptMsg::Activate` → `OpenTarget` for links/paths; not all media and table targets are wired. |
 | Tabs, copy ID, fork, help/tasks/search, limits/model/reasoning/thinking, latest | `screen.clj:10009,10288` | PARTIAL: `shell/runtime.rs::click`; some hit actions (for example reasoning and thinking) emit unhandled verbs. |
 | Attachment remove/inspect, queue send/send-all/edit, toast close/next/link, agent toggle/timeline/open | `screen.clj:10009,10288` | PARTIAL: `shell/runtime.rs::click` and `shell/surfaces.rs`; queue click routes and exact attachment targeting need work. |
@@ -224,55 +224,56 @@ resolve outside the shared verb registry.
 | Sidebar focus, fold, select, scroll and row actions | `screen.clj:9310,10288` | `navigator/reducer.rs::hit` → navigator effects |
 | Modal click, wheel, range, scroll, drag or close | `dialogs.clj:567,2249,6553,8771` | PARTIAL: `shell/runtime.rs::overlay_input` and `dialogs` pointer reducer; no complete range/drag coverage. |
 | Background task rows and stop-all | `background_popover.clj:125`; `screen.clj:9857` | PARTIAL: `shell/surfaces.rs::background_event`; outside input and release-only fallback not proved. |
-| Bracketed paste, fragmented bytes, multiline, and paste in fields | `screen.clj:11762–11803`; `dialogs.clj:567`; `input.clj:1000` | `terminal/input.rs` collects paste into one event. The active dialog, find box or composer takes it. |
+| Bracketed paste, fragmented bytes, multiline, and paste in fields | `screen.clj:11762–11803`; `dialogs.clj:567`; `input.clj:1000` | PARTIAL: `term-paste-resize.tuid` matches a composer paste; `paste_is_not_a_source_of_theme_reports_or_keys` checks input isolation. Multiline and dialog field PTY cases are still necessary. |
 | Large text paste: collapsed placeholder, expansion, sequence and preview | `input.clj:671,747,808,828`; `screen.clj:3377` | `composer/paste.rs` and `shell/compose.rs` preserve the numbered text ledger in the draft; `state/session.rs` expands on submit. |
 | Empty bracketed paste: image on native clipboard; paths to staged files | `screen.clj:11762–11803`; `terminal_image.clj:572,598`; `input.clj:300` | PARTIAL: `shell/compose.rs::PasteIntake` stages PNG and checks dropped files against gateway capabilities. Clipboard images, video, OS helper order and root resolution need native tests. |
-| Native copy, then OSC 52 (plain, tmux dual write, screen chunks) | `input.clj:313–404` | PARTIAL: `composer/clipboard.rs` uses a persistent arboard handle then the matching OSC 52 framing. The reference uses shell helpers and logs an oversized OSC 52 payload. |
+| Native copy, then OSC 52 (plain, tmux dual write, screen chunks) | `input.clj:313–404` | PARTIAL: Native copy tries reference helpers in order, then uses OSC 52 with a limit warning. `osc52_tmux_uses_both_paths_and_screen_chunks` checks the framing. Native desktop helper behavior is not proved. |
 
 ## Terminal input, capability and resize
 
 | Feature | Reference | Rust route |
 |---|---|---|
-| Raw input, private screen, cursor, resize and repaint | `screen.clj:11804`; `tty.clj:41` frame output | `terminal.rs::Surface` and `terminal/input.rs`; `shell.rs` invalidates layout on resize. PTY test checks terminal restoration. |
-| Resize reflow, stable scroll position, fresh hit map; image replacement | `screen.clj:11804`; `screen.clj:11673–11682` | PARTIAL: viewport and dialog remeasure on paint; real graphics placement and reflow anchors need PTY cases. |
-| CSI modified keys, Kitty keyboard, Win32 mode; plain VT fallback | `screen.clj:9601–9625` | `terminal.rs` configures modes. `terminal/input.rs` translates CSI, Kitty and Win32, including AltGr and shifted keys; fixture inputs are byte strings, not real terminal sessions. |
-| Terminal focus reports | `screen.clj:9606–9625` does not request them | DIFFERENT: `terminal.rs` enables terminal focus reports; shell focus is separate. |
+| Raw input, private screen, cursor, resize and repaint | `screen.clj:11804`; `tty.clj:41` frame output | DONE: `terminal_restores_modes_after_quit_and_signals` checks raw PTY output and cleanup. `term-paste-resize.tuid` checks the visible small and restored frames. |
+| Resize reflow, stable scroll position, fresh hit map; image replacement | `screen.clj:11804`; `screen.clj:11673–11682` | PARTIAL: `term-paste-resize.tuid` checks a draft across both sizes. Stable transcript scroll, hit targets, and graphics replacement are not proved. |
+| CSI modified keys, Kitty keyboard, Win32 mode; plain VT fallback | `screen.clj:9601–9625` | PARTIAL: `terminal_restores_modes_after_quit_and_signals` checks hardware-leaf mode bytes for Kitty and Windows Terminal. `decodes_shifted_csi_u_and_win32_altgr_as_the_reference` checks the decoding. Modified-key behavior on a native Win32 console is not proved. |
+| Terminal focus reports | `screen.clj:9606–9625` does not request them | DONE: The shell sends no focus mode request, and the Unix parser discards CSI focus reports. `terminal_restores_modes_after_quit_and_signals` checks the raw mode output. |
 | Truecolor and wide glyph policy | `screen.clj:9617–9624`; Lanterna `TerminalCapabilities` | PARTIAL: Rust paints RGB and uses the reference width tables; no equivalent runtime truecolor / wide-glyph probe or OSC 66 branch. |
-| Cell size and terminal size probe | `screen.clj:9717` | PARTIAL: `media/terminal_image.rs` can decode cell-size replies; no equivalent production graphics probe proved. |
-| Kitty, iTerm2, iTerm2 3.6+ Kitty preference; no Sixel selected in reference | `terminal_image.clj:25–76` | PARTIAL: `media/terminal_image.rs` produces Kitty/iTerm2 escape sequences and supports explicit Sixel in isolation. Shell graphics lifecycle and terminal routing need proof. |
+| Cell size and terminal size probe | `screen.clj:9717` | DONE: The shell requests text and pixel dimensions on start and resize. `terminal_restores_modes_after_quit_and_signals` checks probe bytes; `cell_reports_prefer_direct_measurements_and_pair_fallback_in_any_order` checks the size math. |
+| Kitty, iTerm2, iTerm2 3.6+ Kitty preference; no Sixel selected in reference | `terminal_image.clj:25–76` | PARTIAL: `media/terminal_image.rs` selects protocols and produces escapes in isolation. Shell graphics display and cleanup are not wired. |
 | System colors, OSC 11/111, OSC 12/112 and mode 2031 | `screen.clj:9682`; `state.clj:961` | `terminal.rs` and `terminal/input.rs` handle OSC and mode reports; `vis-tui-theme` supplies OS fallback. |
-| DEC 2026 buffered frame updates | `tty.clj:41`; `screen.clj:11804` | PARTIAL: `terminal.rs` supports synchronized frames; media updates have separate producers. |
-| HTML terminal option | `screen.clj:9598–9599` | MISSING: native binary has no HTML terminal adapter. Decide if the review surface is still required. |
+| DEC 2026 buffered frame updates | `tty.clj:41`; `screen.clj:11804` | PARTIAL: `terminal_restores_modes_after_quit_and_signals` checks frame brackets. Native image operations are not part of frame output. |
+| HTML terminal option | `screen.clj:9598–9599` | MISSING: Native Rust has no HTML terminal. Release owner must decide if this review surface stays. |
 
 ## CLI flags and environment
 
 | Flags | Reference | Rust route |
 |---|---|---|
-| `--gateway`, `--gateway-token` | `main.clj:121–126`; `client.clj:145–154` | `cli.rs`, `main.rs::launch_managed` and `vis-tui-wire/src/target.rs` |
-| `--help`, `-h`, `help`; `--version`, `-V`, `version` | `main.clj:128–132,147–149` | `cli.rs`; `main.rs` emits help and release version |
+| `--gateway`, `--gateway-token` | `main.clj:121–126`; `client.clj:145–154` | DONE: `default_port_scheme_and_prefix_follow_reference` and `explicit_remote_never_reads_local_token` check the target and token policy. Both terminal and CLI PTY cases use explicit gateway flags. |
+| `--help`, `-h`, `help`; `--version`, `-V`, `version` | `main.clj:128–132,147–149` | DONE: `help_aliases_emit_the_reference_bytes_to_stdout` and `version_aliases_work_without_a_tty` check every alias. |
 | `--check-audio` | `main.clj:80–91,134–135` | PARTIAL: `voice::check` uses native Rust devices; JVM provider counts are not a Rust diagnostic. |
 | `--debug`, `--verbose`, `-v` | `screen.clj:12756–12821,12923–12927` | `main.rs` opens `diagnostic::Log` |
-| `--session-id ID` | `screen.clj:9821–9822,12756–12821` | `main.rs` → `network.rs::serve` |
-| `--continue`, `-c` | `screen.clj:9823–9828,12756–12821` | PARTIAL: `network.rs::serve` selects latest nonempty TUI session, but no matching fresh-session fallback when other rows exist. |
-| `--resume`, `-r` | `screen.clj:9829–9830,12756–12821` | MISSING: parsed but does not open the saved-session picker after binding a fresh session. |
-| `--runtime` | `main.clj:34`; `screen.clj:12865–12870` | PARTIAL: `cli.rs` validates runtime ID, but `Launch` is not used by session creation. |
-| `--no-global`, `--no-project`, `--vanilla`, `--extensions` | `screen.clj:12829–12859` | PARTIAL: `cli.rs` builds the filters. The Rust client does not send them; the gateway supports them but `gateway.json:15507` does not declare them. Add them to the shared contract before changing generated wire types. |
-| `--tools` | `screen.clj:12861–12883`; `chat.clj:1863–1877` | PARTIAL: `cli.rs` separates create filters from the one-shot saved-session patch; neither is applied. |
+| `--session-id ID` | `screen.clj:9821–9822,12756–12821` | PARTIAL: `term-paste-resize.tuid` opens a full UUID. The Rust client also resolves prefixes and prints the missing-session panel. Prefix and error PTY cases are still necessary. |
+| `--continue`, `-c` | `screen.clj:9823–9828,12756–12821` | PARTIAL: `cli-continue.tuid` matches provider setup when no sessions exist. `continue_skips_untitled_shells_and_keeps_real_turns` checks selection. A replay with saved rows and a successful fresh create is still necessary. |
+| `--resume`, `-r` | `screen.clj:9829–9830,12756–12821` | PARTIAL: The shell opens the picker after a fresh session binds. The empty replay has no providers and cannot prove a successful start with the picker open. |
+| `--runtime` | `main.clj:34`; `screen.clj:12865–12870` | DONE: `flags_precede_env_and_saved_tools_require_the_flag` checks flags and environment. `session_create_body_matches_reference_launch_keys` checks the runtime key in a new-session request. |
+| `--no-global`, `--no-project`, `--vanilla`, `--extensions` | `screen.clj:12829–12859` | DONE: `flags_precede_env_and_saved_tools_require_the_flag` and `session_create_body_matches_reference_launch_keys` check the filters and request keys. The raw adapter uses keys that the gateway accepts but the shared contract does not yet list. |
+| `--tools` | `screen.clj:12861–12883`; `chat.clj:1863–1877` | PARTIAL: `flags_precede_env_and_saved_tools_require_the_flag` and `session_create_body_matches_reference_launch_keys` check the split. The saved-session PATCH is wired once, but its effect on a saved session is not proved. |
+| Contract follow-up | `session_create_request` lacks `sources`, `extensions`, and `tools`. | Lead owns the schema change. |
 
 | Environment | Reference | Rust route |
 |---|---|---|
 | `VIS_GATEWAY_URL`, `VIS_GATEWAY_TOKEN`, `VIS_TUI_LOCAL_GATEWAY` | `client.clj:32,34,145–154` | `vis-tui-wire/src/target.rs` |
-| `VIS_RUNTIME`, `VIS_SOURCES`, `VIS_EXTENSIONS`, `VIS_TOOLS` | `screen.clj:12855–12866` | PARTIAL: parse in `cli.rs`; same launch gap as flags. |
-| `VIS_HOME` | `paths.clj:84` | `vis-tui-wire/src/target.rs::vis_home` |
+| `VIS_RUNTIME`, `VIS_SOURCES`, `VIS_EXTENSIONS`, `VIS_TOOLS` | `screen.clj:12855–12866` | DONE: `flags_precede_env_and_saved_tools_require_the_flag` checks precedence. `session_create_body_matches_reference_launch_keys` checks the wire names and empty-list semantics for new sessions. |
+| `VIS_HOME` | `paths.clj:84` | DONE: `vis_home_expands_only_a_complete_tilde_and_resolves_relative_paths` checks absolute and relative paths, the fallback, and home expansion. Both PTY scenarios set `VIS_HOME`. |
 | `XDG_CONFIG_HOME` | `paths.clj:118` | PARTIAL: platform downloads resolution needs a matching custom XDG config test. |
-| `VIS_FORCE_FULL_FRAME` | `screen.clj:6208` | MISSING: diagnostic override. |
-| `VIS_LIVE_BODY_THROTTLE_MS` | `render.clj:196` | MISSING: live body cache throttle override. |
-| `WT_SESSION` | `screen.clj:9604` | `terminal.rs` chooses Win32 reporting |
+| `VIS_FORCE_FULL_FRAME` | `screen.clj:6208` | DONE: The shell clears within DEC 2026 brackets when the variable is present. `terminal_restores_modes_after_quit_and_signals` checks the emitted clear on an ordinary theme repaint. |
+| `VIS_LIVE_BODY_THROTTLE_MS` | `render.clj:196` | PARTIAL: The shell applies the configured quiet period and still updates the spinner. `live_body_throttle_keeps_the_spinner_fresh_and_expires` checks row-cache behavior; no streaming PTY proof yet. |
+| `WT_SESSION` | `screen.clj:9604` | DONE: `terminal_restores_modes_after_quit_and_signals` uses `WT_SESSION` and checks Win32 report mode instead of Kitty report mode. |
 | `TMUX`, `TERM`, `STY` | `input.clj:332–338`; `state.clj:969` | `composer/clipboard.rs` and `terminal.rs` |
 | `COLORFGBG`, `SSH_CONNECTION`, `SSH_TTY`, `SSH_CLIENT` | `system_theme.clj:100–101` | `vis-tui-theme/src/system.rs` |
 | `WSL_DISTRO_NAME`, `WSL_INTEROP` | `external_opener.clj:178–182` | PARTIAL: no WSL desktop opener parity proof. |
 | `PATH` | `voice_recorder.clj:55`; `voice_output.clj:122` | `voice/recorder.rs` and voice native output |
-| Image/width variables through Lanterna | `screen.clj:9624`; `terminal_image.clj:25–76` | PARTIAL: `media/terminal_image.rs` reads terminal identity variables; no production image probe proof. |
+| Image/width variables through Lanterna | `screen.clj:9624`; `terminal_image.clj:25–76` | PARTIAL: The shell now queries and uses cell dimensions. `terminal_restores_modes_after_quit_and_signals` checks the probe bytes. Terminal image protocol and width decisions are not proved in production. |
 
 ## Open work and proof
 

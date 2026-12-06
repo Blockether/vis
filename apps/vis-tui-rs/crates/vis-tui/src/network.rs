@@ -4,7 +4,7 @@ use crate::state::{
     Effect, Message, QueueCommand, SessionRequest, TurnRead, ingress, request_body,
 };
 use crate::{
-    cli::version,
+    cli::{Launch, version},
     live_views, media, navigator, settings,
     voice::{VoiceEffect, VoiceRuntime},
 };
@@ -30,6 +30,7 @@ use vis_tui_wire::{
 pub enum Request {
     Refresh,
     Open(String),
+    OpenCreated(String),
     Effect(Effect),
     Voice(VoiceEffect),
     Feature(Feature, mpsc::Sender<FeatureReply>),
@@ -105,7 +106,7 @@ pub enum FeatureReply {
 }
 
 impl Feature {
-    async fn run(self, client: &Client) -> FeatureReply {
+    async fn run(self, client: &Client, launch: &Launch) -> FeatureReply {
         let error = |e: Error| e.to_string();
         match self {
             Self::Navigation(query, reply) => {
@@ -131,16 +132,17 @@ impl Feature {
                 FeatureReply::Models(sid, entries)
             }
             Self::CreateSession => {
-                let request = serde_json::from_value(
-                    json!({"channel":"tui", "root":std::env::current_dir().ok(), "idempotency_key":format!("tui:{}-{}", std::process::id(), now_ms())}),
-                );
-                let created = match request {
-                    Ok(request) => client.create_session(&request).await.and_then(|session| {
-                        serde_json::to_value(session).map_err(|_| Error::Decode)
-                    }),
-                    Err(_) => Err(Error::Decode),
-                };
-                FeatureReply::Created(created)
+                let root = std::env::current_dir().ok();
+                let id = create_key();
+                let body = create_body(launch, root.as_deref(), &id);
+                FeatureReply::Created(
+                    client
+                        .create_session_with_launch(&body)
+                        .await
+                        .and_then(|session| {
+                            serde_json::to_value(session).map_err(|_| Error::Decode)
+                        }),
+                )
             }
             Self::Activity {
                 sid,
@@ -260,8 +262,7 @@ impl Feature {
 pub async fn run(
     target: Target,
     connected: Arc<OnceLock<Arc<Client>>>,
-    open: Option<String>,
-    recent: bool,
+    startup: Startup,
     messages: mpsc::Sender<Message>,
     mut requests: mpsc::Receiver<Request>,
     mut shutdown: oneshot::Receiver<()>,
@@ -276,7 +277,7 @@ pub async fn run(
     let client = Arc::new(client);
     let _ = connected.set(Arc::clone(&client));
     {
-        let session_loop = serve(&client, open, recent, &messages, &mut requests);
+        let session_loop = serve(&client, startup, &messages, &mut requests);
         tokio::select! {
             () = session_loop => {},
             _ = &mut shutdown => {},
@@ -285,17 +286,106 @@ pub async fn run(
     let _ = timeout(Duration::from_secs(2), client.release()).await;
 }
 
-async fn open_session(client: &Client, id: &str, messages: &mpsc::Sender<Message>) -> bool {
-    let message = match client.session_detail(id).await {
-        Ok((session, data)) => Message::OpenedAt {
-            session,
-            cursor: data["resume"]["cursor"].as_i64().unwrap_or_default(),
-            data,
-            now_ms: now_ms(),
-        },
-        Err(error) => Message::GatewayError(error.to_string()),
-    };
-    messages.send(message).await.is_ok()
+#[derive(Default)]
+pub struct Startup {
+    pub open: Option<String>,
+    pub recent: bool,
+    pub launch: Launch,
+}
+
+fn create_key() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SERIAL: AtomicU64 = AtomicU64::new(0);
+    format!(
+        "tui:{}-{}-{}",
+        std::process::id(),
+        now_ms(),
+        SERIAL.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+fn create_body(launch: &Launch, root: Option<&std::path::Path>, key: &str) -> Value {
+    let mut body = json!({"channel":"tui", "idempotency_key":key});
+    if let Some(root) = root {
+        body["root"] = json!(root);
+    }
+    if let Some(id) = &launch.runtime_id {
+        body["runtime_id"] = json!(id);
+    }
+    if let Some(sources) = &launch.sources {
+        body["sources"] = json!(sources);
+    }
+    if let Some(extensions) = &launch.extensions {
+        body["extensions"] = json!(extensions);
+    }
+    if let Some(tools) = &launch.tools {
+        body["tools"] = json!(tools);
+    }
+    body
+}
+
+async fn open_session(
+    client: &Client,
+    id: &str,
+    tools: &mut Option<Vec<String>>,
+) -> Result<Message, Error> {
+    let (session, data) = client.session_detail(id).await?;
+    if let Some(tools) = tools.take()
+        && let Err(error) = client.set_saved_session_tools(&session.id, &tools).await
+    {
+        return Ok(Message::LaunchError(format!("--tools: {error}")));
+    }
+    Ok(Message::OpenedAt {
+        session,
+        cursor: data["resume"]["cursor"].as_i64().unwrap_or_default(),
+        data,
+        now_ms: now_ms(),
+    })
+}
+
+async fn missing_session(client: &Client, id: &str) -> Message {
+    let mut text = format!("Session not found: {id}");
+    let rows = client
+        .sessions(10, None)
+        .await
+        .map(|page| page.sessions)
+        .unwrap_or_default();
+    if rows.is_empty() {
+        text.push_str(
+            "\n\nNo sessions exist yet - run `vis-agent tui` without --session-id first.",
+        );
+    } else {
+        text.push_str("\n\nAvailable sessions (most recent first):");
+        for row in rows {
+            use std::fmt::Write;
+            let short: String = row.id.chars().take(8).collect();
+            let title = row
+                .title
+                .as_deref()
+                .filter(|title| !title.trim().is_empty())
+                .unwrap_or("(untitled)");
+            let _ = write!(text, "\n  {short}  {title}");
+        }
+        text.push_str("\n\nUse the 8-char prefix or full UUID with --session-id.");
+    }
+    Message::LaunchError(text)
+}
+
+fn recent_session(rows: &[vis_tui_wire::model::Session]) -> Option<&str> {
+    rows.iter()
+        .find(|row| {
+            row.turn_count > 0
+                || !matches!(
+                    row.title
+                        .as_deref()
+                        .unwrap_or_default()
+                        .trim()
+                        .to_ascii_lowercase()
+                        .as_str(),
+                    "" | "untitled" | "untitled session"
+                )
+        })
+        .map(|row| row.id.as_str())
 }
 
 fn now_ms() -> u64 {
@@ -307,8 +397,7 @@ fn now_ms() -> u64 {
 
 async fn serve(
     client: &Arc<Client>,
-    open: Option<String>,
-    recent: bool,
+    startup: Startup,
     messages: &mpsc::Sender<Message>,
     requests: &mut mpsc::Receiver<Request>,
 ) {
@@ -321,9 +410,12 @@ async fn serve(
     let dispatcher = async {
         let voice = VoiceRuntime::default();
         let (voice_out, mut voice_in) = mpsc::unbounded_channel();
-        let mut selected = open;
+        let mut selected: Option<(String, bool)> = None;
         let mut refresh = true;
-        let mut recent = recent;
+        let mut launch = startup.launch;
+        let mut tools = launch.open_tools.take();
+        let mut initial = Some((startup.open, startup.recent));
+        let launch = &launch;
         let mut timer = tokio::time::interval(Duration::from_millis(250));
         timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut reads = FuturesUnordered::new();
@@ -335,32 +427,7 @@ async fn serve(
         while !messages.is_closed() {
             if refresh {
                 let message = match client.state_recent_sessions().await {
-                    Ok(page) => {
-                        if recent && selected.is_none() {
-                            selected = page
-                                .sessions
-                                .iter()
-                                .find(|row| {
-                                    row.channel.as_deref() == Some("tui")
-                                        && (row.turn_count != 0
-                                            || row
-                                                .title
-                                                .as_ref()
-                                                .is_some_and(|s| !s.trim().is_empty()))
-                                })
-                                .map(|row| row.id.clone());
-                        }
-                        recent = false;
-                        if let Some(id) = &mut selected
-                            && let Some(row) = page
-                                .sessions
-                                .iter()
-                                .find(|row| row.id.starts_with(id.as_str()))
-                        {
-                            *id = row.id.clone();
-                        }
-                        Message::Sessions(page.sessions)
-                    }
+                    Ok(page) => Message::Sessions(page.sessions),
                     Err(error) => Message::GatewayError(error.to_string()),
                 };
                 if messages.send(message).await.is_err() {
@@ -368,10 +435,48 @@ async fn serve(
                 }
                 refresh = false;
             }
-            if let Some(id) = selected.take()
-                && !open_session(client, &id, messages).await
-            {
-                break;
+            if let Some((id, recent)) = initial.take() {
+                let event = if let Some(id) = id {
+                    let resolved = client.resolve_saved_session_id(&id).await;
+                    Some(match resolved {
+                        Ok(Some(full)) => match open_session(client, &full, &mut tools).await {
+                            Ok(message) => message,
+                            Err(Error::Http(_)) => missing_session(client, &id).await,
+                            Err(error) => Message::LaunchError(error.to_string()),
+                        },
+                        Ok(None) => missing_session(client, &id).await,
+                        Err(error) => Message::LaunchError(error.to_string()),
+                    })
+                } else if recent {
+                    let page = client.sessions(15, None).await.ok();
+                    let event = if let Some(id) = page
+                        .as_ref()
+                        .and_then(|page| recent_session(&page.sessions))
+                    {
+                        open_session(client, id, &mut tools).await.ok()
+                    } else {
+                        None
+                    };
+                    Some(event.unwrap_or(Message::CreateStartupSession))
+                } else {
+                    None
+                };
+                if let Some(event) = event
+                    && messages.send(event).await.is_err()
+                {
+                    break;
+                }
+            }
+            if let Some((id, created)) = selected.take() {
+                let result = if created {
+                    open_session(client, &id, &mut None).await
+                } else {
+                    open_session(client, &id, &mut tools).await
+                };
+                let event = result.unwrap_or_else(|error| Message::GatewayError(error.to_string()));
+                if messages.send(event).await.is_err() {
+                    break;
+                }
             }
             if writes.is_empty()
                 && let Some(effect) = waiting.pop_front()
@@ -396,9 +501,10 @@ async fn serve(
                 result = writes.next(), if !writes.is_empty() => result.flatten(),
                 request = requests.recv() => match request {
                     Some(Request::Refresh) => { refresh = true; None }
-                    Some(Request::Open(id)) => { selected = Some(id); None }
+                    Some(Request::Open(id)) => { selected = Some((id, false)); None }
+                    Some(Request::OpenCreated(id)) => { selected = Some((id, true)); None }
                     Some(Request::Feature(feature, out)) => {
-                        features.push(async move { let _ = out.send(feature.run(client).await).await; });
+                        features.push(async move { let _ = out.send(feature.run(client, launch).await).await; });
                         None
                     }
                     Some(Request::Voice(effect)) => {
@@ -532,5 +638,55 @@ async fn read_or_write(
         }
         SessionRequest::RefreshModel { .. } => client.state_session_model(id).await,
         SessionRequest::Slashes => client.state_slashes(id).await,
+    }
+}
+
+#[cfg(test)]
+mod launch_tests {
+    use super::*;
+
+    #[test]
+    fn session_create_body_matches_reference_launch_keys() {
+        // chat/create-session* and client/create-session!: absent options are absent
+        // on the wire, and explicit empty lists must not turn into absent keys.
+        let root = std::path::Path::new("/work/sample");
+        let key = "tui:fixture";
+        assert_eq!(
+            create_body(&Launch::default(), Some(root), key),
+            json!({
+                "channel":"tui", "root":"/work/sample", "idempotency_key":"tui:fixture"
+            })
+        );
+        let launch = Launch {
+            runtime_id: Some("babashka".into()),
+            sources: Some(vec![]),
+            extensions: Some(vec!["clj".into()]),
+            tools: Some(vec!["-clj.format".into()]),
+            open_tools: Some(vec!["not-for-new-sessions".into()]),
+        };
+        assert_eq!(
+            create_body(&launch, Some(root), key),
+            json!({
+                "channel":"tui", "root":"/work/sample", "idempotency_key":"tui:fixture",
+                "runtime_id":"babashka", "sources":[], "extensions":["clj"], "tools":["-clj.format"]
+            })
+        );
+    }
+
+    #[test]
+    fn continue_skips_untitled_shells_and_keeps_real_turns() {
+        let row = |id, title, count| {
+            serde_json::from_value::<vis_tui_wire::model::Session>(json!({
+            "id": id, "channel": "tui", "title": title, "turn_count": count, "agent_name": "Vis",
+            "status": "idle", "live": false
+        })).unwrap()
+        };
+        let rows = [
+            row("empty", " Untitled Session ", 0),
+            row("historical", "Untitled", 1),
+            row("named", "Notes", 0),
+        ];
+        assert_eq!(recent_session(&rows), Some("historical"));
+        assert_eq!(recent_session(&rows[..1]), None);
     }
 }

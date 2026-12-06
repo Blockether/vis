@@ -1,6 +1,9 @@
 //! Foreground feature state and input adapters.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::{Duration, Instant},
+};
 
 use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
@@ -41,7 +44,9 @@ pub struct Runtime {
     pub help_max: usize,
     pub help_prefix: bool,
     pub transcript: BTreeMap<String, TranscriptState>,
-    pub(super) dragging_scrollbar: bool,
+    scrollbar_grip: Option<u16>,
+    selection_press: Option<(String, u16, Instant)>,
+    selection_line: bool,
     pub team: AgentTeamState,
     pub seen_notices: BTreeSet<String>,
     pub live: BTreeMap<String, LiveViewsState>,
@@ -53,6 +58,7 @@ pub struct Runtime {
     pub background: Background,
     pub background_geometry: Option<agent_team::background::Geometry>,
     pub media: MediaState,
+    pub cell_size: crate::media::terminal_image::Pixels,
     pub show_details: bool,
     pub zen: bool,
 }
@@ -75,6 +81,24 @@ impl Input {
         self.copy = next.copy.or(self.copy.take());
         self.command = next.command.or(self.command.take());
         self.repaint |= next.repaint;
+    }
+}
+
+fn drag_edge_scroll(area: Rect, row: u16) -> Option<TranscriptMsg> {
+    const EDGE: u16 = 6;
+    if area.height == 0 {
+        return None;
+    }
+    if row < area.y.saturating_add(EDGE) {
+        Some(TranscriptMsg::ScrollUp(usize::from(
+            EDGE - row.saturating_sub(area.y),
+        )))
+    } else if row >= area.bottom().saturating_sub(EDGE) {
+        Some(TranscriptMsg::ScrollDown(usize::from(
+            EDGE - (area.bottom() - 1).saturating_sub(row),
+        )))
+    } else {
+        None
     }
 }
 
@@ -440,17 +464,18 @@ impl Runtime {
             let row = mouse.row;
             let next = match mouse.kind {
                 MouseEventKind::Down(MouseButton::Left) if bar.owns(mouse.column, row) => {
-                    self.dragging_scrollbar = true;
+                    let grip = bar.grip(row);
+                    self.scrollbar_grip = Some(grip);
+                    self.selection_press = None;
                     if bar.is_thumb(row) {
                         return Input::default();
                     }
-                    Some(bar.position(row))
+                    Some(bar.position(row, grip))
                 }
-                MouseEventKind::Drag(MouseButton::Left) if self.dragging_scrollbar => {
-                    Some(bar.position(row))
+                MouseEventKind::Drag(MouseButton::Left) if self.scrollbar_grip.is_some() => {
+                    self.scrollbar_grip.map(|grip| bar.position(row, grip))
                 }
-                MouseEventKind::Up(MouseButton::Left) if self.dragging_scrollbar => {
-                    self.dragging_scrollbar = false;
+                MouseEventKind::Up(MouseButton::Left) if self.scrollbar_grip.take().is_some() => {
                     return Input::default();
                 }
                 _ => None,
@@ -459,7 +484,7 @@ impl Runtime {
                 return self.apply_transcript(sid, TranscriptMsg::ScrollTo(offset));
             }
         } else {
-            self.dragging_scrollbar = false;
+            self.scrollbar_grip = None;
         }
         let area = content(area);
         let point = state.document_point(
@@ -477,10 +502,43 @@ impl Runtime {
         let msg = match mouse.kind {
             MouseEventKind::ScrollUp => TranscriptMsg::ScrollUp(wheel),
             MouseEventKind::ScrollDown => TranscriptMsg::ScrollDown(wheel),
-            MouseEventKind::Down(MouseButton::Left) => TranscriptMsg::BeginSelection(point),
-            MouseEventKind::Drag(MouseButton::Left) => TranscriptMsg::ExtendSelection(point),
+            MouseEventKind::Down(MouseButton::Left) => {
+                let now = Instant::now();
+                let control = mouse.modifiers.contains(KeyModifiers::CONTROL);
+                let doubled = !control
+                    && self
+                        .selection_press
+                        .take()
+                        .is_some_and(|(previous_sid, row, at)| {
+                            previous_sid == sid
+                                && row == mouse.row
+                                && now.duration_since(at) <= Duration::from_millis(500)
+                        });
+                self.selection_line = doubled;
+                self.selection_press = (!doubled && !control).then(|| (sid.into(), mouse.row, now));
+                if doubled {
+                    TranscriptMsg::SelectLine(point)
+                } else {
+                    TranscriptMsg::BeginSelection(point)
+                }
+            }
+            MouseEventKind::Drag(MouseButton::Left) if self.selection_line => {
+                return Input::default();
+            }
+            MouseEventKind::Drag(MouseButton::Left) => {
+                let scroll = state
+                    .selection
+                    .filter(|s| s.anchor.row != point.row && state.bottom() > 0)
+                    .and_then(|_| drag_edge_scroll(area, mouse.row));
+                let mut out = self.apply_transcript(sid, TranscriptMsg::ExtendSelection(point));
+                if let Some(scroll) = scroll {
+                    out.merge(self.apply_transcript(sid, scroll));
+                }
+                return out;
+            }
             MouseEventKind::Up(MouseButton::Left) => {
-                if state.selection.is_some()
+                if !std::mem::take(&mut self.selection_line)
+                    && state.selection.is_some()
                     && area.contains(Position::new(mouse.column, mouse.row))
                 {
                     self.apply_transcript(sid, TranscriptMsg::ExtendSelection(point));
@@ -795,6 +853,14 @@ mod tests {
             mouse(MouseEventKind::Up(MouseButton::Left), 2)
                 .copy
                 .is_none()
+        );
+        assert!(mouse(MouseEventKind::Down(MouseButton::Left), 4).repaint);
+        mouse(MouseEventKind::Drag(MouseButton::Left), 32);
+        assert!(
+            mouse(MouseEventKind::Up(MouseButton::Left), 32)
+                .copy
+                .unwrap()
+                .contains("words to copy")
         );
         mouse(MouseEventKind::Down(MouseButton::Left), 2);
         mouse(MouseEventKind::Drag(MouseButton::Left), 32);

@@ -2,11 +2,10 @@
 set -euo pipefail
 
 usage() {
-  printf 'Usage: %s empty|session dark|light OUT [GATEWAY_URL]
-' "$0" >&2
+  printf 'Usage: %s empty|session dark|light OUT [GATEWAY_URL [FLAG ...]]\n' "$0" >&2
   exit 2
 }
-[[ $# -ge 3 && $# -le 4 ]] || usage
+[[ $# -ge 3 ]] || usage
 case "$1" in
   empty) mode=empty; args=() ;;
   session) mode=session; args=(--session-id c55b6250-1526-4b99-88a5-45eb99d89f51) ;;
@@ -16,6 +15,8 @@ case "$2" in dark|light) theme=$2 ;; *) usage ;; esac
 out=$3
 [[ "$out" = /* ]] || out="$PWD/$out"
 gateway=${4:-}
+# Explicit startup options replace the defaults for this replay world.
+if [[ $# -ge 5 ]]; then args=("${@:5}"); fi
 
 app=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 tuidiff=${TUIDIFF_BIN:-"$app/target/debug/tuidiff"}
@@ -36,7 +37,7 @@ trap cleanup EXIT
 
 cd -- "$app"
 if [[ -z "$gateway" ]]; then
-  "$tuidiff" gateway replay "e2e/worlds/$mode.json" --port 0 >"$out/replay-$mode.log" 2>&1 &
+  "$tuidiff" gateway replay "${TUIDIFF_WORLD:-e2e/worlds/$mode.json}" --port 0 >"$out/replay-$mode.log" 2>&1 &
   server=$!
   for ((i=0; i<100; i++)); do
     if [[ -s "$out/replay-$mode.log" ]] && read -r marker gateway <"$out/replay-$mode.log" && [[ "$marker" = Gateway: ]]; then break; fi

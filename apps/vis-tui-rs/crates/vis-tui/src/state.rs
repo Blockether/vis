@@ -47,6 +47,8 @@ pub enum Message {
         archived: bool,
     },
     GatewayError(String),
+    LaunchError(String),
+    CreateStartupSession,
     Scheme(Scheme),
     Move(i32),
     Resize,
@@ -259,7 +261,8 @@ impl App {
                 }
                 out.repaint = true;
             }
-            Message::GatewayError(error) => {
+            Message::CreateStartupSession => {}
+            Message::GatewayError(error) | Message::LaunchError(error) => {
                 out.repaint = self.status != error;
                 self.status = error;
             }

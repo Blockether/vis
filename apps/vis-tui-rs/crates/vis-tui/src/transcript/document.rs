@@ -66,7 +66,7 @@ impl Document {
         folds: &Disclosure,
         answer_band: bool,
     ) {
-        let cached: BTreeMap<_, _> = old
+        let mut cached: BTreeMap<_, _> = old
             .iter()
             .zip(std::mem::take(&mut self.chunks))
             .map(|(bubble, rows)| (bubble.id.as_str(), (bubble, rows)))
@@ -78,10 +78,20 @@ impl Document {
             self.starts.push(self.len);
             let rows = if cols <= 4 {
                 Arc::default()
-            } else if let Some((old, rows)) = cached.get(bubble.id.as_str())
-                && *old == bubble
-            {
-                Arc::clone(rows)
+            } else if let Some((old, mut rows)) = cached.remove(bubble.id.as_str()) {
+                if old == bubble {
+                    rows
+                } else if let Some(progress) = &bubble.progress
+                    && old.progress.is_some()
+                    && same_body(old, bubble)
+                    && let Some(last) = Arc::make_mut(&mut rows).last_mut()
+                    && let Some((_, stored)) = last.spinner.as_mut()
+                {
+                    *stored = progress.clone();
+                    rows
+                } else {
+                    bubble::layout(bubble, cols - 4, folds, answer_band).into()
+                }
             } else {
                 bubble::layout(bubble, cols - 4, folds, answer_band).into()
             };
@@ -89,6 +99,23 @@ impl Document {
             self.chunks.push(rows);
         }
     }
+}
+
+fn same_body(old: &Bubble, new: &Bubble) -> bool {
+    old.role == new.role
+        && old.text == new.text
+        && old.iterations == new.iterations
+        && old.status == new.status
+        && old.error == new.error
+        && old.session == new.session
+        && old.position == new.position
+        && old.time == new.time
+        && old.meta == new.meta
+        && old.agent_name == new.agent_name
+        && old.request_kind == new.request_kind
+        && old.council == new.council
+        && old.show_thinking == new.show_thinking
+        && old.show_iterations == new.show_iterations
 }
 
 #[cfg(test)]

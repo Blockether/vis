@@ -167,22 +167,46 @@ fn token_file(home: &Path) -> Option<String> {
 }
 
 pub fn vis_home() -> PathBuf {
-    env::var_os("VIS_HOME")
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(
-                env::var_os("HOME")
-                    .or_else(|| env::var_os("USERPROFILE"))
-                    .unwrap_or_default(),
-            )
-            .join(".vis")
-        })
+    let home = PathBuf::from(
+        env::var_os("HOME")
+            .or_else(|| env::var_os("USERPROFILE"))
+            .unwrap_or_default(),
+    );
+    let setting = env::var_os("VIS_HOME").map(PathBuf::from);
+    vis_home_at(
+        setting.as_deref(),
+        &home,
+        &env::current_dir().unwrap_or_default(),
+    )
+}
+
+fn vis_home_at(setting: Option<&Path>, home: &Path, cwd: &Path) -> PathBuf {
+    let Some(setting) = setting.filter(|setting| !setting.as_os_str().is_empty()) else {
+        return home.join(".vis");
+    };
+    if let Ok(suffix) = setting.strip_prefix("~") {
+        return home.join(suffix);
+    }
+    cwd.join(setting)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vis_home_expands_only_a_complete_tilde_and_resolves_relative_paths() {
+        let root = Path::new("/invocation");
+        let home = Path::new("/user");
+        let resolve = |value: Option<&str>| vis_home_at(value.map(Path::new), home, root);
+        assert_eq!(resolve(Some("~/.isolated")), home.join(".isolated"));
+        assert_eq!(resolve(Some("~")), home);
+        assert_eq!(resolve(Some("~another/vis")), root.join("~another/vis"));
+        assert_eq!(resolve(Some("data")), root.join("data"));
+        assert_eq!(resolve(Some("/data")), Path::new("/data"));
+        assert_eq!(resolve(Some("")), home.join(".vis"));
+        assert_eq!(resolve(None), home.join(".vis"));
+    }
 
     #[test]
     fn default_port_scheme_and_prefix_follow_reference() {

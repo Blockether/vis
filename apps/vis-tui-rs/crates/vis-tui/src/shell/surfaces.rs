@@ -339,8 +339,9 @@ impl Runtime {
             FeatureReply::Created(Ok(value)) => {
                 self.startup.bound();
                 Input {
-                    open: value["session_id"]
+                    open: value["id"]
                         .as_str()
+                        .or_else(|| value["session_id"].as_str())
                         .or_else(|| value["session"]["id"].as_str())
                         .map(str::to_owned),
                     repaint: true,

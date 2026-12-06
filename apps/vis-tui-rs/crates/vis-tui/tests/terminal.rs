@@ -24,7 +24,8 @@ fn contains(output: &[u8], sequence: &[u8]) -> bool {
         .any(|window| window == sequence)
 }
 
-fn boot_and_exit(signal: Option<&str>, exit_code: u32) {
+fn boot_and_exit(signal: Option<&str>, exit_code: u32, win32: bool, full_frame: bool) {
+    const GRAPHICS_QUERY: &[u8] = b"\x1b[16t\x1b[14t\x1b[18t";
     let pair = native_pty_system()
         .openpty(PtySize {
             rows: 15,
@@ -40,12 +41,20 @@ fn boot_and_exit(signal: Option<&str>, exit_code: u32) {
     command.env_remove("VIS_TUI_FORWARD_TOKEN");
     command.env_remove("VIS_GATEWAY_TOKEN");
     command.env_remove("WT_SESSION");
+    command.env_remove("VIS_FORCE_FULL_FRAME");
+    if full_frame {
+        command.env("VIS_FORCE_FULL_FRAME", "1");
+    }
     command.env(
         "VIS_HOME",
         std::env::temp_dir().join("vis-tui-terminal-test-no-home"),
     );
     command.env("TERM", "xterm-256color");
-    command.env("TMUX", "test");
+    command.env_remove("TMUX");
+    command.env("TERM_PROGRAM", "kitty");
+    if win32 {
+        command.env("WT_SESSION", "fixture");
+    }
     let mut child = ChildGuard(pair.slave.spawn_command(command).unwrap());
     drop(pair.slave);
     let mut reader = pair.master.try_clone_reader().unwrap();
@@ -79,29 +88,33 @@ fn boot_and_exit(signal: Option<&str>, exit_code: u32) {
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 panic!(
-                    "terminal did not stop; sent exit: {stopped}; OSC reply: {answered}; light reply: {light_reply_at:?}; resize: {resize_at:?}; expected SGR: {light_sgr:?}; tail: {:?}",
+                    "terminal did not stop; sent exit: {stopped}; full frame: {full_frame}; OSC reply: {answered}; light reply: {light_reply_at:?}; resize: {resize_at:?}; expected SGR: {light_sgr:?}; tail: {:?}",
                     String::from_utf8_lossy(&output[output.len().saturating_sub(900)..])
                 )
             }
         };
         output.extend(data);
         if !answered && contains(&output, b"\x1b]11;?\x1b\\") {
-            input.write_all(b"\x1b]11;rgb:0000/1000/0000\x07").unwrap();
+            input
+                .write_all(b"\x1b]11;rgb:0000/1000/0000\x07\x1b[6;18;9t")
+                .unwrap();
             input.flush().unwrap();
             answered = true;
         }
         let painted = contains(&output, b"\x1b[?2026h") && contains(&output, b"\x1b[?2026l");
         if signal.is_none() && painted {
             if light_reply_at.is_none() {
-                let offset =
-                    |mark: &[u8]| output.windows(mark.len()).position(|s| s == mark).unwrap();
-                let hide = offset(b"\x1b[?25l");
-                let cell = offset(b"Connecting to the gateway");
-                let show = offset(b"\x1b[?25h");
-                assert!(
-                    hide < cell && cell < show,
-                    "the caret was visible while cells changed"
-                );
+                if !full_frame {
+                    let offset =
+                        |mark: &[u8]| output.windows(mark.len()).position(|s| s == mark).unwrap();
+                    let hide = offset(b"\x1b[?25l");
+                    let cell = offset(b"Connecting to the gateway");
+                    let show = offset(b"\x1b[?25h");
+                    assert!(
+                        hide < cell && cell < show,
+                        "the caret was visible while cells changed"
+                    );
+                }
                 input.write_all(b"\x1b]11;rgb:ffff/ffff/ffff\x07").unwrap();
                 input.flush().unwrap();
                 light_reply_at = Some(output.len());
@@ -111,6 +124,9 @@ fn boot_and_exit(signal: Option<&str>, exit_code: u32) {
             if resize_at.is_none() {
                 if !contains(&output[start..], light_sgr.as_bytes()) {
                     continue;
+                }
+                if full_frame {
+                    assert!(contains(&output[start..], b"\x1b[?2026h\x1b[?25l\x1b[2J"));
                 }
                 pair.master
                     .resize(PtySize {
@@ -123,7 +139,8 @@ fn boot_and_exit(signal: Option<&str>, exit_code: u32) {
                 resize_at = Some(output.len());
                 continue;
             }
-            if !contains(&output[resize_at.unwrap()..], b"\x1b[2J") {
+            let after_resize = &output[resize_at.unwrap()..];
+            if !contains(after_resize, b"\x1b[2J") || !contains(after_resize, GRAPHICS_QUERY) {
                 continue;
             }
         }
@@ -145,26 +162,45 @@ fn boot_and_exit(signal: Option<&str>, exit_code: u32) {
         }
     }
     read.join().unwrap();
+    drop(input);
+    drop(pair.master);
+    let actual_exit = child.0.wait().unwrap().exit_code();
     assert!(
         stopped && answered,
-        "terminal did not draw or query its color scheme"
+        "terminal did not draw or query its color scheme: {actual_exit}; full frame: {full_frame}; resize: {resize_at:?}; output: {:?}",
+        String::from_utf8_lossy(&output[output.len().saturating_sub(1400)..])
     );
-    assert_eq!(child.0.wait().unwrap().exit_code(), exit_code);
+    assert_eq!(actual_exit, exit_code);
+    assert!(contains(&output, GRAPHICS_QUERY));
     for sequence in [
         "\x1b[?1049h",
         "\x1b[?1049l",
         "\x1b[?2004h",
         "\x1b[?2004l",
-        "\x1b[?1004h",
-        "\x1b[?1004l",
         "\x1b[?1000h",
         "\x1b[?1000l",
-        "\x1b[>5u",
+        "\x1b[>4;1m",
+        "\x1b[?2026h",
+        "\x1b[?2026l",
         "\x1b]111\x07",
     ] {
         assert!(
             contains(&output, sequence.as_bytes()),
             "missing {sequence:?}"
+        );
+    }
+    let (enable, disable, other): (&[u8], &[u8], &[u8]) = if win32 {
+        (b"\x1b[?9001h", b"\x1b[?9001l", b"\x1b[>5u")
+    } else {
+        (b"\x1b[>5u", b"\x1b[<1u", b"\x1b[?9001h")
+    };
+    assert!(contains(&output, enable));
+    assert!(contains(&output, disable));
+    for unexpected in [b"\x1b[?1004h".as_slice(), b"\x1b[?1004l", other] {
+        assert!(
+            !contains(&output, unexpected),
+            "unexpected {:?}",
+            String::from_utf8_lossy(unexpected)
         );
     }
 }
@@ -177,6 +213,7 @@ fn terminal_restores_modes_after_quit_and_signals() {
         (Some("-TERM"), 143),
         (Some("-HUP"), 129),
     ] {
-        boot_and_exit(signal, exit_code);
+        boot_and_exit(signal, exit_code, signal == Some("-HUP"), false);
     }
+    boot_and_exit(None, 0, false, true);
 }
