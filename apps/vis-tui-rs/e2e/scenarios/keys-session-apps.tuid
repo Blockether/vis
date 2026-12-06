@@ -1,0 +1,53 @@
+# Select a chat app, check its surfaces, then open and close a side app.
+wait-text "Scratch pad" 120000
+wait-text "2 apps" 15000
+wait-idle 500
+snap session-app-count
+keys C-x b o
+wait-text "Report board" 15000
+wait-text "Opens in the side panel" 15000
+wait-idle 500
+snap session-app-picker
+keys Enter
+wait-text "Read sample" 15000
+wait-idle 500
+snap session-chat-app
+keys F4
+wait-idle 500
+snap session-app-map
+keys h k j l Right Up Down Left + - = Home End 0 r Tab BackTab
+wait-idle 500
+snap session-app-map-keys
+keys Esc
+wait-idle 500
+keys l
+wait-text "Read the sample report" 15000
+wait-idle 350
+snap session-app-log
+keys Up Down Home End Enter
+wait-idle 350
+snap session-app-log-entry
+keys f
+wait-idle 350
+snap session-app-log-filter
+keys Esc
+wait-idle 350
+keys Esc
+wait-text "Scratch pad" 15000
+wait-idle 350
+keys C-x b o
+wait-text "Opens in the side panel" 15000
+keys End
+wait-idle 350
+snap session-side-app-selection
+keys Enter
+wait-idle 500
+wait-text "The side report is ready." 15000
+wait-idle 500
+snap session-side-app
+keys C-x b o
+wait-text "Opens in the side panel" 15000
+keys End Enter
+wait-text "2 apps" 15000
+wait-idle 350
+snap session-side-app-closed

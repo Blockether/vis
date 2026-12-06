@@ -149,6 +149,94 @@ impl Runtime {
         input
     }
 
+    pub(super) fn sync_navigator(&mut self, app: &App, now: u64) {
+        self.navigator.now_ms = now as i64;
+        let session = app.active_session();
+        self.navigator.active_session = session.map(|s| s.id.clone());
+        self.navigator.active_project = session.and_then(|s| s.project_id.clone());
+        self.navigator.tabs = app
+            .tabs()
+            .map(|s| navigator::LocalTab {
+                project_id: s.project_id.clone().unwrap_or_default(),
+                session_id: s.id.clone(),
+                label: s.summary.title.clone().unwrap_or_default(),
+                waiting: !s.views.input.is_empty(),
+                running: s.active_turn.is_some(),
+                unread: s.unread,
+                draft: s.draft.text.clone(),
+                attachments: s.draft.attachments.len(),
+                queued: s.queue.rows.len(),
+            })
+            .collect();
+    }
+
+    fn scoped_create(
+        &self,
+        root: Option<String>,
+        project: Option<String>,
+        group: Option<String>,
+    ) -> Feature {
+        Feature::CreateScopedSession(navigator::session::Create {
+            launch: self.launch.clone(),
+            root: root.filter(|s| !s.is_empty()),
+            project: project.filter(|s| !s.is_empty()),
+            group: group.filter(|s| !s.is_empty()),
+        })
+    }
+
+    pub(super) fn new_session_here(&self, session: Option<&SessionState>) -> Input {
+        let project = session.and_then(|s| s.project_id.clone());
+        let root = self.navigator.projects.iter().find_map(|p| {
+            (p["id"].as_str() == project.as_deref())
+                .then(|| p["workspace_root"].as_str().map(str::to_owned))
+                .flatten()
+        });
+        Input {
+            requests: vec![self.scoped_create(
+                root,
+                project,
+                session.and_then(|s| s.group_id.clone()),
+            )],
+            repaint: true,
+            ..Input::default()
+        }
+    }
+
+    fn navigator_warning(&mut self, text: &str) {
+        use crate::agent_team::notifications::{Level, Notice};
+        let level = Level::Warn;
+        let now = self.navigator.now_ms;
+        self.team.notifications.push(
+            Notice {
+                id: format!("navigator:{text}"),
+                text: text.into(),
+                level,
+                ttl_ms: Some(level.ttl()),
+                ..Notice::default()
+            },
+            now,
+        );
+    }
+
+    pub(super) fn metrics_open(&mut self, sid: String, model: Option<&serde_json::Value>) {
+        use navigator::metrics::MetricsState;
+        let field = |key| model.and_then(|m| m[key].as_str()).map(str::to_owned);
+        let state = MetricsState {
+            model: field("model"),
+            provider: field("provider"),
+            ..MetricsState::default()
+        };
+        let key = self
+            .prompt
+            .editor
+            .keymap()
+            .chord("session-metrics")
+            .unwrap_or_default();
+        let modal = modal::metrics_modal(&state, self.dialogs.area, &key);
+        self.metrics = Some((sid, state));
+        dialogs::update(&mut self.dialogs, DialogsMsg::Open(modal));
+    }
+
     fn navigator_effects(&mut self, effects: Vec<navigator::Effect>) -> Input {
         let mut input = Input::default();
         for effect in effects {
@@ -162,34 +250,65 @@ impl Runtime {
                         search.limit = 60;
                         search.include_archived = !search.only_archived;
                     }
+                    if let navigator::Reply::Metrics { session } = &reply {
+                        self.metrics_open(session.clone(), None);
+                    }
                     input.requests.push(Feature::Navigation(query, reply));
                 }
                 Mutate(mutation) => input.requests.push(Feature::Mutate(mutation)),
                 ReorderSession { id, delta } => input
                     .requests
                     .push(Feature::ReorderProjectSession { id, delta }),
-                OpenSession(id) => input.open = Some(id),
+                OpenSession(id) => {
+                    self.navigator.opening = None;
+                    input.open = Some(id);
+                }
+                UseProject { id, root } => {
+                    if let Some(tab) = self.navigator.tabs.iter().find(|t| t.project_id == id) {
+                        self.navigator.opening = None;
+                        input
+                            .messages
+                            .push(crate::state::Message::Activate(tab.session_id.clone()));
+                    } else if self.navigator.opening.as_deref() != Some(&id) {
+                        self.navigator.opening = Some(id.clone());
+                        input
+                            .requests
+                            .push(Feature::PickSidebarProject { project: id, root });
+                    }
+                }
                 SessionDeleted(id) => input
                     .messages
                     .push(crate::state::Message::DeleteSession(id)),
                 Settings(target) => {
                     use navigator::menu::Target::*;
                     let (scope, id) = match target {
+                        Project(id) if id.is_empty() => ("global", id),
                         Project(id) => ("project", id),
                         Group { id, .. } => ("group", id),
                         Session { id, .. } => ("session", id),
                     };
+                    let session = (scope == "session").then(|| id.clone());
                     input.merge(self.open_settings(SettingsMsg::Open {
                         target: settings::Target {
                             scope: scope.into(),
                             id,
                             label: String::new(),
                         },
-                        session: self.browser.active.clone(),
+                        session,
                         focus: None,
                     }));
                 }
                 Copy(text) => input.copy = Some(text),
+                Warn(text) => self.navigator_warning(text),
+                Metrics { session, data } => {
+                    if let Some((id, state)) = &mut self.metrics
+                        && *id == session
+                    {
+                        state.phase = data.map_or(navigator::metrics::Phase::Error, |value| {
+                            navigator::metrics::Phase::Ready(value["usage"].clone())
+                        });
+                    }
+                }
                 Dialog(intent) => self.open_navigator_modal(modal::action(intent)),
                 ChooseSearchProject(projects) => {
                     self.open_navigator_modal(modal::search_project(&projects))
@@ -205,7 +324,17 @@ impl Runtime {
                         self.open_navigator_modal(request);
                     }
                 }
-                NewSession { .. } => input.requests.push(Feature::CreateSession),
+                NewSession {
+                    project,
+                    root,
+                    group,
+                } => {
+                    self.navigator.focused = false;
+                    self.navigator.opening = None;
+                    input
+                        .requests
+                        .push(self.scoped_create(Some(root), Some(project), group));
+                }
                 Help { open: true, items } => self.open_navigator_modal(modal::help(items)),
                 _ => {}
             }
@@ -226,7 +355,28 @@ impl Runtime {
             id: session.id.clone(),
         };
         match verb {
-            "delete-session" => self.open_navigator_modal(modal::action(Dialog::Delete {
+            "session-group" => {
+                if let Some(project) = session.project_id.as_ref().filter(|id| !id.is_empty()) {
+                    input.requests.push(Feature::Navigation(
+                        vis_tui_wire::navigator::Query::Groups {
+                            project: project.clone(),
+                            archived: false,
+                            limit: None,
+                            offset: 0,
+                        },
+                        navigator::Reply::MoveGroups {
+                            project: project.clone(),
+                            session: session.id.clone(),
+                        },
+                    ));
+                } else {
+                    self.info_notice(
+                        "Add this session to a project first - groups live inside one",
+                        4000,
+                    );
+                }
+            }
+            "delete-session" => self.open_palette_modal(modal::action(Dialog::Delete {
                 targets: vec![target],
                 label: "this session".into(),
             })),
@@ -234,16 +384,20 @@ impl Runtime {
                 target,
                 current: session.summary.title.clone().unwrap_or_default(),
             })),
-            "archive-session" => input.requests.push(Feature::Mutate(Mutation::EditSession {
-                id: session.id.clone(),
-                edit: serde_json::json!({"archived": !session.archived}),
-            })),
+            "archive-session" => {
+                input
+                    .requests
+                    .push(super::palette_action::mutate(Mutation::EditSession {
+                        id: session.id.clone(),
+                        edit: serde_json::json!({"archived": !session.archived}),
+                    }))
+            }
             _ => {}
         }
         input
     }
 
-    fn open_navigator_modal(&mut self, request: modal::Request) {
+    pub(super) fn open_navigator_modal(&mut self, request: modal::Request) {
         self.navigator_intents
             .insert(request.modal.id.clone(), request.intent);
         dialogs::update(&mut self.dialogs, DialogsMsg::Open(request.modal));
@@ -255,6 +409,16 @@ impl Runtime {
         };
         let layout = dialogs::measure_dialog(self.dialogs.area, top.host, self.dialogs.metrics);
         match id {
+            modal::METRICS_ID => {
+                if let Some((_, state)) = &mut self.metrics {
+                    modal::metrics_key(state, layout, key);
+                    if state.closed {
+                        self.metrics = None;
+                        dialogs::update(&mut self.dialogs, DialogsMsg::Close(DialogResult::Closed));
+                    }
+                }
+                Input::default()
+            }
             modal::BROWSER_ID => {
                 let effects = modal::browser_key(&mut self.browser, layout, key);
                 self.after_browser(effects)
@@ -266,6 +430,31 @@ impl Runtime {
     }
 
     pub fn finish_dialog(&mut self, id: &str, result: DialogResult) -> Input {
+        if id == super::session_apps::PICKER {
+            return self.finish_session_app_picker(result);
+        }
+        if id == super::labels::SEARCH_ACTIVITY {
+            return self.finish_activity_search(result);
+        }
+        if id == super::live_keys::CONTROLS {
+            return self.finish_live_controls(result);
+        }
+        if id == super::attachment_keys::ID {
+            return self.finish_file_picker(result);
+        }
+        if let Some(sid) = id.strip_prefix(super::team_keys::PREFIX) {
+            return self.finish_team_key(sid, result);
+        }
+        if id.starts_with(super::model_keys::REASONING_PREFIX) {
+            return self.finish_model_key(id, result);
+        }
+        if id == modal::METRICS_ID {
+            self.metrics = None;
+            return Input::default();
+        }
+        if id == "navigator/help" {
+            self.navigator.help_open = false;
+        }
         if id == super::settings_editor::ID {
             return self.finish_settings_editor(result);
         }
@@ -276,25 +465,67 @@ impl Runtime {
             return self.settings_input(SettingsMsg::Escape);
         }
         let mut input = Input::default();
+        let palette = self.palette.take_modal(id);
         if let Some(intent) = self.navigator_intents.remove(id) {
             for outcome in modal::finish(intent, result) {
                 match outcome {
-                    Outcome::Mutate(mutation) => input.requests.push(Feature::Mutate(mutation)),
+                    Outcome::Mutate(mutation) => input.requests.push(if palette {
+                        super::palette_action::mutate(mutation)
+                    } else {
+                        Feature::Mutate(mutation)
+                    }),
+                    Outcome::Show(next) if palette => self.open_palette_modal(*next),
                     Outcome::Show(next) => self.open_navigator_modal(*next),
+                    Outcome::CreateGroupAndMove {
+                        project,
+                        root,
+                        name,
+                        color,
+                        sessions,
+                    } => {
+                        input.requests.push(Feature::CreateGroupAndMove {
+                            mutation: vis_tui_wire::navigator::Mutation::CreateGroup {
+                                project,
+                                root,
+                                name,
+                                color,
+                            },
+                            sessions,
+                        });
+                    }
+                    Outcome::Command(command) => {
+                        input.merge(self.navigator_input(navigator::NavigatorMsg::Command(
+                            command,
+                            self.dialogs.area.height,
+                        )));
+                    }
+                    Outcome::Import { path, place } => input.requests.push(Feature::Palette(
+                        super::palette_action::Request::Import { path, place },
+                    )),
+                    Outcome::Export {
+                        session,
+                        format,
+                        file_name,
+                    } => input.requests.push(Feature::Palette(
+                        super::palette_action::Request::Export {
+                            session,
+                            format,
+                            file_name,
+                        },
+                    )),
                     Outcome::SearchProject(project) => {
                         input.merge(self.browser_input(BrowserMsg::Project(project)))
                     }
                     Outcome::SearchGroups(groups) => {
                         input.merge(self.browser_input(BrowserMsg::Groups(groups)))
                     }
-                    _ => {}
                 }
             }
         }
         input
     }
 
-    pub fn feature_reply(&mut self, app: &App, reply: FeatureReply) -> Input {
+    pub fn feature_reply(&mut self, app: &App, reply: FeatureReply, now: u64) -> Input {
         use navigator::Reply;
         match reply {
             FeatureReply::AttachmentPicker(sid, picker) => {
@@ -341,6 +572,46 @@ impl Runtime {
                         Err(_) => inspector.error = Some("Artifact index unavailable".into()),
                     }
                 }
+                Input { repaint: true, ..Input::default() }
+            }
+            FeatureReply::Palette(reply) => self.palette_reply(app, reply, now),
+            FeatureReply::Keybinding { sid, label, result } => {
+                use crate::agent_team::notifications::{Level, Notice};
+                let (text, level) = match result {
+                    Err(error) => (format!("{label} failed: {error}"), Level::Error),
+                    Ok(data) => {
+                        let text = data["title"]
+                            .as_str()
+                            .filter(|s| !s.is_empty())
+                            .or_else(|| {
+                                data["body"]
+                                    .as_str()?
+                                    .lines()
+                                    .next()
+                                    .filter(|s| !s.is_empty())
+                            });
+                        if data["status"] == "error" {
+                            (
+                                text.map_or_else(|| format!("{label} failed"), str::to_owned),
+                                Level::Error,
+                            )
+                        } else if let Some(text) = text {
+                            (text.into(), Level::Info)
+                        } else {
+                            return Input::default();
+                        }
+                    }
+                };
+                self.team.notifications.push(
+                    Notice {
+                        id: format!("binding:{sid}:{now}"),
+                        text,
+                        level,
+                        ttl_ms: Some(3000),
+                        ..Notice::default()
+                    },
+                    now as i64,
+                );
                 Input {
                     repaint: true,
                     ..Input::default()
@@ -377,6 +648,22 @@ impl Runtime {
                 generation,
                 result,
             }),
+            FeatureReply::Navigation(Reply::MoveGroups { project, session }, result) => {
+                if !self.dialogs.is_active()
+                    && app.active_session().is_some_and(|s| s.id == session)
+                {
+                    let groups = result
+                        .as_ref()
+                        .ok()
+                        .and_then(|row| row["groups"].as_array())
+                        .map_or(&[][..], Vec::as_slice);
+                    self.open_palette_modal(modal::move_session(project, session, groups));
+                }
+                Input {
+                    repaint: true,
+                    ..Input::default()
+                }
+            }
             FeatureReply::Navigation(reply, result) => {
                 self.navigator_input(navigator::NavigatorMsg::Wire(reply, result))
             }
@@ -409,6 +696,20 @@ impl Runtime {
                     ..Input::default()
                 }
             }
+            FeatureReply::ModelKey { sid, result } => self.model_key_reply(app, sid, result),
+            FeatureReply::TeamEnabled { sid, enabled } => self.team_key_reply(app, &sid, enabled),
+            FeatureReply::AttachmentIndex(sid, result) => self.show_inspector(app, &sid, result),
+            FeatureReply::SavedPicture { sid, id, picture } => Input {
+                repaint: self
+                    .transcript
+                    .get_mut(&sid)
+                    .is_some_and(|state| state.save_picture(id, picture)),
+                ..Input::default()
+            },
+            FeatureReply::FilePicker { sid, result } => self.show_file_picker(app, &sid, result),
+            FeatureReply::FilesAttached { sid, result } => {
+                self.files_attached(app, &sid, result, now)
+            }
             FeatureReply::Models(sid, entries) => {
                 dialogs::update(
                     &mut self.dialogs,
@@ -434,6 +735,32 @@ impl Runtime {
                 }
                 Input::default()
             }
+            FeatureReply::SidebarProject {
+                project,
+                root,
+                result,
+            } if self.navigator.opening.as_deref() == Some(&project) => {
+                self.navigator.opening = None;
+                match result {
+                    Ok(Some(id)) => Input {
+                        open: Some(id),
+                        repaint: true,
+                        ..Input::default()
+                    },
+                    Ok(None) => Input {
+                        requests: vec![self.scoped_create(Some(root), Some(project), None)],
+                        repaint: true,
+                        ..Input::default()
+                    },
+                    Err(error) => {
+                        self.navigator.error = Some(format!("Choose failed · {error}"));
+                        Input {
+                            repaint: true,
+                            ..Input::default()
+                        }
+                    }
+                }
+            }
             FeatureReply::Created(Ok(value)) => {
                 self.startup.bound();
                 Input {
@@ -451,23 +778,41 @@ impl Runtime {
                 id,
                 after,
                 revision,
+                query,
                 page,
             } => {
-                let repaint = self
-                    .transcript
-                    .get_mut(&sid)
-                    .is_some_and(|state| match page {
-                        Ok(page) => state.apply_activity_page(&page),
-                        Err(_) => {
-                            state.fail_activity_page(&id, after, revision);
-                            false
+                let mut input = Input::default();
+                if let Some(state) = self.transcript.get_mut(&sid) {
+                    match page {
+                        Ok(page) => {
+                            if let Some(next) = state.continue_activity_walk(&id, &page) {
+                                Self::transcript_effect(&mut input, &sid, next);
+                            } else {
+                                input.repaint = state.apply_activity_page(&page, query.as_deref())
+                                    || state.fail_activity_page(&id, after, revision, query.as_deref());
+                            }
                         }
-                    });
-                Input {
-                    repaint,
-                    ..Input::default()
+                        Err(_) => input.repaint = state.fail_activity_page(&id, after, revision, query.as_deref()),
+                    }
                 }
+                input
             }
+            FeatureReply::SessionAppList { sid, result }
+                if app
+                    .active_session()
+                    .is_some_and(|session| session.id == sid) =>
+            {
+                self.session_app_list(&sid, result, now)
+            }
+            FeatureReply::SessionAppRead { sid, id, result } => {
+                self.session_app_read(&sid, &id, result)
+            }
+            FeatureReply::SessionAppWritten {
+                sid,
+                id,
+                receipt,
+                outcome,
+            } => self.session_app_written(&sid, &id, receipt, outcome),
             FeatureReply::LiveRepair {
                 sid,
                 id,
@@ -639,6 +984,19 @@ impl Runtime {
     }
 
     pub fn resize_surfaces(&mut self, area: Rect) {
+        if let Some((_, state)) = &self.metrics
+            && let Some(top) = self
+                .dialogs
+                .top_mut()
+                .filter(|top| top.id == modal::METRICS_ID)
+        {
+            use navigator::metrics::{content_height, content_width};
+            let width = top
+                .columns
+                .map_or(area.width, |(_, width)| width.min(area.width));
+            top.host.content_width = Some(usize::from(content_width(width)));
+            top.host.content_height = Some(usize::from(content_height(state, width, area.height)));
+        }
         let metrics = self.dialogs.metrics;
         modal::resize_browser(&mut self.browser, area, metrics);
         let state = &mut self.settings;
@@ -683,7 +1041,7 @@ mod tests {
         assert_eq!(runtime.dialogs.top().unwrap().title, "Delete session");
         assert!(
             runtime
-                .overlay_input(event(KeyCode::Esc))
+                .overlay_input(event(KeyCode::Esc), 0)
                 .requests
                 .is_empty()
         );
@@ -691,8 +1049,8 @@ mod tests {
 
         runtime.session_action(&session, "delete-session");
         assert!(
-            matches!(runtime.overlay_input(event(KeyCode::Enter)).requests.as_slice(),
-            [Feature::Mutate(Mutation::DeleteSession { id })] if id == "saved")
+            matches!(runtime.overlay_input(event(KeyCode::Enter), 0).requests.as_slice(),
+            [Feature::Palette(super::super::palette_action::Request::Mutate(Mutation::DeleteSession { id }))] if id == "saved")
         );
     }
 }

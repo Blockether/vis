@@ -1,0 +1,993 @@
+{
+  "format": "tuidiff-world/1",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/healthz"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"client_replacements_total\":0,\"managed\":false,\"protocol\":{\"protocol\":23,\"min_client\":23,\"min_gateway\":22,\"version\":\"dev\",\"build\":\"7db45585427e\"},\"sse_clients\":0,\"running_turns\":0,\"host\":\"127.0.0.1\",\"client_releases_total\":0,\"secret_match\":false,\"id\":\"1518dac1edd855fd\",\"require_token\":false,\"pid\":40838,\"clients\":0,\"speech_models\":{\"models\":[],\"bytes\":0,\"limit_bytes\":4294967296,\"idle_unload_seconds\":300},\"status\":\"ok\",\"client_leases\":0,\"client_leases_reaped_total\":0,\"port\":56130,\"db\":\"\\/tmp\\/tuidiff-shared-sessions\\/home\\/vis.mdb\",\"client_registrations_total\":0}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/healthz"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"client_replacements_total\":0,\"managed\":false,\"protocol\":{\"protocol\":23,\"min_client\":23,\"min_gateway\":22,\"version\":\"dev\",\"build\":\"7db45585427e\"},\"sse_clients\":0,\"running_turns\":0,\"host\":\"127.0.0.1\",\"client_releases_total\":0,\"secret_match\":false,\"id\":\"1518dac1edd855fd\",\"require_token\":false,\"pid\":40838,\"clients\":0,\"speech_models\":{\"models\":[],\"bytes\":0,\"limit_bytes\":4294967296,\"idle_unload_seconds\":300},\"status\":\"ok\",\"client_leases\":0,\"client_leases_reaped_total\":0,\"port\":56130,\"db\":\"\\/tmp\\/tuidiff-shared-sessions\\/home\\/vis.mdb\",\"client_registrations_total\":0}"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/clients",
+        "body": "{\"kind\":\"tui-client\"}"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"client_id\":\"5a460314-c16b-45e5-9d68-db2a23a6569e\",\"status\":{\"client_replacements_total\":0,\"managed\":false,\"protocol\":{\"protocol\":23,\"min_client\":23,\"min_gateway\":22,\"version\":\"dev\",\"build\":\"7db45585427e\"},\"sse_clients\":0,\"running_turns\":0,\"host\":\"127.0.0.1\",\"client_releases_total\":0,\"id\":\"1518dac1edd855fd\",\"require_token\":false,\"pid\":40838,\"clients\":1,\"speech_models\":{\"models\":[],\"bytes\":0,\"limit_bytes\":4294967296,\"idle_unload_seconds\":300},\"status\":\"running\",\"client_leases\":1,\"client_leases_reaped_total\":0,\"port\":56130,\"db\":\"\\/tmp\\/tuidiff-shared-sessions\\/home\\/vis.mdb\",\"client_registrations_total\":1},\"extensions\":{\"stage\":\"idle\",\"packages\":[]}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/router",
+        "query": [
+          [
+            "probe",
+            "changed"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"providers\":[{\"is_default\":true,\"default_model\":\"gpt-5.3-codex\",\"reasoning_effort\":null,\"label\":\"openai-codex\",\"id\":\"openai-codex\",\"is_managed\":false,\"base_url\":\"http:\\/\\/127.0.0.1:9\",\"model_details\":[{\"name\":\"gpt-5.3-codex\",\"is_reasoning_effort_configurable\":true,\"reasoning_effort_options\":[],\"verbosity_style\":\"openai-text\",\"thinking_display_style\":null}],\"reasoning_level\":null,\"status\":{\"is_authenticated\":false,\"auth_state\":\"unverified\"},\"fallback_model\":null,\"is_fallback\":false,\"limits\":{\"provider_id\":\"openai-codex\",\"status\":\"unknown-provider\",\"fetched_at_ms\":1796533659527,\"static\":{},\"dynamic\":{\"limits\":[],\"note\":\"Provider is not registered.\"}},\"models\":[\"gpt-5.3-codex\"],\"auth_kind\":\"oauth\"}]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/router",
+        "query": [
+          [
+            "probe",
+            "changed"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"providers\":[{\"is_default\":true,\"default_model\":\"gpt-5.3-codex\",\"reasoning_effort\":null,\"label\":\"openai-codex\",\"id\":\"openai-codex\",\"is_managed\":false,\"base_url\":\"http:\\/\\/127.0.0.1:9\",\"model_details\":[{\"name\":\"gpt-5.3-codex\",\"is_reasoning_effort_configurable\":true,\"reasoning_effort_options\":[],\"verbosity_style\":\"openai-text\",\"thinking_display_style\":null}],\"reasoning_level\":null,\"status\":{\"is_authenticated\":false,\"auth_state\":\"unverified\"},\"fallback_model\":null,\"is_fallback\":false,\"limits\":{\"provider_id\":\"openai-codex\",\"status\":\"unknown-provider\",\"fetched_at_ms\":1796533659701,\"static\":{},\"dynamic\":{\"limits\":[],\"note\":\"Provider is not registered.\"}},\"models\":[\"gpt-5.3-codex\"],\"auth_kind\":\"oauth\"}]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/providers/openai-codex/limits"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"report\":{\"provider_id\":\"openai-codex\",\"status\":\"unknown-provider\",\"fetched_at_ms\":1796533659937,\"static\":{},\"dynamic\":{\"limits\":[],\"note\":\"Provider is not registered.\"}}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/events",
+        "query": [
+          [
+            "app_opens",
+            "summary"
+          ],
+          [
+            "app_patches",
+            "elided"
+          ],
+          [
+            "scope",
+            "fleet"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "cache-control",
+            "no-cache, no-transform"
+          ],
+          [
+            "content-type",
+            "text/event-stream"
+          ]
+        ],
+        "type": "sse",
+        "chunks": [
+          {
+            "at_ms": 1,
+            "data": "event: subscription.ready\n"
+          },
+          {
+            "at_ms": 2,
+            "data": "data: {\"schema\":1,\"type\":\"subscription.ready\",\"scope\":\"fleet\",\"seq\":0,\"ts\":1796533660028}\n"
+          },
+          {
+            "at_ms": 3,
+            "data": "\n"
+          },
+          {
+            "at_ms": 3302,
+            "data": "event: settings.changed\n"
+          },
+          {
+            "at_ms": 3305,
+            "data": "data: {\"target\":{\"scope\":\"session\",\"target_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\"},\"id\":\"codex_fast_mode\",\"schema\":1,\"type\":\"settings.changed\",\"seq\":1,\"ts\":1796533663380,\"scope\":\"fleet\"}\n"
+          },
+          {
+            "at_ms": 3309,
+            "data": "\n"
+          },
+          {
+            "at_ms": 4521,
+            "data": "event: settings.changed\n"
+          },
+          {
+            "at_ms": 4535,
+            "data": "data: {\"target\":{\"scope\":\"session\",\"target_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\"},\"id\":\"codex_fast_mode\",\"schema\":1,\"type\":\"settings.changed\",\"seq\":2,\"ts\":1796533664586,\"scope\":\"fleet\"}\n"
+          },
+          {
+            "at_ms": 4540,
+            "data": "\n"
+          },
+          {
+            "at_ms": 19521,
+            "data": ": ping\n"
+          },
+          {
+            "at_ms": 19524,
+            "data": "\n"
+          }
+        ],
+        "closed": false
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51",
+        "query": [
+          [
+            "include",
+            "resume"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"origin\":null,\"agent\":{\"role\":\"leader\",\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"leader_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"interactive\":true,\"routing_locked\":false},\"model\":\"\",\"project_name\":\"Sample project\",\"project_position\":1,\"group_id\":\"c07d2321-ccb3-4d99-812b-d46834abb1be\",\"turn_count\":0,\"id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"was_interrupted\":false,\"current_turn_id\":null,\"workspace\":{\"root\":\"\\/private\\/tmp\\/tuidiff-shared-sessions\\/project\",\"label\":null},\"status\":\"idle\",\"is_awaiting_input\":false,\"archived_at\":null,\"title\":\"Scratch pad\",\"awaiting_input_count\":0,\"project_id\":\"92518931-0aa3-4322-af01-d537afc338e0\",\"server_time_ms\":1796533659910,\"created_at\":1796533573205,\"agent_name\":\"Vis\",\"favorite_rank\":null,\"channel\":\"tui\",\"runtime_id\":\"python\",\"team\":{\"active\":0,\"total\":0},\"answer_count\":0,\"live\":false,\"was_failed\":false,\"resume\":{\"cursor\":0,\"workspace\":{\"id\":\"e79c7028-9ed7-421c-ac3a-86d0e8edfc67\",\"root\":\"\\/private\\/tmp\\/tuidiff-shared-sessions\\/project\",\"agent_name\":\"Vis\",\"label\":null,\"git\":{\"is_workspace\":false}},\"queued_turns\":[],\"running_client_id\":null,\"queue_paused\":null},\"goal\":null}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/transcript",
+        "query": [
+          [
+            "attachments",
+            "descriptors"
+          ],
+          [
+            "limit",
+            "10"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"turns\":[],\"total\":0,\"offset\":0,\"has_more\":false}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/actions/search",
+        "query": [
+          [
+            "limit",
+            "50"
+          ],
+          [
+            "q",
+            ""
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"query\":\"\",\"sessions\":[{\"origin\":null,\"agent\":{\"role\":\"leader\",\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"leader_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"interactive\":true,\"routing_locked\":false},\"model\":\"\",\"project_name\":\"Sample project\",\"is_unread\":false,\"unread_answers\":0,\"project_position\":1,\"group_id\":\"c07d2321-ccb3-4d99-812b-d46834abb1be\",\"turn_count\":0,\"id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"was_interrupted\":false,\"current_turn_id\":null,\"workspace\":{\"root\":\"\\/private\\/tmp\\/tuidiff-shared-sessions\\/project\",\"label\":null},\"status\":\"idle\",\"is_awaiting_input\":false,\"archived_at\":null,\"title\":\"Scratch pad\",\"awaiting_input_count\":0,\"project_id\":\"92518931-0aa3-4322-af01-d537afc338e0\",\"server_time_ms\":1796533660111,\"created_at\":1796533573205,\"agent_name\":\"Vis\",\"favorite_rank\":null,\"channel\":\"tui\",\"runtime_id\":\"python\",\"team\":{\"active\":0,\"total\":0},\"answer_count\":0,\"live\":false,\"was_failed\":false,\"goal\":null},{\"origin\":null,\"agent\":{\"role\":\"leader\",\"session_id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"leader_id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"interactive\":true,\"routing_locked\":false},\"model\":\"\",\"project_name\":\"Sample project\",\"is_unread\":false,\"unread_answers\":0,\"project_position\":0,\"group_id\":null,\"turn_count\":1,\"id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"was_interrupted\":false,\"current_turn_id\":null,\"modified_at\":1796533573031,\"workspace\":{\"root\":\"\\/private\\/tmp\\/tuidiff-shared-sessions\\/project\",\"label\":null},\"status\":\"idle\",\"is_awaiting_input\":false,\"archived_at\":null,\"title\":\"Audit the sample\",\"awaiting_input_count\":0,\"project_id\":\"92518931-0aa3-4322-af01-d537afc338e0\",\"server_time_ms\":1796533660171,\"created_at\":1796533572726,\"agent_name\":\"Vis\",\"favorite_rank\":null,\"channel\":\"tui\",\"runtime_id\":\"python\",\"team\":{\"active\":0,\"total\":0},\"answer_count\":1,\"live\":false,\"was_failed\":false,\"goal\":null}],\"total\":2,\"limit\":50,\"next_cursor\":null,\"has_more\":false}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/apps",
+        "query": [
+          [
+            "summary",
+            "true"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"views\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/projects",
+        "query": [
+          [
+            "archived",
+            "include"
+          ],
+          [
+            "include",
+            "groups"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"projects\":[{\"workspace_root\":\"\\/private\\/tmp\\/tuidiff-shared-sessions\\/project\",\"session_count\":2,\"id\":\"92518931-0aa3-4322-af01-d537afc338e0\",\"owner_id\":\"local\",\"position\":0,\"name\":\"Sample project\",\"archived_at\":null,\"created_at\":1796533572714,\"color\":null}],\"session_groups\":[{\"id\":\"c07d2321-ccb3-4d99-812b-d46834abb1be\",\"project_id\":\"92518931-0aa3-4322-af01-d537afc338e0\",\"name\":\"Sample group\",\"color\":\"blue\",\"active_at\":1796533573209,\"session_count\":1,\"created_at\":1796533573209,\"archived_at\":null}]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/model"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"model\":null,\"default\":{\"provider\":\"openai-codex\",\"model\":\"gpt-5.3-codex\"}}"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/projects/actions/ensure",
+        "body": "{\"name\":\"project\",\"root\":\"/private/tmp/tuidiff-shared-sessions/project\"}"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"workspace_root\":\"\\/private\\/tmp\\/tuidiff-shared-sessions\\/project\",\"session_count\":2,\"id\":\"92518931-0aa3-4322-af01-d537afc338e0\",\"owner_id\":\"local\",\"position\":0,\"name\":\"Sample project\",\"archived_at\":null,\"created_at\":1796533572714,\"color\":null}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/router",
+        "query": [
+          [
+            "context_session_id",
+            "c55b6250-1526-4b99-88a5-45eb99d89f51"
+          ],
+          [
+            "probe",
+            "changed"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"providers\":[{\"is_default\":true,\"default_model\":\"gpt-5.3-codex\",\"reasoning_effort\":null,\"label\":\"openai-codex\",\"id\":\"openai-codex\",\"is_managed\":false,\"base_url\":\"http:\\/\\/127.0.0.1:9\",\"model_details\":[{\"name\":\"gpt-5.3-codex\",\"is_reasoning_effort_configurable\":true,\"reasoning_effort_options\":[],\"verbosity_style\":\"openai-text\",\"thinking_display_style\":null}],\"reasoning_level\":null,\"status\":{\"is_authenticated\":false,\"auth_state\":\"unverified\"},\"fallback_model\":null,\"is_fallback\":false,\"limits\":{\"provider_id\":\"openai-codex\",\"status\":\"unknown-provider\",\"fetched_at_ms\":1796533662365,\"static\":{},\"dynamic\":{\"limits\":[],\"note\":\"Provider is not registered.\"}},\"models\":[\"gpt-5.3-codex\"],\"auth_kind\":\"oauth\"}]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/views/live",
+        "query": [
+          [
+            "summary",
+            "true"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"views\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/events",
+        "query": [
+          [
+            "app_opens",
+            "summary"
+          ],
+          [
+            "app_patches",
+            "elided"
+          ],
+          [
+            "sids",
+            "c55b6250-1526-4b99-88a5-45eb99d89f51:0"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "cache-control",
+            "no-cache, no-transform"
+          ],
+          [
+            "content-type",
+            "text/event-stream"
+          ]
+        ],
+        "type": "sse",
+        "chunks": [
+          {
+            "at_ms": 0,
+            "data": "id: 0\n"
+          },
+          {
+            "at_ms": 0,
+            "data": "event: subscription.ready\n"
+          },
+          {
+            "at_ms": 4,
+            "data": "data: {\"tasks\":[],\"current_turn_id\":null,\"cursor\":0,\"type\":\"subscription.ready\",\"tasks_seq\":0,\"server_time_ms\":1796533662385,\"agent_name\":\"Vis\",\"audit_after_ms\":300000,\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"is_live\":false,\"goal\":null}\n"
+          },
+          {
+            "at_ms": 4,
+            "data": "\n"
+          },
+          {
+            "at_ms": 15013,
+            "data": ": ping\n"
+          },
+          {
+            "at_ms": 15015,
+            "data": "\n"
+          }
+        ],
+        "closed": false
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/slashes",
+        "query": [
+          [
+            "channel",
+            "tui"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"commands\":[{\"name\":\"\\/reload\",\"doc\":\"Reload configuration and context, and the extensions that changed; --all loads every extension again.\"},{\"name\":\"\\/test\",\"doc\":\"Run every Python extension test (test_*.py \\/ *_test.py) in a trusted extension session.\"},{\"name\":\"\\/net-probe\",\"doc\":\"Debug network filters: run the host allow\\/deny gate + every registered network_filter over a synthetic request, showing each verdict and any Python traceback.\"}]}"
+      }
+    },
+    {
+      "request": {
+        "method": "PATCH",
+        "path": "/v1/projects/92518931-0aa3-4322-af01-d537afc338e0/sessions",
+        "body": "{\"order\":[\"c55b6250-1526-4b99-88a5-45eb99d89f51\"]}"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"project_id\":\"92518931-0aa3-4322-af01-d537afc338e0\",\"count\":2}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/views/input"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"requests\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/views/live",
+        "query": [
+          [
+            "placement",
+            "attachment"
+          ],
+          [
+            "summary",
+            "true"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"views\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/model"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"model\":null,\"default\":{\"provider\":\"openai-codex\",\"model\":\"gpt-5.3-codex\"}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/keybindings"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"keybindings\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/settings/subagents",
+        "query": [
+          [
+            "scope",
+            "session"
+          ],
+          [
+            "target_id",
+            "c55b6250-1526-4b99-88a5-45eb99d89f51"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"own_value\":null,\"is_override\":false,\"label\":\"Subagents\",\"parent\":\"council\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"subagents\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Let an agent start helper agents. Off stops all of them.\",\"editor\":\"switch\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/actions/search",
+        "query": [
+          [
+            "limit",
+            "50"
+          ],
+          [
+            "q",
+            ""
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"query\":\"\",\"sessions\":[{\"origin\":null,\"agent\":{\"role\":\"leader\",\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"leader_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"interactive\":true,\"routing_locked\":false},\"model\":\"\",\"project_name\":\"Sample project\",\"is_unread\":false,\"unread_answers\":0,\"project_position\":0,\"group_id\":\"c07d2321-ccb3-4d99-812b-d46834abb1be\",\"turn_count\":0,\"id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"was_interrupted\":false,\"current_turn_id\":null,\"workspace\":{\"root\":\"\\/private\\/tmp\\/tuidiff-shared-sessions\\/project\",\"label\":null},\"status\":\"idle\",\"is_awaiting_input\":false,\"archived_at\":null,\"title\":\"Scratch pad\",\"awaiting_input_count\":0,\"project_id\":\"92518931-0aa3-4322-af01-d537afc338e0\",\"server_time_ms\":1796533663004,\"created_at\":1796533573205,\"agent_name\":\"Vis\",\"favorite_rank\":null,\"channel\":\"tui\",\"runtime_id\":\"python\",\"team\":{\"active\":0,\"total\":0},\"answer_count\":0,\"live\":false,\"was_failed\":false,\"goal\":null},{\"origin\":null,\"agent\":{\"role\":\"leader\",\"session_id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"leader_id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"interactive\":true,\"routing_locked\":false},\"model\":\"\",\"project_name\":\"Sample project\",\"is_unread\":false,\"unread_answers\":0,\"project_position\":1,\"group_id\":null,\"turn_count\":1,\"id\":\"0d3140a1-36fd-4e2f-a014-d0264ca9e0aa\",\"was_interrupted\":false,\"current_turn_id\":null,\"modified_at\":1796533573031,\"workspace\":{\"root\":\"\\/private\\/tmp\\/tuidiff-shared-sessions\\/project\",\"label\":null},\"status\":\"idle\",\"is_awaiting_input\":false,\"archived_at\":null,\"title\":\"Audit the sample\",\"awaiting_input_count\":0,\"project_id\":\"92518931-0aa3-4322-af01-d537afc338e0\",\"server_time_ms\":1796533663033,\"created_at\":1796533572726,\"agent_name\":\"Vis\",\"favorite_rank\":null,\"channel\":\"tui\",\"runtime_id\":\"python\",\"team\":{\"active\":0,\"total\":0},\"answer_count\":1,\"live\":false,\"was_failed\":false,\"goal\":null}],\"total\":2,\"limit\":50,\"next_cursor\":null,\"has_more\":false}"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/settings",
+        "body": "{\"action\":\"cycle\",\"id\":\"codex_fast_mode\",\"scope\":\"session\",\"target_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\"}"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"own_value\":\"fast\",\"is_override\":true,\"label\":\"Speed\",\"inherited_source\":\"default\",\"id\":\"codex_fast_mode\",\"applies\":\"next_turn\",\"value\":\"fast\",\"scopes\":[\"session\"],\"scope\":\"session\",\"is_experimental\":false,\"inherited_value\":\"normal\",\"choices\":[\"normal\",\"fast\",\"ultrafast\"],\"source\":\"session\",\"type\":\"enum\",\"description\":\"Set the response speed for OpenAI Codex turns.\",\"editor\":\"select\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/settings",
+        "query": [
+          [
+            "channel",
+            "tui"
+          ],
+          [
+            "scope",
+            "session"
+          ],
+          [
+            "target_id",
+            "c55b6250-1526-4b99-88a5-45eb99d89f51"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"scope\":\"session\",\"target_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"label\":\"Scratch pad\",\"revision\":\"e919c4844b7e4304a59d663c231ad803a35e040dad0132599a427174f7161cc9\",\"lineage\":[{\"scope\":\"global\",\"label\":\"Machine\"},{\"scope\":\"project\",\"target_id\":\"92518931-0aa3-4322-af01-d537afc338e0\",\"label\":\"Sample project\"},{\"scope\":\"group\",\"target_id\":\"c07d2321-ccb3-4d99-812b-d46834abb1be\",\"label\":\"Sample group\"},{\"scope\":\"session\",\"target_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"label\":\"Scratch pad\"}],\"groups\":[{\"id\":\"general\",\"title\":\"General\",\"toggles\":[{\"own_value\":null,\"is_override\":false,\"label\":\"Subagents\",\"parent\":\"council\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"subagents\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Let an agent start helper agents. Off stops all of them.\",\"editor\":\"switch\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Transcribe attached recordings\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"audio_transcribe_attachments\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Transcribe attached voice recordings locally and give the model the words.\",\"editor\":\"switch\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Automatic provider fallback\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"provider_fallback\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Rescue a failed turn on another provider or model. Off keeps the session on the picked one.\",\"editor\":\"switch\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Describe images for blind models\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"vision_fallback_describe\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Describe attached images with a vision model when the active model cannot see.\",\"editor\":\"switch\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Automatic refusal fallback\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"refusal_fallback\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Let the provider answer a declined request with its fallback model.\",\"editor\":\"switch\"}]},{\"id\":\"permissions\",\"title\":\"Permissions\",\"toggles\":[{\"own_value\":null,\"is_override\":false,\"label\":\"Workspace paths\",\"inherited_source\":\"default\",\"schema\":\"config.json#\\/$defs\\/workspace\\/properties\\/filesystem\",\"id\":\"workspace_filesystem\",\"applies\":\"next_turn\",\"value\":[],\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"inherited_value\":[],\"source\":\"default\",\"type\":\"array\",\"description\":\"Folders that Vis can use besides the current project.\",\"editor\":\"paths\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Process jail\",\"children\":[{\"own_value\":null,\"is_override\":false,\"label\":\"Filesystem access\",\"parent\":\"jail_enabled\",\"inherited_source\":\"default\",\"schema\":\"config.json#\\/$defs\\/jail\\/properties\\/filesystem\",\"id\":\"jail_filesystem\",\"applies\":\"next_turn\",\"value\":{},\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"inherited_value\":{},\"source\":\"default\",\"type\":\"object\",\"editor\":\"filesystem\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Network access\",\"parent\":\"jail_enabled\",\"inherited_source\":\"default\",\"schema\":\"config.json#\\/$defs\\/jail\\/properties\\/network\",\"id\":\"jail_network\",\"applies\":\"next_turn\",\"value\":{},\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"inherited_value\":{},\"source\":\"default\",\"type\":\"object\",\"editor\":\"network\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Denied executables\",\"parent\":\"jail_enabled\",\"inherited_source\":\"default\",\"schema\":\"config.json#\\/$defs\\/jail\\/properties\\/deny_exec\",\"id\":\"jail_deny_exec\",\"applies\":\"next_turn\",\"value\":[],\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"inherited_value\":[],\"source\":\"default\",\"type\":\"array\",\"editor\":\"list\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Keychain access\",\"parent\":\"jail_enabled\",\"inherited_source\":\"default\",\"schema\":\"config.json#\\/$defs\\/jail\\/properties\\/keychain\",\"enabled\":false,\"id\":\"jail_keychain\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"inherited_value\":false,\"source\":\"default\",\"type\":\"boolean\",\"editor\":\"switch\"}],\"inherited_source\":\"default\",\"schema\":\"config.json#\\/$defs\\/jail\\/properties\\/enabled\",\"enabled\":false,\"id\":\"jail_enabled\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"inherited_value\":false,\"source\":\"default\",\"type\":\"boolean\",\"editor\":\"switch\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Allowed tools\",\"inherited_source\":\"default\",\"schema\":\"config.json#\\/$defs\\/tools\\/properties\\/allow\",\"id\":\"tools_allow\",\"applies\":\"next_call\",\"value\":[],\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"inherited_value\":[],\"source\":\"default\",\"type\":\"array\",\"suggestions\":[],\"description\":\"Only these tools of each extension in the list stay on. Lists of wider scopes also apply.\",\"editor\":\"tools\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Turned-off tools\",\"inherited_source\":\"default\",\"schema\":\"config.json#\\/$defs\\/tools\\/properties\\/deny\",\"id\":\"tools_deny\",\"applies\":\"next_call\",\"value\":[],\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"inherited_value\":[],\"source\":\"default\",\"type\":\"array\",\"suggestions\":[],\"description\":\"These tools are off. Lists of wider scopes also apply.\",\"editor\":\"tools\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Bash commands\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"bash\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Expose the Python `bash` verb. Model commands run inside the OS jail.\",\"editor\":\"switch\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Session introspection\",\"inherited_source\":\"default\",\"enabled\":false,\"id\":\"introspection\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"is_experimental\":false,\"inherited_value\":false,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Let the agent read its own session history and gateway event journals.\",\"editor\":\"switch\"}]},{\"id\":\"tools\",\"title\":\"Tools\",\"toggles\":[{\"own_value\":null,\"is_override\":false,\"label\":\"cua-driver\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"skills_ad59a33f0110059a1d3bfb8b6da279620e72c31cf19cbb1e2b8dd19e1e67cc7c\",\"applies\":\"next_call\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"editor\":\"switch\"}]},{\"id\":\"extension:extensions\",\"title\":\"extensions\",\"extension\":{\"name\":\"extensions\",\"origin\":\"project\",\"status\":\"failed\",\"path\":\"vis.yml\",\"error\":\"Invalid Vis configuration in \\/tmp\\/tuidiff-shared-sessions\\/home\\/config.yml:\\n  - providers[0].models[0].reasoning_effort_options: unknown key (config is closed)\"},\"toggles\":[]}]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/settings/codex_fast_mode",
+        "query": [
+          [
+            "scope",
+            "session"
+          ],
+          [
+            "target_id",
+            "c55b6250-1526-4b99-88a5-45eb99d89f51"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"own_value\":\"fast\",\"is_override\":true,\"label\":\"Speed\",\"inherited_source\":\"default\",\"id\":\"codex_fast_mode\",\"applies\":\"next_turn\",\"value\":\"fast\",\"scopes\":[\"session\"],\"scope\":\"session\",\"is_experimental\":false,\"inherited_value\":\"normal\",\"choices\":[\"normal\",\"fast\",\"ultrafast\"],\"source\":\"session\",\"type\":\"enum\",\"description\":\"Set the response speed for OpenAI Codex turns.\",\"editor\":\"select\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/workspace"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"workspace\":{\"id\":\"e79c7028-9ed7-421c-ac3a-86d0e8edfc67\",\"root\":\"\\/private\\/tmp\\/tuidiff-shared-sessions\\/project\",\"agent_name\":\"Vis\",\"label\":null,\"git\":{\"is_workspace\":false}}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/settings/simplified_thinking_modes"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"own_value\":null,\"is_override\":false,\"label\":\"Simplified thinking modes\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"simplified_thinking_modes\",\"applies\":\"next_turn\",\"scopes\":[\"global\"],\"scope\":\"global\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Offer quick, balanced and deep. Off offers every thinking level of the model.\",\"editor\":\"switch\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/settings",
+        "body": "{\"action\":\"cycle\",\"id\":\"codex_fast_mode\",\"scope\":\"session\",\"target_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\"}"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"own_value\":\"ultrafast\",\"is_override\":true,\"label\":\"Speed\",\"inherited_source\":\"default\",\"id\":\"codex_fast_mode\",\"applies\":\"next_turn\",\"value\":\"ultrafast\",\"scopes\":[\"session\"],\"scope\":\"session\",\"is_experimental\":false,\"inherited_value\":\"normal\",\"choices\":[\"normal\",\"fast\",\"ultrafast\"],\"source\":\"session\",\"type\":\"enum\",\"description\":\"Set the response speed for OpenAI Codex turns.\",\"editor\":\"select\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/settings",
+        "query": [
+          [
+            "channel",
+            "tui"
+          ],
+          [
+            "scope",
+            "session"
+          ],
+          [
+            "target_id",
+            "c55b6250-1526-4b99-88a5-45eb99d89f51"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"scope\":\"session\",\"target_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"label\":\"Scratch pad\",\"revision\":\"3ffb43e96d438e96164c6c327e37248f72dc048bd490a62e7c7325c6bdd50969\",\"lineage\":[{\"scope\":\"global\",\"label\":\"Machine\"},{\"scope\":\"project\",\"target_id\":\"92518931-0aa3-4322-af01-d537afc338e0\",\"label\":\"Sample project\"},{\"scope\":\"group\",\"target_id\":\"c07d2321-ccb3-4d99-812b-d46834abb1be\",\"label\":\"Sample group\"},{\"scope\":\"session\",\"target_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"label\":\"Scratch pad\"}],\"groups\":[{\"id\":\"general\",\"title\":\"General\",\"toggles\":[{\"own_value\":null,\"is_override\":false,\"label\":\"Subagents\",\"parent\":\"council\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"subagents\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Let an agent start helper agents. Off stops all of them.\",\"editor\":\"switch\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Transcribe attached recordings\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"audio_transcribe_attachments\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Transcribe attached voice recordings locally and give the model the words.\",\"editor\":\"switch\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Automatic provider fallback\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"provider_fallback\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Rescue a failed turn on another provider or model. Off keeps the session on the picked one.\",\"editor\":\"switch\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Describe images for blind models\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"vision_fallback_describe\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Describe attached images with a vision model when the active model cannot see.\",\"editor\":\"switch\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Automatic refusal fallback\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"refusal_fallback\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Let the provider answer a declined request with its fallback model.\",\"editor\":\"switch\"}]},{\"id\":\"permissions\",\"title\":\"Permissions\",\"toggles\":[{\"own_value\":null,\"is_override\":false,\"label\":\"Workspace paths\",\"inherited_source\":\"default\",\"schema\":\"config.json#\\/$defs\\/workspace\\/properties\\/filesystem\",\"id\":\"workspace_filesystem\",\"applies\":\"next_turn\",\"value\":[],\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"inherited_value\":[],\"source\":\"default\",\"type\":\"array\",\"description\":\"Folders that Vis can use besides the current project.\",\"editor\":\"paths\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Process jail\",\"children\":[{\"own_value\":null,\"is_override\":false,\"label\":\"Filesystem access\",\"parent\":\"jail_enabled\",\"inherited_source\":\"default\",\"schema\":\"config.json#\\/$defs\\/jail\\/properties\\/filesystem\",\"id\":\"jail_filesystem\",\"applies\":\"next_turn\",\"value\":{},\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"inherited_value\":{},\"source\":\"default\",\"type\":\"object\",\"editor\":\"filesystem\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Network access\",\"parent\":\"jail_enabled\",\"inherited_source\":\"default\",\"schema\":\"config.json#\\/$defs\\/jail\\/properties\\/network\",\"id\":\"jail_network\",\"applies\":\"next_turn\",\"value\":{},\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"inherited_value\":{},\"source\":\"default\",\"type\":\"object\",\"editor\":\"network\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Denied executables\",\"parent\":\"jail_enabled\",\"inherited_source\":\"default\",\"schema\":\"config.json#\\/$defs\\/jail\\/properties\\/deny_exec\",\"id\":\"jail_deny_exec\",\"applies\":\"next_turn\",\"value\":[],\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"inherited_value\":[],\"source\":\"default\",\"type\":\"array\",\"editor\":\"list\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Keychain access\",\"parent\":\"jail_enabled\",\"inherited_source\":\"default\",\"schema\":\"config.json#\\/$defs\\/jail\\/properties\\/keychain\",\"enabled\":false,\"id\":\"jail_keychain\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"inherited_value\":false,\"source\":\"default\",\"type\":\"boolean\",\"editor\":\"switch\"}],\"inherited_source\":\"default\",\"schema\":\"config.json#\\/$defs\\/jail\\/properties\\/enabled\",\"enabled\":false,\"id\":\"jail_enabled\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"inherited_value\":false,\"source\":\"default\",\"type\":\"boolean\",\"editor\":\"switch\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Allowed tools\",\"inherited_source\":\"default\",\"schema\":\"config.json#\\/$defs\\/tools\\/properties\\/allow\",\"id\":\"tools_allow\",\"applies\":\"next_call\",\"value\":[],\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"inherited_value\":[],\"source\":\"default\",\"type\":\"array\",\"suggestions\":[],\"description\":\"Only these tools of each extension in the list stay on. Lists of wider scopes also apply.\",\"editor\":\"tools\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Turned-off tools\",\"inherited_source\":\"default\",\"schema\":\"config.json#\\/$defs\\/tools\\/properties\\/deny\",\"id\":\"tools_deny\",\"applies\":\"next_call\",\"value\":[],\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"inherited_value\":[],\"source\":\"default\",\"type\":\"array\",\"suggestions\":[],\"description\":\"These tools are off. Lists of wider scopes also apply.\",\"editor\":\"tools\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Bash commands\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"bash\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Expose the Python `bash` verb. Model commands run inside the OS jail.\",\"editor\":\"switch\"},{\"own_value\":null,\"is_override\":false,\"label\":\"Session introspection\",\"inherited_source\":\"default\",\"enabled\":false,\"id\":\"introspection\",\"applies\":\"next_turn\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"is_experimental\":false,\"inherited_value\":false,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Let the agent read its own session history and gateway event journals.\",\"editor\":\"switch\"}]},{\"id\":\"tools\",\"title\":\"Tools\",\"toggles\":[{\"own_value\":null,\"is_override\":false,\"label\":\"cua-driver\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"skills_ad59a33f0110059a1d3bfb8b6da279620e72c31cf19cbb1e2b8dd19e1e67cc7c\",\"applies\":\"next_call\",\"scopes\":[\"global\",\"project\",\"group\",\"session\"],\"scope\":\"session\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"editor\":\"switch\"}]},{\"id\":\"extension:extensions\",\"title\":\"extensions\",\"extension\":{\"name\":\"extensions\",\"origin\":\"project\",\"status\":\"failed\",\"path\":\"vis.yml\",\"error\":\"Invalid Vis configuration in \\/tmp\\/tuidiff-shared-sessions\\/home\\/config.yml:\\n  - providers[0].models[0].reasoning_effort_options: unknown key (config is closed)\"},\"toggles\":[]}]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/settings/codex_fast_mode",
+        "query": [
+          [
+            "scope",
+            "session"
+          ],
+          [
+            "target_id",
+            "c55b6250-1526-4b99-88a5-45eb99d89f51"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"own_value\":\"ultrafast\",\"is_override\":true,\"label\":\"Speed\",\"inherited_source\":\"default\",\"id\":\"codex_fast_mode\",\"applies\":\"next_turn\",\"value\":\"ultrafast\",\"scopes\":[\"session\"],\"scope\":\"session\",\"is_experimental\":false,\"inherited_value\":\"normal\",\"choices\":[\"normal\",\"fast\",\"ultrafast\"],\"source\":\"session\",\"type\":\"enum\",\"description\":\"Set the response speed for OpenAI Codex turns.\",\"editor\":\"select\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/settings/simplified_thinking_modes"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"own_value\":null,\"is_override\":false,\"label\":\"Simplified thinking modes\",\"inherited_source\":\"default\",\"enabled\":true,\"id\":\"simplified_thinking_modes\",\"applies\":\"next_turn\",\"scopes\":[\"global\"],\"scope\":\"global\",\"is_experimental\":false,\"inherited_value\":true,\"source\":\"default\",\"type\":\"boolean\",\"description\":\"Offer quick, balanced and deep. Off offers every thinking level of the model.\",\"editor\":\"switch\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "path": "/v1/clients/5a460314-c16b-45e5-9d68-db2a23a6569e"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"released\":true,\"status\":{\"client_replacements_total\":0,\"managed\":false,\"protocol\":{\"protocol\":23,\"min_client\":23,\"min_gateway\":22,\"version\":\"dev\",\"build\":\"7db45585427e\"},\"sse_clients\":2,\"running_turns\":0,\"host\":\"127.0.0.1\",\"client_releases_total\":1,\"id\":\"1518dac1edd855fd\",\"require_token\":false,\"pid\":40838,\"clients\":2,\"speech_models\":{\"models\":[],\"bytes\":0,\"limit_bytes\":4294967296,\"idle_unload_seconds\":300},\"status\":\"running\",\"client_leases\":0,\"client_leases_reaped_total\":0,\"port\":56130,\"db\":\"\\/tmp\\/tuidiff-shared-sessions\\/home\\/vis.mdb\",\"client_registrations_total\":1}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/router"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"providers\":[{\"is_default\":true,\"default_model\":\"gpt-5.3-codex\",\"reasoning_effort\":null,\"label\":\"openai-codex\",\"id\":\"openai-codex\",\"is_managed\":false,\"base_url\":\"http:\\/\\/127.0.0.1:9\",\"model_details\":[{\"name\":\"gpt-5.3-codex\",\"is_reasoning_effort_configurable\":true,\"reasoning_effort_options\":[],\"verbosity_style\":\"openai-text\",\"thinking_display_style\":null}],\"reasoning_level\":null,\"status\":{\"is_authenticated\":false,\"auth_state\":\"unverified\"},\"fallback_model\":null,\"is_fallback\":false,\"limits\":{\"provider_id\":\"openai-codex\",\"status\":\"unknown-provider\",\"fetched_at_ms\":1796533697340,\"static\":{},\"dynamic\":{\"limits\":[],\"note\":\"Provider is not registered.\"}},\"models\":[\"gpt-5.3-codex\"],\"auth_kind\":\"oauth\"}]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/router",
+        "query": [
+          [
+            "context_session_id",
+            "c55b6250-1526-4b99-88a5-45eb99d89f51"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"providers\":[{\"is_default\":true,\"default_model\":\"gpt-5.3-codex\",\"reasoning_effort\":null,\"label\":\"openai-codex\",\"id\":\"openai-codex\",\"is_managed\":false,\"base_url\":\"http:\\/\\/127.0.0.1:9\",\"model_details\":[{\"name\":\"gpt-5.3-codex\",\"is_reasoning_effort_configurable\":true,\"reasoning_effort_options\":[],\"verbosity_style\":\"openai-text\",\"thinking_display_style\":null}],\"reasoning_level\":null,\"status\":{\"is_authenticated\":false,\"auth_state\":\"unverified\"},\"fallback_model\":null,\"is_fallback\":false,\"limits\":{\"provider_id\":\"openai-codex\",\"status\":\"unknown-provider\",\"fetched_at_ms\":1796533697373,\"static\":{},\"dynamic\":{\"limits\":[],\"note\":\"Provider is not registered.\"}},\"models\":[\"gpt-5.3-codex\"],\"auth_kind\":\"oauth\"}]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"origin\":null,\"agent\":{\"role\":\"leader\",\"session_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"leader_id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"interactive\":true,\"routing_locked\":false},\"model\":\"\",\"project_name\":\"Sample project\",\"project_position\":0,\"group_id\":\"c07d2321-ccb3-4d99-812b-d46834abb1be\",\"turn_count\":0,\"id\":\"c55b6250-1526-4b99-88a5-45eb99d89f51\",\"was_interrupted\":false,\"current_turn_id\":null,\"workspace\":{\"root\":\"\\/private\\/tmp\\/tuidiff-shared-sessions\\/project\",\"label\":null},\"status\":\"idle\",\"is_awaiting_input\":false,\"archived_at\":null,\"title\":\"Scratch pad\",\"awaiting_input_count\":0,\"project_id\":\"92518931-0aa3-4322-af01-d537afc338e0\",\"server_time_ms\":1796533697401,\"created_at\":1796533573205,\"agent_name\":\"Vis\",\"favorite_rank\":null,\"channel\":\"tui\",\"runtime_id\":\"python\",\"team\":{\"active\":0,\"total\":0},\"answer_count\":0,\"live\":false,\"was_failed\":false,\"goal\":null}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/transcript",
+        "query": [
+          [
+            "limit",
+            "100"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"turns\":[],\"total\":0,\"offset\":0,\"has_more\":false}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/transcript",
+        "query": [
+          [
+            "limit",
+            "10"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"turns\":[],\"total\":0,\"offset\":0,\"has_more\":false}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/projects",
+        "query": [
+          [
+            "include",
+            "groups"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "type": "http",
+        "data": "{\"projects\":[{\"workspace_root\":\"\\/private\\/tmp\\/tuidiff-shared-sessions\\/project\",\"session_count\":2,\"id\":\"92518931-0aa3-4322-af01-d537afc338e0\",\"owner_id\":\"local\",\"position\":0,\"name\":\"Sample project\",\"archived_at\":null,\"created_at\":1796533572714,\"color\":null}],\"session_groups\":[{\"id\":\"c07d2321-ccb3-4d99-812b-d46834abb1be\",\"project_id\":\"92518931-0aa3-4322-af01-d537afc338e0\",\"name\":\"Sample group\",\"color\":\"blue\",\"active_at\":1796533573209,\"session_count\":1,\"created_at\":1796533573209,\"archived_at\":null}]}"
+      }
+    }
+  ]
+}

@@ -392,17 +392,26 @@ impl Runtime {
             };
             return Some(self.live_input(sid, LiveViewsMsg::Scroll { id, delta }));
         }
-        if let Some((id, search)) = state
-            .panes
-            .iter()
-            .rev()
-            .find(|pane| pane.viewer && state.form.is_none())
-            .and_then(|pane| {
-                pane.log_search
-                    .as_ref()
-                    .map(|search| (pane.id().to_owned(), search))
-            })
+        let form = state.form.is_some();
+        if form && !self.prompt.prefix_input(event) {
+            return Some(Self::form_key(event).map_or_else(Input::default, |key| {
+                self.live_input(sid, LiveViewsMsg::FormKey(key))
+            }));
+        }
+        if self.prompt.prefix_input(event) && form {
+            return None;
+        }
+        if slot == Slot::Panel
+            && let Some(input) = self.live_panel_key(sid, event)
         {
+            return Some(input);
+        }
+        let state = self.live.get(sid)?;
+        if let Some((id, search)) = state.panes.iter().rev().find_map(|pane| {
+            pane.log_search
+                .as_ref()
+                .map(|search| (pane.id().to_owned(), search))
+        }) {
             let request_id = self.log_search_request.wrapping_add(1);
             let Some(message) = Self::live_search_message(id, search, event, request_id) else {
                 return Some(Input::default());
@@ -412,71 +421,64 @@ impl Runtime {
             }
             return Some(self.live_input(sid, message));
         }
-        let form = state.form.is_some();
-        let stopping = state
+        if matches!(event, Event::Key(key) if key.code == KeyCode::F(4))
+            && let Some(input) = self.open_transcript_map(sid)
+        {
+            return Some(input);
+        }
+        let state = self.live.get(sid)?;
+        if let Some(id) = state
             .panes
             .iter()
             .rev()
             .find(|p| p.stop.is_some())
-            .map(|p| p.id().to_owned());
-        if form || stopping.is_some() {
-            let key = match event {
-                Event::Paste(text) => FormKey::Paste(text.clone()),
-                Event::Key(key) => match key.code {
-                    KeyCode::Tab | KeyCode::Down => FormKey::Next,
-                    KeyCode::BackTab | KeyCode::Up => FormKey::Prev,
-                    KeyCode::Left => FormKey::Left,
-                    KeyCode::Right => FormKey::Right,
-                    KeyCode::Home => FormKey::Home,
-                    KeyCode::End => FormKey::End,
-                    KeyCode::PageUp => FormKey::PageUp,
-                    KeyCode::PageDown => FormKey::PageDown,
-                    KeyCode::Enter if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                        FormKey::Submit
-                    }
-                    KeyCode::Enter => FormKey::Enter,
-                    KeyCode::Esc => FormKey::Cancel,
-                    KeyCode::Backspace => FormKey::Backspace,
-                    KeyCode::Delete => FormKey::Delete,
-                    KeyCode::Char('g') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                        FormKey::Cancel
-                    }
-                    KeyCode::Char(ch)
-                        if !key
-                            .modifiers
-                            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
-                    {
-                        FormKey::Char(ch)
-                    }
-                    _ => return None,
-                },
-                _ => return None,
-            };
-            return Some(self.live_input(
-                sid,
-                stopping.map_or_else(
-                    || LiveViewsMsg::FormKey(key.clone()),
-                    |id| LiveViewsMsg::StopKey {
-                        id,
-                        key: key.clone(),
-                    },
-                ),
-            ));
-        }
-        if let Some(pane) = state.panes.iter().find(|pane| pane.viewer)
-            && matches!(event, Event::Key(key) if key.code == KeyCode::Esc
-                || key.code == KeyCode::Char('g') && key.modifiers.contains(KeyModifiers::CONTROL))
+            .map(|p| p.id().to_owned())
         {
-            return Some(self.live_input(sid, LiveViewsMsg::CloseViewer(pane.id().into())));
+            return Some(Self::form_key(event).map_or_else(Input::default, |key| {
+                self.live_input(sid, LiveViewsMsg::StopKey { id, key })
+            }));
         }
-        if slot == Slot::Panel && matches!(event, Event::Key(key) if key.code == KeyCode::Esc) {
-            self.live_panel = false;
-            return Some(Input {
-                repaint: true,
-                ..Input::default()
-            });
-        }
-        None
+        self.live_viewer_key(sid, event)
+    }
+
+    fn form_key(event: &Event) -> Option<FormKey> {
+        Some(match event {
+            Event::Paste(text) => FormKey::Paste(text.clone()),
+            Event::Key(key) => match key.code {
+                KeyCode::Tab | KeyCode::Down => FormKey::Next,
+                KeyCode::BackTab | KeyCode::Up => FormKey::Prev,
+                KeyCode::Left => FormKey::Left,
+                KeyCode::Right => FormKey::Right,
+                KeyCode::Home => FormKey::Home,
+                KeyCode::End => FormKey::End,
+                KeyCode::PageUp => FormKey::PageUp,
+                KeyCode::PageDown => FormKey::PageDown,
+                KeyCode::Enter
+                    if key
+                        .modifiers
+                        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+                {
+                    FormKey::Submit
+                }
+                KeyCode::Enter => FormKey::Enter,
+                KeyCode::Esc => FormKey::Cancel,
+                KeyCode::Backspace => FormKey::Backspace,
+                KeyCode::Delete => FormKey::Delete,
+                KeyCode::Char('g' | 'G') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    FormKey::Cancel
+                }
+                KeyCode::Char('s' | 'S') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    FormKey::Submit
+                }
+                KeyCode::Char(ch)
+                    if !ch.is_control() && !key.modifiers.contains(KeyModifiers::CONTROL) =>
+                {
+                    FormKey::Char(ch)
+                }
+                _ => return None,
+            },
+            _ => return None,
+        })
     }
 
     fn live_search_message(
@@ -665,7 +667,7 @@ impl Runtime {
         input
     }
 
-    fn view_action(&self, sid: &str, id: String, body: Value) -> Input {
+    pub(super) fn view_action(&self, sid: &str, id: String, body: Value) -> Input {
         Input {
             requests: vec![Feature::ViewAction {
                 sid: sid.into(),
@@ -713,6 +715,9 @@ impl Runtime {
         let full = layout.area(Slot::Overlay);
         let transcript = layout.area(Slot::Transcript);
         let footer = layout.area(Slot::Footer).y;
+        let panel_app = app
+            .active_session()
+            .is_some_and(|s| self.has_session_app_panel(&s.id));
         if let Some(state) = app.active_session().and_then(|s| self.live.get_mut(&s.id)) {
             let top = transcript.y.saturating_add(layout.area(Slot::Dock).height);
             let area = Rect::new(
@@ -775,6 +780,11 @@ impl Runtime {
                     );
                 }
             }
+        }
+        if self.live_panel && layout.area(Slot::Panel).is_empty() && panel_app {
+            let geo = live_views::panel_geometry(full.width);
+            let panel = Rect::new(full.x + geo.left, full.y, geo.width, full.height);
+            self.paint_session_app(panel, buf, palette, now);
         }
         let notices = &self.team.notifications;
         for card in toasts::cards(

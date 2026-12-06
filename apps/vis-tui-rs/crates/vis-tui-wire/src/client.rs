@@ -341,10 +341,14 @@ impl Client {
             .cloned()
     }
 
-    /// The reference sends launch filters before the shared request type declares them.
-    pub async fn create_session_with_launch(
+    pub async fn create_session_with_launch(&self, body: &Value) -> Result<SessionCreated, Error> {
+        self.create_session_with_options(body).await
+    }
+
+    /// Send launch options supported by the session creation route.
+    pub async fn create_session_with_options(
         &self,
-        body: &serde_json::Value,
+        body: &impl serde::Serialize,
     ) -> Result<SessionCreated, Error> {
         let req = self
             .request(Method::POST, "/v1/sessions?include=resume")

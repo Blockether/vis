@@ -10,6 +10,7 @@ mod paint;
 mod preview;
 mod reducer;
 mod rows;
+pub mod session;
 pub mod transfer;
 pub mod workspace;
 
@@ -46,6 +47,7 @@ pub enum Effect {
         group: Option<String>,
     },
     Copy(String),
+    Warn(&'static str),
     Dialog(menu::Dialog),
     Help {
         open: bool,

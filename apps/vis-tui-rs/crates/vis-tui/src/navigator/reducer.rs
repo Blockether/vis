@@ -40,6 +40,7 @@ pub enum Reply {
     Directory { generation: u64 },
     Metrics { session: String },
     ForkPoints { session: String },
+    MoveGroups { project: String, session: String },
     BrowserPage { generation: u64 },
     BrowserPreview { session: String, generation: u64 },
 }
@@ -872,15 +873,16 @@ fn apply_reply(
                         .expanded
                         .retain(|pid| state.projects.iter().any(|p| text(p, "id") == pid));
                 }
-                Err(error) => state.error = Some(error),
+                Err(_) => state.error = Some("Load failed · r retry".into()),
             }
         }
-        Reply::Overview => {
-            if let Ok(value) = result {
+        Reply::Overview => match result {
+            Ok(value) => {
                 with_gateway_counts(&mut state.projects, &value);
                 state.overview = Some(value);
             }
-        }
+            Err(_) => state.error = Some("Load failed · r retry".into()),
+        },
         Reply::Page {
             project,
             generation,
@@ -1064,12 +1066,15 @@ pub fn update(state: &mut NavigatorState, msg: NavigatorMsg) -> Vec<Effect> {
         NavigatorMsg::Open { focused, height } => {
             state.open = true;
             state.focused = focused;
+            state.index = 0;
+            state.folder = None;
             return refresh_with_windows(state, height);
         }
         NavigatorMsg::Close => {
             state.open = false;
             state.focused = false;
             state.help_open = false;
+            state.opening = None;
             state.hover = None;
         }
         NavigatorMsg::Focus(focused) => state.focused = focused,

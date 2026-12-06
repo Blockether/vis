@@ -255,6 +255,14 @@ fn live_rows(state: &AppsState, node: &Value, cols: usize) -> Vec<Entry> {
     pane.disclosures.clone_from(&state.disclosures);
     if text(node, "type") == "canvas" {
         pane.expanded.insert(text(node, "id").into());
+        // In an app, a card that does not select starts a comment instead.
+        if !state
+            .view
+            .as_ref()
+            .is_some_and(|view| flag(view, "is_transient"))
+        {
+            pane.view["nodes"][0]["is_selectable"] = true.into();
+        }
     }
     layout::plan(&pane, cols, state.now_ms as i64)
         .rows

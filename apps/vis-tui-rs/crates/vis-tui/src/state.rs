@@ -116,16 +116,24 @@ pub enum SessionMsg {
     SetSaveableCommands(BTreeSet<String>),
     RememberInput(String),
     Metadata(Value),
+    Model(Value),
     Queue(QueueMsg),
     Submit { client_id: String, now_ms: u64 },
     Cancel { now_ms: u64 },
     TaskStopPending { id: String, pending: bool },
     CancelTask(String),
     StopAllTasks(Vec<String>),
+    SubmitCommand {
+        text: String,
+        client_id: String,
+        now_ms: u64,
+    },
     RestoreOwnedQueue,
     ReadOlder,
     View(ViewMsg),
-    RequestRepair { now_ms: u64 },
+    RequestRepair {
+        now_ms: u64,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -209,6 +217,9 @@ pub enum SessionRequest {
         revision: u64,
     },
     Slashes,
+    Keybindings {
+        revision: u64,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

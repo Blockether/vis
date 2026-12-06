@@ -3,10 +3,7 @@
 use reqwest::Method;
 use serde::Deserialize;
 
-use crate::{
-    Client, Error,
-    client::{READ_WAIT, encoded},
-};
+use crate::{Client, Error, client::{READ_WAIT, encoded}};
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct FileSuggestion {

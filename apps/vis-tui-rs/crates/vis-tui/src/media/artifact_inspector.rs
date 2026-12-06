@@ -179,6 +179,10 @@ pub enum InspectorAction {
 }
 
 impl InspectorState {
+    pub(crate) fn content_height(&self) -> usize {
+        lines(&self.rows).len().max(3)
+    }
+
     pub fn reconcile(&mut self, height: u16) {
         self.selected = self.selected.min(self.rows.len().saturating_sub(1));
         let lines = lines(&self.rows);

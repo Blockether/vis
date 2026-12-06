@@ -1,0 +1,10 @@
+wait-text "Records are ready." 120000
+wait-idle 500
+snap collapsed
+keys C-x Tab C-x b j
+wait-text "Record 35" 15000
+wait-idle 500
+snap expanded
+keys C-x b z
+wait-idle 500
+snap labels

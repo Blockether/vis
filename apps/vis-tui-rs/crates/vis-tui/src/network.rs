@@ -45,16 +45,55 @@ pub enum Feature {
         id: String,
         delta: isize,
     },
+    Palette(crate::shell::palette_action::Request),
     Mutate(vis_tui_wire::navigator::Mutation),
     Settings(settings::Effect, Option<String>),
     Models(String),
+    TeamEnabled(String),
+    PickFiles {
+        sid: String,
+        root: std::path::PathBuf,
+    },
+    AttachFiles(crate::shell::attachment_keys::Selection),
+    AttachmentIndex(String),
+    OpenArtifact {
+        sid: String,
+        row: media::artifact_inspector::Row,
+    },
+    LoadSavedPicture(media::saved_picture::Request),
+    OpenSessionImage(std::path::PathBuf),
+    OpenSavedImage {
+        source: vis_tui_wire::Attachment,
+        filename: String,
+    },
+    ModelKey {
+        sid: String,
+        key: crate::shell::model_keys::ModelKey,
+    },
+    RunKeybinding {
+        sid: String,
+        extension: String,
+        key: String,
+        group: Option<String>,
+        label: String,
+    },
     CreateSession,
+    CreateScopedSession(navigator::session::Create),
+    PickSidebarProject {
+        project: String,
+        root: String,
+    },
+    CreateGroupAndMove {
+        mutation: vis_tui_wire::navigator::Mutation,
+        sessions: Vec<String>,
+    },
     SelectModel(String, Option<settings::provider::ModelPick>),
     Activity {
         sid: String,
         id: String,
         after: u64,
         revision: Option<u64>,
+        query: Option<String>,
     },
     ExportActivity {
         sid: String,
@@ -88,6 +127,17 @@ pub enum Feature {
         iteration: String,
         index: u64,
     },
+    SessionAppList(String),
+    SessionAppRead {
+        sid: String,
+        id: String,
+    },
+    SessionAppWrite {
+        sid: String,
+        id: String,
+        body: Value,
+        receipt: Option<(u64, bool)>,
+    },
     OpenTarget(String),
     OpenStagedAttachment(Value),
     OpenMedia {
@@ -120,9 +170,42 @@ pub enum FeatureReply {
     },
     Navigation(navigator::Reply, Result<Value, String>),
     BrowserCatalog(Result<Value, String>),
+    Palette(crate::shell::palette_action::Reply),
     Settings(Result<settings::runtime::Reply, String>),
     Models(String, Vec<settings::provider::ModelEntry>),
+    AttachmentIndex(String, Result<Vec<Value>, String>),
+    SavedPicture {
+        sid: String,
+        id: String,
+        picture: Option<media::saved_picture::Picture>,
+    },
+    FilePicker {
+        sid: String,
+        result: Option<crate::shell::attachment_keys::FilePicker>,
+    },
+    FilesAttached {
+        sid: String,
+        result: crate::composer::attachments::Admission,
+    },
+    TeamEnabled {
+        sid: String,
+        enabled: bool,
+    },
+    ModelKey {
+        sid: String,
+        result: Result<crate::shell::model_keys::ResultRow, String>,
+    },
+    Keybinding {
+        sid: String,
+        label: String,
+        result: Result<Value, String>,
+    },
     Created(Result<Value, Error>),
+    SidebarProject {
+        project: String,
+        root: String,
+        result: Result<Option<String>, String>,
+    },
     Mutated(vis_tui_wire::navigator::Mutation, Result<Value, String>),
     Written(Result<Value, String>),
     StagedPreview(Option<tempfile::TempDir>),
@@ -131,6 +214,7 @@ pub enum FeatureReply {
         id: String,
         after: u64,
         revision: Option<u64>,
+        query: Option<String>,
         page: Result<Value, String>,
     },
     TaskStopped {
@@ -165,6 +249,21 @@ pub enum FeatureReply {
     AttachmentPicker(String, Option<super::shell::attachments::PickerSession>),
     StagedAttachments(String, crate::composer::attachments::Admission),
     LocalNotice(Message),
+    SessionAppList {
+        sid: String,
+        result: Result<Value, String>,
+    },
+    SessionAppRead {
+        sid: String,
+        id: String,
+        result: Result<Value, String>,
+    },
+    SessionAppWritten {
+        sid: String,
+        id: String,
+        receipt: Option<(u64, bool)>,
+        outcome: Value,
+    },
     Media(Option<media::MediaMsg>),
 }
 
@@ -175,6 +274,7 @@ impl Feature {
             Self::Navigation(query, reply) => {
                 FeatureReply::Navigation(reply, client.navigator_query(&query).await.map_err(error))
             }
+            Self::Palette(request) => FeatureReply::Palette(request.run(client).await),
             Self::BrowserCatalog => FeatureReply::BrowserCatalog(
                 client
                     .navigator_query(&vis_tui_wire::navigator::Query::Projects { catalog: true })
@@ -190,9 +290,87 @@ impl Feature {
                     .await
                     .map_err(error),
             ),
+            Self::ModelKey { sid, key } => {
+                let result = key.run(client, &sid).await.map_err(error);
+                FeatureReply::ModelKey { sid, result }
+            }
+            Self::PickFiles { sid, root } => {
+                let result = crate::shell::attachment_keys::load(client, &sid, root).await;
+                FeatureReply::FilePicker { sid, result }
+            }
+            Self::OpenArtifact { sid, row } => {
+                let result = match media::materialize_artifact(client, &sid, &row, None).await {
+                    Ok(path) => media::external_opener::open_local(&path, false)
+                        .await
+                        .map(|_| Value::Null)
+                        .map_err(|_| "Cannot open the artifact.".into()),
+                    Err(_) => Err("Cannot read the artifact.".into()),
+                };
+                FeatureReply::Written(result)
+            }
+            Self::LoadSavedPicture(request) => {
+                let sid = request.session.clone();
+                let id = request.id.clone();
+                let picture = media::saved_picture::load(client, request).await;
+                FeatureReply::SavedPicture { sid, id, picture }
+            }
+            Self::OpenSessionImage(path) => {
+                FeatureReply::Written(crate::shell::attachment_keys::open_picture(path).await)
+            }
+            Self::OpenSavedImage { source, filename } => FeatureReply::Written(
+                crate::shell::attachment_keys::open_saved_picture(client, source, &filename).await,
+            ),
+            Self::AttachmentIndex(sid) => {
+                let result = client.session_artifacts(&sid).await.map_err(error);
+                FeatureReply::AttachmentIndex(sid, result)
+            }
+            Self::AttachFiles(selection) => {
+                let sid = selection.sid.clone();
+                let result = selection.admit().await;
+                FeatureReply::FilesAttached { sid, result }
+            }
+            Self::TeamEnabled(sid) => {
+                let scope = vis_tui_wire::settings::Scope {
+                    name: "session",
+                    target_id: Some(&sid),
+                };
+                let enabled = client
+                    .setting(scope, "subagents")
+                    .await
+                    .is_ok_and(|row| row["enabled"] == true);
+                FeatureReply::TeamEnabled { sid, enabled }
+            }
             Self::Models(sid) => {
                 let entries = settings::runtime::session_model_entries(client, &sid).await;
                 FeatureReply::Models(sid, entries)
+            }
+            Self::RunKeybinding {
+                sid,
+                extension,
+                key,
+                group,
+                label,
+            } => {
+                let result = client
+                    .run_session_keybinding(&sid, &extension, &key, group.as_deref())
+                    .await
+                    .map_err(error);
+                FeatureReply::Keybinding { sid, label, result }
+            }
+            Self::CreateScopedSession(options) => FeatureReply::Created(options.run(client).await),
+            Self::PickSidebarProject { project, root } => {
+                let result = navigator::session::pick_project(client, &project)
+                    .await
+                    .map_err(error);
+                FeatureReply::SidebarProject {
+                    project,
+                    root,
+                    result,
+                }
+            }
+            Self::CreateGroupAndMove { mutation, sessions } => {
+                let result = navigator::session::create_and_move(client, &mutation, sessions).await;
+                FeatureReply::Mutated(mutation, result.map_err(error))
             }
             Self::CreateSession => {
                 let root = std::env::current_dir().ok();
@@ -212,9 +390,10 @@ impl Feature {
                 id,
                 after,
                 revision,
+                query,
             } => {
                 let page = client
-                    .state_activity_page(&sid, &id, after, revision)
+                    .state_activity_page(&sid, &id, after, revision, query.as_deref())
                     .await
                     .map_err(error);
                 FeatureReply::Activity {
@@ -222,6 +401,7 @@ impl Feature {
                     id,
                     after,
                     revision,
+                    query,
                     page,
                 }
             }
@@ -254,6 +434,28 @@ impl Feature {
                     Err(error) => vec![format!("Could not read the output: {error}")],
                 };
                 FeatureReply::TaskLog(log, lines)
+            }
+            Self::SessionAppList(sid) => {
+                let result = client.session_apps(&sid).await.map_err(error);
+                FeatureReply::SessionAppList { sid, result }
+            }
+            Self::SessionAppRead { sid, id } => {
+                let result = client.app_read(Some(&sid), &id, None).await.map_err(error);
+                FeatureReply::SessionAppRead { sid, id, result }
+            }
+            Self::SessionAppWrite {
+                sid,
+                id,
+                body,
+                receipt,
+            } => {
+                let outcome = client.app_action(Some(&sid), &id, &body).await;
+                FeatureReply::SessionAppWritten {
+                    sid,
+                    id,
+                    receipt,
+                    outcome,
+                }
             }
             Self::ViewAction { sid, id, body } => FeatureReply::Written(
                 client
@@ -966,8 +1168,13 @@ async fn read_or_write(
         SessionRequest::ProviderLimits { provider, .. } => {
             client.state_provider_limits(id, provider).await
         }
-        SessionRequest::RefreshModel { .. } => client.state_session_model(id).await,
+        SessionRequest::RefreshModel { .. } => {
+            crate::shell::model_keys::refresh_model(client, id).await
+        }
         SessionRequest::Slashes => client.state_slashes(id).await,
+        SessionRequest::Keybindings { .. } => {
+            client.session_keybindings(id).await.map(Value::Array)
+        }
     }
 }
 

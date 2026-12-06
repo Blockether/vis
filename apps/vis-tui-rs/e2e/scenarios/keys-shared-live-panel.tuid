@@ -1,0 +1,18 @@
+# Toggle a selected side app without closing it.
+wait-text "Scratch pad" 120000
+wait-text "2 apps" 15000
+wait-idle 500
+keys C-x b o
+wait-text "Opens in the side panel" 15000
+keys End Enter
+wait-text "The side report is ready." 15000
+wait-idle 500
+snap side-app-shown
+keys C-x b p
+wait-text "2 apps" 15000
+wait-idle 500
+snap side-app-hidden
+keys C-x b p
+wait-text "The side report is ready." 15000
+wait-idle 500
+snap side-app-restored

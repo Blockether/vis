@@ -216,6 +216,9 @@ fn user_body(
     rows.push(pad.clone());
     for row in &mut body {
         if !queued {
+            if row.source_width.is_some() {
+                row.push(1, " ", ink(surface, role));
+            }
             if let Some((x, w, style)) = row.fill.as_mut()
                 && style.bg == surface.bg
             {
@@ -877,6 +880,16 @@ fn result_band(
     }
     let mut row = Row::band(cols, style);
     let at = row.push(2, label, bold(style));
+    let at = if !open {
+        let hidden = lines.iter().filter(|line| !line.trim().is_empty()).count();
+        if hidden > 0 {
+            row.push(at, format!("  +{hidden} more"), style)
+        } else {
+            at
+        }
+    } else {
+        at
+    };
     row.push(at, if open { " ▾" } else { " ▸" }, style);
     row.hit(2, cols.saturating_sub(4), Target::Toggle(key));
     rows.push(row);

@@ -269,6 +269,7 @@ fn plain_content(
     {
         let fill = ink(CODE, if i == 0 { initial_ink } else { CODE.fg });
         let mut row = Row::band(cols, fill);
+        row.activity_ink_carry = i == 0 && initial_ink != CODE.fg;
         row.push(start, line, CODE);
         rows.push(row);
     }
@@ -844,6 +845,7 @@ pub(super) fn band(
 ) {
     let receipts = list(activity, "rows");
     let history = &activity["history"];
+    let searched = activity["query"].as_str().is_some_and(|q| !q.is_empty());
     if receipts.is_empty() && history.is_null() {
         return;
     }
@@ -880,6 +882,7 @@ pub(super) fn band(
     rows.push(head);
     if open {
         rows.push(Row::band(cols, CODE));
+        let activity_value = activity;
         let mut activity = Activity {
             rows,
             cols,
@@ -896,39 +899,71 @@ pub(super) fn band(
                 activity.rows.push(Row::band(cols, CODE));
             }
         }
-        let mut page_rule = |label: &str, after, revision| {
+        let id = || text(history, "id").to_owned();
+        let next = history["next_after"].as_u64();
+        let after = history["after"].as_u64().unwrap_or_default();
+        let mut page_rule = |label: &str, target| {
             let mut row = Row::band(cols, CODE);
             row.push(
                 2,
                 rule(label, cols.saturating_sub(7)),
                 ink(CODE, "dialog-hint"),
             );
-            row.hit(
-                2,
-                cols.saturating_sub(2),
-                Target::ActivityPage {
-                    id: text(history, "id").to_owned(),
-                    after,
-                    revision,
-                },
-            );
+            if let Some(target) = target {
+                row.hit(2, cols.saturating_sub(2), target);
+            }
             rows.push(row);
         };
-        if let Some(next) = history["next_after"].as_u64() {
+        if let Some(status) = activity_value["read_status"].as_str() {
+            page_rule(if status == "search" { "searching every operation" } else { "loading more operations" }, None);
+            rows.push(Row::band(cols, CODE));
+            return;
+        }
+        if let Some(after) = activity_value["read_failure"].as_u64() {
+            page_rule("could not load · show again", Some(Target::ActivityPage {
+                id: id(), after, revision: history["revision"].as_u64(),
+            }));
+            rows.push(Row::band(cols, CODE));
+            return;
+        }
+        if let Some(next) = next {
             let count = retained.saturating_sub(next as usize);
             let noun = if count == 1 {
                 "operation"
             } else {
                 "operations"
             };
+            let label = if searched {
+                "show more matching operations".into()
+            } else {
+                format!("show {count} more {noun}")
+            };
             page_rule(
-                &format!("show {count} more {noun}"),
-                next,
-                history["revision"].as_u64(),
+                &label,
+                Some(Target::ActivityPage {
+                    id: id(),
+                    after: next,
+                    revision: history["revision"].as_u64(),
+                }),
             );
         }
-        if history["after"].as_u64().is_some_and(|after| after > 0) {
-            page_rule("show the earliest operations again", 0, None);
+        if after > 0 {
+            page_rule(
+                "show the earliest operations again",
+                Some(Target::ActivityPage {
+                    id: id(),
+                    after: 0,
+                    revision: None,
+                }),
+            );
+        }
+        if searched {
+            page_rule(
+                "clear search · show every operation",
+                Some(Target::ClearActivitySearch(id())),
+            );
+        } else if next.is_some() || after > 0 {
+            page_rule("search every operation", Some(Target::ActivitySearch(id())));
         }
     }
     rows.push(Row::band(cols, CODE));
