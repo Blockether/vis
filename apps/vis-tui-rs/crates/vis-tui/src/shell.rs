@@ -1,5 +1,6 @@
 //! Compose terminal chrome and route input through the last complete frame.
 
+pub(crate) mod attachments;
 pub mod compose;
 pub mod footer;
 mod global_apps;

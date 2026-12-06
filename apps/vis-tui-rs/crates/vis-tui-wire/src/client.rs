@@ -55,6 +55,7 @@ pub struct Client {
     version: &'static str,
     lease: OnceCell<String>,
     etags: Mutex<HashMap<Url, (HeaderValue, Value)>>,
+    capabilities: OnceCell<Value>,
 }
 
 impl Client {
@@ -74,6 +75,7 @@ impl Client {
             version,
             lease: OnceCell::new(),
             etags: Mutex::default(),
+            capabilities: OnceCell::new(),
         };
         client.health().await?;
         client.ensure_lease().await?;
@@ -311,8 +313,10 @@ impl Client {
     }
 
     pub async fn capabilities(&self) -> Result<Value, Error> {
-        self.json(self.request(Method::GET, "/v1/capabilities"), READ_WAIT)
+        self.capabilities
+            .get_or_try_init(|| self.json(self.request(Method::GET, "/v1/capabilities"), READ_WAIT))
             .await
+            .cloned()
     }
 
     pub async fn runtimes(&self) -> Result<RuntimeList, Error> {

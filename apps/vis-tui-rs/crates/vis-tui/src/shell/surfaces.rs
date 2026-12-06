@@ -127,6 +127,9 @@ impl Runtime {
                     input.requests.push(Feature::Navigation(query, reply));
                 }
                 Mutate(mutation) => input.requests.push(Feature::Mutate(mutation)),
+                ReorderSession { id, delta } => input
+                    .requests
+                    .push(Feature::ReorderProjectSession { id, delta }),
                 OpenSession(id) => input.open = Some(id),
                 SessionDeleted(id) => input
                     .messages
@@ -256,6 +259,60 @@ impl Runtime {
     pub fn feature_reply(&mut self, app: &App, reply: FeatureReply) -> Input {
         use navigator::Reply;
         match reply {
+            FeatureReply::AttachmentPicker(sid, picker) => {
+                if app
+                    .active_session()
+                    .is_some_and(|session| session.id == sid)
+                {
+                    self.attachment_picker_reply(picker)
+                } else {
+                    Input::default()
+                }
+            }
+            FeatureReply::StagedAttachments(sid, admission) => {
+                if app
+                    .active_session()
+                    .is_some_and(|session| session.id == sid)
+                {
+                    self.attachment_admission(admission)
+                } else {
+                    Input::default()
+                }
+            }
+            FeatureReply::SessionArtifacts { sid, result } => {
+                if self.inspector_sid.as_deref() != Some(&sid)
+                    || !self
+                        .dialogs
+                        .top()
+                        .is_some_and(|dialog| dialog.id == "media")
+                    || app.active_session().is_none_or(|session| session.id != sid)
+                {
+                    return Input::default();
+                }
+                if let crate::media::Surface::Inspector(inspector) = &mut self.media.surface {
+                    match result {
+                        Ok(produced) => {
+                            inspector
+                                .rows
+                                .extend(crate::media::artifact_inspector::inspector_rows(
+                                    &[],
+                                    &[],
+                                    &produced,
+                                ))
+                        }
+                        Err(_) => inspector.error = Some("Artifact index unavailable".into()),
+                    }
+                }
+                Input {
+                    repaint: true,
+                    ..Input::default()
+                }
+            }
+            FeatureReply::LocalNotice(message) => Input {
+                messages: vec![message],
+                repaint: true,
+                ..Input::default()
+            },
             FeatureReply::FleetAppAction { id, kind, outcome } => {
                 self.global_action_reply(id, kind, outcome)
             }

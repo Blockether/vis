@@ -532,6 +532,28 @@ async fn history_export_rejects_conflict_and_only_the_terminal_incomplete_marker
 }
 
 #[tokio::test]
+async fn moving_a_saved_session_reads_authority_and_writes_the_full_order() {
+    let rows = json!({"sessions":[{"id":"last","project_position":3}, {"id":"first","project_position":1}, {"id":"chosen","project_position":2}]});
+    let soul = || {
+        Exchange::json(
+            "GET /v1/sessions/chosen",
+            Value::Null,
+            &json!({"project_id":"p"}),
+        )
+    };
+    let members = || Exchange::json("GET /v1/sessions?project_id=p", Value::Null, &rows);
+    let write = Exchange::json(
+        "PATCH /v1/projects/p/sessions",
+        json!({"order":["chosen","first","last"]}),
+        &json!({}),
+    );
+    mock_calls(vec![soul(), members(), write], async |client| {
+        assert!(client.reorder_project_session("chosen", -1).await);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn refused_background_cancel_reads_the_task_after_post() {
     let found = Exchange::recorded("GET /v1/sessions/:sid/tasks/:task-id", 0, "");
     let accepted = Exchange::recorded("POST /v1/sessions/:sid/tasks/:task-id/cancel", 0, "");

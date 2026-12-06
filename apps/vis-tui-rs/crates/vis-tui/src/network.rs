@@ -38,6 +38,10 @@ pub enum Request {
 pub enum Feature {
     Navigation(vis_tui_wire::navigator::Query, navigator::Reply),
     BrowserCatalog,
+    ReorderProjectSession {
+        id: String,
+        delta: isize,
+    },
     Mutate(vis_tui_wire::navigator::Mutation),
     Settings(settings::Effect, Option<String>),
     Models(String),
@@ -71,6 +75,17 @@ pub enum Feature {
         sid: String,
         id: String,
         body: Value,
+    },
+    AttachmentPicker {
+        sid: String,
+        workspace: std::path::PathBuf,
+    },
+    StageAttachments(super::shell::attachments::Stage),
+    SessionArtifacts(String),
+    OpenMcpApp {
+        sid: String,
+        iteration: String,
+        index: u64,
     },
     OpenTarget(String),
     OpenMedia {
@@ -121,6 +136,13 @@ pub enum FeatureReply {
         request_id: u64,
         page: Result<Value, String>,
     },
+    SessionArtifacts {
+        sid: String,
+        result: Result<Vec<Value>, String>,
+    },
+    AttachmentPicker(String, Option<super::shell::attachments::PickerSession>),
+    StagedAttachments(String, crate::composer::attachments::Admission),
+    LocalNotice(Message),
     Media(Option<media::MediaMsg>),
 }
 
@@ -252,6 +274,79 @@ impl Feature {
                     }
                 }
             },
+            Self::AttachmentPicker { sid, workspace } => {
+                let picker = match client.capabilities().await {
+                    Ok(capabilities) => {
+                        let paths = client
+                            .suggest_files(&sid, "", 1000)
+                            .await
+                            .unwrap_or_default()
+                            .into_iter()
+                            .map(|row| row.name)
+                            .collect();
+                        let held_sid = sid.clone();
+                        tokio::task::spawn_blocking(move || {
+                            super::shell::attachments::PickerSession::new(
+                                held_sid,
+                                workspace,
+                                &capabilities,
+                                paths,
+                            )
+                        })
+                        .await
+                        .ok()
+                    }
+                    Err(_) => None,
+                };
+                FeatureReply::AttachmentPicker(sid, picker)
+            }
+            Self::StageAttachments(stage) => {
+                let sid = stage.picker.sid.clone();
+                let admission = tokio::task::spawn_blocking(move || stage.run())
+                    .await
+                    .unwrap_or_default();
+                FeatureReply::StagedAttachments(sid, admission)
+            }
+            Self::SessionArtifacts(sid) => FeatureReply::SessionArtifacts {
+                result: client.session_artifacts(&sid).await.map_err(error),
+                sid,
+            },
+            Self::ReorderProjectSession { id, delta } => {
+                let reordered = client.reorder_project_session(&id, delta).await;
+                if reordered {
+                    FeatureReply::LocalNotice(Message::TimedNotice {
+                        text: "Reordered session".into(),
+                        level: "success",
+                        ttl_ms: 1500,
+                        now_ms: now_ms(),
+                    })
+                } else {
+                    FeatureReply::Written(Ok(Value::Null))
+                }
+            }
+            Self::OpenMcpApp {
+                sid,
+                iteration,
+                index,
+            } => {
+                let (text, level, ttl_ms) = match client.mcp_app_url(&sid, &iteration, index).await
+                {
+                    Ok(url) => {
+                        let cwd = std::env::current_dir().unwrap_or_default();
+                        match media::external_opener::open(&cwd, &url, false).await {
+                            Ok(_) => ("Opened the MCP app in the browser.", "info", 2500),
+                            Err(_) => ("The browser could not open the MCP app.", "warn", 5000),
+                        }
+                    }
+                    Err(_) => ("Artifact could not be opened.", "warn", 5000),
+                };
+                FeatureReply::LocalNotice(Message::TimedNotice {
+                    text: text.into(),
+                    level,
+                    ttl_ms,
+                    now_ms: now_ms(),
+                })
+            }
             Self::OpenTarget(url) => {
                 let cwd = std::env::current_dir().unwrap_or_default();
                 FeatureReply::Written(
@@ -332,7 +427,7 @@ async fn open_session(client: &Client, id: &str, messages: &mpsc::Sender<Message
     messages.send(message).await.is_ok()
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()

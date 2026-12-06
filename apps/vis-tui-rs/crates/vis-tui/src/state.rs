@@ -58,6 +58,12 @@ pub enum Message {
         text: String,
         now_ms: u64,
     },
+    TimedNotice {
+        text: String,
+        level: &'static str,
+        ttl_ms: u64,
+        now_ms: u64,
+    },
     ReadFleetApp {
         id: String,
         now_ms: u64,
@@ -324,6 +330,18 @@ impl App {
                     self.notices.pop_front();
                 }
                 self.notices.push_back(serde_json::json!({"id": format!("local-{now_ms}"), "text": text, "level":"info"}));
+                out.repaint = true;
+            }
+            Message::TimedNotice {
+                text,
+                level,
+                ttl_ms,
+                now_ms,
+            } => {
+                if self.notices.len() == 64 {
+                    self.notices.pop_front();
+                }
+                self.notices.push_back(serde_json::json!({"id": format!("local-{now_ms}"), "text": text, "level":level, "ttl_ms":ttl_ms}));
                 out.repaint = true;
             }
             Message::ReadFleetApp { id, now_ms, whole } => {

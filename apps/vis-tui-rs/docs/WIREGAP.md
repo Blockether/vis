@@ -41,7 +41,7 @@ or a session notice; silent best-effort reads and writes are called out below.
 | GET `/healthz` | `client.clj:333` | `client.rs:225` | Compatible newer releases do not trigger the reference 60-second update notice in Rust. Transport errors in Rust omit the diagnostic log path and group DNS and TLS with other network errors. |
 | POST `/v1/clients` | `client.clj:368` | `client.rs:247` | Lease body matches; Rust also sends `X-Vis-Client-Id` on later calls, as required by the contract. |
 | DELETE `/v1/clients/:cid` | `client.clj:294` | `client.rs:273` | Both ignore failure on shutdown. Rust waits at most two seconds in the network task. |
-| GET `/v1/capabilities` | `client.clj:452` | `client.rs:313` | Transport only. The shell still does not gate attachment intake on the capability document; the reference shows “Attachment capabilities are unavailable from the gateway.” |
+| GET `/v1/capabilities` | `client.clj:452` | `client.rs`, `network.rs`, `shell/attachments.rs` | C-x a a reads and holds successful capabilities, filters the Attach Files list and checks selection against the advertised limits (`screen.clj:3333–3338`, `:3394–3425`). Paste/drop remains a separate input path. |
 | GET `/v1/runtimes` | `client.clj:617` | `client.rs:318` | Reference treats a 404 as no catalog and filters out unavailable runtimes. Rust returns the HTTP error and the unfiltered catalog at this call site. |
 | GET `/v1/events` | `client.clj:1978`, `client.clj:2393`, `client.clj:2530` | `events.rs:119` | See [Stream differences](#stream-differences). |
 | GET `/v1/sessions` | `client.clj:729`, `client.clj:742` | `navigator.rs:202` | Rust revalidates the page using an ETag. Its window query has no `id_prefix`; startup prefix resolution only searches the returned first window. |
@@ -59,15 +59,15 @@ or a session notice; silent best-effort reads and writes are called out below.
 | GET `/v1/sessions/:sid/forks` | `client.clj:1424` | `navigator.rs:257` | Rust keeps the wire turn rows. The fork UI assigns the displayed position. |
 | POST `/v1/sessions/:sid/forks` | `client.clj:1439` | `navigator.rs:336` | Sends `through_turn_id` only for a partial fork; opens the returned session. |
 | GET `/v1/sessions/:sid/slashes` | `client.clj:653` | `session_state.rs:379` | Rust sends `channel=tui`; on error the command list is left unchanged. |
-| GET `/v1/sessions/:sid/keybindings` | `client.clj:668` | `session_state.rs:37` | Transport only. The GET treats 404 as an empty binding list; extension keymap integration remains open. |
-| POST `/v1/sessions/:sid/keybindings/run` | `client.clj:677` | `session_state.rs:54` | Transport only. The POST sends `extension`, `key`, and optional `group`. The reference shows the returned binding title and body. |
+| GET `/v1/sessions/:sid/keybindings` | `client.clj:668` | `session_state.rs`, `network.rs`, `shell/compose.rs` (keygap `ca30495ae`) | The keygap branch reads the session keymap, including on refresh, and treats a 404 as no bindings (`client.clj:668`). Not duplicated on this branch. |
+| POST `/v1/sessions/:sid/keybindings/run` | `client.clj:677` | `session_state.rs`, `network.rs`, `shell/runtime.rs` (keygap `ca30495ae`) | The keygap branch sends the registered extension binding and shows its reply (`client.clj:677`). Not duplicated on this branch. |
 | GET `/v1/projects` | `client.clj:838`, `client.clj:857` | `navigator.rs:193` | Rust requests `archived=include&include=groups` for the picker catalog. The normal read does not expose an owner filter. |
 | POST `/v1/projects` | `client.clj:873` | `navigator.rs:273` | The Rust navigator sends `name` and `root`; it does not expose all project create fields. |
 | GET `/v1/projects/overview` | `client.clj:864` | `navigator.rs:201` | Uses `dirty` and ETag revalidation. Rust keeps supplied dirty ID order; the reference sorts IDs before encoding. |
 | POST `/v1/projects/actions/ensure` | `client.clj:875` | `navigator.rs:276` | The folder picker ensures a root-bound project with `root`; the transport supports an optional `name`. Automatic launch-directory ensure is not connected. |
 | PATCH `/v1/projects/:pid` | `client.clj:887` | `navigator.rs:287` | Rust sends the edit map; the navigator displays a write failure. |
 | DELETE `/v1/projects/:pid` | `client.clj:889` | `navigator.rs:290` | Sends `is_recursive=true` only when requested. An empty successful response is valid. |
-| PATCH `/v1/projects/:pid/sessions` | `client.clj:928` | `navigator.rs:284` | Transport only. Rust sends the ordered ID array in `order`; the sidebar does not write drag order. |
+| PATCH `/v1/projects/:pid/sessions` | `client.clj:928` | `navigator.rs`, `shell/surfaces.rs`, `network.rs` | Shift/Alt+Up or Down in Sessions reads the project and order, swaps one neighbor and writes the full order (`screen.clj:7884–7889`, `:12421–12452`). Tab-strip drag is not wired. |
 | GET `/v1/session-groups` | `client.clj:936`, `client.clj:954` | `navigator.rs:240` | Revalidates the URL. Rust paginates by project ID and archived filter; workspace root and owner queries are not exposed. |
 | POST `/v1/session-groups` | `client.clj:971` | `navigator.rs:295` | Uses `name`, project ID or root, and optional color. The Rust group form does not supply all optional group fields. |
 | PATCH `/v1/session-groups/:gid` | `client.clj:988` | `navigator.rs:313` | Sends the group edit map; the navigator shows a write failure. |
@@ -91,7 +91,7 @@ or a session notice; silent best-effort reads and writes are called out below.
 | GET `/v1/sessions/:sid/snapshot` | `client.clj:2153` | `navigator.rs:23` | As HTML export, with snapshot bytes. |
 | GET `/v1/sessions/:sid/activity/:aid` | `client.clj:494` | `session_state.rs:143` | Sends `after` and optional revision. Rust does not send page `limit` or search `q`. It does not distinguish conflict from unavailable at the transcript UI. |
 | GET `/v1/sessions/:sid/activity/:aid/export` | `client.clj:519` | `session_state.rs:114` | The transcript exports the displayed retained record at its revision. On conflict, incomplete output or failure it gives a notice and does not change the clipboard. Joining separate retained and inline runs is not proved. |
-| GET `/v1/sessions/:sid/artifacts` | `client.clj:460` | `client/media.rs:44` | Rust requires an array; the reference treats an omitted `artifacts` array in a successful response as empty. |
+| GET `/v1/sessions/:sid/artifacts` | `client.clj:460` | `client/media.rs:44`, `shell/runtime.rs`, `shell/surfaces.rs` | Fill the produced artifact rows of the attachments inspector (`artifact_inspector.clj:45–70`). Treat an omitted artifact array as empty. |
 | POST `/v1/sessions/:sid/iterations/:iid/attachments` | `client.clj:472` | `session_state.rs:27` | Sends `filename`, `media_type` and UTF-8 `base64`; requires a positive integer `version`. The reference client method has no production caller. No gateway route or schema exists: person decides at cutover: land route or remove action. |
 | GET `/v1/sessions/:sid/iterations/:iid/attachments/:idx` | `client.clj:1186`, `client.clj:1208` | `client/media.rs:24` | Rust streams into a bounded sink; it accepts 206 as well as 200. It does not send signed browser query values. |
 | GET `/v1/sessions/:sid/turns/:tid/attachments` | `client.clj:1477` | `session_state.rs:357` | Sends `transcription_only=true`; neither the current refresh path nor Rust exposes the optional attachment `id` filter. |
@@ -99,7 +99,7 @@ or a session notice; silent best-effort reads and writes are called out below.
 | GET `/v1/sessions/:sid/tasks/:task-id` | `client.clj:2136` | `session_state.rs:108`, `network.rs`, `state/session.rs` | After a cancel refusal the task dock reads the task, reconciles only an unchanged row, and waits for SSE on acceptance (`state.clj:4229–4272`). |
 | GET `/v1/sessions/:sid/tasks/:task-id/log` | `client.clj:2131` | `session_state.rs:173` | Reads the `lines` payload. Rust opens “Task output” and shows a generic request error on failure. |
 | POST `/v1/sessions/:sid/tasks/:task-id/cancel` | `client.clj:2126` | `session_state.rs:162` | No request body. Rust does not inspect a semantic stop refusal in the shell. |
-| GET `/v1/sessions/:sid/suggest` | `client.clj:2722` | `composer.rs:19` | The file-suggestion client sends `kind`, `q`, and a limit. Composer integration is separate. |
+| GET `/v1/sessions/:sid/suggest` | `client.clj:2722` | `composer.rs`, `network.rs`, `shell/attachments.rs` | Attach Files reads up to 1,000 ranked workspace files (`file_picker.clj:13–21`, `attachment_intake.clj:154–158`). The inline composer suggestions are separate. |
 | GET `/v1/fs` | `client.clj:2730` | `navigator.rs:255` | Sends `path`. The folder picker handles a missing listing as a read failure. |
 | POST `/v1/fs/actions/mkdir` | `client.clj:2737` | `navigator.rs:343` | Sends `path` and `name`. |
 | GET `/v1/sessions/:sid/views/input` | `client.clj:1520` | `session_state.rs:276` | Uses the `requests` array. Failed bootstrap reads do not abort the transcript load. |
@@ -110,7 +110,7 @@ or a session notice; silent best-effort reads and writes are called out below.
 | GET `/v1/apps` | `client.clj:1569` | `apps.rs:12`, `network.rs:395` | Reads global app summaries on fleet connect and after fleet elision, as in `screen.clj:3213`. Keeps held bodies; drops entries absent from the returned list. |
 | GET `/v1/apps/:view-id` | `client.clj:1556` | `apps.rs:29`, `network.rs:625` | The global app overlay reads a summary or repairs a gap; tries a delta from the held seq, then reads the whole view if the delta does not fit (`app_surface.clj:2639`). Failed gap reads wait 2000 ms. |
 | POST `/v1/apps/:view-id/actions` | `client.clj:1621` | `apps.rs:43`, `shell/global_apps.rs:69` | The Apps picker opens a global overlay with no session. Connect, controls, draft, and submit actions carry the same receipt and refusal data as `app_surface.clj:2697` and `:2899`. |
-| POST `/v1/web/launches` | `client.clj:1154` | `apps.rs:68` | Transport only. Builds a one-use launch URL with a fragment. The MCP attachment open action does not call it. |
+| POST `/v1/web/launches` | `client.clj:1154` | `apps.rs:68`, `shell/runtime.rs`, `network.rs` | Open a produced MCP app from the attachments inspector (`screen.clj:3585–3604`). Use its iteration and index. Open the one-use URL without showing its code. |
 | GET `/v1/settings` | `client.clj:585` | `settings.rs:234` | Rust sends channel and context for inventory; the global default scope can be absent, rather than explicit. |
 | POST `/v1/settings` | `client.clj:553`, `client.clj:560`, `client.clj:574`, `client.clj:580` | `settings.rs:247` | Sends `id`, scope, optional target, and action/value. Secret write failures show fixed text and cannot echo the submitted value. |
 | GET `/v1/settings/:id` | `client.clj:567` | `settings.rs:242` | Rust reads by scope before writes with an expected value; an intervening change shows “Setting not saved”. |
