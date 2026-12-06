@@ -11,7 +11,7 @@ use crate::{
     },
     network::{Feature, FeatureReply},
     settings::{self, SettingsMsg, startup},
-    state::{App, SessionState},
+    state::{App, Message, SessionMsg, SessionState},
 };
 
 use super::runtime::{Input, Runtime};
@@ -459,6 +459,25 @@ impl Runtime {
                     body: error.to_string(),
                 });
                 Input {
+                    repaint: true,
+                    ..Input::default()
+                }
+            }
+            FeatureReply::TaskStopped { sid, id, reply } => {
+                if reply.as_ref().is_ok_and(|value| value["requested"] == true) {
+                    return Input::default();
+                }
+                if let Err(message) = reply {
+                    self.settings_editor(settings::Editor::Message {
+                        title: "Gateway request failed".into(),
+                        body: message,
+                    });
+                }
+                Input {
+                    messages: vec![Message::Session {
+                        id: sid,
+                        action: SessionMsg::TaskStopPending { id, pending: false },
+                    }],
                     repaint: true,
                     ..Input::default()
                 }

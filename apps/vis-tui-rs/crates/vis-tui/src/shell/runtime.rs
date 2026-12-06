@@ -58,6 +58,7 @@ pub struct Runtime {
     pub agents: Vec<Agent>,
     pub clocks: Vec<TeamClock>,
     pub background: Background,
+    pub(super) background_agents: Vec<String>,
     pub background_geometry: Option<agent_team::background::Geometry>,
     pub media: MediaState,
     pub cell_size: crate::media::terminal_image::Pixels,
@@ -150,6 +151,15 @@ impl Runtime {
             if !self.agents.is_empty() {
                 self.team.docks.entry(session.id.clone()).or_default();
             }
+            self.background_agents = session
+                .tasks
+                .rows
+                .iter()
+                .filter(|row| row["kind"] == "subagent" && row["cancel_reason"].is_null())
+                .filter_map(|row| row["id"].as_str())
+                .filter(|id| !session.tasks.pending.contains(*id))
+                .map(str::to_owned)
+                .collect();
             self.background = if model::breadcrumb(&session.id, &self.agents).is_some() {
                 Background::default()
             } else {
@@ -181,6 +191,7 @@ impl Runtime {
             self.agents.clear();
             self.clocks.clear();
             self.background = Background::default();
+            self.background_agents.clear();
         }
         self.sync_layers(app, now);
         messages
@@ -981,6 +992,8 @@ mod tests {
             status: "idle".into(),
             live: false,
             modified_at: None,
+            created_at: None,
+            favorite_rank: None,
             runtime_id: None,
         }));
         let ready = json!({

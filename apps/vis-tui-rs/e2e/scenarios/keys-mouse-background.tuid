@@ -5,8 +5,9 @@ keys C-x b a
 wait-text "Read the records" 15000
 keys C-x b b
 wait-text "Background · 2" 15000
+mouse move 31 70
+sleep 500
 wait-text "Enter output  ·  Esc hide" 15000
-wait-idle 500
 snap background-open
 mouse click 33 60
 wait-idle 500
@@ -18,6 +19,9 @@ mouse click 35 77
 wait-text "Stop 2 tasks" 15000
 wait-idle 500
 snap background-confirm
-mouse click 6 120
+mouse press 23 10
+sleep 500
+keys "Dismissed"
+wait-text "Dismissed" 15000
 wait-idle 500
 snap background-dismissed

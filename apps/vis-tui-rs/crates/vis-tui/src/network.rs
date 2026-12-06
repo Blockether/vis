@@ -94,6 +94,11 @@ pub enum FeatureReply {
         page: Result<Value, String>,
     },
     TaskLog(Result<Value, String>),
+    TaskStopped {
+        sid: String,
+        id: String,
+        reply: Result<Value, String>,
+    },
     LiveRepair {
         sid: String,
         id: String,
@@ -166,7 +171,8 @@ impl Feature {
                 }
             }
             Self::CancelTask { sid, id } => {
-                FeatureReply::Written(client.state_cancel_task(&sid, &id).await.map_err(error))
+                let reply = client.state_cancel_task(&sid, &id).await.map_err(error);
+                FeatureReply::TaskStopped { sid, id, reply }
             }
             Self::TaskLog { sid, id } => {
                 FeatureReply::TaskLog(client.state_task_log(&sid, &id).await.map_err(error))

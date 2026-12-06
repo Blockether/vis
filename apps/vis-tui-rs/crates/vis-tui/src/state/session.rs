@@ -309,6 +309,13 @@ impl SessionState {
             SessionMsg::Queue(msg) => self.queue_action(msg, out),
             SessionMsg::Submit { client_id, now_ms } => self.submit(client_id, now_ms, out),
             SessionMsg::Cancel { now_ms } => self.cancel(now_ms, out),
+            SessionMsg::TaskStopPending { id, pending } => {
+                if pending && self.tasks.rows.iter().any(|row| row["id"] == id) {
+                    self.tasks.pending.insert(id);
+                } else {
+                    self.tasks.pending.remove(&id);
+                }
+            }
             SessionMsg::RestoreOwnedQueue => self.restore_owned_queue(out),
             SessionMsg::ReadOlder => {
                 if self.has_older && !self.reading_older {

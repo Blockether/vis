@@ -18,7 +18,7 @@ use crate::{
     live_views::{self, LiveViewsMsg, form::FormKey, layout::Control, model, paint},
     media::{self, MediaMsg},
     network::Feature,
-    state::{App, SessionState},
+    state::{App, Message, SessionMsg, SessionState},
 };
 
 use super::{
@@ -26,6 +26,20 @@ use super::{
     layout::{Layout, Slot},
     runtime::{Input, Runtime},
 };
+
+fn cancel_background(input: &mut Input, sid: &str, id: &str) {
+    input.messages.push(Message::Session {
+        id: sid.into(),
+        action: SessionMsg::TaskStopPending {
+            id: id.into(),
+            pending: true,
+        },
+    });
+    input.requests.push(Feature::CancelTask {
+        sid: sid.into(),
+        id: id.into(),
+    });
+}
 
 impl Runtime {
     /// Fast ticks animate live views; slow ticks update visible team clocks.
@@ -198,7 +212,9 @@ impl Runtime {
                 KeyCode::Down => background::Input::Down,
                 KeyCode::Enter => background::Input::Open,
                 KeyCode::Esc => background::Input::Escape,
-                KeyCode::Delete | KeyCode::Backspace => background::Input::Stop,
+                KeyCode::Char('x') if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    background::Input::Stop
+                }
                 KeyCode::Char('g') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                     background::Input::Escape
                 }
@@ -253,13 +269,21 @@ impl Runtime {
             use agent_team::Effect::*;
             match effect {
                 OpenSession { id } => input.open = Some(id),
-                CancelTask { sid, id } => input.requests.push(Feature::CancelTask { sid, id }),
-                StopAll { sid } => input
-                    .requests
-                    .extend(self.background.rows.iter().map(|row| Feature::CancelTask {
-                        sid: sid.clone(),
-                        id: row.id.clone(),
-                    })),
+                CancelTask { sid, id } => cancel_background(&mut input, &sid, &id),
+                StopAll { sid } if sid == self.background.sid => {
+                    for id in self
+                        .background
+                        .rows
+                        .iter()
+                        .filter(|row| {
+                            row.cancel_reason.is_none() && !self.background.pending.contains(&row.id)
+                        })
+                        .map(|row| &row.id)
+                        .chain(&self.background_agents)
+                    {
+                        cancel_background(&mut input, &sid, id);
+                    }
+                }
                 OpenTaskLog { sid, row } => {
                     input.requests.push(Feature::TaskLog { sid, id: row.id })
                 }

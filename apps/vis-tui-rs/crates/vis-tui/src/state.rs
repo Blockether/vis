@@ -85,6 +85,7 @@ pub enum SessionMsg {
     Queue(QueueMsg),
     Submit { client_id: String, now_ms: u64 },
     Cancel { now_ms: u64 },
+    TaskStopPending { id: String, pending: bool },
     RestoreOwnedQueue,
     ReadOlder,
     View(ViewMsg),
