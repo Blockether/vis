@@ -336,6 +336,9 @@ impl Runtime {
                         .push(self.scoped_create(Some(root), Some(project), group));
                 }
                 Help { open: true, items } => self.open_navigator_modal(modal::help(items)),
+                SidebarMenu { area, anchor } => {
+                    self.open_navigator_modal(modal::sidebar_menu(area, anchor))
+                }
                 _ => {}
             }
         }
@@ -501,6 +504,27 @@ impl Runtime {
                             command,
                             self.dialogs.area.height,
                         )));
+                    }
+                    Outcome::SidebarKey(code) => {
+                        let change = self.navigator_input(navigator::NavigatorMsg::Key(
+                            crossterm::event::KeyEvent::new(
+                                code,
+                                crossterm::event::KeyModifiers::NONE,
+                            ),
+                            self.dialogs.area.height,
+                        ));
+                        if !self.navigator.focused || change.open.is_some() {
+                            input.focus = Some(super::Focus::Chat);
+                        }
+                        input.merge(change);
+                    }
+                    Outcome::SidebarHide | Outcome::SidebarFocusChat => {
+                        if matches!(outcome, Outcome::SidebarHide) {
+                            self.navigator.open = false;
+                        }
+                        self.navigator.focused = false;
+                        input.focus = Some(super::Focus::Chat);
+                        input.repaint = true;
                     }
                     Outcome::Import { path, place } => input.requests.push(Feature::Palette(
                         super::palette_action::Request::Import { path, place },

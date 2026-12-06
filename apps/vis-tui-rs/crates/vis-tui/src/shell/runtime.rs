@@ -370,6 +370,16 @@ impl Runtime {
             }
         }
         let msg = match event {
+            Event::Key(key)
+                if key.kind != crossterm::event::KeyEventKind::Release
+                    && key.code == KeyCode::Char('h')
+                    && key.modifiers == KeyModifiers::CONTROL
+                    && self.dialogs.top().is_some_and(|modal| {
+                        modal.id == crate::navigator::modal::SIDEBAR_MENU_ID
+                    }) =>
+            {
+                Some(DialogsMsg::Key(Key::Escape))
+            }
             Event::Key(key) => Key::from_terminal(key).map(DialogsMsg::Key),
             Event::Paste(text) => Some(DialogsMsg::Key(Key::Paste(text))),
             Event::Mouse(mouse) => {
@@ -1022,6 +1032,21 @@ mod artifact_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sidebar_menu_closes_on_its_help_key() {
+        let mut runtime = Runtime::default();
+        let area = Rect::new(0, 0, 48, 40);
+        runtime.navigator.focused = true;
+        runtime.open_navigator_modal(crate::navigator::modal::sidebar_menu(area, 7));
+        runtime.overlay_input(
+            Event::Key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::CONTROL)),
+            0,
+        );
+        assert!(runtime.dialogs.top().is_none());
+        assert!(runtime.navigator_intents.is_empty());
+        assert!(runtime.navigator.focused);
+    }
 
     #[test]
     fn find_owns_emacs_keys_and_clears_on_abort() {

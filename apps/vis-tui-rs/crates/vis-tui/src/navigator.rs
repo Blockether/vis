@@ -53,6 +53,10 @@ pub enum Effect {
         open: bool,
         items: Vec<menu::MenuItem>,
     },
+    SidebarMenu {
+        area: ratatui::layout::Rect,
+        anchor: u16,
+    },
     Settings(menu::Target),
     Metrics {
         session: String,

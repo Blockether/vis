@@ -310,6 +310,9 @@ pub trait Features {
     fn shows(&self, _slot: Slot) -> bool {
         false
     }
+    fn overlay_preserves_panes(&self) -> bool {
+        false
+    }
     fn foreground(
         &mut self,
         _layout: &Layout,
@@ -344,7 +347,8 @@ pub fn render(
     let side = features.shows(Slot::Sidebar);
     let panel_open = features.shows(Slot::Panel);
     let overlay = features.shows(Slot::Overlay);
-    let rail = if side && !overlay {
+    let show_panes = !overlay || features.overlay_preserves_panes();
+    let rail = if side && show_panes {
         features.size(Slot::Sidebar, area)
     } else {
         0
@@ -355,7 +359,7 @@ pub fn render(
         area.width.saturating_sub(rail),
         area.height,
     );
-    let panel_width = if panel_open && !overlay {
+    let panel_width = if panel_open && show_panes {
         features.size(Slot::Panel, available).min(available.width)
     } else {
         0
@@ -472,7 +476,7 @@ pub fn render(
         false,
         &mut chrome,
     );
-    if !overlay {
+    if show_panes {
         for (slot, focused) in [
             (Slot::Sidebar, state.focus == Focus::Sidebar),
             (Slot::Panel, state.focus == Focus::Panel),
@@ -493,7 +497,8 @@ pub fn render(
         if !sidebar.is_empty() && layout.panel.is_empty() {
             fade_unfocused(buf, area, &layout, state.focus, palette);
         }
-    } else {
+    }
+    if overlay {
         cursor = features.paint(Slot::Overlay, area, buf, &mut hits, palette);
     }
     hits.commit_frame();

@@ -109,6 +109,12 @@ impl Features for PromptView<'_> {
             _ => false,
         }
     }
+    fn overlay_preserves_panes(&self) -> bool {
+        self.runtime
+            .dialogs
+            .top()
+            .is_some_and(|modal| modal.id == navigator::modal::SIDEBAR_MENU_ID)
+    }
     fn foreground(
         &mut self,
         layout: &shell::layout::Layout,
@@ -116,6 +122,19 @@ impl Features for PromptView<'_> {
         hits: &mut HitMap,
         palette: &dyn Palette,
     ) -> Option<Position> {
+        let rail = layout.area(Slot::Sidebar);
+        let columns = Some((rail.x, rail.width));
+        if self.runtime.dialogs.top().is_some_and(|modal| {
+            modal.id == navigator::modal::SIDEBAR_MENU_ID && modal.columns != columns
+        }) {
+            dialogs::update(
+                &mut self.runtime.dialogs,
+                dialogs::DialogsMsg::SetColumns {
+                    id: navigator::modal::SIDEBAR_MENU_ID.into(),
+                    columns,
+                },
+            );
+        }
         let cursor = self
             .runtime
             .paint_layers(self.app, layout, buf, hits, palette, self.now_ms);

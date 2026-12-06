@@ -28,6 +28,7 @@ use super::{
 
 pub const BROWSER_ID: &str = "navigator/browser";
 pub const METRICS_ID: &str = "navigator/metrics";
+pub const SIDEBAR_MENU_ID: &str = "navigator/sidebar-menu";
 
 fn inner(layout: Layout) -> Rect {
     Rect::new(
@@ -217,6 +218,7 @@ pub enum Intent {
         session: String,
     },
     Help(Vec<MenuItem>),
+    SidebarMenu,
     SearchProject,
     SearchGroups,
     ImportPlace {
@@ -246,6 +248,9 @@ pub enum Outcome {
     },
     Show(Box<Request>),
     Command(menu::Command),
+    SidebarKey(KeyCode),
+    SidebarHide,
+    SidebarFocusChat,
     Export {
         session: String,
         format: ExportFormat,
@@ -488,6 +493,69 @@ pub fn help(items: Vec<MenuItem>) -> Request {
     );
     Request {
         intent: Intent::Help(items),
+        modal,
+    }
+}
+
+pub fn sidebar_menu(area: Rect, anchor: u16) -> Request {
+    let rows = [
+        ("open", "Enter", "Open the row"),
+        ("n", "n", "Start a session here"),
+        ("y", "y", "Copy the session id"),
+        ("G", "G", "Create a group"),
+        ("a", "a", "Add a project"),
+        ("p", "p", "Use the project"),
+        ("F", "F", "Change the project folder"),
+        ("s", "s", "Open settings for the row"),
+        (" ", "Space", "Select or clear a session or project"),
+        ("m", "m", "Move sessions to a group"),
+        ("u", "u", "Take sessions out of a group"),
+        ("d", "d", "Show session details"),
+        ("e", "e", "Export the session to a file"),
+        ("i", "i", "Import a session from a snapshot"),
+        ("f", "f", "Star or unstar a session"),
+        ("R", "R", "Rename the row"),
+        ("c", "c", "Change the group colour"),
+        ("A", "A", "Archive or restore the row"),
+        ("v", "v", "Show or hide archived sessions"),
+        ("V", "V", "Show or hide archived groups"),
+        ("D", "D", "Delete the row"),
+        ("N", "N", "Rename the session's group"),
+        ("S", "S", "Open the session's group settings"),
+        ("H", "H", "Archive or restore the session's group"),
+        ("X", "X", "Delete the session's group"),
+        ("+", "+", "Add a group, session or project here"),
+        ("/", "/", "Search sessions"),
+        ("r", "r", "Reload projects"),
+        ("?", "C-h / ?", "Open this menu"),
+        ("back", "Esc · Tab", "Return to the chat"),
+        ("areas", "C-o", "Move to the next area"),
+        ("hide", "C-x b w", "Hide the sidebar"),
+        ("rows", "↑ ↓ · C-p C-n", "Move between rows"),
+        ("fold", "← →", "Fold or unfold the row"),
+        ("jump", "PgUp PgDn · Home End", "Jump a page or to an end"),
+    ];
+    let mut modal = picker(
+        SIDEBAR_MENU_ID,
+        "Sidebar menu",
+        rows.into_iter()
+            .map(|(id, hint, label)| Item {
+                key: (id.len() == 1).then(|| id.as_bytes()[0] as char),
+                hint: Some(hint.into()),
+                ..item(id, label)
+            })
+            .collect(),
+        PickerOptions {
+            min_width: 64,
+            ..content("run")
+        },
+    );
+    modal.columns = Some((area.x, area.width));
+    modal.host.region = Some(dialogs::Region {
+        anchor_row: Some(anchor),
+    });
+    Request {
+        intent: Intent::SidebarMenu,
         modal,
     }
 }
@@ -760,6 +828,18 @@ pub fn finish(intent: Intent, result: DialogResult) -> Vec<Outcome> {
             .map(Outcome::Command)
             .into_iter()
             .collect(),
+        (Intent::SidebarMenu, DialogResult::Item(item)) => match item.id.as_str() {
+            Some("open") => vec![Outcome::SidebarKey(KeyCode::Enter)],
+            Some("back") => vec![Outcome::SidebarKey(KeyCode::Esc)],
+            Some("areas") => vec![Outcome::SidebarFocusChat],
+            Some("hide") => vec![Outcome::SidebarHide],
+            _ => item
+                .key
+                .filter(|&key| key != '?')
+                .map(|key| Outcome::SidebarKey(KeyCode::Char(key)))
+                .into_iter()
+                .collect(),
+        },
         (Intent::SearchProject, DialogResult::Item(item)) => {
             vec![Outcome::SearchProject(item.id.as_str().map(str::to_owned))]
         }

@@ -774,8 +774,19 @@ fn pointer(state: &mut NavigatorState, pointer: MouseEvent, area: Rect) -> Vec<E
             }
             match (button, hit) {
                 (MouseButton::Right, Hit::Row(_)) => {
-                    if focused_entry(state).is_some_and(|r| !row_menu_items(state, &r).is_empty()) {
-                        return help(state);
+                    if focused_entry(state).is_some_and(|row| {
+                        matches!(
+                            row.kind,
+                            RowKind::Project
+                                | RowKind::Group { .. }
+                                | RowKind::Section(_)
+                                | RowKind::Session { .. }
+                        )
+                    }) {
+                        return vec![Effect::SidebarMenu {
+                            area,
+                            anchor: pointer.row,
+                        }];
                     }
                 }
                 (MouseButton::Left, Hit::Help) => return help(state),
