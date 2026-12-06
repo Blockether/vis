@@ -142,6 +142,21 @@ impl Pane {
         }
     }
 
+    /// Whether a live pane has a frame that depends on the clock.
+    pub(crate) fn animates(&self, now: i64) -> bool {
+        fn moving_nodes(pane: &Pane, nodes: &Value) -> bool {
+            items(nodes).iter().any(|node| match text(&node["type"]) {
+                "spinner" => flag(&node["is_active"]),
+                "canvas" => canvas_map::has_motion(node),
+                "collapsible" if !pane.disclosure(node) => false,
+                _ => moving_nodes(pane, &node["children"]),
+            })
+        }
+        !self.minimized
+            && self.settlement.is_none()
+            && (self.scene_is_moving(now) || moving_nodes(self, &self.view["nodes"]))
+    }
+
     pub fn scene_is_moving(&self, now: i64) -> bool {
         !self.minimized
             && self.settlement.is_none()

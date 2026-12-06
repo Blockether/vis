@@ -127,7 +127,7 @@ impl Features for PromptView<'_> {
                     &state.panes,
                     &state.panel,
                     palette,
-                    state.now_ms,
+                    self.now_ms as i64,
                 );
                 shell::layers::apply_live_paint(state, hits, painted);
                 None
