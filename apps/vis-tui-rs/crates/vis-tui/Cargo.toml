@@ -32,15 +32,20 @@ vis-tui-width.workspace = true
 vis-tui-text.workspace = true
 vis-tui-syntax.workspace = true
 vis-tui-mermaid.workspace = true
-time.workspace = true
+time = { workspace = true, features = ["parsing"] }
 sha2.workspace = true
+cpal.workspace = true
+symphonia.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
 zip.workspace = true
 
 [dev-dependencies]
+tiny_http.workspace = true
 vis-tui-grid.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-rustix.workspace = true
+rustix = { workspace = true, features = ["process"] }
 
 [target.'cfg(unix)'.dev-dependencies]
 portable-pty.workspace = true

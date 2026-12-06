@@ -3,9 +3,13 @@
 mod client;
 pub mod composer;
 pub mod events;
+pub mod navigator;
 mod session_state;
 pub mod settings;
 pub mod target;
+mod voice;
+
+pub use voice::{VoiceDirection, VoiceOptions};
 
 pub mod model {
     //! Projections of the startup route schemas. Unused response fields are ignored.

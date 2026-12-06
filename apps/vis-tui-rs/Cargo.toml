@@ -46,6 +46,9 @@ ab_glyph = "0.2.32"
 similar = "3.2.1"
 time = { version = "0.3.55", features = ["parsing", "formatting", "macros"] }
 sha2 = "0.11.0"
+cpal = "0.18.2"
+symphonia = { version = "0.6.1", default-features = false, features = ["aiff", "pcm", "wav"] }
+tokio-util = { version = "0.7.20", features = ["io"] }
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 vis-tui-grid = { path = "crates/vis-tui-grid" }
