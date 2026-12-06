@@ -410,7 +410,7 @@ pub async fn run(
 async fn open_session(client: &Client, id: &str, messages: &mpsc::Sender<Message>) -> bool {
     let message = match client.session_detail(id).await {
         Ok((session, mut data)) => {
-            if data.get("workspace").is_none()
+            if !data["resume"]["workspace"]["root"].is_string()
                 && let Ok(workspace) = client.session_workspace(&session.id).await
             {
                 data["workspace"] = workspace;
@@ -671,6 +671,17 @@ async fn read_or_write(
         SessionRequest::CancelCurrent { owner_key, .. } => {
             retry_cancel(|| client.state_cancel_current(id, owner_key)).await
         }
+        SessionRequest::Workspace { .. } => client.session_workspace(id).await,
+        SessionRequest::ProbeOwnedTurn { owner_key, .. } => {
+            let answer = client.state_turns(id).await?;
+            Ok(answer["turns"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|row| row["idempotency_key"] == owner_key.as_str())
+                .cloned()
+                .unwrap_or_default())
+        }
         SessionRequest::CancelTask { id: task_id, .. } => {
             client.cancel_background_task(id, task_id).await
         }
@@ -723,10 +734,20 @@ async fn retry_cancel<F: Future<Output = Result<Value, Error>>>(
     for delay in [200, 400] {
         match send().await {
             Err(Error::Transport { .. }) => tokio::time::sleep(Duration::from_millis(delay)).await,
-            result => return result,
+            result => return cancel_response(result),
         }
     }
-    send().await
+    cancel_response(send().await)
+}
+
+fn cancel_response(result: Result<Value, Error>) -> Result<Value, Error> {
+    match result {
+        Err(Error::Status { code, .. }) => {
+            Ok(json!({"cancel_error": code.unwrap_or_else(|| "gateway-error".into())}))
+        }
+        Err(Error::Transport { .. }) => Ok(json!({"cancel_error": "gateway-unreachable"})),
+        result => result,
+    }
 }
 
 async fn read_fleet_app(client: &Client, id: &str, held: Option<&Value>) -> Option<Value> {

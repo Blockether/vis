@@ -144,7 +144,7 @@ pub enum Mutation {
     },
 }
 
-const READ_TIMEOUT: Duration = Duration::from_secs(10);
+const READ_TIMEOUT: Duration = crate::client::READ_WAIT;
 const WRITE_TIMEOUT: Duration = Duration::from_secs(120);
 
 fn param(req: RequestBuilder, name: &str, values: &[String]) -> RequestBuilder {

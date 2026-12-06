@@ -140,7 +140,6 @@ pub enum SessionRequest {
     },
     Submit {
         row: Box<QueueRow>,
-        attempt: u8,
     },
     Queue(QueueCommand),
     Cancel {
@@ -156,6 +155,13 @@ pub enum SessionRequest {
         before: Value,
     },
     CancelDetached,
+    ProbeOwnedTurn {
+        owner_key: String,
+        generation: u64,
+    },
+    Workspace {
+        before: Value,
+    },
     DrainIdle,
     Turn {
         turn_id: String,

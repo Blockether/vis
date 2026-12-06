@@ -15,7 +15,7 @@ use tokio::sync::OnceCell;
 const ETAG_CACHE_LIMIT: usize = 64;
 
 const HEALTH_WAIT: Duration = Duration::from_secs(3);
-pub(crate) const READ_WAIT: Duration = Duration::from_secs(5);
+pub(crate) const READ_WAIT: Duration = Duration::from_secs(30);
 pub(crate) const COLD_WAIT: Duration = Duration::from_secs(120);
 
 #[derive(Debug, thiserror::Error)]
@@ -56,6 +56,7 @@ pub struct Client {
     lease: OnceCell<String>,
     etags: Mutex<HashMap<Url, (HeaderValue, Value)>>,
     capabilities: OnceCell<Value>,
+    unanswered_creates: Mutex<HashMap<String, Value>>,
 }
 
 impl Client {
@@ -76,6 +77,7 @@ impl Client {
             lease: OnceCell::new(),
             etags: Mutex::default(),
             capabilities: OnceCell::new(),
+            unanswered_creates: Mutex::default(),
         };
         client.health().await?;
         client.ensure_lease().await?;
@@ -306,10 +308,30 @@ impl Client {
         &self,
         body: &SessionCreateRequest,
     ) -> Result<SessionCreated, Error> {
+        let mut body = serde_json::to_value(body).map_err(|_| Error::Decode)?;
+        let proposed = body
+            .as_object_mut()
+            .and_then(|object| object.remove("idempotency_key"));
+        let options = body.to_string();
+        let held = self
+            .unanswered_creates
+            .lock()
+            .map_err(|_| Error::Decode)?
+            .remove(&options);
+        if let Some(key) = held.or(proposed) {
+            body["idempotency_key"] = key;
+        }
         let req = self
             .request(Method::POST, "/v1/sessions?include=resume")
-            .json(body);
-        self.json(req, COLD_WAIT).await
+            .json(&body);
+        let result = self.json(req, COLD_WAIT).await;
+        if result.is_err()
+            && !body["idempotency_key"].is_null()
+            && let Ok(mut unanswered) = self.unanswered_creates.lock()
+        {
+            unanswered.insert(options, body["idempotency_key"].clone());
+        }
+        result
     }
 
     pub async fn capabilities(&self) -> Result<Value, Error> {
@@ -320,8 +342,20 @@ impl Client {
     }
 
     pub async fn runtimes(&self) -> Result<RuntimeList, Error> {
-        self.json(self.request(Method::GET, "/v1/runtimes"), READ_WAIT)
+        match self
+            .json::<RuntimeList>(self.request(Method::GET, "/v1/runtimes"), READ_WAIT)
             .await
+        {
+            Ok(mut catalog) => {
+                catalog.runtimes.retain(|runtime| runtime.available);
+                Ok(catalog)
+            }
+            Err(Error::Status {
+                status: StatusCode::NOT_FOUND,
+                ..
+            }) => Ok(RuntimeList { runtimes: vec![] }),
+            Err(error) => Err(error),
+        }
     }
 }
 

@@ -26,8 +26,8 @@ uses identity compression. Explicit remote targets do not read the local token.
 Rust sends the registered lease in `X-Vis-Client-Id`, as the contract requires.
 Both use JSON accept except on SSE, where they ask for `text/event-stream`.
 
-Rust does not retry general HTTP writes at the transport boundary. It uses shorter
-per-call waits on many ordinary requests than the reference's 30-second default.
+Rust does not retry general HTTP writes at the transport boundary. The shared
+read wait is 30 seconds; some feature routes still use their own waits.
 The Rust transport never prints raw transport exception text. Ordinary HTTP errors
 prefer the server's top-level `message`, then `error.message`, then `gateway HTTP
 <status>`. Auth submissions and form answers use fixed failure text in Rust. Error
@@ -42,10 +42,10 @@ or a session notice; silent best-effort reads and writes are called out below.
 | POST `/v1/clients` | `client.clj:368` | `client.rs:247` | Lease body matches; Rust also sends `X-Vis-Client-Id` on later calls, as required by the contract. |
 | DELETE `/v1/clients/:cid` | `client.clj:294` | `client.rs:273` | Both ignore failure on shutdown. Rust waits at most two seconds in the network task. |
 | GET `/v1/capabilities` | `client.clj:452` | `client.rs`, `network.rs`, `shell/attachments.rs` | C-x a a reads and holds successful capabilities, filters the Attach Files list and checks selection against the advertised limits (`screen.clj:3333–3338`, `:3394–3425`). Paste/drop remains a separate input path. |
-| GET `/v1/runtimes` | `client.clj:617` | `client.rs:318` | Reference treats a 404 as no catalog and filters out unavailable runtimes. Rust returns the HTTP error and the unfiltered catalog at this call site. |
+| GET `/v1/runtimes` | `client.clj:617` | `client.rs:318` | Treat a 404 as an empty catalog. Omit unavailable runtimes. |
 | GET `/v1/events` | `client.clj:1978`, `client.clj:2393`, `client.clj:2530` | `events.rs:119` | See [Stream differences](#stream-differences). |
 | GET `/v1/sessions` | `client.clj:729`, `client.clj:742` | `navigator.rs:202` | Rust revalidates the page using an ETag. Its window query has no `id_prefix`; startup prefix resolution only searches the returned first window. |
-| POST `/v1/sessions` | `client.clj:627` | `client.rs:303` | Both send an idempotency key and use a cold timeout. Rust always asks for `include=resume`; a later manual retry does not reuse an unanswered create key. |
+| POST `/v1/sessions` | `client.clj:627` | `client.rs` | Use the cold timeout. A repeated create with the same options reuses an unanswered key once (`client.clj:627–651`). Rust always asks to include resume. |
 | GET `/v1/sessions/actions/search` | `client.clj:789` | `navigator.rs:219` | Rust sends `q`, `limit` and available scope filters. The startup read does not send `channel=tui` and filters its first 50 rows locally. |
 | POST `/v1/sessions/actions/import` | `client.clj:2173` | `navigator.rs:368` | Root, group and retry key are query values; sends `application/octet-stream`. Rust accepts buffered bytes rather than streaming from a file. |
 | GET `/v1/sessions/:sid` | `client.clj:688` | `session_state.rs:221` | Rust requests `include=resume` when opening a tab, and uses the returned cursor. |
@@ -54,7 +54,7 @@ or a session notice; silent best-effort reads and writes are called out below.
 | PUT `/v1/sessions/:sid/group` | `client.clj:1013` | `navigator.rs:330` | Sends nullable `group_id` as JSON. |
 | PUT `/v1/sessions/:sid/read` | `client.clj:1019` | `session_state.rs:386` | Sends `{}`. Rust ignores the read receipt and any error in the background task. |
 | POST `/v1/sessions/:sid/release` | `client.clj:1026` | `session_state.rs:396` | No request body. Rust ignores release failures on close. |
-| GET `/v1/sessions/:sid/workspace` | `client.clj:1419` | `session_state.rs:52`, `network.rs:309` | Reads the workspace if the session answer has none, before opening the tab (`screen.clj:11919` and `:7590`). Keeps canonical workspace data for the tab; read failure does not stop opening. |
+| GET `/v1/sessions/:sid/workspace` | `client.clj:1419` | `session_state.rs`, `network.rs`, `state/session.rs` | Use the resume workspace or get it before opening the tab. Read again at turn end with an unchanged-row guard (`screen.clj:11919`, `state.clj:2832–2844`, `:8256–8261`). |
 | GET `/v1/sessions/:sid/usage` | `client.clj:441` | `navigator.rs:258` | Both request usage on demand. Rust hands the response and error to the navigator instead of the reference phase wrapper. |
 | GET `/v1/sessions/:sid/forks` | `client.clj:1424` | `navigator.rs:257` | Rust keeps the wire turn rows. The fork UI assigns the displayed position. |
 | POST `/v1/sessions/:sid/forks` | `client.clj:1439` | `navigator.rs:336` | Sends `through_turn_id` only for a partial fork; opens the returned session. |
@@ -75,11 +75,11 @@ or a session notice; silent best-effort reads and writes are called out below.
 | GET `/v1/sessions/:sid/seq` | `client.clj:1958` | `client.rs:298` | Rust can read the sequence; the startup reader uses the resume cursor from the session detail instead. |
 | GET `/v1/sessions/:sid/events-since` | `client.clj:1960` | `session_state.rs:263` | Sends `snapshot=true` and takes the first event for repair. |
 | GET `/v1/sessions/:sid/turns` | `client.clj:1049`, `client.clj:1044` | `session_state.rs:256` | Uses `status=queued` for the queue mirror. Detached cancel uses an unfiltered read and selects a running or streaming turn by ID. It does not show a notification, as in the reference. |
-| POST `/v1/sessions/:sid/turns` | `client.clj:1450` | `session_state.rs:312` | Rust sends the queue/draft projection and stable correlation key. Its reducer retries a failed submit with the same key; its generic failure notice does not preserve all reference errors. |
+| POST `/v1/sessions/:sid/turns` | `client.clj:1450` | `session_state.rs`, `state/session.rs` | Send one submit with a stable key. Preserve the gateway failure text instead of retrying a refused submit (`client.clj:1450–1453`, `:2703–2716`; `state.clj:8282–8294`). Rust keeps an unaccepted draft and shows a notice, not an error block. |
 | GET `/v1/sessions/:sid/turns/:tid` | `client.clj:1038` | `session_state.rs:299` | Rust reads the stored turn for liveness/terminal repair. Owner long-poll and its 202/204 response variants are not used by either direct `get-turn` call. |
 | PATCH `/v1/sessions/:sid/turns/:tid` | `client.clj:1455`, `client.clj:1462` | `session_state.rs:336` | Sends either `deliver` or one-based `queue_position`. |
 | DELETE `/v1/sessions/:sid/turns/:tid` | `client.clj:1473` | `session_state.rs:328` | Deletes by turn ID; the reducer restores only the relevant draft or queue row. |
-| POST `/v1/sessions/:sid/turns/:tid/cancel` | `client.clj:1494` | `session_state.rs:320` | Retries transport failures at 200 and 400 ms. The current notice is the gateway text on HTTP errors; reference also branches on terminal error codes. |
+| POST `/v1/sessions/:sid/turns/:tid/cancel` | `client.clj:1494` | `session_state.rs`, `network.rs`, `state/session.rs` | Retry transport failures after 200 and 400 ms. A terminal refusal probes the turn; other failures keep the cancel pending for the 8-second self-heal (`state.clj:7222–7247`, `:7315–7338`, `:7375–7384`). No cancel toast. |
 | POST `/v1/sessions/:sid/cancel-current` | `client.clj:1498` | `session_state.rs:102` | Fallback for a turn ID that is not known yet. Sends only the locally owned submit key; never sends an ownerless request. |
 | POST `/v1/sessions/:sid/queue/send-now` | `client.clj:1467` | `session_state.rs:349` | No request body; gateway determines whether a row can be sent. |
 | POST `/v1/sessions/:sid/drain-queue` | `client.clj:1511` | `session_state.rs:94` | Best-effort on open of an idle session with queued rows. The stream delivers the new turn; a failed write leaves the backlog queued. |
@@ -98,7 +98,7 @@ or a session notice; silent best-effort reads and writes are called out below.
 | GET `/v1/sessions/:sid/turns/:tid/attachments/:aid` | `client.clj:1487` | `client/media.rs:33` | Rust accepts 206; reference direct byte read returns data on 200 only. See the iteration download row. |
 | GET `/v1/sessions/:sid/tasks/:task-id` | `client.clj:2136` | `session_state.rs:108`, `network.rs`, `state/session.rs` | After a cancel refusal the task dock reads the task, reconciles only an unchanged row, and waits for SSE on acceptance (`state.clj:4229–4272`). |
 | GET `/v1/sessions/:sid/tasks/:task-id/log` | `client.clj:2131` | `session_state.rs:173` | Reads the `lines` payload. Rust opens “Task output” and shows a generic request error on failure. |
-| POST `/v1/sessions/:sid/tasks/:task-id/cancel` | `client.clj:2126` | `session_state.rs:162` | No request body. Rust does not inspect a semantic stop refusal in the shell. |
+| POST `/v1/sessions/:sid/tasks/:task-id/cancel` | `client.clj:2126` | `session_state.rs:162` | No request body. A refusal or failed write triggers the task-state read; a successful receipt leaves settlement to SSE (`state.clj:4229–4272`). |
 | GET `/v1/sessions/:sid/suggest` | `client.clj:2722` | `composer.rs`, `network.rs`, `shell/attachments.rs` | Attach Files reads up to 1,000 ranked workspace files (`file_picker.clj:13–21`, `attachment_intake.clj:154–158`). The inline composer suggestions are separate. |
 | GET `/v1/fs` | `client.clj:2730` | `navigator.rs:255` | Sends `path`. The folder picker handles a missing listing as a read failure. |
 | POST `/v1/fs/actions/mkdir` | `client.clj:2737` | `navigator.rs:343` | Sends `path` and `name`. |
@@ -215,7 +215,7 @@ or a session notice; silent best-effort reads and writes are called out below.
 | `view.patch` | `chat.clj:1523` | `ingress.rs:195`, `apps/fleet.rs:109` | Applies contiguous fleet app patches or marks the stored app behind, as in `state.clj:4704`. Session live patching is separate. |
 | `speech.job` | `client.clj:2241` | `voice.rs:94` | Handles `speech.job` on the separate job stream; an elided frame requests the stored job. |
 | `voice.job` | `client.clj:2241` | `voice.rs:94` | Handles `voice.job` on the separate job stream with the same repair rule. |
-| `gateway.connected` | `client.clj:2571` | `events.rs:139` | Local connection signal refreshes the fleet list. Rust does not refresh the global app list on connect. |
+| `gateway.connected` | `client.clj:2571` | `events.rs:139` | Fleet connection refreshes the session list and reads the global app list. The safety poll is separate. |
 | `gateway.disconnected` | `client.clj:2448` | `events.rs:75` | Local lost signal marks the team stream down; resume uses the last delivered cursor. |
 
 ## Stream differences
@@ -254,3 +254,22 @@ The wire crate uses canonical `gateway-answers.json`, `sdk-exchanges.json`,
 selected headers, error and replay behavior. They do not prove that every
 listed transport method has a UI caller or that every interaction has the same
 notice. Keep the table open until those callers and end-to-end cases are in place.
+
+### Fleet app replay
+
+The fleet world uses the recorded session world and the app view from the SDK
+exchange fixture. The three timed events open, patch, and close a global app.
+The scenario compares the footer count, app picker, changed button and final
+footer. Run from `apps/vis-tui-rs` after you build `vis-tui` and `tuidiff`:
+
+```sh
+export TUIDIFF_TIMING=1
+export TUIDIFF_WORLD=e2e/worlds/fleet-global-app.json
+export TUIDIFF_SCENARIO=e2e/scenarios/fleet-global-app.tuid
+out=$(mktemp -d)
+for theme in dark light; do
+  ./e2e/reference.sh session "$theme" "$out/ref-$theme"
+  ./e2e/candidate.sh session "$theme" "$out/rust-$theme"
+  target/debug/tuidiff compare "$out/ref-$theme" "$out/rust-$theme"
+done
+```

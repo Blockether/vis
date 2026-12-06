@@ -1255,3 +1255,59 @@ fn cancel_task_does_not_replace_a_newer_stream_row() {
     assert_eq!(session(&app).tasks.rows, [newer]);
     assert!(!session(&app).tasks.pending.contains("t1"));
 }
+
+#[test]
+fn terminal_cancel_refusal_probes_without_showing_an_error() {
+    let mut app = open();
+    push(
+        &mut app,
+        json!({"type":"turn.started", "turn_id":"t", "request":"Test"}),
+        0,
+    );
+    let cancel = request(&scoped(&mut app, SessionMsg::Cancel { now_ms: 1 }));
+    let failed = reply(
+        &mut app,
+        cancel.clone(),
+        Ok(json!({"cancel_error":"gateway-unreachable"})),
+        2,
+    );
+    assert!(failed.effects.is_empty());
+    assert!(session(&app).cancelling());
+    let retry = app.reduce(Message::Tick(8001));
+    assert!(matches!(request(&retry), SessionRequest::Cancel { .. }));
+    let refused = reply(
+        &mut app,
+        cancel,
+        Ok(json!({"cancel_error":"not-running"})),
+        8002,
+    );
+    assert!(matches!(
+        request(&refused),
+        SessionRequest::Turn {
+            purpose: TurnRead::Probe { .. },
+            ..
+        }
+    ));
+    assert!(!session(&app).cancelling());
+    assert!(session(&app).notice.is_none());
+}
+
+#[test]
+fn submit_refusal_does_not_repeat_the_write_or_hide_gateway_text() {
+    let mut app = open();
+    draft(&mut app, "send this");
+    let submit = request(&scoped(
+        &mut app,
+        SessionMsg::Submit {
+            client_id: "mine".into(),
+            now_ms: 1,
+        },
+    ));
+    let update = reply(&mut app, submit, Err("Check the selected model.".into()), 2);
+    assert!(update.effects.is_empty());
+    assert_eq!(
+        session(&app).notice.as_deref(),
+        Some("Check the selected model.")
+    );
+    assert_eq!(session(&app).draft.text, "send this");
+}

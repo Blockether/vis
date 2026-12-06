@@ -224,7 +224,7 @@ impl SessionState {
     fn send_queue(&self, commands: impl IntoIterator<Item = QueueCommand>, out: &mut Update) {
         for command in commands {
             let request = match command {
-                QueueCommand::Enqueue(row) => SessionRequest::Submit { row, attempt: 0 },
+                QueueCommand::Enqueue(row) => SessionRequest::Submit { row },
                 command => SessionRequest::Queue(command),
             };
             self.send(out, request);
@@ -233,7 +233,10 @@ impl SessionState {
 
     pub(crate) fn open(&mut self, data: Value, known_archived: bool, now: u64, out: &mut Update) {
         self.metadata(&data);
-        if let Some(workspace) = data.get("workspace") {
+        if let Some(workspace) = data["resume"]
+            .get("workspace")
+            .or_else(|| data.get("workspace"))
+        {
             self.workspace = workspace.clone();
         }
         if known_archived {
@@ -450,13 +453,7 @@ impl SessionState {
             };
             self.start_local(turn, now);
         }
-        self.send(
-            out,
-            SessionRequest::Submit {
-                row: Box::new(row),
-                attempt: 0,
-            },
-        );
+        self.send(out, SessionRequest::Submit { row: Box::new(row) });
     }
 
     fn is_command(&self, text: &str) -> bool {
@@ -848,6 +845,12 @@ impl SessionState {
                 self.commit_live_turn(settled, out);
             }
             self.text = TextBlocks::default();
+            self.send(
+                out,
+                SessionRequest::Workspace {
+                    before: self.workspace.clone(),
+                },
+            );
             if let Some(next) = self.deferred_starts.pop_front() {
                 self.start(next, now, out);
             }
@@ -1099,22 +1102,36 @@ impl SessionState {
                 i += 1;
             }
         }
-        if let Some(active) = &mut self.active_turn
-            && let Some(id) = active.turn.id.clone()
-        {
+        if let Some(active) = &mut self.active_turn {
             let generation = active.generation;
             if let Some(since) = active.cancelling_since_ms {
                 if now.saturating_sub(since) >= CANCEL_RETRY_MS {
                     active.cancelling_since_ms = Some(now);
-                    self.send(
-                        out,
-                        SessionRequest::Cancel {
-                            turn_id: id,
+                    let request = active
+                        .turn
+                        .id
+                        .clone()
+                        .map(|turn_id| SessionRequest::Cancel {
+                            turn_id,
                             generation,
-                        },
-                    );
+                        })
+                        .or_else(|| {
+                            active
+                                .turn
+                                .client_id
+                                .clone()
+                                .filter(|id| self.queue.owns(Some(id)))
+                                .map(|owner_key| SessionRequest::CancelCurrent {
+                                    owner_key,
+                                    generation,
+                                })
+                        });
+                    if let Some(request) = request {
+                        self.send(out, request);
+                    }
                 }
-            } else if now.saturating_sub(active.local_started_ms) >= PROBE_ARM_MS
+            } else if let Some(id) = active.turn.id.clone()
+                && now.saturating_sub(active.local_started_ms) >= PROBE_ARM_MS
                 && self
                     .last_stream_ms
                     .is_none_or(|last| now.saturating_sub(last) >= STREAM_SILENCE_MS)
@@ -1134,6 +1151,14 @@ impl SessionState {
         }
     }
 
+    fn refused_cancel(data: &Value) -> bool {
+        data["accepted"] == false
+            || matches!(
+                data["cancel_error"].as_str(),
+                Some("turn-not-found" | "not-running" | "no-running-turn")
+            )
+    }
+
     pub(crate) fn response(
         &mut self,
         request: SessionRequest,
@@ -1143,15 +1168,38 @@ impl SessionState {
     ) {
         match request {
             SessionRequest::Repair(base) => self.repair(base, result, now, out),
+            SessionRequest::Workspace { before } => {
+                if self.workspace == before
+                    && let Ok(workspace) = result
+                    && workspace["root"].is_string()
+                {
+                    self.workspace = workspace;
+                }
+            }
+            SessionRequest::ProbeOwnedTurn {
+                owner_key,
+                generation,
+            } => {
+                if self.active_turn.as_ref().is_some_and(|active| {
+                    active.generation == generation
+                        && active.turn.client_id.as_deref() == Some(&owner_key)
+                }) && let Ok(row) = result
+                    && let Some(
+                        status @ (TurnStatus::Completed
+                        | TurnStatus::Failed
+                        | TurnStatus::Cancelled),
+                    ) = TurnStatus::from_wire(&row["status"])
+                {
+                    self.terminal(Turn::from_wire(&row, status), now, out);
+                }
+            }
             SessionRequest::History { .. } => {
                 self.reading_older = false;
                 if let Ok(page) = result {
                     self.read_history(&page, true);
                 }
             }
-            SessionRequest::Submit { row, attempt } => {
-                self.submitted(*row, attempt, result, now, out)
-            }
+            SessionRequest::Submit { row } => self.submitted(*row, result, now, out),
             SessionRequest::Queue(command) => self.queue_response(command, result, now, out),
             SessionRequest::Cancel {
                 turn_id,
@@ -1172,11 +1220,10 @@ impl SessionState {
                             self.remember_deletes(&before, &commands);
                             self.send_queue(commands, out);
                         }
-                        Ok(data) if data["accepted"] == false => {
+                        Ok(data) if Self::refused_cancel(&data) => {
                             if let Some(active) = &mut self.active_turn {
                                 active.cancelling_since_ms = None;
                             }
-                            self.notice = Some("The turn could not be cancelled.".into());
                             self.send(
                                 out,
                                 SessionRequest::Turn {
@@ -1185,17 +1232,14 @@ impl SessionState {
                                 },
                             );
                         }
-                        Err(error) => {
-                            if let Some(active) = &mut self.active_turn {
-                                active.cancelling_since_ms = None;
-                            }
-                            self.notice = Some(error);
-                        }
                         _ => {}
                     }
                 }
             }
-            SessionRequest::CancelCurrent { generation, .. } => {
+            SessionRequest::CancelCurrent {
+                owner_key,
+                generation,
+            } => {
                 if let Some(active) = &mut self.active_turn
                     && active.generation == generation
                 {
@@ -1215,14 +1259,17 @@ impl SessionState {
                                 );
                             }
                         }
-                        result => {
+                        Ok(data) if Self::refused_cancel(&data) => {
                             active.cancelling_since_ms = None;
-                            self.notice = Some(
-                                result
-                                    .err()
-                                    .unwrap_or_else(|| "The turn could not be cancelled.".into()),
+                            self.send(
+                                out,
+                                SessionRequest::ProbeOwnedTurn {
+                                    owner_key,
+                                    generation,
+                                },
                             );
                         }
+                        _ => {}
                     }
                 }
             }
@@ -1336,7 +1383,6 @@ impl SessionState {
     fn submitted(
         &mut self,
         mut row: QueueRow,
-        attempt: u8,
         result: Result<Value, String>,
         now: u64,
         out: &mut Update,
@@ -1348,41 +1394,35 @@ impl SessionState {
             .active_turn
             .as_ref()
             .is_some_and(|a| a.turn.client_id.as_deref() == Some(&cid));
-        let Ok(mut data) = result else {
-            if self.queue.is_retracted(Some(&cid))
-                || self
-                    .turns
-                    .iter()
-                    .any(|t| t.client_id.as_deref() == Some(&cid))
-            {
+        let mut data = match result {
+            Ok(value) => value,
+            Err(error) => {
+                if self.queue.is_retracted(Some(&cid))
+                    || self
+                        .turns
+                        .iter()
+                        .any(|t| t.client_id.as_deref() == Some(&cid))
+                {
+                    return;
+                }
+                if direct {
+                    self.active_turn = None;
+                    if !self.draft.is_dirty() {
+                        self.draft = row.draft;
+                    } else {
+                        self.draft.append(row.draft);
+                    }
+                } else if let Some(found) = self
+                    .queue
+                    .rows
+                    .iter_mut()
+                    .find(|r| r.client_id.as_deref() == Some(&cid))
+                {
+                    found.awaiting_ack = false;
+                }
+                self.notice = Some(error);
                 return;
             }
-            if attempt < 2 {
-                self.send(
-                    out,
-                    SessionRequest::Submit {
-                        row: Box::new(row),
-                        attempt: attempt + 1,
-                    },
-                );
-            } else if direct {
-                self.active_turn = None;
-                if !self.draft.is_dirty() {
-                    self.draft = row.draft;
-                } else {
-                    self.draft.append(row.draft);
-                }
-                self.notice = Some("The gateway did not accept the message.".into());
-            } else if let Some(found) = self
-                .queue
-                .rows
-                .iter_mut()
-                .find(|r| r.client_id.as_deref() == Some(&cid))
-            {
-                found.awaiting_ack = false;
-                self.notice = Some("The message is still queued in this client.".into());
-            }
-            return;
         };
         if !data.is_object() {
             return;

@@ -286,6 +286,63 @@ async fn mock_calls(steps: Vec<Exchange>, run: impl AsyncFnOnce(Client)) {
 }
 
 #[tokio::test]
+async fn repeated_create_takes_the_unanswered_key_once() {
+    let mut recorded = Exchange::recorded("POST /v1/sessions", 0, "?include=resume");
+    let mut options = recorded.body.clone();
+    options["idempotency_key"] = json!("tui:first");
+    recorded.body = options.clone();
+    let answer = recorded.value();
+    let mut refusal = Exchange::json(
+        &recorded.request,
+        options.clone(),
+        &json!({"message":"Try again later."}),
+    );
+    refusal.status = 503;
+    let second_key = "tui:second";
+    options["idempotency_key"] = json!(second_key);
+    let next = Exchange::json(&recorded.request, options.clone(), &answer);
+    mock_calls(vec![refusal, recorded, next], async |client| {
+        let mut first = options.clone();
+        first["idempotency_key"] = json!("tui:first");
+        let first = serde_json::from_value(first).unwrap();
+        let second = serde_json::from_value(options).unwrap();
+        assert_eq!(
+            client.create_session(&first).await.unwrap_err().to_string(),
+            "Try again later."
+        );
+        assert_eq!(
+            client.create_session(&second).await.unwrap().id,
+            answer["id"]
+        );
+        assert_eq!(
+            client.create_session(&second).await.unwrap().id,
+            answer["id"]
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn runtimes_hides_unavailable_entries_and_accepts_a_missing_catalog() {
+    let mut catalog = answers()["GET /v1/runtimes"].clone();
+    let mut unavailable = catalog["runtimes"][0].clone();
+    unavailable["id"] = json!("unavailable");
+    unavailable["available"] = json!(false);
+    catalog["runtimes"]
+        .as_array_mut()
+        .unwrap()
+        .push(unavailable);
+    let listed = Exchange::json("GET /v1/runtimes", Value::Null, &catalog);
+    let mut missing = Exchange::json("GET /v1/runtimes", Value::Null, &json!({}));
+    missing.status = 404;
+    mock_calls(vec![listed, missing], async |client| {
+        assert_eq!(client.runtimes().await.unwrap().runtimes.len(), 1);
+        assert!(client.runtimes().await.unwrap().runtimes.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn refresh_revalidates_windows_by_full_url() {
     let a = "/v1/projects/overview?dirty=one%2Ctwo";
     let b = "/v1/projects/overview?dirty=three";
