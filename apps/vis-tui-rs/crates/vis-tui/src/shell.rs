@@ -189,7 +189,13 @@ pub fn update(state: &mut ShellState, message: ShellMsg) -> Vec<Effect> {
                 state.pointer_press = None;
                 if let Some(region) = state.frame.hits.hit(pos) {
                     if mouse.kind == MouseEventKind::Down(left) {
-                        if !region.enabled {
+                        // The reference handles table rows only on an unpaired release.
+                        if !region.enabled
+                            || matches!(
+                                region.action,
+                                Action::Transcript(crate::transcript::Target::Table { .. })
+                            )
+                        {
                             state.pointer_press = Some(PointerPress::Activated);
                         } else if on_transcript_release(&region.action) {
                             state.pointer_press = Some(PointerPress::TranscriptControl(

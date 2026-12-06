@@ -454,6 +454,18 @@ impl Runtime {
                 TranscriptEffect::OpenLink { url, .. } | TranscriptEffect::OpenPath(url) => {
                     input.requests.push(Feature::OpenTarget(url))
                 }
+                TranscriptEffect::OpenTable { title, csv } => {
+                    if !self.dialogs.is_active() {
+                        dialogs::update(
+                            &mut self.dialogs,
+                            DialogsMsg::Open(Modal::new(
+                                "transcript-table",
+                                title.as_ref(),
+                                Dialog::Table(dialogs::Table::from_csv(&csv)),
+                            )),
+                        );
+                    }
+                }
                 TranscriptEffect::Fork { session, turn } => input.requests.push(Feature::Mutate(
                     vis_tui_wire::navigator::Mutation::ForkSession {
                         id: session,

@@ -201,6 +201,10 @@ pub enum Target {
         user: bool,
     },
     Path(String),
+    Table {
+        title: Arc<str>,
+        csv: Arc<str>,
+    },
     ActivityPage {
         id: String,
         after: u64,
@@ -278,6 +282,10 @@ pub enum Effect {
         user: bool,
     },
     OpenPath(String),
+    OpenTable {
+        title: Arc<str>,
+        csv: Arc<str>,
+    },
     ReadActivity {
         id: String,
         after: u64,
@@ -767,6 +775,7 @@ pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
             }
             Target::Link { url, user } => effects.push(Effect::OpenLink { url, user }),
             Target::Path(path) => effects.push(Effect::OpenPath(path)),
+            Target::Table { title, csv } => effects.push(Effect::OpenTable { title, csv }),
             Target::ActivityPage {
                 id,
                 after,

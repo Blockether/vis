@@ -4,7 +4,7 @@ use ratatui::{
     style::{Color, Modifier},
 };
 use vis_tui_text::{Style, StyledRun, graphemes, width};
-use vis_tui_theme::Palette;
+use vis_tui_theme::{Palette, mix_color};
 
 use super::Target;
 
@@ -106,14 +106,22 @@ impl<'a> Painter<'a> {
     }
 
     pub fn put(&mut self, col: usize, row: usize, text: &str, style: Style) {
-        self.put_colors(
-            col,
-            row,
-            text,
-            self.palette.color(style.fg).unwrap_or(Color::Reset),
-            self.palette.color(style.bg).unwrap_or(Color::Reset),
-            style,
-        );
+        let color = |role| self.palette.color(role).unwrap_or(Color::Reset);
+        let (fg, bg) = match style.bg {
+            "table-head-band" => {
+                let bg = self.palette.table_head_bg(color(CODE.bg));
+                let ink = self.palette.contrast_ink(bg);
+                let fg = if style.fg == "table-head-rule" {
+                    mix_color(bg, ink, 0.55)
+                } else {
+                    ink
+                };
+                (fg, bg)
+            }
+            "table-zebra-band" => (color(style.fg), self.palette.zebra_bg(color(CODE.bg))),
+            _ => (color(style.fg), color(style.bg)),
+        };
+        self.put_colors(col, row, text, fg, bg, style);
     }
 
     pub fn put_colors(
