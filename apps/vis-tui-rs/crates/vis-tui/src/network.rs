@@ -756,7 +756,7 @@ fn queue_delete_result(result: Result<Value, Error>) -> Result<Value, Error> {
 #[cfg(test)]
 #[test]
 fn a_cancelled_or_started_queue_row_does_not_return_to_the_editor_twice() {
-    let reply = |status| Error::Status {
+    let reply = |status: u16| Error::Status {
         status: status.try_into().unwrap(),
         code: None,
         message: String::new(),
