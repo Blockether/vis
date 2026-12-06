@@ -8,7 +8,7 @@ wait-text "Move session to group" 15000
 keys Down Enter
 wait-text "Moved session to group" 15000
 snap row-grouped
-sleep 1800
+wait-gone "Moved session to group" 15000
 keys M-S-Down
 wait-text "Project: All projects" 15000
 keys C-b
@@ -23,6 +23,12 @@ keys Down Enter
 wait-text "Moved session to project" 15000
 wait-text "Project: Second project" 15000
 wait-text "No messages yet." 15000
-sleep 1600
+# The reference holds notices while the session picker owns the screen.
+keys Esc
+wait-gone "Project: All projects" 15000
+wait-gone "Moved session to project" 15000
+keys M-S-Down
+wait-text "Project: Second project" 15000
+wait-text "No messages yet." 15000
 wait-idle 500
 snap row-project-moved
