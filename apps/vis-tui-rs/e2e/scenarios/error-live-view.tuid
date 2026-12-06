@@ -8,7 +8,7 @@ keys Enter
 wait-text "Checking inline Activity rendering" 15000
 sleep 500
 snap viewer
-mouse click 18 101
+mouse click 15 101
 wait-text "Search Output" 12000
 keys "sample"
 keys Enter
