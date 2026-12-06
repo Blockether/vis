@@ -8,10 +8,11 @@ use vis_tui_wire::{
 use crate::{
     agent_team::notifications::{Level, Notice},
     navigator::{
+        NavigatorMsg,
         menu::{Dialog, ImportPlace, Target, Verb},
         modal,
     },
-    network::{Feature, FeatureReply},
+    network::Feature,
     state::{App, Message, SessionMsg},
 };
 
@@ -247,7 +248,7 @@ impl Runtime {
         let ReadReply { read, data, group } = match reply {
             Reply::Read(reply) => reply,
             Reply::Mutated(mutation, result) => {
-                return self.palette_mutated(app, mutation, result, now);
+                return self.palette_mutated(mutation, result, now);
             }
             Reply::ImportGroups {
                 path,
@@ -271,7 +272,7 @@ impl Runtime {
                     Ok(imported) => {
                         if self.navigator.open {
                             input.merge(self.navigator_input(
-                                crate::navigator::NavigatorMsg::RefreshImportedProject {
+                                NavigatorMsg::RefreshImportedProject {
                                     project: imported.project,
                                     height: self.dialogs.area.height,
                                 },
@@ -345,7 +346,6 @@ impl Runtime {
 
     fn palette_mutated(
         &mut self,
-        app: &App,
         mutation: Mutation,
         result: Result<serde_json::Value, Error>,
         now: u64,
@@ -460,7 +460,11 @@ impl Runtime {
                 },
             );
         }
-        let mut input = self.feature_reply(app, FeatureReply::Mutated(mutation, Ok(value)), now);
+        let mut input = self.navigator_input(NavigatorMsg::Mutation(
+            mutation,
+            Ok(value),
+            self.dialogs.area.height,
+        ));
         input.messages.extend(metadata);
         input
     }

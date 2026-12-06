@@ -92,7 +92,7 @@ mod unix {
                 if let Some(event) = self.decoder.output.pop_front() {
                     return Ok(Some(event));
                 }
-                let escaping = self.decoder.bytes == b"\x1b";
+                let escaping = matches!(self.decoder.bytes.as_slice(), b"\x1b" | b"\x1b\x1b");
                 tokio::select! {
                     _ = self.resize.recv() => {
                         let (w,h) = crossterm::terminal::size()?;
@@ -229,6 +229,16 @@ mod unix {
             };
         }
         match b[1] {
+            // A standalone Escape can arrive just before a terminal sequence.
+            // Wait for its introducer before consuming the second Escape as Alt-Escape.
+            0x1b if b.len() == 2 && !flush_escape => (0, None),
+            0x1b if matches!(
+                b.get(2),
+                Some(b'[' | b'O' | b']' | b'P' | b'_' | b'^' | b'X')
+            ) =>
+            {
+                (1, event(key(KeyCode::Esc, KeyModifiers::NONE)))
+            }
             b']' | b'P' | b'_' | b'^' | b'X' => {
                 let end = b[2..].iter().enumerate().find_map(|(i, &v)| {
                     if v == 0x07 && b[1] == b']' {
@@ -654,6 +664,23 @@ mod unix {
                         modifiers: KeyModifiers::NONE
                     })),
                     InputEvent::Terminal(key(KeyCode::Char('中'), KeyModifiers::NONE)),
+                ]
+            );
+        }
+
+        #[test]
+        fn an_escape_key_before_a_split_color_report_keeps_both_events() {
+            let mut d = Decoder::default();
+            d.bytes.extend(b"\x1b\x1b");
+            d.parse(false);
+            assert!(d.output.is_empty());
+            d.bytes.extend(b"]11;rgb:f/f/f\x1b\\");
+            d.parse(false);
+            assert_eq!(
+                d.output.into_iter().collect::<Vec<_>>(),
+                [
+                    InputEvent::Terminal(key(KeyCode::Esc, KeyModifiers::NONE)),
+                    InputEvent::Scheme(Report::Background(Scheme::Light)),
                 ]
             );
         }
