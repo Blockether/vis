@@ -4,6 +4,8 @@ pub mod agent_team;
 pub mod cli;
 pub mod composer;
 pub mod diagnostic;
+pub mod dialogs;
+pub mod media;
 pub mod navigator;
 pub mod network;
 pub mod shell;

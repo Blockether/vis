@@ -3,6 +3,8 @@
 pub mod compose;
 pub mod footer;
 pub mod header;
+pub mod help;
+pub mod runtime;
 pub mod hit;
 pub mod layout;
 pub mod paint;

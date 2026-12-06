@@ -1,0 +1,469 @@
+//! Foreground feature state and input adapters.
+
+use std::collections::BTreeMap;
+
+use crossterm::event::{
+    Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
+use ratatui::layout::{Position, Rect};
+use serde_json::Value;
+
+use super::{compose::Prompt, hit::Action};
+use crate::{
+    agent_team::{
+        self, AgentTeamMsg, AgentTeamState, Chords, TeamInput,
+        background::{self, Background},
+        dock,
+        model::{self, Agent, TeamClock},
+    },
+    composer::keymap::{Action as Command, Group},
+    dialogs::{self, Dialog, DialogsMsg, DialogsState, Key, Modal, Painted, Pointer},
+    media::{self, MediaMsg, MediaState, artifact_inspector::InspectorMsg},
+    state::{App, Message, SessionMsg},
+    transcript::{self, Effect as TranscriptEffect, FindAction, TranscriptMsg, TranscriptState},
+};
+
+#[derive(Default)]
+pub struct Runtime {
+    pub prompt: Prompt,
+    pub dialogs: DialogsState,
+    pub painted: Painted,
+    pub help_scroll: usize,
+    pub help_max: usize,
+    pub help_prefix: bool,
+    pub transcript: BTreeMap<String, TranscriptState>,
+    pub team: AgentTeamState,
+    pub agents: Vec<Agent>,
+    pub clocks: Vec<TeamClock>,
+    pub background: Background,
+    pub media: MediaState,
+    pub show_details: bool,
+    pub hide_answer_band: bool,
+    pub zen: bool,
+}
+
+#[derive(Default)]
+pub struct Input {
+    pub messages: Vec<Message>,
+    pub open: Option<String>,
+    pub copy: Option<String>,
+    pub command: Option<String>,
+    pub repaint: bool,
+}
+
+impl Runtime {
+    pub fn sync(&mut self, app: &App, now: u64) {
+        self.prompt.sync(app);
+        if let Some(session) = app.active_session() {
+            (self.agents, self.clocks) =
+                model::wire_rows(&session.team.agents, &session.team.clocks);
+            self.background = Background::from_wire(
+                &session.id,
+                session.tasks.rows.iter(),
+                self.agents.iter().filter(|a| a.active()).count(),
+                &session.tasks.pending,
+                std::iter::empty(),
+            );
+            // Do not store layout in the application reducer.
+            self.transcript.entry(session.id.clone()).or_default();
+        } else {
+            self.agents.clear();
+            self.clocks.clear();
+            self.background = Background::default();
+        }
+        agent_team::update(&mut self.team, AgentTeamMsg::Tick { now: now as i64 });
+    }
+
+    pub fn chords(&self) -> Chords {
+        let map = self.prompt.editor.keymap();
+        let chord = |id| map.chord(id).unwrap_or_default();
+        Chords {
+            toggle_dock: chord("toggle-agent-dock"),
+            toggle_timeline: chord("toggle-agent-timeline"),
+            background_tasks: chord("background-tasks"),
+            background_stop_all: chord("background-stop-all"),
+            open_agents: (1..=9).filter_map(|n| map.row_chord("agents", n)).collect(),
+        }
+    }
+
+    pub fn team_input<'a>(
+        &'a self,
+        sid: &'a str,
+        running_turn: Option<&'a str>,
+        chords: &'a Chords,
+        now: u64,
+    ) -> TeamInput<'a> {
+        TeamInput {
+            sid,
+            dock: dock::Dock {
+                agents: &self.agents,
+                running_turn,
+                clocks: &self.clocks,
+                leader: None,
+                now: now as i64,
+                max_lines: None,
+                chords,
+                axis_marks: &|_| Vec::new(),
+            },
+        }
+    }
+
+    pub fn open_help(&mut self) {
+        self.help_scroll = 0;
+        self.help_prefix = false;
+        dialogs::update(
+            &mut self.dialogs,
+            DialogsMsg::Open(Modal::new("help", "Keyboard shortcuts", Dialog::Custom)),
+        );
+    }
+
+    pub fn open_palette(&mut self, has_turns: bool) {
+        let map = self.prompt.editor.keymap();
+        let items = map.bindings.iter().filter_map(|binding| {
+            let Command::Verb(verb) = &binding.action else {
+                return None;
+            };
+            let group = match &binding.group {
+                Some(Group::BuiltIn(g) | Group::Extension(g)) => Some(g.clone()),
+                None => None,
+            };
+            let label = if verb == "open-settings" {
+                "Settings".into()
+            } else {
+                binding.label.clone()
+            };
+            Some(dialogs::Command {
+                item: dialogs::Item {
+                    id: Value::String(verb.clone()),
+                    label,
+                    hint: map.chord(verb),
+                    description: Some(binding.description.clone()),
+                    ..Default::default()
+                },
+                group,
+                show_when: match binding.show_when.as_deref() {
+                    Some("has-turns") => dialogs::CommandWhen::HasTurns,
+                    Some("thinking-summary") => dialogs::CommandWhen::ThinkingSummary,
+                    _ => dialogs::CommandWhen::Always,
+                },
+            })
+        });
+        let picker = dialogs::command_palette(items, has_turns, false);
+        dialogs::update(
+            &mut self.dialogs,
+            DialogsMsg::Open(Modal::new(
+                "palette",
+                "Command Palette",
+                Dialog::Picker(picker),
+            )),
+        );
+    }
+
+    pub fn overlay_input(&mut self, event: Event) -> Input {
+        let msg = match event {
+            Event::Key(key) => Key::from_terminal(key).map(DialogsMsg::Key),
+            Event::Paste(text) => Some(DialogsMsg::Key(Key::Paste(text))),
+            Event::Mouse(mouse) => {
+                Pointer::from_terminal(mouse).map(|pointer| DialogsMsg::Pointer {
+                    pointer,
+                    painted: self.painted,
+                })
+            }
+            _ => None,
+        };
+        let mut input = Input {
+            repaint: msg.is_some(),
+            ..Input::default()
+        };
+        if let Some(msg) = msg {
+            for effect in dialogs::update(&mut self.dialogs, msg) {
+                match effect {
+                    dialogs::Effect::Finished {
+                        id,
+                        result: dialogs::DialogResult::Item(item),
+                    } if id == "palette" => {
+                        input.command = item.id.as_str().map(str::to_owned);
+                    }
+                    dialogs::Effect::CustomKey { id, key } if id == "help" => self.help_key(key),
+                    dialogs::Effect::CustomKey { id, key } if id == "media" => self.media_key(key),
+                    dialogs::Effect::Finished { id, .. } if id == "media" => {
+                        media::update(&mut self.media, MediaMsg::Close);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        input
+    }
+
+    fn help_key(&mut self, key: Key) {
+        let armed = std::mem::take(&mut self.help_prefix);
+        let scroll = &mut self.help_scroll;
+        match key {
+            Key::Escape
+            | Key::Char {
+                ch: 'h',
+                ctrl: false,
+                alt: false,
+            } if armed || key == Key::Escape => {
+                dialogs::update(
+                    &mut self.dialogs,
+                    DialogsMsg::Close(dialogs::DialogResult::Closed),
+                );
+            }
+            Key::Char {
+                ch,
+                ctrl: true,
+                alt: false,
+            } if ch == crate::composer::keymap::prefix() => self.help_prefix = true,
+            Key::Down => *scroll = scroll.saturating_add(1),
+            Key::Up => *scroll = scroll.saturating_sub(1),
+            Key::PageDown => *scroll = scroll.saturating_add(20),
+            Key::PageUp => *scroll = scroll.saturating_sub(20),
+            Key::Home => *scroll = 0,
+            Key::End => *scroll = self.help_max,
+            Key::Pointer(Pointer {
+                kind: dialogs::PointerKind::Wheel(delta),
+                ..
+            }) => *scroll = scroll.saturating_add_signed(delta * 3),
+            _ => {}
+        }
+        *scroll = (*scroll).min(self.help_max);
+    }
+
+    pub fn inspect(&mut self, app: &App) {
+        let Some(session) = app.active_session() else {
+            return;
+        };
+        let sent = session
+            .turns
+            .iter()
+            .flat_map(|t| t.attachments.iter().cloned())
+            .collect();
+        media::update(
+            &mut self.media,
+            MediaMsg::ShowInspector {
+                staged: session.draft.attachments.clone(),
+                sent,
+                produced: Vec::new(),
+                error: None,
+            },
+        );
+        dialogs::update(
+            &mut self.dialogs,
+            DialogsMsg::Open(Modal::new("media", "Attachments", Dialog::Custom)),
+        );
+    }
+
+    fn media_key(&mut self, key: Key) {
+        let message = match key {
+            Key::Up => InspectorMsg::Up,
+            Key::Down => InspectorMsg::Down,
+            Key::PageUp => InspectorMsg::PageUp,
+            Key::PageDown => InspectorMsg::PageDown,
+            Key::Home => InspectorMsg::Home,
+            Key::End => InspectorMsg::End,
+            Key::Escape => {
+                dialogs::update(
+                    &mut self.dialogs,
+                    DialogsMsg::Close(dialogs::DialogResult::Closed),
+                );
+                media::update(&mut self.media, MediaMsg::Close);
+                return;
+            }
+            _ => return,
+        };
+        media::update(
+            &mut self.media,
+            MediaMsg::Inspector {
+                msg: message,
+                height: self.painted.footprint.height,
+            },
+        );
+    }
+
+    pub fn apply_transcript(&mut self, sid: &str, msg: TranscriptMsg) -> Input {
+        let Some(state) = self.transcript.get_mut(sid) else {
+            return Input::default();
+        };
+        let mut input = Input {
+            repaint: true,
+            ..Input::default()
+        };
+        for effect in transcript::update(state, msg) {
+            match effect {
+                TranscriptEffect::ReadBefore { .. } => input.messages.push(Message::Session {
+                    id: sid.into(),
+                    action: SessionMsg::ReadOlder,
+                }),
+                TranscriptEffect::Copy(text) => input.copy = Some(text),
+                _ => {}
+            }
+        }
+        input
+    }
+
+    pub fn find_input(&mut self, sid: &str, event: &Event) -> Option<Input> {
+        let state = self.transcript.get(sid)?;
+        if !state.find.active {
+            return None;
+        }
+        let message = match event {
+            Event::Key(KeyEvent {
+                code: KeyCode::Esc, ..
+            }) => TranscriptMsg::Find(FindAction::Close),
+            Event::Key(KeyEvent {
+                code: KeyCode::Enter | KeyCode::Down,
+                ..
+            }) => TranscriptMsg::Find(FindAction::Next),
+            Event::Key(KeyEvent {
+                code: KeyCode::Up, ..
+            }) => TranscriptMsg::Find(FindAction::Previous),
+            Event::Key(KeyEvent {
+                code: KeyCode::Backspace,
+                ..
+            }) => {
+                let mut query = state.find.query.clone();
+                query.pop();
+                TranscriptMsg::FindQuery(query)
+            }
+            Event::Key(KeyEvent {
+                code: KeyCode::Char(ch),
+                modifiers,
+                ..
+            }) if !modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) => {
+                let mut query = state.find.query.clone();
+                query.push(*ch);
+                TranscriptMsg::FindQuery(query)
+            }
+            Event::Paste(text) => TranscriptMsg::FindQuery(format!("{}{text}", state.find.query)),
+            _ => return None,
+        };
+        Some(self.apply_transcript(sid, message))
+    }
+
+    pub fn transcript_mouse(&mut self, sid: &str, area: Rect, mouse: MouseEvent) -> Input {
+        let Some(state) = self.transcript.get(sid) else {
+            return Input::default();
+        };
+        let point = state.document_point(area, Position::new(mouse.column, mouse.row));
+        let wheel = transcript::wheel_step(area.height.into());
+        let msg = match mouse.kind {
+            MouseEventKind::ScrollUp => TranscriptMsg::ScrollUp(wheel),
+            MouseEventKind::ScrollDown => TranscriptMsg::ScrollDown(wheel),
+            MouseEventKind::Down(MouseButton::Left) => TranscriptMsg::BeginSelection(point),
+            MouseEventKind::Drag(MouseButton::Left) => TranscriptMsg::ExtendSelection(point),
+            MouseEventKind::Up(MouseButton::Left) => TranscriptMsg::EndSelection,
+            _ => return Input::default(),
+        };
+        self.apply_transcript(sid, msg)
+    }
+
+    pub fn command(&mut self, app: &App, host: &mut super::ShellState, verb: &str) -> Input {
+        let session = app.active_session();
+        let sid = session.map(|s| s.id.as_str());
+        let visible = usize::from(
+            host.frame
+                .layout
+                .area(super::layout::Slot::Transcript)
+                .height,
+        );
+        let step = transcript::wheel_step(visible);
+        let mut input = Input {
+            repaint: true,
+            ..Input::default()
+        };
+        let transcript = match verb {
+            "toggle-help" => {
+                self.open_help();
+                None
+            }
+            "show-palette" => {
+                self.open_palette(session.is_some_and(|s| !s.turns.is_empty()));
+                None
+            }
+            "show-sessions" => {
+                host.session_picker = !host.session_picker;
+                None
+            }
+            "focus-attachments" | "view-images" | "open-newest-image" => {
+                self.inspect(app);
+                None
+            }
+            "toggle-zen-mode" => {
+                self.zen = !self.zen;
+                None
+            }
+            "search-open" => Some(TranscriptMsg::OpenFind),
+            "recenter" | "scroll-to-bottom" => Some(TranscriptMsg::Latest),
+            "scroll-to-top" => Some(TranscriptMsg::Top),
+            "scroll-up" => Some(TranscriptMsg::ScrollUp(step)),
+            "scroll-down" => Some(TranscriptMsg::ScrollDown(step)),
+            "toggle-all-details" => {
+                self.show_details = !self.show_details;
+                Some(TranscriptMsg::SetAll(self.show_details))
+            }
+            "toggle-agent-dock" | "toggle-agent-timeline" => {
+                if let Some(sid) = sid {
+                    let msg = if verb == "toggle-agent-dock" {
+                        AgentTeamMsg::ToggleDock { sid }
+                    } else {
+                        AgentTeamMsg::ToggleTimeline { sid }
+                    };
+                    input.open = team_open(agent_team::update(&mut self.team, msg));
+                }
+                None
+            }
+            _ => {
+                input.repaint = false;
+                None
+            }
+        };
+        if let Some((sid, msg)) = sid.zip(transcript) {
+            return self.apply_transcript(sid, msg);
+        }
+        input
+    }
+
+    pub fn click(&mut self, app: &App, action: Action, now: u64) -> Input {
+        let sid = app.active_session().map(|session| session.id.as_str());
+        let mut input = Input {
+            repaint: true,
+            ..Input::default()
+        };
+        match action {
+            Action::Help => self.open_help(),
+            Action::InspectAttachment(_) => self.inspect(app),
+            Action::Model => input.command = Some("pick-model".into()),
+            Action::Reasoning => input.command = Some("pick-reasoning".into()),
+            Action::ThinkingSummary => input.command = Some("toggle-thinking-summary".into()),
+            Action::SwitchSession(id) => input.open = Some(id),
+            Action::CopyId(id) => input.copy = super::header::marked_session_id(&id),
+            Action::RemoveAttachment(id) => {
+                input.messages.extend(self.prompt.remove(id, now).messages)
+            }
+            Action::Transcript(target) => {
+                if let Some(sid) = sid {
+                    return self.apply_transcript(sid, TranscriptMsg::Activate(target));
+                }
+            }
+            Action::Dock(action) => {
+                if let Some(sid) = sid {
+                    input.open = team_open(agent_team::update(
+                        &mut self.team,
+                        AgentTeamMsg::DockHit { sid, action },
+                    ));
+                }
+            }
+            _ => input.repaint = false,
+        }
+        input
+    }
+}
+
+fn team_open(effects: Vec<agent_team::Effect>) -> Option<String> {
+    effects.into_iter().find_map(|effect| match effect {
+        agent_team::Effect::OpenSession { id } => Some(id),
+        _ => None,
+    })
+}
