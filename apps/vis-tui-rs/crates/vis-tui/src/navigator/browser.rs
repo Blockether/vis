@@ -256,6 +256,7 @@ pub enum BrowserMsg {
         active: Option<String>,
     },
     Close,
+    FleetGap,
     Resize {
         budget: usize,
     },
@@ -558,7 +559,12 @@ fn group_target(state: &BrowserState, row: &SessionRow) -> Target {
 }
 
 fn browser_key(state: &mut BrowserState, key: KeyEvent) -> Vec<Effect> {
-    if key.kind == KeyEventKind::Release || key.modifiers.contains(KeyModifiers::ALT) {
+    let reorder = matches!(key.code, KeyCode::Up | KeyCode::Down)
+        && key
+            .modifiers
+            .intersects(KeyModifiers::SHIFT | KeyModifiers::ALT);
+    if key.kind == KeyEventKind::Release || (!reorder && key.modifiers.contains(KeyModifiers::ALT))
+    {
         return Vec::new();
     }
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
@@ -576,13 +582,9 @@ fn browser_key(state: &mut BrowserState, key: KeyEvent) -> Vec<Effect> {
         }
     };
     if let Some(delta) = delta {
-        if key.modifiers.contains(KeyModifiers::SHIFT)
-            && let Some(row) = row
-        {
-            let target = group_target(state, row);
+        if reorder && let Some(row) = row {
             state.close();
             return vec![Effect::ReorderSession {
-                project: target.project().into(),
                 id: row.id.clone(),
                 delta: delta.signum(),
             }];
@@ -707,6 +709,7 @@ pub fn update(state: &mut BrowserState, msg: BrowserMsg) -> Vec<Effect> {
             state.close();
             Vec::new()
         }
+        BrowserMsg::FleetGap => vec![state.request(None, true)],
         BrowserMsg::Key(key) => browser_key(state, key),
         BrowserMsg::Resize { budget } => {
             state.budget = budget;

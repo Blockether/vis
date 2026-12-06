@@ -230,6 +230,13 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                 Some(reply) = feature_replies.recv() => {
                     let created = matches!(reply, network::FeatureReply::Created(Ok(_)));
                     let change = runtime.feature_reply(&app, reply);
+                    if let Some(text) = change.copy {
+                        if clipboard.copy(tty.backend_mut(), &text).await.is_err() {
+                            log.note("Could not write to the clipboard");
+                        } else if clipboard.large_fallback(&text) {
+                            log.note("Large OSC 52 copy: the terminal may truncate the clipboard data");
+                        }
+                    }
                     inputs.extend(change.messages);
                     features.extend(change.requests);
                     if let Some(id) = change.open {
@@ -240,6 +247,27 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                 }
                 message = messages.recv(), if !messages.is_closed() => match message {
                     Some(Message::Scheme(_)) if report.is_some() => None,
+                    Some(Message::Tick(now)) => {
+                        features.extend(runtime.poll_task_log(false));
+                        let change = runtime.fleet_sidebar_tick(&app, now);
+                        features.extend(change.requests);
+                        repaint |= change.repaint;
+                        Some(Message::Tick(now))
+                    }
+                    Some(Message::FleetGap) => {
+                        let change = runtime.fleet_gap();
+                        features.extend(change.requests);
+                        repaint |= change.repaint;
+                        None
+                    }
+                    Some(Message::SettingsChanged) => {
+                        if runtime.settings.is_open() {
+                            let change = runtime.settings_input(vis_tui::settings::SettingsMsg::Reload);
+                            features.extend(change.requests);
+                            repaint |= change.repaint;
+                        }
+                        None
+                    }
                     Some(Message::LaunchError(error)) => break Ok((2, Some(error))),
                     Some(Message::CreateStartupSession) if !runtime.attempted_startup => {
                         runtime.attempted_startup = true;

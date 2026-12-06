@@ -31,9 +31,11 @@ use crate::{
 #[derive(Default)]
 pub struct Runtime {
     pub prompt: Prompt,
+    pub(super) attachment_picker: Option<super::attachments::PickerSession>,
     pub dialogs: DialogsState,
     pub browser: BrowserState,
     pub navigator: NavigatorState,
+    pub(super) navigator_tick_ms: Option<u64>,
     pub navigator_intents: BTreeMap<String, Intent>,
     pub settings: SettingsState,
     pub(super) settings_edit: Option<super::settings_editor::Intent>,
@@ -54,6 +56,7 @@ pub struct Runtime {
     pub seen_notices: BTreeSet<String>,
     pub live: BTreeMap<String, LiveViewsState>,
     pub live_panel: bool,
+    pub global_app: crate::apps::AppsState,
     pub(super) log_search_request: u64,
     pub live_band_area: Option<Rect>,
     pub agents: Vec<Agent>,
@@ -63,6 +66,8 @@ pub struct Runtime {
     pub background_geometry: Option<agent_team::background::Geometry>,
     pub media: MediaState,
     pub cell_size: crate::media::terminal_image::Pixels,
+    pub(super) task_log: Option<(crate::network::TaskLog, Option<std::time::Instant>)>,
+    pub(super) inspector_sid: Option<String>,
     pub show_details: bool,
     pub zen: bool,
     pub(super) staged_previews: Vec<tempfile::TempDir>,
@@ -195,6 +200,7 @@ impl Runtime {
             self.background_agents.clear();
         }
         self.sync_layers(app, now);
+        messages.extend(self.sync_global_app(app, now));
         messages
     }
 
@@ -260,6 +266,9 @@ impl Runtime {
     }
 
     pub fn overlay_input(&mut self, event: Event) -> Input {
+        if self.global_app.view.is_some() && !self.dialogs.is_active() {
+            return self.global_app_input(event);
+        }
         if self
             .dialogs
             .top()
@@ -319,11 +328,35 @@ impl Runtime {
                     dialogs::Effect::Finished {
                         id,
                         result: dialogs::DialogResult::Item(item),
+                    } if id == super::global_apps::PICKER => {
+                        input.merge(self.choose_global_app(item.value));
+                    }
+                    dialogs::Effect::Finished {
+                        id,
+                        result: dialogs::DialogResult::Item(item),
                     } if id == "palette" => {
                         input.command = item.id.as_str().map(str::to_owned);
                     }
+                    dialogs::Effect::QueryChanged { id, query }
+                        if id == super::attachments::PICKER =>
+                    {
+                        input.merge(self.attachment_query(query));
+                    }
+                    dialogs::Effect::Finished { id, result }
+                        if id == super::attachments::PICKER =>
+                    {
+                        input.merge(self.attachment_selection(result));
+                    }
                     dialogs::Effect::CustomKey { id, key } if id == "help" => self.help_key(key),
-                    dialogs::Effect::CustomKey { id, key } if id == "media" => self.media_key(key),
+                    dialogs::Effect::CustomKey { id, key } if id == "media" => {
+                        input.merge(self.media_key(key))
+                    }
+                    dialogs::Effect::RefreshText { id } if id == "task-log" => {
+                        input.requests.extend(self.poll_task_log(true));
+                    }
+                    dialogs::Effect::Finished { id, .. } if id == "task-log" => {
+                        self.task_log = None;
+                    }
                     dialogs::Effect::Finished { id, .. } if id == "media" => {
                         media::update(&mut self.media, MediaMsg::Close);
                     }
@@ -375,10 +408,11 @@ impl Runtime {
         *scroll = (*scroll).min(self.help_max);
     }
 
-    pub fn inspect(&mut self, app: &App) {
+    pub fn inspect(&mut self, app: &App) -> Input {
         let Some(session) = app.active_session() else {
-            return;
+            return Input::default();
         };
+        self.inspector_sid = Some(session.id.clone());
         let sent = session
             .turns
             .iter()
@@ -397,9 +431,14 @@ impl Runtime {
             &mut self.dialogs,
             DialogsMsg::Open(Modal::new("media", "Attachments", Dialog::Custom)),
         );
+        Input {
+            requests: vec![Feature::SessionArtifacts(session.id.clone())],
+            repaint: true,
+            ..Input::default()
+        }
     }
 
-    fn media_key(&mut self, key: Key) {
+    fn media_key(&mut self, key: Key) -> Input {
         let message = match key {
             Key::Up => InspectorMsg::Up,
             Key::Down => InspectorMsg::Down,
@@ -407,15 +446,47 @@ impl Runtime {
             Key::PageDown => InspectorMsg::PageDown,
             Key::Home => InspectorMsg::Home,
             Key::End => InspectorMsg::End,
+            Key::Enter
+            | Key::Char {
+                ch: 'o',
+                ctrl: false,
+                alt: false,
+            } => {
+                if let media::Surface::Inspector(inspector) = &self.media.surface
+                    && let Some(row) = inspector.rows.get(inspector.selected)
+                    && let Some((iteration, index)) = row.mcp_app_locator()
+                    && let Some(sid) = self.inspector_sid.clone()
+                {
+                    let request = Feature::OpenMcpApp {
+                        sid,
+                        iteration: iteration.into(),
+                        index,
+                    };
+                    dialogs::update(
+                        &mut self.dialogs,
+                        DialogsMsg::Close(dialogs::DialogResult::Closed),
+                    );
+                    media::update(&mut self.media, MediaMsg::Close);
+                    return Input {
+                        requests: vec![request],
+                        repaint: true,
+                        ..Input::default()
+                    };
+                }
+                return Input::default();
+            }
             Key::Escape => {
                 dialogs::update(
                     &mut self.dialogs,
                     DialogsMsg::Close(dialogs::DialogResult::Closed),
                 );
                 media::update(&mut self.media, MediaMsg::Close);
-                return;
+                return Input {
+                    repaint: true,
+                    ..Input::default()
+                };
             }
-            _ => return,
+            _ => return Input::default(),
         };
         media::update(
             &mut self.media,
@@ -424,6 +495,10 @@ impl Runtime {
                 height: self.painted.footprint.height,
             },
         );
+        Input {
+            repaint: true,
+            ..Input::default()
+        }
     }
 
     pub fn apply_transcript(&mut self, sid: &str, msg: TranscriptMsg) -> Input {
@@ -441,6 +516,13 @@ impl Runtime {
                     action: SessionMsg::ReadOlder,
                 }),
                 TranscriptEffect::Copy(text) => input.copy = Some(text),
+                TranscriptEffect::ExportActivity { id, revision } => {
+                    input.requests.push(Feature::ExportActivity {
+                        sid: sid.into(),
+                        id,
+                        revision,
+                    })
+                }
                 TranscriptEffect::ReadActivity {
                     id,
                     after,
@@ -668,6 +750,7 @@ impl Runtime {
                 None
             }
             "show-sessions" => return self.open_browser(app),
+            "session-apps" => return self.pick_global_app(app, self.global_app.now_ms),
             "switch-project" => {
                 let height = host.frame.layout.area(super::layout::Slot::Overlay).height;
                 let msg = if self.navigator.open {
@@ -732,10 +815,8 @@ impl Runtime {
                 }
                 None
             }
-            "focus-attachments" | "view-images" | "open-newest-image" => {
-                self.inspect(app);
-                None
-            }
+            "pick-file" => return self.pick_attachments(app),
+            "focus-attachments" | "view-images" | "open-newest-image" => return self.inspect(app),
             "toggle-zen-mode" => {
                 self.zen = !self.zen;
                 None
@@ -849,6 +930,32 @@ fn team_open(effects: Vec<agent_team::Effect>) -> Option<String> {
         agent_team::Effect::OpenSession { id } => Some(id),
         _ => None,
     })
+}
+
+#[cfg(test)]
+mod artifact_tests {
+    use super::*;
+    use crate::network::FeatureReply;
+    use serde_json::json;
+
+    #[test]
+    fn inspector_opens_the_selected_mcp_artifact_via_its_server_locator() {
+        let mut app = App::new(None);
+        app.reduce(Message::Opened(
+            serde_json::from_value(json!({"id":"s", "status":"idle", "agent_name":"Vis", "turn_count":0, "live":false})).unwrap(),
+        ));
+        let mut runtime = Runtime::default();
+        assert!(
+            matches!(runtime.inspect(&app).requests.as_slice(), [Feature::SessionArtifacts(sid)] if sid == "s")
+        );
+        runtime.feature_reply(&app, FeatureReply::SessionArtifacts {
+            sid: "s".into(),
+            result: Ok(vec![json!({"media_type":"application/vnd.vis.mcp-app+json; charset=UTF-8", "filename":"App.json", "iteration_id":"i", "index":4})]),
+        });
+        assert!(
+            matches!(runtime.media_key(Key::Enter).requests.as_slice(), [Feature::OpenMcpApp { sid, iteration, index: 4 }] if sid == "s" && iteration == "i")
+        );
+    }
 }
 
 #[cfg(test)]

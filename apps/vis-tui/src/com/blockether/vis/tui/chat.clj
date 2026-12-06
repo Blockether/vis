@@ -422,7 +422,7 @@
 
 (defn user-message
   "Create a canonical user message."
-  ([text] (user-message text (java.util.Date.)))
+  ([text] (user-message text (java.util.Date. (clock/now-ms))))
   ([text timestamp]
    (let [markdown (or text "")]
      {:role :user
@@ -583,7 +583,7 @@
 
 (defn assistant-message
   "Create a canonical assistant message from typed content blocks."
-  ([blocks] (assistant-message blocks (java.util.Date.)))
+  ([blocks] (assistant-message blocks (java.util.Date. (clock/now-ms))))
   ([blocks timestamp]
    (let [blocks (vec (or blocks []))]
      {:role :assistant :content blocks :text (content->markdown blocks) :timestamp timestamp})))

@@ -1,0 +1,9 @@
+wait-text "Scratch pad" 120000
+wait-text "1 background" 20000
+wait-idle 500
+keys C-x b b
+wait-text "server.read" 20000
+keys Enter
+wait-text "Could not read the output: gateway HTTP 503" 20000
+wait-idle 500
+snap task-output-error

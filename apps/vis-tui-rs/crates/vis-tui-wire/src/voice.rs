@@ -3,9 +3,8 @@
 use crate::{
     Client, Error,
     client::{COLD_WAIT, READ_WAIT, encoded},
+    events::Frames,
 };
-use eventsource_stream::Eventsource;
-use futures::StreamExt;
 use reqwest::{Method, RequestBuilder, Response, StatusCode};
 use serde_json::{Value, json};
 use std::{path::Path, time::Duration};
@@ -97,29 +96,32 @@ impl Client {
         path: &str,
         progress: &mut impl FnMut(&Value),
     ) -> Result<Value, Error> {
-        let response = self
+        let mut response = self
             .send(
                 self.request(Method::GET, &format!("{path}/events"))
                     .header("Accept", "text/event-stream")
                     .timeout(SPEECH_WAIT),
             )
             .await?;
-        let mut events = response.bytes_stream().eventsource();
-        while let Some(event) = events.next().await {
-            let event = event.map_err(|_| Error::Http("invalid speech job stream".into()))?;
-            let mut job: Value = serde_json::from_str(&event.data).map_err(|_| Error::Decode)?;
-            if job["is_elided"].as_bool() == Some(true) {
-                job = self
-                    .json(self.request(Method::GET, path), READ_WAIT)
-                    .await?;
-            }
-            progress(&job);
-            if job["is_done"].as_bool() == Some(true) {
-                return if let Some(error) = job["error"].as_str() {
-                    Err(Error::Http(error.to_owned()))
-                } else {
-                    Ok(job)
+        let mut frames = Frames::default();
+        while let Some(chunk) = response.chunk().await.map_err(|e| self.transport(e))? {
+            for byte in chunk {
+                let Some(mut job) = frames.push(byte) else {
+                    continue;
                 };
+                if job["is_elided"].as_bool() == Some(true) {
+                    job = self
+                        .json(self.request(Method::GET, path), READ_WAIT)
+                        .await?;
+                }
+                progress(&job);
+                if job["is_done"].as_bool() == Some(true) {
+                    return if let Some(error) = job["error"].as_str() {
+                        Err(Error::Http(error.to_owned()))
+                    } else {
+                        Ok(job)
+                    };
+                }
             }
         }
         Err(Error::Http(

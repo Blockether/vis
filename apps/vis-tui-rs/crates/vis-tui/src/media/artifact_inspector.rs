@@ -37,6 +37,23 @@ impl Row {
     pub fn reference(&self) -> bool {
         self.value["storage"] == "reference"
     }
+    pub fn mcp_app_locator(&self) -> Option<(&str, u64)> {
+        if self.source != Source::Produced
+            || !self
+                .media_type
+                .split(';')
+                .next()?
+                .trim()
+                .eq_ignore_ascii_case("application/vnd.vis.mcp-app+json")
+        {
+            return None;
+        }
+        Some((
+            self.value["iteration_id"].as_str()?,
+            self.value["index"].as_u64()?,
+        ))
+    }
+
     pub fn is_image(&self) -> bool {
         !self.reference() && self.media_type.starts_with("image/")
     }

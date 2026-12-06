@@ -186,7 +186,8 @@ fn action(raw: &Value, now_ms: u64) -> EventAction {
                 view["view_id"] = raw["view_id"].clone();
             }
             EventAction::View(ViewMsg::Open {
-                kind: string(&raw["view_kind"])
+                kind: string(&raw["kind"])
+                    .or_else(|| string(&raw["view_kind"]))
                     .or_else(|| string(&view["kind"]))
                     .unwrap_or_default(),
                 data: view,

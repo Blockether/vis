@@ -57,6 +57,7 @@ pub enum NavigatorMsg {
     Command(Command, u16),
     SavedSessionDeleted(String),
     Refresh(u16),
+    SafetyPoll { now: u64, dirty: Vec<String> },
     Clock { now_ms: i64, utc_offset: i32 },
 }
 
@@ -83,6 +84,9 @@ fn next_generation(state: &mut NavigatorState) -> u64 {
 }
 
 pub(super) fn dirty_ids(state: &NavigatorState) -> Vec<String> {
+    if let Some(dirty) = &state.local_dirty {
+        return dirty.clone();
+    }
     state
         .tabs
         .iter()
@@ -452,9 +456,9 @@ fn project_for_folder(moving: Option<&str>, path: &str) -> Mutation {
             id: id.into(),
             edit: json!({"workspace_root": path}),
         },
-        None => Mutation::CreateProject {
-            name: project_label(&json!({"workspace_root": path})).into(),
+        None => Mutation::EnsureProject {
             root: path.into(),
+            name: None,
         },
     }
 }
@@ -1075,6 +1079,29 @@ pub fn update(state: &mut NavigatorState, msg: NavigatorMsg) -> Vec<Effect> {
         NavigatorMsg::Pointer(event, area) => return pointer(state, event, area),
         NavigatorMsg::Command(cmd, height) => return command(state, cmd, height),
         NavigatorMsg::Refresh(height) => return refresh_with_windows(state, height),
+        NavigatorMsg::SafetyPoll { now, dirty } => {
+            let due = state
+                .last_safety_poll
+                .as_ref()
+                .is_none_or(|(last, previous)| {
+                    now.saturating_sub(*last) >= 60_000 || previous != &dirty
+                });
+            state.local_dirty = Some(dirty);
+            let ready = state.open
+                && !state.loading
+                && state.folder.is_none()
+                && state.search.is_none()
+                && state.removing.is_none()
+                && state
+                    .pages
+                    .iter()
+                    .flat_map(|pages| pages.values())
+                    .all(|page| !page.loading);
+            if ready && due {
+                state.last_safety_poll = Some((now, dirty_ids(state)));
+                return refresh_with_windows(state, state.height);
+            }
+        }
         NavigatorMsg::Wire(reply, value) => return apply_reply(state, reply, value),
         NavigatorMsg::Paste(text, height) => {
             if state.focused
@@ -1111,9 +1138,9 @@ pub fn update(state: &mut NavigatorState, msg: NavigatorMsg) -> Vec<Effect> {
                             effects.push(Effect::SessionDeleted(id.to_owned()));
                         }
                     }
-                    Mutation::CreateProject { .. } | Mutation::EditProject { .. } => {
-                        state.folder = None
-                    }
+                    Mutation::CreateProject { .. }
+                    | Mutation::EnsureProject { .. }
+                    | Mutation::EditProject { .. } => state.folder = None,
                     Mutation::CreateDirectory { .. } => {
                         if let Some(folder) = state.folder.as_mut() {
                             folder.saving = false;
