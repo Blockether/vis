@@ -311,14 +311,19 @@ mod tests {
             })
             .into();
         press(&mut prompt, KeyCode::Char('x'), KeyModifiers::CONTROL);
-        press(&mut prompt, KeyCode::Char('i'), KeyModifiers::NONE);
+        press(&mut prompt, KeyCode::Char('a'), KeyModifiers::NONE);
+        assert_eq!(
+            press(&mut prompt, KeyCode::Char('i'), KeyModifiers::NONE).action,
+            Some(Action::Verb("focus-attachments".into()))
+        );
+        assert_eq!(prompt.editor.attachment_focus, None);
+        composer::update(&mut prompt.editor, ComposerMsg::FocusAttachments);
         press(&mut prompt, KeyCode::Right, KeyModifiers::NONE);
         press(&mut prompt, KeyCode::BackTab, KeyModifiers::SHIFT);
         press(&mut prompt, KeyCode::Char('z'), KeyModifiers::NONE);
         assert_eq!(prompt.editor.attachment_focus, Some(1));
         press(&mut prompt, KeyCode::Esc, KeyModifiers::NONE);
-        press(&mut prompt, KeyCode::Char('x'), KeyModifiers::CONTROL);
-        press(&mut prompt, KeyCode::Char('i'), KeyModifiers::NONE);
+        composer::update(&mut prompt.editor, ComposerMsg::FocusAttachments);
         let id = press(&mut prompt, KeyCode::Enter, KeyModifiers::NONE)
             .inspect_attachment
             .unwrap();
@@ -331,7 +336,7 @@ mod tests {
         assert!(
             matches!(requests.as_slice(), [crate::network::Feature::OpenStagedFile(item)]
             if item.id == id && item.reveal_in_file_manager() && item.path.is_none()
-               && item.inline_payload().unwrap()["base64"] == "YWJj")
+               && item.staged_bytes().unwrap() == b"abc")
         );
     }
 

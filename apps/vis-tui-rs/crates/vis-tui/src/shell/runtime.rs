@@ -289,7 +289,14 @@ impl Runtime {
                         id,
                         result: dialogs::DialogResult::Item(item),
                     } if id == "palette" => {
-                        input.command = item.id.as_str().map(str::to_owned);
+                        if item.id == "focus-attachments" {
+                            crate::composer::update(
+                                &mut self.prompt.editor,
+                                crate::composer::ComposerMsg::FocusAttachments,
+                            );
+                        } else {
+                            input.command = item.id.as_str().map(str::to_owned);
+                        }
                     }
                     dialogs::Effect::CustomKey { id, key } if id == "help" => self.help_key(key),
                     dialogs::Effect::CustomKey { id, key } if id == "media" => self.media_key(key),
