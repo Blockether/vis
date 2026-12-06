@@ -276,6 +276,26 @@ impl Runtime {
             let id = id.to_owned();
             return Some(self.live_input(sid, LiveViewsMsg::Scroll { id, delta }));
         }
+        if let Some((id, search)) = state
+            .panes
+            .iter()
+            .rev()
+            .find(|pane| pane.placement() != "panel" && !pane.dormant())
+            .and_then(|pane| {
+                pane.log_search
+                    .as_ref()
+                    .map(|search| (pane.id().to_owned(), search))
+            })
+        {
+            let request_id = self.log_search_request.wrapping_add(1);
+            let Some(message) = Self::live_search_message(id, search, event, request_id) else {
+                return Some(Input::default());
+            };
+            if matches!(message, LiveViewsMsg::LogSearchRequest { .. }) {
+                self.log_search_request = request_id;
+            }
+            return Some(self.live_input(sid, message));
+        }
         let form = state.form.is_some();
         let stopping = state
             .panes
@@ -337,6 +357,67 @@ impl Runtime {
         None
     }
 
+    fn live_search_message(
+        id: String,
+        search: &live_views::LogSearch,
+        event: &Event,
+        request_id: u64,
+    ) -> Option<LiveViewsMsg> {
+        let from = match event {
+            Event::Key(key) => match (key.code, key.modifiers) {
+                (KeyCode::Esc, _) | (KeyCode::Char('g'), KeyModifiers::CONTROL) => {
+                    return Some(LiveViewsMsg::LogSearchClose(id));
+                }
+                (KeyCode::Enter, _) => 0,
+                (KeyCode::PageUp | KeyCode::PageDown, _) if search.requested.is_none() => {
+                    let next = key.code == KeyCode::PageDown;
+                    let page = search.page.as_ref()?;
+                    let offset = if let Some(offsets) = page["page_offsets"].as_array() {
+                        offsets.get(usize::from(next))?.as_u64()?
+                    } else {
+                        let from = page["from"].as_u64().unwrap_or(0);
+                        let offset = if next {
+                            from.checked_add(200)?
+                        } else {
+                            from.checked_sub(200)?
+                        };
+                        (offset < page["matched"].as_u64().unwrap_or(0)).then_some(offset)?
+                    };
+                    usize::try_from(offset).ok()?
+                }
+                (KeyCode::Up | KeyCode::Down, _) => {
+                    let delta = if key.code == KeyCode::Up { -1 } else { 1 };
+                    return Some(LiveViewsMsg::Scroll { id, delta });
+                }
+                (KeyCode::Backspace, _) => {
+                    let mut query = search.query.clone();
+                    query.pop();
+                    return Some(LiveViewsMsg::LogSearchQuery { id, query });
+                }
+                (KeyCode::Char(ch), modifiers)
+                    if !ch.is_control()
+                        && !modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+                {
+                    let mut query = search.query.clone();
+                    query.push(ch);
+                    return Some(LiveViewsMsg::LogSearchQuery { id, query });
+                }
+                _ => return None,
+            },
+            Event::Paste(text) => {
+                let mut query = search.query.clone();
+                query.extend(text.chars().filter(|ch| !ch.is_control()));
+                return Some(LiveViewsMsg::LogSearchQuery { id, query });
+            }
+            _ => return None,
+        };
+        Some(LiveViewsMsg::LogSearchRequest {
+            id,
+            request_id,
+            from,
+        })
+    }
+
     pub fn live_click(&mut self, sid: &str, id: String, action: paint::Action) -> Input {
         let Some(state) = self.live.get_mut(sid) else {
             return Input::default();
@@ -387,6 +468,13 @@ impl Runtime {
                 };
             }
             paint::Action::Row(Control::SearchLog(node)) => {
+                if !state
+                    .panes
+                    .iter()
+                    .any(|pane| pane.id() == id && pane.placement() != "panel")
+                {
+                    return Input::default();
+                }
                 LiveViewsMsg::LogSearchOpen { id, node }
             }
             paint::Action::Row(Control::Activate(node)) => {
@@ -633,6 +721,64 @@ mod tests {
     use crate::state::ViewMsg;
     use serde_json::json;
     use vis_tui_wire::model::Session;
+
+    #[test]
+    fn live_log_search_owns_the_prompt_and_escape_does_not_interrupt() {
+        use crossterm::event::KeyEvent;
+        let mut runtime = Runtime::default();
+        runtime.live.insert(
+            "s".into(),
+            live_views::LiveViewsState {
+                panes: vec![live_views::Pane::opened(json!({"id":"v","nodes":[]}))],
+                ..live_views::LiveViewsState::default()
+            },
+        );
+        runtime.live_click(
+            "s",
+            "v".into(),
+            paint::Action::Row(Control::SearchLog("log".into())),
+        );
+        let key = |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
+        assert!(
+            runtime
+                .live_event("s", Slot::Composer, &Event::Paste("needle".into()))
+                .is_some()
+        );
+        let enter = runtime
+            .live_event("s", Slot::Composer, &key(KeyCode::Enter))
+            .unwrap();
+        assert!(matches!(enter.requests.as_slice(), [Feature::Live {
+            sid,
+            effect: live_views::Effect::SearchLog { id, node, query, from: 0, request_id: 1 },
+        }] if sid == "s" && id == "v" && node == "log" && query == "needle"));
+        runtime.live_input(
+            "s",
+            LiveViewsMsg::LogSearchLoaded {
+                id: "v".into(),
+                request_id: 1,
+                page: json!({"page_offsets":[null, 34]}),
+            },
+        );
+        let next = runtime
+            .live_event("s", Slot::Composer, &key(KeyCode::PageDown))
+            .unwrap();
+        assert!(matches!(
+            next.requests.as_slice(),
+            [Feature::Live {
+                effect: live_views::Effect::SearchLog {
+                    from: 34,
+                    request_id: 2,
+                    ..
+                },
+                ..
+            }]
+        ));
+        let escape = runtime
+            .live_event("s", Slot::Composer, &key(KeyCode::Esc))
+            .unwrap();
+        assert!(escape.requests.is_empty());
+        assert!(runtime.live["s"].panes[0].log_search.is_none());
+    }
 
     #[test]
     fn switching_to_a_live_view_replays_patches_and_close_keeps_its_result() {

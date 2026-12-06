@@ -46,6 +46,7 @@ pub struct Runtime {
     pub seen_notices: BTreeSet<String>,
     pub live: BTreeMap<String, LiveViewsState>,
     pub live_panel: bool,
+    pub(super) log_search_request: u64,
     pub live_band_area: Option<Rect>,
     pub agents: Vec<Agent>,
     pub clocks: Vec<TeamClock>,

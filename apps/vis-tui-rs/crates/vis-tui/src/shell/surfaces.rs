@@ -395,6 +395,32 @@ impl Runtime {
                     page,
                 },
             ),
+            FeatureReply::LogPage {
+                sid,
+                id,
+                request_id,
+                page: Err(_),
+            } if self.live.get(&sid).is_some_and(|state| {
+                state.panes.iter().any(|pane| {
+                    pane.id() == id
+                        && pane.log_search.as_ref().and_then(|s| s.requested) == Some(request_id)
+                })
+            }) =>
+            {
+                let mut input =
+                    self.live_input(&sid, crate::live_views::LiveViewsMsg::LogSearchClose(id));
+                if app
+                    .active_session()
+                    .is_some_and(|session| session.id == sid)
+                {
+                    self.settings_editor(settings::Editor::Message {
+                        title: "Cannot search the log".into(),
+                        body: "The gateway did not return a log page.".into(),
+                    });
+                    input.repaint = true;
+                }
+                input
+            }
             FeatureReply::Media(Some(message)) => {
                 crate::media::update(&mut self.media, message);
                 Input {
