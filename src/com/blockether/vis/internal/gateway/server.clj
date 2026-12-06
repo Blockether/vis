@@ -896,7 +896,7 @@
             dead? (atom false)
             cleanup! #(state/unsubscribe! sid sub-id)
             close! (sse-closer out queue dead? cleanup!)
-            write! #(write-sse! out (:bytes (sse/encode-frame %)))
+            write! #(write-sse! out (:bytes (sse/encode-frame (without-settled-picture %))))
             current? #(and (not @dead?) (state/session-exists? sid))]
         (track-sse! sub-id owner-pid client-id close!)
         (try (when proxied? (sse-proxy-pad! out gzip?))

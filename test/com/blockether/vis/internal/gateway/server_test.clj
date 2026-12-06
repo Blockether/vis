@@ -8132,7 +8132,51 @@
                      (expect (re-find #"completed" out))
                      (expect (re-find #"v1" out)))
                    (finally (doseq [pump pumps]
-                              (future-cancel pump)))))))))))
+                              (future-cancel pump))))))))))
+  (it
+    "the raw log drops the live close picture"
+    (with-redefs-fn {#'server/stop! (fn []
+                                      nil)
+                     #'state/soul (constantly {"id" "exists"})
+                     #'state/session-exists? (constantly true)}
+      (fn []
+        (with-server-state!
+          {:attach-epoch "test-epoch"}
+          (fn []
+            (let [raw-sse-body
+                  (rv 'raw-sse-body)
+
+                  write-body
+                  (requiring-resolve 'ring.core.protocols/write-body-to-stream)
+
+                  sid
+                  (str (java.util.UUID/randomUUID))
+
+                  out
+                  (java.io.ByteArrayOutputStream.)
+
+                  text
+                  #(.toString out "UTF-8")
+
+                  pump
+                  (future (try (write-body (raw-sse-body sid 0 false nil false nil) {} out)
+                               (catch Throwable _ nil)))]
+
+              (try (expect (wait-until #(re-find #"subscription.ready" (text))))
+                   (state/append-event! sid
+                                        "view.close"
+                                        {:kind :live
+                                         :view-id "v1"
+                                         :result {:view-id "v1"
+                                                  :view {:title "Activity" :nodes []}
+                                                  :reason "completed"
+                                                  :is-completed true
+                                                  :is-from-human false}})
+                   (expect (wait-until #(re-find #"view.close" (text))))
+                   (expect (nil? (re-find #"\"view\"" (text))))
+                   (expect (nil? (re-find #"Activity" (text))))
+                   (expect (re-find #"completed" (text)))
+                   (finally (future-cancel pump))))))))))
 
 (defdescribe
   compact-activity-stream-test
