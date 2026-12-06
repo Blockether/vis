@@ -496,7 +496,11 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                 log.detail("Update visible state");
                 paint(&mut tty, &app, &mut host, &mut runtime, full_frame, now)?;
                 if graphics {
-                    if runtime.dialogs.is_active() {
+                    if let Some(gallery) = runtime.gallery.as_ref().filter(|_| {
+                        runtime.dialogs.top().is_some_and(|modal| modal.id == vis_tui::media::gallery::ID)
+                    }) {
+                        native.paint_gallery(tty.backend_mut(), gallery, runtime.cell_size)?;
+                    } else if runtime.dialogs.is_active() {
                         native.hide_for_modal(tty.backend_mut())?;
                     } else {
                         let (scope, images) = view::native_images(&app, &host, &runtime);

@@ -69,6 +69,7 @@ pub struct Runtime {
     inspector_session: Option<String>,
     pub cell_size: crate::media::terminal_image::Pixels,
     pub native_images: bool,
+    pub gallery: Option<media::gallery::Gallery>,
     pub(super) file_picker: Option<super::attachment_keys::FilePicker>,
     pub show_details: bool,
     pub(super) automation: super::automations::State,
@@ -376,6 +377,12 @@ impl Runtime {
                         self.attachment_query(query);
                     }
                     dialogs::Effect::CustomKey { id, key } if id == "help" => self.help_key(key),
+                    dialogs::Effect::CustomKey { id, key } if id == media::gallery::ID => {
+                        input.merge(self.gallery_key(key));
+                    }
+                    dialogs::Effect::Finished { id, .. } if id == media::gallery::ID => {
+                        self.gallery = None;
+                    }
                     dialogs::Effect::CustomKey { id, key } if id == "media" => {
                         input.merge(self.media_key(key))
                     }

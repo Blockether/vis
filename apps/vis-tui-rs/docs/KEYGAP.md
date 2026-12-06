@@ -77,7 +77,7 @@ are separate from the actions within the bands.
 | `C-x b s` | `background-stop-all` | `keymap.json:336` | `shell/surfaces.rs::open_background` |
 | `C-x a a` | `pick-file` | `keymap.json:344` | DONE: `keys-shared-files/picker`, `typed-file` and `staged-file` match in both themes |
 | `C-x a i` | `focus-attachments` | `keymap.json:351` | DONE: `keys-shared-files` checks staged items, `keys-shared-saved-image` checks saved pictures, and `keys-shared-produced-file` compares the produced row and return in both themes. Both clients give the host opener the same saved PNG and produced file bytes. |
-| `C-x a v` | `view-images` | `keymap.json:358` | PARTIAL: `keys-shared-images/text-terminal-gallery` matches the text-terminal notice over a completed picture in both themes; native gallery open, zoom and close still need checks |
+| `C-x a v` | `view-images` | `keymap.json:358` | DONE: `keys-shared-images/text-terminal-gallery` matches the text-terminal notice. `keys-shared-native-gallery` matches open, zoom, fit and close in both themes. Kitty places the same PNG bytes at the same coordinates. |
 | `C-x a o` | `open-newest-image` | `keymap.json:367` | DONE: `keys-shared-images/after-open-newest` compares both themes and checks the local path given to the host opener. `keys-shared-saved-image` matches the saved preview in both themes and checks the PNG bytes at both openers. |
 | `C-x a p` | `play-recording` | `keymap.json:376` | `voice::recording_input` |
 | `C-x v v` | `toggle-voice-recording` | `keymap.json:385` | `main.rs` → `App::voice_action` |

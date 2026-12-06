@@ -317,6 +317,35 @@ impl Features for PromptView<'_> {
                             settings::dialog::SETTINGS_ID => {
                                 settings::dialog::paint(layout, buf, &runtime.settings, palette)
                             }
+                            media::gallery::ID => {
+                                if let Some(gallery) = &mut runtime.gallery {
+                                    gallery.area = layout.content;
+                                    media::artifact_inspector::render_viewer(
+                                        layout.content,
+                                        buf,
+                                        &gallery.images,
+                                        &gallery.viewer,
+                                        palette,
+                                    );
+                                    let hints = if gallery.viewer.zoom > 1.0 {
+                                        [
+                                            ("Arrows/drag", "move"),
+                                            ("+/-", "zoom"),
+                                            ("0", "fit"),
+                                            ("Esc", "close"),
+                                        ]
+                                    } else {
+                                        [
+                                            ("←/→", "picture"),
+                                            ("+/-", "zoom"),
+                                            ("Enter", "open"),
+                                            ("Esc", "close"),
+                                        ]
+                                    };
+                                    dialogs::render_hint_bar(layout, buf, palette, &hints);
+                                }
+                                None
+                            }
                             "media" => {
                                 if let media::Surface::Inspector(inspector) = &runtime.media.surface
                                 {

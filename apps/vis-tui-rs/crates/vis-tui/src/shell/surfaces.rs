@@ -4,6 +4,7 @@ use ratatui::layout::Rect;
 
 use crate::{
     dialogs::{self, DialogResult, DialogsMsg, Key},
+    media::gallery,
     navigator::{
         self,
         browser::{self, BrowserMsg},
@@ -985,6 +986,10 @@ impl Runtime {
     }
 
     pub fn resize_surfaces(&mut self, area: Rect) {
+        if let Some(top) = self.dialogs.top_mut().filter(|top| top.id == gallery::ID) {
+            top.host.content_width = Some(usize::from(area.width.saturating_sub(10).max(20)));
+            top.host.content_height = Some(usize::from(area.height.saturating_sub(8).max(6)));
+        }
         if let Some((_, state)) = &self.metrics
             && let Some(top) = self
                 .dialogs

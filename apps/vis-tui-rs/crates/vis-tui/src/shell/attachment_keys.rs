@@ -12,7 +12,8 @@ use crate::{
     },
     media::{
         self, MediaMsg, Surface,
-        artifact_inspector::{InspectorAction, InspectorMsg, Source},
+        artifact_inspector::{InspectorAction, InspectorMsg, Source, ViewerAction},
+        gallery::{self, Gallery},
     },
     network::Feature,
     state::{App, SessionState},
@@ -243,11 +244,25 @@ impl Runtime {
 
 impl Runtime {
     pub(super) fn image_key(&mut self, session: Option<&SessionState>, verb: &str) -> Input {
-        let newest = session.and_then(|session| session_pictures(session, false).pop());
-        if let Some(path) = newest.as_ref().and_then(|image| image["path"].as_str()) {
+        let pictures = session.map_or_else(Vec::new, |session| {
+            session_pictures(session, self.transcript.get(&session.id), false)
+        });
+        if let Some(image) = pictures.last() {
             if verb == "open-newest-image" {
                 return Input {
-                    requests: vec![Feature::OpenSessionImage(path.into())],
+                    requests: picture_request(image).into_iter().collect(),
+                    ..Input::default()
+                };
+            }
+            if self.native_images {
+                let gallery = Gallery::newest(pictures);
+                dialogs::update(
+                    &mut self.dialogs,
+                    DialogsMsg::Open(Modal::new(gallery::ID, gallery.title(), Dialog::Custom)),
+                );
+                self.gallery = Some(gallery);
+                return Input {
+                    repaint: true,
                     ..Input::default()
                 };
             }
@@ -268,6 +283,33 @@ impl Runtime {
             repaint: true,
             ..Input::default()
         }
+    }
+
+    pub(super) fn gallery_key(&mut self, key: Key) -> Input {
+        let Some(gallery) = &mut self.gallery else {
+            return Input::default();
+        };
+        let action = gallery.input(key, self.cell_size);
+        let mut input = Input {
+            repaint: true,
+            ..Input::default()
+        };
+        if let Some(action) = action {
+            if let ViewerAction::Open(index) = action
+                && let Some(request) = gallery.images.get(index).and_then(picture_request)
+            {
+                input.requests.push(request);
+            }
+            self.gallery = None;
+            dialogs::update(&mut self.dialogs, DialogsMsg::Close(DialogResult::Closed));
+        } else if let Some(modal) = self
+            .dialogs
+            .top_mut()
+            .filter(|modal| modal.id == gallery::ID)
+        {
+            modal.title = gallery.title();
+        }
+        input
     }
 }
 
@@ -293,14 +335,96 @@ pub(crate) async fn open_picture(path: PathBuf) -> Result<Value, String> {
         .map_err(|_| "Cannot open the picture.".into())
 }
 
-fn session_pictures(session: &SessionState, sent_only: bool) -> Vec<Value> {
-    let mut seen = HashSet::new();
-    session
-        .turns
-        .iter()
-        .flat_map(|turn| {
-            turn.request_preview
-                .as_deref()
+pub(crate) async fn open_saved_picture(
+    client: &vis_tui_wire::Client,
+    source: vis_tui_wire::Attachment,
+    filename: &str,
+) -> Result<Value, String> {
+    open_picture(media::saved_picture::file(client, source, filename).await?).await
+}
+
+fn picture_request(image: &Value) -> Option<Feature> {
+    if let Some(path) = image["path"].as_str() {
+        return Some(Feature::OpenSessionImage(path.into()));
+    }
+    let source = vis_tui_wire::Attachment::Turn {
+        session: image["session"].as_str()?.into(),
+        turn: image["turn"].as_str()?.into(),
+        id: image["id"].as_str()?.into(),
+    };
+    Some(Feature::OpenSavedImage {
+        source,
+        filename: image["name"].as_str()?.into(),
+    })
+}
+
+fn saved_picture(session: &str, turn: &str, row: &Value) -> Option<Value> {
+    let mime = row["media_type"].as_str()?;
+    if row["source"] != "user" || !mime.starts_with("image/") || !row["reference"].is_null() {
+        return None;
+    }
+    let id = row["id"].as_str()?;
+    let name = row["filename"].as_str().unwrap_or("picture");
+    let kind = name
+        .rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_uppercase());
+    let size = row["size"].as_u64().map(media::attachments::format_bytes);
+    let label = kind.into_iter().chain(size).collect::<Vec<_>>().join(" · ");
+    Some(
+        json!({"session": session, "turn": turn, "id": id, "name": name, "mime": mime, "label": label}),
+    )
+}
+
+fn session_pictures(
+    session: &SessionState,
+    transcript: Option<&crate::transcript::TranscriptState>,
+    sent_only: bool,
+) -> Vec<Value> {
+    let mut paths = HashSet::new();
+    let mut saved = HashSet::new();
+    let mut pictures = Vec::new();
+    for turn in &session.turns {
+        let local = turn
+            .request_preview
+            .as_deref()
+            .into_iter()
+            .chain(std::iter::once(turn.request.as_str()))
+            .flat_map(markdown_pictures)
+            .collect::<Vec<_>>();
+        if let Some(turn_id) = &turn.id {
+            for row in &turn.attachments {
+                if let Some(mut image) = saved_picture(&session.id, turn_id, row)
+                    && !local.iter().any(|local| local["name"] == image["name"])
+                    && saved.insert(image["id"].clone())
+                {
+                    if let Some(picture) = image["id"]
+                        .as_str()
+                        .and_then(|id| transcript?.saved_picture(id))
+                    {
+                        let geometry = picture.geometry();
+                        let size = media::attachments::format_bytes(picture.bytes);
+                        let kind = picture
+                            .mime
+                            .trim_start_matches("image/")
+                            .to_ascii_uppercase();
+                        let label = if geometry.is_empty() {
+                            format!("{kind} · {size}")
+                        } else {
+                            format!("{kind} · {geometry} · {size}")
+                        };
+                        image["label"] = json!(label);
+                        image["path"] = json!(picture.path);
+                        if let Some((width, height)) = picture.dimensions {
+                            image["width"] = json!(width);
+                            image["height"] = json!(height);
+                        }
+                    }
+                    pictures.push(image);
+                }
+            }
+        }
+        pictures.extend(
+            local
                 .into_iter()
                 .chain(std::iter::once(turn.request.as_str()))
                 .chain(
@@ -344,8 +468,17 @@ fn markdown_pictures(markdown: &str) -> Vec<Value> {
                         .filter(|s| !s.is_empty())
                         .collect::<Vec<_>>()
                         .join(" · ");
-                    pictures
-                        .push(json!({"path": path, "name": name, "mime": mime, "label": label}));
+                    let mut image =
+                        json!({"path": path, "name": name, "mime": mime, "label": label});
+                    if let Some((w, h)) = lines.get(3).and_then(|line| line.split_once('x'))
+                        && let (Ok(w), Ok(h)) = (w.parse::<u32>(), h.parse::<u32>())
+                        && w > 0
+                        && h > 0
+                    {
+                        image["width"] = json!(w);
+                        image["height"] = json!(h);
+                    }
+                    pictures.push(image);
                 }
             } else if line.starts_with("````") {
                 body = None;
