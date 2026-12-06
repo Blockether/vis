@@ -389,6 +389,7 @@ impl Runtime {
                         });
                     }
                 }
+                BrowserDialog(intent) => self.open_navigator_modal(modal::action(intent)),
                 Dialog(intent) => self.open_sidebar_modal(modal::sidebar_action(intent)),
                 UnanchoredDialog(intent) => self.open_navigator_modal_in(
                     modal::sidebar_action(intent),

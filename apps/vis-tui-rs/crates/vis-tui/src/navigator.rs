@@ -55,6 +55,7 @@ pub enum Effect {
     },
     Copy(String),
     Warn(&'static str),
+    BrowserDialog(menu::Dialog),
     Dialog(menu::Dialog),
     UnanchoredDialog(menu::Dialog),
     Help {
