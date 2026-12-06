@@ -84,8 +84,8 @@ four states of the disclosure labels.
 | `C-x b s` | `background-stop-all` | `keymap.json:336` | `shell/surfaces.rs::open_background` |
 | `C-x a a` | `pick-file` | `keymap.json:344` | DONE: `keys-shared-files/picker`, `typed-file` and `staged-file` match in both themes |
 | `C-x a i` | `focus-attachments` | `keymap.json:351` | PARTIAL: `keys-shared-files/inspector` and `inspector-removed` match in both themes; sent pictures, produced artifacts and opener effects still need checks |
-| `C-x a v` | `view-images` | `keymap.json:358` | PARTIAL: `shell/attachment_keys.rs` finds picture paths and shows a notice on a text terminal; the native picture viewer is not connected |
-| `C-x a o` | `open-newest-image` | `keymap.json:367` | PARTIAL: `shell/attachment_keys.rs` opens the newest available local picture; downloaded history images and the host opener still need checks |
+| `C-x a v` | `view-images` | `keymap.json:358` | PARTIAL: `keys-shared-images/text-terminal-gallery` matches the text-terminal notice over a completed picture in both themes; native gallery open, zoom and close still need checks |
+| `C-x a o` | `open-newest-image` | `keymap.json:367` | PARTIAL: `keys-shared-images/after-open-newest` compares both themes and checks the exact file passed to the host opener; saved remote images still need a replay |
 | `C-x a p` | `play-recording` | `keymap.json:376` | `voice::recording_input` |
 | `C-x v v` | `toggle-voice-recording` | `keymap.json:385` | `main.rs` → `App::voice_action` |
 | `C-x v c` | `toggle-voice-conversation` | `keymap.json:392` | `main.rs` → `App::voice_action` |

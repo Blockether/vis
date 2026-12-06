@@ -62,12 +62,20 @@ pub fn paint(buf: &mut Buffer, hits: &HitMap, labels: &[(char, Region)], palette
 
 impl Runtime {
     pub(super) fn info_notice(&mut self, text: &str, ttl: i64) {
+        self.notice(text, ttl, self.navigator.active_session.clone());
+    }
+
+    pub(super) fn global_info_notice(&mut self, text: &str, ttl: i64) {
+        self.notice(text, ttl, None);
+    }
+
+    fn notice(&mut self, text: &str, ttl: i64, session_id: Option<String>) {
         use crate::agent_team::notifications::{Level, Notice};
         self.team.notifications.push(
             Notice {
                 id: format!("keyboard:{text}"),
                 text: text.into(),
-                session_id: self.navigator.active_session.clone(),
+                session_id,
                 level: Level::Info,
                 ttl_ms: Some(ttl),
                 ..Notice::default()
@@ -83,9 +91,9 @@ impl Runtime {
         }
         self.detail_labels = hits.labels().map(|(key, hit)| (key, hit.clone())).collect();
         if self.detail_labels.is_empty() {
-            self.info_notice("No collapsible elements on screen to label.", 2000);
+            self.global_info_notice("No collapsible elements on screen to label.", 2000);
         } else {
-            self.info_notice(
+            self.global_info_notice(
                 "Jump to fold: press a highlighted letter · Esc / C-g to cancel",
                 4000,
             );
