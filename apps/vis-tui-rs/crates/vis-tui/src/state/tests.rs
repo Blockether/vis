@@ -534,7 +534,13 @@ fn stranded_completion_promotes_streamed_prose_without_painting_it_twice() {
 }
 
 #[test]
-fn cancel_ack_stops_spinner_and_returns_owned_but_not_sibling_queue_words() {
+fn cancel_stops_spinner_and_returns_owned_but_not_sibling_queue_words() {
+    for event_first in [false, true] {
+        check_cancel_returns_owned_queue(event_first);
+    }
+}
+
+fn check_cancel_returns_owned_queue(event_first: bool) {
     let mut app = open();
     push(
         &mut app,
@@ -567,7 +573,17 @@ fn cancel_ack_stops_spinner_and_returns_owned_but_not_sibling_queue_words() {
         .effects
         .is_empty()
     );
-    reply(&mut app, cancel, Ok(json!({"status":"cancelling"})), 5);
+    let terminal = json!({"type":"turn.cancelled","turn_id":"active"});
+    if event_first {
+        push(&mut app, terminal.clone(), 5);
+    }
+    reply(&mut app, cancel, Ok(json!({"status":"cancelling"})), 6);
+    if !event_first {
+        push(&mut app, terminal, 7);
+    }
+    assert_eq!(app.notices.len(), 1);
+    assert_eq!(app.notices[0]["text"], "Queue restored to input — not sent");
+    assert_eq!(app.notices[0]["ttl_ms"], 2000);
     assert_eq!(session(&app).draft.text, "still typing\nmine");
     assert_eq!(session(&app).queue.rows.len(), 1);
     assert_eq!(session(&app).turns[0].request, "keep in transcript");

@@ -309,12 +309,7 @@ impl SessionState {
             SessionMsg::Queue(msg) => self.queue_action(msg, out),
             SessionMsg::Submit { client_id, now_ms } => self.submit(client_id, now_ms, out),
             SessionMsg::Cancel { now_ms } => self.cancel(now_ms, out),
-            SessionMsg::RestoreOwnedQueue => {
-                let before = self.queue.rows.clone();
-                let commands = self.queue.restore_owned(&mut self.draft);
-                self.remember_deletes(&before, &commands);
-                self.send_queue(commands, out);
-            }
+            SessionMsg::RestoreOwnedQueue => self.restore_owned_queue(out),
             SessionMsg::ReadOlder => {
                 if self.has_older && !self.reading_older {
                     self.reading_older = true;
@@ -760,6 +755,13 @@ impl SessionState {
         }
     }
 
+    fn restore_owned_queue(&mut self, out: &mut Update) {
+        let before = self.queue.rows.clone();
+        let commands = self.queue.restore_owned(&mut self.draft);
+        self.remember_deletes(&before, &commands);
+        self.send_queue(commands, out);
+    }
+
     fn terminal(&mut self, turn: Turn, now: u64, out: &mut Update) {
         let Some(id) = turn.id.clone() else {
             return;
@@ -784,6 +786,14 @@ impl SessionState {
                 }
             }
             let generation = active.generation;
+            if settled.status == TurnStatus::Cancelled && self.queue.rows.iter().any(|r| r.owned) {
+                self.restore_owned_queue(out);
+                out.notices.push(json!({
+                    "notice_id": format!("queue-restored:{id}"),
+                    "text": "Queue restored to input — not sent",
+                    "ttl_ms": 2000,
+                }));
+            }
             if settled.content.is_empty()
                 && matches!(settled.status, TurnStatus::Completed | TurnStatus::Failed)
             {
@@ -1133,10 +1143,6 @@ impl SessionState {
                         {
                             let row = json!({"turn_id":turn_id});
                             self.terminal(Turn::from_wire(&row, TurnStatus::Cancelled), now, out);
-                            let before = self.queue.rows.clone();
-                            let commands = self.queue.restore_owned(&mut self.draft);
-                            self.remember_deletes(&before, &commands);
-                            self.send_queue(commands, out);
                         }
                         Ok(data) if data["accepted"] == false => {
                             if let Some(active) = &mut self.active_turn {

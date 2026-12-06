@@ -48,7 +48,7 @@
    for. If we ever grow more event types, this becomes one consumer
    of a richer system."
   (:require [taoensso.telemere :as tel]
-            [com.blockether.vis.tui.util :as util]))
+            [com.blockether.vis.tui.clock :as clock]))
 
 ;; Defaults
 
@@ -231,7 +231,7 @@
 (defn- tick!
   "Drop expired entries and wake the watchers. Stop the tick when no clock runs."
   []
-  (try (let [after (swap! store prune (util/now-ms))]
+  (try (let [after (swap! store prune (clock/now-ms))]
          (locking ticker
            (when-not (running? @store)
              (some-> ^java.util.concurrent.ScheduledFuture @ticker
@@ -246,7 +246,7 @@
 (defn clear-expired!
   "Drop every entry whose time ran out. Returns the new vec."
   []
-  (:entries (swap! store prune (util/now-ms))))
+  (:entries (swap! store prune (clock/now-ms))))
 
 (defn notifications
   "Vec of currently-active notifications, oldest first. Implicitly
@@ -265,7 +265,7 @@
    screen. Each paint calls it."
   [sid]
   (let [now
-        (util/now-ms)
+        (clock/now-ms)
 
         state
         (swap! store (fn [state]
@@ -283,7 +283,7 @@
    lane, or nil when the entry is gone."
   [id delta]
   (let [now
-        (util/now-ms)
+        (clock/now-ms)
 
         lane-of
         (fn [entries]
@@ -345,7 +345,7 @@
             (str (java.util.UUID/randomUUID)))
 
         now
-        (util/now-ms)
+        (clock/now-ms)
 
         ttl-ms
         (if (contains? opts :ttl-ms) (:ttl-ms opts) (DEFAULT_TTL_MS level))
@@ -376,7 +376,7 @@
    an entry was actually removed. Watchers fire when the value changed."
   [id]
   (let [[before after]
-        (swap-vals! store drop-entry id (util/now-ms))
+        (swap-vals! store drop-entry id (clock/now-ms))
 
         removed?
         (not= (count (:entries before)) (count (:entries after)))]

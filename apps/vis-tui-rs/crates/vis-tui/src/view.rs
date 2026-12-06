@@ -268,9 +268,15 @@ impl Features for PromptView<'_> {
                     self.queue_tray(),
                     palette,
                     self.keymap(),
-                    palette
-                        .color("footer-fg-muted")
-                        .unwrap_or(ratatui::style::Color::Reset),
+                    vis_tui_theme::mix_color(
+                        vis_tui_theme::mix_color(
+                            palette.color("terminal-bg").unwrap_or_default(),
+                            palette.color("text-fg").unwrap_or_default(),
+                            0.1,
+                        ),
+                        palette.color("text-fg").unwrap_or_default(),
+                        0.1,
+                    ),
                 );
                 None
             }
