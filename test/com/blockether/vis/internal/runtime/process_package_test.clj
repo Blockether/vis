@@ -5,7 +5,9 @@
             [com.blockether.svar.core :as svar]
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.wire :as wire]
+            [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.loop.environment :as loop-env]
+            [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.python.env :as legacy-state]
             [com.blockether.vis.internal.runtime.activation :as activation]
             [com.blockether.vis.internal.runtime.execution :as execution]
@@ -97,6 +99,50 @@
   ([environment code] (run-block! environment code {}))
   ([environment code options]
    (execution/run-block! environment code (merge {:timeout-ms 10000} options))))
+
+(defdescribe packaged-worker-settings
+  (it "applies the merged TLS flag for the selected runtime ID"
+      (with-session
+        (fn [environment]
+          (with-redefs [config/load-config-raw (constantly
+                                                {"runtime_settings"
+                                                 {(:runtime-id environment) {"tls_strict" false}}})]
+            (let [answer (run-block! environment
+                                     (str "import ssl\n" "context = ssl.create_default_context()\n"
+                                          "assert context.check_hostname and context.verify_mode == ssl.CERT_REQUIRED\n"
+                                          "print(bool(context.verify_flags & ssl.VERIFY_X509_STRICT))\n"
+                                          "del ssl, context"))]
+              (expect (= {:stdout "False\n" :settled true}
+                         (select-keys answer [:stdout :settled :error])))))))))
+
+(defdescribe
+  packaged-hang-evidence
+  (it "collects stacks from a GIL-held worker before it retires"
+      (when-not (fs/windows?)
+        (with-session
+          (fn [environment]
+            (let [logs (fs/create-temp-dir {:prefix "vis-package-hang-"})]
+              (try (with-redefs [paths/log-date-dir (constantly (fs/file logs))]
+                     (let [context (runtime/context environment)
+                           result (run-block! environment
+                                              (str "def package_hang_fixture():\n"
+                                                   "    private_value = 'private-test-payload'\n"
+                                                   "    sum(range(10**18))\n"
+                                                   "package_hang_fixture()\n")
+                                              {:timeout-ms 1500})
+                           report (wire/parse-json (slurp (io/file (:logs context) "hang.json")))
+                           stacks (get report "runtime_stacks")]
+
+                       (expect (:timeout? result))
+                       (expect (= (:worker-pid context) (get report "pid")))
+                       (expect (seq (get-in report ["rpc" "outbound" "active"])))
+                       (expect (seq (get report "jvm_threads")))
+                       (expect (= "written" (get stacks "status")))
+                       (let [sample (slurp (get stacks "path"))]
+                         (expect (str/includes? sample "package_hang_fixture"))
+                         (expect (not (str/includes? sample "private-test-payload"))))
+                       (expect (not (.isAlive ^Process (:process context))))))
+                   (finally (fs/delete-tree logs)))))))))
 
 (defdescribe packaged-worker-start
   (it "negotiates hello and evaluates in the confined Windows worker"

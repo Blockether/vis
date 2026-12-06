@@ -126,6 +126,7 @@
       "oneOf": [
         {"$ref": "#/$defs/hello_request"},
         {"$ref": "#/$defs/cancel_request"},
+        {"$ref": "#/$defs/dump_stacks_request"},
         {"$ref": "#/$defs/stop_request"},
         {"$ref": "#/$defs/host_call_request"},
         {"$ref": "#/$defs/bind_request"},
@@ -174,7 +175,10 @@
         "limits": {
           "$ref": "#/$defs/json_object",
           "description": "The host sets the limits for this worker or operation.",
-          "properties": {"gateway_stream": {"type": "boolean"}}
+          "properties": {
+            "gateway_stream": {"type": "boolean"},
+            "settings": {"type": "object", "additionalProperties": {"type": "boolean"}}
+          }
         }
       },
       "required": ["id", "op", "protocol_version", "role", "limits"]
@@ -185,6 +189,25 @@
       "maxProperties": 3,
       "properties": {"id": {"$ref": "#/$defs/frame_id"}, "op": {"const": "cancel"}, "call": {"$ref": "#/$defs/call_id"}},
       "required": ["id", "op", "call"]
+    },
+    "dump_stacks_request": {
+      "type": "object",
+      "description": "Request a stack sample outside the eval lane when the worker offers stack_diagnostics.",
+      "additionalProperties": false,
+      "properties": {"id": {"$ref": "#/$defs/frame_id"}, "op": {"const": "dump_stacks"}},
+      "required": ["id", "op"]
+    },
+    "dump_stacks_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "status": {"enum": ["written", "unavailable"]},
+        "sample": {"type": "string", "minLength": 1, "maxLength": 65536}
+      },
+      "required": ["status"],
+      "if": {"properties": {"status": {"const": "written"}}},
+      "then": {"required": ["sample"]},
+      "else": {"not": {"required": ["sample"]}}
     },
     "stop_request": {
       "type": "object",

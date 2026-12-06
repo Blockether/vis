@@ -1304,7 +1304,7 @@
                   (expect (= 1 (count reports)) "Retirement must preserve one diagnostic report")
                   (when-let [^File report-file (first reports)]
                     (let [report (json/read-json (slurp report-file))
-                          stacks (get report "python_stacks")
+                          stacks (get report "runtime_stacks")
                           stack-file (when (string? (get stacks "path")) (io/file (get stacks "path")))
                           worker-pid (when (.isFile pid-file) (parse-long (slurp pid-file)))]
 
