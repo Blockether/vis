@@ -2,7 +2,7 @@
 set -euo pipefail
 
 cd -- "$(dirname -- "$0")/.."
-if [[ $# -eq 0 ]]; then set -- focus rows actions groups star help inspection; fi
+if [[ $# -eq 0 ]]; then set -- focus rows actions groups star help inspection project; fi
 mkdir -p target
 out=$(mktemp -d "target/sidebar.XXXXXX")
 printf 'Captures: %s\n' "$out"
@@ -35,7 +35,7 @@ for name in "$@"; do
     help) reference=e2e/worlds/keys-sidebar-rows.json candidate=e2e/worlds/keys-sidebar-rows.json ;;
     rows|actions|star) reference="e2e/worlds/keys-sidebar-$name.json" candidate="e2e/worlds/keys-sidebar-$name.json" ;;
     # The clients send a different number of conditional reads between writes.
-    groups|inspection) reference="e2e/worlds/keys-sidebar-$name.json" candidate="e2e/worlds/keys-sidebar-$name-rust.json" ;;
+    groups|inspection|project) reference="e2e/worlds/keys-sidebar-$name.json" candidate="e2e/worlds/keys-sidebar-$name-rust.json" ;;
     *) printf 'Unknown sidebar scenario: %s\n' "$name" >&2; exit 2 ;;
   esac
   export TUIDIFF_SCENARIO="e2e/scenarios/keys-sidebar-$name.tuid"

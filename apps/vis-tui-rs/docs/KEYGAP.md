@@ -152,16 +152,18 @@ make different conditional reads between writes. It compares all terminal cells.
 
 Run `e2e/check-sidebar.sh inspection` to check metrics and scoped settings.
 The settings dialogs keep the rail visible. The metrics dialog opens without
-activating the session.
+activating the session. `e2e/check-sidebar.sh project` uses the scoped model
+footer from `41b5ced6b` and the replay gates from `5cce185e5`. The recordings
+use the same IDs for the two newly created sessions.
 
 | Key | Action | Reference | Rust route |
 |---|---|---|---|
 | `Enter` | `open` | `keymap.clj:495` | `navigator/reducer.rs::activate` |
-| `n` | `new-session` | `keymap.clj:496` | PARTIAL: sends group at creation or assigns the project after creation; project and group PTY cases still open |
+| `n` | `new-session` | `keymap.clj:496` | PARTIAL: `keys-sidebar-project/new-in-group` compares creation in the selected group in both themes; starting from a project row is open |
 | `y` | `copy-session-id` | `keymap.clj:497` | DONE: `copy_on_the_focused_saved_row_uses_the_marked_session_id`; copies the marked ID without a visible notice |
 | `G` | `new-group` | `keymap.clj:498` | DONE: `keys-sidebar-actions/new-group` and `group-colour`; a saved group appears after refresh in both themes |
 | `a` | `add-project` | `keymap.clj:499` | `navigator/reducer.rs::open_folder` |
-| `p` | `use-project` | `keymap.clj:500` | PARTIAL: opens a retained tab, the first saved session, or a new session in that project; test each branch |
+| `p` | `use-project` | `keymap.clj:500` | DONE: `keys-sidebar-project` opens the retained view, the first saved session in another project, and a new session in an empty project in both themes |
 | `F` | `change-folder` | `keymap.clj:501` | `navigator/reducer.rs::open_folder` |
 | `s` | `settings` | `keymap.clj:502` | DONE: `keys-sidebar-inspection` compares project, group, and session settings in both themes |
 | `Space` | `select` | `keymap.clj:503` | DONE: `keys-sidebar-rows/selected-project` and `selected-session` in both themes |
