@@ -20,7 +20,7 @@ use super::{
     Effect,
     browser::{self, BrowserHit, BrowserMsg, BrowserState},
     fork,
-    menu::{self, Dialog, ImportPlace, MenuItem, Target},
+    menu::{self, Dialog, ImportPlace, Target},
     metrics::{self, MetricsMsg, MetricsState},
     model::{num, text},
     transfer,
@@ -28,6 +28,7 @@ use super::{
 
 pub const BROWSER_ID: &str = "navigator/browser";
 pub const METRICS_ID: &str = "navigator/metrics";
+pub const SIDEBAR_HELP_ID: &str = "navigator/help";
 
 fn inner(layout: Layout) -> Rect {
     Rect::new(
@@ -87,9 +88,10 @@ pub fn paint_metrics(
     layout: Layout,
     buffer: &mut Buffer,
     state: &MetricsState,
+    columns: usize,
     palette: &dyn Palette,
 ) -> Option<Position> {
-    metrics::render(layout.content, buffer, state, palette);
+    metrics::render(layout.content, buffer, state, columns, palette);
     dialogs::render_hint_bar(
         layout,
         buffer,
@@ -173,7 +175,7 @@ pub fn browser_key(state: &mut BrowserState, layout: Layout, key: Key) -> Vec<Ef
     browser::update(state, message)
 }
 
-pub fn metrics_key(state: &mut MetricsState, layout: Layout, key: Key) {
+pub fn metrics_key(state: &mut MetricsState, layout: Layout, columns: usize, key: Key) {
     let message = match key {
         Key::Pointer(pointer) if layout.content.contains(pointer.point) => match pointer.kind {
             PointerKind::Up => MetricsMsg::Click(usize::from(pointer.point.y - layout.content.y)),
@@ -187,12 +189,7 @@ pub fn metrics_key(state: &mut MetricsState, layout: Layout, key: Key) {
             MetricsMsg::Key(key)
         }
     };
-    metrics::update(
-        state,
-        message,
-        usize::from(layout.content.width.saturating_sub(3)).max(1),
-        usize::from(layout.content.height),
-    );
+    metrics::update(state, message, columns, usize::from(layout.content.height));
 }
 
 /// The feature retains this intent under the host's modal id. No dialog result
@@ -206,6 +203,10 @@ pub enum Intent {
         name: String,
         sessions: Vec<String>,
     },
+    SidebarMove {
+        project: String,
+        sessions: Vec<String>,
+    },
     MoveNewGroup {
         project: String,
         sessions: Vec<String>,
@@ -213,7 +214,7 @@ pub enum Intent {
     Fork {
         session: String,
     },
-    Help(Vec<MenuItem>),
+    Help(Vec<Option<SidebarCommand>>),
     SearchProject,
     SearchGroups,
     ImportPlace {
@@ -234,6 +235,11 @@ pub struct Request {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Outcome {
     Mutate(Mutation),
+    MoveSidebarSessions {
+        project: String,
+        sessions: Vec<String>,
+        group: Option<String>,
+    },
     CreateGroupAndMove {
         project: String,
         root: String,
@@ -242,7 +248,7 @@ pub enum Outcome {
         sessions: Vec<String>,
     },
     Show(Box<Request>),
-    Command(menu::Command),
+    SidebarCommand(SidebarCommand),
     Export {
         session: String,
         format: ExportFormat,
@@ -317,6 +323,39 @@ fn colors() -> Vec<Item> {
         .clone()
 }
 
+pub fn sidebar_move(project: String, sessions: Vec<String>, wire: &Value) -> Request {
+    let groups = wire["groups"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|group| {
+            (
+                text(group, "id").into(),
+                format!("{}  ({})", text(group, "name"), num(group, "session_count")),
+            )
+        })
+        .collect();
+    sidebar_action(Dialog::Move {
+        project,
+        sessions,
+        groups,
+    })
+}
+
+pub fn sidebar_action(dialog: Dialog) -> Request {
+    let moving = matches!(dialog, Dialog::Move { .. });
+    let mut request = action(dialog);
+    if moving
+        && let Intent::Action(Dialog::Move {
+            project, sessions, ..
+        }) = request.intent
+    {
+        request.modal.title = "Move sessions to group…".into();
+        request.intent = Intent::SidebarMove { project, sessions };
+    }
+    request
+}
+
 pub fn action(dialog: Dialog) -> Request {
     let id = "navigator/action";
     let modal = match &dialog {
@@ -361,7 +400,7 @@ pub fn action(dialog: Dialog) -> Request {
         },
         Dialog::Move { groups, .. } => picker(
             id,
-            "Move to group…",
+            "Move session to group…",
             groups
                 .iter()
                 .map(|(id, name)| item(id.clone(), name))
@@ -370,7 +409,11 @@ pub fn action(dialog: Dialog) -> Request {
                     item(Value::Null, "Remove from group"),
                 ])
                 .collect(),
-            PickerOptions::default(),
+            PickerOptions {
+                filter: true,
+                placeholder: Some("Type to filter groups…".into()),
+                ..content("move")
+            },
         ),
         Dialog::Export { .. } => picker(
             id,
@@ -409,13 +452,21 @@ pub fn import_place(path: String, place: ImportPlace, groups: &[Value]) -> Reque
     }];
     for group in groups {
         if let Some(id) = group["id"].as_str() {
-            items.push(item(id, format!("Group · {}", text(group, "name"))));
+            let name = text(group, "name");
+            items.push(item(
+                serde_json::json!({"id": id, "name": name}),
+                format!("Group · {name}"),
+            ));
         }
     }
     let selected = place
         .group
         .as_deref()
-        .and_then(|id| items.iter().position(|item| item.id.as_str() == Some(id)))
+        .and_then(|id| {
+            items
+                .iter()
+                .position(|item| item.id["id"].as_str() == Some(id))
+        })
         .unwrap_or(0);
     Request {
         modal: picker(
@@ -460,31 +511,101 @@ pub fn fork_points(session: String, data: &Value) -> Option<Request> {
     })
 }
 
-pub fn help(items: Vec<MenuItem>) -> Request {
-    let selected = items
-        .iter()
-        .position(|row| row.command.is_some())
-        .unwrap_or_default();
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SidebarCommand {
+    Key(KeyCode),
+    FocusNext,
+    Hide,
+}
+
+pub fn help() -> Request {
+    use KeyCode::{Char, Enter, Esc};
+    use SidebarCommand::{FocusNext, Hide, Key};
+
+    // This menu lists commands, not the actions available on the focused row.
+    let rows = [
+        ("Open the row", "Enter", Some(Key(Enter))),
+        ("Start a session here", "", Some(Key(Char('n')))),
+        ("Copy the session id", "", Some(Key(Char('y')))),
+        ("Create a group", "", Some(Key(Char('G')))),
+        ("Add a project", "", Some(Key(Char('a')))),
+        ("Use the project", "", Some(Key(Char('p')))),
+        ("Change the project folder", "", Some(Key(Char('F')))),
+        ("Open settings for the row", "", Some(Key(Char('s')))),
+        (
+            "Select or clear a session or project",
+            "Space",
+            Some(Key(Char(' '))),
+        ),
+        ("Move sessions to a group", "", Some(Key(Char('m')))),
+        ("Take sessions out of a group", "", Some(Key(Char('u')))),
+        ("Show session details", "", Some(Key(Char('d')))),
+        ("Export the session to a file", "", Some(Key(Char('e')))),
+        ("Import a session from a snapshot", "", Some(Key(Char('i')))),
+        ("Star or unstar a session", "", Some(Key(Char('f')))),
+        ("Rename the row", "", Some(Key(Char('R')))),
+        ("Change the group colour", "", Some(Key(Char('c')))),
+        ("Archive or restore the row", "", Some(Key(Char('A')))),
+        ("Show or hide archived sessions", "", Some(Key(Char('v')))),
+        ("Show or hide archived groups", "", Some(Key(Char('V')))),
+        ("Delete the row", "", Some(Key(Char('D')))),
+        ("Rename the session's group", "", Some(Key(Char('N')))),
+        (
+            "Open the session's group settings",
+            "",
+            Some(Key(Char('S'))),
+        ),
+        (
+            "Archive or restore the session's group",
+            "",
+            Some(Key(Char('H'))),
+        ),
+        ("Delete the session's group", "", Some(Key(Char('X')))),
+        (
+            "Add a group, session or project here",
+            "",
+            Some(Key(Char('+'))),
+        ),
+        ("Search sessions", "", Some(Key(Char('/')))),
+        ("Reload projects", "", Some(Key(Char('r')))),
+        ("Open this menu", "C-h / ?", None),
+        ("Return to the chat", "Esc · Tab", Some(Key(Esc))),
+        ("Move to the next area", "C-o", Some(FocusNext)),
+        ("Hide the sidebar", "C-x b w", Some(Hide)),
+        ("Move between rows", "↑ ↓ · C-p C-n", None),
+        ("Fold or unfold the row", "← →", None),
+        ("Jump a page or to an end", "PgUp PgDn · Home End", None),
+    ];
     let modal = picker(
-        "navigator/help",
-        "Project rail",
-        items
-            .iter()
+        SIDEBAR_HELP_ID,
+        "Sidebar menu",
+        rows.iter()
             .enumerate()
-            .map(|(i, row)| Item {
-                key: row.key,
-                hint: row.key.map(|key| key.to_string()),
-                section: row.command.is_none(),
-                ..item(i, row.label.clone())
+            .map(|(i, &(label, hint, command))| {
+                let (key, ctrl_key) = match command {
+                    Some(Key(Char(ch))) => (Some(ch), None),
+                    None if hint == "C-h / ?" => (Some('?'), Some('h')),
+                    _ => (None, None),
+                };
+                Item {
+                    key,
+                    ctrl_key,
+                    hint: Some(if hint.is_empty() {
+                        key.expect("character command").to_string()
+                    } else {
+                        hint.into()
+                    }),
+                    ..item(i, label)
+                }
             })
             .collect(),
         PickerOptions {
-            selected,
-            ..content("select")
+            min_width: 64,
+            ..content("run")
         },
     );
     Request {
-        intent: Intent::Help(items),
+        intent: Intent::Help(rows.into_iter().map(|(_, _, command)| command).collect()),
         modal,
     }
 }
@@ -672,6 +793,17 @@ pub fn finish(intent: Intent, result: DialogResult) -> Vec<Outcome> {
                 sessions,
             )))]
         }
+        (Intent::SidebarMove { project, sessions }, DialogResult::Item(item)) => {
+            if item.id == Value::Bool(true) {
+                vec![Outcome::Show(Box::new(move_new_group(project, sessions)))]
+            } else {
+                vec![Outcome::MoveSidebarSessions {
+                    project,
+                    sessions,
+                    group: item.id.as_str().map(str::to_owned),
+                }]
+            }
+        }
         (
             Intent::Action(Dialog::Move {
                 project, sessions, ..
@@ -711,7 +843,8 @@ pub fn finish(intent: Intent, result: DialogResult) -> Vec<Outcome> {
             vec![Outcome::Import { path, place }]
         }
         (Intent::ImportPlace { path, mut place }, DialogResult::Item(item)) => {
-            place.group = item.id.as_str().map(str::to_owned);
+            place.group = item.id["id"].as_str().map(str::to_owned);
+            place.group_name = item.id["name"].as_str().map(str::to_owned);
             place.choose = false;
             vec![Outcome::Import { path, place }]
         }
@@ -731,12 +864,11 @@ pub fn finish(intent: Intent, result: DialogResult) -> Vec<Outcome> {
             })
             .into_iter()
             .collect(),
-        (Intent::Help(items), DialogResult::Item(item)) => item
+        (Intent::Help(commands), DialogResult::Item(item)) => item
             .id
             .as_u64()
-            .and_then(|i| items.get(i as usize))
-            .and_then(|row| row.command.clone())
-            .map(Outcome::Command)
+            .and_then(|i| commands.get(i as usize).copied().flatten())
+            .map(Outcome::SidebarCommand)
             .into_iter()
             .collect(),
         (Intent::SearchProject, DialogResult::Item(item)) => {

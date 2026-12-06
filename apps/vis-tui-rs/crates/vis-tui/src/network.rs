@@ -61,6 +61,11 @@ pub enum Feature {
         source: vis_tui_wire::Attachment,
         filename: String,
     },
+    TeamEnabled(String),
+    ModelKey {
+        sid: String,
+        key: crate::shell::model_keys::ModelKey,
+    },
     RunKeybinding {
         sid: String,
         extension: String,
@@ -74,6 +79,7 @@ pub enum Feature {
         project: String,
         root: String,
     },
+    MoveSidebarSessions(navigator::session::MoveSessions),
     CreateGroupAndMove {
         mutation: vis_tui_wire::navigator::Mutation,
         sessions: Vec<String>,
@@ -168,6 +174,14 @@ pub enum FeatureReply {
         sid: String,
         result: crate::composer::attachments::Admission,
     },
+    TeamEnabled {
+        sid: String,
+        enabled: bool,
+    },
+    ModelKey {
+        sid: String,
+        result: Result<crate::shell::model_keys::ResultRow, String>,
+    },
     Keybinding {
         sid: String,
         label: String,
@@ -178,6 +192,10 @@ pub enum FeatureReply {
         project: String,
         root: String,
         result: Result<Option<String>, String>,
+    },
+    MovedSidebarSessions {
+        project: String,
+        result: Result<navigator::session::MoveReport, String>,
     },
     Mutated(vis_tui_wire::navigator::Mutation, Result<Value, String>),
     Written(Result<Value, String>),
@@ -287,6 +305,21 @@ impl Feature {
                 let result = selection.admit().await;
                 FeatureReply::FilesAttached { sid, result }
             }
+            Self::ModelKey { sid, key } => {
+                let result = key.run(client, &sid).await.map_err(error);
+                FeatureReply::ModelKey { sid, result }
+            }
+            Self::TeamEnabled(sid) => {
+                let scope = vis_tui_wire::settings::Scope {
+                    name: "session",
+                    target_id: Some(&sid),
+                };
+                let enabled = client
+                    .setting(scope, "subagents")
+                    .await
+                    .is_ok_and(|row| row["enabled"] == true);
+                FeatureReply::TeamEnabled { sid, enabled }
+            }
             Self::Models(sid) => {
                 let entries = settings::runtime::session_model_entries(client, &sid).await;
                 FeatureReply::Models(sid, entries)
@@ -317,6 +350,11 @@ impl Feature {
                     result,
                 }
             }
+            Self::MoveSidebarSessions(request) => {
+                let project = request.project.clone();
+                let result = request.run(client).await.map_err(error);
+                FeatureReply::MovedSidebarSessions { project, result }
+            }
             Self::CreateGroupAndMove { mutation, sessions } => {
                 let result = navigator::session::create_and_move(client, &mutation, sessions).await;
                 FeatureReply::Mutated(mutation, result.map_err(error))
@@ -325,15 +363,7 @@ impl Feature {
                 let root = std::env::current_dir().ok();
                 let id = create_key();
                 let body = create_body(launch, root.as_deref(), &id);
-                FeatureReply::Created(
-                    client
-                        .create_session_with_launch(&body)
-                        .await
-                        .and_then(|session| {
-                            serde_json::to_value(session).map_err(|_| Error::Decode)
-                        }),
-                    None,
-                )
+                FeatureReply::Created(client.create_session_with_options(&body).await, None)
             }
             Self::Activity {
                 sid,

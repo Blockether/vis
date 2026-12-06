@@ -127,6 +127,13 @@ impl Features for PromptView<'_> {
             _ => false,
         }
     }
+    fn sidebar_overlay(&self) -> bool {
+        let dialogs = &self.runtime.dialogs;
+        dialogs.layers().any(|modal| modal.keep_sidebar)
+            || dialogs
+                .top()
+                .is_some_and(|modal| modal.host.region.is_some())
+    }
     fn foreground(
         &mut self,
         layout: &shell::layout::Layout,
@@ -296,7 +303,11 @@ impl Features for PromptView<'_> {
                         |modal, layout, buf, palette| match modal.id.as_str() {
                             navigator::modal::METRICS_ID => {
                                 runtime.metrics.as_ref().and_then(|(_, state)| {
-                                    navigator::modal::paint_metrics(layout, buf, state, palette)
+                                    let columns =
+                                        navigator::metrics::text_width(modal.area(area).width);
+                                    navigator::modal::paint_metrics(
+                                        layout, buf, state, columns, palette,
+                                    )
                                 })
                             }
                             navigator::modal::BROWSER_ID => {
@@ -469,6 +480,13 @@ pub fn draw(
             .and_then(|model| model[field].as_str())
             .map(str::to_owned)
     };
+    let model_settings = session.and_then(|s| runtime.model_settings.get(&s.id));
+    let model_setting = |key| model_settings.and_then(|settings| settings.get(key));
+    let setting_text = |key| {
+        model_setting(key)
+            .and_then(|v| v.as_str())
+            .map(str::to_owned)
+    };
     let provider = model_text("provider");
     let limits = session
         .zip(provider.as_deref())
@@ -511,10 +529,15 @@ pub fn draw(
         footer: Footer {
             provider,
             model: model_text("model"),
-            reasoning: model_text("reasoning_level").or_else(|| Some("balanced".into())),
-            verbosity: model_text("verbosity"),
-            thinking_summary: model_row.and_then(|row| row["thinking_summary"].as_bool()),
-            speed: model_text("speed"),
+            reasoning: setting_text("reasoning_effort")
+                .or_else(|| setting_text("reasoning_level"))
+                .or_else(|| model_text("reasoning_level"))
+                .or_else(|| Some("balanced".into())),
+            verbosity: setting_text("verbosity").or_else(|| model_text("verbosity")),
+            thinking_summary: model_setting("thinking_summary")
+                .and_then(|v| v.as_bool())
+                .or_else(|| model_row.and_then(|row| row["thinking_summary"].as_bool())),
+            speed: setting_text("codex_fast_mode").or_else(|| model_text("speed")),
             limits,
             git: session.and_then(|s| serde_json::from_value(s.workspace["git"].clone()).ok()),
             background_tasks: runtime.background.rows.len(),

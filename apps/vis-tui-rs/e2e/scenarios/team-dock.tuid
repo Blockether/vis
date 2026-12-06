@@ -30,13 +30,15 @@ sleep 500
 wait-text "Enter output  ·  Esc hide" 15000
 snap team-background-80
 resize 120 40
+# Wait for the wide background before the next modal saves it.
 wait-text "Find the missing fi…" 15000
-sleep 500
 wait-text "Enter output  ·  Esc hide" 15000
+wait-idle 500
 keys C-x b s
 wait-text "Stop 2 tasks" 15000
-sleep 500
 wait-text "Enter yes" 15000
+wait-idle 500
+wait-text "The sample reports are ready for review." 15000
 snap team-stop-all-120
 resize 80 24
 sleep 500

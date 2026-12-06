@@ -24,7 +24,11 @@ use crate::{
         self, MediaMsg, MediaState,
         artifact_inspector::{InspectorAction, InspectorMsg, Source},
     },
-    navigator::{NavigatorState, browser::BrowserState, modal::Intent},
+    navigator::{
+        NavigatorState,
+        browser::BrowserState,
+        modal::{Intent, SidebarCommand},
+    },
     network::Feature,
     settings::{SettingsState, startup},
     state::{App, Message, SessionMsg},
@@ -34,14 +38,16 @@ use crate::{
 #[derive(Default)]
 pub struct Runtime {
     pub prompt: Prompt,
+    pub local_command_session: Option<String>,
+    pub(super) palette: super::palette_action::State,
     pub dialogs: DialogsState,
     pub browser: BrowserState,
     pub navigator: NavigatorState,
-    pub(super) navigator_tick_ms: Option<u64>,
-    pub local_command_session: Option<String>,
-    pub(super) palette: super::palette_action::State,
+    pub(super) sidebar_project_tabs: BTreeMap<String, String>,
     pub launch: crate::cli::Launch,
-    pub navigator_intents: BTreeMap<String, Intent>,
+    pub model_settings: BTreeMap<String, BTreeMap<String, serde_json::Value>>,
+    pub navigator_intents: BTreeMap<String, (Intent, Option<dialogs::Region>)>,
+    pub(super) navigator_tick_ms: Option<u64>,
     pub metrics: Option<(String, crate::navigator::metrics::MetricsState)>,
     pub settings: SettingsState,
     pub(super) settings_edit: Option<super::settings_editor::Intent>,
@@ -89,6 +95,7 @@ pub struct Input {
     pub open: Option<String>,
     pub copy: Option<String>,
     pub command: Option<String>,
+    pub sidebar_command: Option<SidebarCommand>,
     pub repaint: bool,
 }
 
@@ -99,6 +106,7 @@ impl Input {
         self.open = next.open.or(self.open.take());
         self.copy = next.copy.or(self.copy.take());
         self.command = next.command.or(self.command.take());
+        self.sidebar_command = next.sidebar_command.or(self.sidebar_command.take());
         self.repaint |= next.repaint;
     }
 }
@@ -938,7 +946,7 @@ impl Runtime {
                 None
             }
             "new-session" => return self.new_session_here(app, None, self.navigator.now_ms as u64),
-            "delete-session" | "archive-session" => {
+            "delete-session" | "archive-session" | "session-group" => {
                 return session.map_or(input, |session| self.session_action(session, verb));
             }
             "session-metrics" => {
@@ -954,6 +962,11 @@ impl Runtime {
                 }
                 None
             }
+            "cycle-model"
+            | "pick-reasoning"
+            | "cycle-codex-speed"
+            | "cycle-verbosity"
+            | "toggle-thinking-summary" => return self.model_key(sid, verb),
             "pick-model" => {
                 if let Some(sid) = sid {
                     input.requests.push(Feature::Models(sid.into()));
@@ -972,15 +985,6 @@ impl Runtime {
             "scroll-to-top" => Some(TranscriptMsg::Top),
             "scroll-up" => Some(TranscriptMsg::ScrollUp(step)),
             "scroll-down" => Some(TranscriptMsg::ScrollDown(step)),
-            "toggle-thinking-summary" => {
-                if let Some(id) = sid {
-                    input.messages.push(Message::Session {
-                        id: id.into(),
-                        action: SessionMsg::ToggleThinkingSummary,
-                    });
-                }
-                None
-            }
             "toggle-detail-labels" => {
                 if self.fold_labels.take().is_none() {
                     let labels = super::fold_labels::freeze(&host.frame.hits);
@@ -1004,6 +1008,15 @@ impl Runtime {
                 Some(TranscriptMsg::SetAll(self.show_details))
             }
             "live-panel" => {
+                if !sid.and_then(|id| self.live.get(id)).is_some_and(|state| {
+                    state
+                        .panes
+                        .iter()
+                        .any(|pane| pane.placement() == "panel" && !pane.dormant())
+                }) {
+                    self.info_notice("No view uses the side panel in this session.", 4000);
+                    return input;
+                }
                 self.live_panel = !self.live_panel;
                 host.focus = if self.live_panel {
                     super::Focus::Panel
@@ -1021,12 +1034,7 @@ impl Runtime {
                     .map(|b| b.parent_id);
                 None
             }
-            "agent-team" => {
-                return self.open_agent_team(
-                    app,
-                    host.frame.layout.area(super::layout::Slot::Overlay).width,
-                );
-            }
+            "agent-team" => return sid.map_or(input, |sid| self.team_key(sid)),
             "toggle-agent-dock" | "toggle-agent-timeline" => {
                 if let Some(sid) = sid {
                     let msg = if verb == "toggle-agent-dock" {

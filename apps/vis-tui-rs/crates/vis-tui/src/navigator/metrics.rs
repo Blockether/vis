@@ -575,12 +575,20 @@ pub fn update(state: &mut MetricsState, message: MetricsMsg, columns: usize, hei
 }
 
 /// Draw inside the shared dialog frame, including the scrollbar column.
-pub fn render(area: Rect, buffer: &mut Buffer, state: &MetricsState, theme: &dyn Palette) {
+pub fn render(
+    area: Rect,
+    buffer: &mut Buffer,
+    state: &MetricsState,
+    columns: usize,
+    theme: &dyn Palette,
+) {
     if area.is_empty() {
         return;
     }
     let height = usize::from(area.height);
-    let cols = usize::from(area.width.saturating_sub(3)).max(1);
+    let cols = columns
+        .min(usize::from(area.width.saturating_sub(3)))
+        .max(1);
     let lines = measure(state, cols);
     let scroll = state.scroll.min(lines.len().saturating_sub(height));
     let mut p = Paint {

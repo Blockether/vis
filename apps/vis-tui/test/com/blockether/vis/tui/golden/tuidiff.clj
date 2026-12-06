@@ -8,7 +8,8 @@
             [com.blockether.vis.internal.gateway.server :as gateway]
             [com.blockether.vis.internal.loop :as loop]
             [com.blockether.vis.internal.persistance.sqlite.core :as db]
-            [com.blockether.vis.internal.session.runtime :as runtime]))
+            [com.blockether.vis.internal.session.runtime :as runtime]
+            [com.blockether.vis.internal.util :as util]))
 
 (def ^:private audit-session-id "0d3140a1-36fd-4e2f-a014-d0264ca9e0aa")
 
@@ -78,22 +79,29 @@
 
 (defn- seed-groups!
   [root]
-  (let [pid (seed! root)
-        store (loop/db-info)
-        group (db/db-create-session-group! store pid {:name "Sample group" :color "blue"})]
+  (let [pid
+        (seed! root)
+
+        store
+        (loop/db-info)
+
+        group
+        (db/db-create-session-group! store pid {:name "Sample group" :color "blue"})]
+
     (db/db-set-session-group! store scratch-session-id (:id group))))
 
 (defn- seed-keybindings!
   [root]
   (seed! root)
-  (extension/register-extension!
-    {:ext/name "tuidiff-fixture-keys"
-     :ext/description "Check extension key handling in the TUI."
-     :ext/keybindings [{:key "z"
-                        :group "Proof"
-                        :label "Check the fixture"
-                        :run true
-                        :run-fn (fn [_] {"status" "ok" "title" "Fixture key ran"})}]}))
+  (extension/register-extension! {:ext/name "tuidiff-fixture-keys"
+                                  :ext/description "Check extension key handling in the TUI."
+                                  :ext/keybindings [{:key "z"
+                                                     :group "Proof"
+                                                     :label "Check the fixture"
+                                                     :run true
+                                                     :run-fn (fn [_]
+                                                               {"status" "ok"
+                                                                "title" "Fixture key ran"})}]}))
 
 (defn- finish-seed!
   "Finish a fixture turn without sending the message to a model."
@@ -126,6 +134,15 @@
 
     "sessions"
     (seed! (.getCanonicalPath (io/file root)))
+
+    ("sidebar" "sidebar-transfer")
+    ;; The reference and candidate start at different times. Keep the saved row dates the same.
+    (do (when (= world "sidebar-transfer")
+          (runtime/register! @(requiring-resolve 'com.blockether.vis.test-direct-runtime/adapter)))
+        (let [clock (atom 1700000000000)]
+          (with-redefs [util/now-ms (fn ^long []
+                                      (long (swap! clock inc)))]
+            (seed! (.getCanonicalPath (io/file root))))))
 
     "groups"
     (seed-groups! (.getCanonicalPath (io/file root)))
