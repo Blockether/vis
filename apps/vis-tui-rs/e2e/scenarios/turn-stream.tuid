@@ -1,0 +1,17 @@
+# Send a prompt. Capture two streaming phases, the tool block, and the final reply.
+wait-text "Scratch pad" 240000
+wait-idle 500
+keys "Show the sample result" Enter
+wait-text "THINKING" 60000
+snap thinking
+wait-text "The sample adds two and two." 60000
+snap prose
+wait-text "RAW EXECUTION" 60000
+sleep 150
+wait-text "C-g / Esc cancel" 60000
+snap tool
+wait-text "1.2k→240" 60000
+keys C-x b j
+wait-text "sample.png" 60000
+wait-idle 250
+snap complete

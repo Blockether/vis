@@ -47,7 +47,7 @@ if [[ -z "$gateway" ]]; then
   [[ -n "$gateway" ]] || { cat "$out/replay-$mode.log" >&2; exit 1; }
 fi
 
-TZ=UTC "$tuidiff" run --cols 120 --rows 40 --theme "$theme" --cwd "$workspace" \
+TZ=UTC "$tuidiff" run --cols "${TUIDIFF_COLS:-120}" --rows "${TUIDIFF_ROWS:-40}" --theme "$theme" --cwd "$workspace" \
   --env "VIS_HOME=$private" --env VIS_TUI_LOCAL_GATEWAY= \
   --script "${TUIDIFF_SCENARIO:-e2e/scenarios/$mode.tuid}" --out "$out" -- \
   "$candidate" --gateway "$gateway" --gateway-token fixture ${args[@]+"${args[@]}"}

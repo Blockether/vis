@@ -1,0 +1,13 @@
+# Queue another prompt while the first one runs, then stop from the empty composer.
+wait-text "Scratch pad" 240000
+wait-idle 500
+keys "Wait for a stop" Enter
+wait-text "THINKING" 60000
+keys "Save this for later" Enter
+wait-text "QUEUED" 60000
+wait-text "Save this for later" 60000
+snap queued
+keys Esc
+wait-text "Cancelled by user." 60000
+wait-idle 250
+snap stopped
