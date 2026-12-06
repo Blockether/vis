@@ -904,11 +904,15 @@ pub(super) fn band(
         let after = history["after"].as_u64().unwrap_or_default();
         let mut page_rule = |label: &str, target| {
             let mut row = Row::band(cols, CODE);
-            row.push(
-                2,
-                rule(label, cols.saturating_sub(7)),
-                ink(CODE, "dialog-hint"),
-            );
+            let rule = rule(label, cols.saturating_sub(7));
+            let hint = ink(CODE, "dialog-hint");
+            if let Some((before, after)) = rule.split_once(label) {
+                let col = row.push(2, before, CODE);
+                let col = row.push(col, label, hint);
+                row.push(col, after, CODE);
+            } else {
+                row.push(2, rule, hint);
+            }
             if let Some(target) = target {
                 row.hit(2, cols.saturating_sub(2), target);
             }

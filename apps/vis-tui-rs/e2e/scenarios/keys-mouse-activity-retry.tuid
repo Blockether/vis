@@ -1,0 +1,12 @@
+# Retry one failed Activity page with the mouse.
+wait-text "Records are ready." 120000
+wait-idle 500
+keys C-x Tab C-x b j
+wait-text "could not load · show again" 16000
+wait-idle 500
+snap activity-retry
+mouse click 26 57
+mouse move 10 119
+wait-text "Record 35" 16000
+wait-idle 500
+snap activity-recovered
