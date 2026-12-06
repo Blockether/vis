@@ -45,6 +45,7 @@
             [com.blockether.vis.tui.app-model :as app-model]
             [com.blockether.vis.tui.view-model :as view-model]
             [com.blockether.vis.tui.client :as vis]
+            [com.blockether.vis.tui.clock :as clock]
             [com.blockether.vis.tui.components :as components]
             [com.blockether.vis.tui.interactions :as interactions]
             [com.blockether.vis.tui.canvas-map :as cm]
@@ -374,7 +375,7 @@
    Dismissing the pane the instant the work finishes is exactly what made a
    watched log unreachable — the artifact the close files exists so it never is,
    and this line is the door to it."
-  ([pane result] (settled pane result (System/currentTimeMillis)))
+  ([pane result] (settled pane result (clock/now-ms)))
   ([pane result ended-at]
    (-> pane
        (dissoc :stop :is-minimized)
@@ -478,7 +479,7 @@
                       (:nodes view)))
 
         end
-        (long (or ended-at (System/currentTimeMillis)))]
+        (long (or ended-at (clock/now-ms)))]
 
     (cond-> {:view-id (:id view)
              :title (flat-text (:title view))
@@ -2617,7 +2618,7 @@
 
    `now-ms` is the clock a running timeline lane extends to. A settled pane holds
    no clock: its lanes read the time of their last end."
-  ([pane text-w] (layout-plan pane text-w (System/currentTimeMillis)))
+  ([pane text-w] (layout-plan pane text-w (clock/now-ms)))
   ([pane text-w now-ms]
    (let [{:keys [view widths fresh expanded]}
          pane
@@ -2657,7 +2658,7 @@
 
 (defn plan
   "The rows as they appear at `now-ms`, with their measured widths."
-  ([pane text-w] (plan pane text-w (System/currentTimeMillis)))
+  ([pane text-w] (plan pane text-w (clock/now-ms)))
   ([pane text-w now-ms]
    (let [rows (layout-plan pane text-w now-ms)]
      (if (or (nil? now-ms) (settled? pane) (minimized? pane))
@@ -3512,7 +3513,7 @@
 
           frame
           (if (:is-active entry)
-            (nth frames (mod (quot (System/currentTimeMillis) 100) (count frames)))
+            (nth frames (mod (quot (clock/now-ms) 100) (count frames)))
             "·")]
 
       (paint-plain! g left row inner-w t/dialog-fg (str (p/pad-right frame 5) " " (:text entry))))
@@ -3926,14 +3927,14 @@
           (tr/band-region (long cols) (long rows) (long content-top) (long prompt-h))
 
           {:keys [sep-row foot-row]}
-          (tr/band-geometry region (:n (band-shape panes region (System/currentTimeMillis))) false)]
+          (tr/band-geometry region (:n (band-shape panes region (clock/now-ms))) false)]
 
       [(long sep-row) (long foot-row)])))
 
 (defn- paint-generic!
   "Draw the Live View band."
   ([g cols rows panes content-top prompt-h]
-   (paint-generic! g cols rows panes content-top prompt-h (System/currentTimeMillis)))
+   (paint-generic! g cols rows panes content-top prompt-h (clock/now-ms)))
   ([g cols rows panes content-top prompt-h now-ms]
    (when (some (complement dormant?) panes)
      (let [;; A settled view is not band furniture: it has already given its rows
@@ -4116,7 +4117,7 @@
   "Paint the newest expanded Live View with one empty row above its heading.
    Minimized views and short terminals keep a compact titled rule."
   ([g cols rows panes content-top prompt-h]
-   (paint! g cols rows panes content-top prompt-h (System/currentTimeMillis)))
+   (paint! g cols rows panes content-top prompt-h (clock/now-ms)))
   ([g cols rows panes content-top prompt-h now-ms]
    (when (last (remove dormant? panes))
      (paint-generic! g cols rows panes content-top prompt-h now-ms))))

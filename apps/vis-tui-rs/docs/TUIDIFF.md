@@ -158,6 +158,28 @@ run. Session IDs, timestamps and elapsed times in the finished transcript come
 from the world. The scripts wait for visible markers before capture and let
 redraws finish. No application clock override is necessary for these scenes.
 
+## Set time in a scenario
+
+Add `clock EPOCH_MS` as the first step to give both clients a fixed time.
+Use `tick DELTA_MS` to advance that time and wait for the client to paint.
+For example:
+
+```text
+clock 1796527200000
+wait-text "Vis is thinking"
+snap thinking
+tick 400
+snap thinking-later
+```
+
+Use the gateway world's epoch when the screen shows elapsed time from a
+recorded gateway timestamp. A `sleep` or `wait-text` step does not advance this
+clock. Gateway replay delays, PTY deadlines, and network I/O still use real time. Do not use `tick` while a blocking reference dialog owns the screen.
+
+The harness sets `VIS_TUI_CLOCK` to a private directory. It publishes the
+current epoch milliseconds in `now-ms`; the client writes `painted-ms` after
+the frame goes to the terminal. The variable is not needed in a normal run.
+
 ## Team and live view runs
 
 The team fixture has 42 saved sessions, four children, one open child

@@ -8,6 +8,7 @@
             [clojure.walk :as walk]
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.tui.client :as vis]
+            [com.blockether.vis.tui.clock :as clock]
             [com.blockether.vis.tui.dialogs :as dlg]
             [com.blockether.vis.tui.interactions :as interactions]
             [com.blockether.vis.tui.keymap :as keymap]
@@ -1128,7 +1129,7 @@
                        width
                        line
                        columns
-                       (System/currentTimeMillis)
+                       (clock/now-ms)
                        (or bg t/terminal-bg))
     (when (= :row (:kind line))
       (register-row! (:row line) (+ (long viewport-top) (long row)) left width))))
@@ -1274,7 +1275,7 @@
         (table-columns rows width)
 
         now
-        (System/currentTimeMillis)
+        (clock/now-ms)
 
         head
         {:line (str marker (segments-text (card-head-segments team-card)))
@@ -2211,7 +2212,7 @@
          (dock-width cols)
 
          now
-         (System/currentTimeMillis)
+         (clock/now-ms)
 
          lines
          (dock-lines sid running-turn cols leader max-lines)
@@ -2396,7 +2397,7 @@
   ([rows parent-id] (items rows parent-id modal-row-width))
   ([rows parent-id width]
    (let [now
-         (System/currentTimeMillis)
+         (clock/now-ms)
 
          teams
          (->> (numbered rows)
