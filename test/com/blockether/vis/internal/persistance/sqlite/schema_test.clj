@@ -32,7 +32,7 @@
                (expect (= "Old store" (slurp old))))
              (finally (fs/delete-tree dir)))))
   (it "refuses an older or newer file at the new location without changing it"
-      (doseq [[version type] [[26 :persistance/older-schema] [28 :persistance/newer-schema]]]
+      (doseq [[version type] [[26 :persistance/older-schema] [29 :persistance/newer-schema]]]
         (let [dir (fs/create-temp-dir)
               file (fs/file dir "store.db")
               ds (datasource file)]
