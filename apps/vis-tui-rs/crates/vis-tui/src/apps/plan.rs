@@ -128,7 +128,7 @@ pub(super) fn host(area: Rect, state: &AppsState, log: bool) -> HostOptions {
     HostOptions {
         content_width: Some(state.metrics.default_width(area.width)),
         content_height: Some(height),
-        region: (!log || state.placement == Placement::Chat).then_some(Region { anchor_row: None }),
+        region: (!log).then_some(Region { anchor_row: None }),
         ..HostOptions::default()
     }
 }
