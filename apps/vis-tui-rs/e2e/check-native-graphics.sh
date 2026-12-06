@@ -70,9 +70,15 @@ path = Path(sys.argv[1])
 protocol = sys.argv[2]
 # Include each native command in full, and the cursor address immediately before it.
 pattern = rb"(?:\x1b\[\d+;\d+H)?(?:\x1b_G.*?\x1b\\|\x1b\]1337;File=.*?(?:\x07|\x1b\\)|\x1bP[0-9;]*q.*?\x1b\\)"
-expected, actual = [re.findall(pattern, (path / side / "terminal.raw").read_bytes(), re.S)
-                    for side in ("reference", "candidate")]
+captures = [(path / side / "terminal.raw").read_bytes() for side in ("reference", "candidate")]
+expected, actual = [re.findall(pattern, capture, re.S) for capture in captures]
 assert expected == actual, (path.name, list(map(len, expected)), list(map(len, actual)))
+# Compare the cursor save and restore, and the grouping of native commands as well.
+def graphics_frames(capture):
+    return [frame for frame in re.findall(rb"\x1b7.*?\x1b8", capture, re.S)
+            if re.search(pattern, frame, re.S)]
+
+assert graphics_frames(captures[0]) == graphics_frames(captures[1]), path.name
 raw = b"".join(actual)
 if protocol == "kitty":
     assert raw.count(b"\x1b_Ga=t,") == 2 and raw.count(b"\x1b_Ga=p,") == 2
