@@ -1,0 +1,2 @@
+# Preserve the reference source, including blank lines and trailing spaces.
+inputs/*.mmd -whitespace

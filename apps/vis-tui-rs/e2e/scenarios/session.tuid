@@ -1,0 +1,35 @@
+# Start in the saved scratch session. Open the finished turn from the navigator.
+wait-text "Scratch pad" 120000
+wait-idle 700
+snap startup-sessions
+keys C-x s s
+wait-text "Sessions" 15000
+wait-text "Audit the sample" 15000
+wait-idle 500
+snap navigator
+keys "Audit"
+wait-idle 800
+keys Enter
+wait-text "Sample result" 15000
+keys C-x Tab
+wait-text "ACTIVITY" 15000
+keys C-x b j
+wait-text "Sample result" 15000
+wait-text "print(2 + 2)" 15000
+wait-text "wc -l" 15000
+wait-idle 500
+snap transcript
+keys C-x h
+wait-text "Keyboard shortcuts" 15000
+wait-idle 500
+snap help
+keys Esc
+wait-idle 300
+keys C-x p
+wait-text "Command Palette" 15000
+keys "Settings"
+wait-idle 400
+keys Enter
+wait-text "Providers" 15000
+wait-idle 500
+snap settings
