@@ -1085,7 +1085,7 @@ mod artifact_tests {
         runtime.feature_reply(&app, FeatureReply::SessionArtifacts {
             sid: "s".into(),
             result: Ok(vec![json!({"media_type":"application/vnd.vis.mcp-app+json; charset=UTF-8", "filename":"App.json", "iteration_id":"i", "index":4})]),
-        });
+        }, 0);
         assert!(
             matches!(runtime.media_key(Key::Enter).requests.as_slice(), [Feature::OpenMcpApp { sid, iteration, index: 4 }] if sid == "s" && iteration == "i")
         );
