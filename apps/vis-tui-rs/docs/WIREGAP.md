@@ -110,7 +110,7 @@ or a session notice; silent best-effort reads and writes are called out below.
 | GET `/v1/sessions/:sid/views/live/:view-id` | `client.clj:1556` | `apps.rs:20` | Wire API supports `since`; production repair still requests the whole view and does not apply the delta envelope here. |
 | GET `/v1/sessions/:sid/views/live/:view-id/log` | `client.clj:1626` | `session_state.rs:201` | Rust sends `node`, `from`, and `query`, but does not send the reference page `limit`. It shows “Cannot search the log” on failure. |
 | POST `/v1/sessions/:sid/views/:view-id/actions` | `client.clj:1610`, `client.clj:1640` | `session_state.rs:184` | The normal view action sends the operator action map. The separate app action API preserves a refused body but is not connected to attached app editors. |
-| GET `/v1/apps` | `client.clj:1569` | `apps.rs:12` | Transport only. Fleet connect/elision does not fetch the global app list in the shell. |
+| GET `/v1/apps` | `client.clj:1569` | `apps.rs:12`, `network.rs:395` | Reads global app summaries on fleet connect and after fleet elision, as in `screen.clj:3213`. Keeps held bodies; drops entries absent from the returned list. |
 | GET `/v1/apps/:view-id` | `client.clj:1556` | `apps.rs:29` | Transport only. Supports full and delta responses; no global surface issues the read. |
 | POST `/v1/apps/:view-id/actions` | `client.clj:1621` | `apps.rs:43` | Transport only. Retains the refusal and only accepts a true receipt on 200; no global app operator action is dispatched. |
 | POST `/v1/web/launches` | `client.clj:1154` | `apps.rs:68` | Transport only. Builds a one-use launch URL with a fragment. The MCP attachment open action does not call it. |
@@ -213,9 +213,9 @@ or a session notice; silent best-effort reads and writes are called out below.
 | `turn.queued.drained` | `chat.clj:1350` | `ingress.rs:144` | Drops the drained row; no separate blocking waiter exists in Rust. |
 | `turn.queued.sent` | `chat.clj:1356` | `ingress.rs:144` | Drops the sent row; no separate blocking waiter exists in Rust. |
 | `turn.started` | `chat.clj:1385` | `ingress.rs:132` | Binds the active turn and removes its queue row. |
-| `view.close` | `chat.clj:1534` | `ingress.rs:208` | Closes session Ask or live pane. MISSING: fleet global app close is not applied; it needs the global app store at cutover. |
-| `view.open` | `chat.clj:1513` | `ingress.rs:183` | Opens a session Ask or live pane. MISSING: fleet global app open is not applied; it needs the global app store at cutover. |
-| `view.patch` | `chat.clj:1523` | `ingress.rs:195` | Applies revision-guarded session patch logic. MISSING: fleet global app patch is not applied; it needs the global app store at cutover. |
+| `view.close` | `chat.clj:1534` | `ingress.rs:208`, `apps/fleet.rs:109` | Removes a closed fleet app from the footer count but keeps it readable, as in `state.clj:4712`. Session Ask and live pane close remain separate. |
+| `view.open` | `chat.clj:1513` | `ingress.rs:183`, `apps/fleet.rs:109` | Opens session Ask or live pane. A fleet live view without a session mounts in the global store (`screen.clj:3235`, `state.clj:4699`). |
+| `view.patch` | `chat.clj:1523` | `ingress.rs:195`, `apps/fleet.rs:109` | Applies contiguous fleet app patches or marks the stored app behind, as in `state.clj:4704`. Session live patching is separate. |
 | `speech.job` | `client.clj:2241` | `voice.rs:94` | Handles `speech.job` on the separate job stream; an elided frame requests the stored job. |
 | `voice.job` | `client.clj:2241` | `voice.rs:94` | Handles `voice.job` on the separate job stream with the same repair rule. |
 | `gateway.connected` | `client.clj:2571` | `events.rs:139` | Local connection signal refreshes the fleet list. Rust does not refresh the global app list on connect. |

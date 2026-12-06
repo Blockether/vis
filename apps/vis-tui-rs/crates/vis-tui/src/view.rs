@@ -336,6 +336,7 @@ pub fn draw(
             speed: model_text("speed"),
             limits,
             background_tasks: runtime.background.rows.len(),
+            apps_marker: app.fleet_apps.marker(),
             ..Footer::default()
         },
         empty: app.opened.as_ref().is_some_and(|s| s.turn_count == 0),

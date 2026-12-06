@@ -52,6 +52,8 @@ pub enum Message {
     Resize,
     SettingsChanged,
     StreamConnected,
+    FleetAppsLoaded(Value),
+    FleetAppFrame(Value),
     StreamDisconnected,
     Gateway {
         event: Event,
@@ -95,6 +97,7 @@ pub enum Effect {
     Subscribe(BTreeMap<String, i64>),
     ReleaseSession(String),
     MarkSessionRead(String),
+    RefreshFleetApps,
     Session {
         id: String,
         epoch: u64,
@@ -172,6 +175,7 @@ pub struct App {
     pub theme_id: Option<String>,
     pub notices: VecDeque<Value>,
     pub voice: VoiceState,
+    pub fleet_apps: crate::apps::fleet::FleetApps,
     voice_submit_serial: u64,
     tabs: Vec<String>,
     models: BTreeMap<String, SessionState>,
@@ -191,6 +195,7 @@ impl App {
             theme_id,
             notices: VecDeque::new(),
             voice: VoiceState::default(),
+            fleet_apps: Default::default(),
             voice_submit_serial: 0,
             tabs: Vec::new(),
             models: BTreeMap::new(),
@@ -285,6 +290,11 @@ impl App {
             }
             Message::Resize => out.repaint = true,
             Message::SettingsChanged | Message::StreamConnected => {}
+            Message::FleetAppsLoaded(views) => {
+                self.fleet_apps.loaded(views);
+                out.repaint = true;
+            }
+            Message::FleetAppFrame(frame) => out.repaint = self.fleet_apps.frame(frame),
             Message::StreamDisconnected => {
                 for id in &self.tabs {
                     if let Some(session) = self.models.get_mut(id) {

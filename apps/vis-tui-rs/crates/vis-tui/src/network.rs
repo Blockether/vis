@@ -392,10 +392,22 @@ async fn serve(
             }
             let message = tokio::select! {
                 signal = fleet_signals.recv() => match signal {
-                    Some(Signal::Connected) => { refresh = true; None }
+                    Some(Signal::Connected) => {
+                        refresh = true;
+                        reads.push(execute(client, Effect::RefreshFleetApps));
+                        None
+                    }
                     Some(Signal::Event(event)) => {
                         refresh |= ingress::refresh_fleet(&event);
-                        (event["type"] == "settings.changed").then_some(Message::SettingsChanged)
+                        match event["type"].as_str() {
+                            Some("event.elided") if event["scope"] == "fleet" => {
+                                reads.push(execute(client, Effect::RefreshFleetApps));
+                                None
+                            }
+                            Some("settings.changed") => Some(Message::SettingsChanged),
+                            Some("view.open" | "view.patch" | "view.close") => Some(Message::FleetAppFrame(event)),
+                            _ => None,
+                        }
                     }
                     Some(Signal::Disconnected) => None,
                     None => break,
@@ -449,6 +461,11 @@ async fn serve(
 async fn execute(client: &Client, effect: Effect) -> Option<Message> {
     match effect {
         Effect::Subscribe(_) => None,
+        Effect::RefreshFleetApps => client
+            .global_apps()
+            .await
+            .ok()
+            .map(Message::FleetAppsLoaded),
         Effect::ReleaseSession(id) => {
             let _ = client.state_release_session(&id).await;
             None
