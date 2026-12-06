@@ -3909,7 +3909,7 @@
           (let [{:keys [exit output]} (invoke "tui" "--help")]
             (expect (zero? exit) output)
             (expect (= "tui<--help>" output))
-            (expect (= [(.getCanonicalPath source) "build" "--locked" "--release" "-p" "vis-tui"]
+            (expect (= [(.getPath source) "build" "--locked" "--release" "-p" "vis-tui"]
                        (str/split-lines (slurp cargo-log)))))
           (write-executable! (io/file bin "clojure")
                              (str "#!/bin/bash\n"
