@@ -162,6 +162,10 @@ and the shared side-panel code from `tuirs/keygap5` (`7db455854`).
 `e2e/check-sidebar.sh export` uses the shared transfer worker and capture
 scripts from `01e2ed3ff` and `73577cbd5`. Both clients get the same saved
 ATIF bytes from the gateway.
+`e2e/check-sidebar-live.sh` starts a new gateway for each client. Run it
+with `cascade` or `move-failure` and `dark` or `light`. The fixture keeps
+the saved row dates the same. The move failure check closes one selected
+session after the picker opens and checks the warning and the saved move.
 
 | Key | Action | Reference | Rust route |
 |---|---|---|---|
@@ -174,7 +178,7 @@ ATIF bytes from the gateway.
 | `F` | `change-folder` | `keymap.clj:501` | `navigator/reducer.rs::open_folder` |
 | `s` | `settings` | `keymap.clj:502` | DONE: `keys-sidebar-inspection` compares project, group, and session settings in both themes |
 | `Space` | `select` | `keymap.clj:503` | DONE: `keys-sidebar-rows/selected-project` and `selected-session` in both themes |
-| `m` | `move` | `keymap.clj:504` | PARTIAL: `keys-sidebar-groups/filter-group` and `grouped` compare selected-session moves in both themes; partial failure and creating the destination from the picker are not tested |
+| `m` | `move` | `keymap.clj:504` | DONE: `keys-sidebar-groups` checks an existing target; `keys-sidebar-cascade` creates a target; `keys-sidebar-move-failure` checks a partial failure in both themes |
 | `u` | `ungroup` | `keymap.clj:505` | DONE: `keys-sidebar-groups/ungrouped` moves the row back to Sessions and keeps it focused in both themes |
 | `d` | `details` | `keymap.clj:506` | DONE: `keys-sidebar-inspection/metrics` and `metrics-end` compare the list and scroll result in both themes |
 | `e` | `export` | `keymap.clj:507` | DONE: `keys-sidebar-export` compares the picker, notice, and ATIF file bytes in both themes |
@@ -189,7 +193,7 @@ ATIF bytes from the gateway.
 | `N` | `rename-group` | `keymap.clj:516` | DONE: `keys-sidebar-groups/rename-group` opens the group rename from its session; `archived-recoloured` shows the saved name in both themes |
 | `S` | `group-settings` | `keymap.clj:517` | DONE: `keys-sidebar-inspection/session-group-settings` opens the group settings from its session in both themes |
 | `H` | `archive-group` | `keymap.clj:518` | DONE: `keys-sidebar-groups/archived-recoloured` archives the group from its session; the scenario restores it before deletion in both themes |
-| `X` | `delete-group` | `keymap.clj:519` | PARTIAL: `keys-sidebar-groups/delete-group` and `detached` compare the chooser and keep-sessions result in both themes; delete-with-sessions is not tested |
+| `X` | `delete-group` | `keymap.clj:519` | DONE: `keys-sidebar-groups` keeps the sessions and `keys-sidebar-cascade` deletes the group with its sessions in both themes |
 | `+` | `add-here` | `keymap.clj:520` | `navigator/reducer.rs::add_here` |
 | `/` | `search` | `keymap.clj:521` | `navigator/reducer.rs::initialize_search` |
 | `r` | `refresh` | `keymap.clj:521` | DONE: `keys-sidebar-focus/retried` in both themes |

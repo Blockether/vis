@@ -8,7 +8,8 @@
             [com.blockether.vis.internal.gateway.server :as gateway]
             [com.blockether.vis.internal.loop :as loop]
             [com.blockether.vis.internal.persistance.sqlite.core :as db]
-            [com.blockether.vis.internal.session.runtime :as runtime])
+            [com.blockether.vis.internal.session.runtime :as runtime]
+            [com.blockether.vis.internal.util :as util])
   (:import [java.io File]
            [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
@@ -121,7 +122,16 @@
     "sessions"
     (seed! (.getCanonicalPath (io/file root)))
 
-    (throw (ex-info "Use empty or sessions" {})))
+    ("sidebar" "sidebar-transfer")
+    ;; The reference and candidate start at different times. Keep the saved row dates the same.
+    (do (when (= world "sidebar-transfer")
+          (runtime/register! @(requiring-resolve 'com.blockether.vis.test-direct-runtime/adapter)))
+        (let [clock (atom 1700000000000)]
+          (with-redefs [util/now-ms (fn ^long []
+                                      (long (swap! clock inc)))]
+            (seed! (.getCanonicalPath (io/file root))))))
+
+    (throw (ex-info "Use empty, sessions, or sidebar" {})))
   (let [{:keys [host port]} (gateway/start! {:port (parse-long port)})]
     (println (str "Gateway ready at http://" host ":" port))
     (flush)

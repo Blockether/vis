@@ -719,19 +719,20 @@ impl Runtime {
                 match result {
                     Ok(report) => {
                         let moved = report.moved.len();
-                        if report.failed > 0 {
-                            self.navigator_warning(&format!(
-                                "Could not move {} of {} sessions",
-                                report.failed,
-                                moved + report.failed
-                            ));
+                        let (text, level) = if report.failed > 0 {
+                            (
+                                format!(
+                                    "Could not move {} of {} sessions",
+                                    report.failed,
+                                    moved + report.failed,
+                                ),
+                                Level::Warn,
+                            )
                         } else {
                             let verb = if report.grouped { "Moved" } else { "Ungrouped" };
-                            self.navigator_notice(
-                                &format!("{verb} {moved} sessions"),
-                                Level::Success,
-                            );
-                        }
+                            (format!("{verb} {moved} sessions"), Level::Success)
+                        };
+                        self.navigator_notice_with_ttl(&text, level, 1500);
                         self.navigator_input(navigator::NavigatorMsg::SessionsMoved {
                             project,
                             sessions: report.moved,
