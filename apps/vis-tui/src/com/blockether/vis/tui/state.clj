@@ -7855,14 +7855,14 @@
 
 (reg-event-db :direct-turn-stored
               (fn [db [_ tab-id sid key tid]]
-                (let [tab (db-for-tab db tab-id)]
-                  (let [idx (when (and tid key (= sid (get-in tab [:session :id])))
-                              (pending-assistant-index (:messages tab) key))]
-                    (if (and idx (= tid (get-in tab [:messages idx :session-turn-id])))
-                      (update-tab db tab-id #(-> %
-                                                   (assoc-in [:messages idx :stored-result?] true)
-                                                   (prove-turn tid :settled)))
-                      db)))))
+                (let [tab (db-for-tab db tab-id)
+                      idx (when (and tid key (= sid (get-in tab [:session :id])))
+                            (pending-assistant-index (:messages tab) key))]
+                  (if (and idx (= tid (get-in tab [:messages idx :session-turn-id])))
+                    (update-tab db tab-id #(-> %
+                                               (assoc-in [:messages idx :stored-result?] true)
+                                               (prove-turn tid :settled)))
+                    db))))
 
 (defn- unresolved-terminal?
   [tab tid]
