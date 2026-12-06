@@ -94,7 +94,7 @@ pub struct Input {
     pub requests: Vec<Feature>,
     pub open: Option<String>,
     pub copy: Option<String>,
-    pub command: Option<String>,
+    pub command: Option<(String, bool)>,
     pub sidebar_command: Option<SidebarCommand>,
     pub repaint: bool,
 }
@@ -274,12 +274,13 @@ impl Runtime {
         &mut self,
         sid: Option<&str>,
         action: crate::composer::keymap::Action,
+        from_key: bool,
         now: u64,
     ) -> Input {
         use crate::composer::keymap::Action;
         let mut input = Input::default();
         match action {
-            Action::Verb(verb) => input.command = Some(verb),
+            Action::Verb(verb) => input.command = Some((verb, from_key)),
             Action::Command(text) => {
                 if let Some(sid) = sid {
                     input.messages.push(Message::Session {
@@ -403,7 +404,7 @@ impl Runtime {
                         id,
                         result: dialogs::DialogResult::Item(item),
                     } if id == "palette" => {
-                        input.command = item.id.as_str().map(str::to_owned);
+                        input.command = item.id.as_str().map(|verb| (verb.to_owned(), false));
                     }
                     dialogs::Effect::QueryChanged { id, query }
                         if id == super::attachment_keys::ID =>
@@ -853,7 +854,13 @@ impl Runtime {
         self.apply_transcript(sid, msg)
     }
 
-    pub fn command(&mut self, app: &App, host: &mut super::ShellState, verb: &str) -> Input {
+    pub fn command(
+        &mut self,
+        app: &App,
+        host: &mut super::ShellState,
+        verb: &str,
+        from_key: bool,
+    ) -> Input {
         if let Some(input) = self.palette_action(app, verb) {
             return input;
         }
@@ -995,7 +1002,9 @@ impl Runtime {
             "scroll-up" => Some(TranscriptMsg::ScrollUp(step)),
             "scroll-down" => Some(TranscriptMsg::ScrollDown(step)),
             "toggle-detail-labels" => {
-                if self.fold_labels.take().is_none() {
+                if !from_key {
+                    self.fold_labels = Some(super::fold_labels::freeze(&host.frame.hits));
+                } else if self.fold_labels.take().is_none() {
                     let labels = super::fold_labels::freeze(&host.frame.hits);
                     if labels.is_empty() {
                         self.global_info_notice(
@@ -1082,9 +1091,11 @@ impl Runtime {
                 }
             }
             Action::InspectAttachment(_) => return self.inspect(app),
-            Action::Model => input.command = Some("pick-model".into()),
-            Action::Reasoning => input.command = Some("pick-reasoning".into()),
-            Action::ThinkingSummary => input.command = Some("toggle-thinking-summary".into()),
+            Action::Model => input.command = Some(("pick-model".into(), false)),
+            Action::Reasoning => input.command = Some(("pick-reasoning".into(), false)),
+            Action::ThinkingSummary => {
+                input.command = Some(("toggle-thinking-summary".into(), false))
+            }
             Action::SwitchSession(id) => input.open = Some(id),
             Action::CopyId(id) => input.copy = super::header::marked_session_id(&id),
             Action::RemoveAttachment(id) => {

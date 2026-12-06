@@ -399,7 +399,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                                 if let Some(seed) = result.new_session_seed {
                                                     change.merge(runtime.new_session_here(&app, Some(seed), now));
                                                 } else if let Some(action) = result.action {
-                                                    change.merge(runtime.composer_action(sid, action, now));
+                                                    change.merge(runtime.composer_action(sid, action, !result.local_route, now));
                                                 }
                                                 change
                                             } else {
@@ -429,12 +429,12 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                     if let Some(command) = change.sidebar_command.take() {
                                         change.merge(runtime.sidebar_menu_command(&mut host, command));
                                     }
-                                    if let Some(verb) = change.command.take() {
+                                    if let Some((verb, from_key)) = change.command.take() {
                                         let binding = runtime.prompt.editor.keymap().chord(&verb).unwrap_or_default();
                                         if let Some(message) = app.voice_action(&verb, &binding) {
                                             inputs.push(Message::Voice(message));
                                         }
-                                        let outcome = runtime.command(&app, &mut host, &verb);
+                                        let outcome = runtime.command(&app, &mut host, &verb, from_key);
                                         change.merge(outcome);
                                     }
                                     if let Some(id) = change.open { action = Some(network::Request::Open(id)); }
