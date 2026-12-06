@@ -426,23 +426,19 @@ fn session_pictures(
         pictures.extend(
             local
                 .into_iter()
-                .chain(std::iter::once(turn.request.as_str()))
-                .chain(
-                    turn.content
-                        .iter()
-                        .filter(|_| !sent_only)
-                        .filter_map(|row| {
-                            row["markdown"].as_str().or_else(|| row["text"].as_str())
-                        }),
-                )
-                .flat_map(markdown_pictures)
-        })
-        .filter(|row| {
-            row["path"]
-                .as_str()
-                .is_some_and(|path| seen.insert(path.to_owned()))
-        })
-        .collect()
+                .filter(|row| paths.insert(row["path"].clone())),
+        );
+        if !sent_only {
+            pictures.extend(
+                turn.content
+                    .iter()
+                    .filter_map(|row| row["markdown"].as_str().or_else(|| row["text"].as_str()))
+                    .flat_map(markdown_pictures)
+                    .filter(|row| paths.insert(row["path"].clone())),
+            );
+        }
+    }
+    pictures
 }
 
 fn markdown_pictures(markdown: &str) -> Vec<Value> {

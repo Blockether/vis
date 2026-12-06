@@ -56,6 +56,10 @@ pub enum Feature {
     },
     AttachFiles(crate::shell::attachment_keys::Selection),
     OpenSessionImage(std::path::PathBuf),
+    OpenSavedImage {
+        source: vis_tui_wire::Attachment,
+        filename: String,
+    },
     RunKeybinding {
         sid: String,
         extension: String,
@@ -263,6 +267,9 @@ impl Feature {
             Self::OpenSessionImage(path) => {
                 FeatureReply::Written(crate::shell::attachment_keys::open_picture(path).await)
             }
+            Self::OpenSavedImage { source, filename } => FeatureReply::Written(
+                crate::shell::attachment_keys::open_saved_picture(client, source, &filename).await,
+            ),
             Self::AttachFiles(selection) => {
                 let sid = selection.sid.clone();
                 let result = selection.admit().await;
