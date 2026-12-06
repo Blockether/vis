@@ -128,6 +128,12 @@ impl Features for PromptView<'_> {
             _ => false,
         }
     }
+    fn keeps_foreground_under_overlay(&self) -> bool {
+        self.runtime
+            .dialogs
+            .top()
+            .is_some_and(|modal| modal.id == "live-controls")
+    }
     fn foreground(
         &mut self,
         layout: &shell::layout::Layout,

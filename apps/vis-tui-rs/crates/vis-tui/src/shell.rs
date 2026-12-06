@@ -229,6 +229,9 @@ pub trait Features {
     fn shows(&self, _slot: Slot) -> bool {
         false
     }
+    fn keeps_foreground_under_overlay(&self) -> bool {
+        false
+    }
     fn foreground(
         &mut self,
         _layout: &Layout,
@@ -413,6 +416,9 @@ pub fn render(
             fade_unfocused(buf, area, &layout, state.focus, palette);
         }
     } else {
+        if features.keeps_foreground_under_overlay() {
+            features.foreground(&layout, buf, &mut hits, palette);
+        }
         cursor = features.paint(Slot::Overlay, area, buf, &mut hits, palette);
     }
     hits.commit_frame();

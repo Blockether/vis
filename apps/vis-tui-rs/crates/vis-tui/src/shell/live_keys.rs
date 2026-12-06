@@ -175,7 +175,14 @@ impl Runtime {
                 {
                     let action = Control::SearchLog(anchor.node_id);
                     if !rows.iter().any(|(_, existing)| existing == &action) {
-                        rows.push(("Search log".into(), action));
+                        let Control::SearchLog(node) = &action else {
+                            unreachable!()
+                        };
+                        let label = model::node_at(&pane.view, node)
+                            .map(|node| model::text(&node["label"]))
+                            .filter(|label| !label.is_empty())
+                            .unwrap_or("Output");
+                        rows.push((format!("Search {label}"), action));
                     }
                 }
             }
