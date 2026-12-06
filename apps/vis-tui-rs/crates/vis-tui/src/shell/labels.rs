@@ -1,7 +1,7 @@
 //! Freeze disclosure keys while the screen changes.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ratatui::buffer::Buffer;
+use ratatui::{buffer::Buffer, layout::Rect};
 use vis_tui_theme::Palette;
 
 use super::{
@@ -10,6 +10,7 @@ use super::{
     runtime::{Input, Runtime},
 };
 use crate::{
+    composer::queue::Control,
     state::App,
     transcript::{Hit, Target},
 };
@@ -34,6 +35,29 @@ pub fn register_transcript(hits: &mut HitMap, sid: &str, hit: Hit) {
     hits.push(Region {
         bounds: hit.bounds,
         action: Action::Transcript(hit.target),
+        disclosure,
+        enabled: true,
+    });
+}
+
+pub(crate) fn register_queue(hits: &mut HitMap, bounds: Rect, control: Control) {
+    let disclosure = match &control {
+        Control::Send {
+            session_id,
+            turn_id,
+            ..
+        } => Some(Disclosure::QueueSend {
+            session: session_id.clone(),
+            turn: turn_id.clone(),
+        }),
+        Control::SendAll { session_id } => Some(Disclosure::QueueSendAll {
+            session: session_id.clone(),
+        }),
+        Control::Edit => None,
+    };
+    hits.push(Region {
+        bounds,
+        action: Action::Queue(control),
         disclosure,
         enabled: true,
     });

@@ -328,7 +328,7 @@ impl Features for PromptView<'_> {
                     self.keymap(),
                     raised,
                 ) {
-                    hits.register(hit.bounds, Action::Queue(hit.action));
+                    shell::labels::register_queue(hits, hit.bounds, hit.action);
                 }
                 None
             }
