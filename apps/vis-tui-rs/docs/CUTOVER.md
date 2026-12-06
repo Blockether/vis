@@ -46,7 +46,7 @@ and release. Keep `apps/vis-tui-rs/` as the Cargo workspace; remove
 | `bin/vis-agent` (update) | Replace the `tui_library`/`tui_check` parameter in `native_install_current` with component selection. A new complete TUI has an executable `vis-tui`; an engine-only bundle does not. Validate the archive before changing the active build. Move only the executable into a new Rust bundle. Support old bundles without moving their Java Sound file out of reach. Keep tag and checksum checks, same-build pairing, version warm-up, no-op update and atomic rollback. Keep the two legacy `libjsound` names in flat-install uninstall/cleanup until those layouts are no longer supported. |
 | `bin/vis-agent` (launch) | Remove the `apps/vis-tui` JVM launch block; use a Rust child for both native and dev modes. Do not pass Java options to Rust. Preserve explicit target/info routing and same-release selection. Scope any old-launch arguments to a proved legacy format; do not determine the format from `--version` output. Keep the JVM engine classpath resolver. |
 | `bin/install-vis-agent`, `.github/workflows/installer-assets.yml` | Keep `--components`, installed command names, pinned tag/hash checks, and real update delegation. Describe the component as the Rust terminal client. Test the installer-tag launcher and pinned release launchers. If a bridge needs a refreshed launcher, publish the installer assets in the approved order and document the verified refresh command. |
-| `bin/release-native` | It currently stages the engine, not a TUI archive. Add a TUI build/stage/smoke to each existing target, or document the helper as engine-only and give an exact separate TUI command. Use the same target container for Linux, not host Cargo output. `bin/stage-release-bundle` stays engine-only; `bin/release-checksums.py` stays generic. |
+| `bin/release-native` | This helper stages the engine only. At the same commit, run `bin/release-tui macos-arm64`, `bin/release-tui linux-arm64`, or `bin/release-tui linux-x64` for the TUI. The Linux helper builds inside an Ubuntu 22.04 container for that target. `bin/stage-release-bundle` stays engine-only; `bin/release-checksums.py` stays generic. |
 | `bin/verify-linux-abi`, `test/com/blockether/vis/release_abi_test.clj` | Keep the glibc 2.35 check and the simulated bad TUI ELF case. Run the existing check on the Rust staging directory. Add a dynamic library check and run the binary on a base image with only its documented runtime dependencies. |
 | `.github/workflows/beta-native.yml`, `.github/workflows/release.yml`, `bin/verify-release-assets.py` | Keep six engine/TUI archives (three target pairs) and same-tag checksums. The verifier checks asset names, not archive contents; add archive checks at staging. Remove `classpath / apps/vis-tui` from the recovery checks for new workflows. Keep `tui / linux` and `tui / macos` job names or update the verifier. Version recovery check lists if recovery must verify old workflow runs. Review required branch checks when removing the old classpath job. |
 | `build.clj`, `build/`, `bin/prepare-jvm`, `bin/require-graalvm`, `.graalvm-version` | No TUI build change to root helpers. Root `build.clj` already treats the TUI as a separate executable. Keep the GraalVM CE pin and checks for the engine. Delete the TUI's own `build/vis_tui/build.clj`, `deps.edn` aliases, and `resources/META-INF/native-image/com.blockether/vis-tui/{native-image.properties,reachability-metadata.json}` with the old app. Its Lanterna, native imaging jar, and GraalVM audio packing are not needed by Rust. |
@@ -59,25 +59,42 @@ The active install is under the command directory (default `~/.local/bin`) or
 record selects `.vis-native-bundles/release.*`, or the old flat layout. The
 record also holds a rollback selection. The engine and the TUI must come from
 the same selected bundle. Do not fall back to `PATH` when a paired bundle
-omits `tui`. The paired installer does not create a public `vis-tui` symlink;
-keep `vis-agent tui` as the installed entry point and document how to invoke
-the standalone binary from its bundle. Do not promise a flat path for a paired
-install.
+omits `tui`. The paired installer does not create a public `vis-tui` symlink. Start the
+client with `vis-agent tui`. To connect without the launcher, run `vis-tui`
+from the `.vis-native-bundles/release.*` directory in the final `bundle=` field
+of the active stamp. Run the gateway separately.
 
 **An installed old launcher rejects a new binary-only archive before publishing
 the new launcher.** The current paired launcher also re-execs the selected
 bundle's launcher before handling `update`. A fresh install with a new
 bootstrap does not prove that `vis-agent update` works from an old release.
 
-Recommended route: ship an updater compatibility step before the archive
-change, and provide a verified bootstrap/installer refresh path for people who
-skip that step. The new updater must accept both formats. Use verified bundle
-metadata (for example `tui=rust` in `vis-agent-native.build`, read before TUI
-validation) to distinguish them; check for `libjsound` on old targets with no
-marker, and reject it in a new Rust archive. A refresh command must actually
-run the new updater rather than redispatch to the active old bundle; prove
-this in a fixture with the old paired launcher. Do not publish a fake audio
-library to bypass the old validation. Keep old archive contents and tags intact.
+The bridge updater accepts both formats. The engine archive has `tui=rust`
+in its build stamp when its peer archive contains only `vis-tui`. Check the
+SHA256SUMS at that tag before using the marker. With no marker, check for the
+old platform's Java Sound file. Do not add a dummy library to a Rust archive.
+
+The `v0.9.2` updater rejects the binary-only archive without changing the
+active bundle. Publish the bridge launcher and install script to the
+`installer` tag before the first release with a Rust-only archive. After that
+release is available, refresh a default stable installation with this command:
+
+```sh
+curl -fsSL https://github.com/Blockether/vis/releases/download/installer/install-vis-agent | bash
+```
+
+Use the same install directory and `VIS_HOME` if they differ from the defaults.
+Keep `--track beta` if you want to update to a beta. The installer checks the
+bootstrap launcher against the installer checksum and runs that launcher for
+this update, not the launcher from the active paired bundle. The release bundle
+takes over routine launches after the update. The upgrade fixture loads the
+`v0.9.2` launcher with `git show` and exercises flat and paired installations.
+A local check also used the released v0.9.2 terminal archive and the staged
+macOS Rust archive with a local asset server. Old flat and paired launchers
+refused the Rust archive; the exact refresh command installed it. The bridge
+also installed the old archive, and paired rollback worked in both directions.
+Set `VIS_TEST_TUI_RELEASE_ARCHIVE` to the host archive from `bin/release-tui`
+to test the packaged executable instead of a test program.
 
 Test old flat and old paired installs to the new release, a skipped bridge,
 new installs of old pinned tags, old-to-new and new-to-old rollback, beta
@@ -92,9 +109,10 @@ older bundle files when a running client or rollback needs them.
 | --- | --- |
 | `linux-x64` | `x86_64-unknown-linux-gnu` on `ubuntu-22.04`. Install `pkg-config` and `libasound2-dev` for `cpal`. Check `ldd`/ELF needed libraries and require `libasound2` on the Ubuntu 22.04 runtime image. Run the actual binary, including on a headless host. |
 | `linux-arm64` | `aarch64-unknown-linux-gnu` on `ubuntu-22.04-arm`, with the same ALSA packages and checks. Prefer native CI to a cross linker/sysroot; the local helper may use the target container. |
-| `macos-arm64` | `aarch64-apple-darwin` on the existing Apple-silicon runner. Keep the published OS floor; set `MACOSX_DEPLOYMENT_TARGET` to that floor, verify the Mach-O deployment target and run the signed binary on it. Check microphone and playback on a real host in addition to headless diagnostics. |
-| `macos-x64` | Not a Vis native release target today. The Companion universal DMG is not evidence that the CLI has an Intel release. If approved, build `x86_64-apple-darwin` on Intel or cross build with the Apple SDK on ARM, sign and notarize that binary, then smoke it on Intel. Define an engine and installer path first; do not add it to the paired release verifier until both sides ship. A standalone client for a remote gateway is a separate product choice. |
-| `windows-x64` | No Vis native CLI/TUI archive today; Companion ships an MSI. If approved, use a Windows runner with MSVC and `x86_64-pc-windows-msvc`, check WASAPI, ConPTY, clipboard and signals, sign the `.exe`, and specify a Windows archive and installer/updater path before publication. Do not rename the MSI or count it as a TUI archive. |
+| `macos-arm64` | `aarch64-apple-darwin` on the existing Apple-silicon runner. Build the standalone TUI with `MACOSX_DEPLOYMENT_TARGET=11.0`. Check the Mach-O load command. A paired install also needs the OS version of its engine. Run the signed binary on its oldest supported macOS version before release. Check microphone and playback on a real host in addition to headless diagnostics. |
+
+Only these three targets ship. The Companion Intel and Windows installers
+do not provide a CLI or a terminal client.
 
 Pin the exact toolchain in `apps/vis-tui-rs/rust-toolchain.toml` (the cutover
 input names rustc `1.100.1`; validate that pin on all three runners). `rust-version`
@@ -109,9 +127,17 @@ release; do not stage `tuidiff`, test fonts, goldens, or build caches.
 
 Proposed first size limit: at most **20 MiB** signed/stripped executable and
 **10 MiB** compressed TUI archive per target, and smaller than the old TUI
-archive for that target. These are limits to approve after measurement, not
-results. Record exact byte counts from the old asset and the staged Rust
-asset. Also record help/startup, time to first useful frame, idle and peak RSS,
+archive for that target. The following local dry runs use `VIS_VERSION` 0.10.0
+and compare with the published v0.9.2 archive. The Mac binary has only its
+linker signature; the release must rerun the checks after Developer ID signing.
+
+| Target | v0.9.2 archive bytes | Rust binary bytes | Rust archive bytes |
+| --- | ---: | ---: | ---: |
+| `macos-arm64` | 37,449,044 | 13,467,504 | 6,333,062 |
+| `linux-arm64` | 39,074,012 | 14,301,760 | 6,628,065 |
+| `linux-x64` | 39,276,072 | CI | CI |
+
+These are size limits to approve, not performance results. Also record help/startup, time to first useful frame, idle and peak RSS,
 and input/resize latency on the same host, gateway replay and terminal size.
 Measure the TUI process separately from the gateway. Do not claim a speedup
 from the build profile alone.

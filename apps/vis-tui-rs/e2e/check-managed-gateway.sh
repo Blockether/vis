@@ -134,5 +134,5 @@ PYTHON
 }
 check reference "$out/bin/vis-agent" gateway tui -- java -XX:TieredStopAtLevel=1 \
   --enable-native-access=ALL-UNNAMED -cp "$ref_cp" clojure.main -m com.blockether.vis.tui.main
-check candidate "$candidate"
+check candidate "$out/bin/vis-agent" gateway tui -- "$candidate"
 "$tuidiff" compare "$out/reference" "$out/candidate"

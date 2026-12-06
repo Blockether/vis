@@ -3,7 +3,9 @@
 # Inspect every file, including workers, libpython and Python extension modules.
 set -euo pipefail
 export LC_ALL=C
-(( $# > 0 )) || { echo "usage: $0 <file-or-directory>..." >&2; exit 2; }
+tui=0
+if [[ "${1:-}" == --tui ]]; then tui=1; shift; fi
+(( $# > 0 )) || { echo "usage: $0 [--tui] <file-or-directory>..." >&2; exit 2; }
 command -v readelf >/dev/null || { echo 'binutils/readelf is required' >&2; exit 2; }
 checked=0
 for input in "$@"; do
@@ -11,6 +13,19 @@ for input in "$@"; do
   while IFS= read -r -d '' file; do
     magic="$(od -An -tx1 -N4 "$file" | tr -d '[:space:]')"
     [[ "$magic" == 7f454c46 ]] || continue
+    if (( tui )); then
+      [[ "${file##*/}" == vis-tui ]] || { echo "unexpected terminal ELF: $file" >&2; exit 1; }
+      dynamic="$(readelf --dynamic --wide "$file")"
+      alsa=0
+      while IFS= read -r library; do
+        case "$library" in
+          libasound.so.2) alsa=1 ;;
+          libc.so.6|libgcc_s.so.1|libm.so.6|libpthread.so.0|libdl.so.2|librt.so.1|ld-linux-x86-64.so.2|ld-linux-aarch64.so.1) ;;
+          *) echo "$file needs undocumented library $library" >&2; exit 1 ;;
+        esac
+      done < <(printf '%s\n' "$dynamic" | sed -nE 's/.*\(NEEDED\).*\[([^]]+)\].*/\1/p')
+      (( alsa )) || { echo "$file does not link to libasound.so.2" >&2; exit 1; }
+    fi
     info="$(readelf --version-info --wide "$file")"
     checked=$((checked + 1))
     while IFS= read -r version; do

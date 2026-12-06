@@ -261,7 +261,7 @@
   "Exercise installed commands with local release archives; Git/JVM are denied by default."
   [{:keys [installer? installed? missing-worker? missing-tui? missing-tui-library? web? broken-web?
            stale-web? track previous-track prepare! build-commit build-track extra-env target
-           desktop desktop-fail? checksums extra-args]} f]
+           desktop desktop-fail? checksums extra-args tui-marker extra-tui-member? tui-archive-path]} f]
   (let [root
         (.toFile (Files/createTempDirectory "vis-native-install-" (make-array FileAttribute 0)))
 
@@ -348,18 +348,25 @@
                  (if (= "beta" (or build-track track)) beta-commit (or build-commit "abc123"))
                  " "
                  (or build-track track "release")
-                 " now\n"))
+                 " now" (when tui-marker (str " tui=" tui-marker)) "\n"))
       (when-not missing-worker?
         (.mkdirs (io/file payload "vis-agent-python/python"))
         (spit (io/file payload "vis-agent-python/libvispython.so") "runtime"))
       (when-not missing-tui?
         (write-executable! (io/file tui "vis-tui") "#!/usr/bin/env bash\necho native-tui\n"))
-      (when-not missing-tui-library? (spit (io/file tui "libjsound.so") "native-audio"))
-      (doseq [[dir dest] [[payload archive] [tui tui-archive]]]
-        (let [{:keys [exit output]} (run-bash ["tar" "-czf" (.getAbsolutePath ^java.io.File dest)
-                                               "-C" (.getAbsolutePath ^java.io.File dir) "."]
+      (when (and (not missing-tui-library?) (or (not tui-marker) extra-tui-member?))
+        (spit (io/file tui "libjsound.so") "native-audio"))
+      (doseq [[dir dest names] [[payload archive ["."]]
+                                [tui tui-archive
+                                 (if (and tui-marker (not missing-tui?))
+                                   (cond-> ["vis-tui"] extra-tui-member? (conj "libjsound.so"))
+                                   ["."])]]]
+        (let [{:keys [exit output]} (run-bash (into ["tar" "-czf" (.getAbsolutePath ^java.io.File dest)
+                                                     "-C" (.getAbsolutePath ^java.io.File dir)] names)
                                               {})]
           (expect (zero? exit) output)))
+      (when tui-archive-path
+        (io/copy (io/file tui-archive-path) tui-archive))
       (when stale-web?
         (let [app (io/file bin "vis-web/index.html")]
           (io/make-parents app)
@@ -392,6 +399,11 @@
                        "  "
                        asset
                        "\n")))))
+      (let [bootstrap (doto (io/file root "bootstrap") .mkdirs)]
+        (doseq [name ["vis-agent" "install-vis-agent"]]
+          (io/copy (io/file "bin" name) (io/file bootstrap name)))
+        (spit (io/file bootstrap "SHA256SUMS")
+              (str (sha256-hex (io/file bootstrap "vis-agent")) "  vis-agent\n")))
       (doseq [tool ["git" "java" "clojure"]]
         (write-executable! (io/file tools tool)
                            (str "#!/usr/bin/env bash\necho 'unexpected " tool "' >&2\nexit 77\n")))
@@ -448,6 +460,9 @@
           (when (or web? broken-web?)
             "{\"browser_download_url\":\"https://github.com/example/vis/releases/download/v9.9.9/vis-web.tar.gz\"},")
           "{\"browser_download_url\":\"https://github.com/example/vis/releases/download/v9.9.9/vis-tui-linux-x64.tar.gz\"}]}' ;;\n"
+          "  */releases/download/installer/install-vis-agent) cat \"$TMPDIR/bootstrap/install-vis-agent\" ;;\n"
+          "  */releases/download/installer/vis-agent) cp \"$TMPDIR/bootstrap/vis-agent\" \"$dest\" ;;\n"
+          "  */releases/download/installer/SHA256SUMS) cp \"$TMPDIR/bootstrap/SHA256SUMS\" \"$dest\"; printf 200 ;;\n"
           "  */vis-agent-linux-x64.tar.gz) cp \"$VIS_TEST_ARCHIVE\" \"$dest\" ;;\n"
           "  */SHA256SUMS) cp \"$VIS_TEST_SUMS\" \"$dest\" ;;\n"
           "  */vis-tui-linux-x64.tar.gz) cp \"$VIS_TEST_TUI_ARCHIVE\" \"$dest\" ;;\n"
@@ -706,6 +721,82 @@
               (let [result (rollback!)]
                 (expect (zero? (:exit result)) (:output result)))
               (expect (= second-release (active-native-dir bin)))))))))
+
+(defn- live-old-launcher!
+  [layout env]
+  (let [bin (io/file (get env "VIS_INSTALL_DIR"))
+        old (git! (io/file ".") "show" "v0.9.2:bin/vis-agent")
+        selected (if (= layout :paired)
+                   (doto (io/file bin ".vis-native-bundles/release.legacy") .mkdirs)
+                   bin)
+        stamp "0.9.2 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa release now"]
+    (write-executable! (io/file bin "vis-agent") (str old "\n"))
+    (write-executable! (io/file selected "vis-agent") (str old "\n"))
+    (write-executable! (io/file selected "vis-agent-native") "#!/bin/bash\necho old-runtime\n")
+    (write-executable! (io/file selected "vis-tui") "#!/bin/bash\necho old-tui\n")
+    (spit (io/file selected "libjsound.so") "old audio")
+    (spit (io/file selected "vis-agent-native.build") (str stamp "\n"))
+    (when (= layout :paired)
+      (spit (io/file bin "vis-agent-native.build") (str stamp " bundle=release.legacy\n")))))
+
+(defdescribe rust-tui-upgrade-bridge-test
+  (it "refreshes actual old flat and paired launchers when they reject the Rust-only archive"
+      (doseq [layout [:flat :paired]]
+        (with-native-install-fixture
+          {:tui-marker "rust" :checksums :valid :build-commit (apply str (repeat 40 "b"))
+           :tui-archive-path (System/getenv "VIS_TEST_TUI_RELEASE_ARCHIVE")
+           :prepare! (fn [env _] (live-old-launcher! layout env))}
+          (fn [{:keys [exit output bin launcher env]}]
+            (expect (not (zero? exit)) output)
+            (expect (str/includes? output "missing its Java Sound library") output)
+            (let [old (active-native-dir bin)
+                  old-stamp (slurp (io/file old "vis-agent-native.build"))
+                  selection (io/file bin "vis-agent-native.build")
+                  invoke (fn [& args] (run-bash (into ["bash" (str launcher)] args) env))
+                  refreshed (run-bash ["bash" "-c"
+                                        (str "set -o pipefail; curl -fsSL "
+                                             "https://github.com/Blockether/vis/releases/download/installer/install-vis-agent "
+                                             "| bash")] env)
+                  new (active-native-dir bin)]
+              (expect (str/starts-with? old-stamp "0.9.2 "))
+              (expect (zero? (:exit refreshed)) (:output refreshed))
+              (expect (str/includes? (:output refreshed) "verified the vis-agent command"))
+              (expect (not= old new))
+              (expect (str/includes? (slurp selection) "tui=rust"))
+              (expect (= (if (System/getenv "VIS_TEST_TUI_RELEASE_ARCHIVE")
+                           (str/trim (slurp "VIS_VERSION"))
+                           "native-tui")
+                        (str/trim (:output (invoke "tui" "--version")))))
+              (expect (not (.exists (io/file new "libjsound.so"))))
+              (let [before (slurp selection)
+                    no-op (invoke "update" "--keep-gateway")]
+                (expect (zero? (:exit no-op)) (:output no-op))
+                (expect (str/includes? (:output no-op) "already up to date") (:output no-op))
+                (expect (= before (slurp selection))))
+              (when (= layout :paired)
+                (expect (zero? (:exit (invoke "rollback"))))
+                (expect (= old (active-native-dir bin)))
+                (expect (= "old-tui" (str/trim (:output (invoke "tui" "--version")))))
+                (expect (= "old audio" (slurp (io/file old "libjsound.so"))))
+                (expect (zero? (:exit (invoke "rollback"))))
+                (expect (= new (active-native-dir bin)))))))))
+  (it "preserves the active and rollback selection after invalid Rust assets"
+      (doseq [defect [{:tui-marker "unknown"} {:extra-tui-member? true}
+                      {:missing-tui? true} {:checksums :mismatch}]]
+        (let [record "0.9.2 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa release now rollback=release.earlier bundle=release.legacy\n"]
+          (with-native-install-fixture
+            (merge {:tui-marker "rust" :checksums :valid
+                    :prepare! (fn [env _]
+                                (live-old-launcher! :paired env)
+                                (let [bin (io/file (get env "VIS_INSTALL_DIR"))]
+                                  (write-executable! (io/file bin "vis-agent") (slurp "bin/vis-agent"))
+                                  (spit (io/file bin "vis-agent-native.build") record)))
+                    :extra-env {"VIS_LAUNCHER_BOOTSTRAP" "1"}}
+                   defect)
+            (fn [{:keys [exit output bin]}]
+              (expect (not (zero? exit)) output)
+              (expect (= record (slurp (io/file bin "vis-agent-native.build"))))
+              (expect (= "release.legacy" (.getName ^File (active-native-dir bin))))))))))
 
 (defdescribe runtime-launcher-forwarding-test
   (it "passes the root runtime to the engine and the terminal client"
@@ -1283,7 +1374,8 @@
              (expect (.isFile asset) output)
              (expect (.isFile (io/file bundle-dir "vis-runtime-packages/example/vis-runtime.json")))
              (expect (= "stdlib\n" (slurp (io/file bundle-dir "vis-agent-python/python/marker"))))
-             (expect (= stamp (slurp (io/file bundle-dir "vis-agent-native.build"))))
+             (expect (= (str (str/trim stamp) " tui=rust\n")
+                        (slurp (io/file bundle-dir "vis-agent-native.build"))))
              (expect (= "# SDK payload\n"
                         (slurp (io/file bundle-dir "vis-agent-python/vis-engine-sdk/blockether/vis/__init__.py"))))
              (doseq [entry ["vis-agent" "vis-agent-native" "install-vis-agent"]]
@@ -1294,7 +1386,7 @@
 (defdescribe
   stage-tui-release-test
   (it
-    "packs the executable and Java Sound library; rejects missing components"
+    "packs only the executable and rejects missing or non-executable input"
     (let [root
           (.toFile (Files/createTempDirectory "vis-tui-release-test-" (make-array FileAttribute 0)))
 
@@ -1324,23 +1416,23 @@
       (try (let [{:keys [exit output]} (stage!)]
              (expect (not= 0 exit) output)
              (expect (str/includes? output "missing vis-tui binary") output))
-           (write-executable! binary "#!/usr/bin/env bash\nexit 0\n")
+           (spit binary "#!/usr/bin/env bash\nexit 0\n")
            (let [{:keys [exit output]} (stage!)]
              (expect (not= 0 exit) output)
-             (expect (str/includes? output "missing Java Sound library") output))
+             (expect (str/includes? output "not executable") output))
+           (.setExecutable binary true)
            (spit library "native-audio")
            (let [{:keys [exit output]} (stage!)]
              (expect (= 0 exit) output)
              (expect (.isFile asset) output)
              (expect (.canExecute (io/file bundle-dir "vis-tui")) output)
-             (expect (= "native-audio" (slurp (io/file bundle-dir library-name))))
-             (expect (= #{"vis-tui" library-name}
+             (expect (= #{"vis-tui"}
                         (->> (.listFiles bundle-dir)
                              (map #(.getName ^java.io.File %))
                              set)))
              (let [{:keys [exit output]} (run-bash ["tar" "-tzf" (.getAbsolutePath asset)] {})]
                (expect (zero? exit) output)
-               (expect (= #{"vis-tui" library-name} (set (str/split-lines output))) output)))
+               (expect (= #{"vis-tui"} (set (str/split-lines output))) output)))
            (finally (delete-tree! root))))))
 
 (defdescribe
@@ -2294,13 +2386,15 @@
               script
               (str "clojure() { echo compiler-out; echo compiler-err >&2; "
                    "if [ \"$1\" = -X:deps ]; then return 0; fi; return " status
-                   "; };\n" (str/replace body #"(?m)^          " ""))]
+                   "; };\nexport -f clojure; cargo() { clojure "$@"; }; export -f cargo;\n"
+                   (str/replace body #"(?m)^          " ""))]
 
           (try (let [{:keys [exit output]}
                      (run-bash ["bash" "-c" script]
                                {"RUNNER_TEMP" (.getAbsolutePath dir)
                                 "GITHUB_RUN_ID" "123"
-                                "GITHUB_RUN_ATTEMPT" "1"})
+                                "GITHUB_RUN_ATTEMPT" "1"
+                                "VIS_TUI_TARGET" "x86_64-unknown-linux-gnu"})
 
                      log
                      (io/file dir
@@ -3779,112 +3873,58 @@
                      (expect (not (str/includes? urls "vis-companion")) urls)
                      (expect (= "9.8.0\n" (slurp (io/file desktop "current"))))))))
 
+(defn- stub-dev-tui!
+  [bin cargo-log]
+  (write-executable!
+    (io/file bin "cargo")
+    (str "#!/bin/bash\nset -eu\n"
+         "printf '%s\\n' \"$PWD\" \"$@\" >> '" cargo-log "'\n"
+         "mkdir -p \"$CARGO_TARGET_DIR/release\"\n"
+         "printf '%s\\n' '#!/bin/bash' 'printf \"tui<%s>\" \"$@\"' > \"$CARGO_TARGET_DIR/release/vis-tui\"\n"
+         "chmod +x \"$CARGO_TARGET_DIR/release/vis-tui\"\n")))
+
 ;; Regression: the public `vis-agent tui` command fell through to the one-shot
 ;; prompt shortcut, so asking for the terminal client sent "tui" to a model.
 (defdescribe
   tui-launcher-dispatch-test
-  (it "routes tui to the terminal app before the agent prompt dispatcher"
-      (let [root
-            (.toFile (Files/createTempDirectory "vis-tui-launcher-test-"
-                                                (make-array FileAttribute 0)))
-
-            home
-            (doto (io/file root "home") .mkdirs)
-
-            path-dir
-            (doto (io/file root "path") .mkdirs)
-
-            clojure
-            (io/file path-dir "clojure")]
-
-        (try (write-executable! clojure
-                                (str "#!/usr/bin/env bash\n" "for arg in \"$@\"; do\n"
-                                     "  if [[ \"$arg\" == -Spath ]]; then\n"
-                                     "    printf '%s' 'src:resources:/opt/lib.jar'\n"
-                                     "    exit 0\n" "  fi\n"
-                                     "done\n" "printf '<%s>' \"$@\"\n"))
-             (let [{:keys [exit output]}
-                   (run-bash ["bash" "bin/vis-agent" "tui" "--help"]
-                             {"HOME" (.getAbsolutePath home)
-                              "VIS_HOME" (.getAbsolutePath (io/file home ".vis"))
-                              "VIS_NO_AUTO_INSTALL" "1"
-                              "PATH" (str (.getAbsolutePath path-dir) ":" (System/getenv "PATH"))})]
-               (expect (zero? exit) output)
-               (expect (str/includes? output "<-J--enable-native-access=ALL-UNNAMED>") output)
-               (expect (str/includes? output "<-M:run>") output)
-               (expect (not (str/includes? output "<-M:vis>")) output)
-               (expect (str/includes? output "<--help>") output))
-             (finally (delete-tree! root)))))
-  (it
-    "launches the JVM terminal through the JVM engine, preserving the caller directory"
-    (let [root
-          (.toFile (Files/createTempDirectory "vis-jvm-tui-lease-" (make-array FileAttribute 0)))
-
-          home
-          (doto (io/file root "home") .mkdirs)
-
-          path-dir
-          (doto (io/file root "path") .mkdirs)]
-
-      (try
-        (write-executable!
-          (io/file path-dir "clojure")
-          (str
-            "#!/usr/bin/env bash\n"
-            "for arg in \"$@\"; do if [[ \"$arg\" == -Spath ]]; then printf 'src:resources'; exit 0; fi; done\n"
-            "printf '<%s>' \"$@\"\n"))
-        (let [{:keys [exit output]}
-              (run-bash ["bash" "bin/vis-agent" "tui" "--continue"]
-                        {"HOME" (.getAbsolutePath home)
-                         "VIS_HOME" (.getAbsolutePath (io/file home ".vis"))
-                         "VIS_NO_AUTO_INSTALL" "1"
-                         "PATH" (str (.getAbsolutePath path-dir) ":" (System/getenv "PATH"))})]
-          (expect (zero? exit) output)
-          (expect (str/includes? output "<-M:vis><gateway><tui><-->") output)
-          (expect (str/includes? output
-                                 "<clojure.main><-m><com.blockether.vis.tui.main><--continue>")
-                  output)
-          (expect (str/includes? output "<-Duser.dir=") output)
-          ;; #479: the engine starts Vis again through this wrapper, so it gets its path.
-          (expect (str/includes? output
-                                 (str "<-J-Dvis.agent.launcher="
-                                      (.getCanonicalPath (io/file "bin/vis-agent"))
-                                      ">"))
-                  output)
-          (expect (str/includes? output "/apps/vis-tui/src:") output))
-        (finally (delete-tree! root)))))
-  (it
-    "gives a debug flag before tui to the terminal, not to the agent as a prompt"
-    (let [root
-          (.toFile (Files/createTempDirectory "vis-debug-tui-launcher-test-"
-                                              (make-array FileAttribute 0)))
-
-          home
-          (doto (io/file root "home") .mkdirs)
-
-          path-dir
-          (doto (io/file root "path") .mkdirs)]
-
-      (try
-        (write-executable!
-          (io/file path-dir "clojure")
-          (str
-            "#!/usr/bin/env bash\n"
-            "for arg in \"$@\"; do if [[ \"$arg\" == -Spath ]]; then printf 'src:resources'; exit 0; fi; done\n"
-            "printf '<%s>' \"$@\"\n"))
-        (doseq [flag ["--debug" "--verbose" "-v"]]
-          (let [{:keys [exit output]}
-                (run-bash ["bash" "bin/vis-agent" flag "tui" "--continue"]
-                          {"HOME" (.getAbsolutePath home)
-                           "VIS_HOME" (.getAbsolutePath (io/file home ".vis"))
-                           "VIS_NO_AUTO_INSTALL" "1"
-                           "PATH" (str (.getAbsolutePath path-dir) ":" (System/getenv "PATH"))})]
+  (it "builds the owning Rust checkout, runs help without Java and sends local launches through the engine"
+      (let [root (.toFile (Files/createTempDirectory "vis-tui-launcher-test-"
+                                                    (make-array FileAttribute 0)))
+            home (doto (io/file root "home") .mkdirs)
+            bin (doto (io/file root "bin") .mkdirs)
+            source (doto (io/file home ".vis/install/src/apps/vis-tui-rs") .mkdirs)
+            launcher (str (.getCanonicalPath (io/file "bin/vis-agent")))
+            cargo-log (io/file root "cargo.log")
+            env {"HOME" (str home) "VIS_HOME" (str (io/file home ".vis"))
+                 "VIS_NO_AUTO_INSTALL" "1" "VIS_GATEWAY_URL" ""
+                 "PATH" (str bin ":" (System/getenv "PATH"))}
+            invoke (fn [& args]
+                     (run-bash (into ["bash" "-c" "cd \"$1\"; shift; exec bash \"$@\"" "bash" (str root) launcher]
+                                     args) env))]
+        (try
+          (spit (io/file home ".vis/install/src/deps.edn") "{}")
+          (spit (io/file source "Cargo.toml") "")
+          (stub-dev-tui! bin cargo-log)
+          (write-executable! (io/file bin "clojure") "#!/bin/bash\necho unexpected-clojure; exit 1\n")
+          (let [{:keys [exit output]} (invoke "tui" "--help")]
             (expect (zero? exit) output)
-            (expect (str/includes? output "<-M:vis><gateway><tui><-->") output)
-            (expect (str/includes? output
-                                   (str "<com.blockether.vis.tui.main><" flag "><--continue>"))
-                    output)))
-        (finally (delete-tree! root)))))
+            (expect (= "tui<--help>" output))
+            (expect (= [(.getCanonicalPath source) "build" "--locked" "--release" "-p" "vis-tui"]
+                       (str/split-lines (slurp cargo-log)))))
+          (write-executable! (io/file bin "clojure")
+                             (str "#!/bin/bash\n"
+                                  "for arg in \"$@\"; do if [[ \"$arg\" == -Spath ]]; then printf src:resources; exit 0; fi; done\n"
+                                  "printf '<%s>' \"$@\"\n"))
+          (doseq [flag ["--debug" "--verbose" "-v"]]
+            (let [{:keys [exit output]} (invoke flag "tui" "--continue")]
+              (expect (zero? exit) output)
+              (expect (str/includes? output
+                                     (str "<-M:vis><gateway><tui><--><" (.getCanonicalPath source)
+                                          "/target/release/vis-tui><" flag "><--continue>")) output)
+              (expect (str/includes? output (str "<-J-Duser.dir=" (.getCanonicalPath root) ">")) output)
+              ;; #479: the engine starts Vis again through this wrapper.
+              (expect (str/includes? output (str "<-J-Dvis.agent.launcher=" launcher ">")) output)))
+          (finally (delete-tree! root)))))
   (it
     "launches the native terminal through the matching engine gateway lease"
     (let [root
@@ -3956,7 +3996,7 @@
           (doto (io/file home ".vis/install") .mkdirs)
 
           source
-          (doto (io/file install "src/apps/vis-tui") .mkdirs)
+          (doto (io/file install "src/apps/vis-tui-rs") .mkdirs)
 
           track-file
           (io/file install "track")
@@ -3974,7 +4014,8 @@
       (try
         (io/copy (io/file "bin/vis-agent") launcher)
         (spit (io/file install "src/deps.edn") "{}")
-        (spit (io/file source "deps.edn") "{}")
+        (spit (io/file source "Cargo.toml") "")
+        (stub-dev-tui! bin (io/file root "cargo.log"))
         (write-executable! (io/file bin "vis-agent-native")
                            "#!/usr/bin/env bash\nprintf 'native<%s>' \"$@\"\n")
         (write-executable! (io/file bin "vis-tui")
@@ -3992,10 +4033,10 @@
                 [[["tui" "--jvm" "--continue"] "<-M:vis><gateway><tui><-->"]
                  [["--jvm" "tui" "--continue"] "<-M:vis><gateway><tui><-->"]
                  [["tui" "--jvm" "--gateway" "gateway.example.com" "--continue"]
-                  "<-M:run><--gateway><gateway.example.com><--continue>"]
+                  "<--gateway><gateway.example.com><--continue>"]
                  [["--gateway" "gateway.example.com" "tui" "--jvm" "--continue"]
-                  "<-M:run><--gateway><gateway.example.com><--continue>"]
-                 [["tui" "--jvm" "--help"] "<-M:run><--help>"]
+                  "<--gateway><gateway.example.com><--continue>"]
+                 [["tui" "--jvm" "--help"] "<--help>"]
                  [["--jvm" "--version"] "<-M:vis><--version>"]
                  [["gateway" "start" "--jvm" "--port" "8080"]
                   "<-M:vis><gateway><start><--port><8080>"]
@@ -4011,7 +4052,8 @@
           (let [{:keys [exit output]} (run-bash (into ["bash" (.getAbsolutePath launcher)] args)
                                                 env)]
             (expect (zero? exit) output)
-            (expect (str/includes? output expected) output)
+            (expect (str/includes? (str/replace output #"(?:native-)?tui<" "<")
+                                   (str/replace expected "tui<" "<")) output)
             (expect (not (str/includes? output "<--jvm>")) output)
             (expect (not (str/includes? output "native<")) output)
             (expect (= (str track "\n") (slurp track-file)))))
@@ -4884,6 +4926,9 @@
              "m = runpy.run_path('bin/verify-release-assets.py')"
              "repo, tag, sha = 'example/project', 'v9.8.7', 'a' * 40"
              "names = m['required_recovery_checks']()"
+             "legacy = 'Verify release source / classpath / apps/vis-tui'"
+             "assert legacy not in names"
+             "assert m['required_recovery_checks'](legacy_tui_classpath=True) == names | {legacy}"
              ;; A test job that the recovery does not know passes with no evidence.
              "matrix = open('.github/workflows/ci.yml').read().split(chr(10) + '  tests:' + chr(10))[1].split(chr(10) + '    steps:' + chr(10))[0]"
              "jobs = {'Verify release source / tests / ' + name.strip() for name in re.findall('- (?:[{] )?name: ([^,' + chr(10) + ']+)', matrix)}"

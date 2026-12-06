@@ -7,6 +7,7 @@
 (defdescribe skip-release-test
              (it "skips the launcher script tests only when nothing they run has changed"
                  (expect (true? (selection/skip-release? {} ["src/a.clj" "apps/vis-tui/x.clj"])))
+                 (expect (false? (selection/skip-release? {} ["apps/vis-tui-rs/Cargo.lock"])))
                  (doseq [changed [["bin/vis-agent"] [".github/workflows/ci.yml"] ["build.clj"]
                                   ["packages/vis-contract/deps.edn"] ["VIS_VERSION"] ["runtimes.lock"]
                                   ["test/com/blockether/vis/release_bundle_test.clj"]]]

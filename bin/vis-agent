@@ -15,7 +15,7 @@
 # `switch` names a build instead of following a track: `switch list` shows what
 # is installed and selectable, `switch <identifier>` installs exactly that one.
 # The identifier can also be a commit of a published beta.
-# --jvm selects source for one launch without changing the installed track.
+# --jvm selects the source gateway without changing the installed track.
 #
 # Managed source and installation state live under ~/.vis:
 #   install/vis-agent-native.build  native selection for a checkout launcher
@@ -231,9 +231,15 @@ for arg in "$@"; do
       *) end_of_flags=1; args+=("$arg"); continue ;;
     esac
   fi
+  if (( option_value )); then option_value=0; args+=("$arg"); continue; fi
+  if [[ "$command" == tui ]]; then
+    case "$arg" in
+      --gateway|--gateway-token|--runtime|--session-id|--extensions|--tools)
+        option_value=1; args+=("$arg"); continue ;;
+    esac
+  fi
   # The command is the first word that is not a root flag or a wrapper flag.
   if [[ -z "$command" ]]; then
-    if (( option_value )); then option_value=0; args+=("$arg"); continue; fi
     case "$arg" in
       --runtime|--gateway|--gateway-token) option_value=1; args+=("$arg"); continue ;;
       --runtime=*|--gateway=*|--gateway-token=*) args+=("$arg"); continue ;;
@@ -2685,51 +2691,62 @@ case "${1:-}" in
 esac
 
 # ── Launch ───────────────────────────────────────────────────────────────────
-runtime="$(runtime_effective)"
+selected_runtime="$(runtime_effective)"
+runtime="$selected_runtime"
 if (( jvm_requested )); then runtime=jvm; fi
 
-# A native terminal client is deliberately a sibling process, not code linked
-# into the engine image. Native tracks use it; dev launches the app from the same
-# pinned source checkout. Missing clients never become prompt text for a model.
-# Explicit targets and informational commands never acquire a local gateway.
-tui_local=1
-[[ -z "${VIS_GATEWAY_URL:-}" || -z "${VIS_GATEWAY_URL// /}" ]] || tui_local=0
-for arg in "$@"; do
-  case "$arg" in
-    --gateway|--gateway=*|--gateway-token|--gateway-token=*|--help|-h|help|--version|-V|version|--check-audio) tui_local=0 ;;
-  esac
-done
-if (( tui_requested )) && [[ "$runtime" == native ]]; then
-  native_runtime="$(find_native 2>/dev/null || true)"
-  native_home="${native_runtime:+$(cd -P "$(dirname "$native_runtime")" && pwd)}"
-  tui_runtime=""
-  if [[ -n "$native_home" && -x "$native_home/vis-tui" ]]; then
-    tui_runtime="$native_home/vis-tui"
-  elif [[ "$native_home" != */.vis-native-bundles/release.* ]]; then
-    if [[ -x "$state_bundle/vis-tui" ]]; then
-      tui_runtime="$state_bundle/vis-tui"
-    elif command -v vis-tui >/dev/null 2>&1; then
-      tui_runtime="$(command -v vis-tui)"
-    fi
-  fi
-  if [[ -n "$tui_runtime" ]]; then
-    configure_system_trust native
-    measure_log "native TUI → $tui_runtime"
-    cd "$invocation_cwd"
-    if (( ! tui_local )); then
-      run_measured_or_exec "process native TUI" "$tui_runtime" "-Duser.home=${HOME:-$vis_home}" ${session_runtime_args[@]+"${session_runtime_args[@]}"} "$@"
-    fi
-    [[ -n "$native_runtime" ]] || die "the native engine is not installed" "Run: vis-agent update"
-    set -- gateway tui -- "$tui_runtime" "-Duser.home=${HOME:-$vis_home}" "$@"
-  fi
-  if [[ -z "$tui_runtime" ]]; then
-    if vis_components_has "$(vis_components_selected)" tui; then
-      die "the native terminal client is not installed" \
-          "Run: vis-agent update" "For JVM development: vis-agent update --track dev"
-    fi
-    die "the terminal client is not a selected component" \
+if (( tui_requested )); then
+  # Remote targets and information commands do not start a local gateway.
+  tui_local=1
+  [[ -z "${VIS_GATEWAY_URL:-}" || -z "${VIS_GATEWAY_URL//[[:space:]]/}" ]] || tui_local=0
+  tui_arg_value=0
+  for arg in "$@"; do
+    if (( tui_arg_value )); then tui_arg_value=0; continue; fi
+    case "$arg" in
+      --gateway|--gateway=*|--gateway-token|--gateway-token=*|--help|-h|help|--version|-V|version|--check-audio) tui_local=0 ;;
+      --runtime|--session-id|--extensions|--tools) tui_arg_value=1 ;;
+    esac
+  done
+
+  # Select the client by the installed track, independently of --jvm.
+  tui_jvm_args=()
+  if [[ "$selected_runtime" == jvm ]]; then
+    tui_source="$(find_jvm_source)" || die "the development checkout is not installed" \
+      "Run: vis-agent update --track dev"
+    tui_root="$tui_source/apps/vis-tui-rs"
+    [[ -f "$tui_root/Cargo.toml" ]] || die "the development checkout has no Rust terminal client"
+    command -v cargo >/dev/null 2>&1 || die "the development terminal client needs Cargo" \
+      "Install Rust with rustup and, on Linux, install pkg-config and libasound2-dev." \
+      "Then run: cd $tui_root && cargo build --locked --release -p vis-tui"
+    (cd "$tui_root" && CARGO_TARGET_DIR="$tui_root/target" cargo build --locked --release -p vis-tui) || \
+      die "could not build the development terminal client in $tui_root"
+    tui_runtime="$tui_root/target/release/vis-tui"
+    [[ -x "$tui_runtime" ]] || die "Cargo did not produce $tui_runtime"
+  else
+    native_runtime="$(find_native 2>/dev/null || true)"
+    native_home="${native_runtime:+$(cd -P "$(dirname "$native_runtime")" && pwd)}"
+    if [[ -z "$native_home" || ! -x "$native_home/vis-tui" ]]; then
+      if vis_components_has "$(vis_components_selected)" tui; then
+        die "the native terminal client is not installed" "Run: vis-agent update"
+      fi
+      die "the terminal client is not a selected component" \
         "Add it: vis-agent update --components $(vis_components_with tui)"
+    fi
+    tui_runtime="$native_home/vis-tui"
+    tui_format="$(native_tui_format "$native_home/vis-agent-native.build")" || \
+      die "unknown terminal client format" "Run: vis-agent update"
+    if [[ "$tui_format" == legacy ]] && native_tui_complete "$native_home" legacy; then
+      tui_jvm_args=("-Duser.home=${HOME:-$vis_home}")
+    fi
   fi
+  export VIS_HOME="$vis_home"
+  measure_log "terminal client → $tui_runtime"
+  cd "$invocation_cwd"
+  if (( ! tui_local )); then
+    configure_system_trust native
+    run_measured_or_exec "process terminal client" "$tui_runtime" ${tui_jvm_args[@]+"${tui_jvm_args[@]}"} ${session_runtime_args[@]+"${session_runtime_args[@]}"} "$@"
+  fi
+  set -- gateway tui -- "$tui_runtime" ${tui_jvm_args[@]+"${tui_jvm_args[@]}"} "$@"
 fi
 
 configure_system_trust "$runtime"
@@ -2814,23 +2831,6 @@ absolute_project_classpath() {
   done
   printf '%s' "$out"
 }
-
-if (( tui_requested )); then
-  tui_root="$source_root/apps/vis-tui"
-  [[ -f "$tui_root/deps.edn" ]] || die "the terminal UI is not installed" \
-    "Run:  vis-agent update --track dev"
-  measure_log "JVM TUI → $tui_root"
-  # The TUI's classpath includes the engine's prepared packages (Python coloring).
-  ensure_source_prepared "$source_root" || exit 1
-  cd "$tui_root"
-  tui_classpath="$(absolute_project_classpath "$tui_root" -Spath -M:run)" || exit 1
-  tui_command=(clojure -J--enable-native-access=ALL-UNNAMED "-J-Duser.dir=$invocation_cwd" ${trust_jvm_args[@]+"${trust_jvm_args[@]}"} -Scp "$tui_classpath" -M:run)
-  if (( ! tui_local )); then
-    run_measured_or_exec "process JVM TUI" "${tui_command[@]}" ${session_runtime_args[@]+"${session_runtime_args[@]}"} "$@"
-  fi
-  # The engine resolves its own classpath below and re-execs that JVM for the daemon.
-  set -- gateway tui -- "$JAVA_CMD" --enable-native-access=ALL-UNNAMED "-Duser.dir=$invocation_cwd" ${trust_native_args[@]+"${trust_native_args[@]}"} -cp "$tui_classpath" clojure.main -m com.blockether.vis.tui.main "$@"
-fi
 
 stream_trace_jvm_opts=()
 if stream_trace_on; then

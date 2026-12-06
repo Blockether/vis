@@ -53,7 +53,7 @@ def verify_release(release: dict, tag: str, *, draft: bool = True) -> set[str]:
     return expected
 
 
-def required_recovery_checks() -> set[str]:
+def required_recovery_checks(*, legacy_tui_classpath: bool = False) -> set[str]:
     """Checks that must exist in the original complete-product release run."""
     checks = {
         "prepare",
@@ -74,7 +74,6 @@ def required_recovery_checks() -> set[str]:
             "lint / clj-kondo",
             "companion / tsc",
             "classpath / .",
-            "classpath / apps/vis-tui",
             "tests / linux python-cli",
             "tests / linux python-uv",
             "tests / linux python-ext",
@@ -87,6 +86,8 @@ def required_recovery_checks() -> set[str]:
             "build / aot uberjar",
         )
     )
+    if legacy_tui_classpath:
+        checks.add("Verify release source / classpath / apps/vis-tui")
     for system in ("ubuntu-latest", "macos-26"):
         checks.add(
             f"Verify release source / python-package / real SDK engine / {system}"
@@ -102,7 +103,8 @@ def required_recovery_checks() -> set[str]:
 
 
 def verify_recovery(
-    repository: str, tag: str, sha: str, source: dict, native: dict
+    repository: str, tag: str, sha: str, source: dict, native: dict, *,
+    legacy_tui_classpath: bool = False,
 ) -> None:
     """Reuse green product checks only after both repaired Linux jobs test the same tag."""
     required_assets(tag)
@@ -132,7 +134,7 @@ def verify_recovery(
             "original release does not verify the requested tag and commit"
         )
     source_jobs = {job["name"]: job for job in source["jobs"]}
-    missing = required_recovery_checks() - source_jobs.keys()
+    missing = required_recovery_checks(legacy_tui_classpath=legacy_tui_classpath) - source_jobs.keys()
     if missing:
         raise ValueError(
             "missing original release checks: " + ", ".join(sorted(missing))
@@ -234,12 +236,20 @@ def main() -> None:
             )
         if requested:
             repository = os.environ["GITHUB_REPOSITORY"]
+            if not re.fullmatch(r"[0-9a-f]{40}", args.sha):
+                raise ValueError("expected the complete immutable release commit")
+            # Old drafts still need their original standalone JVM classpath check.
+            ci = subprocess.check_output(
+                ["git", "show", f"{args.sha}:.github/workflows/ci.yml"], text=True, timeout=30
+            )
+            legacy_tui_classpath = any(line.strip() == "- apps/vis-tui" for line in ci.splitlines())
             verify_recovery(
                 repository,
                 args.tag,
                 args.sha,
                 load_recovery_run(repository, args.source_run),
                 load_recovery_run(repository, args.native_run, native=True),
+                legacy_tui_classpath=legacy_tui_classpath,
             )
             print(
                 f"Original product checks and repaired Linux checks verify {args.sha}."

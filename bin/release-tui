@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Build and test one standalone terminal archive. This command does not upload.
+set -euo pipefail
+repo_root="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$repo_root"
+workspace="$repo_root/apps/vis-tui-rs"
+VIS_TUI_RELEASE="$(cat VIS_VERSION)"
+export VIS_TUI_RELEASE
+export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
+case "${1:-}" in
+  macos-arm64) triple=aarch64-apple-darwin ;;
+  linux-arm64) triple=aarch64-unknown-linux-gnu; platform=linux/arm64 ;;
+  linux-x64) triple=x86_64-unknown-linux-gnu; platform=linux/amd64 ;;
+  *) echo 'usage: release-tui <macos-arm64|linux-arm64|linux-x64>' >&2; exit 2 ;;
+esac
+bundle="${VIS_TUI_BUNDLE_DIR:-$repo_root/target/tui-release-bundle}"
+asset="vis-tui-$1.tar.gz"
+if [[ "$1" == macos-arm64 ]]; then
+  [[ "$(uname -s)/$(uname -m)" == Darwin/arm64 ]] || { echo 'An Apple silicon Mac is required' >&2; exit 2; }
+  export MACOSX_DEPLOYMENT_TARGET=11.0 CARGO_TARGET_DIR="$workspace/target"
+  (cd "$workspace" && cargo build --locked --release --target "$triple" -p vis-tui)
+  binary="$CARGO_TARGET_DIR/$triple/release/vis-tui"
+  bin/verify-macos-tui "$binary"
+  if [[ "${VIS_TUI_SIGN:-1}" == 1 ]]; then
+    bin/sign-macos-release --entitlements bin/vis-tui-macos.entitlements "$binary"
+    codesign --verify --strict "$binary"
+  else
+    echo 'Developer ID and notarization checks skipped (VIS_TUI_SIGN=0)' >&2
+  fi
+  VIS_TUI_BUNDLE_DIR="$bundle" bin/stage-tui-release "$binary" "$asset"
+  [[ "$("$bundle/vis-tui" --version)" == "$VIS_TUI_RELEASE" ]]
+  "$bundle/vis-tui" --help >/dev/null
+  "$bundle/vis-tui" --check-audio
+else
+  engine="${VIS_CONTAINER_CLI:-}"
+  if [[ -z "$engine" ]]; then
+    engine="$(command -v podman || command -v docker)" || { echo 'Install Podman or Docker' >&2; exit 2; }
+  fi
+  output="$repo_root/target/tui-native/$1"
+  mkdir -p "$output"
+  # The release engine builder also uses Ubuntu 22.04. Build in the target
+  # architecture with its ALSA headers, not with the host compiler or libc.
+  "$engine" run --rm --platform "$platform" -v "$repo_root:/src:ro" -v "$output:/output" \
+    -e VIS_TUI_RELEASE -e CARGO_BUILD_JOBS ubuntu:22.04 \
+    bash -euo pipefail -c '
+      export DEBIAN_FRONTEND=noninteractive CARGO_TARGET_DIR=/output
+      apt-get update -qq
+      apt-get install -y --no-install-recommends build-essential binutils ca-certificates cmake curl libasound2-dev pkg-config
+      cd /src/apps/vis-tui-rs
+      toolchain="$(grep "^channel = " rust-toolchain.toml | cut -d \" -f2)"
+      curl --proto "=https" --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain "$toolchain"
+      "$HOME/.cargo/bin/cargo" build --locked --release --target "$1" -p vis-tui
+      /src/bin/verify-linux-abi --tui "/output/$1/release/vis-tui"
+    ' bash "$triple"
+  VIS_TUI_BUNDLE_DIR="$bundle" bin/stage-tui-release "$output/$triple/release/vis-tui" "$asset"
+  bin/smoke-linux-tui "$engine" "$platform" "$bundle" "$VIS_TUI_RELEASE"
+fi

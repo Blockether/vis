@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Build the native release assets ON THIS MACHINE and (optionally) attach them to
-# a release — the alternative to waiting on GitHub CI.
+# Build the native engine archives on this host. To build and test the matching
+# terminal archive, run `bin/release-tui <target>` from the same commit.
 #
 # WHY this exists (measured, not preference):
 #   * The image is GC-BOUND, not CPU-bound. The points-to analysis live set is

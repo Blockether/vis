@@ -7,7 +7,7 @@
            [java.nio.file.attribute FileAttribute]))
 
 (defn- check-bundle
-  [files]
+  [files & [libraries]]
   (let [dir
         (.toFile (Files/createTempDirectory "vis-abi-" (make-array FileAttribute 0)))
 
@@ -23,7 +23,9 @@
     (try
       ;; Stub readelf, not the checker: exercise traversal, version parsing and exit status
       ;; on any host. Linux CI separately inspects and executes the real release artifacts.
-      (spit readelf "#!/usr/bin/env bash\nset -eu\ncat \"$3.versions\"\n")
+      (spit readelf
+            (str "#!/usr/bin/env bash\nset -eu\n"
+                 "case $1 in --dynamic) cat \"$3.needed\";; *) cat \"$3.versions\";; esac\n"))
       (.setExecutable readelf true)
       (spit (io/file bundle "README") "not an ELF")
       (doseq [[path versions]
@@ -38,10 +40,16 @@
           (spit (str file ".versions")
                 (str/join "\n"
                           (map #(str "  0x0010: Name: " % " Flags: none Version: 2") versions)))))
-      (shell/sh "bash"
-                "bin/verify-linux-abi" (.getPath bundle)
-                :env (assoc (into {} (System/getenv))
-                       "PATH" (str tools java.io.File/pathSeparator (System/getenv "PATH"))))
+      (when libraries
+        (spit (io/file bundle "vis-tui.needed")
+              (str/join "\n" (map #(str "  0x001 (NEEDED) Shared library: [" % "]") libraries))))
+      (apply shell/sh
+        "bash"
+        "bin/verify-linux-abi"
+        (concat (when libraries ["--tui"])
+                [(.getPath bundle) :env
+                 (assoc (into {} (System/getenv))
+                   "PATH" (str tools java.io.File/pathSeparator (System/getenv "PATH")))]))
       (finally (doseq [file (reverse (file-seq dir))]
                  (io/delete-file file true))))))
 
@@ -63,3 +71,11 @@
                    (let [{:keys [exit out err]} (check-bundle files)]
                      (expect (= expected exit) (str out err))
                      (expect (str/includes? (str out err) token) (str out err))))))
+
+(defdescribe terminal-dynamic-library-check-test
+             (it "allows the glibc and ALSA dependencies but rejects other libraries"
+                 (doseq [[libraries expected] [[["libc.so.6" "libasound.so.2" "libgcc_s.so.1"] 0]
+                                               [["libc.so.6" "libasound.so.2" "libjsound.so"] 1]
+                                               [["libc.so.6"] 1]]]
+                   (let [{:keys [exit out err]} (check-bundle {"vis-tui" ["GLIBC_2.35"]} libraries)]
+                     (expect (= expected exit) (str out err))))))

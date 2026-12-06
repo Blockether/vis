@@ -91,6 +91,15 @@ else
         "packing a runtime nobody can date."
   install -m 0644 "$native.build" "$bundle/vis-agent-native.build"
 fi
+# The stamp describes the terminal archive at the same tag. The engine bundle
+# itself never contains a terminal client.
+read -r stamp < "$bundle/vis-agent-native.build" || die "invalid build stamp"
+case " $stamp " in
+  *" tui=rust "*) ;;
+  *" tui="*) die "unknown terminal client format in the build stamp" ;;
+  *) printf '%s tui=rust\n' "$stamp" > "$bundle/vis-agent-native.build" ;;
+esac
+
 
 [[ -x "$bundle/vis-agent-python/python/bin/uv" ]] || \
   die "sidecar is missing executable python/bin/uv; rebuild with the released Python runtime."

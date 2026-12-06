@@ -85,6 +85,14 @@ fn parse_with(
     let mut screen = Vec::new();
     let usage = HELP.lines().next().expect("front-door usage");
     while let Some(arg) = args.next() {
+        if let Some(value) = arg.strip_prefix("--gateway=") {
+            options.gateway = Some(value.into());
+            continue;
+        }
+        if let Some(value) = arg.strip_prefix("--gateway-token=") {
+            options.token = Some(value.into());
+            continue;
+        }
         match arg.as_str() {
             "--gateway" => {
                 options.gateway = Some(flag_value(&mut args, &arg, usage, "vis-agent tui")?)
@@ -114,6 +122,7 @@ fn parse_with(
         let mut value = || flag_value(&mut screen, &arg, SCREEN_USAGE, "vis-agent");
         match arg.as_str() {
             "--runtime" => runtime = Some(value()?),
+            _ if arg.starts_with("--runtime=") => runtime = Some(arg[10..].into()),
             "--session-id" => options.session_id = Some(value()?),
             "--resume" | "-r" => options.resume = true,
             "--continue" | "-c" => options.continue_recent = true,
@@ -187,6 +196,19 @@ fn parse_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gateway_forms_select_the_same_target() {
+        let parse = |args: &[&str]| match parse_with(args.iter().map(|s| (*s).into()), |_| None)
+            .unwrap_or_else(|_| panic!("expected launch options"))
+        {
+            Command::Run(opts) => opts,
+            _ => panic!("expected launch options"),
+        };
+        let separate = parse(&["--gateway", "example.test", "--gateway-token", "test-token"]);
+        let inline = parse(&["--gateway=example.test", "--gateway-token=test-token"]);
+        assert!(separate == inline);
+    }
 
     #[test]
     fn flags_precede_env_and_saved_tools_require_the_flag() {

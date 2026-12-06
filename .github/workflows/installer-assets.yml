@@ -74,7 +74,7 @@ jobs:
           SHA: ${{ steps.pick.outputs.sha }}
         run: |
           set -euo pipefail
-          notes="Bootstrap scripts from green main CI at $SHA. Installs the latest complete stable native release by default; --track beta selects native betas, --track dev selects JVM source."
+          notes="Bootstrap scripts from green main CI at $SHA. Installs the latest complete stable native release by default; --track beta selects native betas, --track dev selects the JVM gateway and builds the Rust terminal client when requested."
           if gh release view installer >/dev/null 2>&1; then
             gh release upload installer bin/install-vis-agent bin/vis-agent "$RUNNER_TEMP/SHA256SUMS" --clobber
             gh release edit installer --prerelease --latest=false --title 'Installer' --notes "$notes"

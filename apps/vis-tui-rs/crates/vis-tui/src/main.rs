@@ -57,17 +57,6 @@ fn main() -> ExitCode {
                     return ExitCode::from(2);
                 }
             };
-            if target.wants_managed_launcher() {
-                let env_token = std::env::var("VIS_GATEWAY_TOKEN").ok();
-                match launch_managed(&args, opts.token.as_deref().or(env_token.as_deref())) {
-                    Ok(code) => return ExitCode::from(code),
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                    Err(error) => {
-                        println!("vis-agent: {error}");
-                        return ExitCode::FAILURE;
-                    }
-                }
-            }
             let result = tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(2)
                 .enable_all()
@@ -84,24 +73,6 @@ fn main() -> ExitCode {
         }
     }
     ExitCode::SUCCESS
-}
-
-fn launch_managed(args: &[std::ffi::OsString], token: Option<&str>) -> io::Result<u8> {
-    let exe = std::env::current_exe()?;
-    let mut launcher = vis_tui_wire::target::managed_launch(&exe, args, token);
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        Err(launcher.exec())
-    }
-    #[cfg(not(unix))]
-    {
-        Ok(launcher
-            .status()?
-            .code()
-            .and_then(|code| u8::try_from(code).ok())
-            .unwrap_or(1))
-    }
 }
 
 fn theme_preference() -> String {

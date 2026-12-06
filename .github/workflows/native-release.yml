@@ -118,8 +118,8 @@ jobs:
           # There is no flag left to win with: the next time this cliff is hit the
           # fix is a BIGGER BUILDER (an 8-core/32 GB larger runner, or a
           # self-hosted 32 GB box), or less reachable code — not more tuning.
-          - { os: ubuntu-22.04, platform: linux-x64, bin: target/vis, asset: vis-agent-linux-x64.tar.gz, tui_asset: vis-tui-linux-x64.tar.gz, extra_args: '-J-Xmx14g -J-Xms8g -J-XX:+UseParallelGC -H:DeadlockWatchdogInterval=0' }
-          - { os: ubuntu-22.04-arm, platform: linux-arm64, bin: target/vis, asset: vis-agent-linux-arm64.tar.gz, tui_asset: vis-tui-linux-arm64.tar.gz, extra_args: '-J-Xmx14g -J-Xms8g -J-XX:+UseParallelGC -H:DeadlockWatchdogInterval=0' }
+          - { os: ubuntu-22.04, platform: linux-x64, rust_target: x86_64-unknown-linux-gnu, bin: target/vis, asset: vis-agent-linux-x64.tar.gz, tui_asset: vis-tui-linux-x64.tar.gz, extra_args: '-J-Xmx14g -J-Xms8g -J-XX:+UseParallelGC -H:DeadlockWatchdogInterval=0' }
+          - { os: ubuntu-22.04-arm, platform: linux-arm64, rust_target: aarch64-unknown-linux-gnu, bin: target/vis, asset: vis-agent-linux-arm64.tar.gz, tui_asset: vis-tui-linux-arm64.tar.gz, extra_args: '-J-Xmx14g -J-Xms8g -J-XX:+UseParallelGC -H:DeadlockWatchdogInterval=0' }
           # macOS arm64 is NOT in this matrix: it needs its own heap sizing and
           # its own runner, so it is the SEPARATE `macos` job below, on our own
           # labelled Apple-silicon builder. Every hosted macOS class GitHub
@@ -166,7 +166,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y bubblewrap binutils
+          sudo apt-get install -y bubblewrap binutils cmake pkg-config libasound2-dev
           if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
@@ -280,18 +280,29 @@ jobs:
         with:
           version: "0.9.2"
           enable-cache: false
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: tui-release-${{ runner.os }}-${{ matrix.rust_target }}-${{ hashFiles('apps/vis-tui-rs/rust-toolchain.toml', 'apps/vis-tui-rs/Cargo.lock') }}
       - name: Build and stage standalone TUI
+        env:
+          VIS_TUI_TARGET: ${{ matrix.rust_target }}
         shell: bash
         run: |
           set -euo pipefail
           log_dir="$RUNNER_TEMP/vis-native-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           mkdir -p "$log_dir"
-          (cd apps/vis-tui && clojure -X:deps prep && clojure -T:build native) 2>&1 | tee "$log_dir/tui.log"
-          bin/stage-tui-release apps/vis-tui/target/vis-tui "${{ matrix.tui_asset }}"
-          bin/verify-linux-abi target/tui-release-bundle
-          target/tui-release-bundle/vis-tui --version
-          target/tui-release-bundle/vis-tui --help >/dev/null
-          target/tui-release-bundle/vis-tui --check-audio
+          VIS_TUI_RELEASE="$(cat VIS_VERSION)"
+          export VIS_TUI_RELEASE
+          export CARGO_BUILD_JOBS=4
+          (cd apps/vis-tui-rs && cargo build --locked --release --target "$VIS_TUI_TARGET" -p vis-tui) 2>&1 | tee "$log_dir/tui.log"
+          bin/stage-tui-release "apps/vis-tui-rs/target/$VIS_TUI_TARGET/release/vis-tui" "${{ matrix.tui_asset }}"
+          bin/verify-linux-abi --tui target/tui-release-bundle
+          [[ "$(target/release-bundle/vis-agent-native --version)" == "vis-agent $VIS_TUI_RELEASE" ]]
+          bin/smoke-linux-tui docker "linux/${{ matrix.platform == 'linux-x64' && 'amd64' || 'arm64' }}" target/tui-release-bundle "$VIS_TUI_RELEASE"
+          python3 apps/vis-tui-rs/e2e/check-standalone.py target/tui-release-bundle/vis-tui
       # Catch a native JNI link failure before running the slower full image suite.
       - name: Smoke-test shared ONNX Runtime (native Linux)
         if: runner.os == 'Linux'
@@ -431,6 +442,7 @@ jobs:
           # The runtime build runs cargo. Keep the runner's Rust toolchains.
           echo "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}" >> "$GITHUB_ENV"
           echo "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}" >> "$GITHUB_ENV"
+          echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
           echo "JAVA_TOOL_OPTIONS=-Duser.home=$RUNNER_TEMP/vis-native-home" >> "$GITHUB_ENV"
           # Keep the speech models across runs: each release would download them again.
           mkdir -p "$RUNNER_TOOL_CACHE/vis-speech-models"
@@ -594,6 +606,12 @@ jobs:
         with:
           version: "0.9.2"
           enable-cache: false
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ${{ env.CARGO_HOME }}/registry
+            ${{ env.CARGO_HOME }}/git
+          key: tui-release-${{ runner.os }}-aarch64-apple-darwin-${{ hashFiles('apps/vis-tui-rs/rust-toolchain.toml', 'apps/vis-tui-rs/Cargo.lock') }}
       - name: Build and stage standalone TUI
         env:
           VIS_MACOS_P12: ${{ secrets.VIS_DESKTOP_P12 }}
@@ -603,16 +621,21 @@ jobs:
           set -euo pipefail
           log_dir="$RUNNER_TEMP/vis-native-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           mkdir -p "$log_dir"
-          (cd apps/vis-tui && clojure -X:deps prep && clojure -T:build native) 2>&1 | tee "$log_dir/tui.log"
-          # Java Sound loads a sibling dylib; both binaries must be signed and
-          # notarized, and microphone capture needs a hardened-runtime entitlement.
+          VIS_TUI_RELEASE="$(cat VIS_VERSION)"
+          export VIS_TUI_RELEASE
+          export CARGO_BUILD_JOBS=4 MACOSX_DEPLOYMENT_TARGET=11.0
+          (cd apps/vis-tui-rs && cargo build --locked --release --target aarch64-apple-darwin -p vis-tui) 2>&1 | tee "$log_dir/tui.log"
+          binary=apps/vis-tui-rs/target/aarch64-apple-darwin/release/vis-tui
+          bin/verify-macos-tui "$binary"
           HOME="$VIS_MACOS_SIGNING_HOME" bin/sign-macos-release \
-            --entitlements bin/vis-tui-macos.entitlements \
-            --sign-only apps/vis-tui/target/vis-tui apps/vis-tui/target/libjsound.dylib
-          bin/stage-tui-release apps/vis-tui/target/vis-tui "$VIS_TUI_ASSET"
-          target/tui-release-bundle/vis-tui --version
+            --entitlements bin/vis-tui-macos.entitlements --sign-only "$binary"
+          bin/stage-tui-release "$binary" "$VIS_TUI_ASSET"
+          codesign --verify --strict target/tui-release-bundle/vis-tui
+          [[ "$(target/release-bundle/vis-agent-native --version)" == "vis-agent $VIS_TUI_RELEASE" ]]
+          [[ "$(target/tui-release-bundle/vis-tui --version)" == "$VIS_TUI_RELEASE" ]]
           target/tui-release-bundle/vis-tui --help >/dev/null
           target/tui-release-bundle/vis-tui --check-audio
+          python3 apps/vis-tui-rs/e2e/check-standalone.py target/tui-release-bundle/vis-tui
       # The TUI submission waits longest at the notary service, often 20 minutes.
       - name: Notarize the standalone TUI
         id: notarize-tui
@@ -625,7 +648,7 @@ jobs:
         run: |
           HOME="$VIS_MACOS_SIGNING_HOME" bin/sign-macos-release \
             --entitlements bin/vis-tui-macos.entitlements \
-            --notarize-only apps/vis-tui/target/vis-tui apps/vis-tui/target/libjsound.dylib
+            --notarize-only target/tui-release-bundle/vis-tui
       - name: Stage runtime test fixtures
         run: bin/stage-runtime-packages --fixtures target/runtime-fixtures
       - name: Test the native binaries

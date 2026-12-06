@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Check that the standalone terminal client needs only macOS libraries.
+set -euo pipefail
+export LC_ALL=C
+binary="${1:?usage: verify-macos-tui <vis-tui>}"
+[[ "$(lipo -archs "$binary")" == arm64 ]]
+build="$(xcrun vtool -show-build "$binary")"
+printf '%s\n' "$build"
+[[ "$(awk '$1 == "minos" { print $2 }' <<< "$build")" == 11.0 ]]
+links="$(otool -L "$binary")"
+printf '%s\n' "$links"
+while read -r library _; do
+  case "$library" in
+    /System/Library/*|/usr/lib/*) ;;
+    *) echo "Unexpected terminal library: $library" >&2; exit 1 ;;
+  esac
+done < <(printf '%s\n' "$links" | tail -n +2)

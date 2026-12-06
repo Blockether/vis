@@ -29,6 +29,8 @@ pub enum Error {
         endpoint: String,
         reason: &'static str,
     },
+    #[error("could not read certificates from {0}")]
+    InvalidCa(&'static str),
     #[error("gateway is unavailable")]
     Unavailable,
     #[error("gateway protocol is incompatible")]
@@ -64,13 +66,32 @@ impl Client {
     pub async fn connect(target: Target, version: &'static str) -> Result<Self, Error> {
         let mut headers = header::HeaderMap::new();
         headers.insert(header::ACCEPT, HeaderValue::from_static("application/json"));
-        let http = reqwest::Client::builder()
+        let mut http = reqwest::Client::builder()
             .default_headers(headers)
             .connect_timeout(Duration::from_secs(2))
             .http1_only()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|_| Error::Unavailable)?;
+            .redirect(reqwest::redirect::Policy::none());
+        if target.base_url().starts_with("https://") {
+            // Keep the system roots. These PEM files can add private roots.
+            let mut loaded = Vec::new();
+            for name in ["VIS_CA_CERT", "VIS_SYSTEM_CA_CERT", "SSL_CERT_FILE"] {
+                let Some(path) = std::env::var_os(name).filter(|path| !path.is_empty()) else {
+                    continue;
+                };
+                if loaded.contains(&path) {
+                    continue;
+                }
+                let pem = std::fs::read(&path).map_err(|_| Error::InvalidCa(name))?;
+                let roots = reqwest::Certificate::from_pem_bundle(&pem)
+                    .map_err(|_| Error::InvalidCa(name))?;
+                if roots.is_empty() {
+                    return Err(Error::InvalidCa(name));
+                }
+                http = http.tls_certs_merge(roots);
+                loaded.push(path);
+            }
+        }
+        let http = http.build().map_err(|_| Error::Unavailable)?;
         let client = Self {
             http,
             target,

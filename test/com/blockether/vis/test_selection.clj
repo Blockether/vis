@@ -17,7 +17,7 @@
 (def ^:private release-inputs
   "The launcher and build scripts, the workflows and the version file that the test
    reads, and the test itself. Any `deps.edn` also counts, for the package build."
-  ["bin/" ".github/" "installer/" "runtimes.lock" "Dockerfile" "build.clj" "VIS_VERSION"
+  ["bin/" ".github/" "installer/" "apps/vis-tui-rs/" "runtimes.lock" "Dockerfile" "build.clj" "VIS_VERSION"
    "test/com/blockether/vis/release_bundle_test.clj"])
 
 (defn- git-lines
@@ -119,7 +119,7 @@
                      (when skip?
                        (println (str "Skipped "
                                      release-ns
-                                     ": no change under bin/, .github/, installer/, "
+                                     ": no change under bin/, .github/, installer/, apps/vis-tui-rs/, "
                                      "build.clj, Dockerfile, VIS_VERSION, runtimes.lock or deps.edn. "
                                      "VIS_TEST_ALL=1 runs it.")))
                      (if (= (count run) (count all)) config (assoc config :ns-filter (set run)))))))
