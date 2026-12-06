@@ -175,6 +175,22 @@ impl Rig {
 }
 
 #[tokio::test]
+async fn cut_success_reply_does_not_count_as_a_silent_control() {
+    let mut rig = Rig::start(vec![watched(S1, 1)]).await;
+    let _stream = rig.stream("first").await;
+    for id in 1..=4 {
+        let (mut socket, plan) = rig.control("first").await;
+        assert_eq!(plan["attach"][0]["attach_id"], id);
+        if id == 4 {
+            break;
+        }
+        socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 42\r\nConnection: close\r\n\r\n{").await.unwrap();
+        drop(socket);
+        assert!(matches!(rig.next().await, Signal::NotLive(_)));
+    }
+}
+
+#[tokio::test]
 async fn cold_failure_keeps_cursor_cold_on_same_epoch_reconnect() {
     let mut rig = Rig::start(vec![watched(S1, 1)]).await;
     let mut stream = rig.stream("first").await;

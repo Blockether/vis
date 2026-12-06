@@ -1729,6 +1729,83 @@ fn a_cold_read_requests_an_elided_terminal_only_for_a_held_row() {
     check_parked_read("turn.completed");
 }
 
+fn proves_resume(update: &Update) -> bool {
+    update.effects.iter().any(|effect| {
+        matches!(
+            effect,
+            Effect::Applied(Ack {
+                resume: ResumeStatus::Ready,
+                ..
+            })
+        )
+    })
+}
+
+#[test]
+fn a_queue_row_or_removal_is_not_start_proof() {
+    let mut app = open();
+    snapshot(
+        &mut app,
+        1,
+        json!({"epoch":"same","seq":5,"reset":false,"missed":[],"turn":null}),
+    );
+    push(
+        &mut app,
+        json!({"type":"event.elided","event_type":"turn.started","turn_id":"t","seq":6}),
+        600,
+    );
+    let cold = snapshot(
+        &mut app,
+        2,
+        json!({"epoch":"same","seq":7,"reset":true,"turn":null}),
+    );
+    let baseline = json!({"history":{"turns":[]},"queue":{"turns":[{"turn_id":"t","request":"Still queued"}]},"live":[],"apps":[],"input":[]});
+    let repair = cold
+        .effects
+        .into_iter()
+        .find_map(|effect| match effect {
+            Effect::Session {
+                request: request @ SessionRequest::Repair(_),
+                ..
+            } => Some(request),
+            _ => None,
+        })
+        .expect("cold baseline");
+    let repaired = reply(&mut app, repair, Ok(baseline), 700);
+    assert!(!proves_resume(&repaired));
+    assert!(!proves_resume(&push(
+        &mut app,
+        json!({"type":"turn.queued.drained","turn_id":"t","seq":8}),
+        800
+    )));
+    assert!(proves_resume(&push(
+        &mut app,
+        json!({"type":"turn.started","turn_id":"t","seq":9,"request":"Start body"}),
+        900
+    )));
+}
+
+#[test]
+fn a_live_terminal_body_is_terminal_proof() {
+    let mut app = open();
+    snapshot(
+        &mut app,
+        1,
+        json!({"epoch":"same","seq":5,"reset":false,"missed":[],"turn":null}),
+    );
+    push(
+        &mut app,
+        json!({"type":"event.elided","event_type":"turn.completed","turn_id":"t","seq":6}),
+        600,
+    );
+    let finished = push(
+        &mut app,
+        json!({"type":"turn.completed","turn_id":"t","seq":7,"request":"Work","content":[{"type":"prose","markdown":"Complete answer"}]}),
+        700,
+    );
+    assert!(proves_resume(&finished));
+}
+
 fn check_parked_read(kind: &str) {
     let mut app = open();
     reply(

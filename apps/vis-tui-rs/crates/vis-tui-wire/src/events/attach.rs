@@ -810,16 +810,13 @@ async fn post(client: &Client, stream_id: &str, body: Vec<u8>) -> Control {
     match status.as_u16() {
         400 | 409 | 413 => Control::Failed(Failure::Refused),
         404 => Control::Reopen,
-        _ if status.is_success() => {
-            // Even if we cannot decode the body, the snapshot must prove the
-            // registration. An unreadable reply cannot prove a missing session.
-            let missing = response
-                .json::<AttachResponse>()
-                .await
-                .ok()
-                .map_or_else(Vec::new, |reply| reply.missing);
-            Control::Accepted(missing)
-        }
+        // An incomplete reply is an unknown delivery, not a complete 2xx
+        // that counts against the stream's snapshot deadline.
+        _ if status.is_success() => match response.json::<AttachResponse>().await {
+            Ok(reply) => Control::Accepted(reply.missing),
+            Err(err) if err.is_timeout() => Control::Failed(Failure::Timeout),
+            Err(_) => Control::Failed(Failure::Unknown),
+        },
         _ => Control::Failed(Failure::Unknown),
     }
 }

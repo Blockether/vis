@@ -967,7 +967,7 @@ impl SessionState {
                 self.start(Turn::from_wire(&data, TurnStatus::Running), now, out)
             }
             EventAction::TurnTerminal { data, status } => {
-                self.prove_turn(&data, status, false);
+                self.prove_turn(&data, status, data["content"].is_array());
                 self.terminal(Turn::from_wire(&data, status), now, out)
             }
             EventAction::Queued(data) => {
@@ -979,7 +979,9 @@ impl SessionState {
                 data,
                 restore,
             } => {
-                self.prove_turn(&json!({"turn_id":turn_id}), TurnStatus::Cancelled, false);
+                self.accepted.remove(&turn_id);
+                self.gaps
+                    .retain(|_, gap| !gap.queue() || gap.turn.as_deref() != Some(&turn_id));
                 self.queue_deletes.remove(&turn_id);
                 if let Some(mut row) = self.queue.remove(&turn_id)
                     && restore
@@ -1163,7 +1165,7 @@ impl SessionState {
         );
     }
 
-    fn prove_turn(&mut self, data: &Value, status: TurnStatus, stored: bool) {
+    fn prove_turn(&mut self, data: &Value, status: TurnStatus, settled_body: bool) {
         let Some(id) = data["turn_id"].as_str().or_else(|| data["id"].as_str()) else {
             return;
         };
@@ -1179,14 +1181,12 @@ impl SessionState {
                 );
                 return removed && status == TurnStatus::Queued;
             }
+            let settled = settled_body && status.is_terminal();
             if gap.kind == "turn.started" {
-                return !(stored || status != TurnStatus::Queued);
+                return !(status == TurnStatus::Running || settled);
             }
             let trace = vis_tui_wire::model::TURN_STREAM_EVENTS.contains(&gap.kind.as_str());
-            !(gap.trace()
-                && stored
-                && status.is_terminal()
-                && (!trace || data["iterations"].is_array()))
+            !(gap.trace() && settled && (!trace || data["iterations"].is_array()))
         });
     }
 
@@ -1528,7 +1528,7 @@ impl SessionState {
             }
             let rows = array(&queue["turns"]);
             for row in &rows {
-                self.prove_turn(row, TurnStatus::Queued, true);
+                self.prove_turn(row, TurnStatus::Queued, false);
             }
             // The queue read started after this mark. Absence proves an
             // elided removal, not an elided enqueue or start.
