@@ -80,5 +80,5 @@ for theme in dark light; do
       test "$(wc -l <"$VIS_TEST_OPENED")" -eq 2
     fi
   done
-    "$tuidiff" compare "$out/reference-$theme" "$out/candidate-$theme"
+  "$tuidiff" compare "$out/reference-$theme" "$out/candidate-$theme"
 done

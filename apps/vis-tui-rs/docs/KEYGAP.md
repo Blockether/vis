@@ -73,7 +73,7 @@ four states of the disclosure labels.
 | `C-x m p` | `providers` | `keymap.json:254` | `shell/runtime.rs::command` → settings |
 | `C-x b f` | `search-open` | `keymap.json:261` | DONE: `keys-slash/chord-find` |
 | `C-x b j` | `recenter` | `keymap.json:268` | `TranscriptMsg::Latest` |
-| `C-x b z` | `toggle-detail-labels` | `keymap.json:275` | PARTIAL: `keys-shared-chords` matches transcript labels, cancel and selection; `keys-shared-queue-labels` matches the queue labels, notice and cancel in both themes. Search and live artifact badges still need checks |
+| `C-x b z` | `toggle-detail-labels` | `keymap.json:275` | PARTIAL: `keys-shared-chords` matches transcript labels, cancel and selection; `keys-shared-queue-labels` matches the queue labels, notice and cancel in both themes. In a 35-operation record, the reference reads all pages and hides the search rule. Rust stops at 32; the automatic read and live artifact badges still need checks. |
 | `C-x b Z` | `toggle-zen-mode` | `keymap.json:283` | `shell/runtime.rs::command` |
 | `C-x b p` | `live-panel` | `keymap.json:291` | DONE: `keys-shared-live-panel` matches the selected side app before hide and after restore, and the footer while hidden, in both themes; integration `live-canvas` covers live view patches |
 | `C-x b o` | `session-apps` | `keymap.json:299` | DONE: `keys-session-apps` checks this chord, app choices and placements in both themes |
@@ -85,7 +85,7 @@ four states of the disclosure labels.
 | `C-x a a` | `pick-file` | `keymap.json:344` | DONE: `keys-shared-files/picker`, `typed-file` and `staged-file` match in both themes |
 | `C-x a i` | `focus-attachments` | `keymap.json:351` | PARTIAL: `keys-shared-files/inspector` and `inspector-removed` match in both themes. `keys-shared-saved-image` matches the sent list, saved transcript preview and return in both themes; each client opens the saved PNG twice per theme. The produced-artifact path still needs a check. |
 | `C-x a v` | `view-images` | `keymap.json:358` | PARTIAL: `keys-shared-images/text-terminal-gallery` matches the text-terminal notice over a completed picture in both themes; native gallery open, zoom and close still need checks |
-| `C-x a o` | `open-newest-image` | `keymap.json:367` | DONE: `keys-shared-images/after-open-newest` compares both themes and checks the local path given to the host opener. `keys-shared-saved-image` checks the saved PNG bytes at both openers in both themes; rendering of the saved picture in the transcript still differs. |
+| `C-x a o` | `open-newest-image` | `keymap.json:367` | DONE: `keys-shared-images/after-open-newest` compares both themes and checks the local path given to the host opener. `keys-shared-saved-image` matches the saved preview in both themes and checks the PNG bytes at both openers. |
 | `C-x a p` | `play-recording` | `keymap.json:376` | `voice::recording_input` |
 | `C-x v v` | `toggle-voice-recording` | `keymap.json:385` | `main.rs` → `App::voice_action` |
 | `C-x v c` | `toggle-voice-conversation` | `keymap.json:392` | `main.rs` → `App::voice_action` |
