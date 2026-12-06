@@ -262,7 +262,7 @@ resolve outside the shared verb registry.
 
 | Environment | Reference | Rust route |
 |---|---|---|
-| `VIS_GATEWAY_URL`, `VIS_GATEWAY_TOKEN`, `VIS_TUI_LOCAL_GATEWAY` | `client.clj:32,34,145–154` | PARTIAL: `e2e/check-cli-environment.sh` opens the saved session with only `VIS_GATEWAY_URL` and `VIS_GATEWAY_TOKEN`. Replay does not check authentication. Managed launch and `VIS_TUI_LOCAL_GATEWAY` need a check with the cutover launcher. |
+| `VIS_GATEWAY_URL`, `VIS_GATEWAY_TOKEN`, `VIS_TUI_LOCAL_GATEWAY` | `client.clj:32,34,145–154,1369–1413` | DONE: `e2e/check-managed-gateway.sh` starts a real gateway from a clean environment and matches the provider setup grid. The production launcher sets the URL, token and matching local marker. The daemon requires a token, rejects an unauthenticated request and has an active launcher lease. |
 | `VIS_RUNTIME`, `VIS_SOURCES`, `VIS_EXTENSIONS`, `VIS_TOOLS` | `screen.clj:12855–12866` | DONE: `cli-new-env` matches the fresh-session body from the four variables, including an empty extension list. `cli-new-options` checks the flag values override them. |
 | `VIS_HOME` | `paths.clj:84` | DONE: `vis_home_expands_only_a_complete_tilde_and_resolves_relative_paths` checks absolute and relative paths, the fallback, and home expansion. Both PTY scenarios set `VIS_HOME`. |
 | `XDG_CONFIG_HOME` | `paths.clj:105–134`; `artifact_inspector.clj:934` | DONE: `e2e/check-inspector-download.sh` matches the inspector and checks the downloaded ZIP bytes and the reveal command in the XDG folder. |
@@ -290,6 +290,10 @@ e2e/check-attachment-paste.sh
 e2e/check-clipboard.sh
 e2e/check-graphics.sh
 ```
+
+For the real gateway check, first run `clojure -X:deps prep` and
+`clojure -T:build jail-prebuild` from the repository root with GraalVM CE.
+Then run `e2e/check-managed-gateway.sh` from `apps/vis-tui-rs`.
 
 The scripts print the directory with the PTY results. The native graphics check
 compares the full chat cell grids and raw graphics commands from both shells.

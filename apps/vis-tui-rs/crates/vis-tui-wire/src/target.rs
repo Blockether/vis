@@ -26,15 +26,15 @@ impl Target {
         let env_token = env::var("VIS_GATEWAY_TOKEN").ok();
         let marker = env::var("VIS_TUI_LOCAL_GATEWAY").ok();
         let forwarded = env::var("VIS_TUI_FORWARD_TOKEN").ok();
-        let forwarded = forwarded
-            .as_deref()
-            .filter(|_| marker.as_ref().is_some_and(|s| !s.is_empty()) && marker == env_url);
-        Self::resolve(
-            url.or(env_url.as_deref()),
-            token.or(forwarded).or(env_token.as_deref()),
+        let selected = url.or(env_url.as_deref());
+        let token = token.or(inherited_token(
+            selected,
+            env_url.as_deref(),
             marker.as_deref(),
-            vis_home(),
-        )
+            env_token.as_deref(),
+            forwarded.as_deref(),
+        ));
+        Self::resolve(selected, token, marker.as_deref(), vis_home())
     }
 
     pub fn resolve(
@@ -151,6 +151,25 @@ pub fn managed_launch(
     launch
 }
 
+fn inherited_token<'a>(
+    selected: Option<&str>,
+    url: Option<&str>,
+    marker: Option<&str>,
+    token: Option<&'a str>,
+    forwarded: Option<&'a str>,
+) -> Option<&'a str> {
+    if marker.is_some_and(|value| !value.is_empty()) && marker == url {
+        // Both credentials belong to the launcher URL, not a CLI override.
+        if selected.map(|url| url.trim().trim_end_matches('/')) == marker {
+            forwarded.or(token)
+        } else {
+            None
+        }
+    } else {
+        token
+    }
+}
+
 fn trimmed_token(value: Option<&str>) -> Option<String> {
     value
         .map(str::trim)
@@ -241,6 +260,24 @@ mod tests {
             ["gateway", "tui", "--", "/tmp/vis-tui", "-r"]
         );
         assert_eq!(launch.get_envs().next().unwrap().1.unwrap(), "test-value");
+    }
+
+    #[test]
+    fn an_override_never_inherits_a_managed_gateway_token() {
+        let env = Some("http://127.0.0.1:7890");
+        let token = |selected, marker| {
+            inherited_token(selected, env, marker, Some("managed"), Some("forwarded"))
+        };
+        assert_eq!(token(env, env), Some("forwarded"));
+        assert_eq!(
+            token(Some(" http://127.0.0.1:7890/ "), env),
+            Some("forwarded")
+        );
+        assert_eq!(token(Some("https://different.example"), env), None);
+        assert_eq!(
+            token(Some("https://different.example"), None),
+            Some("managed")
+        );
     }
 
     #[test]

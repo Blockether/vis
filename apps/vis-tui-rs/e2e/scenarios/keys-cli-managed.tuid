@@ -1,0 +1,8 @@
+# Let the production launcher start an empty, token-protected gateway.
+wait-text "No providers yet" 240000
+wait-idle 500
+snap managed-provider-setup
+keys Esc
+sleep 750
+keys C-c
+wait-exit 0 120000
