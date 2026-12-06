@@ -1,0 +1,2 @@
+# Two trailing spaces encode a hard break in this Markdown fixture.
+fixtures/text/inputs/edges.md whitespace=-blank-at-eol

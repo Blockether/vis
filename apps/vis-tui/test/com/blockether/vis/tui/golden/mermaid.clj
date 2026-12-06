@@ -152,11 +152,9 @@
   (io/make-parents file)
   (spit file text))
 
-(defn export!
-  "Write the grids and their shared inputs. Return the number of grids."
-  [out-dir]
-  (let [cases (vec (cases))
-        _ (doseq [[id source] cases] (save! (io/file out-dir "inputs" (str id ".mmd")) source))
+(defn- export-cases!
+  [out-dir cases widths themes]
+  (let [_ (doseq [[id source] cases] (save! (io/file out-dir "inputs" (str id ".mmd")) source))
         _ (mermaid/draw "flowchart LR\nA --> B" 40)
         start (System/nanoTime)
         format-locale (Locale/getDefault Locale$Category/FORMAT)
@@ -166,7 +164,6 @@
                           [id cols (mermaid/draw source cols)]))
                    (finally (Locale/setDefault Locale$Category/FORMAT format-locale)))
         elapsed (/ (- (System/nanoTime) start) 1e6)
-        themes (sort (keys shared-theme/built-in-themes))
         original @theme/active-theme-id]
     (try
       (doseq [theme-id themes]
@@ -188,3 +185,19 @@
     (println (format "Clojure: %d diagrams x %d widths in %d ms (draw only)"
                      (count cases) (count widths) (Math/round elapsed)))
     (* (count drawings) (count themes))))
+
+(defn export!
+  "Write the full corpus and its inputs. Return the number of grids."
+  [out-dir]
+  (export-cases! out-dir (vec (cases)) widths (sort (keys shared-theme/built-in-themes))))
+
+(defn export-smoke!
+  "Write the checked-in smoke grids and their inputs."
+  [out-dir]
+  (let [ids (str/split-lines (slurp (io/file out-dir "smoke.txt")))
+        by-id (into {} (cases))
+        smoke (mapv (fn [id]
+                      (assert (contains? by-id id) (str "Unknown Mermaid smoke case: " id))
+                      [id (get by-id id)])
+                    ids)]
+    (export-cases! out-dir smoke [40 80 120] ["vis-dark" "vis-light"])))

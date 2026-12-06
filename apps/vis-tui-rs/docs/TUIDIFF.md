@@ -110,16 +110,8 @@ for theme in dark light; do
 done
 ```
 
-To export the checked-in JSON and text files, run this from the repository root:
-
-```sh
-clojure -J-XX:TieredStopAtLevel=1 -J--enable-preview -J--enable-native-access=ALL-UNNAMED \
-  -Sdeps '{:paths ["src" "resources" "target/vis-jail" "test" "apps/vis-tui/test"]}' \
-  -M -e "(require 'com.blockether.vis.tui.golden.tuidiff) \
-          (println (com.blockether.vis.tui.golden.tuidiff/export! \
-                     \"apps/vis-tui-rs/golden/e2e\")) \
-          (shutdown-agents)"
-```
+Run `bin/export-goldens` from `apps/vis-tui-rs` to export the checked-in JSON and text files.
+The PTY export uses the replay worlds. It does not start the engine.
 
 The exporter counts 12 screens. Each screen comes from the production TUI
 running in the PTY, not a component mock. The TUI resolves its theme before

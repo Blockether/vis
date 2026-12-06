@@ -477,24 +477,23 @@ fn live_scene_paint_samples_the_held_pose_between_updates() {
 }
 
 #[test]
-#[ignore = "Audit raw contract patches before gateway normalization"]
-fn patch_materializer_report() {
+fn accepted_patches_match_shared_engine_cases() {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join(
         "../../../../packages/vis-contract/resources/vis-contract/fixtures/live-view-checks.json",
     );
     let checks = read(&source);
-    let mut good = 0;
-    let mut total = 0;
-    for case in items(&checks["applies"])
+    let frames = read(&fixture_root().join("live_views/inputs/accepted-patches.json"));
+    let cases: Vec<_> = items(&checks["applies"])
         .iter()
-        .filter(|c| c["expect"]["at"].is_array())
-    {
-        let mut view = case["view"].clone();
-        view["id"] = json!("applies");
-        view["seq"] = json!(0);
-        let mut pane = Pane::opened(view);
-        let patch = json!({"view_id":"applies","seq":1,"ops":case["ops"]});
-        let result = pane.patch(&patch);
+        .filter(|case| case["expect"]["at"].is_array())
+        .collect();
+    assert_eq!(cases.len(), 45);
+    assert_eq!(items(&frames).len(), cases.len());
+    let mut failures = Vec::new();
+    for (case, frame) in cases.into_iter().zip(items(&frames)) {
+        assert_eq!(case["name"], frame["name"]);
+        let mut pane = Pane::opened(frame["opened"].clone());
+        let result = pane.patch(&frame["patch"]);
         let actual = items(&case["expect"]["at"])
             .iter()
             .fold(&pane.view, |v, part| {
@@ -508,12 +507,12 @@ fn patch_materializer_report() {
                 }
             });
         let expected = &case["expect"]["value"];
-        total += 1;
-        if result.is_ok() && actual == expected {
-            good += 1;
-        } else {
-            println!("{}: {:?}, {} != {}", case["name"], result, actual, expected);
+        if result.is_err() || actual != expected {
+            failures.push(format!(
+                "{}: {result:?}, {actual} != {expected}",
+                case["name"]
+            ));
         }
     }
-    println!("{good}/{total} raw patch checks matched");
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
