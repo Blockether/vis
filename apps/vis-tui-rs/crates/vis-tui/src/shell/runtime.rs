@@ -21,7 +21,11 @@ use crate::{
     dialogs::{self, Dialog, DialogsMsg, DialogsState, Key, Modal, Painted, Pointer},
     live_views::LiveViewsState,
     media::{self, MediaMsg, MediaState},
-    navigator::{NavigatorState, browser::BrowserState, modal::Intent},
+    navigator::{
+        NavigatorState,
+        browser::BrowserState,
+        modal::{Intent, SidebarCommand},
+    },
     network::Feature,
     settings::{SettingsState, startup},
     state::{App, Message, SessionMsg},
@@ -33,16 +37,17 @@ pub struct Runtime {
     pub prompt: Prompt,
     pub local_command_session: Option<String>,
     pub(super) refused_keybindings: Vec<(serde_json::Value, &'static str)>,
-    pub(super) attachment_picker: Option<super::attachments::PickerSession>,
+    pub(super) palette: super::palette_action::State,
     pub dialogs: DialogsState,
     pub browser: BrowserState,
     pub navigator: NavigatorState,
-    pub(super) navigator_tick_ms: Option<u64>,
-    pub(super) palette: super::palette_action::State,
+    pub(super) sidebar_project_tabs: BTreeMap<String, String>,
     pub launch: crate::cli::Launch,
     pub model_settings: BTreeMap<String, BTreeMap<String, serde_json::Value>>,
-    pub navigator_intents: BTreeMap<String, Intent>,
+    pub navigator_intents: BTreeMap<String, (Intent, Option<dialogs::Region>)>,
     pub metrics: Option<(String, crate::navigator::metrics::MetricsState)>,
+    pub(super) attachment_picker: Option<super::attachments::PickerSession>,
+    pub(super) navigator_tick_ms: Option<u64>,
     pub settings: SettingsState,
     pub(super) settings_edit: Option<super::settings_editor::Intent>,
     pub startup: startup::Phase,
@@ -95,6 +100,7 @@ pub struct Input {
     pub copy: Option<String>,
     pub command: Option<String>,
     pub focus: Option<super::Focus>,
+    pub sidebar_command: Option<SidebarCommand>,
     pub repaint: bool,
 }
 
@@ -106,6 +112,7 @@ impl Input {
         self.copy = next.copy.or(self.copy.take());
         self.command = next.command.or(self.command.take());
         self.focus = next.focus.or(self.focus.take());
+        self.sidebar_command = next.sidebar_command.or(self.sidebar_command.take());
         self.repaint |= next.repaint;
     }
 }

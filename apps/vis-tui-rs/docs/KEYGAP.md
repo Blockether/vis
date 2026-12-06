@@ -109,11 +109,11 @@ list in `shell/palette.rs`; adding a row there does not add a dispatcher.
 | `fork-session` | `dialogs.clj:9719` | PARTIAL: `keys-palette-saved-fork` checks the saved fork and new tab; the notice is not checked. | PARTIAL: local route; test the new tab. |
 | `fork-at-turn` | `dialogs.clj:9724` | PARTIAL: `keys-palette-fork-transfer/palette-fork-at-turn` matches the picker; test a saved fork. | PARTIAL: `slash-fork-at-turn` matches the picker; test a saved fork. |
 | `session-metrics` | `dialogs.clj:9729` | MISSING: no matching shell action | MISSING: `/session-metrics` local route |
-| `export-session` | `dialogs.clj:9733` | PARTIAL: `keys-palette-fork-transfer/palette-export` matches the picker; test the saved file. | Not a local alias |
-| `import-session` | `dialogs.clj:9738` | PARTIAL: `keys-palette-fork-transfer/palette-import` matches the prompt; test a saved import and its project or group. | Not a local alias |
+| `export-session` | `dialogs.clj:9733` | DONE: `keys-palette-saved-transfer` checks the ATIF file bytes and the notice. `keys-palette-fork-transfer` checks the format picker. | Not a local alias |
+| `import-session` | `dialogs.clj:9738` | PARTIAL: `keys-palette-fork-transfer/palette-import` matches the prompt. Live import needs a fixture with an installed session runtime. | Not a local alias |
 | `archive-session` | `dialogs.clj:9742` | `shell/runtime.rs::command` → `session_action` | PARTIAL: `/archive-session` routes locally; no matching PTY proof |
 | `delete-session` | `dialogs.clj:9746` | PARTIAL: `keys-palette-session/palette-delete` matches the confirmation; test a saved deletion. | PARTIAL: `slash-delete` matches the confirmation; test a saved deletion. |
-| `close-tab` | `dialogs.clj:9750` | `Message::ClosedSession` | PARTIAL: `/close-tab` routes locally; no matching PTY proof |
+| `close-tab` | `dialogs.clj:9750` | DIFFERENT by intent: reference defect `screen.clj:11041–11229` (no `run-command!` case). Rust closes the tab. | `keys-palette-close-tab` checks that the original saved tab is active after closing the fork. |
 | `group-new` | `dialogs.clj:9754` | DONE: `keys-palette-groups` opens both prompts and creates the group. | Routes through the same action. |
 | `group-rename` | `dialogs.clj:9758` | Uses the same prompt and write as the alias. | DONE: `keys-palette-groups/rename-group` and the saved rename. |
 | `group-recolour` | `dialogs.clj:9762` | Uses the same prompt and write as the alias. | DONE: `keys-palette-groups/recolour-group` and the saved colour. |
@@ -154,39 +154,62 @@ one exists; it does not assert that every mutation runs. `keys-sidebar-rows`
 replays a test gateway with one project and two saved sessions. Its saved
 rows have fixed times, so relative dates cannot change the comparison.
 
+Run `e2e/check-sidebar.sh groups star` to replay the saved writes. The group
+scenario uses separate recordings from the same fixture because the clients
+make different conditional reads between writes. It compares all terminal cells.
+
+Run `e2e/check-sidebar.sh inspection` to check metrics and scoped settings.
+The settings dialogs keep the rail visible. The metrics dialog opens without
+activating the session. `e2e/check-sidebar.sh project` uses the scoped model
+footer from `41b5ced6b` and the replay gates from `5cce185e5`. The recordings
+use the same IDs for the two newly created sessions.
+`e2e/check-sidebar.sh lifecycle` checks session rename, archive, show,
+restore, and delete. The recordings include the saved session updates.
+`e2e/check-sidebar.sh panel` uses the live-canvas world from `cdbc91e91`
+and the shared side-panel code from `tuirs/keygap5` (`7db455854`).
+`e2e/check-sidebar.sh export import` uses the shared transfer worker and
+replay gates from `5cce185e5`. Both tests use the same recordings. The
+recordings keep the import response and the saved project page. Both
+clients use the same session ID and file bytes. The reference also asks
+for a shorter page after the import. The three saved rows fit both pages.
+`e2e/check-sidebar-live.sh` starts a new gateway for each client. Run it
+with `cascade` or `move-failure` and `dark` or `light`. The fixture keeps
+the saved row dates the same. The move failure check closes one selected
+session after the picker opens and checks the warning and the saved move.
+
 | Key | Action | Reference | Rust route |
 |---|---|---|---|
 | `Enter` | `open` | `keymap.clj:495` | `navigator/reducer.rs::activate` |
-| `n` | `new-session` | `keymap.clj:496` | PARTIAL: sends group at creation or assigns the project after creation; project and group PTY cases still open |
-| `y` | `copy-session-id` | `keymap.clj:497` | PARTIAL: copies the marked `vis_session_id#…` value; clipboard capture still open |
-| `G` | `new-group` | `keymap.clj:498` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
+| `n` | `new-session` | `keymap.clj:496` | DONE: `keys-sidebar-project/new-in-group` and `keys-sidebar-new-project/new-in-project` compare creation in the selected group and project in both themes |
+| `y` | `copy-session-id` | `keymap.clj:497` | DONE: `copy_on_the_focused_saved_row_uses_the_marked_session_id`; copies the marked ID without a visible notice |
+| `G` | `new-group` | `keymap.clj:498` | DONE: `keys-sidebar-actions/new-group` and `group-colour`; a saved group appears after refresh in both themes |
 | `a` | `add-project` | `keymap.clj:499` | `navigator/reducer.rs::open_folder` |
-| `p` | `use-project` | `keymap.clj:500` | PARTIAL: opens a retained tab, the first saved session, or a new session in that project; test each branch |
+| `p` | `use-project` | `keymap.clj:500` | DONE: `keys-sidebar-project` opens the retained view, the first saved session in another project, and a new session in an empty project in both themes |
 | `F` | `change-folder` | `keymap.clj:501` | `navigator/reducer.rs::open_folder` |
-| `s` | `settings` | `keymap.clj:502` | PARTIAL: opens settings for the selected scope and target; scoped PTY replay still open |
+| `s` | `settings` | `keymap.clj:502` | DONE: `keys-sidebar-inspection` compares project, group, and session settings in both themes |
 | `Space` | `select` | `keymap.clj:503` | DONE: `keys-sidebar-rows/selected-project` and `selected-session` in both themes |
-| `m` | `move` | `keymap.clj:504` | PARTIAL: handles create-group-and-move; group list, selected rows and partial failure need PTY cases |
-| `u` | `ungroup` | `keymap.clj:505` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
-| `d` | `details` | `keymap.clj:506` | PARTIAL: opens metrics for the selected session without activation; compare the metric rows |
-| `e` | `export` | `keymap.clj:507` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
-| `i` | `import` | `keymap.clj:508` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
-| `f` | `star` | `keymap.clj:509` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
-| `R` | `rename` | `keymap.clj:510` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
-| `c` | `recolour` | `keymap.clj:511` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
-| `A` | `archive` | `keymap.clj:512` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
-| `v` | `show-archived` | `keymap.clj:513` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
-| `V` | `show-archived-groups` | `keymap.clj:514` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
-| `D` | `delete` | `keymap.clj:515` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
-| `N` | `rename-group` | `keymap.clj:516` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
-| `S` | `group-settings` | `keymap.clj:517` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
-| `H` | `archive-group` | `keymap.clj:518` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
-| `X` | `delete-group` | `keymap.clj:519` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
+| `m` | `move` | `keymap.clj:504` | DONE: `keys-sidebar-groups` checks an existing target; `keys-sidebar-cascade` creates a target; `keys-sidebar-move-failure` checks a partial failure in both themes |
+| `u` | `ungroup` | `keymap.clj:505` | DONE: `keys-sidebar-groups/ungrouped` moves the row back to Sessions and keeps it focused in both themes |
+| `d` | `details` | `keymap.clj:506` | DONE: `keys-sidebar-inspection/metrics` and `metrics-end` compare the list and scroll result in both themes |
+| `e` | `export` | `keymap.clj:507` | DONE: `keys-sidebar-export` compares the picker, notice, and ATIF file bytes in both themes |
+| `i` | `import` | `keymap.clj:508` | DONE: `keys-sidebar-import` uses the row project, compares the file field and saved row, and opens the imported session in both themes |
+| `f` | `star` | `keymap.clj:509` | DONE: `keys-sidebar-star/starred` checks the saved row moves to the start of Sessions and gets a star in both themes |
+| `R` | `rename` | `keymap.clj:510` | DONE: `keys-sidebar-lifecycle`; rename-session and renamed-session compare in both themes |
+| `c` | `recolour` | `keymap.clj:511` | DONE: `keys-sidebar-groups/archived-recoloured` checks the new group colour in both themes |
+| `A` | `archive` | `keymap.clj:512` | DONE: `keys-sidebar-lifecycle`; archived-hidden and restored-session compare in both themes |
+| `v` | `show-archived` | `keymap.clj:513` | DONE: `keys-sidebar-lifecycle`; archived-visible and archived-hidden compare in both themes |
+| `V` | `show-archived-groups` | `keymap.clj:514` | DONE: `keys-sidebar-groups/archived-recoloured` includes the archived group and its session; `keys-sidebar-actions/archived-groups` checks the empty view |
+| `D` | `delete` | `keymap.clj:515` | DONE: `keys-sidebar-lifecycle`; delete-session and deleted-session compare in both themes |
+| `N` | `rename-group` | `keymap.clj:516` | DONE: `keys-sidebar-groups/rename-group` opens the group rename from its session; `archived-recoloured` shows the saved name in both themes |
+| `S` | `group-settings` | `keymap.clj:517` | DONE: `keys-sidebar-inspection/session-group-settings` opens the group settings from its session in both themes |
+| `H` | `archive-group` | `keymap.clj:518` | DONE: `keys-sidebar-groups/archived-recoloured` archives the group from its session; the scenario restores it before deletion in both themes |
+| `X` | `delete-group` | `keymap.clj:519` | DONE: `keys-sidebar-groups` keeps the sessions and `keys-sidebar-cascade` deletes the group with its sessions in both themes |
 | `+` | `add-here` | `keymap.clj:520` | `navigator/reducer.rs::add_here` |
 | `/` | `search` | `keymap.clj:521` | `navigator/reducer.rs::initialize_search` |
 | `r` | `refresh` | `keymap.clj:521` | DONE: `keys-sidebar-focus/retried` in both themes |
-| `C-h / ?` | `help` | `keymap.clj:522` | `navigator/reducer.rs::help` |
+| `C-h / ?` | `help` | `keymap.clj:522` | DONE: `keys-sidebar-help` checks the full menu on a project and a session, list movement, close, and a command in both themes. |
 | `Esc · Tab` | `back` | `keymap.clj:523` | DONE: `keys-sidebar-focus/escape-to-composer` and `tab-to-composer` in both themes |
-| `C-o` | `areas` | `keymap.clj:524` | PARTIAL: `keys-sidebar-focus/tab-to-composer` covers composer to rail; live panel cycle still open |
+| `C-o` | `areas` | `keymap.clj:524` | DONE: `keys-sidebar-panel` checks panel → sidebar → chat → panel in both themes |
 | `C-x b w` | `hide` | `keymap.clj:525` | DONE: `keys-sidebar-focus/load-failed` and `hidden` in both themes |
 | `↑ ↓ · C-p C-n` | `rows` | `keymap.clj:526` | DONE: `keys-sidebar-rows/focused-project` and `first-row` in both themes |
 | `← →` | `fold` | `keymap.clj:527` | DONE: `keys-sidebar-rows/folded-project` and `unfolded-project` in both themes |

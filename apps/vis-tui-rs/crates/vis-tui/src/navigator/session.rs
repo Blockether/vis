@@ -77,6 +77,52 @@ pub async fn pick_project(client: &Client, project: &str) -> Result<Option<Strin
         .find_map(|&key| page[key].get(0)?.get("id")?.as_str().map(str::to_owned)))
 }
 
+pub enum GroupDestination {
+    Existing(Option<String>),
+    New(Mutation),
+}
+
+pub struct MoveSessions {
+    pub project: String,
+    pub sessions: Vec<String>,
+    pub destination: GroupDestination,
+}
+
+pub struct MoveReport {
+    pub moved: Vec<String>,
+    pub failed: usize,
+    pub grouped: bool,
+}
+
+impl MoveSessions {
+    pub async fn run(self, client: &Client) -> Result<MoveReport, Error> {
+        let group = match self.destination {
+            GroupDestination::Existing(group) => group,
+            GroupDestination::New(mutation) => {
+                let group = client.navigator_mutation(&mutation).await?;
+                Some(group["id"].as_str().ok_or(Error::Decode)?.into())
+            }
+        };
+        let mut report = MoveReport {
+            moved: Vec::new(),
+            failed: 0,
+            grouped: group.is_some(),
+        };
+        for id in self.sessions {
+            let mutation = Mutation::AssignGroup {
+                id: id.clone(),
+                group: group.clone(),
+            };
+            if client.navigator_mutation(&mutation).await.is_ok() {
+                report.moved.push(id);
+            } else {
+                report.failed += 1;
+            }
+        }
+        Ok(report)
+    }
+}
+
 pub async fn create_and_move(
     client: &Client,
     create: &Mutation,

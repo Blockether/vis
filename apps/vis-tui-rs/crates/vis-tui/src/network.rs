@@ -41,11 +41,11 @@ pub enum Request {
 pub enum Feature {
     Navigation(vis_tui_wire::navigator::Query, navigator::Reply),
     BrowserCatalog,
+    Palette(crate::shell::palette_action::Request),
     ReorderProjectSession {
         id: String,
         delta: isize,
     },
-    Palette(crate::shell::palette_action::Request),
     Mutate(vis_tui_wire::navigator::Mutation),
     Settings(settings::Effect, Option<String>),
     Models(String),
@@ -83,6 +83,7 @@ pub enum Feature {
         project: String,
         root: String,
     },
+    MoveSidebarSessions(navigator::session::MoveSessions),
     CreateGroupAndMove {
         mutation: vis_tui_wire::navigator::Mutation,
         sessions: Vec<String>,
@@ -212,6 +213,10 @@ pub enum FeatureReply {
         project: String,
         root: String,
         result: Result<Option<String>, String>,
+    },
+    MovedSidebarSessions {
+        project: String,
+        result: Result<navigator::session::MoveReport, String>,
     },
     Mutated(vis_tui_wire::navigator::Mutation, Result<Value, String>),
     Written(Result<Value, String>),
@@ -369,6 +374,11 @@ impl Feature {
                     root,
                     result,
                 }
+            }
+            Self::MoveSidebarSessions(request) => {
+                let project = request.project.clone();
+                let result = request.run(client).await.map_err(error);
+                FeatureReply::MovedSidebarSessions { project, result }
             }
             Self::CreateGroupAndMove { mutation, sessions } => {
                 let result = navigator::session::create_and_move(client, &mutation, sessions).await;

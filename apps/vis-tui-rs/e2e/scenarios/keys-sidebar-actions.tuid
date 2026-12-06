@@ -1,0 +1,49 @@
+# Check group creation and sidebar action prompts.
+wait-text "Scratch pad" 120000
+wait-idle 500
+keys C-x b w
+wait-text "Sample project" 15000
+wait-idle 500
+keys Home G
+wait-text "New group" 15000
+wait-idle 500
+snap new-group
+keys "Bench group"
+wait-idle 300
+keys Enter
+wait-text "Group colour" 15000
+wait-idle 500
+snap group-colour
+# Escape creates the group without a colour.
+keys Esc
+sleep 1000
+keys r
+wait-text "Bench group" 15000
+sleep 4500
+wait-idle 500
+keys End R
+wait-text "Rename session" 15000
+wait-idle 500
+snap rename-session
+keys Esc
+wait-idle 300
+keys End D
+wait-text "Delete session" 15000
+wait-idle 500
+snap delete-session
+keys Esc
+wait-idle 300
+keys End m
+wait-text "Move sessions to group" 15000
+wait-idle 500
+snap move-session
+keys Esc
+wait-idle 300
+keys Home v
+wait-text "Archived sessions" 15000
+wait-idle 500
+snap archived-sessions
+keys Home v V
+wait-text "Archived groups" 15000
+wait-idle 500
+snap archived-groups

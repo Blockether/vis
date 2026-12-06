@@ -9,10 +9,17 @@ printf 'Captures: %s\n' "$out"
 tuidiff=${TUIDIFF_BIN:-target/debug/tuidiff}
 for name in "$@"; do
   world=${TUIDIFF_WORLD:-e2e/worlds/session.json}
+  save_artifacts=0
   case "$name" in
     navigation|slash|sidebar|palette-conversation|palette-session|palette-fork-transfer|palette-aliases) ;;
-    palette-saved-fork) world=${TUIDIFF_WORLD:-e2e/worlds/palette-saved-fork.json} ;;
+    palette-saved-fork|palette-close-tab) world=${TUIDIFF_WORLD:-e2e/worlds/palette-saved-fork.json} ;;
     palette-groups) world=${TUIDIFF_WORLD:-e2e/worlds/palette-groups.json} ;;
+    palette-import)
+      world=${TUIDIFF_WORLD:-e2e/worlds/palette-import.json}
+      save_artifacts=1 ;;
+    palette-saved-transfer)
+      world=${TUIDIFF_WORLD:-e2e/worlds/palette-saved-transfer.json}
+      save_artifacts=1 ;;
     extensions) world=${TUIDIFF_WORLD:-e2e/worlds/extensions.json} ;;
     *) exit 2 ;;
   esac
@@ -20,8 +27,17 @@ for name in "$@"; do
   for theme in dark light; do
     ref="$out/$name-$theme-reference"
     rust="$out/$name-$theme-rust"
-    TUIDIFF_WORLD="$world" ./e2e/reference.sh session "$theme" "$ref"
-    TUIDIFF_WORLD="$world" ./e2e/candidate.sh session "$theme" "$rust"
+    if [[ "$name" = palette-close-tab ]]; then
+      # The reference lists this action but does not close the tab.
+      TUIDIFF_WORLD="$world" ./e2e/candidate.sh session "$theme" "$rust"
+      continue
+    fi
+    TUIDIFF_SAVE_ARTIFACTS="$save_artifacts" TUIDIFF_WORLD="$world" ./e2e/reference.sh session "$theme" "$ref"
+    TUIDIFF_SAVE_ARTIFACTS="$save_artifacts" TUIDIFF_WORLD="$world" ./e2e/candidate.sh session "$theme" "$rust"
     "$tuidiff" compare "$ref" "$rust"
+    if [[ "$save_artifacts" = 1 ]]; then
+      file="home/Downloads/Vis Artifacts/audit-the-sample-0d3140a1.json"
+      cmp -- "$ref/$file" "$rust/$file"
+    fi
   done
 done

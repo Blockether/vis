@@ -139,10 +139,10 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
     terminal::set_theme(&mut tty, app.theme(), auto, background_polled)?;
     let mut host = ShellState::default();
     let mut runtime = Runtime::default();
+    runtime.set_launch(opts.launch.clone());
     runtime.cell_size = cell;
     runtime.native_images = graphics;
     let full_frame = terminal::force_full_frame();
-    runtime.set_launch(opts.launch.clone());
     let mut clipboard = Clipboard::default();
     let mut paste_intake = PasteIntake::default();
     let mut painted_ms = clock_ms();
@@ -451,6 +451,9 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                         }
                                         _ => unreachable!(),
                                     };
+                                    if let Some(command) = change.sidebar_command.take() {
+                                        change.merge(runtime.sidebar_menu_command(&mut host, command));
+                                    }
                                     if let Some(verb) = change.command.take() {
                                         let binding = runtime.prompt.editor.keymap().chord(&verb).unwrap_or_default();
                                         if let Some(message) = app.voice_action(&verb, &binding) {

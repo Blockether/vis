@@ -9,7 +9,8 @@
             [com.blockether.vis.internal.gateway.server :as gateway]
             [com.blockether.vis.internal.loop :as loop]
             [com.blockether.vis.internal.persistance.sqlite.core :as db]
-            [com.blockether.vis.internal.session.runtime :as runtime])
+            [com.blockether.vis.internal.session.runtime :as runtime]
+            [com.blockether.vis.internal.util :as util])
   (:import [java.io File]
            [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
@@ -82,9 +83,15 @@
 
 (defn- seed-groups!
   [root]
-  (let [pid (seed! root)
-        store (loop/db-info)
-        group (db/db-create-session-group! store pid {:name "Sample group" :color "blue"})]
+  (let [pid
+        (seed! root)
+
+        store
+        (loop/db-info)
+
+        group
+        (db/db-create-session-group! store pid {:name "Sample group" :color "blue"})]
+
     (db/db-set-session-group! store scratch-session-id (:id group))))
 
 (defn export!
@@ -121,14 +128,15 @@
 (defn- seed-keybindings!
   [root]
   (seed! root)
-  (extension/register-extension!
-    {:ext/name "tuidiff-fixture-keys"
-     :ext/description "Check extension key handling in the TUI."
-     :ext/keybindings [{:key "z"
-                        :group "Proof"
-                        :label "Check the fixture"
-                        :run true
-                        :run-fn (fn [_] {"status" "ok" "title" "Fixture key ran"})}]}))
+  (extension/register-extension! {:ext/name "tuidiff-fixture-keys"
+                                  :ext/description "Check extension key handling in the TUI."
+                                  :ext/keybindings [{:key "z"
+                                                     :group "Proof"
+                                                     :label "Check the fixture"
+                                                     :run true
+                                                     :run-fn (fn [_]
+                                                               {"status" "ok"
+                                                                "title" "Fixture key ran"})}]}))
 
 (defn- start!
   [port]
@@ -167,6 +175,14 @@
 
     "key-rules"
     (seed-key-rules! (.getCanonicalPath (io/file root)))
+    ("sidebar" "sidebar-transfer")
+    ;; The reference and candidate start at different times. Keep the saved row dates the same.
+    (do (when (= world "sidebar-transfer")
+          (runtime/register! @(requiring-resolve 'com.blockether.vis.test-direct-runtime/adapter)))
+        (let [clock (atom 1700000000000)]
+          (with-redefs [util/now-ms (fn ^long []
+                                      (long (swap! clock inc)))]
+            (seed! (.getCanonicalPath (io/file root))))))
 
     "groups"
     (seed-groups! (.getCanonicalPath (io/file root)))
@@ -178,13 +194,20 @@
     (do (runtime/register! @(requiring-resolve 'com.blockether.vis.test-direct-runtime/adapter))
         (seed! (.getCanonicalPath (io/file root))))
 
-    (throw (ex-info "Use empty, sessions, groups, keybindings, key-rules or transfers" {})))
+    (throw (ex-info "Use empty, sessions, groups, keybindings, key-rules, transfers, or sidebar" {})))
   (if (= "transfers" world)
     ;; Use a local test router. The scenario does not send a model request.
-    (let [make-router (requiring-resolve 'com.blockether.svar.core/make-router)
-          get-router (requiring-resolve 'com.blockether.vis.internal.loop.router/get-router)
-          router (make-router [{:id :lmstudio :api-key "test"
-                                :base-url "http://127.0.0.1:1234/v1"
-                                :models [{:name "fixture"}]}])]
+    (let [make-router
+          (requiring-resolve 'com.blockether.svar.core/make-router)
+
+          get-router
+          (requiring-resolve 'com.blockether.vis.internal.loop.router/get-router)
+
+          router
+          (make-router [{:id :lmstudio
+                         :api-key "test"
+                         :base-url "http://127.0.0.1:1234/v1"
+                         :models [{:name "fixture"}]}])]
+
       (with-redefs-fn {get-router (constantly router)} #(start! port)))
     (start! port)))
