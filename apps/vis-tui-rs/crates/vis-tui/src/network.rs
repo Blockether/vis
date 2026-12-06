@@ -5,6 +5,7 @@ use crate::state::{
 };
 use crate::{
     cli::version,
+    clock::{now_ms, wall_ms},
     live_views, media, navigator, settings,
     voice::{VoiceEffect, VoiceRuntime},
 };
@@ -17,7 +18,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, VecDeque},
     sync::Arc,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 use tokio::{
     sync::{mpsc, oneshot, watch},
@@ -185,7 +186,7 @@ impl Feature {
             }
             Self::CreateSession => {
                 let request = serde_json::from_value(
-                    json!({"channel":"tui", "root":std::env::current_dir().ok(), "idempotency_key":format!("tui:{}-{}", std::process::id(), now_ms())}),
+                    json!({"channel":"tui", "root":std::env::current_dir().ok(), "idempotency_key":format!("tui:{}-{}", std::process::id(), wall_ms())}),
                 );
                 let created = match request {
                     Ok(request) => client.create_session(&request).await.and_then(|session| {
@@ -454,13 +455,6 @@ async fn open_session(client: &Client, id: &str, messages: &mpsc::Sender<Message
         Err(error) => Message::GatewayError(error.to_string()),
     };
     messages.send(message).await.is_ok()
-}
-
-pub(crate) fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64
 }
 
 async fn serve(

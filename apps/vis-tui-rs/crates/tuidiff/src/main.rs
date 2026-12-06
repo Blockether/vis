@@ -1,3 +1,4 @@
+mod clock;
 mod gateway;
 mod grid;
 mod script;
@@ -56,7 +57,7 @@ fn run(args: Vec<String>) -> Result<()> {
         .context("invalid column count")?;
     let rows = required("--rows")?.parse().context("invalid row count")?;
     let theme = get("--theme").unwrap_or("dark").parse()?;
-    let vars = opts
+    let mut vars = opts
         .get("--env")
         .into_iter()
         .flatten()
@@ -71,9 +72,20 @@ fn run(args: Vec<String>) -> Result<()> {
     let command = &args[split + 1..];
     ensure!(!command.is_empty(), "missing command");
     let script = script::Script::load(path)?;
+    let mut clock = script.clock_epoch().map(clock::Clock::new).transpose()?;
+    if let Some(clock) = clock.as_ref() {
+        ensure!(
+            !vars.iter().any(|(key, _)| *key == "VIS_TUI_CLOCK"),
+            "the script sets VIS_TUI_CLOCK"
+        );
+        vars.push((
+            "VIS_TUI_CLOCK",
+            clock.path().to_str().context("invalid clock path")?,
+        ));
+    }
     let cwd = get("--cwd").map(Path::new);
     let mut terminal = terminal::Terminal::spawn(cols, rows, theme, command, &vars, cwd)?;
-    script.execute(&mut terminal, out)
+    script.execute(&mut terminal, out, clock.as_mut())
 }
 
 fn gateway(mut args: VecDeque<String>) -> Result<()> {

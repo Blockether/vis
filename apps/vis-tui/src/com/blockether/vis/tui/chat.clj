@@ -9,6 +9,7 @@
             [com.blockether.vis.contract.gateway :as gateway-contract]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.tui.client :as vis]
+            [com.blockether.vis.tui.clock :as clock]
             [com.blockether.vis.tui.content :as content]
             [com.blockether.vis.tui.composer-attachment-rail :as attachment-rail]
             [com.blockether.vis.tui.composer-attachments :as composer-attachments]
@@ -1714,7 +1715,7 @@
               {:phase :extension-readiness
                :extension-wait (cond-> {:stage stage
                                         :since-ms (if (nat-int? server-ms)
-                                                    (- (System/currentTimeMillis)
+                                                    (- (clock/now-ms)
                                                        (max 0 (- (long server-ms) (long since-ms))))
                                                     since-ms)}
                                  (string? package) (assoc :package package))}))
@@ -1747,7 +1748,7 @@
                    :iteration iteration
                    :silent-ms (event-get event :silent-ms)
                    :awaiting-output? (boolean (event-get event :awaiting-output))
-                   :received-ms (System/currentTimeMillis)}
+                   :received-ms (clock/now-ms)}
             (event-get event :model)
             (assoc :model (str (event-get event :model)))
 
@@ -1767,7 +1768,7 @@
             (assoc :busy-ms
               (event-get event :busy-ms) :deadline-in-ms
               (event-get event :deadline-in-ms) :received-ms
-              (System/currentTimeMillis))
+              (clock/now-ms))
 
             (event-get event :cpu-percent)
             (assoc :cpu-percent (event-get event :cpu-percent)))
@@ -1976,7 +1977,7 @@
                     :running-created-at (get soul "running_created_at")
                     :running-started-at (when (nat-int? started)
                                           (if (nat-int? now)
-                                            (- (System/currentTimeMillis) (max 0 (- (long now) (long started))))
+                                            (- (clock/now-ms) (max 0 (- (long now) (long started))))
                                             started))
                     :queue-paused (some-> (or (get resume "queue_paused") (get soul "queue_paused"))
                                           wire/->engine)
