@@ -11,6 +11,7 @@ mod preview;
 mod reducer;
 mod rows;
 pub mod transfer;
+pub mod workspace;
 
 #[cfg(test)]
 mod tests;
