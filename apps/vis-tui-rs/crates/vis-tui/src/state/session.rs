@@ -1662,9 +1662,22 @@ impl SessionState {
                 // snapshot's stored-turn probe failed. Keep its window order.
                 self.settle(turn.clone(), now, false, out);
             }
-            if self.pending.iter().any(|p| p.turn.matches(id, client_id)) {
-                continue;
+            if let Some(index) = self
+                .pending
+                .iter()
+                .position(|p| p.turn.matches(id, client_id))
+            {
+                if older || id.is_none() || self.pending[index].deadline != u64::MAX {
+                    continue;
+                }
+                // A replacement snapshot moves the prior running turn out of the
+                // active slot. The cold page can prove it ended without the by-ID read.
+                let mut pending = self.pending.remove(index).unwrap().turn;
+                pending.merge(turn);
+                turn = pending;
             }
+            let id = turn.id.as_deref();
+            let client_id = turn.client_id.as_deref();
             if let Some(index) = self.turns.iter().position(|t| t.matches(id, client_id)) {
                 first = Some(first.map_or(index, |previous: usize| previous.min(index)));
                 let old = self.turns.remove(index);

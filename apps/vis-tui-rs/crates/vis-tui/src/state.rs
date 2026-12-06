@@ -779,7 +779,8 @@ impl App {
         if let Some(pos) = self.tabs.iter().position(|tab| tab == id) {
             self.tabs.remove(pos);
             self.recent_tabs.retain(|tab| tab != id);
-            if let Some(model) = self.models.get(id) {
+            if let Some(model) = self.models.get_mut(id) {
+                model.mark_not_live();
                 let workspace = voice::workspace(model);
                 self.apply_voice(VoiceMsg::CloseWorkspace(workspace), out);
             }

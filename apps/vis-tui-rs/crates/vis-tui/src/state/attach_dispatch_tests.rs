@@ -84,6 +84,33 @@ async fn queued_view_effect_does_not_dispatch_after_live_close() {
     assert_no_dispatch(effect).await;
 }
 
+#[tokio::test]
+async fn queued_view_effect_does_not_dispatch_after_tab_close() {
+    let mut app = open();
+    attached(&mut app);
+    let effect = view_mark(&mut app, 6)
+        .effects
+        .into_iter()
+        .find(|e| {
+            matches!(
+                e,
+                Effect::Session {
+                    request: SessionRequest::RecoverView { .. },
+                    ..
+                }
+            )
+        })
+        .unwrap();
+    let closed = app.reduce(Message::ClosedSession);
+    assert!(
+        closed
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::Subscribe(watches) if watches.is_empty()))
+    );
+    assert_no_dispatch(effect).await;
+}
+
 async fn assert_no_dispatch(effect: Effect) {
     let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let target = Target::resolve(

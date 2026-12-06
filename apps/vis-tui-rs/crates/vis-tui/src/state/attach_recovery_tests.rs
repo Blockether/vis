@@ -451,5 +451,56 @@ fn cold_history_settles_missed_terminal_even_if_one_by_id_read_failed() {
     assert_eq!(rows[1].content[0]["markdown"], "Stored answer");
 }
 
+#[test]
+fn cold_history_settles_pending_turn_without_touching_new_active_turn() {
+    let mut app = open();
+    attached(&mut app);
+    push(
+        &mut app,
+        json!({"type":"turn.started","turn_id":"t","seq":6,"request":"Work"}),
+        120,
+    );
+    app.reduce(Message::StreamDisconnected);
+    let snap = json!({"epoch":"same","seq":9,"reset":true,"turn":{"turn_id":"new","iteration":1,"frames":[{"type":"turn.started","turn_id":"new","seq":9,"request":"New question"}]}});
+    let out = snapshot(&mut app, 2, snap);
+    let pending = out
+        .effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::Session {
+                request:
+                    r @ SessionRequest::Turn {
+                        turn_id,
+                        purpose: TurnRead::Terminal { .. },
+                    },
+                ..
+            } if turn_id == "t" => Some(r.clone()),
+            _ => None,
+        })
+        .expect("read prior turn");
+    reply(&mut app, pending, Err("500".into()), 901);
+    let record = json!({"turn_id":"t","status":"completed","request":"Work","content":[{"type":"prose","markdown":"Stored answer"}]});
+    let turns = json!([
+        {"turn_id":"prev","status":"completed","request":"Earlier"},
+        record,
+        {"turn_id":"next","status":"completed","request":"Later"}
+    ]);
+    reply(&mut app, repair(&out), Ok(baseline(turns)), 902);
+    app.reduce(Message::Tick(600_000));
+    let s = session(&app);
+    let live = s.active_turn.as_ref().unwrap();
+    assert_eq!(live.turn.id.as_deref(), Some("new"));
+    assert_eq!(live.turn.status, TurnStatus::Running);
+    let rows = s.transcript_turns();
+    assert_eq!(
+        rows.iter()
+            .filter_map(|row| row.id.as_deref())
+            .collect::<Vec<_>>(),
+        ["prev", "t", "next", "new"]
+    );
+    assert_eq!(rows[1].status, TurnStatus::Completed);
+    assert_eq!(rows[1].content[0]["markdown"], "Stored answer");
+}
+
 #[path = "attach_dispatch_tests.rs"]
 mod dispatch;
