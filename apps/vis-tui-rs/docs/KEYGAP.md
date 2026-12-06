@@ -142,7 +142,9 @@ list in `shell/palette.rs`; adding a row there does not add a dispatcher.
 Reference dispatcher: `screen.clj:9310`, `projects.clj:1798`.
 Rust sidebar key resolution is in `navigator/reducer.rs::key`. A reducer
 intent requires a live consumer. The table gives the component route where
-one exists; it does not assert that every mutation runs.
+one exists; it does not assert that every mutation runs. `keys-sidebar-rows`
+replays a test gateway with one project and two saved sessions. Its saved
+rows have fixed times, so relative dates cannot change the comparison.
 
 | Key | Action | Reference | Rust route |
 |---|---|---|---|
@@ -178,9 +180,9 @@ one exists; it does not assert that every mutation runs.
 | `Esc · Tab` | `back` | `keymap.clj:523` | DONE: `keys-sidebar-focus/escape-to-composer` and `tab-to-composer` in both themes |
 | `C-o` | `areas` | `keymap.clj:524` | PARTIAL: `keys-sidebar-focus/tab-to-composer` covers composer to rail; live panel cycle still open |
 | `C-x b w` | `hide` | `keymap.clj:525` | DONE: `keys-sidebar-focus/load-failed` and `hidden` in both themes |
-| `↑ ↓ · C-p C-n` | `rows` | `keymap.clj:526` | `navigator/reducer.rs::move_cursor` |
-| `← →` | `fold` | `keymap.clj:527` | `navigator/reducer.rs::fold` |
-| `PgUp PgDn · Home End` | `jump` | `keymap.clj:528` | `navigator/reducer.rs::key` |
+| `↑ ↓ · C-p C-n` | `rows` | `keymap.clj:526` | DONE: `keys-sidebar-rows/focused-project` and `first-row` in both themes |
+| `← →` | `fold` | `keymap.clj:527` | DONE: `keys-sidebar-rows/folded-project` and `unfolded-project` in both themes |
+| `PgUp PgDn · Home End` | `jump` | `keymap.clj:528` | DONE: `keys-sidebar-rows/page-up`, `page-down`, `first-row` and `last-row` in both themes |
 
 ## Other keyboard input
 
