@@ -21,6 +21,7 @@ use ratatui::{
     Frame,
     buffer::Buffer,
     layout::{Position, Rect},
+    style::Modifier,
 };
 use vis_tui_theme::Palette;
 
@@ -149,7 +150,25 @@ impl Features for PromptView<'_> {
                 if let Some(bar) = viewport::Bar::new(area, state) {
                     bar.paint(buf, palette);
                 }
-                for hit in transcript::body_hits(content, state) {
+                let regions = transcript::body_hits(content, state);
+                let hovered = self
+                    .pointer
+                    .and_then(|point| regions.iter().rev().find(|hit| hit.bounds.contains(point)));
+                if let Some(hit) = hovered.filter(|hit| {
+                    matches!(
+                        hit.target,
+                        transcript::Target::Link { .. } | transcript::Target::Path(_)
+                    )
+                }) && let Some(fg) = palette.color("link-chrome-hover-fg")
+                {
+                    for point in hit.bounds.positions() {
+                        if let Some(cell) = buf.cell_mut(point) {
+                            cell.fg = fg;
+                            cell.modifier.insert(Modifier::UNDERLINED);
+                        }
+                    }
+                }
+                for hit in regions {
                     hits.register(hit.bounds, Action::Transcript(hit.target));
                 }
                 if let Some(count) = state.remaining_message_count() {

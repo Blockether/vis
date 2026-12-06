@@ -212,7 +212,7 @@ resolve outside the shared verb registry.
 
 | Input or target | Reference | Rust route |
 |---|---|---|
-| Move / hover / leave | `screen.clj:10820–10831` | PARTIAL: Hit maps exist. The chat-link hover repaint and leave are not proved. |
+| Move / hover / leave | `screen.clj:10820–10831` | DONE for chat links: `keys-mouse-link.tuid` matches rest, hover, leave and click in both themes. The no-browser opener records the same URL once per click. |
 | Wheel: transcript, overlays, live pane, dock; preserve axis and modifiers; momentum | `screen.clj:10623–10631,11744–11760` | PARTIAL: `keys-mouse-transcript.tuid` matches ignored horizontal input and vertical Control/Shift input in both themes. Transcript and live-band momentum are separate. Queued coalescing, dock, and other surfaces need proof. |
 | Scrollbar track press, thumb drag with grip offset | `screen.clj:10591–10603,10741–10750` | DONE: `term-scrollbar.tuid` matches the bottom frame, a track jump to the top, and a thumb drag back to the bottom. |
 | Transcript click, double-click, drag, edge auto-scroll and release | `screen.clj:1975–2013,10212–10285,10493–10533,10765–10792`; `selection.clj:168–209` | PARTIAL: `term-mouse-selection.tuid` and `term-wrapped-selection.tuid` match four frames and copied bytes. `keys-mouse-transcript.tuid` matches plain bubble copy and edge auto-scroll in both themes. Whole trace bubble export remains open. |
