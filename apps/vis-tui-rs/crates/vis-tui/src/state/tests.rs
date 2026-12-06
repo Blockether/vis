@@ -922,9 +922,26 @@ fn focused_completion_reports_read_once_without_a_local_dot() {
     let frame = json!({"type":"turn.completed","turn_id":"t","seq":2,"content":[{"id":"answer","type":"prose","markdown":"Finished"}]});
     let first = push(&mut app, frame.clone(), 2);
     let repeated = push(&mut app, frame, 3);
-    assert_eq!(first.effects, [Effect::MarkSessionRead("s".into())]);
+    let request = SessionRequest::Workspace {
+        before: Value::Null,
+    };
+    assert_eq!(
+        first.effects,
+        [
+            Effect::MarkSessionRead("s".into()),
+            Effect::Session {
+                id: "s".into(),
+                epoch: session(&app).epoch,
+                request: request.clone(),
+            },
+        ]
+    );
     assert!(repeated.effects.is_empty());
     assert!(!session(&app).unread);
+
+    reply(&mut app, request.clone(), Ok(json!({"root":"/active"})), 4);
+    reply(&mut app, request, Ok(json!({"root":"/stale"})), 5);
+    assert_eq!(session(&app).workspace["root"], "/active");
 }
 
 #[test]
