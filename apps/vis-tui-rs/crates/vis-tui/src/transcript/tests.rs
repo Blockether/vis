@@ -414,3 +414,113 @@ fn reference_bubble_grids() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+fn session(id: &str) -> SessionState {
+    SessionState::new(Session {
+        id: id.into(),
+        channel: Some("tui".into()),
+        title: None,
+        agent_name: "Helper".into(),
+        turn_count: 0,
+        status: "idle".into(),
+        live: false,
+        modified_at: None,
+        runtime_id: None,
+    })
+}
+
+#[test]
+fn sync_projects_retained_turns_and_never_rereads_before_a_page_finishes() {
+    use crate::state::{Turn, TurnStatus};
+    let mut session = session("s1");
+    session.has_older = true;
+    session.turns.push(Turn::from_wire(
+        &json!({"turn_id":"t3", "position":3, "created_at":0,
+        "request":"Read this", "model":"lab/example", "provider":"test", "input_tokens":11461,
+        "input_cache_read_tokens":4096, "output_tokens":35, "tokens_per_second":12.5,
+        "total_cost":0.007, "duration_ms":1250, "content":[{"type":"prose", "markdown":"Done."}]}),
+        TurnStatus::Completed,
+    ));
+    let mut state = TranscriptState::default();
+    update(
+        &mut state,
+        TranscriptMsg::Resize {
+            columns: 70,
+            rows: 4,
+            answer_band: false,
+        },
+    );
+    assert!(state.sync(&session).is_empty());
+    let assistant = &state.messages()[1];
+    assert_eq!(assistant.text, "Done.");
+    assert_eq!(assistant.agent_name, "Helper");
+    assert_eq!(assistant.time.as_deref(), Some("01/01/1970, 00:00:00"));
+    assert_eq!(
+        assistant.meta,
+        "test/lab-example  ·  11.5k→35 (cached 4.1k)  ·  12.5 tok/s  ·  ~$0.0070  ·  1.3s"
+    );
+    assert_eq!(
+        update(&mut state, TranscriptMsg::ScrollUp(100)),
+        [Effect::ReadBefore { first: "t3".into() }]
+    );
+    assert!(state.sync(&session).is_empty());
+    session.reading_older = true;
+    assert!(state.sync(&session).is_empty());
+    session.reading_older = false;
+    session.turns.insert(
+        0,
+        Turn::from_wire(
+            &json!({"turn_id":"t2", "position":2, "request":"Earlier"}),
+            TurnStatus::Completed,
+        ),
+    );
+    assert!(state.sync(&session).is_empty());
+    assert_eq!(state.messages()[2].id, "t3:user");
+    assert!(state.scroll.displayed(state.bottom()) > state.scroll.desired(state.bottom()));
+}
+
+#[test]
+fn live_chunks_and_session_switch_use_the_typed_trace() {
+    use crate::state::{ActiveTurn, Turn, TurnStatus, iteration::Chunk};
+    let mut live = session("first");
+    let mut turn = ActiveTurn {
+        turn: Turn::from_wire(
+            &json!({"turn_id":"t1", "request":"Show me"}),
+            TurnStatus::Running,
+        ),
+        ..Default::default()
+    };
+    turn.trace.apply(1, Chunk::Content("Partial answer".into()));
+    live.active_turn = Some(turn);
+    let mut state = TranscriptState::default();
+    update(
+        &mut state,
+        TranscriptMsg::Resize {
+            columns: 70,
+            rows: 15,
+            answer_band: false,
+        },
+    );
+    state.sync(&live);
+    assert_eq!(
+        state.messages()[1].iterations[0]["assistant_prose"],
+        "Partial answer"
+    );
+    assert!(
+        state
+            .lines
+            .rows()
+            .any(|row| row.text().contains("Partial answer"))
+    );
+    update(&mut state, TranscriptMsg::OpenFind);
+    update(&mut state, TranscriptMsg::FindQuery("Partial".into()));
+    let area = Rect::new(0, 0, 70, 15);
+    assert!(
+        hits(area, &state)
+            .iter()
+            .any(|hit| hit.target == Target::Find(FindAction::Close))
+    );
+    state.sync(&session("second"));
+    assert!(state.messages().is_empty());
+    assert!(!state.find.active);
+}
