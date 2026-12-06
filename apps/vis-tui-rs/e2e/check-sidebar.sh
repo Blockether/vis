@@ -39,7 +39,7 @@ for name in "$@"; do
     # The clients send a different number of conditional reads between writes.
     groups|inspection|project|lifecycle) reference="e2e/worlds/keys-sidebar-$name.json" candidate="e2e/worlds/keys-sidebar-$name-rust.json" ;;
     new-project) reference=e2e/worlds/keys-sidebar-project.json candidate=e2e/worlds/keys-sidebar-project-rust.json ;;
-    export) reference=e2e/worlds/keys-sidebar-export.json candidate=e2e/worlds/keys-sidebar-export-rust.json save_artifacts=1 ;;
+    export|import) reference="e2e/worlds/keys-sidebar-$name.json" candidate="e2e/worlds/keys-sidebar-$name-rust.json" save_artifacts=1 ;;
     *) printf 'Unknown sidebar scenario: %s\n' "$name" >&2; exit 2 ;;
   esac
   export TUIDIFF_SCENARIO="e2e/scenarios/keys-sidebar-$name.tuid"

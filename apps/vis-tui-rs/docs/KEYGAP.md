@@ -163,6 +163,10 @@ and the shared side-panel code from `tuirs/keygap5` (`7db455854`).
 `e2e/check-sidebar.sh export` uses the shared transfer worker and capture
 scripts from `01e2ed3ff` and `73577cbd5`. Both clients get the same saved
 ATIF bytes from the gateway.
+`e2e/check-sidebar.sh import` uses the replay gates from `5cce185e5`.
+The recordings keep the import response and the saved project page. Both
+clients use the same session ID and file bytes. The reference also asks
+for a shorter page after the import. The three saved rows fit both pages.
 `e2e/check-sidebar-live.sh` starts a new gateway for each client. Run it
 with `cascade` or `move-failure` and `dark` or `light`. The fixture keeps
 the saved row dates the same. The move failure check closes one selected
@@ -183,7 +187,7 @@ session after the picker opens and checks the warning and the saved move.
 | `u` | `ungroup` | `keymap.clj:505` | DONE: `keys-sidebar-groups/ungrouped` moves the row back to Sessions and keeps it focused in both themes |
 | `d` | `details` | `keymap.clj:506` | DONE: `keys-sidebar-inspection/metrics` and `metrics-end` compare the list and scroll result in both themes |
 | `e` | `export` | `keymap.clj:507` | DONE: `keys-sidebar-export` compares the picker, notice, and ATIF file bytes in both themes |
-| `i` | `import` | `keymap.clj:508` | PARTIAL: `navigator/reducer.rs::key` → `act_char` / row menu; run the applicable row and gateway cases |
+| `i` | `import` | `keymap.clj:508` | DONE: `keys-sidebar-import` uses the row project, compares the file field and saved row, and opens the imported session in both themes |
 | `f` | `star` | `keymap.clj:509` | DONE: `keys-sidebar-star/starred` checks the saved row moves to the start of Sessions and gets a star in both themes |
 | `R` | `rename` | `keymap.clj:510` | DONE: `keys-sidebar-lifecycle`; rename-session and renamed-session compare in both themes |
 | `c` | `recolour` | `keymap.clj:511` | DONE: `keys-sidebar-groups/archived-recoloured` checks the new group colour in both themes |
