@@ -637,17 +637,18 @@ impl Feature {
                 })
             }
             Self::Media(effect) => FeatureReply::Media(media::raster_effect(effect).await),
-            Self::SelectModel(sid, choice) => FeatureReply::Written(
-                client
-                    .change_session_model(
-                        &sid,
-                        choice
-                            .as_ref()
-                            .map(|p| (p.provider.as_str(), p.model.as_str())),
-                    )
-                    .await
-                    .map_err(error),
-            ),
+            Self::SelectModel(sid, choice) => {
+                let result = crate::shell::model_keys::select_model(
+                    client,
+                    &sid,
+                    choice
+                        .as_ref()
+                        .map(|p| (p.provider.as_str(), p.model.as_str())),
+                )
+                .await
+                .map_err(error);
+                FeatureReply::ModelKey { sid, result }
+            }
         }
     }
 }
