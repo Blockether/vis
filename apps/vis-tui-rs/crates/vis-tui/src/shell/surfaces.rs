@@ -11,7 +11,7 @@ use crate::{
     },
     network::{Feature, FeatureReply},
     settings::{self, SettingsMsg, startup},
-    state::{App, SessionState},
+    state::{App, Message, SessionState},
 };
 
 use super::runtime::{Input, Runtime};
@@ -137,27 +137,37 @@ impl Runtime {
         root: Option<String>,
         project: Option<String>,
         group: Option<String>,
+        seed: Option<String>,
     ) -> Feature {
-        Feature::CreateScopedSession(navigator::session::Create {
-            launch: self.launch.clone(),
-            root: root.filter(|s| !s.is_empty()),
-            project: project.filter(|s| !s.is_empty()),
-            group: group.filter(|s| !s.is_empty()),
-        })
+        Feature::CreateScopedSession(
+            navigator::session::Create {
+                launch: self.launch.clone(),
+                root: root.filter(|s| !s.is_empty()),
+                project: project.filter(|s| !s.is_empty()),
+                group: group.filter(|s| !s.is_empty()),
+            },
+            seed,
+        )
     }
 
-    pub(super) fn new_session_here(&self, session: Option<&SessionState>) -> Input {
+    pub fn new_session_here(&self, session: Option<&SessionState>, seed: Option<String>) -> Input {
         let project = session.and_then(|s| s.project_id.clone());
-        let root = self.navigator.projects.iter().find_map(|p| {
-            (p["id"].as_str() == project.as_deref())
-                .then(|| p["workspace_root"].as_str().map(str::to_owned))
-                .flatten()
-        });
+        let root = project
+            .as_deref()
+            .and_then(|project| {
+                self.navigator.projects.iter().find_map(|p| {
+                    (p["id"].as_str() == Some(project))
+                        .then(|| p["workspace_root"].as_str().map(str::to_owned))
+                        .flatten()
+                })
+            })
+            .or_else(|| session.and_then(|s| s.workspace_root.clone()));
         Input {
             requests: vec![self.scoped_create(
                 root,
                 project,
                 session.and_then(|s| s.group_id.clone()),
+                seed,
             )],
             repaint: true,
             ..Input::default()
@@ -292,7 +302,7 @@ impl Runtime {
                     self.navigator.opening = None;
                     input
                         .requests
-                        .push(self.scoped_create(Some(root), Some(project), group));
+                        .push(self.scoped_create(Some(root), Some(project), group, None));
                 }
                 Help { open: true, items } => self.open_navigator_modal(modal::help(items)),
                 _ => {}
@@ -439,7 +449,6 @@ impl Runtime {
                     Outcome::SearchGroups(groups) => {
                         input.merge(self.browser_input(BrowserMsg::Groups(groups)))
                     }
-                    _ => {}
                 }
             }
         }
@@ -557,7 +566,7 @@ impl Runtime {
                     ..Input::default()
                 }
             }
-            FeatureReply::Created(Err(vis_tui_wire::Error::NoProvider)) => {
+            FeatureReply::Created(Err(vis_tui_wire::Error::NoProvider), _) => {
                 let chord = self
                     .prompt
                     .editor
@@ -585,7 +594,7 @@ impl Runtime {
                         ..Input::default()
                     },
                     Ok(None) => Input {
-                        requests: vec![self.scoped_create(Some(root), Some(project), None)],
+                        requests: vec![self.scoped_create(Some(root), Some(project), None, None)],
                         repaint: true,
                         ..Input::default()
                     },
@@ -598,7 +607,44 @@ impl Runtime {
                     }
                 }
             }
-            FeatureReply::Created(Ok(value)) => {
+            FeatureReply::Created(Ok(mut value), Some(seed)) => {
+                // The create reply contains a resume cursor for this new, empty session.
+                value["turn_count"] = serde_json::json!(0);
+                value["live"] = serde_json::json!(false);
+                value["status"] = serde_json::json!("idle");
+                value["workspace"] = value["resume"]["workspace"].clone();
+                value["agent_name"] = value["workspace"]["agent_name"].clone();
+                let session: vis_tui_wire::model::Session =
+                    match serde_json::from_value(value.clone()) {
+                        Ok(session) => session,
+                        Err(_) => {
+                            return self.feature_reply(
+                                app,
+                                FeatureReply::Created(Err(vis_tui_wire::Error::Decode), None),
+                                now,
+                            );
+                        }
+                    };
+                let id = session.id.clone();
+                self.startup.bound();
+                Input {
+                    messages: vec![
+                        Message::OpenedAt {
+                            session,
+                            cursor: value["resume"]["cursor"].as_i64().unwrap_or_default(),
+                            data: value,
+                            now_ms: now,
+                        },
+                        Message::Session {
+                            id,
+                            action: self.prompt.bare_command(seed, now),
+                        },
+                    ],
+                    repaint: true,
+                    ..Input::default()
+                }
+            }
+            FeatureReply::Created(Ok(value), None) => {
                 self.startup.bound();
                 Input {
                     open: value["id"]
@@ -711,7 +757,7 @@ impl Runtime {
                     ..Input::default()
                 }
             }
-            FeatureReply::Created(Err(error)) => {
+            FeatureReply::Created(Err(error), _) => {
                 self.settings_editor(settings::Editor::Message {
                     title: "Cannot start session".into(),
                     body: error.to_string(),

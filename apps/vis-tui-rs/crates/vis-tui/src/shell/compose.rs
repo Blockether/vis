@@ -95,6 +95,7 @@ pub struct Input {
     pub messages: Vec<Message>,
     pub action: Option<Action>,
     pub local_route: bool,
+    pub new_session_seed: Option<String>,
     pub agent_row: Option<usize>,
     pub quit: bool,
 }
@@ -217,7 +218,15 @@ impl Prompt {
                 &draft.visible,
                 &self.editor.commands[..self.local_commands],
             )?;
-            command["local_verb"].as_str().map(str::to_owned)
+            let verb = command["local_verb"].as_str()?;
+            // Submitting the alias clears the source draft and its paste registry.
+            let seed = (verb == "new-session")
+                .then(|| composer::suggest::slash_query(&draft.text)?.1)
+                .flatten()
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+                .map(str::to_owned);
+            Some((verb.to_owned(), seed))
         });
         let text = self.editor.editor.text();
         let attachments_changed = self.editor.attachments.len() != self.saved.attachments.len()
@@ -257,8 +266,11 @@ impl Prompt {
                     session_action(SessionMsg::Queue(QueueMsg::Edit(Some(row))))
                 }
                 ComposerEffect::Submit(_) if local.is_some() => {
-                    output.action = local.clone().map(Action::Verb);
-                    output.local_route = true;
+                    if let Some((verb, seed)) = local.clone() {
+                        output.action = Some(Action::Verb(verb));
+                        output.new_session_seed = seed;
+                        output.local_route = true;
+                    }
                 }
                 ComposerEffect::Submit(_) if self.saved.is_dirty() => {
                     let client_id = next_client_id(&mut self.serial, now_ms);
@@ -294,6 +306,32 @@ mod tests {
 
     fn press(prompt: &mut Prompt, code: KeyCode, modifiers: KeyModifiers) -> Input {
         prompt.input(Event::Key(KeyEvent::new(code, modifiers)), 1)
+    }
+
+    #[test]
+    fn new_session_seed_expands_paste_from_the_source_draft() {
+        let mut prompt = Prompt {
+            session: Some("source".into()),
+            ..Prompt::default()
+        };
+        prompt.editor.commands = super::super::palette::slash_aliases(prompt.editor.keymap(), true);
+        prompt.local_commands = prompt.editor.commands.len();
+        prompt.input(Event::Paste("/new-session ".into()), 1);
+        prompt.input(Event::Paste("first line\nsecond line".into()), 1);
+        let result = press(&mut prompt, KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!(result.action, Some(Action::Verb("new-session".into())));
+        assert!(result.local_route);
+        assert_eq!(
+            result.new_session_seed.as_deref(),
+            Some("first line\nsecond line")
+        );
+        assert!(!result.messages.iter().any(|message| matches!(
+            message,
+            Message::Session {
+                action: SessionMsg::Submit { .. },
+                ..
+            }
+        )));
     }
 
     #[test]

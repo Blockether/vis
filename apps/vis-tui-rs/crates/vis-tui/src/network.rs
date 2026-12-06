@@ -50,7 +50,7 @@ pub enum Feature {
         label: String,
     },
     CreateSession,
-    CreateScopedSession(navigator::session::Create),
+    CreateScopedSession(navigator::session::Create, Option<String>),
     PickSidebarProject {
         project: String,
         root: String,
@@ -107,7 +107,7 @@ pub enum FeatureReply {
         label: String,
         result: Result<Value, String>,
     },
-    Created(Result<Value, Error>),
+    Created(Result<Value, Error>, Option<String>),
     SidebarProject {
         project: String,
         root: String,
@@ -178,7 +178,9 @@ impl Feature {
                     .map_err(error);
                 FeatureReply::Keybinding { sid, label, result }
             }
-            Self::CreateScopedSession(options) => FeatureReply::Created(options.run(client).await),
+            Self::CreateScopedSession(options, seed) => {
+                FeatureReply::Created(options.run(client).await, seed)
+            }
             Self::PickSidebarProject { project, root } => {
                 let result = navigator::session::pick_project(client, &project)
                     .await
@@ -203,7 +205,7 @@ impl Feature {
                     }),
                     Err(_) => Err(Error::Decode),
                 };
-                FeatureReply::Created(created)
+                FeatureReply::Created(created, None)
             }
             Self::Activity {
                 sid,

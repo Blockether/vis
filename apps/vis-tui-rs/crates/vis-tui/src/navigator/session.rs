@@ -46,18 +46,22 @@ impl Create {
             crate::network::now_ms(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         );
-        let created = client.create_session_with_options(&self.body(&key)).await?;
+        let mut created = client.create_session_with_options(&self.body(&key)).await?;
+        let id = created["id"].as_str().ok_or(Error::Decode)?.to_owned();
         if self.group.is_none()
-            && let Some(project) = self.project
+            && let Some(project) = &self.project
         {
             client
                 .navigator_mutation(&Mutation::EditSession {
-                    id: created.id.clone(),
+                    id,
                     edit: json!({"project_id": project}),
                 })
                 .await?;
         }
-        serde_json::to_value(created).map_err(|_| Error::Decode)
+        if created["project_id"].is_null() {
+            created["project_id"] = json!(self.project);
+        }
+        Ok(created)
     }
 }
 

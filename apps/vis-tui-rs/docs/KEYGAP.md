@@ -97,7 +97,7 @@ list in `shell/palette.rs`; adding a row there does not add a dispatcher.
 | Palette ID | Reference | Rust route | Local slash route |
 |---|---|---|---|
 | `show-sessions` | `dialogs.clj:9711` | DONE: `keys-palette-lifecycle/switch-session` checks the picker and session switch. | DIFFERENT: the reference counts its command text as a dirty draft; Rust clears the local alias. |
-| `new-session` | `dialogs.clj:9712` | PARTIAL: `network.rs::Feature::CreateSession`; verify startup options and project scope | PARTIAL: `/new-session` routes locally; no matching PTY proof |
+| `new-session` | `dialogs.clj:9712` | PARTIAL: grouped creation reaches the saved tab; the palette has no optimistic Starting tab. | PARTIAL: `/new-session TEXT` sends the expanded seed in the new tab. `keys-palette-new-session` checks the saved turn; the optimistic tab is not ported. |
 | `rename-session` | `dialogs.clj:9713` | DONE: `keys-palette-rename` checks the saved title after the write. | DONE: `keys-palette-session/slash-rename` checks the same prompt and uses the same write. |
 | `fork-session` | `dialogs.clj:9719` | DONE: `keys-palette-saved-fork` checks the new tab. | DONE: `keys-palette-lifecycle/forked-tab` checks the saved fork. |
 | `fork-at-turn` | `dialogs.clj:9724` | DONE: `keys-palette-fork-turn-saved` checks the picker and saved fork. | DONE: `keys-palette-fork-transfer/slash-fork-at-turn` checks the same picker and uses the same write. |
@@ -105,7 +105,7 @@ list in `shell/palette.rs`; adding a row there does not add a dispatcher.
 | `export-session` | `dialogs.clj:9733` | DONE: `keys-palette-saved-transfer` checks the ATIF file bytes and the notice. `keys-palette-fork-transfer` checks the format picker. | Not a local alias |
 | `import-session` | `dialogs.clj:9738` | DONE: `keys-palette-import` imports the ATIF, shows the notice, and opens the saved tab in the current project. | Not a local alias |
 | `archive-session` | `dialogs.clj:9742` | Uses the same write as the alias. | DONE: `keys-palette-lifecycle` checks archive and restore with their notices. |
-| `delete-session` | `dialogs.clj:9746` | DONE: `keys-palette-session/palette-delete` checks the confirmation. | DONE: `keys-palette-lifecycle/deleted-session` checks the saved delete and return to the first tab in the project. |
+| `delete-session` | `dialogs.clj:9746` | DONE: `keys-palette-session/palette-delete` checks the confirmation. | PARTIAL: `keys-palette-lifecycle/deleted-session` checks the write and return to the first tab. The last tab in a project still needs its empty fallback. |
 | `close-tab` | `dialogs.clj:9750` | DIFFERENT by intent: reference defect `screen.clj:11041–11229` (no `run-command!` case). Rust closes the tab. | `keys-palette-close-tab` checks that the original saved tab is active after closing the fork. |
 | `group-new` | `dialogs.clj:9754` | DONE: `keys-palette-groups` opens both prompts and creates the group. | Routes through the same action. |
 | `group-rename` | `dialogs.clj:9758` | Uses the same prompt and write as the alias. | DONE: `keys-palette-groups/rename-group` and the saved rename. |

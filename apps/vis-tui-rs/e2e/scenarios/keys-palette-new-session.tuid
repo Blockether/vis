@@ -1,0 +1,9 @@
+# Send the text after /new-session in the new session.
+wait-text "Scratch pad" 120000
+wait-idle 500
+paste "/new-session Check the new session."
+keys Enter
+wait-text "The seed arrived." 25000
+wait-text "reasoning: balanced" 45000
+wait-text "Limits" 45000
+snap seeded-session

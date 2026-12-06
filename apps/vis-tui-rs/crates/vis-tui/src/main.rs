@@ -322,7 +322,9 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                                     runtime.local_command_session = sid.map(str::to_owned);
                                                 }
                                                 change.repaint = true;
-                                                if let Some(action) = result.action {
+                                                if let Some(seed) = result.new_session_seed {
+                                                    change.merge(runtime.new_session_here(app.active_session(), Some(seed)));
+                                                } else if let Some(action) = result.action {
                                                     change.merge(runtime.composer_action(sid, action, now));
                                                 }
                                                 change

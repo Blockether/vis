@@ -5,6 +5,7 @@
             [clojure.java.shell :as shell]
             [clojure.string :as str]
             [com.blockether.vis.contract.activity :as activity]
+            [com.blockether.vis.internal.content :as content]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.gateway.server :as gateway]
             [com.blockether.vis.internal.loop :as loop]
@@ -130,6 +131,19 @@
                         :run true
                         :run-fn (fn [_] {"status" "ok" "title" "Fixture key ran"})}]}))
 
+(defn- finish-seed!
+  "Finish a fixture turn without sending the message to a model."
+  [sid request {:keys [session-turn-id hooks]}]
+  (let [store (loop/db-info)
+        answer [(content/prose "fixture-seed" "The seed arrived.")]]
+    (db/db-store-session-turn! store {:parent-session-id sid
+                                      :session-turn-id session-turn-id
+                                      :user-request request
+                                      :status :running})
+    (when ((:claim-terminal! hooks))
+      (db/db-update-session-turn! store session-turn-id {:status :done :content answer}))
+    {:status :done :answer answer}))
+
 (defn- start!
   [port]
   (let [{:keys [host port]} (gateway/start! {:port (parse-long port)})]
@@ -155,17 +169,19 @@
     "keybindings"
     (seed-keybindings! (.getCanonicalPath (io/file root)))
 
-    "transfers"
+    ("transfers" "seeded-session")
     (do (runtime/register! @(requiring-resolve 'com.blockether.vis.test-direct-runtime/adapter))
         (seed! (.getCanonicalPath (io/file root))))
 
-    (throw (ex-info "Use empty, sessions, groups, keybindings or transfers" {})))
-  (if (= "transfers" world)
-    ;; Use a local test router. The scenario does not send a model request.
+    (throw (ex-info "Unknown TUI fixture" {:fixture world})))
+  (if (contains? #{"transfers" "seeded-session"} world)
+    ;; Use a local test router. The fixtures do not send a model request.
     (let [make-router (requiring-resolve 'com.blockether.svar.core/make-router)
           get-router (requiring-resolve 'com.blockether.vis.internal.loop.router/get-router)
           router (make-router [{:id :lmstudio :api-key "test"
                                 :base-url "http://127.0.0.1:1234/v1"
                                 :models [{:name "fixture"}]}])]
-      (with-redefs-fn {get-router (constantly router)} #(start! port)))
+      (with-redefs-fn (cond-> {get-router (constantly router)}
+                        (= "seeded-session" world) (assoc #'loop/send! finish-seed!))
+        #(start! port)))
     (start! port)))
