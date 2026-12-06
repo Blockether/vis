@@ -4,6 +4,7 @@ pub mod browser;
 pub mod fork;
 pub mod menu;
 pub mod metrics;
+pub mod modal;
 mod model;
 mod paint;
 mod preview;

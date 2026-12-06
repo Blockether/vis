@@ -287,7 +287,7 @@ pub enum BrowserMsg {
 }
 
 impl BrowserState {
-    fn rows(&self, query: bool) -> Vec<SessionRow> {
+    pub(super) fn rows(&self, query: bool) -> Vec<SessionRow> {
         let needle = self.query.text.trim().to_lowercase();
         let mut sessions: Vec<_> = self
             .sessions
