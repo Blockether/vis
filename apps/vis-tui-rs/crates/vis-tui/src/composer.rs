@@ -39,6 +39,7 @@ pub struct ComposerState {
     pub paste_counter: u64,
     pub image_counter: u64,
     pub attachment_focus: Option<usize>,
+    pub turn_running: bool,
     prefix: Option<Option<Group>>,
     pub selected_suggestion: usize,
     pub commands: Vec<Value>,
@@ -114,6 +115,16 @@ impl ComposerState {
             self.selected_suggestion,
             usize::MAX,
         )
+    }
+
+    fn suggestion_active(&self) -> bool {
+        self.mention().is_some()
+            || self
+                .editor
+                .text()
+                .trim_start()
+                .strip_prefix('/')
+                .is_some_and(|tail| !tail.starts_with('/') && !tail.contains(char::is_whitespace))
     }
 
     fn mention(&self) -> Option<(&str, std::ops::Range<usize>)> {
@@ -409,6 +420,8 @@ fn key_event(state: &mut ComposerState, key: KeyEvent, effects: &mut Vec<Compose
     if abort || quit {
         if state.editor.is_empty() && state.attachments.is_empty() {
             effects.push(if quit { E::Quit } else { E::Cancel });
+        } else if state.turn_running && !state.suggestion_active() {
+            effects.push(E::Cancel);
         } else {
             state.reset();
             effects.push(E::Clear);

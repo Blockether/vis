@@ -340,7 +340,7 @@ fn queue_delete_restores_sibling_words_once_into_the_owner_draft() {
     let event = json!({"type":"turn.queued.deleted","turn_id":"q","reason":"cancelled","request":"from sibling","attachments":[{"id":"img"}]});
     push(&mut app, event.clone(), 1);
     push(&mut app, event, 2);
-    assert_eq!(session(&app).draft.text, "typing\nfrom sibling");
+    assert_eq!(session(&app).draft.text, "typing\n\nfrom sibling");
     assert_eq!(session(&app).draft.attachments, [json!({"id":"img"})]);
     assert!(!app.active_session().unwrap().draft.is_dirty());
 }
@@ -459,6 +459,34 @@ fn live_trace_stays_visible_during_terminal_handoff_and_after_resend() {
 }
 
 #[test]
+fn a_completed_reply_reads_saved_usage_without_hiding_the_live_trace() {
+    let mut app = open();
+    push(&mut app, json!({"type":"turn.started", "turn_id":"t"}), 10);
+    push(
+        &mut app,
+        json!({"type":"block.output", "turn_id":"t", "iteration":1, "form_index":0, "stdout":"ok"}),
+        11,
+    );
+    let update = push(
+        &mut app,
+        json!({"type":"turn.completed", "turn_id":"t", "content":[{"type":"prose", "markdown":"Done"}]}),
+        12,
+    );
+    assert!(!session(&app).is_loading());
+    assert_eq!(session(&app).turns[0].content[0]["markdown"], "Done");
+    reply(
+        &mut app,
+        request(&update),
+        Ok(json!({"turn_id":"t", "status":"completed", "input_tokens":1200})),
+        13,
+    );
+    let turn = &session(&app).turns[0];
+    assert_eq!(turn.content[0]["markdown"], "Done");
+    assert_eq!(turn.trace[0].forms[0].stdout.as_deref(), Some("ok"));
+    assert_eq!(turn.wire["input_tokens"], 1200);
+}
+
+#[test]
 fn terminal_uses_exact_correlation_and_does_not_clear_new_editor_text() {
     let mut app = open();
     draft(&mut app, "local request");
@@ -506,7 +534,13 @@ fn stranded_completion_promotes_streamed_prose_without_painting_it_twice() {
 }
 
 #[test]
-fn cancel_ack_stops_spinner_and_returns_owned_but_not_sibling_queue_words() {
+fn cancel_stops_spinner_and_returns_owned_but_not_sibling_queue_words() {
+    for event_first in [false, true] {
+        check_cancel_returns_owned_queue(event_first);
+    }
+}
+
+fn check_cancel_returns_owned_queue(event_first: bool) {
     let mut app = open();
     push(
         &mut app,
@@ -539,8 +573,18 @@ fn cancel_ack_stops_spinner_and_returns_owned_but_not_sibling_queue_words() {
         .effects
         .is_empty()
     );
-    reply(&mut app, cancel, Ok(json!({"status":"cancelling"})), 5);
-    assert_eq!(session(&app).draft.text, "still typing\nmine");
+    let terminal = json!({"type":"turn.cancelled","turn_id":"active"});
+    if event_first {
+        push(&mut app, terminal.clone(), 5);
+    }
+    reply(&mut app, cancel, Ok(json!({"status":"cancelling"})), 6);
+    if !event_first {
+        push(&mut app, terminal, 7);
+    }
+    assert_eq!(app.notices.len(), 1);
+    assert_eq!(app.notices[0]["text"], "Queue restored to input — not sent");
+    assert_eq!(app.notices[0]["ttl_ms"], 2000);
+    assert_eq!(session(&app).draft.text, "still typing\n\nmine");
     assert_eq!(session(&app).queue.rows.len(), 1);
     assert_eq!(session(&app).turns[0].request, "keep in transcript");
     assert!(!session(&app).is_loading());
@@ -922,7 +966,13 @@ fn focused_completion_reports_read_once_without_a_local_dot() {
     let frame = json!({"type":"turn.completed","turn_id":"t","seq":2,"content":[{"id":"answer","type":"prose","markdown":"Finished"}]});
     let first = push(&mut app, frame.clone(), 2);
     let repeated = push(&mut app, frame, 3);
-    assert_eq!(first.effects, [Effect::MarkSessionRead("s".into())]);
+    assert!(matches!(
+        first.effects.as_slice(),
+        [Effect::MarkSessionRead(sid), Effect::Session {
+            request: SessionRequest::Turn { purpose: TurnRead::Terminal { .. }, .. },
+            ..
+        }] if sid == "s"
+    ));
     assert!(repeated.effects.is_empty());
     assert!(!session(&app).unread);
 }

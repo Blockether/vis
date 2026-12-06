@@ -21,9 +21,23 @@ impl Draft {
     }
 
     pub fn append(&mut self, other: Self) {
+        self.append_with_separator(other, "\n");
+    }
+
+    pub fn append_queued(&mut self, mut other: Self) {
+        if self.text.trim().is_empty() {
+            self.text.clear();
+        }
+        if other.text.trim().is_empty() {
+            other.text.clear();
+        }
+        self.append_with_separator(other, "\n\n");
+    }
+
+    fn append_with_separator(&mut self, other: Self, separator: &str) {
         if !other.text.is_empty() {
             if !self.text.is_empty() {
-                self.text.push('\n');
+                self.text.push_str(separator);
             }
             self.text.push_str(&other.text);
             self.cursor = None;

@@ -239,3 +239,21 @@ clojure -Sdeps '{:paths ["test"]}' -J-XX:TieredStopAtLevel=1 -M -e \
 
 The exporter writes the frames to the `e2e` directory next to `e2e_team`.
 The navigator records a page-up, a filter, and the transcript search.
+
+## Turn runs
+
+The turn scenes capture a streamed response, a queued prompt, and cancellation
+with `Esc` or `Ctrl-C`. Replay holds each SSE phase until the recorded request
+arrives. For a chunk with `after_step`, the script must also run `release N`.
+The fixed clock lets each client paint a known elapsed time.
+
+From `apps/vis-tui-rs`, run:
+
+```sh
+CARGO_BUILD_JOBS=4 nice -n 10 cargo build -p tuidiff -p vis-tui
+./e2e/turn-proof.sh target/turn-proof
+```
+
+The proof captures 32 frames per run. It compares both clients with their own
+rerun and with each other. `bin/export-goldens OUT` writes the reference turn
+frames to `OUT/e2e/turn`.

@@ -353,7 +353,9 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                 }
             }
             repaint |= voice::sync_recording_modal(&mut runtime.dialogs, app.voice.picker());
-            for message in runtime.sync(&app, clock_ms()) {
+            // The state and the terminal must use the same sample for this frame.
+            let now = clock_ms();
+            for message in runtime.sync(&app, now) {
                 let update = app.reduce(message);
                 repaint |= update.repaint;
                 for effect in update.effects {
@@ -365,7 +367,6 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
             }
             if repaint {
                 log.note("Update visible state");
-                let now = clock_ms();
                 paint(&mut tty, &app, &mut host, &mut runtime, now)?;
                 if now != painted_ms {
                     painted_ms = now;
