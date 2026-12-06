@@ -69,6 +69,17 @@ pub fn update(state: &mut AppsState, msg: AppsMsg) -> Vec<Effect> {
                 reconcile(state);
             }
         }
+        AppsMsg::OpenCanvasMap(id) => {
+            let geom = geometry(state.area, state);
+            if let Some(node) = state
+                .view
+                .as_ref()
+                .and_then(|view| find_node(view, &id))
+                .filter(|n| n["type"] == "canvas")
+            {
+                state.map = Some(map::initial(node, None, map::size(&geom)));
+            }
+        }
         AppsMsg::Close => close(state, &mut effects),
         AppsMsg::Resize { area, metrics } => {
             state.area = area;

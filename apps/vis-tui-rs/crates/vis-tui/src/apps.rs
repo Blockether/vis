@@ -127,6 +127,7 @@ pub enum AppsMsg {
         placement: Placement,
     },
     Sync(Value),
+    OpenCanvasMap(String),
     Close,
     Resize {
         area: Rect,

@@ -188,6 +188,30 @@ impl Features for PromptView<'_> {
             Slot::Overlay => {
                 let runtime = &mut self.runtime;
                 let metrics = runtime.dialogs.metrics;
+                if runtime
+                    .dialogs
+                    .top()
+                    .is_some_and(|m| m.id == shell::live_keys::TRANSCRIPT_MAP)
+                    && let Some((sid, app)) = &mut runtime.transcript_map
+                {
+                    use crate::apps::{self, AppsMsg};
+                    if let Some(pane) = runtime.live.get(sid).and_then(|live| {
+                        live.panes.iter().find(|pane| {
+                            app.view
+                                .as_ref()
+                                .is_some_and(|view| view["id"] == pane.id())
+                        })
+                    }) {
+                        let mut view = pane.view.clone();
+                        view["is_transient"] = true.into();
+                        view["is_closed"] = pane.settlement.is_some().into();
+                        apps::update(app, AppsMsg::Sync(view));
+                    }
+                    apps::update(app, AppsMsg::Resize { area, metrics });
+                    apps::update(app, AppsMsg::Tick(self.now_ms));
+                    apps::render(area, buf, app, palette);
+                    return apps::cursor(area, app);
+                }
                 let help_on_top = runtime.dialogs.top().is_some_and(|m| m.id == "help");
                 let painted = if help_on_top {
                     let sections = shell::help::sections(runtime.prompt.editor.keymap());
