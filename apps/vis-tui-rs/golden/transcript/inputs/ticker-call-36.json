@@ -1,0 +1,18 @@
+{
+  "id": "ticker-call",
+  "role": "assistant",
+  "ticker":
+  {
+    "now_ms": 1700000005500,
+    "received_ms": 1700000000000,
+    "turn_start_ms": 1700000000000,
+    "wire":
+    {
+      "iteration": 1,
+      "model": "Claude",
+      "progress": "provider-call",
+      "reason": "user-submit"
+    }
+  },
+  "width": 36
+}
