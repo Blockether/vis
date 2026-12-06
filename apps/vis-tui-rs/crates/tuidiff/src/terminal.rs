@@ -1,0 +1,511 @@
+use alacritty_terminal::Term;
+use alacritty_terminal::event::{Event, EventListener, WindowSize};
+use alacritty_terminal::grid::Dimensions;
+use alacritty_terminal::index::{Column, Line};
+use alacritty_terminal::term::{Config, TermMode, cell::Cell, cell::Flags};
+use alacritty_terminal::vte::ansi::{Processor, Rgb};
+use anyhow::{Context, Result, bail, ensure};
+use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
+use std::{
+    io::{self, Read, Write},
+    path::Path,
+    str::FromStr,
+    sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
+    thread,
+    time::{Duration, Instant},
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Theme {
+    Dark,
+    Light,
+}
+
+impl Theme {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Dark => "dark",
+            Self::Light => "light",
+        }
+    }
+
+    fn color(self, index: usize) -> Option<Rgb> {
+        let level = match (self, index) {
+            (Self::Dark, 256 | 258) | (Self::Light, 257) => 0xff,
+            (Self::Dark, 257) | (Self::Light, 256 | 258) => 0,
+            _ => return None,
+        };
+        Some(Rgb {
+            r: level,
+            g: level,
+            b: level,
+        })
+    }
+}
+
+impl FromStr for Theme {
+    type Err = anyhow::Error;
+    fn from_str(s: &str) -> Result<Self> {
+        match s {
+            "dark" => Ok(Self::Dark),
+            "light" => Ok(Self::Light),
+            _ => bail!("theme must be dark or light"),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Size {
+    cols: u16,
+    rows: u16,
+}
+
+impl Size {
+    fn new(cols: u16, rows: u16) -> Result<Self> {
+        // Alacritty requires two columns for wide cells. Bound allocation for script errors.
+        ensure!(
+            (2..=1024).contains(&cols) && (1..=1024).contains(&rows),
+            "size must be 2..1024 columns and 1..1024 rows"
+        );
+        Ok(Self { cols, rows })
+    }
+
+    fn pty(self) -> PtySize {
+        PtySize {
+            rows: self.rows,
+            cols: self.cols,
+            pixel_width: 8 * self.cols,
+            pixel_height: 16 * self.rows,
+        }
+    }
+}
+
+impl Dimensions for Size {
+    fn total_lines(&self) -> usize {
+        self.screen_lines()
+    }
+    fn screen_lines(&self) -> usize {
+        self.rows.into()
+    }
+    fn columns(&self) -> usize {
+        self.cols.into()
+    }
+}
+
+struct Events(Sender<Event>);
+
+impl EventListener for Events {
+    fn send_event(&self, event: Event) {
+        let _ = self.0.send(event);
+    }
+}
+
+struct Screen {
+    term: Term<Events>,
+    parser: Processor,
+    events: Receiver<Event>,
+    size: Size,
+    theme: Theme,
+}
+
+impl Screen {
+    fn new(size: Size, theme: Theme) -> Self {
+        let (tx, events) = mpsc::channel();
+        let term = Term::new(
+            Config {
+                scrolling_history: 0,
+                ..Config::default()
+            },
+            &size,
+            Events(tx),
+        );
+        Self {
+            term,
+            parser: Processor::new(),
+            events,
+            size,
+            theme,
+        }
+    }
+
+    fn process(&mut self, data: &[u8]) -> Vec<String> {
+        self.parser.advance(&mut self.term, data);
+        let mut replies = Vec::new();
+        while let Ok(event) = self.events.try_recv() {
+            let reply = match event {
+                Event::PtyWrite(reply) => Some(reply),
+                Event::ColorRequest(index, reply) => self.term.colors()[index]
+                    .or_else(|| self.theme.color(index))
+                    .map(|rgb| reply(rgb)),
+                Event::TextAreaSizeRequest(reply) => Some(reply(WindowSize {
+                    num_lines: self.size.rows,
+                    num_cols: self.size.cols,
+                    cell_width: 8,
+                    cell_height: 16,
+                })),
+                _ => None,
+            };
+            replies.extend(reply);
+        }
+        replies
+    }
+}
+
+pub struct Terminal {
+    screen: Screen,
+    pty: Box<dyn MasterPty + Send>,
+    input: Box<dyn Write + Send>,
+    output: Receiver<io::Result<Vec<u8>>>,
+    child: Box<dyn Child + Send + Sync>,
+    last_output: Instant,
+}
+
+impl Terminal {
+    pub fn spawn(
+        cols: u16,
+        rows: u16,
+        theme: Theme,
+        command: &[String],
+        vars: &[(&str, &str)],
+        cwd: Option<&Path>,
+    ) -> Result<Self> {
+        let size = Size::new(cols, rows)?;
+        let pair = native_pty_system().openpty(size.pty())?;
+        let mut cmd = CommandBuilder::new(&command[0]);
+        cmd.args(&command[1..]);
+        if let Some(cwd) = cwd {
+            cmd.cwd(cwd);
+        }
+        cmd.env("TERM", "xterm-256color");
+        cmd.env("COLORTERM", "truecolor");
+        for (k, v) in vars {
+            cmd.env(k, v);
+        }
+        let input = pair.master.take_writer()?;
+        let mut reader = pair.master.try_clone_reader()?;
+        let child = pair.slave.spawn_command(cmd).context("start PTY command")?;
+        drop(pair.slave);
+        let (tx, output) = mpsc::sync_channel(32);
+        thread::spawn(move || {
+            let mut buf = [0; 8192];
+            loop {
+                let result = match reader.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(size) => Ok(buf[..size].to_vec()),
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(error) => {
+                        let _ = tx.send(Err(error));
+                        break;
+                    }
+                };
+                if tx.send(result).is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(Self {
+            screen: Screen::new(size, theme),
+            pty: pair.master,
+            input,
+            output,
+            child,
+            last_output: Instant::now(),
+        })
+    }
+
+    pub fn theme(&self) -> Theme {
+        self.screen.theme
+    }
+    pub fn cols(&self) -> u16 {
+        self.screen.size.cols
+    }
+    pub fn rows(&self) -> u16 {
+        self.screen.size.rows
+    }
+    pub fn cell(&self, row: u16, col: u16) -> &Cell {
+        &self.screen.term.grid()[Line(i32::from(row))][Column(col.into())]
+    }
+
+    fn send(&mut self, bytes: &[u8]) -> Result<()> {
+        self.input.write_all(bytes).context("write to PTY")?;
+        self.input.flush().context("flush PTY")
+    }
+
+    fn recv(&mut self, until: Instant) -> Result<bool> {
+        match self
+            .output
+            .recv_timeout(until.saturating_duration_since(Instant::now()))
+        {
+            Ok(Ok(bytes)) => {
+                self.last_output = Instant::now();
+                for reply in self.screen.process(&bytes) {
+                    self.send(reply.as_bytes())?;
+                }
+                Ok(true)
+            }
+            Err(RecvTimeoutError::Timeout) => Ok(false),
+            Ok(Err(err)) if err.raw_os_error() != Some(5) => Err(err).context("read PTY"),
+            _ => bail!("PTY closed (child status: {:?})", self.child.try_wait()?),
+        }
+    }
+
+    pub fn pump_for(&mut self, duration: Duration) -> Result<()> {
+        let until = Instant::now() + duration;
+        while self.recv(until)? {
+            if !duration.is_zero() && Instant::now() >= until {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn plain(&self) -> String {
+        let mut text = String::new();
+        for row in 0..self.rows() {
+            for col in 0..self.cols() {
+                let cell = self.cell(row, col);
+                if !cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                    text.push(if cell.flags.contains(Flags::HIDDEN) {
+                        ' '
+                    } else {
+                        cell.c
+                    });
+                    if let Some(extra) = cell.zerowidth() {
+                        text.extend(extra);
+                    }
+                }
+            }
+            text.push('\n');
+        }
+        text
+    }
+
+    pub fn wait_text(&mut self, text: &str, timeout: Duration) -> Result<()> {
+        let until = Instant::now() + timeout;
+        loop {
+            if self.plain().contains(text) {
+                return Ok(());
+            }
+            if !self.recv(until)? || Instant::now() >= until {
+                break;
+            }
+        }
+        bail!("did not find {text:?} in {timeout:?}")
+    }
+
+    pub fn wait_idle(&mut self, quiet: Duration) -> Result<()> {
+        let start = Instant::now();
+        let end = start + quiet + Duration::from_secs(30);
+        loop {
+            let idle = self.last_output.max(start) + quiet;
+            if !self.recv(idle.min(end))? {
+                ensure!(
+                    Instant::now() >= idle,
+                    "PTY did not become idle for {quiet:?}"
+                );
+                return Ok(());
+            }
+            ensure!(
+                Instant::now() < end,
+                "PTY did not become idle for {quiet:?}"
+            );
+        }
+    }
+
+    pub fn keys(&mut self, keys: &[String]) -> Result<()> {
+        self.pump_for(Duration::ZERO)?;
+        let application = self.screen.term.mode().contains(TermMode::APP_CURSOR);
+        let bytes = keys
+            .iter()
+            .map(|key| key_bytes(key, application))
+            .collect::<Result<Vec<_>>>()?
+            .concat();
+        self.send(&bytes)
+    }
+
+    pub fn paste(&mut self, text: &str) -> Result<()> {
+        self.pump_for(Duration::ZERO)?;
+        if self.screen.term.mode().contains(TermMode::BRACKETED_PASTE) {
+            let text = text.replace('\x1b', "");
+            self.send(format!("\x1b[200~{text}\x1b[201~").as_bytes())
+        } else {
+            self.send(text.replace('\n', "\r").as_bytes())
+        }
+    }
+
+    pub fn mouse(&mut self, op: &str, row: u16, col: u16) -> Result<()> {
+        ensure!(
+            (1..=self.rows()).contains(&row) && (1..=self.cols()).contains(&col),
+            "mouse coordinate is outside the viewport"
+        );
+        self.pump_for(Duration::ZERO)?;
+        let mode = *self.screen.term.mode();
+        ensure!(
+            mode.intersects(TermMode::MOUSE_MODE),
+            "mouse reporting is disabled"
+        );
+        let button = match op {
+            "click" => 0,
+            "wheel-up" => 64,
+            _ => 65,
+        };
+        let pressed = mouse_bytes(mode, button, row, col, false)?;
+        self.send(&pressed)?;
+        if op == "click" {
+            self.send(&mouse_bytes(mode, button, row, col, true)?)?;
+        }
+        Ok(())
+    }
+
+    pub fn resize(&mut self, cols: u16, rows: u16) -> Result<()> {
+        let size = Size::new(cols, rows)?;
+        self.pty.resize(size.pty())?;
+        self.screen.term.resize(size);
+        self.screen.size = size;
+        Ok(())
+    }
+}
+
+impl Drop for Terminal {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn key_bytes(key: &str, application: bool) -> Result<Vec<u8>> {
+    if let Some(text) = key.strip_prefix('\0') {
+        return Ok(text.as_bytes().to_vec());
+    }
+    if let Some(control) = key.strip_prefix("C-") {
+        let bytes = control.as_bytes();
+        ensure!(bytes.len() == 1, "invalid control key {key}");
+        let c = bytes[0].to_ascii_uppercase();
+        return match c {
+            b'@'..=b'_' | b' ' => Ok(vec![c & 31]),
+            b'?' => Ok(vec![127]),
+            _ => bail!("invalid control key {key}"),
+        };
+    }
+    if let Some(meta) = key.strip_prefix("M-") {
+        let mut out = vec![27];
+        out.extend(key_bytes(meta, application)?);
+        return Ok(out);
+    }
+    let mode = if application { 'O' } else { '[' };
+    Ok(match key {
+        "Up" | "Down" | "Right" | "Left" | "Home" | "End" => {
+            let last = match key {
+                "Up" => 'A',
+                "Down" => 'B',
+                "Right" => 'C',
+                "Left" => 'D',
+                "Home" => 'H',
+                _ => 'F',
+            };
+            format!("\x1b{mode}{last}").into_bytes()
+        }
+        _ => match key {
+            "Enter" => "\r",
+            "Esc" => "\x1b",
+            "Tab" => "\t",
+            "BackTab" => "\x1b[Z",
+            "Backspace" => "\x7f",
+            "Delete" => "\x1b[3~",
+            "Insert" => "\x1b[2~",
+            "PageUp" => "\x1b[5~",
+            "PageDown" => "\x1b[6~",
+            "F1" => "\x1bOP",
+            "F2" => "\x1bOQ",
+            "F3" => "\x1bOR",
+            "F4" => "\x1bOS",
+            "F5" => "\x1b[15~",
+            "F6" => "\x1b[17~",
+            "F7" => "\x1b[18~",
+            "F8" => "\x1b[19~",
+            "F9" => "\x1b[20~",
+            "F10" => "\x1b[21~",
+            "F11" => "\x1b[23~",
+            "F12" => "\x1b[24~",
+            _ => key,
+        }
+        .as_bytes()
+        .to_vec(),
+    })
+}
+
+fn mouse_bytes(mode: TermMode, button: u8, row: u16, col: u16, release: bool) -> Result<Vec<u8>> {
+    if mode.contains(TermMode::SGR_MOUSE) {
+        let suffix = if release { 'm' } else { 'M' };
+        return Ok(format!("\x1b[<{button};{col};{row}{suffix}").into_bytes());
+    }
+    let button = if release { 3 } else { button };
+    let mut result = b"\x1b[M".to_vec();
+    result.push(button + 32);
+    for pos in [col, row] {
+        if mode.contains(TermMode::UTF8_MOUSE) {
+            let ch =
+                char::from_u32(u32::from(pos) + 32).context("invalid UTF-8 mouse coordinate")?;
+            result.extend(ch.encode_utf8(&mut [0; 4]).as_bytes());
+        } else {
+            result.push(u8::try_from(pos + 32).context("coordinate exceeds classic mouse range")?);
+        }
+    }
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alacritty_terminal::vte::ansi::Color;
+
+    #[test]
+    fn terminal_queries_survive_split_reads() {
+        let mut screen = Screen::new(Size::new(120, 40).unwrap(), Theme::Light);
+        assert!(screen.process(b"\x1b[3;4H\x1b[").is_empty());
+        assert_eq!(screen.process(b"6n"), ["\x1b[3;4R"]);
+        assert!(screen.process(b"\x1b]11;").is_empty());
+        let results = screen.process(b"?\x07\x1b]10;?\x1b\\\x1b[c\x1b[>c");
+        assert!(results[0].starts_with("\x1b]11;rgb:ffff/ffff/ffff"));
+        assert!(results[1].starts_with("\x1b]10;rgb:0000/0000/0000"));
+        assert!(results[2].starts_with("\x1b[?"));
+        assert!(results[3].starts_with("\x1b[>"));
+    }
+
+    #[test]
+    fn terminal_lays_out_wide_cells_and_keeps_color_and_strike() {
+        let mut screen = Screen::new(Size::new(120, 40).unwrap(), Theme::Dark);
+        screen.process(b"A\x1b[?1049h\x1b[H\x1b[38;2;12;34;56;48;5;217;9m");
+        screen.process("界e\u{301}🙂─".as_bytes());
+        let row = &screen.term.grid()[Line(0)];
+        assert_eq!(row[Column(0)].c, '界');
+        assert!(row[Column(1)].flags.contains(Flags::WIDE_CHAR_SPACER));
+        assert_eq!(row[Column(2)].zerowidth(), Some(&['\u{301}'][..]));
+        assert!(row[Column(4)].flags.contains(Flags::WIDE_CHAR_SPACER));
+        assert_eq!(row[Column(5)].c, '─');
+        assert_eq!(
+            row[Column(0)].fg,
+            Color::Spec(Rgb {
+                r: 12,
+                g: 34,
+                b: 56
+            })
+        );
+        assert_eq!(row[Column(0)].bg, Color::Indexed(217));
+        assert!(row[Column(0)].flags.contains(Flags::STRIKEOUT));
+        screen.process(b"\x1b[?1049l");
+        assert_eq!(screen.term.grid()[Line(0)][Column(0)].c, 'A');
+    }
+
+    #[test]
+    fn encodes_keys_and_mouse_modes() {
+        assert_eq!(key_bytes("Up", true).unwrap(), b"\x1bOA");
+        assert_eq!(key_bytes("C-x", false).unwrap(), b"\x18");
+        assert_eq!(key_bytes("M-x", false).unwrap(), b"\x1bx");
+        assert_eq!(key_bytes("\0Enter", false).unwrap(), b"Enter");
+        assert_eq!(
+            mouse_bytes(TermMode::SGR_MOUSE, 0, 3, 5, true).unwrap(),
+            b"\x1b[<0;5;3m"
+        );
+    }
+}
