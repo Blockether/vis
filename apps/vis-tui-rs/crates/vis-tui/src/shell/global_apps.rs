@@ -51,7 +51,8 @@ impl Runtime {
                 Dialog::Picker(Picker::new(
                     items,
                     PickerOptions {
-                        filter: true,
+                        content_height: true,
+                        enter_label: Some("open".into()),
                         ..PickerOptions::default()
                     },
                 )),
