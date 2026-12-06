@@ -61,8 +61,13 @@ chmod +x "$out/bin/pngpaste" "$out/bin/wl-paste"
 for helper in open xdg-open; do
   cat >"$out/bin/$helper" <<'SH'
 #!/bin/sh
-cmp "$1" "$TUIDIFF_INSPECT_VIDEO" || exit 1
-printf 'video\n' >>"$TUIDIFF_OPEN_LOG"
+if cmp -s "$1" "$TUIDIFF_CLIPBOARD"; then
+  printf 'clipboard\n' >>"$TUIDIFF_OPEN_LOG"
+elif cmp -s "$1" "$TUIDIFF_INSPECT_VIDEO"; then
+  printf 'video\n' >>"$TUIDIFF_OPEN_LOG"
+else
+  exit 1
+fi
 SH
   chmod +x "$out/bin/$helper"
 done
@@ -73,7 +78,7 @@ done
 printf 'pngpaste -\nwl-paste --type image/png\n' >"$out/expected.helpers"
 cmp "$out/expected.helpers" "$out/reference.helpers"
 cmp "$out/expected.helpers" "$out/candidate.helpers"
-printf 'video\n' >"$out/expected.open"
+printf 'clipboard\nvideo\n' >"$out/expected.open"
 cmp "$out/expected.open" "$out/reference.open"
 cmp "$out/expected.open" "$out/candidate.open"
 "$tuidiff" compare "$out/reference" "$out/candidate"
