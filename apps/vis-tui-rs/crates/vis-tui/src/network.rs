@@ -68,6 +68,14 @@ pub enum Feature {
         id: String,
         body: Value,
     },
+    InspectArtifacts {
+        sid: String,
+        request_id: u64,
+    },
+    OpenArtifact {
+        sid: String,
+        row: media::artifact_inspector::Row,
+    },
     OpenTarget(String),
     OpenMedia {
         node: Value,
@@ -102,6 +110,15 @@ pub enum FeatureReply {
         id: String,
         request_id: u64,
         page: Result<Value, String>,
+    },
+    Artifacts {
+        sid: String,
+        request_id: u64,
+        result: Result<Vec<Value>, String>,
+    },
+    ArtifactOpened {
+        sid: String,
+        result: Result<Option<(std::path::PathBuf, bool)>, &'static str>,
     },
     Media(Option<media::MediaMsg>),
 }
@@ -226,6 +243,26 @@ impl Feature {
                     }
                 }
             },
+            Self::InspectArtifacts { sid, request_id } => {
+                let result = client
+                    .session_artifacts(&sid)
+                    .await
+                    .map(|mut rows| {
+                        rows.retain(|row| row["media_type"] != "application/vnd.vis.app+json");
+                        rows
+                    })
+                    .map_err(|_| "Artifact index unavailable".into());
+                FeatureReply::Artifacts {
+                    sid,
+                    request_id,
+                    result,
+                }
+            }
+            Self::OpenArtifact { sid, row } => {
+                let downloads = crate::shell::paths::saved_artifacts_dir();
+                let result = media::open_artifact(client, &sid, &row, downloads).await;
+                FeatureReply::ArtifactOpened { sid, result }
+            }
             Self::OpenTarget(url) => {
                 let cwd = std::env::current_dir().unwrap_or_default();
                 FeatureReply::Written(

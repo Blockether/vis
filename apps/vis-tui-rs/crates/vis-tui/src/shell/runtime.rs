@@ -58,6 +58,8 @@ pub struct Runtime {
     pub background: Background,
     pub background_geometry: Option<agent_team::background::Geometry>,
     pub media: MediaState,
+    pub(super) artifact_request_id: u64,
+    inspector_session: Option<String>,
     pub cell_size: crate::media::terminal_image::Pixels,
     pub native_images: bool,
     pub show_details: bool,
@@ -275,7 +277,9 @@ impl Runtime {
                         input.command = item.id.as_str().map(str::to_owned);
                     }
                     dialogs::Effect::CustomKey { id, key } if id == "help" => self.help_key(key),
-                    dialogs::Effect::CustomKey { id, key } if id == "media" => self.media_key(key),
+                    dialogs::Effect::CustomKey { id, key } if id == "media" => {
+                        input.merge(self.media_key(key))
+                    }
                     dialogs::Effect::Finished { id, .. } if id == "media" => {
                         media::update(&mut self.media, MediaMsg::Close);
                     }
@@ -328,6 +332,15 @@ impl Runtime {
     }
 
     pub fn inspect(&mut self, app: &App) {
+        self.artifact_request_id = self.artifact_request_id.wrapping_add(1);
+        self.show_inspector(app, None);
+    }
+
+    pub(super) fn show_inspector(
+        &mut self,
+        app: &App,
+        artifacts: Option<Result<Vec<serde_json::Value>, String>>,
+    ) {
         let Some(session) = app.active_session() else {
             return;
         };
@@ -336,22 +349,38 @@ impl Runtime {
             .iter()
             .flat_map(|t| t.attachments.iter().cloned())
             .collect();
+        self.inspector_session = artifacts.as_ref().map(|_| session.id.clone());
+        let (produced, error) = match artifacts {
+            Some(Ok(rows)) => (rows, None),
+            Some(Err(message)) => (Vec::new(), Some(message)),
+            None => (Vec::new(), None),
+        };
         media::update(
             &mut self.media,
             MediaMsg::ShowInspector {
                 staged: session.draft.attachments.clone(),
                 sent,
-                produced: Vec::new(),
-                error: None,
+                produced,
+                error,
             },
         );
-        dialogs::update(
-            &mut self.dialogs,
-            DialogsMsg::Open(Modal::new("media", "Attachments", Dialog::Custom)),
-        );
+        let mut modal = Modal::new("media", "Attachments", Dialog::Custom);
+        if self.inspector_session.is_some()
+            && let media::Surface::Inspector(inspector) = &self.media.surface
+        {
+            let area = self.dialogs.area;
+            modal.host.content_width = Some(self.dialogs.metrics.default_width(area.width));
+            modal.host.content_height = Some(
+                inspector
+                    .line_count()
+                    .max(3)
+                    .min(usize::from(area.height.saturating_sub(8).max(3))),
+            );
+        }
+        dialogs::update(&mut self.dialogs, DialogsMsg::Open(modal));
     }
 
-    fn media_key(&mut self, key: Key) {
+    fn media_key(&mut self, key: Key) -> Input {
         let message = match key {
             Key::Up => InspectorMsg::Up,
             Key::Down => InspectorMsg::Down,
@@ -365,17 +394,42 @@ impl Runtime {
                     DialogsMsg::Close(dialogs::DialogResult::Closed),
                 );
                 media::update(&mut self.media, MediaMsg::Close);
-                return;
+                return Input::default();
             }
-            _ => return,
+            Key::Enter if self.inspector_session.is_some() => InspectorMsg::Read,
+            Key::Char {
+                ch: 'o',
+                ctrl: false,
+                alt: false,
+            } if self.inspector_session.is_some() => InspectorMsg::External,
+            _ => return Input::default(),
         };
-        media::update(
+        let height = self.dialogs.top().map_or(1, |modal| {
+            dialogs::measure_dialog(self.dialogs.area, modal.host, self.dialogs.metrics)
+                .content
+                .height
+        });
+        let mut input = Input::default();
+        for effect in media::update(
             &mut self.media,
             MediaMsg::Inspector {
                 msg: message,
-                height: self.painted.footprint.height,
+                height,
             },
-        );
+        ) {
+            dialogs::update(
+                &mut self.dialogs,
+                DialogsMsg::Close(dialogs::DialogResult::Closed),
+            );
+            if let media::Effect::Inspector(media::artifact_inspector::InspectorAction::Open(row)) =
+                effect
+                && row.source == media::artifact_inspector::Source::Produced
+                && let Some(sid) = self.inspector_session.take()
+            {
+                input.requests.push(Feature::OpenArtifact { sid, row });
+            }
+        }
+        input
     }
 
     pub fn apply_transcript(&mut self, sid: &str, msg: TranscriptMsg) -> Input {
@@ -657,7 +711,17 @@ impl Runtime {
                 }
                 None
             }
-            "focus-attachments" | "view-images" | "open-newest-image" => {
+            "focus-attachments" => {
+                if let Some(sid) = sid {
+                    self.artifact_request_id = self.artifact_request_id.wrapping_add(1);
+                    input.requests.push(Feature::InspectArtifacts {
+                        sid: sid.into(),
+                        request_id: self.artifact_request_id,
+                    });
+                }
+                None
+            }
+            "view-images" | "open-newest-image" => {
                 self.inspect(app);
                 None
             }

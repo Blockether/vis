@@ -601,13 +601,7 @@ fn prefix_key(
         }
     }
     if let Some(binding) = c.and_then(|c| state.keymap().lookup(group, c)) {
-        if binding.action == Action::Verb("focus-attachments".to_owned()) {
-            if !state.attachments.is_empty() {
-                state.attachment_focus = Some(0);
-            }
-        } else {
-            effects.push(E::Action(binding.action.clone()));
-        }
+        effects.push(E::Action(binding.action.clone()));
     } else if builtin("extensions")
         && let Some(g) = c.and_then(|c| state.keymap().subgroup(c))
     {
