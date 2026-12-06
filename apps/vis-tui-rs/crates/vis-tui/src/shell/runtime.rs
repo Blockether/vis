@@ -79,6 +79,8 @@ pub struct Runtime {
     pub cell_size: crate::media::terminal_image::Pixels,
     pub(super) inspector_session: Option<String>,
     pub(super) file_picker: Option<super::attachment_keys::FilePicker>,
+    pub(super) artifact_request_id: u64,
+    pub native_images: bool,
     pub show_details: bool,
     pub detail_labels: Vec<(char, super::hit::Region)>,
     pub(super) activity_search: Option<(String, String)>,
@@ -462,7 +464,7 @@ impl Runtime {
                     }
                     dialogs::Effect::CustomKey { id, key } if id == "help" => self.help_key(key),
                     dialogs::Effect::CustomKey { id, key } if id == "media" => {
-                        input.merge(self.media_key(key, now))
+                        input.merge(self.media_key_legacy(key))
                     }
                     dialogs::Effect::RefreshText { id } if id == "task-log" => {
                         input.requests.extend(self.poll_task_log(true));
@@ -538,34 +540,59 @@ impl Runtime {
         }
     }
 
-    pub fn inspect_legacy(&mut self, app: &App) -> Input {
+    pub fn inspect(&mut self, app: &App) -> Input {
         let Some(session) = app.active_session() else {
             return Input::default();
         };
-        self.inspector_sid = Some(session.id.clone());
+        self.artifact_request_id = self.artifact_request_id.wrapping_add(1);
+        Input {
+            requests: vec![Feature::InspectArtifacts {
+                sid: session.id.clone(),
+                request_id: self.artifact_request_id,
+            }],
+            ..Input::default()
+        }
+    }
+
+    pub(super) fn show_inspector(
+        &mut self,
+        app: &App,
+        artifacts: Result<Vec<serde_json::Value>, String>,
+    ) {
+        let Some(session) = app.active_session() else {
+            return;
+        };
         let sent = session
             .turns
             .iter()
             .flat_map(|t| t.attachments.iter().cloned())
             .collect();
+        self.inspector_session = Some(session.id.clone());
+        let (produced, error) = match artifacts {
+            Ok(rows) => (rows, None),
+            Err(message) => (Vec::new(), Some(message)),
+        };
         media::update(
             &mut self.media,
             MediaMsg::ShowInspector {
                 staged: session.draft.attachments.clone(),
                 sent,
-                produced: Vec::new(),
-                error: None,
+                produced,
+                error,
             },
         );
-        dialogs::update(
-            &mut self.dialogs,
-            DialogsMsg::Open(Modal::new("media", "Attachments", Dialog::Custom)),
-        );
-        Input {
-            requests: vec![Feature::SessionArtifacts(session.id.clone())],
-            repaint: true,
-            ..Input::default()
+        let mut modal = Modal::new("media", "Attachments", Dialog::Custom);
+        if let media::Surface::Inspector(inspector) = &self.media.surface {
+            let area = self.dialogs.area;
+            modal.host.content_width = Some(self.dialogs.metrics.default_width(area.width));
+            modal.host.content_height = Some(
+                inspector
+                    .line_count()
+                    .max(3)
+                    .min(usize::from(area.height.saturating_sub(8).max(3))),
+            );
         }
+        dialogs::update(&mut self.dialogs, DialogsMsg::Open(modal));
     }
 
     fn media_key_legacy(&mut self, key: Key) -> Input {
@@ -576,16 +603,16 @@ impl Runtime {
             Key::PageDown => InspectorMsg::PageDown,
             Key::Home => InspectorMsg::Home,
             Key::End => InspectorMsg::End,
-            Key::Enter
+            key @ (Key::Enter
             | Key::Char {
                 ch: 'o',
                 ctrl: false,
                 alt: false,
-            } => {
+            }) => {
                 if let media::Surface::Inspector(inspector) = &self.media.surface
                     && let Some(row) = inspector.rows.get(inspector.selected)
                     && let Some((iteration, index)) = row.mcp_app_locator()
-                    && let Some(sid) = self.inspector_sid.clone()
+                    && let Some(sid) = self.inspector_session.take()
                 {
                     let request = Feature::OpenMcpApp {
                         sid,
@@ -603,7 +630,11 @@ impl Runtime {
                         ..Input::default()
                     };
                 }
-                return Input::default();
+                if matches!(key, Key::Enter) {
+                    InspectorMsg::Read
+                } else {
+                    InspectorMsg::External
+                }
             }
             Key::Escape => {
                 dialogs::update(
@@ -611,6 +642,7 @@ impl Runtime {
                     DialogsMsg::Close(dialogs::DialogResult::Closed),
                 );
                 media::update(&mut self.media, MediaMsg::Close);
+                self.inspector_session = None;
                 return Input {
                     repaint: true,
                     ..Input::default()
@@ -618,17 +650,35 @@ impl Runtime {
             }
             _ => return Input::default(),
         };
-        media::update(
+        let height = self.dialogs.top().map_or(1, |modal| {
+            dialogs::measure_dialog(self.dialogs.area, modal.host, self.dialogs.metrics)
+                .content
+                .height
+        });
+        let mut input = Input {
+            repaint: true,
+            ..Input::default()
+        };
+        for effect in media::update(
             &mut self.media,
             MediaMsg::Inspector {
                 msg: message,
-                height: self.painted.footprint.height,
+                height,
             },
-        );
-        Input {
-            repaint: true,
-            ..Input::default()
+        ) {
+            dialogs::update(
+                &mut self.dialogs,
+                DialogsMsg::Close(dialogs::DialogResult::Closed),
+            );
+            if let media::Effect::Inspector(media::artifact_inspector::InspectorAction::Open(row)) =
+                effect
+                && row.source == media::artifact_inspector::Source::Produced
+                && let Some(sid) = self.inspector_session.take()
+            {
+                input.requests.push(Feature::OpenArtifact { sid, row });
+            }
         }
+        input
     }
 
     pub fn apply_transcript(&mut self, sid: &str, msg: TranscriptMsg) -> Input {
@@ -1016,7 +1066,7 @@ impl Runtime {
                 None
             }
             "pick-file" => return self.pick_attachments(app),
-            "focus-attachments" => return self.inspect(session),
+            "focus-attachments" => return self.inspect(app),
             "view-images" | "open-newest-image" => return self.image_key(session, verb),
             "toggle-zen-mode" => {
                 self.zen = !self.zen;
@@ -1179,6 +1229,33 @@ fn team_open(effects: Vec<agent_team::Effect>) -> Option<String> {
 }
 
 #[cfg(test)]
+mod artifact_tests {
+    use super::*;
+    use crate::network::FeatureReply;
+    use serde_json::json;
+
+    #[test]
+    fn inspector_opens_the_selected_mcp_artifact_via_its_server_locator() {
+        let mut app = App::new(None);
+        app.reduce(Message::Opened(
+            serde_json::from_value(json!({"id":"s", "status":"idle", "agent_name":"Vis", "turn_count":0, "live":false})).unwrap(),
+        ));
+        let mut runtime = Runtime::default();
+        assert!(
+            matches!(runtime.inspect(&app).requests.as_slice(), [Feature::InspectArtifacts { sid, request_id: 1 }] if sid == "s")
+        );
+        runtime.feature_reply(&app, FeatureReply::Artifacts {
+            sid: "s".into(),
+            request_id: 1,
+            result: Ok(vec![json!({"media_type":"application/vnd.vis.mcp-app+json; charset=UTF-8", "filename":"App.json", "iteration_id":"i", "index":4})]),
+        }, 0);
+        assert!(
+            matches!(runtime.media_key_legacy(Key::Enter).requests.as_slice(), [Feature::OpenMcpApp { sid, iteration, index: 4 }] if sid == "s" && iteration == "i")
+        );
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1306,37 +1383,7 @@ mod tests {
         );
         assert!(runtime.transcript["sid"].selection.is_none());
     }
-}
 
-#[cfg(test)]
-mod artifact_tests {
-    use super::*;
-    use crate::network::FeatureReply;
-    use serde_json::json;
-
-    #[test]
-    fn inspector_opens_the_selected_mcp_artifact_via_its_server_locator() {
-        let mut app = App::new(None);
-        app.reduce(Message::Opened(
-            serde_json::from_value(json!({"id":"s", "status":"idle", "agent_name":"Vis", "turn_count":0, "live":false})).unwrap(),
-        ));
-        let mut runtime = Runtime::default();
-        assert!(
-            matches!(runtime.inspect_legacy(&app).requests.as_slice(), [Feature::SessionArtifacts(sid)] if sid == "s")
-        );
-        runtime.feature_reply(&app, FeatureReply::SessionArtifacts {
-            sid: "s".into(),
-            result: Ok(vec![json!({"media_type":"application/vnd.vis.mcp-app+json; charset=UTF-8", "filename":"App.json", "iteration_id":"i", "index":4})]),
-        }, 0);
-        assert!(
-            matches!(runtime.media_key_legacy(Key::Enter).requests.as_slice(), [Feature::OpenMcpApp { sid, iteration, index: 4 }] if sid == "s" && iteration == "i")
-        );
-    }
-}
-
-#[cfg(test)]
-mod background_tests {
-    use super::*;
     use serde_json::json;
     use vis_tui_wire::{events::Signal, model::Session};
 

@@ -242,7 +242,7 @@ impl Runtime {
 }
 
 impl Runtime {
-    pub(super) fn inspect(&self, session: Option<&SessionState>) -> Input {
+    pub(super) fn inspect_picture_session(&self, session: Option<&SessionState>) -> Input {
         Input {
             requests: session
                 .map(|session| Feature::AttachmentIndex(session.id.clone()))
@@ -252,7 +252,7 @@ impl Runtime {
         }
     }
 
-    pub(super) fn show_inspector(
+    pub(super) fn show_picture_inspector(
         &mut self,
         app: &App,
         sid: &str,

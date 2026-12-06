@@ -127,12 +127,15 @@ pub enum Feature {
         body: Value,
         receipt: Option<(u64, bool)>,
     },
+    InspectArtifacts {
+        sid: String,
+        request_id: u64,
+    },
     AttachmentPicker {
         sid: String,
         workspace: std::path::PathBuf,
     },
     StageAttachments(super::shell::attachments::Stage),
-    SessionArtifacts(String),
     OpenMcpApp {
         sid: String,
         iteration: String,
@@ -258,9 +261,14 @@ pub enum FeatureReply {
         receipt: Option<(u64, bool)>,
         outcome: Value,
     },
-    SessionArtifacts {
+    Artifacts {
         sid: String,
+        request_id: u64,
         result: Result<Vec<Value>, String>,
+    },
+    ArtifactOpened {
+        sid: String,
+        result: Result<Option<(std::path::PathBuf, bool)>, &'static str>,
     },
     AttachmentPicker(String, Option<super::shell::attachments::PickerSession>),
     StagedAttachments(String, crate::composer::attachments::Admission),
@@ -298,16 +306,6 @@ impl Feature {
             Self::PickFiles { sid, root } => {
                 let result = crate::shell::attachment_keys::load(client, &sid, root).await;
                 FeatureReply::FilePicker { sid, result }
-            }
-            Self::OpenArtifact { sid, row } => {
-                let result = match media::materialize_artifact(client, &sid, &row, None).await {
-                    Ok(path) => media::external_opener::open_local(&path, false)
-                        .await
-                        .map(|_| Value::Null)
-                        .map_err(|_| "Cannot open the artifact.".into()),
-                    Err(_) => Err("Cannot read the artifact.".into()),
-                };
-                FeatureReply::Written(result)
             }
             Self::LoadSavedPicture(request) => {
                 let sid = request.session.clone();
@@ -565,6 +563,26 @@ impl Feature {
                     }
                 }
             },
+            Self::InspectArtifacts { sid, request_id } => {
+                let result = client
+                    .session_artifacts(&sid)
+                    .await
+                    .map(|mut rows| {
+                        rows.retain(|row| row["media_type"] != "application/vnd.vis.app+json");
+                        rows
+                    })
+                    .map_err(|_| "Artifact index unavailable".into());
+                FeatureReply::Artifacts {
+                    sid,
+                    request_id,
+                    result,
+                }
+            }
+            Self::OpenArtifact { sid, row } => {
+                let downloads = crate::shell::paths::saved_artifacts_dir();
+                let result = media::open_artifact(client, &sid, &row, downloads).await;
+                FeatureReply::ArtifactOpened { sid, result }
+            }
             Self::AttachmentPicker { sid, workspace } => {
                 let picker = match client.capabilities().await {
                     Ok(capabilities) => {
@@ -598,10 +616,6 @@ impl Feature {
                     .unwrap_or_default();
                 FeatureReply::StagedAttachments(sid, admission)
             }
-            Self::SessionArtifacts(sid) => FeatureReply::SessionArtifacts {
-                result: client.session_artifacts(&sid).await.map_err(error),
-                sid,
-            },
             Self::ReorderProjectSession { id, delta } => {
                 let reordered = client.reorder_project_session(&id, delta).await;
                 if reordered {
@@ -1217,6 +1231,50 @@ async fn read_or_write(
     }
 }
 
+async fn retry_cancel<F: Future<Output = Result<Value, Error>>>(
+    mut send: impl FnMut() -> F,
+) -> Result<Value, Error> {
+    for delay in [200, 400] {
+        match send().await {
+            Err(Error::Transport { .. }) => tokio::time::sleep(Duration::from_millis(delay)).await,
+            result => return cancel_response(result),
+        }
+    }
+    cancel_response(send().await)
+}
+
+fn cancel_response(result: Result<Value, Error>) -> Result<Value, Error> {
+    match result {
+        Err(Error::Status { code, .. }) => {
+            Ok(json!({"cancel_error": code.unwrap_or_else(|| "gateway-error".into())}))
+        }
+        Err(Error::Transport { .. }) => Ok(json!({"cancel_error": "gateway-unreachable"})),
+        result => result,
+    }
+}
+
+async fn read_fleet_app(client: &Client, id: &str, held: Option<&Value>) -> Option<Value> {
+    if let Some(held) = held.filter(|held| held["is_summary"] != true) {
+        let answer = client
+            .app_read(None, id, Some(held["seq"].as_i64().unwrap_or_default()))
+            .await
+            .ok()?;
+        if let Some(patches) = answer["patches"].as_array() {
+            if let Ok(view) = crate::live_views::model::caught_up(held, patches) {
+                return Some(view);
+            }
+        } else {
+            return answer.get("view").cloned();
+        }
+    }
+    client
+        .app_read(None, id, None)
+        .await
+        .ok()?
+        .get("view")
+        .cloned()
+}
+
 #[cfg(test)]
 mod launch_tests {
     use super::*;
@@ -1265,47 +1323,4 @@ mod launch_tests {
         assert_eq!(recent_session(&rows), Some("historical"));
         assert_eq!(recent_session(&rows[..1]), None);
     }
-}
-async fn retry_cancel<F: Future<Output = Result<Value, Error>>>(
-    mut send: impl FnMut() -> F,
-) -> Result<Value, Error> {
-    for delay in [200, 400] {
-        match send().await {
-            Err(Error::Transport { .. }) => tokio::time::sleep(Duration::from_millis(delay)).await,
-            result => return cancel_response(result),
-        }
-    }
-    cancel_response(send().await)
-}
-
-fn cancel_response(result: Result<Value, Error>) -> Result<Value, Error> {
-    match result {
-        Err(Error::Status { code, .. }) => {
-            Ok(json!({"cancel_error": code.unwrap_or_else(|| "gateway-error".into())}))
-        }
-        Err(Error::Transport { .. }) => Ok(json!({"cancel_error": "gateway-unreachable"})),
-        result => result,
-    }
-}
-
-async fn read_fleet_app(client: &Client, id: &str, held: Option<&Value>) -> Option<Value> {
-    if let Some(held) = held.filter(|held| held["is_summary"] != true) {
-        let answer = client
-            .app_read(None, id, Some(held["seq"].as_i64().unwrap_or_default()))
-            .await
-            .ok()?;
-        if let Some(patches) = answer["patches"].as_array() {
-            if let Ok(view) = crate::live_views::model::caught_up(held, patches) {
-                return Some(view);
-            }
-        } else {
-            return answer.get("view").cloned();
-        }
-    }
-    client
-        .app_read(None, id, None)
-        .await
-        .ok()?
-        .get("view")
-        .cloned()
 }

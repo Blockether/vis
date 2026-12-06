@@ -9,6 +9,7 @@ pub enum InputEvent {
     Terminal(Event),
     Wheel(MouseEvent, i32),
     Scheme(Report),
+    Width(super::width::Report),
     Window(u8, crate::media::terminal_image::Pixels),
 }
 
@@ -73,6 +74,10 @@ mod unix {
                 decoder: Decoder::default(),
                 pending: VecDeque::new(),
             })
+        }
+
+        pub fn width_reports(&mut self, enabled: bool) {
+            self.decoder.width_reports = enabled;
         }
 
         pub fn prepend(&mut self, mut events: VecDeque<InputEvent>) {
@@ -200,6 +205,7 @@ mod unix {
         output: VecDeque<InputEvent>,
         paste: bool,
         discard_paste: bool,
+        width_reports: bool,
         mouse_button: Option<MouseButton>,
     }
 
@@ -228,7 +234,12 @@ mod unix {
                     self.paste = true;
                     PASTE_START.len()
                 } else {
-                    let (n, event) = decode(buf, flush_escape, &mut self.mouse_button);
+                    let (n, event) = decode(
+                        buf,
+                        flush_escape,
+                        self.width_reports,
+                        &mut self.mouse_button,
+                    );
                     if let Some(event) = event {
                         self.output.push_back(event);
                     }
@@ -246,6 +257,7 @@ mod unix {
     fn decode(
         b: &[u8],
         flush_escape: bool,
+        width_reports: bool,
         mouse: &mut Option<MouseButton>,
     ) -> (usize, Option<InputEvent>) {
         let event = |e| Some(InputEvent::Terminal(e));
@@ -276,10 +288,16 @@ mod unix {
                 let Some(end) = end else {
                     return (if b.len() > SEQUENCE_LIMIT { b.len() } else { 0 }, None);
                 };
-                let report = std::str::from_utf8(&b[..end])
-                    .ok()
-                    .and_then(system::terminal_report);
-                (end, report.map(InputEvent::Scheme))
+                let sequence = std::str::from_utf8(&b[..end]).unwrap_or_default();
+                let report = system::terminal_report(sequence)
+                    .map(InputEvent::Scheme)
+                    .or_else(|| {
+                        width_reports
+                            .then(|| super::super::width::identity_report(sequence))
+                            .flatten()
+                            .map(InputEvent::Width)
+                    });
+                (end, report)
             }
             b'[' | b'O' => {
                 let Some(end) = b[2..]
@@ -293,6 +311,12 @@ mod unix {
                 let e = system::terminal_report(sequence)
                     .map(InputEvent::Scheme)
                     .or_else(|| window_report(sequence))
+                    .or_else(|| {
+                        width_reports
+                            .then(|| super::super::width::width_report(sequence))
+                            .flatten()
+                            .map(InputEvent::Width)
+                    })
                     .or_else(|| csi(&sequence[2..], mouse).and_then(event));
                 (end + 1, e)
             }
@@ -748,6 +772,7 @@ impl Input {
     pub fn new() -> io::Result<Self> {
         Ok(Self(crossterm::event::EventStream::new(), VecDeque::new()))
     }
+    pub fn width_reports(&mut self, _enabled: bool) {}
     pub fn prepend(&mut self, queued: VecDeque<InputEvent>) {
         self.1 = queued;
     }

@@ -8,6 +8,8 @@ mod clipboard;
 pub use clipboard::clipboard_png;
 #[path = "media/external_opener.rs"]
 pub mod external_opener;
+#[path = "media/native.rs"]
+pub mod native;
 #[path = "media/picture.rs"]
 pub mod picture;
 #[path = "media/saved_picture.rs"]
@@ -236,6 +238,85 @@ pub async fn download(
     drop(stream);
     tmp.persist_noclobber(&target)?;
     Ok(target)
+}
+
+/// Return the path and reveal status for a saved artifact.
+pub async fn open_artifact(
+    client: &Client,
+    sid: &str,
+    row: &artifact_inspector::Row,
+    downloads: PathBuf,
+) -> Result<Option<(PathBuf, bool)>, &'static str> {
+    let reveal = file_manager_artifact(&row.media_type, &row.filename);
+    let failed = "Artifact could not be opened.";
+    if let Some(path) = row.local_reference(client.target().is_local()) {
+        external_opener::open_local(path, reveal)
+            .await
+            .map_err(|_| failed)?;
+        return Ok(None);
+    }
+    let missing = "Artifact bytes are unavailable.";
+    let attachment = row.attachment(sid).ok_or(missing)?;
+    let name = row.filename.rsplit(['/', '\\']).next().unwrap_or_default();
+    let name = if name.trim().is_empty() || matches!(name, "." | "..") || name.contains(':') {
+        "artifact.bin"
+    } else {
+        name
+    };
+    let directory = if reveal {
+        tokio::fs::create_dir_all(&downloads)
+            .await
+            .map_err(|_| failed)?;
+        tempfile::Builder::new()
+            .prefix("artifact-")
+            .tempdir_in(downloads)
+    } else {
+        tempfile::Builder::new().prefix("vis-artifact-").tempdir()
+    }
+    .map_err(|_| failed)?;
+    let path = download(client, &attachment, directory.path().join(name), None)
+        .await
+        .map_err(|_| missing)?;
+    // Keep the file after the opener returns. The viewer can read it later.
+    let _ = directory.keep();
+    let opened = external_opener::open_local(&path, reveal).await.is_ok();
+    if reveal {
+        Ok(Some((path, opened)))
+    } else if opened {
+        Ok(None)
+    } else {
+        Err(failed)
+    }
+}
+
+fn file_manager_artifact(media_type: &str, filename: &str) -> bool {
+    let mime = media_type
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    matches!(
+        mime.as_str(),
+        "application/zip"
+            | "application/x-zip-compressed"
+            | "application/x-zip"
+            | "application/gzip"
+            | "application/x-gzip"
+            | "application/x-tar"
+            | "application/x-7z-compressed"
+            | "application/vnd.rar"
+            | "application/x-rar-compressed"
+            | "application/x-bzip2"
+            | "application/x-xz"
+            | "application/zstd"
+            | "application/octet-stream"
+    ) || filename.rsplit_once('.').is_some_and(|(_, ext)| {
+        matches!(
+            ext.to_ascii_lowercase().as_str(),
+            "zip" | "gz" | "tgz" | "tar" | "7z" | "rar" | "bz2" | "tbz2" | "xz" | "txz" | "zst"
+        )
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

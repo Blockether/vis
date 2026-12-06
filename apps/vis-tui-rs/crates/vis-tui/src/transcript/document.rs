@@ -65,6 +65,7 @@ impl Document {
         cols: usize,
         folds: &Disclosure,
         answer_band: bool,
+        native: bool,
     ) {
         let mut cached: BTreeMap<_, _> = old
             .iter()
@@ -90,10 +91,10 @@ impl Document {
                     *stored = progress.clone();
                     rows
                 } else {
-                    bubble::layout(bubble, cols - 4, folds, answer_band).into()
+                    bubble::layout(bubble, cols - 4, folds, answer_band, native).into()
                 }
             } else {
-                bubble::layout(bubble, cols - 4, folds, answer_band).into()
+                bubble::layout(bubble, cols - 4, folds, answer_band, native).into()
             };
             self.len += rows.len();
             self.chunks.push(rows);
@@ -127,7 +128,7 @@ mod tests {
         let mut document = Document::default();
         let folds = Disclosure::default();
         let before = [Bubble::assistant("a", "one"), Bubble::assistant("b", "two")];
-        document.rebuild(&[], &before, 40, &folds, false);
+        document.rebuild(&[], &before, 40, &folds, false, false);
         let older = Arc::clone(&document.chunks[0]);
         let current = Arc::clone(&document.chunks[1]);
         let after = [
@@ -135,7 +136,7 @@ mod tests {
             before[0].clone(),
             Bubble::assistant("b", "two three"),
         ];
-        document.rebuild(&before, &after, 40, &folds, false);
+        document.rebuild(&before, &after, 40, &folds, false, false);
         assert!(Arc::ptr_eq(&older, &document.chunks[1]));
         assert!(!Arc::ptr_eq(&current, &document.chunks[2]));
         let offset = document.start(2).unwrap();

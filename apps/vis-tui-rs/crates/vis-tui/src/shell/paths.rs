@@ -57,6 +57,22 @@ pub fn abbreviate_home<'a>(path: &'a str, home: &Path) -> Cow<'a, str> {
     Cow::Borrowed(path)
 }
 
+pub(super) fn user_home() -> PathBuf {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .unwrap_or_default()
+        .into()
+}
+
+pub(crate) fn saved_artifacts_dir() -> PathBuf {
+    let home = user_home();
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|value| !value.is_empty())
+        .map_or_else(|| home.join(".config"), PathBuf::from);
+    let dirs = std::fs::read_to_string(config.join("user-dirs.dirs")).ok();
+    downloads_dir(&home, dirs.as_deref()).join("Vis Artifacts")
+}
+
 pub fn downloads_dir(home: &Path, user_dirs: Option<&str>) -> PathBuf {
     if let Some(user_dirs) = user_dirs {
         for line in user_dirs.lines() {

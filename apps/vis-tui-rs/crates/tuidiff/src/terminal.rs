@@ -58,6 +58,8 @@ impl FromStr for Theme {
 struct Size {
     cols: u16,
     rows: u16,
+    cell_width: u16,
+    cell_height: u16,
 }
 
 impl Size {
@@ -67,15 +69,30 @@ impl Size {
             (2..=1024).contains(&cols) && (1..=1024).contains(&rows),
             "size must be 2..1024 columns and 1..1024 rows"
         );
-        Ok(Self { cols, rows })
+        Ok(Self {
+            cols,
+            rows,
+            cell_width: 8,
+            cell_height: 16,
+        })
+    }
+
+    fn cell_pixels(mut self, width: u16, height: u16) -> Result<Self> {
+        ensure!(
+            (1..=63).contains(&width) && (1..=63).contains(&height),
+            "cell size must be 1..63 pixels"
+        );
+        self.cell_width = width;
+        self.cell_height = height;
+        Ok(self)
     }
 
     fn pty(self) -> PtySize {
         PtySize {
             rows: self.rows,
             cols: self.cols,
-            pixel_width: 8 * self.cols,
-            pixel_height: 16 * self.rows,
+            pixel_width: self.cell_width * self.cols,
+            pixel_height: self.cell_height * self.rows,
         }
     }
 }
@@ -106,6 +123,7 @@ struct Screen {
     events: Receiver<Event>,
     size: Size,
     theme: Theme,
+    default_colors: bool,
 }
 
 impl Screen {
@@ -125,6 +143,7 @@ impl Screen {
             events,
             size,
             theme,
+            default_colors: true,
         }
     }
 
@@ -134,14 +153,15 @@ impl Screen {
         while let Ok(event) = self.events.try_recv() {
             let reply = match event {
                 Event::PtyWrite(reply) => Some(reply),
-                Event::ColorRequest(index, reply) => self.term.colors()[index]
+                Event::ColorRequest(index, reply) if self.default_colors => self.term.colors()
+                    [index]
                     .or_else(|| self.theme.color(index))
                     .map(|rgb| reply(rgb)),
                 Event::TextAreaSizeRequest(reply) => Some(reply(WindowSize {
                     num_lines: self.size.rows,
                     num_cols: self.size.cols,
-                    cell_width: 8,
-                    cell_height: 16,
+                    cell_width: self.size.cell_width,
+                    cell_height: self.size.cell_height,
                 })),
                 _ => None,
             };
@@ -171,7 +191,11 @@ impl Terminal {
         vars: &[(&str, &str)],
         cwd: Option<&Path>,
     ) -> Result<Self> {
-        let size = Size::new(cols, rows)?;
+        let mut size = Size::new(cols, rows)?;
+        if let Ok(pixels) = std::env::var("TUIDIFF_CELL_PIXELS") {
+            let (width, height) = pixels.split_once('x').context("expected cell pixels WxH")?;
+            size = size.cell_pixels(width.parse()?, height.parse()?)?;
+        }
         let pair = native_pty_system().openpty(size.pty())?;
         let mut cmd = CommandBuilder::new(&command[0]);
         cmd.args(&command[1..]);
@@ -205,8 +229,10 @@ impl Terminal {
                 }
             }
         });
+        let mut screen = Screen::new(size, theme);
+        screen.default_colors = std::env::var_os("TUIDIFF_NO_COLOR_REPLY").is_none();
         Ok(Self {
-            screen: Screen::new(size, theme),
+            screen,
             pty: pair.master,
             input,
             output,
@@ -417,7 +443,8 @@ impl Terminal {
     }
 
     pub fn resize(&mut self, cols: u16, rows: u16) -> Result<()> {
-        let size = Size::new(cols, rows)?;
+        let size = Size::new(cols, rows)?
+            .cell_pixels(self.screen.size.cell_width, self.screen.size.cell_height)?;
         self.pty.resize(size.pty())?;
         self.screen.term.resize(size);
         self.screen.size = size;
