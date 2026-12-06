@@ -13,7 +13,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicU8, Ordering},
     },
 };
 use vis_tui_wire::{
@@ -60,7 +60,11 @@ struct ColdViews {
 
 /// Shared with the queued request so proof can retire a read before it starts.
 #[derive(Clone, Debug, Default)]
-pub struct ReadPermit(Arc<AtomicBool>);
+pub struct ReadPermit(Arc<AtomicU8>);
+
+const READ_QUEUED: u8 = 0;
+const READ_DISPATCHED: u8 = 1;
+const READ_CANCELLED: u8 = 2;
 
 impl PartialEq for ReadPermit {
     fn eq(&self, other: &Self) -> bool {
@@ -72,12 +76,29 @@ impl Eq for ReadPermit {}
 
 impl ReadPermit {
     pub(crate) fn needed(&self) -> bool {
-        !self.0.load(Ordering::Acquire)
+        self.0.load(Ordering::Acquire) != READ_CANCELLED
     }
 
-    fn cancel(&self) {
-        self.0.store(true, Ordering::Release);
+    pub(crate) fn begin_dispatch(&self) -> bool {
+        self.0
+            .compare_exchange(
+                READ_QUEUED,
+                READ_DISPATCHED,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_ok()
     }
+
+    fn cancel(&self) -> bool {
+        self.0.swap(READ_CANCELLED, Ordering::AcqRel) == READ_QUEUED
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct ViewRead {
+    permit: ReadPermit,
+    gaps: Vec<(u64, u64)>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -109,7 +130,19 @@ impl RepairBaseline {
 struct PendingTerminal {
     turn: Turn,
     generation: u64,
-    deadline: u64,
+    proof: TerminalProof,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum TerminalProof {
+    Event {
+        deadline: u64,
+    },
+    Missing {
+        attempts: u8,
+        attempted_at: Option<Stamp>,
+        in_flight: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -186,7 +219,7 @@ pub struct SessionState {
     cold_remaining: u8,
     cold_views: ColdViews,
     trace_reads: BTreeSet<String>,
-    view_reads: BTreeMap<String, ReadPermit>,
+    view_reads: BTreeMap<String, ViewRead>,
     stamp: Option<Stamp>,
     attach_epoch: Option<String>,
     cold_pending: bool,
@@ -907,7 +940,11 @@ impl SessionState {
                 self.pending.push_back(PendingTerminal {
                     turn: ended,
                     generation,
-                    deadline: u64::MAX,
+                    proof: TerminalProof::Missing {
+                        attempts: 1,
+                        attempted_at: self.stamp,
+                        in_flight: true,
+                    },
                 });
                 self.send(
                     out,
@@ -971,6 +1008,7 @@ impl SessionState {
             self.refresh_extensions(out);
             self.request_repair(false, out);
         } else {
+            self.retry_missed_terminals(out);
             if let Ok(seq) = u64::try_from(self.cursor) {
                 self.recover_held_turns(seq, out);
             }
@@ -1310,15 +1348,22 @@ impl SessionState {
             .gaps
             .values()
             .any(|gap| gap.view.as_deref() == Some(id))
-            && let Some(permit) = self.view_reads.remove(id)
+            && let Some(read) = self.view_reads.remove(id)
         {
-            permit.cancel();
+            read.permit.cancel();
         }
     }
 
     fn cancel_view_reads(&mut self) {
-        for permit in std::mem::take(&mut self.view_reads).values() {
-            permit.cancel();
+        for read in std::mem::take(&mut self.view_reads).into_values() {
+            // A queued effect can be cancelled without spending a read attempt.
+            if read.permit.cancel() {
+                for key in read.gaps {
+                    if let Some(gap) = self.gaps.get_mut(&key) {
+                        gap.tries -= 1;
+                    }
+                }
+            }
         }
     }
 
@@ -1328,19 +1373,25 @@ impl SessionState {
             return;
         }
         let epoch = self.gap_epoch;
-        let mut needed = false;
-        for (&(at_epoch, seq), gap) in &mut self.gaps {
+        let mut charged = Vec::new();
+        for (&key @ (at_epoch, seq), gap) in &mut self.gaps {
             if gap.view.as_deref() == Some(id)
                 && (at_epoch != epoch || seq <= through)
                 && gap.tries < REPAIR_TURN_ATTEMPTS
             {
                 gap.tries += 1;
-                needed = true;
+                charged.push(key);
             }
         }
-        if needed {
+        if !charged.is_empty() {
             let permit = ReadPermit::default();
-            self.view_reads.insert(id.into(), permit.clone());
+            self.view_reads.insert(
+                id.into(),
+                ViewRead {
+                    permit: permit.clone(),
+                    gaps: charged,
+                },
+            );
             self.send(
                 out,
                 SessionRequest::RecoverView {
@@ -1351,6 +1402,44 @@ impl SessionState {
                     permit,
                 },
             );
+        }
+    }
+
+    fn retry_missed_terminals(&mut self, out: &mut Update) {
+        if self.automatic_recovery || self.attach_not_live {
+            return;
+        }
+        let stamp = self.stamp;
+        let requests = self
+            .pending
+            .iter_mut()
+            .filter_map(|pending| {
+                let TerminalProof::Missing {
+                    attempts,
+                    attempted_at,
+                    in_flight,
+                } = &mut pending.proof
+                else {
+                    return None;
+                };
+                if *in_flight || *attempted_at == stamp || *attempts >= REPAIR_TURN_ATTEMPTS {
+                    return None;
+                }
+                let turn_id = pending.turn.id.clone()?;
+                *in_flight = true;
+                *attempted_at = stamp;
+                *attempts += 1;
+                Some(SessionRequest::Turn {
+                    turn_id,
+                    purpose: TurnRead::Terminal {
+                        generation: pending.generation,
+                    },
+                })
+            })
+            .take(REPAIR_TURN_LIMIT)
+            .collect::<Vec<_>>();
+        for request in requests {
+            self.send(out, request);
         }
     }
 
@@ -1454,7 +1543,9 @@ impl SessionState {
                 self.pending.push_back(PendingTerminal {
                     turn: settled,
                     generation,
-                    deadline: now.saturating_add(TERMINAL_GRACE_MS),
+                    proof: TerminalProof::Event {
+                        deadline: now.saturating_add(TERMINAL_GRACE_MS),
+                    },
                 });
                 self.send(
                     out,
@@ -1667,7 +1758,10 @@ impl SessionState {
                 .iter()
                 .position(|p| p.turn.matches(id, client_id))
             {
-                if older || id.is_none() || self.pending[index].deadline != u64::MAX {
+                if older
+                    || id.is_none()
+                    || !matches!(self.pending[index].proof, TerminalProof::Missing { .. })
+                {
                     continue;
                 }
                 // A replacement snapshot moves the prior running turn out of the
@@ -1847,6 +1941,7 @@ impl SessionState {
     fn finish_cold_baseline(&mut self, out: &mut Update) {
         self.cold_pending = false;
         self.cold_missed_turn = None;
+        self.retry_missed_terminals(out);
         if let Some(seq) = self.cold_seq.take() {
             self.recover_held_turns(seq, out);
             let views = self
@@ -1963,7 +2058,10 @@ impl SessionState {
         });
         self.pending
             .iter()
-            .map(|pending| pending.deadline)
+            .filter_map(|pending| match pending.proof {
+                TerminalProof::Event { deadline } => Some(deadline),
+                TerminalProof::Missing { .. } => None,
+            })
             .chain(turn)
             .chain(self.repair_deadline())
             .chain(self.limits_deadline(now).map(|(_, at)| at))
@@ -1987,7 +2085,8 @@ impl SessionState {
         }
         let mut i = 0;
         while i < self.pending.len() {
-            if now >= self.pending[i].deadline {
+            if matches!(self.pending[i].proof, TerminalProof::Event { deadline } if now >= deadline)
+            {
                 let pending = self.pending.remove(i).unwrap();
                 self.commit_live_turn(pending.turn, out);
                 out.repaint = true;
@@ -2224,7 +2323,9 @@ impl SessionState {
                 through,
                 permit,
             } => {
-                if self.stamp != Some(stamp) || self.view_reads.get(&id) != Some(&permit) {
+                if self.stamp != Some(stamp)
+                    || self.view_reads.get(&id).map(|read| &read.permit) != Some(&permit)
+                {
                     return;
                 }
                 self.view_reads.remove(&id);
@@ -2574,6 +2675,15 @@ impl SessionState {
             out.repaint = true;
             return;
         }
+        if let TurnRead::Terminal { generation } = purpose
+            && let Some(pending) = self
+                .pending
+                .iter_mut()
+                .find(|p| p.generation == generation && p.turn.id.as_deref() == Some(id))
+            && let TerminalProof::Missing { in_flight, .. } = &mut pending.proof
+        {
+            *in_flight = false;
+        }
         let Ok(data) = result else {
             if matches!(purpose, TurnRead::Earlier { generation, before } if self.earlier_before == Some(before) && self.active_turn.as_ref().is_some_and(|a| a.generation == generation))
             {
@@ -2656,6 +2766,9 @@ impl SessionState {
                     return;
                 };
                 let row = Turn::from_wire(&data, status);
+                if row.id.as_deref() != Some(id) {
+                    return;
+                }
                 let was_blocked = self.resume_blocked();
                 self.prove_turn(&data, status, true);
                 if let Some(index) = self

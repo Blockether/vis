@@ -502,5 +502,118 @@ fn cold_history_settles_pending_turn_without_touching_new_active_turn() {
     assert_eq!(rows[1].content[0]["markdown"], "Stored answer");
 }
 
+fn missed_terminal_read(out: &Update) -> Option<SessionRequest> {
+    out.effects.iter().find_map(|effect| match effect {
+        Effect::Session {
+            request:
+                r @ SessionRequest::Turn {
+                    turn_id,
+                    purpose: TurnRead::Terminal { .. },
+                },
+            ..
+        } if turn_id == "t" => Some(r.clone()),
+        _ => None,
+    })
+}
+
+#[test]
+fn off_window_pending_turn_retries_only_on_explicit_attach() {
+    let mut app = open();
+    attached(&mut app);
+    push(
+        &mut app,
+        json!({"type":"turn.started","turn_id":"t","seq":6,"request":"Work"}),
+        120,
+    );
+    app.reduce(Message::StreamDisconnected);
+    let running = |seq| json!({"epoch":"same","seq":seq,"reset":true,"turn":{"turn_id":"new","iteration":1,"frames":[{"type":"turn.started","turn_id":"new","seq":seq,"request":"New question"}]}});
+    let tail = baseline(json!([{"turn_id":"tail","status":"completed"}]));
+    let first = snapshot(&mut app, 2, running(9));
+    reply(
+        &mut app,
+        missed_terminal_read(&first).unwrap(),
+        Err("500".into()),
+        901,
+    );
+    reply(&mut app, repair(&first), Ok(tail.clone()), 902);
+    assert!(missed_terminal_read(&app.reduce(Message::Tick(60_000))).is_none());
+    let auto = attach_snapshot(&mut app, 3, running(10), true);
+    assert!(missed_terminal_read(&auto).is_none());
+    let after = reply(&mut app, repair(&auto), Ok(tail.clone()), 60100);
+    assert!(missed_terminal_read(&after).is_none());
+    let restored = json!({"turn_id":"t","status":"completed","content":[{"type":"prose","markdown":"Stored answer"}]});
+    let next = snapshot(&mut app, 4, running(11));
+    let after = reply(&mut app, repair(&next), Ok(tail), 60110);
+    let retry = missed_terminal_read(&next)
+        .or_else(|| missed_terminal_read(&after))
+        .expect("explicit attach retries a failed off-window read");
+    reply(&mut app, retry, Ok(restored), 60111);
+    let s = session(&app);
+    assert_eq!(
+        s.active_turn.as_ref().unwrap().turn.id.as_deref(),
+        Some("new")
+    );
+    let turns = s.transcript_turns();
+    let prior = turns
+        .iter()
+        .find(|row| row.id.as_deref() == Some("t"))
+        .unwrap();
+    assert_eq!(prior.status, TurnStatus::Completed);
+    assert_eq!(prior.content[0]["markdown"], "Stored answer");
+}
+
+#[test]
+fn cancelling_unsent_view_reads_does_not_spend_the_read_budget() {
+    let mut app = open();
+    attached(&mut app);
+    let mut out = view_mark(&mut app, 6);
+    for i in 0..3 {
+        let SessionRequest::RecoverView { permit, .. } =
+            recover_view(&out).expect("scheduled View read")
+        else {
+            unreachable!()
+        };
+        app.reduce(Message::ClosedSession);
+        assert!(!permit.needed()); // This effect never reached the HTTP worker.
+        out = reopen_with_summary(&mut app, i);
+    }
+    let fresh = recover_view(&out).expect("unused attempts after three closes");
+    let out = reply(
+        &mut app,
+        fresh,
+        Ok(json!({"view":{"id":"v","seq":2,"nodes":[]}})),
+        900,
+    );
+    assert!(status(&out, ResumeStatus::Ready));
+    assert!(session(&app).views.live.contains_key("v"));
+}
+
+#[test]
+fn cancelling_dispatched_view_reads_spends_the_read_budget() {
+    let mut app = open();
+    attached(&mut app);
+    let mut out = view_mark(&mut app, 6);
+    for i in 0..3 {
+        let SessionRequest::RecoverView { permit, .. } =
+            recover_view(&out).expect("scheduled View read")
+        else {
+            unreachable!()
+        };
+        assert!(permit.begin_dispatch());
+        app.reduce(Message::ClosedSession);
+        assert!(!permit.needed());
+        out = reopen_with_summary(&mut app, i);
+    }
+    assert!(recover_view(&out).is_none());
+}
+
+fn reopen_with_summary(app: &mut App, i: u64) -> Update {
+    app.reduce(Message::Opened(row("s")));
+    let req = repair(&snapshot(app, 2 + i, cold(7 + i)));
+    let mut data = baseline(json!([]));
+    data["live"] = json!([{"id":"v","seq":2,"title":"View from summary","is_summary":true}]);
+    reply(app, req, Ok(data), 801 + i)
+}
+
 #[path = "attach_dispatch_tests.rs"]
 mod dispatch;
