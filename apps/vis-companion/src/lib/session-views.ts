@@ -204,6 +204,8 @@ export function useLiveViews(
       }
     };
     const snapshot = watchViewSnapshot({ hub: subscriptions, sid, read: (signal) => client.liveViews(sid, signal),
+      provesView: (rows, id, type) => rows.some((row) => row.id === id && !row.is_summary &&
+        (type !== VIEW_CLOSE_EVENT || row.is_closed === true)),
       reset: () => {
         if (patchTimer !== null) clearTimeout(patchTimer);
         patchTimer = null;

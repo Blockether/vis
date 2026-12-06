@@ -1825,6 +1825,7 @@ export const STORY_COMPOSER_SUBSCRIPTIONS = {
     return composerStoryNoop;
   },
   refreshSession: composerStoryNoop,
+  recovery: () => undefined,
   tasks: () => undefined,
   subscribeConnection: () => composerStoryNoop,
 } as unknown as SessionSubscriptionHub;

@@ -186,6 +186,13 @@ export class GatewayOAuthError extends GatewayError {
 /** HTTP status a gateway refuses an unsupported client protocol with. */
 export const INCOMPATIBLE_STATUS = 426;
 
+export const ATTACH_RETRY_MS = 400;
+export const nextAttachRetryDelay = (ms: number) => Math.min(ms * 2, 5_000);
+
+export function isAttachAccessError(status: number): boolean {
+  return status === 401 || status === 403 || status === INCOMPATIBLE_STATUS;
+}
+
 let incompatibleListener: ((error: GatewayError) => void) | null = null;
 
 /**
@@ -211,7 +218,7 @@ export function onGatewayIncompatible(listener: (error: GatewayError) => void): 
 const unauthorizedListeners = new Set<(base: string) => void>();
 
 /**
- * Watch for a gateway refusing the token of a call with 401. `base` is the address
+ * Watch for a gateway refusing access with 401 or 403 on attach. `base` is the address
  * of the client that made the call. A gateway can start to ask for a token while
  * the app runs, for example after a restart with `--pair`.
  */
@@ -404,7 +411,7 @@ const PANEL_TTL_MS = 5 * 60 * 1000;
  * `auth/poll` included, which the daemon documents as non-blocking. The bytes of
  * an attachment are the exception: see `TRANSFER_FLOOR_BYTES_PER_SECOND`.
  */
-const REQUEST_TIMEOUT_MS = 30_000;
+export const REQUEST_TIMEOUT_MS = 30_000;
 
 /**
  * The slowest link on which a transfer of attachment bytes still completes:
@@ -1324,6 +1331,16 @@ export function isTerminalTurnStatus(status: string): boolean {
   return executionTerminalTurnStatuses.has(status);
 }
 
+const settledTurnStatuses = new Set([
+  ...executionTerminalTurnStatuses,
+  ...gatewaySchema.$defs.turn_settled_status.oneOf.flatMap((status) => status.enum ?? []),
+]);
+
+/** A turn read by ID can end a wait without an execution terminal frame. */
+export function isSettledTurnStatus(status: string): boolean {
+  return settledTurnStatuses.has(status);
+}
+
 function terminalTurnKey(base: string, sid: string, tid: string): string {
   return `${base}\u0000terminal-turn\u0000${sid}\u0000${tid}`;
 }
@@ -2028,6 +2045,7 @@ export class GatewayClient {
     extraHeaders?: Record<string, string>,
     urgent = false,
     transferBytes = 0,
+    prepareBody?: () => unknown,
   ): Promise<{
     status: number;
     data: T | undefined;
@@ -2048,6 +2066,18 @@ export class GatewayClient {
     // as a timeout would blame the machine for the app's own burst.
     const release =
       takeGatewaySlot(this.base, urgent) ?? (await awaitGatewaySlot(this.base, urgent));
+    if (prepareBody) {
+      try {
+        body = prepareBody();
+      } catch (error) {
+        release();
+        throw error;
+      }
+      if (body === null) {
+        release();
+        return { status: 0, data: undefined, etag: null, headers: new Headers() };
+      }
+    }
     const diagnostic = startRequestDiagnostic(this.base, method, path.startsWith(`${ATTACH_PATH}/`) ? `${ATTACH_PATH}/:stream_id` : path);
     let exchangeStatus = 0;
     let exchangeFailure: { cause: unknown } | undefined;
@@ -2119,7 +2149,9 @@ export class GatewayClient {
         // connection's: announce it so the app can re-read the verdict and show
         // the screen, rather than let one failed request explain it alone.
         if (res.status === INCOMPATIBLE_STATUS) incompatibleListener?.(error);
-        if (res.status === 401) for (const listener of unauthorizedListeners) listener(this.base);
+        if (res.status === 401 || (res.status === 403 && path.startsWith(`${ATTACH_PATH}/`))) {
+          for (const listener of unauthorizedListeners) listener(this.base);
+        }
         if (path.startsWith(`${ATTACH_PATH}/`)) throw new GatewayError(res.status, `Attach HTTP ${res.status}`);
         throw error;
       }
@@ -6730,7 +6762,7 @@ export class GatewayClient {
     sid: string,
     tid: string,
     signal?: AbortSignal,
-  ): Promise<Pick<TranscriptTurn, 'status' | 'content' | 'request' | 'request_kind' | 'council'> | null> {
+  ): Promise<Pick<TranscriptTurn, 'status' | 'content' | 'request' | 'request_kind' | 'council' | 'iteration_count'> | null> {
     try {
       const row = await this.request<Record<string, unknown>>(
         'GET',
@@ -6739,7 +6771,7 @@ export class GatewayClient {
         signal,
       );
       const status = String(row.status ?? '');
-      if (status === '') return null;
+      if (status === '' || (typeof row.turn_id === 'string' && row.turn_id !== tid)) return null;
       if (isTerminalTurnStatus(status) && !this.isSessionDeleted(sid)) {
         // This read can finish after its screen unmounts. Keep the verdict here,
         // and retire only the bubble that belongs to the same turn.
@@ -6753,6 +6785,7 @@ export class GatewayClient {
       }
       return {
         status,
+        ...(typeof row.iteration_count === 'number' ? { iteration_count: row.iteration_count } : {}),
         request: typeof row.display_request === 'string' ? row.display_request
           : typeof row.request === 'string' ? row.request : undefined,
         ...(row.request_kind === 'user' || row.request_kind === 'council' ? { request_kind: row.request_kind } : {}),
@@ -6823,12 +6856,15 @@ export class GatewayClient {
     return this.request('POST', `/v1/sessions/${encodeURIComponent(sid)}/resume-queue`);
   }
 
-  updateAttach(
+  async updateAttach(
     streamId: string,
-    control: AttachControl,
+    control: AttachControl | (() => AttachControl | null),
     signal?: AbortSignal,
-  ): Promise<AttachControlResult> {
-    return this.request('POST', `${ATTACH_PATH}/${encodeURIComponent(streamId)}`, control, signal, true);
+  ): Promise<AttachControlResult | undefined> {
+    const path = `${ATTACH_PATH}/${encodeURIComponent(streamId)}`;
+    const prepareBody = typeof control === 'function' ? control : undefined;
+    return (await this.requestFull<AttachControlResult>('POST', path, prepareBody ? undefined : control,
+      signal, undefined, true, 0, prepareBody)).data;
   }
 
   streamAttach(
@@ -6838,6 +6874,7 @@ export class GatewayClient {
       reason?: GatewayStreamReason;
       onReady?: (ready: StreamReady, signal: AbortSignal) => void;
       onError?: (error: unknown) => void;
+      takeRetryDelay?: () => number;
       /** Fired once the retry loop has ENDED — the stream is no longer running. */
       onClosed?: () => void;
     } = {},
@@ -6849,7 +6886,7 @@ export class GatewayClient {
       : controller.signal;
 
     void (async () => {
-      let retryMs = 400;
+      let retryMs = ATTACH_RETRY_MS;
       let attemptNumber = 0;
       let reason: GatewayStreamReason = opts.reason ?? 'subscribe';
       while (!signal.aborted) {
@@ -6889,6 +6926,9 @@ export class GatewayClient {
           if (!response.ok || !response.body) {
             const error = new GatewayError(response.status, `SSE HTTP ${response.status}`);
             if (response.status === INCOMPATIBLE_STATUS) incompatibleListener?.(error);
+            if (response.status === 401 || response.status === 403) {
+              for (const listener of unauthorizedListeners) listener(this.base);
+            }
             throw error;
           }
 
@@ -6910,7 +6950,7 @@ export class GatewayClient {
                   if (event?.type !== 'stream.ready' || typeof event.stream_id !== 'string' ||
                     typeof event.epoch !== 'string' || typeof event.max_sessions !== 'number') return;
                   ready = true;
-                  retryMs = 400;
+                  retryMs = ATTACH_RETRY_MS;
                   armStall(SSE_STALL_TIMEOUT_MS);
                   opts.onReady?.(event as StreamReady, attemptSignal);
                 } else if (event && typeof event.type === 'string') {
@@ -6934,8 +6974,9 @@ export class GatewayClient {
           failure = { cause: error };
           if (signal.aborted) break;
           opts.onError?.(error);
-          retryAfterMs = retryMs;
-          retryMs = Math.min(retryMs * 2, 5_000);
+          if (isAttachAccessError(status)) break;
+          retryAfterMs = opts.takeRetryDelay?.() ?? retryMs;
+          retryMs = nextAttachRetryDelay(retryMs);
         } finally {
           finishRequestDiagnostic(diagnostic, {
             status,

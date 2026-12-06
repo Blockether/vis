@@ -33,7 +33,7 @@ import {
   shortcutName,
 } from '../lib/app-shortcuts';
 import { SessionEventsContext } from '../lib/session-events';
-import type { SessionSubscriptionHub } from '../lib/subscriptions';
+import { retryColdRead, type SessionSubscriptionHub } from '../lib/subscriptions';
 import type { IterationAttachment, SseEvent } from '../lib/types';
 import { VIEW_PATCH_EVENT, type ViewAction } from '../lib/view';
 import { ActionStatus, type AppNodeActions } from './AppNodes';
@@ -113,17 +113,19 @@ export function useAppView(
 
   // With `isFramesOnly`, the read asks for the frames that the held view missed.
   // Only a whole read brings what no patch carries: the close and the surfaces.
-  const read = useCallback((isFramesOnly: boolean) => {
-    const start = (isFramesOnly: boolean) => {
+  const read = useCallback((isFramesOnly: boolean, finishCold?: (ok: boolean) => void) => {
+    const start = (isFramesOnly: boolean, finish?: (ok: boolean) => void) => {
       reading.current?.abort();
       const controller = new AbortController();
       reading.current = controller;
       again.current = null;
       const held = isFramesOnly ? viewRef.current : null;
-      (sid === null
-        ? client.globalApp(viewId, controller.signal, held)
-        : client.liveView(sid, viewId, controller.signal, held)
-      )
+      const recovery = sid === null ? undefined : hub?.recovery?.(sid);
+      const covered = new Set(recovery?.elisions((item) => item.viewId === viewId && item.type.startsWith('view.')));
+      let applied = false;
+      const { signal } = controller;
+      const readView = () => sid === null ? client.globalApp(viewId, signal, held) : client.liveView(sid, viewId, signal, held);
+      (finish ? retryColdRead(signal, readView) : readView())
         .then((read) => {
           if (controller.signal.aborted) return;
           if (!read) {
@@ -132,6 +134,8 @@ export function useAppView(
           }
           setMissing(false);
           commit(newerAppView(viewRef.current, read));
+          if (!isFramesOnly) recovery?.proveElisions((item) => covered.has(item));
+          applied = true;
         })
         .catch((error: unknown) => {
           if (controller.signal.aborted) return;
@@ -139,13 +143,14 @@ export function useAppView(
           if (!viewRef.current) setMissing(true);
         })
         .finally(() => {
+          finish?.(applied);
           if (reading.current !== controller) return;
           reading.current = null;
           if (again.current) start(again.current === 'frames');
         });
     };
-    start(isFramesOnly);
-  }, [client, sid, viewId, commit]);
+    start(isFramesOnly, finishCold);
+  }, [client, sid, viewId, commit, hub]);
   const reread = useCallback(() => read(false), [read]);
 
   // An event that asks for a read while one is in flight waits for it. The gateway
@@ -177,7 +182,7 @@ export function useAppView(
         if (event.reset === true) {
           commit(null);
           setMissing(false);
-          reread();
+          read(false, sid === null ? undefined : hub.recovery?.(sid)?.coldRead());
         }
         return;
       }
@@ -199,7 +204,7 @@ export function useAppView(
       if (folded.isReread) rereadAfterEvent(event.type === VIEW_PATCH_EVENT);
     };
     return sid === null ? hub.subscribeFleet(fold) : hub.subscribeSession(sid, fold);
-  }, [hub, sid, viewId, commit, reread, rereadAfterEvent]);
+  }, [hub, sid, viewId, commit, read, rereadAfterEvent]);
 
   const act = useCallback(
     async (action: ViewAction) => {

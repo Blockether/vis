@@ -115,6 +115,7 @@ export function renderSessionScreen({
     has: () => true,
   });
   const subscriptions: Fake = {
+    recovery: () => undefined,
     tasks: () => undefined,
     subscribeSession: (sid: string, listener: (event: SseEvent) => void) => {
       listener(attached(sid));

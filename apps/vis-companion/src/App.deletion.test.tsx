@@ -27,7 +27,9 @@ describe('remotely deleted app conversations', () => {
       opts?.onReady?.({ type: 'stream.ready', stream_id: 'test-stream', epoch: 'epoch-1', max_sessions: 32 }, new AbortController().signal);
       return vi.fn();
     });
-    vi.spyOn(GatewayClient.prototype, 'updateAttach').mockImplementation(async (_id, control) => {
+    vi.spyOn(GatewayClient.prototype, 'updateAttach').mockImplementation(async (_id, prepare) => {
+      const control = typeof prepare === 'function' ? prepare() : prepare;
+      if (!control) return undefined;
       for (const { attach_id, session_id } of control.attach) emit(attached(session_id, { attach_id }));
       return { attached: control.attach, detached: control.detach, missing: [] };
     });

@@ -31,14 +31,18 @@ export function attachTransport(extra: Partial<GatewayClient> = {}, options: { a
     open();
     return stop;
   };
-  const updateAttach = vi.fn(async (id: string, body: AttachControl): Promise<AttachControlResult> => {
+  const updateAttach = vi.fn(async (id: string, body: AttachControl, _signal?: AbortSignal): Promise<AttachControlResult> => {
     const stream = streams.find((one) => one.ready.stream_id === id);
     if (options.autoAttach && stream) {
       for (const { session_id, attach_id } of body.attach) stream.emit(attached(session_id, { attach_id, epoch: stream.ready.epoch }));
     }
     return { attached: body.attach, detached: body.detach, missing: [] };
   });
-  const methods = { streamAttach, updateAttach, settingsChanged: vi.fn(), extensionsReloaded: vi.fn(), forgetDeletedSession: vi.fn() };
+  const sendAttach: GatewayClient['updateAttach'] = async (id, prepare, signal) => {
+    const body = typeof prepare === 'function' ? prepare() : prepare;
+    if (body) return updateAttach(id, body, signal);
+  };
+  const methods = { streamAttach, updateAttach: sendAttach, settingsChanged: vi.fn(), extensionsReloaded: vi.fn(), forgetDeletedSession: vi.fn() };
   const client = { base: 'https://attach.example.com', ...methods, ...extra } as unknown as GatewayClient;
   return { client, streams, control: updateAttach, methods };
 }

@@ -7,7 +7,7 @@ const finish = vi.hoisted(() => vi.fn());
 const start = vi.hoisted(() => vi.fn(() => ({ request_id: 'req-stream', finish })));
 vi.mock('./diagnostics', () => ({ startGatewayRequestDiagnostic: start }));
 
-import { GatewayClient } from './gateway';
+import { GatewayClient, onGatewayIncompatible, onGatewayUnauthorized } from './gateway';
 
 let stop: (() => void) | undefined;
 
@@ -196,4 +196,26 @@ it('does not log the control route capability', async () => {
   await client.updateAttach('private-stream', { attach: [], detach: [] });
   expect(start).toHaveBeenCalledWith(expect.objectContaining({ path: '/v1/attach/:stream_id' }));
   expect(JSON.stringify([start.mock.calls, finish.mock.calls])).not.toContain('private-stream');
+});
+
+
+it.each([401, 403, 426])('reports HTTP %i from attach to the access or upgrade listener', async (status) => {
+  const fetch = vi.fn(async () => new Response(null, { status }));
+  vi.stubGlobal('fetch', fetch);
+  const access = vi.fn();
+  const upgrade = vi.fn();
+  const offAccess = onGatewayUnauthorized(access);
+  const offUpgrade = onGatewayIncompatible(upgrade);
+  const client = new GatewayClient({ url: 'https://gateway.example.com' });
+  try {
+    stop = client.streamAttach(vi.fn());
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(fetch).toHaveBeenCalledOnce();
+    await expect(client.updateAttach('stream', { attach: [], detach: [] })).rejects.toMatchObject({ status });
+    expect(access).toHaveBeenCalledTimes(status === 426 ? 0 : 2);
+    expect(upgrade).toHaveBeenCalledTimes(status === 426 ? 2 : 0);
+  } finally {
+    offAccess();
+    offUpgrade();
+  }
 });

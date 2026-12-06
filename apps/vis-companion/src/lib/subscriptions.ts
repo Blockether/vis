@@ -1,8 +1,8 @@
 import { activityStreamDecoder } from './activity';
 import type { GatewayStreamReason } from './diagnostics';
 import {
-  applyAgentChanges, GatewayError, mergeAgents, taskFromWire, teamChangesFromWire,
-  teamClocksFromWire, teamRowsFromWire, TURN_TERMINAL_EVENT_TYPES,
+  applyAgentChanges, ATTACH_RETRY_MS, GatewayError, isAttachAccessError, mergeAgents, nextAttachRetryDelay, REQUEST_TIMEOUT_MS,
+  taskFromWire, teamChangesFromWire, teamClocksFromWire, teamRowsFromWire, TURN_STREAM_EVENT_TYPES, TURN_TERMINAL_EVENT_TYPES,
   type AgentChange, type AttachControl, type BackgroundTask, type GatewayClient, type StreamReady,
 } from './gateway';
 import { registerMemoryOwner, type MemoryCell } from './perf';
@@ -12,12 +12,34 @@ import { onAway, onWake } from './wake';
 type SessionListener = (event: SseEvent) => void;
 type ConnectionListener = (connected: boolean) => void;
 type ResumePoint = { after: number; epoch: string };
+type Elision = {
+  kind: 'elision'; seq: number; epoch: string; type: string; tid: string; iteration?: number; viewId?: string;
+  due?: number; attempts: number; parked?: boolean; byIdAttempts?: number;
+};
+type Receipt = { kind: 'receipt'; tid: string; due?: number };
+type Unresolved = Elision | Receipt;
+type ColdWindow = { held: ReadonlySet<string>; drop: (tid: string) => void };
+type ColdReads = {
+  seq: number; epoch: string; openTid?: string; gaps: Set<number | undefined>; window?: ColdWindow;
+  accepting: boolean; hasScreen: boolean; pending: number; failed: boolean;
+};
+type ActiveGeneration = { kind: 'attached'; id: number; epoch: string; orderSeq: number; isLive: boolean; hasDetail: boolean };
+type PendingGeneration = { kind: 'attaching'; id: number; resume?: ResumePoint; prior?: ActiveGeneration;
+  explicit: boolean; proof?: readonly string[]; deadline?: ReturnType<typeof setTimeout>;
+  refreshTimer?: ReturnType<typeof setTimeout> };
 type Generation =
-  | { kind: 'detached'; resume?: ResumePoint }
-  | { kind: 'attaching'; id: number; resume?: ResumePoint }
-  | { kind: 'attached'; id: number; epoch: string; appliedSeq: number; isLive: boolean; hasDetail: boolean };
+  | { kind: 'detached'; resume?: ResumePoint; prior?: ActiveGeneration; proof?: readonly string[] }
+  | PendingGeneration | ActiveGeneration;
 type Session = {
   state: Generation;
+  unproven?: boolean;
+  crossedBoundary?: boolean;
+  solo?: boolean;
+  retryAt?: number;
+  retryMs?: number;
+  snapshotMisses?: number;
+  snapshotWaitMs?: number;
+  recovery: SessionRecovery;
   listeners: Set<SessionListener>;
   teamListeners: Set<() => void>;
   idleSince?: number;
@@ -32,7 +54,9 @@ type Stream = {
   ready: StreamReady;
   signal: AbortSignal;
   lastId: number;
-  registered: Set<string>;
+  members: Set<string>;
+  detachTimer?: ReturnType<typeof setTimeout>;
+  detachMs?: number;
   sending: boolean;
 };
 
@@ -40,11 +64,352 @@ const MAX_RECENT_SESSIONS = 7;
 const RECENT_IDLE_MS = 5 * 60_000;
 const RESYNC_MIN_INTERVAL_MS = 1_000;
 const RECONNECT_GRACE_MS = 4_000;
+const REPLACE_ATTACH_WAIT_MS = 4_000;
 const SUPERVISOR_INTERVAL_MS = 10_000;
 const TASK_EVENTS = new Set(['task.started', 'task.updated', 'task.ended']);
 
-function resumePoint(state: Generation): ResumePoint | undefined {
-  return state.kind === 'attached' ? { after: state.appliedSeq, epoch: state.epoch } : state.resume;
+function activeGeneration(state: Generation): ActiveGeneration | undefined {
+  return state.kind === 'attached' ? state : state.prior;
+}
+
+function resumePoint(entry: Session, fromPrior = false): ResumePoint | undefined {
+  const { state, recovery } = entry;
+  if (recovery.blocksResume || recovery.baselineIncomplete) return undefined;
+  if (state.kind === 'attached') return resumePointFor(state);
+  return state.prior && (fromPrior || state.resume) ? resumePointFor(state.prior) : state.resume;
+}
+
+function resumePointFor(state: ActiveGeneration): ResumePoint {
+  return { after: state.orderSeq, epoch: state.epoch };
+}
+
+const SUBMIT_ATTACH_WAIT_MS = 15_000;
+const ELIDED_START_WAIT_MS = 8_000;
+const BY_ID_ATTEMPTS = 3;
+const SNAPSHOT_WAIT_MAX_MS = 120_000;
+const SNAPSHOT_MISS_LIMIT = 3;
+const COLD_RETRY_MS = [400, 800, 1_600];
+
+/** Retry only the failed read of the current cold generation. */
+export async function retryColdRead<T>(
+  signal: AbortSignal, read: () => Promise<T | null>, retry = true,
+): Promise<T | null> {
+  for (const delay of [0, ...(retry ? COLD_RETRY_MS : [])]) {
+    if (signal.aborted) return null;
+    if (delay) await new Promise<void>((resolve) => {
+      const finish = () => {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', finish);
+        resolve();
+      };
+      const timer = setTimeout(finish, delay);
+      signal.addEventListener('abort', finish, { once: true });
+    });
+    if (signal.aborted) return null;
+    try {
+      const value = await read();
+      if (value !== null) return signal.aborted ? null : value;
+    } catch { /* Retry only the failed read. */ }
+  }
+  return null;
+}
+
+function queueEvent(type: string): boolean {
+  return type.startsWith('turn.queued') || type.startsWith('queue.');
+}
+
+function leavesQueue(type: string): boolean {
+  return type === 'turn.queued.deleted' || type === 'turn.queued.drained' || type === 'turn.queued.sent';
+}
+
+function traceEvent(type: string): boolean {
+  return type !== 'turn.started' && TURN_STREAM_EVENT_TYPES.has(type);
+}
+
+function byIdEvent(type: string): boolean {
+  return traceEvent(type) || TURN_TERMINAL_EVENT_TYPES.has(type);
+}
+
+function isReceipt(type: string): boolean {
+  return type === 'turn.started' || TURN_TERMINAL_EVENT_TYPES.has(type);
+}
+
+/** Keep proof separate from the sequence that orders frames. */
+export class SessionRecovery {
+  private readonly unresolved = new Map<string, Unresolved>();
+  private readonly submissions = new Set<Map<string, 'seen' | 'queued' | 'removed'>>();
+  private readonly traces = new Map<string, { signal: AbortSignal; result: Promise<void>; trailing?: () => Promise<void> }>();
+  private timer?: ReturnType<typeof setTimeout>;
+  private queue?: { controller: AbortController; trailing?: (signal: AbortSignal) => Promise<void> };
+  private cold?: ColdReads;
+  private incomplete = false;
+
+  get baselineIncomplete(): boolean { return this.incomplete; }
+  private explicitSnapshot?: SessionAttached;
+
+  private readonly changed: () => void;
+
+  constructor(changed: () => void) { this.changed = changed; }
+
+  get hasElisions(): boolean {
+    return [...this.unresolved.values()].some((item) => item.kind === 'elision');
+  }
+
+  get blocksResume(): boolean {
+    return [...this.unresolved.values()].some((item) => item.kind === 'elision' && !item.parked);
+  }
+
+  elisions(filter: (item: Elision) => boolean): Elision[] {
+    return [...this.unresolved.values()].filter((item): item is Elision => item.kind === 'elision' && filter(item));
+  }
+
+  noteElision(event: SseEvent, epoch: string): void {
+    if (typeof event.seq !== 'number' || typeof event.event_type !== 'string') return;
+    const key = `elision:${epoch}:${event.seq}`;
+    const previous = this.unresolved.get(key);
+    if (previous?.kind === 'elision') {
+      previous.iteration ??= typeof event.iteration === 'number' ? event.iteration : undefined;
+      return;
+    }
+    this.unresolved.set(key, { kind: 'elision', seq: event.seq, epoch, type: event.event_type,
+      tid: typeof event.turn_id === 'string' ? event.turn_id : '',
+      iteration: typeof event.iteration === 'number' ? event.iteration : undefined,
+      viewId: typeof event.view_id === 'string' ? event.view_id : undefined,
+      due: event.event_type === 'turn.started' ? Date.now() : undefined, attempts: 0 });
+    this.changed();
+  }
+
+  beginSubmit(): (id?: string) => 'seen' | 'removed' | undefined {
+    const seen = new Map<string, 'seen' | 'queued' | 'removed'>();
+    this.submissions.add(seen);
+    return (id) => {
+      if (!this.submissions.delete(seen) || !id) return;
+      const proof = seen.get(id);
+      if (proof) return proof === 'removed' ? proof : 'seen';
+      this.unresolved.set(`submit:${id}`, { kind: 'receipt', tid: id, due: Date.now() + SUBMIT_ATTACH_WAIT_MS });
+      this.changed();
+    };
+  }
+
+  proveReceipt(tid: string): void {
+    if (!tid) return;
+    for (const seen of this.submissions) if (!seen.has(tid)) seen.set(tid, 'seen');
+    if (this.unresolved.delete(`submit:${tid}`)) this.changed();
+  }
+
+  private proveQueue(tid: string, present: boolean): void {
+    if (!tid) return;
+    for (const seen of this.submissions) seen.set(tid, present ? 'queued' : 'removed');
+    this.proveReceipt(tid);
+  }
+
+  queueElisions(): Elision[] { return this.elisions((item) => queueEvent(item.type)); }
+
+  boundQueueIds(): Set<string> {
+    const ids = new Set<string>();
+    for (const seen of this.submissions) for (const [id, proof] of seen) if (proof === 'queued') ids.add(id);
+    return ids;
+  }
+
+  proveQueueRead(ids: readonly string[], covered: ReadonlySet<Elision>, bound: ReadonlySet<string> = new Set()): void {
+    const present = new Set(ids);
+    for (const tid of present) this.proveQueue(tid, true);
+    for (const tid of bound) if (!present.has(tid)) this.proveQueue(tid, false);
+    for (const item of covered) if (leavesQueue(item.type) && !present.has(item.tid)) this.proveQueue(item.tid, false);
+  }
+
+  proveQueueDelta(tid: string, seq: number | undefined, epoch: string): void {
+    if (!tid || seq === undefined) return;
+    this.proveElisions((item) => item.epoch === epoch && item.seq < seq && item.tid === tid &&
+      (item.type === 'turn.queued' || item.type === 'turn.queued.updated'));
+  }
+
+  proveFrame(event: SseEvent, epoch: string): void {
+    if (typeof event.seq === 'number') {
+      const key = `elision:${epoch}:${event.seq}`;
+      const item = this.unresolved.get(key);
+      if (item?.kind === 'elision' && item.type === event.type && (!item.tid || item.tid === event.turn_id)) {
+        this.unresolved.delete(key);
+        this.changed();
+      }
+    }
+    const tid = event.turn_id;
+    if (typeof tid !== 'string') return;
+    if (leavesQueue(event.type)) this.proveQueue(tid, false);
+    else if (event.type === 'turn.queued' || event.type === 'turn.queued.updated') this.proveQueue(tid, true);
+    else if (isReceipt(event.type)) this.proveReceipt(tid);
+  }
+
+  proveElisions(proof: (item: Elision) => boolean): void {
+    let changed = false;
+    for (const [key, item] of this.unresolved) {
+      if (item.kind === 'elision' && proof(item)) changed = this.unresolved.delete(key) || changed;
+    }
+    if (changed) this.changed();
+  }
+
+  proveSteps(tid: string, positions: ReadonlySet<number>): void {
+    this.proveElisions((item) => item.tid === tid && item.iteration !== undefined &&
+      positions.has(item.iteration) && traceEvent(item.type));
+  }
+
+  traceElisions(tid?: string): Elision[] {
+    return this.elisions((item) => !!item.tid && (tid === undefined || item.tid === tid) && traceEvent(item.type));
+  }
+
+  byIdElisions(allowParked: boolean): Elision[] {
+    return this.elisions((item) => !!item.tid && byIdEvent(item.type) &&
+      (allowParked || !item.parked) && (item.byIdAttempts ?? 0) < BY_ID_ATTEMPTS);
+  }
+
+  allowsParked(snapshot: SessionAttached): boolean { return this.explicitSnapshot === snapshot; }
+
+  readTrace(tid: string, signal: AbortSignal, read: () => Promise<void>): Promise<void> {
+    const run = async () => { if (!signal.aborted) await read().catch(() => {}); };
+    const pending = this.traces.get(tid);
+    if (pending && !pending.signal.aborted) {
+      pending.trailing = run;
+      return pending.result;
+    }
+    const result = run().then(async () => {
+      const flight = this.traces.get(tid);
+      if (flight?.result === result) await flight.trailing?.();
+    }).finally(() => {
+      if (this.traces.get(tid)?.result === result) this.traces.delete(tid);
+    });
+    this.traces.set(tid, { signal, result });
+    return result;
+  }
+
+  proveStoredTurn(tid: string): void {
+    this.proveReceipt(tid);
+    this.proveElisions((item) => item.tid === tid &&
+      (item.type === 'turn.started' || TURN_TERMINAL_EVENT_TYPES.has(item.type)));
+  }
+
+  deliverSnapshot(snapshot: SessionAttached, explicit: boolean, deliver: () => void): void {
+    const cold = snapshot.reset ? { seq: snapshot.seq, epoch: snapshot.epoch, openTid: snapshot.turn?.turn_id,
+      gaps: new Set(snapshot.turn?.frames.filter((frame) => frame.type === 'event.elided').map((frame) => frame.seq)),
+      accepting: true, hasScreen: false, pending: 0, failed: false } : undefined;
+    this.cold = cold;
+    this.incomplete = !!cold;
+    this.explicitSnapshot = explicit ? snapshot : undefined;
+    deliver();
+    this.explicitSnapshot = undefined;
+    if (cold) {
+      cold.accepting = false;
+      this.finishCold(cold);
+    }
+  }
+
+  /** Register a read during delivery. An abort or a failed read is not proof. */
+  coldRead(isScreen = false): ((ok: boolean, window?: ColdWindow) => void) | undefined {
+    const cold = this.cold;
+    if (!cold?.accepting) return undefined;
+    if (isScreen) cold.hasScreen = true;
+    cold.pending++;
+    let done = false;
+    return (ok, window) => {
+      if (done) return;
+      done = true;
+      if (ok && isScreen) cold.window = window;
+      cold.pending--;
+      if (!ok) cold.failed = true;
+      this.finishCold(cold);
+    };
+  }
+
+  private finishCold(cold: ColdReads): void {
+    if (this.cold !== cold || cold.accepting || cold.pending) return;
+    this.cold = undefined;
+    if (cold.failed) return;
+    this.incomplete = false;
+    if (!cold.hasScreen) return;
+    const { window } = cold;
+    this.proveElisions((item) => {
+      if (item.epoch === cold.epoch && (item.seq > cold.seq || cold.gaps.has(item.seq))) return false;
+      if (item.type === 'turn.started') return false;
+      if (!item.tid || !byIdEvent(item.type)) return true;
+      if (!window || item.tid === cold.openTid) return false;
+      if (window.held.has(item.tid)) {
+        item.parked = true;
+        return false;
+      }
+      window.drop(item.tid);
+      return true;
+    });
+  }
+
+  private attachDue(item: Unresolved, waiting: boolean): number {
+    if (item.due === undefined) return Infinity;
+    if (item.kind === 'receipt' && this.elisions((elision) => elision.type === 'turn.started' && elision.tid === item.tid).length) {
+      return Infinity;
+    }
+    return item.due + (waiting && (item.kind === 'receipt' || item.attempts === 0) ? REPLACE_ATTACH_WAIT_MS : 0);
+  }
+
+  nextAttach(waiting: boolean): number {
+    let due = Infinity;
+    for (const item of this.unresolved.values()) due = Math.min(due, this.attachDue(item, waiting));
+    return due;
+  }
+
+  tookAttach(now: number, waiting: boolean): string[] {
+    const proof: string[] = [];
+    for (const [key, item] of this.unresolved) {
+      if (this.attachDue(item, waiting) > now) continue;
+      proof.push(key);
+      item.due = item.kind === 'elision' && item.attempts++ === 0 ? now + ELIDED_START_WAIT_MS : undefined;
+    }
+    return proof;
+  }
+
+  provedAttach(keys: readonly string[]): boolean {
+    return keys.every((key) => !this.unresolved.has(key));
+  }
+
+  wakeAt(due: number): void {
+    clearTimeout(this.timer);
+    this.timer = Number.isFinite(due) ? setTimeout(this.changed, Math.max(0, due - Date.now())) : undefined;
+  }
+
+  readQueue(read: (signal: AbortSignal) => Promise<void>): void {
+    if (!this.elisions((item) => queueEvent(item.type)).length) return;
+    if (this.queue) {
+      this.queue.trailing = read;
+      return;
+    }
+    const controller = new AbortController();
+    const finish = this.holdQueue(controller);
+    void read(controller.signal).catch(() => undefined).finally(finish);
+  }
+
+  /** Session meta also supplies queue rows. Share its flight with direct queue reads. */
+  holdQueue(controller: AbortController): () => void {
+    this.queue = { controller };
+    return () => {
+      if (this.queue?.controller !== controller) return;
+      const { trailing } = this.queue;
+      this.queue = undefined;
+      if (!controller.signal.aborted && trailing) this.readQueue(trailing);
+    };
+  }
+
+  abortQueue(): void {
+    this.queue?.controller.abort();
+    this.queue = undefined;
+  }
+
+  stop(): void {
+    this.wakeAt(Infinity);
+    this.abortQueue();
+    this.submissions.clear();
+    this.traces.clear();
+    this.cold = undefined;
+    this.explicitSnapshot = undefined;
+    // Keep proof gaps, but stop work owned by the old screen.
+    for (const item of this.unresolved.values()) item.due = undefined;
+  }
 }
 
 /** One stream carries fleet frames and independent session attaches. */
@@ -54,6 +419,7 @@ export class SessionSubscriptionHub {
   private readonly deleted = new Set<string>();
   private readonly fleetListeners = new Set<SessionListener>();
   private readonly connectionListeners = new Set<ConnectionListener>();
+  private readonly sessionConnections = new Map<string, Set<() => void>>();
   private readonly teams = new Map<string, readonly Subagent[]>();
   private readonly clocks = new Map<string, ReadonlyMap<string, TeamClock>>();
   private readonly gone = new Map<string, ReadonlySet<string>>();
@@ -68,6 +434,10 @@ export class SessionSubscriptionHub {
   private suspended = false;
   private lastResyncAt = -Infinity;
   private graceTimer?: ReturnType<typeof setTimeout>;
+  private reconnectTimer?: ReturnType<typeof setTimeout>;
+  private retryMs = ATTACH_RETRY_MS;
+  private readonly needsSnapshot = new Set<string>();
+  private accessBlocked = false;
   private readonly stopWake: () => void;
   private readonly stopAway: () => void;
   private readonly supervisor: ReturnType<typeof setInterval>;
@@ -91,11 +461,17 @@ export class SessionSubscriptionHub {
     this.scheduleControl();
   }
 
+  recovery(sid: string): SessionRecovery | undefined { return this.sessions.get(sid)?.recovery; }
+
   /** A screen that mounts needs a snapshot even if this session was kept open. */
   subscribeOpenSession(sid: string, listener: SessionListener): () => void {
     const entry = this.sessions.get(sid);
-    if (entry) entry.state = { kind: 'detached' };
-    return this.subscribeSession(sid, listener);
+    if (entry) this.requestAttach(entry);
+    const off = this.subscribeSession(sid, listener);
+    return () => {
+      this.sessions.get(sid)?.recovery.stop();
+      off();
+    };
   }
 
   subscribeSession(sid: string, listener: SessionListener): () => void {
@@ -109,7 +485,7 @@ export class SessionSubscriptionHub {
     if (state.kind === 'attached') {
       // A new reader of a View or input needs its own cold read.
       listener({ type: 'session.attached', session_id: sid, attach_id: state.id,
-        epoch: state.epoch, seq: state.appliedSeq, reset: true, is_live: state.isLive });
+        epoch: state.epoch, seq: state.orderSeq, reset: true, is_live: state.isLive });
     }
     return () => {
       entry.listeners.delete(listener);
@@ -131,7 +507,7 @@ export class SessionSubscriptionHub {
     let entry = this.sessions.get(sid);
     if (!entry) {
       entry = {
-        state: { kind: 'detached' }, listeners: new Set(), teamListeners: new Set(),
+        state: { kind: 'detached' }, recovery: new SessionRecovery(() => this.scheduleControl()), listeners: new Set(), teamListeners: new Set(),
         decode: activityStreamDecoder(TURN_TERMINAL_EVENT_TYPES),
         taskChanges: new Map(), teamChanges: new Map(), teamClockChanges: new Map(),
         goalChanged: false, nameChanged: false,
@@ -159,7 +535,11 @@ export class SessionSubscriptionHub {
     for (const [sid, entry] of [...this.sessions].reverse()) {
       if (entry.idleSince === undefined) continue;
       if (++kept <= MAX_RECENT_SESSIONS && Date.now() - entry.idleSince < RECENT_IDLE_MS) continue;
+      entry.recovery.stop();
+      this.detach(entry);
       this.sessions.delete(sid);
+      this.needsSnapshot.delete(sid);
+      this.noteSessionConnection(sid);
       this.clearDetail(sid);
     }
     this.retireIfUnused();
@@ -283,22 +663,116 @@ export class SessionSubscriptionHub {
     return this.subscribeConnection(listener);
   }
 
-  subscribeConnection(listener: ConnectionListener): () => void {
-    this.connectionListeners.add(listener);
-    listener(this.connected);
-    return () => { this.connectionListeners.delete(listener); };
+  subscribeConnection(listener: ConnectionListener, sid?: string): () => void {
+    if (sid === undefined) {
+      this.connectionListeners.add(listener);
+      listener(this.connected);
+      return () => { this.connectionListeners.delete(listener); };
+    }
+    let last: boolean | undefined;
+    const update = () => {
+      const entry = this.sessions.get(sid);
+      const live = !!entry && !entry.unproven && !entry.crossedBoundary && !!activeGeneration(entry.state);
+      if (live === last) return;
+      last = live;
+      listener(live);
+    };
+    const listeners = this.sessionConnections.get(sid) ?? new Set();
+    this.sessionConnections.set(sid, listeners);
+    listeners.add(update);
+    update();
+    return () => {
+      listeners.delete(update);
+      if (!listeners.size) this.sessionConnections.delete(sid);
+    };
+  }
+
+  private noteSessionConnection(sid: string): void {
+    for (const update of this.sessionConnections.get(sid) ?? []) update();
   }
 
   /** Ask for fresh state for one session without retiring the stream. */
   refreshSession(sid: string, { resume = false } = {}): void {
     const entry = this.sessions.get(sid);
-    if (!entry || (resume && entry.state.kind !== 'attached')) return;
-    entry.state = { kind: 'detached', resume: resume ? resumePoint(entry.state) : undefined };
+    if (!entry) return;
+    const state = entry.state;
+    if (resume && state.kind === 'attaching') {
+      // Let the pending snapshot advance the resume point, but do not wait without a limit.
+      state.refreshTimer ??= setTimeout(() => {
+        if (entry.state !== state) return;
+        this.requestAttach(entry, resumePoint(entry, true));
+        this.scheduleControl();
+      }, REPLACE_ATTACH_WAIT_MS);
+      return;
+    }
+    this.requestAttach(entry, resume ? resumePoint(entry) : undefined);
     this.scheduleControl();
   }
 
+  private clearControlTimers(state: Generation): void {
+    if (state.kind !== 'attaching') return;
+    clearTimeout(state.deadline);
+    clearTimeout(state.refreshTimer);
+  }
+
+  private requestAttach(entry: Session, resume?: ResumePoint): void {
+    const prior = activeGeneration(entry.state);
+    this.clearControlTimers(entry.state);
+    entry.state = { kind: 'detached', resume, prior };
+  }
+
+  private detach(entry: Session, resume?: ResumePoint): void {
+    this.clearControlTimers(entry.state);
+    entry.state = { kind: 'detached', resume };
+  }
+
+  private backoff(entry: Session, notBefore = 0): void {
+    const delay = entry.retryMs ?? ATTACH_RETRY_MS;
+    entry.retryAt = Math.max(Date.now() + delay, notBefore);
+    entry.retryMs = nextAttachRetryDelay(delay);
+    this.scheduleControl();
+  }
+
+  private unknown(sid: string, entry: Session, state: PendingGeneration, noSnapshot: boolean, sentBeforeTimeout?: number): void {
+    if (entry.state !== state) return;
+    this.clearControlTimers(state);
+    entry.unproven = entry.solo = true;
+    entry.snapshotWaitMs = Math.min(SNAPSHOT_WAIT_MAX_MS, 2 * (entry.snapshotWaitMs ?? REQUEST_TIMEOUT_MS));
+    entry.snapshotMisses = noSnapshot ? (entry.snapshotMisses ?? 0) + 1 : 0;
+    this.noteSessionConnection(sid);
+    this.backoff(entry, sentBeforeTimeout === undefined ? 0 : sentBeforeTimeout + entry.snapshotWaitMs);
+    if (entry.snapshotMisses >= SNAPSHOT_MISS_LIMIT) {
+      entry.retryAt = undefined;
+      this.reconnectControl([sid]);
+    }
+  }
+
+  private takeRetryDelay(): number {
+    const delay = this.retryMs;
+    this.retryMs = nextAttachRetryDelay(delay);
+    return delay;
+  }
+
+  private reconnectControl(sids: Iterable<string>): void {
+    for (const sid of sids) this.needsSnapshot.add(sid);
+    this.retireStream();
+    this.setConnected(false);
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = undefined;
+      this.ensureStream('http_error');
+    }, this.takeRetryDelay());
+  }
+
+  private blockAccess(): void {
+    this.accessBlocked = true;
+    this.retireStream();
+    this.setConnected(false);
+  }
+
   resync(reason: GatewayStreamReason = 'resync'): void {
-    if (this.disposed || Date.now() - this.lastResyncAt < RESYNC_MIN_INTERVAL_MS) return;
+    if (this.disposed || (this.accessBlocked && reason === 'wake')) return;
+    if (!this.accessBlocked && Date.now() - this.lastResyncAt < RESYNC_MIN_INTERVAL_MS) return;
+    this.accessBlocked = false;
     this.lastResyncAt = Date.now();
     this.suspended = false;
     this.replaceStream(reason);
@@ -322,15 +796,22 @@ export class SessionSubscriptionHub {
 
   private retireStream(): void {
     this.transportGeneration++;
+    clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = undefined;
     this.stopStream?.();
     this.stopStream = undefined;
     this.loseStream();
   }
 
   private loseStream(): void {
+    clearTimeout(this.stream?.detachTimer);
     this.stream = undefined;
-    for (const entry of this.sessions.values()) {
-      entry.state = { kind: 'detached', resume: resumePoint(entry.state) };
+    for (const [sid, entry] of this.sessions) {
+      entry.recovery.wakeAt(Infinity);
+      this.detach(entry, resumePoint(entry, true));
+      entry.unproven = entry.crossedBoundary = false;
+      entry.snapshotMisses = 0;
+      this.noteSessionConnection(sid);
     }
   }
 
@@ -340,26 +821,32 @@ export class SessionSubscriptionHub {
 
   private retireIfUnused(): void {
     if (this.hasConsumers()) return;
-    if (this.stopStream) this.retireStream();
-    this.setConnected(false);
+    const generation = this.transportGeneration;
+    queueMicrotask(() => {
+      if (this.disposed || generation !== this.transportGeneration || this.hasConsumers()) return;
+      if (this.stopStream) this.retireStream();
+      this.setConnected(false);
+    });
   }
 
   private ensureStream(reason: GatewayStreamReason = 'subscribe'): void {
-    if (this.disposed || this.suspended || this.stopStream || !this.hasConsumers()) return;
+    if (this.disposed || this.suspended || this.accessBlocked || this.stopStream || this.reconnectTimer || !this.hasConsumers()) return;
     const generation = ++this.transportGeneration;
     this.stopStream = this.client.streamAttach(
       (event) => { if (this.transportGeneration === generation && this.stream) this.ingest(event); },
       {
         reason,
+        takeRetryDelay: () => this.takeRetryDelay(),
         onReady: (ready, signal) => {
           if (this.transportGeneration !== generation) return;
-          this.stream = { ready, signal, lastId: 0, registered: new Set(), sending: false };
+          this.stream = { ready, signal, lastId: 0, members: new Set(), sending: false };
           this.setConnected(true);
           this.scheduleControl();
           for (const listener of this.fleetListeners) listener({ type: 'stream.ready' });
         },
-        onError: () => {
+        onError: (error) => {
           if (this.transportGeneration !== generation) return;
+          if (error instanceof GatewayError && isAttachAccessError(error.status)) this.accessBlocked = true;
           this.loseStream();
           this.setConnected(false);
         },
@@ -383,51 +870,133 @@ export class SessionSubscriptionHub {
     });
   }
 
-  private async control(stream: Stream): Promise<void> {
+  private planControl(stream: Stream) {
     const ids = [...this.sessions.keys()].reverse();
     if (this.openSid && this.sessions.has(this.openSid)) {
       ids.splice(ids.indexOf(this.openSid), 1);
       ids.unshift(this.openSid);
     }
-    const body: AttachControl = { attach: [], detach: [] };
-    for (const sid of stream.registered) {
-      if (!this.sessions.has(sid)) body.detach.push(sid);
-    }
-    let free = stream.ready.max_sessions - stream.registered.size + body.detach.length;
+    const attach: [string, Session][] = [];
+    let solo: [string, Session] | undefined;
+    const now = Date.now();
+    const detach = stream.detachTimer === undefined ? [...stream.members].filter((sid) => !this.sessions.has(sid)) : [];
+    let free = stream.ready.max_sessions - stream.members.size + detach.length;
     for (const sid of ids) {
       const entry = this.sessions.get(sid)!;
-      const replaces = stream.registered.has(sid);
-      if (entry.state.kind !== 'detached' || (!replaces && free <= 0)) continue;
-      const resume = resumePoint(entry.state);
-      const id = ++stream.lastId;
-      entry.state = { kind: 'attaching', id, resume };
-      body.attach.push({ session_id: sid, attach_id: id, ...resume });
+      const replaces = stream.members.has(sid);
+      if (!replaces && free <= 0) continue;
+      const { state, retryAt } = entry;
+      if (!entry.unproven && !entry.crossedBoundary && state.kind === 'detached' && state.prior && state.proof && entry.recovery.provedAttach(state.proof)) {
+        entry.state = state.prior;
+        entry.retryAt = undefined;
+        this.scheduleControl();
+        continue;
+      }
+      const due = retryAt ?? (state.kind === 'detached' ? now : entry.recovery.nextAttach(state.kind === 'attaching'));
+      if (due > now) {
+        entry.recovery.wakeAt(due);
+        continue;
+      }
+      if (entry.solo) {
+        solo ??= [sid, entry];
+        continue;
+      }
+      attach.push([sid, entry]);
       if (!replaces) free--;
     }
-    if (!body.detach.length && !body.attach.length) return;
+    if (attach.length || detach.length) return { attach, detach };
+    return { attach: solo ? [solo] : [], detach };
+  }
+
+  private async control(stream: Stream): Promise<void> {
+    const plan = this.planControl(stream);
+    if (!plan.detach.length && !plan.attach.length) return;
+    const body: AttachControl = { attach: [], detach: [] };
+    const added = new Set<string>();
+    const sent = new Map<string, PendingGeneration>();
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    stream.signal.addEventListener('abort', abort, { once: true });
+    let sentAt = 0;
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    let failWait!: (error: Error) => void;
+    const timeout = new Promise<never>((_, reject) => { failWait = reject; });
     stream.sending = true;
-    // Record registrations before POST: the snapshot may arrive before its reply.
-    for (const sid of body.detach) stream.registered.delete(sid);
-    for (const item of body.attach) stream.registered.add(item.session_id);
     try {
-      const result = await this.client.updateAttach(stream.ready.stream_id, body, stream.signal);
+      const result = await Promise.race([timeout, this.client.updateAttach(stream.ready.stream_id, () => {
+        if (this.stream !== stream || controller.signal.aborted) return null;
+        // A read can prove recovery while this request waits for an HTTP slot.
+        const { attach, detach } = this.planControl(stream);
+        if (!attach.length && !detach.length) return null;
+        body.detach = detach;
+        sentAt = Date.now();
+        deadline = setTimeout(() => {
+          failWait(new Error('Attach control timed out'));
+          abort();
+        }, REQUEST_TIMEOUT_MS);
+        for (const [sid, entry] of attach) {
+          const before = entry.state;
+          const proof = entry.recovery.tookAttach(sentAt, before.kind === 'attaching');
+          const explicit = before.kind === 'detached' ? !before.proof : before.kind === 'attaching' && before.explicit;
+          const state: PendingGeneration = { kind: 'attaching', id: ++stream.lastId,
+            resume: resumePoint(entry), prior: activeGeneration(before), explicit,
+            proof: explicit ? undefined : [...(before.kind === 'attached' ? [] : before.proof ?? []), ...proof] };
+          this.clearControlTimers(before);
+          entry.state = state;
+          entry.retryAt = undefined;
+          sent.set(sid, state);
+          body.attach.push({ session_id: sid, attach_id: state.id, ...state.resume });
+          // Count possible watches at admission. Only a clean refusal rolls them back.
+          if (!stream.members.has(sid)) added.add(sid);
+          stream.members.add(sid);
+        }
+        return body;
+      }, controller.signal)]);
       if (this.stream !== stream) return;
-      for (const sid of result.missing) this.deleteSession(sid, { type: 'session.deleted', session_id: sid });
+      for (const sid of body.detach) stream.members.delete(sid);
+      if (body.detach.length) stream.detachMs = undefined;
+      for (const sid of result?.missing ?? []) {
+        if (sent.has(sid)) this.deleteSession(sid, { type: 'session.deleted', session_id: sid });
+      }
+      for (const [sid, state] of sent) {
+        const entry = this.sessions.get(sid);
+        if (!entry || entry.state !== state) continue;
+        entry.unproven = true;
+        state.deadline = setTimeout(() => this.unknown(sid, entry, state, true),
+          Math.max(0, sentAt + (entry.snapshotWaitMs ?? REQUEST_TIMEOUT_MS) - Date.now()));
+        this.noteSessionConnection(sid);
+      }
     } catch (error) {
       if (this.stream !== stream || stream.signal.aborted) return;
-      if (error instanceof GatewayError && error.status === 404) this.replaceStream('resync');
-      else {
-        // Retry only the failed control. Do not retire a healthy fleet feed.
-        for (const { session_id, attach_id } of body.attach) {
-          const entry = this.sessions.get(session_id);
-          if (entry?.state.kind === 'attaching' && entry.state.id === attach_id) {
-            entry.state = { kind: 'detached', resume: entry.state.resume };
-          }
-        }
-        for (const sid of body.detach) stream.registered.add(sid);
-        await new Promise<void>((resolve) => setTimeout(resolve, 400));
+      const status = error instanceof GatewayError ? error.status : 0;
+      if (isAttachAccessError(status)) { this.blockAccess(); return; }
+      if (status === 404) {
+        this.reconnectControl([...sent].filter(([sid, state]) => this.sessions.get(sid)?.state === state).map(([sid]) => sid));
+        return;
+      }
+      const refused = status === 400 || status === 409 || status === 413;
+      const timedOut = status === 0 && Date.now() >= sentAt + REQUEST_TIMEOUT_MS;
+      if (refused) for (const sid of added) stream.members.delete(sid);
+      for (const [sid, state] of sent) {
+        const entry = this.sessions.get(sid);
+        if (!entry || entry.state !== state) continue;
+        if (!refused) { this.unknown(sid, entry, state, false, timedOut ? sentAt : undefined); continue; }
+        this.clearControlTimers(state);
+        entry.state = { kind: 'detached', resume: state.resume, prior: state.prior, proof: state.proof };
+        entry.snapshotMisses = 0;
+        this.backoff(entry);
+      }
+      if (body.detach.length) {
+        const delay = stream.detachMs ?? ATTACH_RETRY_MS;
+        stream.detachMs = nextAttachRetryDelay(delay);
+        stream.detachTimer = setTimeout(() => {
+          stream.detachTimer = undefined;
+          this.scheduleControl();
+        }, delay);
       }
     } finally {
+      clearTimeout(deadline);
+      stream.signal.removeEventListener('abort', abort);
       stream.sending = false;
       if (this.stream === stream) this.scheduleControl();
     }
@@ -441,11 +1010,15 @@ export class SessionSubscriptionHub {
     if (this.deleted.has(sid)) return;
     this.deleted.add(sid);
     this.client.forgetDeletedSession(sid);
-    this.stream?.registered.delete(sid);
+    this.stream?.members.delete(sid);
     this.clearDetail(sid);
     const entry = this.sessions.get(sid);
     this.sessions.delete(sid);
+    this.needsSnapshot.delete(sid);
+    this.noteSessionConnection(sid);
     if (entry) {
+      entry.recovery.stop();
+      this.detach(entry);
       for (const listener of entry.teamListeners) listener();
       this.notify(entry, event);
     }
@@ -467,8 +1040,16 @@ export class SessionSubscriptionHub {
     if (!sid || !entry) return;
     const state = entry.state;
     if (event.type === 'session.attached') {
-      if (state.kind !== 'attaching' || event.attach_id !== state.id || event.epoch !== this.stream?.ready.epoch) return;
       const snapshot = event as SessionAttached;
+      if (snapshot.epoch !== this.stream?.ready.epoch) return;
+      if (state.kind !== 'attaching' || snapshot.attach_id !== state.id) {
+        if (snapshot.attach_id > (activeGeneration(state)?.id ?? 0)) {
+          // Later frames on this stream no longer belong to the applied snapshot.
+          entry.crossedBoundary = true;
+          this.noteSessionConnection(sid);
+        }
+        return;
+      }
       entry.decode = activityStreamDecoder(TURN_TERMINAL_EVENT_TYPES);
       entry.taskChanges.clear();
       entry.teamChanges.clear();
@@ -478,41 +1059,81 @@ export class SessionSubscriptionHub {
         this.clearDetail(sid);
         for (const listener of entry.teamListeners) listener();
       } else {
-        for (const missed of snapshot.missed ?? []) this.applyLive(sid, entry, missed);
+        for (const missed of snapshot.missed ?? []) {
+          if (state.prior?.epoch === snapshot.epoch && typeof missed.seq === 'number' && missed.seq <= state.prior.orderSeq) continue;
+          this.applyLive(sid, entry, missed, snapshot.epoch);
+        }
       }
-      for (const frame of snapshot.turn?.frames ?? []) entry.decode(frame);
-      this.notify(entry, snapshot);
+      for (const frame of snapshot.turn?.frames ?? []) {
+        entry.decode(frame);
+        if (frame.type === 'event.elided') {
+          entry.recovery.noteElision({ ...frame, iteration: frame.iteration ?? snapshot.turn?.iteration }, snapshot.epoch);
+        }
+      }
+      entry.recovery.deliverSnapshot(snapshot, state.explicit, () => this.notify(entry, snapshot));
+      for (const frame of snapshot.turn?.frames ?? []) {
+        if (frame.type === 'event.elided' || (snapshot.turn?.is_truncated &&
+            (frame.type === 'turn.started' || frame.type === 'content.block.delta'))) continue;
+        entry.recovery.proveFrame(frame, snapshot.epoch);
+      }
+      if (snapshot.turn) {
+        const { turn_id: tid, is_truncated: cut } = snapshot.turn;
+        entry.recovery.proveReceipt(tid);
+        if (!cut) {
+          entry.recovery.proveElisions((item) => item.type === 'turn.started' && item.tid === tid);
+          if (!snapshot.turn.frames.some((frame) => frame.type === 'event.elided')) {
+            entry.recovery.proveSteps(tid, new Set([snapshot.turn.iteration]));
+          }
+        }
+      }
       // A listener can retire the attach during delivery.
       if (entry.state !== state) return;
+      clearTimeout(state.deadline);
       entry.state = { kind: 'attached', id: state.id, epoch: snapshot.epoch,
-        appliedSeq: snapshot.seq, isLive: snapshot.is_live, hasDetail: false };
+        orderSeq: snapshot.seq, isLive: snapshot.is_live, hasDetail: false };
+      this.needsSnapshot.delete(sid);
+      if (!this.needsSnapshot.size) this.retryMs = ATTACH_RETRY_MS;
+      entry.unproven = entry.solo = entry.crossedBoundary = false;
+      entry.retryAt = entry.retryMs = entry.snapshotMisses = entry.snapshotWaitMs = undefined;
+      this.noteSessionConnection(sid);
+      this.scheduleControl();
+      if (state.refreshTimer !== undefined) {
+        clearTimeout(state.refreshTimer);
+        const complete = entry.state;
+        queueMicrotask(() => {
+          if (entry.state === complete) this.refreshSession(sid, { resume: true });
+        });
+      }
       return;
     }
-    if (state.kind !== 'attached') return;
+    const active = activeGeneration(state);
+    if (!active || entry.crossedBoundary) return;
     if (event.type === 'session.detail') {
-      if (event.attach_id !== state.id || state.hasDetail) return;
-      state.hasDetail = true;
+      if (event.attach_id !== active.id || active.hasDetail) return;
+      active.hasDetail = true;
       this.noteDetail(sid, entry, event);
       return;
     }
-    if (typeof event.seq === 'number' && event.seq <= state.appliedSeq) return;
-    this.applyLive(sid, entry, event);
-    if (typeof event.seq === 'number') state.appliedSeq = event.seq;
-    if (event.type === 'turn.started') state.isLive = true;
-    if (TURN_TERMINAL_EVENT_TYPES.has(event.type)) state.isLive = false;
+    if (typeof event.seq === 'number' && event.seq <= active.orderSeq) return;
+    this.applyLive(sid, entry, event, active.epoch);
+    if (typeof event.seq === 'number') active.orderSeq = event.seq;
+    if (event.type === 'turn.started') active.isLive = true;
+    if (TURN_TERMINAL_EVENT_TYPES.has(event.type)) active.isLive = false;
   }
 
   private noteExtensionReload(event: SseEvent): void {
     if (event.type === 'extensions.reloaded') this.client.extensionsReloaded(typeof event.reload_id === 'string' ? event.reload_id : undefined);
   }
 
-  private applyLive(sid: string, entry: Session, event: SseEvent): void {
+  private applyLive(sid: string, entry: Session, event: SseEvent, epoch: string): void {
+    if (event.type === 'event.elided') entry.recovery.noteElision(event, epoch);
     this.noteExtensionReload(event);
     if (TASK_EVENTS.has(event.type)) this.noteTask(sid, entry, event);
     if (event.type === 'session.team_updated') this.noteTeam(sid, entry, event);
     if (event.type === 'session.goal_updated') entry.goalChanged = true;
     if (event.type === 'session.agent_name_updated') entry.nameChanged = true;
     this.notify(entry, entry.decode(event) as SseEvent);
+    entry.recovery.proveFrame(event, epoch);
   }
 
   dispose(): void {
@@ -522,9 +1143,12 @@ export class SessionSubscriptionHub {
     this.stopAway();
     this.stopWake();
     clearInterval(this.supervisor);
+    for (const entry of this.sessions.values()) entry.recovery.stop();
     this.sessions.clear();
     this.fleetListeners.clear();
     this.connectionListeners.clear();
+    this.sessionConnections.clear();
+    this.needsSnapshot.clear();
     this.background.clear();
     this.teams.clear();
     this.clocks.clear();

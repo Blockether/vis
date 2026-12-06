@@ -45,7 +45,7 @@ describe('session deletion across app clients', () => {
       writeDraftMessage(draft, { text: 'Unsent message' });
       const transport = attachTransport({}, { autoAttach: true });
       vi.spyOn(client, 'streamAttach').mockImplementation(transport.methods.streamAttach);
-      vi.spyOn(client, 'updateAttach').mockImplementation(transport.control);
+      vi.spyOn(client, 'updateAttach').mockImplementation(transport.methods.updateAttach);
       hub = new SessionSubscriptionHub(client);
       const sessionSeen = vi.fn();
       const fleetSeen = vi.fn();
