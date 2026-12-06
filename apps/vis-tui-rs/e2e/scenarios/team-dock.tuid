@@ -5,6 +5,7 @@ wait-text "details" 15000
 wait-idle 500
 snap team-folded-120
 resize 80 24
+wait-text "Report review                                                       #a43e2fd6" 15000
 wait-idle 350
 snap team-folded-80
 resize 120 40
@@ -55,6 +56,7 @@ wait-text "The record list has three rows." 15000
 wait-idle 500
 snap team-child-120
 resize 80 24
+wait-text "< LEADER > Read the records                                         #ed1d5db1" 15000
 wait-idle 350
 snap team-child-80
 resize 120 40
