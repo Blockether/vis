@@ -13,7 +13,7 @@ use crate::{
         layout::Slot,
         runtime::Runtime,
     },
-    state::{App, Turn},
+    state::{App, SessionState, Turn},
     transcript::{self, TranscriptMsg},
     voice::Level,
 };
@@ -22,7 +22,7 @@ use ratatui::{
     buffer::Buffer,
     layout::{Position, Rect},
 };
-use vis_tui_theme::Palette;
+use vis_tui_theme::{Palette, mix_color};
 
 /// Keep gateway text in a screen cell. It must not issue terminal commands.
 pub fn label(text: &str) -> String {
@@ -39,7 +39,22 @@ struct PromptView<'a> {
     panel_focused: bool,
     shown: bool,
     queued: Vec<queue::Row>,
+    queue_focus: Option<queue::Focus>,
+    queue_pause: Option<queue::Pause>,
     starting_queue: Vec<queue::Row>,
+}
+
+fn queue_status(session: &SessionState, now: u64) -> (Option<queue::Focus>, Option<queue::Pause>) {
+    let focus = session.queue.focus.map(|index| queue::Focus {
+        index,
+        marked: session.queue.selected_keys().clone(),
+        undo: session.queue.undo_open(now),
+    });
+    let pause = session.queue.paused.as_ref().map(|row| queue::Pause {
+        breaker_open: row["is_breaker_open"] == true,
+        reason: row["reason"].as_str().map(str::to_owned),
+    });
+    (focus, pause)
 }
 
 impl PromptView<'_> {
@@ -50,7 +65,8 @@ impl PromptView<'_> {
             session_id: session.map_or("", |s| s.id.as_str()),
             running: session.is_some_and(|s| s.is_loading()),
             under_team: self.shows(Slot::Dock),
-            ..queue::Tray::default()
+            focus: self.queue_focus.as_ref(),
+            pause: self.queue_pause.as_ref(),
         }
     }
 
@@ -127,6 +143,22 @@ impl Features for PromptView<'_> {
             _ => false,
         }
     }
+    fn keeps_foreground_under_overlay(&self) -> bool {
+        self.runtime.dialogs.top().is_some_and(|modal| {
+            modal.id == "live-controls"
+                || (modal.id == navigator::modal::BROWSER_ID
+                    && self
+                        .runtime
+                        .team
+                        .notifications
+                        .pager(
+                            crate::agent_team::notifications::Lane::Global,
+                            self.now_ms as i64,
+                        )
+                        .is_some())
+        })
+    }
+
     fn sidebar_overlay(&self) -> bool {
         let dialogs = &self.runtime.dialogs;
         dialogs.layers().any(|modal| modal.keep_sidebar)
@@ -141,6 +173,17 @@ impl Features for PromptView<'_> {
         hits: &mut HitMap,
         palette: &dyn Palette,
     ) -> Option<Position> {
+        let prompt = layout.area(Slot::Composer);
+        if self.shown && !prompt.is_empty() {
+            let y = layout.area(Slot::HeaderGap).bottom();
+            let suggestions = self.runtime.prompt.editor.suggestions();
+            composer::render_suggestions(
+                Rect::new(prompt.x, y, prompt.width, prompt.y.saturating_sub(y)),
+                buf,
+                &suggestions,
+                palette,
+            );
+        }
         let cursor = self
             .runtime
             .paint_layers(self.app, layout, buf, hits, palette, self.now_ms);
@@ -178,6 +221,11 @@ impl Features for PromptView<'_> {
             }
             Slot::Panel => {
                 let session = self.app.active_session()?;
+                if self.runtime.has_session_app_panel(&session.id) {
+                    return self
+                        .runtime
+                        .paint_session_app(area, buf, palette, self.now_ms);
+                }
                 let state = self.runtime.live.get_mut(&session.id)?;
                 state.panel.focused = self.panel_focused;
                 let painted = live_views::paint::panel(
@@ -259,6 +307,13 @@ impl Features for PromptView<'_> {
             Slot::Overlay => {
                 let runtime = &mut self.runtime;
                 let metrics = runtime.dialogs.metrics;
+                if runtime
+                    .dialogs
+                    .top()
+                    .is_some_and(|m| m.id == shell::session_apps::ID)
+                {
+                    return runtime.paint_session_app(area, buf, palette, self.now_ms);
+                }
                 if runtime.global_app.view.is_some() && !runtime.dialogs.is_active() {
                     use crate::apps::{self, AppsMsg};
                     apps::update(&mut runtime.global_app, AppsMsg::Resize { area, metrics });
@@ -382,22 +437,31 @@ impl Features for PromptView<'_> {
             }
 
             Slot::Queue => {
-                queue::render(
-                    area,
-                    buf,
-                    self.queue_tray(),
-                    palette,
-                    self.keymap(),
-                    vis_tui_theme::mix_color(
-                        vis_tui_theme::mix_color(
-                            palette.color("terminal-bg").unwrap_or_default(),
-                            palette.color("text-fg").unwrap_or_default(),
-                            0.1,
-                        ),
-                        palette.color("text-fg").unwrap_or_default(),
-                        0.1,
-                    ),
-                );
+                let session_id = self.queue_tray().session_id;
+                let paper = palette.color("terminal-bg").unwrap_or_default();
+                let ink = palette.color("text-fg").unwrap_or_default();
+                let raised = mix_color(mix_color(paper, ink, 0.1), ink, 0.1);
+                for hit in
+                    queue::render(area, buf, self.queue_tray(), palette, self.keymap(), raised)
+                {
+                    let action = match hit.action {
+                        queue::Control::SendAll { session_id } => Action::QueueSendAll {
+                            session: session_id,
+                        },
+                        queue::Control::Edit => Action::QueueEdit {
+                            session: session_id.to_string(),
+                        },
+                        queue::Control::Send {
+                            session_id,
+                            turn_id,
+                            ..
+                        } => Action::QueueSend {
+                            session: session_id,
+                            turn: turn_id,
+                        },
+                    };
+                    hits.register(hit.bounds, action);
+                }
                 None
             }
             Slot::Composer => {
@@ -555,7 +619,12 @@ pub fn draw(
             limits,
             git: session.and_then(|s| serde_json::from_value(s.workspace["git"].clone()).ok()),
             background_tasks: runtime.background.rows.len(),
-            apps_marker: app.fleet_apps.marker(),
+            apps_marker: (!session.is_some_and(|s| runtime.has_session_app_panel(&s.id)))
+                .then(|| {
+                    app.fleet_apps
+                        .marker(session.map_or(0, |s| runtime.session_app_count(&s.id)))
+                })
+                .flatten(),
             usage: session.map_or_else(Usage::default, |session| session_usage(&session.turns)),
             ..Footer::default()
         },
@@ -569,6 +638,7 @@ pub fn draw(
         now_ms,
         ..Model::default()
     };
+    let (queue_focus, queue_pause) = session.map_or((None, None), |s| queue_status(s, now_ms));
     let mut geometry = shell::render(
         frame.area(),
         frame.buffer_mut(),
@@ -581,6 +651,8 @@ pub fn draw(
             pointer: host.pointer,
             panel_focused: host.focus == shell::Focus::Panel,
             shown: chat && !host.session_picker,
+            queue_focus,
+            queue_pause,
             queued: session
                 .into_iter()
                 .flat_map(|s| &s.queue.rows)

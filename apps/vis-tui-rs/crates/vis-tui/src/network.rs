@@ -48,6 +48,19 @@ pub enum Feature {
     Palette(crate::shell::palette_action::Request),
     Automations(crate::shell::automations::Request),
     Mutate(vis_tui_wire::navigator::Mutation),
+    SetBrowserFavorite {
+        id: String,
+        favorite: bool,
+    },
+    MoveNavigatorSession {
+        mutation: vis_tui_wire::navigator::Mutation,
+        notice: &'static str,
+        reopen: bool,
+    },
+    CreateNavigatorDestination {
+        create: vis_tui_wire::navigator::Mutation,
+        sessions: Vec<String>,
+    },
     Settings(settings::Effect, Option<String>),
     Models(String),
     PickFiles {
@@ -112,6 +125,17 @@ pub enum Feature {
         id: String,
         body: Value,
     },
+    SessionAppList(String),
+    SessionAppRead {
+        sid: String,
+        id: String,
+    },
+    SessionAppWrite {
+        sid: String,
+        id: String,
+        body: Value,
+        receipt: Option<(u64, bool)>,
+    },
     InspectArtifacts {
         sid: String,
         request_id: u64,
@@ -126,6 +150,7 @@ pub enum Feature {
         index: u64,
     },
     OpenTarget(String),
+    OpenStagedFile(crate::composer::attachments::Attachment),
     OpenMedia {
         node: Value,
         before: bool,
@@ -198,6 +223,17 @@ pub enum FeatureReply {
         result: Result<navigator::session::MoveReport, String>,
     },
     Mutated(vis_tui_wire::navigator::Mutation, Result<Value, String>),
+    BrowserFavorite {
+        mutation: vis_tui_wire::navigator::Mutation,
+        favorite: bool,
+        result: Result<Value, String>,
+    },
+    NavigatorMoved {
+        mutation: vis_tui_wire::navigator::Mutation,
+        result: Result<Value, String>,
+        notice: &'static str,
+        reopen: bool,
+    },
     Written(Result<Value, String>),
     Activity {
         sid: String,
@@ -226,6 +262,21 @@ pub enum FeatureReply {
         id: String,
         request_id: u64,
         page: Result<Value, String>,
+    },
+    SessionAppList {
+        sid: String,
+        result: Result<Value, String>,
+    },
+    SessionAppRead {
+        sid: String,
+        id: String,
+        result: Result<Value, String>,
+    },
+    SessionAppWritten {
+        sid: String,
+        id: String,
+        receipt: Option<(u64, bool)>,
+        outcome: Value,
     },
     Artifacts {
         sid: String,
@@ -278,6 +329,69 @@ impl Feature {
             Self::Mutate(mutation) => {
                 let result = client.navigator_mutation(&mutation).await.map_err(error);
                 FeatureReply::Mutated(mutation, result)
+            }
+            Self::SetBrowserFavorite { id, favorite } => {
+                let mutation = vis_tui_wire::navigator::Mutation::EditSession {
+                    id,
+                    edit: json!({"is_favorite": favorite}),
+                };
+                let result = client.navigator_mutation(&mutation).await.map_err(error);
+                FeatureReply::BrowserFavorite {
+                    mutation,
+                    favorite,
+                    result,
+                }
+            }
+            Self::MoveNavigatorSession {
+                mutation,
+                notice,
+                reopen,
+            } => {
+                let result = client.navigator_mutation(&mutation).await.map_err(error);
+                FeatureReply::NavigatorMoved {
+                    mutation,
+                    result,
+                    notice,
+                    reopen,
+                }
+            }
+            Self::CreateNavigatorDestination { create, sessions } => {
+                use vis_tui_wire::navigator::Mutation;
+                let result = async {
+                    let destination = client.navigator_mutation(&create).await.map_err(error)?;
+                    let id = destination["id"].as_str().ok_or_else(|| {
+                        "The gateway did not return the destination ID".to_owned()
+                    })?;
+                    let mut moved = None;
+                    for session in sessions {
+                        let assign = match &create {
+                            Mutation::CreateProject { .. } => Mutation::EditSession {
+                                id: session,
+                                edit: json!({"project_id": id}),
+                            },
+                            Mutation::CreateGroup { .. } => Mutation::AssignGroup {
+                                id: session,
+                                group: Some(id.to_owned()),
+                            },
+                            _ => return Err("The action does not create a destination".into()),
+                        };
+                        moved = Some(client.navigator_mutation(&assign).await.map_err(error)?);
+                    }
+                    Ok(moved.unwrap_or(destination))
+                }
+                .await;
+                let reopen = matches!(create, Mutation::CreateProject { .. });
+                let notice = if reopen {
+                    "Moved session to project"
+                } else {
+                    "Moved session to group"
+                };
+                FeatureReply::NavigatorMoved {
+                    mutation: create,
+                    result,
+                    notice,
+                    reopen,
+                }
             }
             Self::Settings(effect, session) => FeatureReply::Settings(
                 settings::runtime::run(client, &vis_tui_wire::target::vis_home(), session, effect)
@@ -410,6 +524,28 @@ impl Feature {
                     Err(error) => vec![format!("Could not read the output: {error}")],
                 };
                 FeatureReply::TaskLog(log, lines)
+            }
+            Self::SessionAppList(sid) => {
+                let result = client.session_apps(&sid).await.map_err(error);
+                FeatureReply::SessionAppList { sid, result }
+            }
+            Self::SessionAppRead { sid, id } => {
+                let result = client.app_read(Some(&sid), &id, None).await.map_err(error);
+                FeatureReply::SessionAppRead { sid, id, result }
+            }
+            Self::SessionAppWrite {
+                sid,
+                id,
+                body,
+                receipt,
+            } => {
+                let outcome = client.app_action(Some(&sid), &id, &body).await;
+                FeatureReply::SessionAppWritten {
+                    sid,
+                    id,
+                    receipt,
+                    outcome,
+                }
             }
             Self::ViewAction { sid, id, body } => FeatureReply::Written(
                 client
@@ -563,6 +699,22 @@ impl Feature {
                         .await
                         .map(|_| Value::Null)
                         .map_err(|_| "Cannot open the target.".into()),
+                )
+            }
+            Self::OpenStagedFile(item) => {
+                let result = async {
+                    media::open_staged_attachment(
+                        &item.filename,
+                        item.staged_bytes()?,
+                        item.reveal_in_file_manager(),
+                    )
+                    .await
+                }
+                .await;
+                FeatureReply::Written(
+                    result
+                        .map(|_| Value::Null)
+                        .map_err(|_| "Cannot open the attachment.".into()),
                 )
             }
             Self::OpenMedia { node, before } => {

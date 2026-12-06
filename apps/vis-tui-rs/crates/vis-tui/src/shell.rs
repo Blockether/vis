@@ -11,6 +11,7 @@ pub mod help;
 pub mod hit;
 pub(crate) mod layers;
 pub mod layout;
+pub(crate) mod live_keys;
 pub mod model_keys;
 pub mod paint;
 mod palette;
@@ -18,7 +19,9 @@ pub(crate) use fold_labels::register_transcript_hit;
 pub(crate) mod palette_action;
 pub mod paths;
 mod prefix;
+mod queue;
 pub mod runtime;
+pub(crate) mod session_apps;
 mod settings_editor;
 mod surfaces;
 mod team_keys;
@@ -240,6 +243,10 @@ pub trait Features {
     fn sidebar_overlay(&self) -> bool {
         false
     }
+
+    fn keeps_foreground_under_overlay(&self) -> bool {
+        false
+    }
     fn foreground(
         &mut self,
         _layout: &Layout,
@@ -415,15 +422,14 @@ pub fn render(
                 }
             }
         }
-        if !layout.panel.is_empty() {
-            fade_unfocused(buf, area, &layout, state.focus, palette);
-        }
         cursor = features
             .foreground(&layout, buf, &mut hits, palette)
             .or(cursor);
-        if !sidebar.is_empty() && layout.panel.is_empty() {
+        if side || panel_open {
             fade_unfocused(buf, area, &layout, state.focus, palette);
         }
+    } else if features.keeps_foreground_under_overlay() {
+        features.foreground(&layout, buf, &mut hits, palette);
     }
     if overlay {
         cursor = features.paint(Slot::Overlay, area, buf, &mut hits, palette);

@@ -478,6 +478,12 @@ fn hint(pane: &Pane, others: usize) -> Vec<(String, String)> {
     }
     let mut hints = vec![pair("F3", "controls")];
     if pane.viewer {
+        if [-1, 1]
+            .into_iter()
+            .any(|delta| super::selected_board_move(pane, delta).is_some())
+        {
+            hints.push(pair("S-←/→", "move issue"));
+        }
         hints.push(pair("Esc", "close view"));
         return hints;
     }
@@ -553,7 +559,7 @@ pub fn band(
     };
     let panes: Vec<_> = panes
         .iter()
-        .filter(|p| !p.dormant() && (p.viewer || p.placement() != "panel"))
+        .filter(|p| !p.dormant() && (p.viewer || !matches!(p.placement(), "panel" | "attachment")))
         .collect();
     let Some((&front, others)) = panes.split_last() else {
         return PaintResult::default();
@@ -912,32 +918,13 @@ pub fn panel(
     if area.is_empty() {
         return out;
     }
-    let mut tabs = vec![];
-    let owner = |p: &Pane| layout::flat(&p.view["extension"]);
-    let panes: Vec<_> = panes
-        .iter()
-        .filter(|p| p.placement() == "panel" && p.settlement.is_none())
-        .collect();
-    for p in &panes {
-        let key = owner(p);
-        if !tabs.contains(&key) {
-            tabs.push(key);
-        }
-    }
+    let (tabs, shown) = state.shown(panes);
     let tab = state
         .tab
         .as_ref()
         .filter(|t| tabs.contains(t))
         .or_else(|| tabs.first());
-    let shown: Vec<_> = panes
-        .into_iter()
-        .filter(|p| tabs.len() < 2 || tab.is_some_and(|t| owner(p) == *t))
-        .collect();
-    let selected = state
-        .selected
-        .as_deref()
-        .filter(|id| shown.iter().any(|p| p.id() == *id))
-        .or_else(|| shown.first().map(|p| p.id()));
+    let selected = state.selected(&shown).map(Pane::id);
     out.view_id = selected.map(str::to_owned);
     let mut s = Surface {
         buffer,

@@ -40,6 +40,7 @@ pub struct AppsState {
     pub editor: Option<ReviewEditor>,
     pub search: Option<String>,
     pub log: Option<log::LogState>,
+    pub(crate) log_in_chat: bool,
     pub notice: Option<String>,
     pub disclosures: BTreeMap<String, bool>,
     pub area: Rect,
@@ -60,6 +61,12 @@ pub struct AppsState {
     pub(super) background_focus: Option<Focus>,
 }
 
+impl AppsState {
+    pub(crate) fn pane_holds_prefix(&self) -> bool {
+        self.key_menu.is_some()
+    }
+}
+
 impl Default for AppsState {
     fn default() -> Self {
         Self {
@@ -74,6 +81,7 @@ impl Default for AppsState {
             editor: None,
             search: None,
             log: None,
+            log_in_chat: false,
             notice: None,
             disclosures: BTreeMap::new(),
             area: Rect::ZERO,
@@ -128,6 +136,7 @@ pub enum AppsMsg {
         placement: Placement,
     },
     Sync(Value),
+    OpenCanvasMap(String),
     Close,
     Resize {
         area: Rect,

@@ -97,6 +97,7 @@ pub struct Input {
     pub local_route: bool,
     pub new_session_seed: Option<String>,
     pub agent_row: Option<usize>,
+    pub inspect_attachment: Option<String>,
     pub quit: bool,
 }
 
@@ -166,7 +167,7 @@ impl Prompt {
         }
     }
 
-    fn client_id(&mut self, now_ms: u64) -> String {
+    pub(super) fn client_id(&mut self, now_ms: u64) -> String {
         next_client_id(&mut self.serial, now_ms)
     }
 
@@ -264,13 +265,14 @@ impl Prompt {
         for effect in effects {
             match effect {
                 ComposerEffect::Action(action) => output.action = Some(action),
+                ComposerEffect::InspectAttachment(id) => output.inspect_attachment = Some(id),
                 ComposerEffect::AgentRow(row) => output.agent_row = Some(row + 1),
                 ComposerEffect::Quit => output.quit = true,
                 ComposerEffect::Cancel => session_action(SessionMsg::Cancel { now_ms }),
                 ComposerEffect::HistoryPrevious => session_action(SessionMsg::HistoryPrevious),
                 ComposerEffect::HistoryNext => session_action(SessionMsg::HistoryNext),
                 ComposerEffect::QueueRow(row) => {
-                    session_action(SessionMsg::Queue(QueueMsg::Edit(Some(row))))
+                    session_action(SessionMsg::Queue(QueueMsg::ToggleDelivery(Some(row))))
                 }
                 ComposerEffect::Submit(_) if local.is_some() => {
                     if let Some((verb, seed)) = local.clone() {
@@ -313,6 +315,45 @@ mod tests {
 
     fn press(prompt: &mut Prompt, code: KeyCode, modifiers: KeyModifiers) -> Input {
         prompt.input(Event::Key(KeyEvent::new(code, modifiers)), 1)
+    }
+
+    #[test]
+    fn rail_enter_targets_the_staged_item_after_focus_returns() {
+        let mut prompt = Prompt::default();
+        prompt.editor.attachments = ["first", "second"]
+            .map(|id| Attachment {
+                id: id.into(),
+                filename: format!("{id}.ZIP"),
+                restored_base64: Some("YWJj".into()),
+                ..Attachment::default()
+            })
+            .into();
+        press(&mut prompt, KeyCode::Char('x'), KeyModifiers::CONTROL);
+        press(&mut prompt, KeyCode::Char('a'), KeyModifiers::NONE);
+        assert_eq!(
+            press(&mut prompt, KeyCode::Char('i'), KeyModifiers::NONE).action,
+            Some(Action::Verb("focus-attachments".into()))
+        );
+        assert_eq!(prompt.editor.attachment_focus, None);
+        composer::update(&mut prompt.editor, ComposerMsg::FocusAttachments);
+        press(&mut prompt, KeyCode::Right, KeyModifiers::NONE);
+        press(&mut prompt, KeyCode::BackTab, KeyModifiers::SHIFT);
+        press(&mut prompt, KeyCode::Char('z'), KeyModifiers::NONE);
+        assert_eq!(prompt.editor.attachment_focus, Some(1));
+        press(&mut prompt, KeyCode::Esc, KeyModifiers::NONE);
+        composer::update(&mut prompt.editor, ComposerMsg::FocusAttachments);
+        let id = press(&mut prompt, KeyCode::Enter, KeyModifiers::NONE)
+            .inspect_attachment
+            .unwrap();
+        assert_eq!(id, "second");
+        let mut runtime = crate::shell::runtime::Runtime::default();
+        runtime.prompt = prompt;
+        let requests = runtime.open_staged_attachment(&id).requests;
+        assert!(
+            matches!(requests.as_slice(), [crate::network::Feature::OpenStagedFile(item)]
+            if item.id == id && item.reveal_in_file_manager() && item.path.is_none()
+               && item.staged_bytes().unwrap() == b"abc")
+        );
     }
 
     #[test]
@@ -456,6 +497,22 @@ mod tests {
             Message::Session { action: SessionMsg::SetDraft(draft), .. },
             Message::Session { action: SessionMsg::Submit { .. }, .. }
         ] if draft.text == "/workspace list "));
+    }
+
+    #[test]
+    fn settings_suggestions_do_not_search_palette_descriptions() {
+        let prompt = Prompt::default();
+        let commands = super::super::palette::slash_aliases(prompt.editor.keymap(), true, false);
+        let rows = crate::composer::suggest::slash("/settings", &commands, 0, usize::MAX);
+        assert_eq!(
+            rows.iter().map(|row| row.name.as_str()).collect::<Vec<_>>(),
+            [
+                "settings",
+                "group-settings",
+                "session-settings",
+                "project-settings"
+            ]
+        );
     }
 
     #[test]

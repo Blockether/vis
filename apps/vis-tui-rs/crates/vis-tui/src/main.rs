@@ -282,7 +282,9 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                     message => message,
                 },
                 event = input.next() => match event?.map(|event| match event {
-                    terminal::InputEvent::Terminal(event) => terminal::InputEvent::Terminal(terminal::normalize_abort(event)),
+                    terminal::InputEvent::Terminal(event)
+                        if !runtime.dialogs.top().is_some_and(|modal| modal.id == vis_tui::navigator::modal::BROWSER_ID) =>
+                        terminal::InputEvent::Terminal(terminal::normalize_abort(event)),
                     event => event,
                 }) {
                     None => break Ok((0, None)),
@@ -339,6 +341,8 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                                 && (host.frame.layout.at(ratatui::layout::Position::new(mouse.column, mouse.row)) != Some(slot))
                                             {
                                                 runtime.transcript_mouse(sid, host.frame.layout.area(slot), *mouse)
+                                            } else if slot == Slot::Panel && let Some(change) = sid.and_then(|sid| runtime.session_app_panel_input(sid, &event)) {
+                                                change
                                             } else if let Some(change) = sid.and_then(|sid| runtime.live_event(sid, slot, &event)) {
                                                 change
                                             } else if slot == Slot::Sidebar && !runtime.prompt.prefix_input(&event) {
@@ -360,7 +364,13 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                                 change
                                             } else if let (Slot::Transcript, Event::Mouse(mouse), Some(sid)) = (slot, &event, sid) {
                                                 runtime.transcript_mouse(sid, host.frame.layout.area(slot), *mouse)
-                                            } else if (slot == Slot::Composer || slot == Slot::Sidebar && runtime.prompt.prefix_input(&event))
+                                            } else if slot == Slot::Composer && let Some(queue) = {
+                                                let (queue, blur) = runtime.queue_event(&app, &event, clock_ms());
+                                                inputs.extend(blur);
+                                                queue
+                                            } {
+                                                queue
+                                            } else if (slot == Slot::Composer || matches!(slot, Slot::Sidebar | Slot::Panel) && runtime.prompt.prefix_input(&event))
                                                 && ((!host.session_picker && runtime.prompt.accepts(&event)) || runtime.prompt.editor.prefix_group().is_some())
                                                 && matches!(event, Event::Key(_) | Event::Paste(_))
                                             {
@@ -391,6 +401,9 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                                 if result.quit { return Ok((0, None)); }
                                                 let mut change = result.agent_row.map_or_else(FeatureInput::default, |row| runtime.open_agent(&app, row));
                                                 change.messages.extend(result.messages);
+                                                if let Some(id) = result.inspect_attachment {
+                                                    change.merge(runtime.open_staged_attachment(&id));
+                                                }
                                                 if result.local_route {
                                                     runtime.local_command_session = sid.map(str::to_owned)
                                                         .or_else(|| Some(app.local_tab()?.key.clone()));
@@ -437,6 +450,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                         let outcome = runtime.command(&app, &mut host, &verb, from_key);
                                         change.merge(outcome);
                                     }
+                                    if let Some(focus) = change.focus { host.focus = focus; }
                                     if let Some(id) = change.open { action = Some(network::Request::Open(id)); }
                                     if let Some(text) = change.copy {
                                         copy_to_terminal(&mut clipboard, tty.backend_mut(), &text, &log).await;

@@ -1,5 +1,6 @@
 # A fleet view has no session. Use the same tab before and after opening it.
 wait-text "Scratch pad" 120000
+release 1
 wait-text "1 app" 30000
 wait-idle 500
 snap fleet-open
@@ -8,11 +9,13 @@ wait-text "SDK view" 5000
 wait-idle 500
 snap fleet-picker
 keys Enter
-wait-text "Run again" 26000
-sleep 200
+wait-text "Run" 30000
+release 2
+wait-text "Run again" 30000
 snap fleet-patch
 keys Esc
 wait-text "Scratch pad" 15000
-sleep 12500
+release 3
+wait-gone "1 app" 30000
 wait-idle 500
 snap fleet-close

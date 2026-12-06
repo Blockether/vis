@@ -28,6 +28,16 @@ pub enum Action {
         kind: String,
         payload: String,
     },
+    QueueSend {
+        session: String,
+        turn: String,
+    },
+    QueueEdit {
+        session: String,
+    },
+    QueueSendAll {
+        session: String,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
@@ -54,13 +64,6 @@ pub enum Disclosure {
         iteration: String,
         index: usize,
         receipt: bool,
-    },
-    QueueSend {
-        session: String,
-        turn: String,
-    },
-    QueueSendAll {
-        session: String,
     },
 }
 

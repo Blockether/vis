@@ -7,7 +7,9 @@
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.gateway.server :as gateway]
             [com.blockether.vis.internal.loop :as loop]
+            [com.blockether.vis.internal.loop.router :as loop-router]
             [com.blockether.vis.internal.persistance.sqlite.core :as db]
+            [com.blockether.vis.internal.provider.service :as providers]
             [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.internal.util :as util]))
 
@@ -123,6 +125,32 @@
     (flush)
     @(promise)))
 
+(defn- seed-search-scopes!
+  [root]
+  (let [project (seed! root)
+        store (loop/db-info)
+        first-group (db/db-create-session-group! store project {:name "Analysis"})]
+    (db/db-create-session-group! store project {:name "Review"})
+    (db/db-set-session-group! store audit-session-id (:id first-group))
+    (db/db-create-project! store {:name "Second project"
+                                  :workspace-root (.getCanonicalPath (io/file root "other"))})))
+
+(defn- seed-key-rules!
+  [root]
+  (seed! root)
+  (let [binding (fn [key group label title]
+                  {:key key :group group :label label :run true
+                   :run-fn (fn [_] {"status" "ok" "title" title})})]
+    (extension/register-extension!
+      {:ext/name "tuidiff-fixture-key-rules"
+       :ext/description "Check extension key resolution."
+       :ext/keybindings [(binding "z" "Proof" "Lower case action" "Lower case ran")
+                         (binding "Z" "pRoOf" "Upper case action" "Upper case ran")
+                         (binding "a" "PROOF" "Lower fallback action" "Lower fallback ran")
+                         (binding "z" "PROOF" "Refused collision" "Collision ran")
+                         (binding "g" "Proof" "Refused abort" "Abort ran")
+                         (binding "2" "Proof" "Refused digit" "Digit ran")]})))
+
 (defn -main
   "Start the gateway on PORT. Use a new VIS_HOME for each world."
   [port world root]
@@ -134,6 +162,16 @@
 
     "sessions"
     (seed! (.getCanonicalPath (io/file root)))
+
+    "search-scopes"
+    (seed-search-scopes! (.getCanonicalPath (io/file root)))
+
+    "search-actions"
+    (do (runtime/register! @(requiring-resolve 'com.blockether.vis.test-direct-runtime/adapter))
+        (seed-search-scopes! (.getCanonicalPath (io/file root))))
+
+    "key-rules"
+    (seed-key-rules! (.getCanonicalPath (io/file root)))
 
     ("sidebar" "sidebar-transfer")
     ;; The reference and candidate start at different times. Keep the saved row dates the same.
@@ -155,7 +193,13 @@
         (seed! (.getCanonicalPath (io/file root))))
 
     (throw (ex-info "Unknown TUI fixture" {:fixture world})))
-  (if (contains? #{"transfers" "seeded-session"} world)
+  (cond
+    (= "search-actions" world)
+    (with-redefs [loop-router/get-router (constantly {:providers [{:id :fixture :models [{:id :fixture-model}]}]})
+                  providers/picker-fleet (constantly [])]
+      (start! port))
+
+    (contains? #{"transfers" "seeded-session"} world)
     ;; Use a local test router. The fixtures do not send a model request.
     (let [make-router (requiring-resolve 'com.blockether.svar.core/make-router)
           get-router (requiring-resolve 'com.blockether.vis.internal.loop.router/get-router)
@@ -165,4 +209,4 @@
       (with-redefs-fn (cond-> {get-router (constantly router)}
                         (= "seeded-session" world) (assoc #'loop/send! finish-seed!))
         #(start! port)))
-    (start! port)))
+    :else (start! port)))

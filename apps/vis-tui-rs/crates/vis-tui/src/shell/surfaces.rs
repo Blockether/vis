@@ -45,12 +45,11 @@ impl Runtime {
             .iter()
             .map(|tab| (tab.session_id.clone(), tab.clone()))
             .collect();
-        let effects = browser::update(
-            &mut self.browser,
-            BrowserMsg::Open {
-                active: app.active_session().map(|s| s.id.clone()),
-            },
-        );
+        self.reopen_browser(app.active_session().map(|s| s.id.clone()))
+    }
+
+    fn reopen_browser(&mut self, active: Option<String>) -> Input {
+        let effects = browser::update(&mut self.browser, BrowserMsg::Open { active });
         let modal = modal::browser_modal(&self.browser, self.dialogs.area);
         dialogs::update(&mut self.dialogs, DialogsMsg::Open(modal));
         let mut input = self.navigator_effects(effects);
@@ -72,6 +71,11 @@ impl Runtime {
                 .is_some_and(|m| m.id == modal::BROWSER_ID)
         {
             dialogs::update(&mut self.dialogs, DialogsMsg::Close(DialogResult::Closed));
+        }
+        if let Some(top) = self.dialogs.top_mut()
+            && top.id == modal::BROWSER_ID
+        {
+            top.title = self.browser.title().into();
         }
         let mut input = self.navigator_effects(effects);
         input.repaint = true;
@@ -419,6 +423,7 @@ impl Runtime {
                     }
                 }
                 Dialog(intent) => self.open_sidebar_modal(modal::sidebar_action(intent)),
+                BrowserDialog(intent) => self.open_navigator_modal(modal::sidebar_action(intent)),
                 UnanchoredDialog(intent) => self.open_navigator_modal_in(
                     modal::sidebar_action(intent),
                     Some(dialogs::Region { anchor_row: None }),
@@ -428,6 +433,46 @@ impl Runtime {
                 }
                 ChooseSearchGroups { groups, selected } => {
                     self.open_navigator_modal(modal::search_groups(&groups, &selected))
+                }
+                SetBrowserFavorite { id, favorite } => {
+                    input
+                        .requests
+                        .push(Feature::SetBrowserFavorite { id, favorite });
+                }
+                ChooseSessionGroup(target) => {
+                    if let navigator::menu::Target::Session { project, .. } = &target {
+                        if project.is_empty() {
+                            use crate::agent_team::notifications::{Level, Notice};
+                            let now = crate::clock::now_ms();
+                            self.team.notifications.push(Notice {
+                                id: format!("navigator:group:{now}"),
+                                text: "Add this session to a project first - groups live inside one".into(),
+                                level: Level::Warn,
+                                ttl_ms: Some(1500),
+                                ..Notice::default()
+                            }, now as i64);
+                        } else {
+                            let mut groups: Vec<_> = self
+                                .browser
+                                .groups
+                                .values()
+                                .filter(|group| {
+                                    group["project_id"].as_str() == Some(project.as_str())
+                                })
+                                .cloned()
+                                .collect();
+                            groups.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+                            if let Some(request) = modal::assign_group(target, &groups) {
+                                self.open_navigator_modal(request);
+                            }
+                        }
+                    }
+                }
+                ChooseSessionProject(target) => {
+                    self.open_navigator_modal(modal::assign_project(
+                        target,
+                        &self.browser.projects,
+                    ));
                 }
                 ForkPoints {
                     session,
@@ -569,6 +614,12 @@ impl Runtime {
     }
 
     pub fn finish_dialog(&mut self, id: &str, result: DialogResult) -> Input {
+        if id == super::session_apps::PICKER {
+            return self.finish_session_app_picker(result);
+        }
+        if id == super::live_keys::CONTROLS {
+            return self.finish_live_controls(result);
+        }
         if id == super::fold_labels::SEARCH_ACTIVITY {
             return self.finish_activity_search(result);
         }
@@ -605,6 +656,29 @@ impl Runtime {
         if let Some((intent, region)) = self.navigator_intents.remove(id) {
             for outcome in modal::finish(intent, result) {
                 match outcome {
+                    Outcome::MoveSession {
+                        mutation,
+                        notice,
+                        reopen,
+                    } => {
+                        input.requests.push(Feature::MoveNavigatorSession {
+                            mutation,
+                            notice,
+                            reopen,
+                        });
+                    }
+                    Outcome::ReopenBrowser => {
+                        input.merge(self.reopen_browser(self.browser.active.clone()));
+                    }
+                    Outcome::CreateProjectAndAssign { name, session } => {
+                        input.requests.push(Feature::CreateNavigatorDestination {
+                            create: vis_tui_wire::navigator::Mutation::CreateProject {
+                                name,
+                                root: String::new(),
+                            },
+                            sessions: vec![session],
+                        })
+                    }
                     Outcome::Mutate(mutation) => input.requests.push(if palette {
                         super::palette_action::mutate(mutation)
                     } else {
@@ -817,6 +891,80 @@ impl Runtime {
             FeatureReply::Navigation(reply, result) => {
                 self.navigator_input(navigator::NavigatorMsg::Wire(reply, result))
             }
+            FeatureReply::NavigatorMoved {
+                mutation,
+                result,
+                notice,
+                reopen,
+            } => {
+                use crate::agent_team::notifications::{Level, Notice};
+                let (text, level) = match &result {
+                    Ok(row) => {
+                        self.browser.remember_placement(row);
+                        (notice.into(), Level::Success)
+                    }
+                    Err(error) => (format!("Could not move session: {error}"), Level::Warn),
+                };
+                let mut input = self.navigator_input(navigator::NavigatorMsg::Mutation(
+                    mutation,
+                    result,
+                    self.dialogs.area.height,
+                ));
+                self.team.notifications.push(
+                    Notice {
+                        id: format!("navigator:move:{now}"),
+                        text,
+                        level,
+                        ttl_ms: Some(1500),
+                        ..Notice::default()
+                    },
+                    now as i64,
+                );
+                if reopen {
+                    input.merge(self.open_browser(app));
+                }
+                input
+            }
+            FeatureReply::BrowserFavorite {
+                mutation,
+                favorite,
+                result,
+            } => {
+                let error = result.as_ref().err().cloned();
+                let mut input = self.navigator_input(navigator::NavigatorMsg::Mutation(
+                    mutation,
+                    result,
+                    self.dialogs.area.height,
+                ));
+                use crate::agent_team::notifications::{Level, Notice};
+                let (text, level) = match error {
+                    Some(body) => {
+                        let verb = if favorite { "star" } else { "unstar" };
+                        (format!("Could not {verb} session: {body}"), Level::Warn)
+                    }
+                    None => (
+                        (if favorite {
+                            "Starred session"
+                        } else {
+                            "Unstarred session"
+                        })
+                        .into(),
+                        Level::Success,
+                    ),
+                };
+                self.team.notifications.push(
+                    Notice {
+                        id: format!("navigator:favorite:{now}"),
+                        text,
+                        level,
+                        ttl_ms: Some(1500),
+                        ..Notice::default()
+                    },
+                    now as i64,
+                );
+                input.merge(self.open_browser(app));
+                input
+            }
             FeatureReply::MovedSidebarSessions { project, result } => {
                 use crate::agent_team::notifications::Level;
                 match result {
@@ -1023,11 +1171,7 @@ impl Runtime {
             FeatureReply::Created(Ok(value), None) => {
                 self.startup.bound();
                 Input {
-                    open: value["id"]
-                        .as_str()
-                        .or_else(|| value["session_id"].as_str())
-                        .or_else(|| value["session"]["id"].as_str())
-                        .map(str::to_owned),
+                    open: value["id"].as_str().map(str::to_owned),
                     repaint: true,
                     ..Input::default()
                 }
@@ -1064,6 +1208,22 @@ impl Runtime {
                 }
                 input
             }
+            FeatureReply::SessionAppList { sid, result }
+                if app
+                    .active_session()
+                    .is_some_and(|session| session.id == sid) =>
+            {
+                self.session_app_list(app, &sid, result, now)
+            }
+            FeatureReply::SessionAppRead { sid, id, result } => {
+                self.session_app_read(&sid, &id, result)
+            }
+            FeatureReply::SessionAppWritten {
+                sid,
+                id,
+                receipt,
+                outcome,
+            } => self.session_app_written(&sid, &id, receipt, outcome),
             FeatureReply::LiveRepair {
                 sid,
                 id,

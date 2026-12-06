@@ -402,11 +402,39 @@ impl Keymap {
         ))
     }
 
+    pub fn refusal_notice(&self) -> Option<String> {
+        let (_, reason) = self.refused.first()?;
+        let keys = self
+            .refused
+            .iter()
+            .map(|(row, _)| prop(row, "key"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let mut notice = format!("Key bindings {keys}: {reason}");
+        if self.refused.len() > 1 {
+            notice.push_str(&format!(" (+{} more)", self.refused.len() - 1));
+        }
+        let letters = self.free_letters(&built_in("extensions"));
+        if !letters.is_empty()
+            && let Some(key) = entries("group")
+                .find(|entry| prop(entry, "const") == "extensions")
+                .and_then(|entry| char_prop(entry, "x-vis-key"))
+        {
+            notice.push_str(&format!(
+                ". Free keys in {} {key}: {letters}",
+                prop(&SCHEMA, "x-vis-prefix")
+            ));
+        }
+        Some(notice)
+    }
+
     pub fn free_letters(&self, group: &Group) -> String {
         ('a'..='z')
             .chain('A'..='Z')
             .filter(|&key| {
                 !reserved(key)
+                    && !(group == &built_in("extensions")
+                        && self.subgroups.iter().any(|(slot, _, _)| *slot == key))
                     && !self
                         .bindings
                         .iter()

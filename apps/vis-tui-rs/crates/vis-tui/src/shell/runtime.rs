@@ -39,6 +39,7 @@ use crate::{
 pub struct Runtime {
     pub prompt: Prompt,
     pub local_command_session: Option<String>,
+    pub(super) refused_keybindings: Vec<(serde_json::Value, &'static str)>,
     pub(super) palette: super::palette_action::State,
     pub dialogs: DialogsState,
     pub browser: BrowserState,
@@ -65,12 +66,15 @@ pub struct Runtime {
     pub seen_notices: BTreeSet<String>,
     pub live: BTreeMap<String, LiveViewsState>,
     pub live_panel: bool,
+    pub(crate) session_app: Option<super::session_apps::SessionApp>,
+    pub(super) live_control: Option<super::live_keys::LiveControl>,
     pub global_app: crate::apps::AppsState,
     pub(super) log_search_request: u64,
     pub live_band_area: Option<Rect>,
     pub agents: Vec<Agent>,
     pub clocks: Vec<TeamClock>,
     pub background: Background,
+    pub(super) background_prefix: Option<Option<crate::composer::keymap::Group>>,
     pub(super) task_log: Option<(crate::network::TaskLog, Option<std::time::Instant>)>,
     pub background_geometry: Option<agent_team::background::Geometry>,
     pub media: MediaState,
@@ -97,6 +101,7 @@ pub struct Input {
     pub copy: Option<String>,
     pub command: Option<(String, bool)>,
     pub sidebar_command: Option<SidebarCommand>,
+    pub focus: Option<super::Focus>,
     pub repaint: bool,
 }
 
@@ -107,6 +112,7 @@ impl Input {
         self.open = next.open.or(self.open.take());
         self.copy = next.copy.or(self.copy.take());
         self.command = next.command.or(self.command.take());
+        self.focus = next.focus.or(self.focus.take());
         self.sidebar_command = next.sidebar_command.or(self.sidebar_command.take());
         self.repaint |= next.repaint;
     }
@@ -220,6 +226,27 @@ impl Runtime {
             self.background = Background::default();
         }
         self.sync_layers(app, now);
+        let keymap = self.prompt.editor.keymap();
+        if self.refused_keybindings != keymap.refused
+            && let Some(text) = keymap.refusal_notice()
+        {
+            use crate::agent_team::notifications::{Level, Notice};
+            self.refused_keybindings.clone_from(&keymap.refused);
+            self.team.notifications.push(
+                Notice {
+                    id: format!("refused-keybindings:{now}"),
+                    text,
+                    level: Level::Warn,
+                    ttl_ms: Some(3000),
+                    ..Notice::default()
+                },
+                now as i64,
+            );
+            self.team.notifications.show(
+                app.active_session().map(|session| session.id.clone()),
+                now as i64,
+            );
+        }
         input.messages.extend(self.sync_global_app(app, now));
         // The reference leaves a completed alias visible behind a modal dialog.
         // Help is a screen toggle, so it clears the alias as soon as it opens.
@@ -343,6 +370,13 @@ impl Runtime {
         if self
             .dialogs
             .top()
+            .is_some_and(|m| m.id == super::session_apps::ID)
+        {
+            return self.session_app_input(event);
+        }
+        if self
+            .dialogs
+            .top()
             .is_some_and(|m| m.id == crate::settings::dialog::SETTINGS_ID)
         {
             match event {
@@ -406,7 +440,14 @@ impl Runtime {
                         id,
                         result: dialogs::DialogResult::Item(item),
                     } if id == "palette" => {
-                        input.command = item.id.as_str().map(|verb| (verb.to_owned(), false));
+                        if item.id == "focus-attachments" {
+                            crate::composer::update(
+                                &mut self.prompt.editor,
+                                crate::composer::ComposerMsg::FocusAttachments,
+                            );
+                        } else {
+                            input.command = item.id.as_str().map(|verb| (verb.to_owned(), false));
+                        }
                     }
                     dialogs::Effect::QueryChanged { id, query }
                         if id == super::attachment_keys::ID =>
@@ -479,6 +520,22 @@ impl Runtime {
             _ => {}
         }
         *scroll = (*scroll).min(self.help_max);
+    }
+
+    pub fn open_staged_attachment(&self, id: &str) -> Input {
+        let Some(item) = self
+            .prompt
+            .editor
+            .attachments
+            .iter()
+            .find(|item| item.id == id)
+        else {
+            return Input::default();
+        };
+        Input {
+            requests: vec![Feature::OpenStagedFile(item.clone())],
+            ..Input::default()
+        }
     }
 
     pub fn inspect(&mut self, app: &App) -> Input {
@@ -889,17 +946,7 @@ impl Runtime {
                 self.open_palette(app);
                 None
             }
-            "queue-send-all-now" => {
-                if let Some(id) = sid {
-                    input.messages.push(Message::Session {
-                        id: id.into(),
-                        action: SessionMsg::Queue(crate::state::QueueMsg::SendNow),
-                    });
-                }
-                None
-            }
             "show-sessions" => return self.open_browser(app),
-            "session-apps" => return self.pick_global_app(app, self.global_app.now_ms),
             "automations" => return self.open_automations(),
             "switch-project" => {
                 let height = host.frame.layout.area(super::layout::Slot::Overlay).height;
@@ -957,6 +1004,29 @@ impl Runtime {
                         "mcp" => Some("MCP servers".into()),
                         _ => None,
                     },
+                });
+            }
+            "session-apps" => {
+                if app.fleet_apps.marker(0).is_some()
+                    && sid.is_none_or(|sid| self.session_app_count(sid) == 0)
+                {
+                    return self.pick_global_app(app, self.global_app.now_ms);
+                }
+                if let Some(sid) = sid {
+                    input.requests.push(Feature::SessionAppList(sid.into()));
+                }
+                return input;
+            }
+            "queue-edit" | "queue-send-all-now" => {
+                return sid.map_or(input, |sid| {
+                    super::queue::action(
+                        sid,
+                        if verb == "queue-edit" {
+                            crate::state::QueueMsg::SelectNewest
+                        } else {
+                            crate::state::QueueMsg::SendNow
+                        },
+                    )
                 });
             }
             "close-tab" => {
@@ -1092,7 +1162,19 @@ impl Runtime {
                     return self.live_click(sid, id, action);
                 }
             }
-            Action::InspectAttachment(_) => return self.inspect(app),
+            Action::InspectAttachment(id) => return self.open_staged_attachment(&id),
+            Action::QueueSend { session, turn } => {
+                return super::queue::action(
+                    &session,
+                    crate::state::QueueMsg::ToggleDeliveryFor(turn),
+                );
+            }
+            Action::QueueSendAll { session } => {
+                return super::queue::action(&session, crate::state::QueueMsg::SendNow);
+            }
+            Action::QueueEdit { session } => {
+                return super::queue::action(&session, crate::state::QueueMsg::SelectNewest);
+            }
             Action::Model => input.command = Some(("pick-model".into(), false)),
             Action::Reasoning => input.command = Some(("pick-reasoning".into(), false)),
             Action::ThinkingSummary => {

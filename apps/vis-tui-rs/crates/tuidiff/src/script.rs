@@ -49,6 +49,7 @@ fn step(fields: &[&str]) -> Result<Step> {
             ensure!(millis > 0, "tick length must be positive");
             Step::Tick(millis)
         }
+        ["release", step] => Step::Release(step.parse().context("invalid replay step")?),
         [op @ ("wait-text" | "wait-gone"), text] => Step::WaitText(
             (*text).to_owned(),
             Duration::from_secs(60),
@@ -57,7 +58,6 @@ fn step(fields: &[&str]) -> Result<Step> {
         [op @ ("wait-text" | "wait-gone"), text, timeout] => {
             Step::WaitText((*text).to_owned(), duration(timeout)?, *op == "wait-text")
         }
-        ["release", step] => Step::Release(step.parse().context("invalid replay step")?),
         ["wait-idle", ms] => Step::WaitIdle(duration(ms)?),
         ["wait-exit", code, ms] => Step::WaitExit(code.parse()?, duration(ms)?),
         ["keys", more @ ..] if !more.is_empty() => {
@@ -289,6 +289,11 @@ mod tests {
             step(&["wait-gone", "Notice", "2000"]).unwrap(),
             Step::WaitText("Notice".into(), Duration::from_secs(2), false)
         );
+        assert_eq!(
+            step(&["wait-exit", "0", "3000"]).unwrap(),
+            Step::WaitExit(0, Duration::from_secs(3))
+        );
+        assert!(step(&["wait-exit", "-1", "3000"]).is_err());
         assert_eq!(
             step(&["resize", "120", "40"]).unwrap(),
             Step::Resize(120, 40)

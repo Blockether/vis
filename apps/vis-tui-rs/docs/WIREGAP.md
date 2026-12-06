@@ -103,7 +103,7 @@ or a session notice; silent best-effort reads and writes are called out below.
 | GET `/v1/fs` | `client.clj:2730` | `navigator.rs:255` | Sends `path`. The folder picker handles a missing listing as a read failure. |
 | POST `/v1/fs/actions/mkdir` | `client.clj:2737` | `navigator.rs:343` | Sends `path` and `name`. |
 | GET `/v1/sessions/:sid/views/input` | `client.clj:1520` | `session_state.rs:276` | Uses the `requests` array. Failed bootstrap reads do not abort the transcript load. |
-| GET `/v1/sessions/:sid/views/live` | `client.clj:1528`, `client.clj:1537`, `client.clj:1547` | `session_state.rs:212` | Rust bootstrap asks for summaries. The session Apps picker and its `placement=attachment` read belong to keygap4 (a31). |
+| GET `/v1/sessions/:sid/views/live` | `client.clj:1528`, `client.clj:1537`, `client.clj:1547` | `session_state.rs:212` | Rust bootstrap reads live summaries. The apps picker lists attachment summaries with `placement=attachment&summary=true` and opens the selected app by ID. `keys-session-apps` compares the count, picker, and chat and side placements. This does not cover archived attachments. |
 | GET `/v1/sessions/:sid/views/live/:view-id` | `client.clj:1556` | `apps.rs:20` | Wire API supports `since`; production repair still requests the whole view and does not apply the delta envelope here. |
 | GET `/v1/sessions/:sid/views/live/:view-id/log` | `client.clj:1626` | `session_state.rs:201` | Both clients send `node`, `from`, `limit=200`, and `query`. The viewer shows “Could not read log. Enter to retry.” on failure. |
 | POST `/v1/sessions/:sid/views/:view-id/actions` | `client.clj:1610`, `client.clj:1640` | `session_state.rs:184` | The view action sends the operator action map. Form submit and cancel refusals keep the form open, with field messages or a fixed error toast. Both clients treat a missing form (HTTP 404) as closed. |
@@ -285,18 +285,15 @@ notice. Keep the table open until those callers and end-to-end cases are in plac
 ### Fleet app replay
 
 The fleet world uses the recorded session world and the app view from the SDK
-exchange fixture. The three timed events open, patch, and close a global app.
+exchange fixture. The script releases the three events that open, patch, and close a global app.
 The scenario compares the footer count, app picker, changed button and final
 footer. Run from `apps/vis-tui-rs` after you build `vis-tui` and `tuidiff`:
 
 ```sh
-export TUIDIFF_TIMING=1
-export TUIDIFF_WORLD=e2e/worlds/fleet-global-app.json
-export TUIDIFF_SCENARIO=e2e/scenarios/fleet-global-app.tuid
 out=$(mktemp -d)
 for theme in dark light; do
-  ./e2e/reference.sh session "$theme" "$out/ref-$theme"
-  ./e2e/candidate.sh session "$theme" "$out/rust-$theme"
+  ./e2e/turn.sh reference fleet-global-app "$theme" "$out/ref-$theme"
+  ./e2e/turn.sh candidate fleet-global-app "$theme" "$out/rust-$theme"
   target/debug/tuidiff compare "$out/ref-$theme" "$out/rust-$theme"
 done
 ```
@@ -308,8 +305,7 @@ stream. The tab opens during the turn. The mirror stays open at `:5` and does
 not send a terminal event. The separate stream starts at `:0`, returns a
 start and closes. Only the retry at `:1` returns the terminal event and lets
 the client read the saved answer. Compare the settled transcript in dark and
-light. Use the fleet replay commands above with `reconnect.json` and
-`reconnect.tuid` in place of the fleet files.
+light. The replay loop below includes this case.
 
 ### Direct submit queued before it starts
 
@@ -364,8 +360,13 @@ for scene in empty session interaction fleet-global-app reconnect error-submit \
   export TUIDIFF_SCENARIO="e2e/scenarios/$scene.tuid"
   export TUIDIFF_TIMING=$timing
   for theme in dark light; do
-    bash e2e/reference.sh "$mode" "$theme" "$out/ref-$scene-$theme"
-    bash e2e/candidate.sh "$mode" "$theme" "$out/rust-$scene-$theme"
+    if [[ $scene == fleet-global-app ]]; then
+      bash e2e/turn.sh reference "$scene" "$theme" "$out/ref-$scene-$theme"
+      bash e2e/turn.sh candidate "$scene" "$theme" "$out/rust-$scene-$theme"
+    else
+      bash e2e/reference.sh "$mode" "$theme" "$out/ref-$scene-$theme"
+      bash e2e/candidate.sh "$mode" "$theme" "$out/rust-$scene-$theme"
+    fi
     target/debug/tuidiff compare "$out/ref-$scene-$theme" "$out/rust-$scene-$theme"
   done
 done

@@ -476,6 +476,32 @@ pub fn render_rows(area: Rect, buf: &mut Buffer, rows: &[MediaRow], palette: &dy
     }
 }
 
+/// Open the exact bytes that the person staged, even if the source moved.
+pub async fn open_staged_attachment(
+    filename: &str,
+    bytes: Vec<u8>,
+    reveal: bool,
+) -> anyhow::Result<()> {
+    let directory = tempfile::Builder::new()
+        .prefix("vis-attachment-")
+        .tempdir()?;
+    let path = directory.path().join(artifact_basename(filename));
+    tokio::fs::write(&path, bytes).await?;
+    external_opener::open_local(&path, reveal)
+        .await
+        .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+    let _persisted = directory.keep();
+    Ok(())
+}
+
+fn artifact_basename(filename: &str) -> &str {
+    filename
+        .rsplit(['/', '\\'])
+        .next()
+        .filter(|s| !matches!(*s, "" | "." | ".."))
+        .unwrap_or("artifact.bin")
+}
+
 /// Save the selected artifact under its basename in a new private directory.
 /// The result belongs to the caller, including when a temporary parent is used.
 pub async fn materialize_artifact(
@@ -487,12 +513,7 @@ pub async fn materialize_artifact(
     let source = row
         .attachment(session)
         .ok_or_else(|| anyhow::anyhow!("Missing artifact address"))?;
-    let basename = row
-        .filename
-        .rsplit(['/', '\\'])
-        .next()
-        .filter(|s| !matches!(*s, "" | "." | ".."))
-        .unwrap_or("artifact.bin");
+    let basename = artifact_basename(&row.filename);
     let directory = if let Some(parent) = parent {
         tokio::fs::create_dir_all(parent).await?;
         tempfile::Builder::new()
