@@ -86,7 +86,7 @@ mod unix {
                 if let Some(event) = self.decoder.output.pop_front() {
                     return Ok(Some(event));
                 }
-                let escaping = self.decoder.bytes == b"\x1b";
+                let escaping = matches!(self.decoder.bytes.as_slice(), b"\x1b" | b"\x1b\x1b");
                 tokio::select! {
                     _ = self.resize.recv() => {
                         let (w,h) = crossterm::terminal::size()?;
@@ -216,6 +216,16 @@ mod unix {
             };
         }
         match b[1] {
+            0x1b if b.len() == 2 && !flush_escape => (0, None),
+            // Escape can arrive in the same read as a terminal report. Its
+            // second Escape still starts the report, not an Alt-Escape key.
+            0x1b if matches!(
+                b.get(2),
+                Some(b'[' | b'O' | b']' | b'P' | b'_' | b'^' | b'X')
+            ) =>
+            {
+                (1, event(key(KeyCode::Esc, KeyModifiers::NONE)))
+            }
             b']' | b'P' | b'_' | b'^' | b'X' => {
                 let end = b[2..].iter().enumerate().find_map(|(i, &v)| {
                     if v == 0x07 && b[1] == b']' {
@@ -617,6 +627,22 @@ mod unix {
                         modifiers: KeyModifiers::NONE
                     })),
                     InputEvent::Terminal(key(KeyCode::Char('中'), KeyModifiers::NONE)),
+                ]
+            );
+        }
+
+        #[test]
+        fn escape_before_a_terminal_report_does_not_type_the_report() {
+            let mut d = Decoder::default();
+            for b in [b"\x1b\x1b".as_slice(), b"]11;rgb:0000/0000/0000\x1b\\"] {
+                d.bytes.extend(b);
+                d.parse(false);
+            }
+            assert_eq!(
+                d.output.into_iter().collect::<Vec<_>>(),
+                [
+                    InputEvent::Terminal(key(KeyCode::Esc, KeyModifiers::NONE)),
+                    InputEvent::Scheme(Report::Background(Scheme::Dark)),
                 ]
             );
         }
