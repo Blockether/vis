@@ -3,6 +3,9 @@
 pub mod artifact_inspector;
 #[path = "media/attachments.rs"]
 pub mod attachments;
+#[path = "media/clipboard.rs"]
+mod clipboard;
+pub use clipboard::clipboard_png;
 #[path = "media/external_opener.rs"]
 pub mod external_opener;
 #[path = "media/picture.rs"]
@@ -231,27 +234,6 @@ pub async fn download(
     drop(stream);
     tmp.persist_noclobber(&target)?;
     Ok(target)
-}
-
-/// Read the native clipboard on a worker and return a PNG suitable for staged intake.
-pub async fn clipboard_png() -> Option<Vec<u8>> {
-    tokio::task::spawn_blocking(|| {
-        let mut clipboard = arboard::Clipboard::new().ok()?;
-        let image = clipboard.get_image().ok()?;
-        let width = u32::try_from(image.width).ok()?;
-        let height = u32::try_from(image.height).ok()?;
-        if !picture::pixel_bound(Pixels { width, height }) {
-            return None;
-        }
-        picture::encode_png(RgbaImage::from_raw(
-            width,
-            height,
-            image.bytes.into_owned(),
-        )?)
-    })
-    .await
-    .ok()
-    .flatten()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
