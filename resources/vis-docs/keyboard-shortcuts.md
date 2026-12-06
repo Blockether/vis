@@ -282,7 +282,7 @@ Connect a microphone before you start Vis. On macOS, grant microphone access to 
 Vis when macOS asks. Press **Ctrl+X v v** to record, then press it again to add the transcript to
 your message.
 
-Vis tries Java Sound first. If capture fails on macOS, Vis looks for SoX and FFmpeg on `PATH`, in
+Vis tries the system audio input first. If capture fails on macOS, Vis looks for SoX and FFmpeg on `PATH`, in
 `/opt/homebrew/bin`, and in `/usr/local/bin`. If you have neither recorder, install SoX:
 
 ```bash

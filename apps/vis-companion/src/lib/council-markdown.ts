@@ -33,7 +33,7 @@ function blockBreak(prev: string, line: string): boolean {
 /**
  * Council text as Markdown where each authored line break outside a fence is a block
  * break. Agents write one line for each point; CommonMark would run those lines
- * together. Mirrors com.blockether.vis.tui.presentation/council-markdown.
+ * together.
  */
 export function councilMarkdown(text: string): string {
   const out: string[] = [];

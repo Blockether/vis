@@ -204,7 +204,7 @@ To use the TUI on dev, install Rust with `rustup`.
 On Linux, also install `pkg-config`, `cmake`, a C toolchain, and `libasound2-dev`.
 On macOS, install the Xcode command line tools.
 The launcher builds the TUI from `apps/vis-tui-rs` in the same source checkout with
-`cargo build --locked --release -p vis-tui` if the binary is missing.
+`cargo build --locked --release -p vis-tui` on each launch. Cargo builds again only when the sources changed.
 
 To run local edits outside the installed tracks, use `clojure -M:vis`
 in your checkout. To build those edits, use `clojure -T:build native`.
