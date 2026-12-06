@@ -159,7 +159,7 @@ impl Prompt {
         }
     }
 
-    fn client_id(&mut self, now_ms: u64) -> String {
+    pub(super) fn client_id(&mut self, now_ms: u64) -> String {
         next_client_id(&mut self.serial, now_ms)
     }
 
@@ -255,7 +255,7 @@ impl Prompt {
                 ComposerEffect::HistoryPrevious => session_action(SessionMsg::HistoryPrevious),
                 ComposerEffect::HistoryNext => session_action(SessionMsg::HistoryNext),
                 ComposerEffect::QueueRow(row) => {
-                    session_action(SessionMsg::Queue(QueueMsg::Edit(Some(row))))
+                    session_action(SessionMsg::Queue(QueueMsg::ToggleDelivery(Some(row))))
                 }
                 ComposerEffect::Submit(_) if local.is_some() => {
                     output.action = local.clone().map(Action::Verb);

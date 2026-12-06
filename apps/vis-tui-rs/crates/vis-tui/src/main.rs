@@ -278,6 +278,12 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                                 change
                                             } else if let (Slot::Transcript, Event::Mouse(mouse), Some(sid)) = (slot, &event, sid) {
                                                 runtime.transcript_mouse(sid, host.frame.layout.area(slot), *mouse)
+                                            } else if slot == Slot::Composer && let Some(queue) = {
+                                                let (queue, blur) = runtime.queue_event(&app, &event, clock_ms());
+                                                inputs.extend(blur);
+                                                queue
+                                            } {
+                                                queue
                                             } else if (slot == Slot::Composer || slot == Slot::Sidebar && runtime.prompt.prefix_input(&event))
                                                 && ((!host.session_picker && runtime.prompt.accepts(&event)) || runtime.prompt.editor.prefix_group().is_some())
                                                 && matches!(event, Event::Key(_) | Event::Paste(_))

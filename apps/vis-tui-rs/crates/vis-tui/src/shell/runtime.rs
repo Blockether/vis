@@ -626,6 +626,18 @@ impl Runtime {
                     },
                 });
             }
+            "queue-edit" | "queue-send-all-now" => {
+                return sid.map_or(input, |sid| {
+                    super::queue::action(
+                        sid,
+                        if verb == "queue-edit" {
+                            crate::state::QueueMsg::SelectNewest
+                        } else {
+                            crate::state::QueueMsg::SendNow
+                        },
+                    )
+                });
+            }
             "close-tab" => {
                 input.messages.push(Message::ClosedSession);
                 None
@@ -716,6 +728,18 @@ impl Runtime {
                 }
             }
             Action::InspectAttachment(_) => self.inspect(app),
+            Action::QueueSend { session, turn } => {
+                return super::queue::action(
+                    &session,
+                    crate::state::QueueMsg::ToggleDeliveryFor(turn),
+                );
+            }
+            Action::QueueSendAll { session } => {
+                return super::queue::action(&session, crate::state::QueueMsg::SendNow);
+            }
+            Action::QueueEdit { session } => {
+                return super::queue::action(&session, crate::state::QueueMsg::SelectNewest);
+            }
             Action::Model => input.command = Some("pick-model".into()),
             Action::Reasoning => input.command = Some("pick-reasoning".into()),
             Action::ThinkingSummary => input.command = Some("toggle-thinking-summary".into()),

@@ -13,7 +13,7 @@ use crate::{
         layout::Slot,
         runtime::Runtime,
     },
-    state::{App, Turn},
+    state::{App, SessionState, Turn},
     transcript::{self, TranscriptMsg},
     voice::Level,
 };
@@ -38,6 +38,21 @@ struct PromptView<'a> {
     pointer: Option<Position>,
     shown: bool,
     queued: Vec<queue::Row>,
+    queue_focus: Option<queue::Focus>,
+    queue_pause: Option<queue::Pause>,
+}
+
+fn queue_status(session: &SessionState, now: u64) -> (Option<queue::Focus>, Option<queue::Pause>) {
+    let focus = session.queue.focus.map(|index| queue::Focus {
+        index,
+        marked: session.queue.selected_keys().clone(),
+        undo: session.queue.undo_open(now),
+    });
+    let pause = session.queue.paused.as_ref().map(|row| queue::Pause {
+        breaker_open: row["is_breaker_open"] == true,
+        reason: row["reason"].as_str().map(str::to_owned),
+    });
+    (focus, pause)
 }
 
 impl PromptView<'_> {
@@ -48,7 +63,8 @@ impl PromptView<'_> {
             session_id: session.map_or("", |s| s.id.as_str()),
             running: session.is_some_and(|s| s.is_loading()),
             under_team: self.shows(Slot::Dock),
-            ..queue::Tray::default()
+            focus: self.queue_focus.as_ref(),
+            pause: self.queue_pause.as_ref(),
         }
     }
 }
@@ -286,7 +302,8 @@ impl Features for PromptView<'_> {
             }
 
             Slot::Queue => {
-                queue::render(
+                let session_id = self.queue_tray().session_id;
+                for hit in queue::render(
                     area,
                     buf,
                     self.queue_tray(),
@@ -295,7 +312,25 @@ impl Features for PromptView<'_> {
                     palette
                         .color("footer-fg-muted")
                         .unwrap_or(ratatui::style::Color::Reset),
-                );
+                ) {
+                    let action = match hit.action {
+                        queue::Control::SendAll { session_id } => Action::QueueSendAll {
+                            session: session_id,
+                        },
+                        queue::Control::Edit => Action::QueueEdit {
+                            session: session_id.to_string(),
+                        },
+                        queue::Control::Send {
+                            session_id,
+                            turn_id,
+                            ..
+                        } => Action::QueueSend {
+                            session: session_id,
+                            turn: turn_id,
+                        },
+                    };
+                    hits.register(hit.bounds, action);
+                }
                 None
             }
             Slot::Composer => {
@@ -424,6 +459,7 @@ pub fn draw(
         now_ms,
         ..Model::default()
     };
+    let (queue_focus, queue_pause) = session.map_or((None, None), |s| queue_status(s, now_ms));
     let mut geometry = shell::render(
         frame.area(),
         frame.buffer_mut(),
@@ -435,6 +471,8 @@ pub fn draw(
             now_ms,
             pointer: host.pointer,
             shown: app.opened.is_some() && !host.session_picker,
+            queue_focus,
+            queue_pause,
             queued: session
                 .into_iter()
                 .flat_map(|s| &s.queue.rows)
