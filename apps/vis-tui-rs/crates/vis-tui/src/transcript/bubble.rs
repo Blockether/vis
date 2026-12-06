@@ -73,8 +73,9 @@ pub(super) fn layout(
         meta
     };
     let room = right.saturating_sub(width(&meta));
+    let has_meta = !meta.is_empty();
     header.push(0, ellipsize(label, room), bold(ink(PAPER, role_ink)));
-    if !meta.is_empty() {
+    if has_meta {
         header.push(room, meta, ink(PAPER, "dialog-hint"));
     }
     if !fork.is_empty() {
@@ -100,7 +101,15 @@ pub(super) fn layout(
             bubble.error.clone()
         };
         if error["type"] == "error" {
-            error_card(&mut rows, &bubble.text, cols);
+            // The reference sets only the background for the card fill.
+            let pad_fg = if !fork.is_empty() {
+                BUTTON.fg
+            } else if has_meta {
+                "dialog-hint"
+            } else {
+                role_ink
+            };
+            error_card(&mut rows, &bubble.text, cols, pad_fg);
         } else {
             error_body(&mut rows, &error, cols);
         }
@@ -217,8 +226,8 @@ fn user_body(
     rows.push(pad);
 }
 
-fn error_card(rows: &mut Vec<Row>, markdown: &str, cols: usize) {
-    let style = Style::new("footer-error-fg", "warning-bg");
+fn error_card(rows: &mut Vec<Row>, markdown: &str, cols: usize, pad_fg: &'static str) {
+    let style = Style::new(pad_fg, "warning-bg");
     let rail = ink(style, "warning-border");
     rows.push(Row::new());
     let mut pad = Row::band(cols, style);
@@ -356,7 +365,14 @@ fn assistant_body(
         rows.extend(prose::rows(&bubble.text, cols, 0, LayoutKind::Answer));
     }
     if has_trace && !bubble.text.trim().is_empty() {
-        rows.push(Row::band(cols, vis_tui_text::ANSWER));
+        // Lanterna keeps the card's frame ink when it fills the answer pad below it.
+        let style = match rows.last().and_then(|row| row.fill) {
+            Some((_, _, style)) if style.fg == "turn-separator-fg" => {
+                ink(vis_tui_text::ANSWER, style.fg)
+            }
+            _ => vis_tui_text::ANSWER,
+        };
+        rows.push(Row::band(cols, style));
     }
 }
 
@@ -490,8 +506,12 @@ fn iteration(
     } else {
         ""
     };
-    let live_thinking = bubble.progress.is_some() && nonblank(text(step, "thinking")).is_some();
-    if forms.is_empty() && thinking.is_empty() && !live_thinking && list(step, "errors").is_empty()
+    let digest_thinking = (bubble.progress.is_some() || bubble.status == "cancelled")
+        && nonblank(text(step, "thinking")).is_some();
+    if forms.is_empty()
+        && thinking.is_empty()
+        && !digest_thinking
+        && list(step, "errors").is_empty()
     {
         return;
     }

@@ -427,6 +427,157 @@ fn reference_dialog_walks() {
 }
 
 #[test]
+fn gallery_dialog_grids_match() {
+    use ratatui::buffer::Buffer;
+    use serde_json::from_slice;
+    use std::{fs, path::Path};
+    use vis_tui_grid::{Grid, compare};
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../golden/gallery");
+    let mut failures = Vec::new();
+    let mut total = 0;
+    for theme in Theme::all() {
+        let mut files: Vec<_> = fs::read_dir(root.join(&theme.name))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| {
+                path.file_stem()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("dialog-")
+            })
+            .collect();
+        files.sort();
+        for path in files {
+            let id = path.file_stem().unwrap().to_str().unwrap();
+            let expected: Grid = from_slice(&fs::read(&path).unwrap()).unwrap();
+            let input: Value =
+                from_slice(&fs::read(root.join("inputs").join(path.file_name().unwrap())).unwrap())
+                    .unwrap();
+            let area = Rect::new(0, 0, expected.cols as u16, expected.rows as u16);
+            let mut cells = Buffer::empty(area);
+            if let Some(text) = input["underlay"]["text"].as_str() {
+                for y in 0..input["underlay"]["repeat_rows"].as_u64().unwrap() as u16 {
+                    cells.set_string(0, y, text, ratatui::style::Style::default());
+                }
+            }
+            let picker = |items: &Value, options| {
+                Dialog::Picker(Picker::new(
+                    serde_json::from_value(items.clone()).unwrap(),
+                    options,
+                ))
+            };
+            let check = |items, checked| {
+                Dialog::Picker(Picker::new(
+                    items,
+                    PickerOptions {
+                        mode: PickMode::Check,
+                        checked,
+                        ..PickerOptions::default()
+                    },
+                ))
+            };
+            let node = &input["node"];
+            let (title, dialog) = match id {
+                "dialog-confirm-in-band" => (
+                    input["title"].as_str().unwrap(),
+                    Dialog::Confirm(Confirm {
+                        message: vec![input["question"].as_str().unwrap().into()],
+                        no: false,
+                    }),
+                ),
+                "dialog-session-page" => (
+                    "Sessions",
+                    Dialog::Sessions(SessionPicker::new(
+                        input["sessions"].as_array().unwrap().clone(),
+                        None,
+                    )),
+                ),
+                "dialog-multi-select-page" => (
+                    input["title"].as_str().unwrap(),
+                    check(
+                        input["items"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|value| Item {
+                                id: value.clone(),
+                                label: value.as_str().unwrap().into(),
+                                ..Item::default()
+                            })
+                            .collect(),
+                        vec![],
+                    ),
+                ),
+                "dialog-live-choice" => (
+                    node["label"].as_str().unwrap(),
+                    check(
+                        node["options"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|option| Item {
+                                id: option["value"].clone(),
+                                label: option["label"].as_str().unwrap().into(),
+                                ..Item::default()
+                            })
+                            .collect(),
+                        node["value"].as_array().unwrap().clone(),
+                    ),
+                ),
+                "dialog-list" | "dialog-list-in-band" | "dialog-select-shadow" => (
+                    input["title"].as_str().unwrap(),
+                    picker(&input["items"], PickerOptions::default()),
+                ),
+                _ => panic!("Unknown gallery dialog {id}"),
+            };
+            let mut modal = Modal::new(id, title, dialog);
+            if let Some(width) = input["region"]["width"].as_u64() {
+                modal.columns = Some((0, width as u16));
+                modal.host.region = Some(Region {
+                    anchor_row: input["region"]["anchor_row"].as_u64().map(|y| y as u16),
+                });
+            }
+            let mut state = DialogsState::default();
+            state.metrics = Metrics::from(theme);
+            update(&mut state, DialogsMsg::Resize(area));
+            update(&mut state, DialogsMsg::Open(modal));
+            let keys = input["keys"].as_array().unwrap();
+            for k in keys.iter().take(keys.len().saturating_sub(1)) {
+                let k = k.as_str().unwrap();
+                assert!(
+                    update(
+                        &mut state,
+                        DialogsMsg::Key(if k == " " { Key::from(' ') } else { key(k) })
+                    )
+                    .is_empty()
+                );
+            }
+            render(
+                area,
+                &mut cells,
+                &state,
+                &CapturedPalette(expected.palette.clone().unwrap()),
+            )
+            .unwrap();
+            let actual = Grid::from_buffer(&cells, &theme.name);
+            let diff = compare(&expected, &actual);
+            total += 1;
+            if !diff.is_empty() {
+                failures.push(format!(
+                    "{}: {} cells, first {:?}",
+                    expected.id,
+                    diff.cells.len(),
+                    diff.cells.first()
+                ));
+            }
+        }
+    }
+    assert_eq!(total, 70);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
 fn snapshot_restores_only_claimed_cells_and_invalidates_after_resize() {
     use ratatui::buffer::Buffer;
     let size = Rect::new(0, 0, 12, 10);

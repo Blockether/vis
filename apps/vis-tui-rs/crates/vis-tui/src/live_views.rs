@@ -118,6 +118,7 @@ pub struct LogSearch {
     pub query: String,
     pub requested: Option<u64>,
     pub page: Option<Value>,
+    pub error: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -153,7 +154,7 @@ impl Pane {
         text(&self.view["id"])
     }
     pub fn dormant(&self) -> bool {
-        self.settlement.is_some() && !self.reopened
+        self.settlement.is_some() && !self.reopened && !self.viewer
     }
     pub fn placement(&self) -> &str {
         self.view["placement"].as_str().unwrap_or("inline")
@@ -175,6 +176,21 @@ impl Pane {
             entry.retarget(node, now as f64);
             self.scene_motion.insert(id.to_owned(), entry);
         }
+    }
+
+    /// Whether a live pane has a frame that depends on the clock.
+    pub(crate) fn animates(&self, now: i64) -> bool {
+        fn moving_nodes(pane: &Pane, nodes: &Value) -> bool {
+            items(nodes).iter().any(|node| match text(&node["type"]) {
+                "spinner" => flag(&node["is_active"]),
+                "canvas" => canvas_map::has_motion(node),
+                "collapsible" if !pane.disclosure(node) => false,
+                _ => moving_nodes(pane, &node["children"]),
+            })
+        }
+        !self.minimized
+            && self.settlement.is_none()
+            && (self.scene_is_moving(now) || moving_nodes(self, &self.view["nodes"]))
     }
 
     pub fn scene_is_moving(&self, now: i64) -> bool {
@@ -385,6 +401,8 @@ pub enum LiveViewsMsg {
     },
     Minimize(String),
     Restore(String),
+    OpenViewer(String),
+    CloseViewer(String),
     Reopen(String),
     Expand {
         id: String,
@@ -423,10 +441,17 @@ pub enum LiveViewsMsg {
         request_id: u64,
         page: Value,
     },
+    LogSearchFailed {
+        id: String,
+        request_id: u64,
+    },
     LogSearchClose(String),
     FormOpen(Value),
     FormKey(form::FormKey),
-    FormErrors(form::Values),
+    FormErrors {
+        id: String,
+        errors: form::Values,
+    },
     FormClose(String),
     Panel(PanelState),
     Tick(i64),
@@ -477,14 +502,34 @@ pub fn update(state: &mut LiveViewsState, msg: LiveViewsMsg) -> Vec<Effect> {
                 pane.retarget_scenes(state.now_ms);
             }
         }
+        Msg::OpenViewer(id) => {
+            for pane in &mut state.panes {
+                pane.viewer = pane.id() == id;
+                pane.log_search = None;
+                if pane.viewer {
+                    pane.minimized = false;
+                }
+            }
+        }
+        Msg::LogSearchOpen { id, node } => {
+            update(state, Msg::OpenViewer(id.clone()));
+            if let Some(pane) = state.panes.iter_mut().find(|pane| pane.id() == id) {
+                pane.log_search = Some(LogSearch {
+                    node_id: node,
+                    ..LogSearch::default()
+                });
+            }
+        }
         Msg::FormOpen(form) => state.form = Some(form::FormState::new(form)),
         Msg::FormClose(id) => {
             if state.form.as_ref().is_some_and(|f| f.id() == id) {
                 state.form = None;
             }
         }
-        Msg::FormErrors(errors) => {
-            if let Some(form) = &mut state.form {
+        Msg::FormErrors { id, errors } => {
+            if let Some(form) = &mut state.form
+                && form.id() == id
+            {
                 form.set_errors(errors);
             }
         }
@@ -508,13 +553,14 @@ pub fn update(state: &mut LiveViewsState, msg: LiveViewsMsg) -> Vec<Effect> {
                 | Msg::StopKey { id, .. }
                 | Msg::LogFillStarted { id, .. }
                 | Msg::LogFilled { id, .. }
-                | Msg::LogSearchOpen { id, .. }
                 | Msg::LogSearchQuery { id, .. }
                 | Msg::LogSearchRequest { id, .. }
                 | Msg::LogSearchLoaded { id, .. }
+                | Msg::LogSearchFailed { id, .. }
                 | Msg::LogSearchClose(id)
                 | Msg::Minimize(id)
                 | Msg::Restore(id)
+                | Msg::CloseViewer(id)
                 | Msg::Reopen(id)
                 | Msg::ArmStop(id) => id,
                 _ => unreachable!(),
@@ -540,6 +586,10 @@ fn pane_message(pane: &mut Pane, msg: LiveViewsMsg) -> Vec<Effect> {
             pane.stop = None;
         }
         Msg::Restore(_) => pane.minimized = false,
+        Msg::CloseViewer(_) => {
+            pane.viewer = false;
+            pane.log_search = None;
+        }
         Msg::Reopen(_) => pane.reopen(),
         Msg::ArmStop(_) if pane.settlement.is_none() => {
             pane.minimized = false;
@@ -575,17 +625,12 @@ fn pane_message(pane: &mut Pane, msg: LiveViewsMsg) -> Vec<Effect> {
         Msg::LogFilled {
             request_id, page, ..
         } => pane.log_filled(request_id, page.as_ref()),
-        Msg::LogSearchOpen { node, .. } => {
-            pane.log_search = Some(LogSearch {
-                node_id: node,
-                ..LogSearch::default()
-            })
-        }
         Msg::LogSearchClose(_) => pane.log_search = None,
         Msg::LogSearchQuery { query, .. } => {
             if let Some(search) = &mut pane.log_search {
                 search.query = query;
                 search.page = None;
+                search.error = false;
                 search.requested = None;
             }
         }
@@ -612,10 +657,19 @@ fn pane_message(pane: &mut Pane, msg: LiveViewsMsg) -> Vec<Effect> {
                 && search.requested == Some(request_id)
             {
                 search.page = Some(page);
+                search.error = false;
                 search.requested = None;
                 pane.offset = 0;
                 pane.following = false;
                 pane.anchor = None;
+            }
+        }
+        Msg::LogSearchFailed { request_id, .. } => {
+            if let Some(search) = &mut pane.log_search
+                && search.requested == Some(request_id)
+            {
+                search.error = true;
+                search.requested = None;
             }
         }
         _ => {}

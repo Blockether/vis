@@ -1,11 +1,12 @@
 //! Gateway-owned file search for the composer and attachment picker.
 
-use std::time::Duration;
-
 use reqwest::Method;
 use serde::Deserialize;
 
-use crate::{Client, Error, client::encoded};
+use crate::{
+    Client, Error,
+    client::{READ_WAIT, encoded},
+};
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct FileSuggestion {
@@ -28,7 +29,7 @@ impl Client {
             .header("Accept", "application/json")
             .query(&[("kind", "file"), ("q", query)])
             .query(&[("limit", limit)])
-            .timeout(Duration::from_secs(10));
+            .timeout(READ_WAIT);
         self.send(req)
             .await?
             .json()

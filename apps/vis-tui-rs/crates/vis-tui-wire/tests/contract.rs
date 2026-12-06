@@ -262,7 +262,8 @@ async fn mock_calls(steps: Vec<Exchange>, run: impl AsyncFnOnce(Client)) {
                 let head = String::from_utf8(head).unwrap();
                 assert_eq!(head.lines().next(), Some(format!("{} HTTP/1.1", exchange.request).as_str()));
                 let headers = head.to_ascii_lowercase();
-                assert!(headers.contains("accept: application/json\r\n"));
+                let accept = if exchange.content_type == "text/event-stream" { "text/event-stream" } else { "application/json" };
+                assert!(headers.contains(&format!("accept: {accept}\r\n")));
                 assert!(headers.contains("accept-encoding: gzip\r\n"));
                 if let Some(header) = exchange.header { assert!(headers.contains(header)); }
                 let len = head.lines().find_map(|line| {
@@ -283,6 +284,166 @@ async fn mock_calls(steps: Vec<Exchange>, run: impl AsyncFnOnce(Client)) {
         };
         tokio::join!(server, async { run(Client::connect(target, "dev").await.unwrap()).await; });
     }).await.unwrap();
+}
+
+fn stream_exchange(cursor: i64, events: &[Value]) -> Exchange {
+    let mut step = Exchange::json(
+        &format!("GET /v1/events?app_patches=elided&app_opens=summary&sids=s%3A{cursor}"),
+        Value::Null,
+        &Value::Null,
+    );
+    step.content_type = "text/event-stream";
+    step.response = events
+        .iter()
+        .map(|event| format!("data: {event}\n\n"))
+        .collect();
+    step
+}
+
+#[tokio::test]
+async fn blocking_turn_resumes_after_the_last_seen_event_and_reads_saved_content() {
+    let first = stream_exchange(
+        0,
+        &[
+            json!({"type":"subscription.ready","session_id":"s","cursor":0,"current_turn_id":"t"}),
+            json!({"type":"turn.started","session_id":"s","turn_id":"t","seq":1}),
+            json!({"type":"turn.queued","session_id":"s","turn_id":"other","seq":2}),
+            json!({"type":"turn.progress","session_id":"s","turn_id":"other","seq":3}),
+        ],
+    );
+    let mut retry = stream_exchange(3, &[]);
+    retry.status = 503;
+    let last = stream_exchange(
+        3,
+        &[
+            json!({"type":"turn.completed","session_id":"s","turn_id":"t","seq":4,"model":"terminal-model","status":"completed"}),
+        ],
+    );
+    let saved = Exchange::json(
+        "GET /v1/sessions/s/turns/t",
+        Value::Null,
+        &json!({"turn_id":"t","status":"completed","model":"saved-model","content":[{"type":"prose","markdown":"Saved answer"}]}),
+    );
+    mock_calls(vec![first, retry, last, saved], async |client| {
+        let output = std::cell::RefCell::new(Vec::new());
+        let result = events::wait_for_turn(&client, "s", "t", |event| {
+            output.borrow_mut().push(event);
+            std::future::ready(())
+        })
+        .await
+        .unwrap();
+        let output = output.into_inner();
+        assert_eq!(output.len(), 2);
+        assert_eq!(output[0]["seq"], 1);
+        assert_eq!(output[1]["seq"], 2);
+        assert_eq!(result["model"], "terminal-model");
+        assert_eq!(result["content"][0]["markdown"], "Saved answer");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn blocking_turn_stops_after_five_reconnects() {
+    let steps = (0..6).map(|_| stream_exchange(0, &[])).collect();
+    mock_calls(steps, async |client| {
+        let started = tokio::time::Instant::now();
+        let result = events::wait_for_turn(&client, "s", "t", |_| std::future::ready(())).await;
+        let error = result.unwrap_err();
+        assert!(matches!(error, events::WaitError::Disconnected));
+        assert_eq!(
+            error.to_string(),
+            "Lost connection to the gateway daemon before the turn finished."
+        );
+        assert!(started.elapsed() >= Duration::from_millis(3750));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn blocking_turn_reads_the_settled_row_after_a_ready_rewind() {
+    let first = stream_exchange(
+        0,
+        &[json!({"type":"turn.started","session_id":"s","turn_id":"t","seq":4})],
+    );
+    let next = stream_exchange(
+        4,
+        &[json!({"type":"subscription.ready","session_id":"s","current_turn_id":"t","cursor":1})],
+    );
+    let saved = Exchange::json(
+        "GET /v1/sessions/s/turns/t",
+        Value::Null,
+        &json!({"turn_id":"t","status":"sent","into_turn_id":"u","iteration":2}),
+    );
+    mock_calls(vec![first, next, saved], async |client| {
+        let result = events::wait_for_turn(&client, "s", "t", |event| {
+            if event["type"] == "subscription.ready" {
+                assert_eq!(event["is_repair"], true);
+            }
+            std::future::ready(())
+        })
+        .await
+        .unwrap();
+        assert_eq!(result["status"], "sent");
+        assert_eq!(result["iteration"], 2);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn repeated_create_takes_the_unanswered_key_once() {
+    let mut recorded = Exchange::recorded("POST /v1/sessions", 0, "?include=resume");
+    let mut options = recorded.body.clone();
+    options["idempotency_key"] = json!("tui:first");
+    recorded.body = options.clone();
+    let answer = recorded.value();
+    let mut refusal = Exchange::json(
+        &recorded.request,
+        options.clone(),
+        &json!({"message":"Try again later."}),
+    );
+    refusal.status = 503;
+    let second_key = "tui:second";
+    options["idempotency_key"] = json!(second_key);
+    let next = Exchange::json(&recorded.request, options.clone(), &answer);
+    mock_calls(vec![refusal, recorded, next], async |client| {
+        let mut first = options.clone();
+        first["idempotency_key"] = json!("tui:first");
+        let first = serde_json::from_value(first).unwrap();
+        let second = serde_json::from_value(options).unwrap();
+        assert_eq!(
+            client.create_session(&first).await.unwrap_err().to_string(),
+            "Try again later."
+        );
+        assert_eq!(
+            client.create_session(&second).await.unwrap().id,
+            answer["id"]
+        );
+        assert_eq!(
+            client.create_session(&second).await.unwrap().id,
+            answer["id"]
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn runtimes_hides_unavailable_entries_and_accepts_a_missing_catalog() {
+    let mut catalog = answers()["GET /v1/runtimes"].clone();
+    let mut unavailable = catalog["runtimes"][0].clone();
+    unavailable["id"] = json!("unavailable");
+    unavailable["available"] = json!(false);
+    catalog["runtimes"]
+        .as_array_mut()
+        .unwrap()
+        .push(unavailable);
+    let listed = Exchange::json("GET /v1/runtimes", Value::Null, &catalog);
+    let mut missing = Exchange::json("GET /v1/runtimes", Value::Null, &json!({}));
+    missing.status = 404;
+    mock_calls(vec![listed, missing], async |client| {
+        assert_eq!(client.runtimes().await.unwrap().runtimes.len(), 1);
+        assert!(client.runtimes().await.unwrap().runtimes.is_empty());
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -323,6 +484,44 @@ async fn reads_capabilities() {
     mock_calls(vec![step], async move |client| {
         assert_eq!(client.capabilities().await.unwrap(), expected)
     })
+    .await;
+}
+
+#[tokio::test]
+async fn artifact_revision_requires_a_positive_integer_version() {
+    // Same UTF-8 input and invalid receipts as the reference client fixture.
+    let body = json!({"filename":"PLAN-search.md", "media_type":"text/markdown", "base64":"WmHFvMOzxYLEhw=="});
+    let step = |response: Value| {
+        Exchange::json(
+            "POST /v1/sessions/s1/iterations/i1/attachments",
+            body.clone(),
+            &response,
+        )
+    };
+    let mut missing = step(json!({}));
+    missing.status = 404;
+    mock_calls(
+        vec![
+            step(json!({"version":4})),
+            step(json!({"version":"4"})),
+            step(json!({"version":0})),
+            step(json!({})),
+            missing,
+        ],
+        async |client| {
+            let write = || {
+                client.save_artifact_text("s1", "i1", "PLAN-search.md", "text/markdown", "Zażółć")
+            };
+            assert_eq!(write().await.unwrap()["version"], 4);
+            for _ in 0..3 {
+                assert_eq!(
+                    write().await.unwrap_err().to_string(),
+                    "The artifact revision could not be saved"
+                );
+            }
+            assert_eq!(write().await.unwrap_err().to_string(), "gateway HTTP 404");
+        },
+    )
     .await;
 }
 
@@ -494,6 +693,48 @@ async fn history_export_rejects_conflict_and_only_the_terminal_incomplete_marker
 }
 
 #[tokio::test]
+async fn moving_a_saved_session_reads_authority_and_writes_the_full_order() {
+    let rows = json!({"sessions":[{"id":"last","project_position":3}, {"id":"first","project_position":1}, {"id":"chosen","project_position":2}]});
+    let soul = || {
+        Exchange::json(
+            "GET /v1/sessions/chosen",
+            Value::Null,
+            &json!({"project_id":"p"}),
+        )
+    };
+    let members = || Exchange::json("GET /v1/sessions?project_id=p", Value::Null, &rows);
+    let write = Exchange::json(
+        "PATCH /v1/projects/p/sessions",
+        json!({"order":["chosen","first","last"]}),
+        &json!({}),
+    );
+    mock_calls(vec![soul(), members(), write], async |client| {
+        assert!(client.reorder_project_session("chosen", -1).await);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn refused_background_cancel_reads_the_task_after_post() {
+    let found = Exchange::recorded("GET /v1/sessions/:sid/tasks/:task-id", 0, "");
+    let accepted = Exchange::recorded("POST /v1/sessions/:sid/tasks/:task-id/cancel", 0, "");
+    let sid = found.segment(3);
+    let refused = Exchange::json(&accepted.request, Value::Null, &json!({"requested": false}));
+    let expected = found.value()["task"].clone();
+    mock_calls(vec![accepted, refused, found], async move |client| {
+        assert_eq!(
+            client.cancel_background_task(&sid, "t1").await.unwrap(),
+            json!({"accepted": true})
+        );
+        assert_eq!(
+            client.cancel_background_task(&sid, "t1").await.unwrap(),
+            json!({"row": expected})
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn absent_task_is_not_a_transport_failure() {
     let found = Exchange::recorded("GET /v1/sessions/:sid/tasks/:task-id", 0, "");
     let gone = Exchange::recorded("GET /v1/sessions/:sid/tasks/:task-id", 1, "");
@@ -506,6 +747,24 @@ async fn absent_task_is_not_a_transport_failure() {
             Some(expected)
         );
         assert_eq!(client.state_task(&second_sid, "t1").await.unwrap(), None);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn reads_provider_limits_report_without_the_envelope() {
+    let step = Exchange::recorded(
+        "GET /v1/providers/:provider-id/limits",
+        0,
+        "?context_session_id=s1",
+    );
+    let provider = step.segment(3);
+    let report = step.value()["report"].clone();
+    mock_calls(vec![step], async move |client| {
+        assert_eq!(
+            client.state_provider_limits("s1", &provider).await.unwrap(),
+            report
+        );
     })
     .await;
 }

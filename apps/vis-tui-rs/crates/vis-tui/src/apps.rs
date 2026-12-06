@@ -1,6 +1,7 @@
 //! App surface, review controls and picker projections. The shell runs its effects.
 
 pub mod diff;
+pub mod fleet;
 pub mod log;
 mod map;
 mod model;
@@ -45,7 +46,7 @@ pub struct AppsState {
     pub area: Rect,
     pub metrics: Metrics,
     pub now_ms: u64,
-    pub utc_offset_seconds: i32,
+    pub utc_offset_seconds: Option<i32>,
     pub map: Option<MapState>,
     pub key_menu: Option<usize>,
     pub(super) save: Option<Save>,
@@ -86,7 +87,7 @@ impl Default for AppsState {
             area: Rect::ZERO,
             metrics: Metrics::default(),
             now_ms: 0,
-            utc_offset_seconds: 0,
+            utc_offset_seconds: None,
             map: None,
             key_menu: None,
             save: None,

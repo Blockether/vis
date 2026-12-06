@@ -7,6 +7,10 @@ use crate::{
 };
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
+use std::time::Duration;
+
+/// Number of retained log matches per search page.
+pub const VIEW_LOG_SEARCH_PAGE_SIZE: usize = 200;
 
 pub(crate) fn path(session: &str, suffix: &str) -> String {
     format!("/v1/sessions/{}{suffix}", encoded(session))
@@ -24,6 +28,40 @@ pub enum ActivityExport {
 const INCOMPLETE_EXPORT: &str = "\n\nINCOMPLETE EXPORT: Activity changed. Reload and retry.\n";
 
 impl Client {
+    pub async fn save_artifact_text(
+        &self,
+        sid: &str,
+        iteration: &str,
+        filename: &str,
+        media_type: &str,
+        text: &str,
+    ) -> Result<Value, Error> {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        let req = self
+            .request(
+                Method::POST,
+                &path(
+                    sid,
+                    &format!("/iterations/{}/attachments", encoded(iteration)),
+                ),
+            )
+            .json(&json!({"filename": filename, "media_type": media_type,
+                       "base64": STANDARD.encode(text.as_bytes())}));
+        let response = self.raw(req.timeout(Duration::from_secs(30))).await?;
+        let response = if response.status().as_u16() >= 400 {
+            self.checked(response).await?
+        } else {
+            response
+        };
+        let value: Value = response.json().await.unwrap_or_default();
+        if !value["version"].as_u64().is_some_and(|version| version > 0) {
+            return Err(Error::Http(
+                "The artifact revision could not be saved".into(),
+            ));
+        }
+        Ok(value)
+    }
+
     pub async fn session_workspace(&self, sid: &str) -> Result<Value, Error> {
         let data: Value = self
             .json(
@@ -170,15 +208,46 @@ impl Client {
         .await
     }
 
+    /// Reconcile a refused cancel with the current Task row. A failed read does
+    /// not clear the held row; a successful read of a missing task does.
+    pub async fn cancel_background_task(&self, sid: &str, id: &str) -> Result<Value, Error> {
+        match self.state_cancel_task(sid, id).await {
+            Ok(value) if value["requested"] == true => Ok(serde_json::json!({"accepted": true})),
+            Ok(_) => match self.state_task(sid, id).await {
+                Ok(task) => Ok(serde_json::json!({"row": task})),
+                Err(_) => Ok(Value::Null),
+            },
+            Err(Error::Status {
+                code: Some(code), ..
+            }) if code == "task-not-found" => Ok(serde_json::json!({"row": null})),
+            Err(error) => Err(error),
+        }
+    }
+
     pub async fn state_task_log(&self, sid: &str, id: &str) -> Result<Value, Error> {
-        self.json(
-            self.request(
-                Method::GET,
-                &path(sid, &format!("/tasks/{}/log", encoded(id))),
-            ),
-            READ_WAIT,
-        )
-        .await
+        let response = self
+            .raw(
+                self.request(
+                    Method::GET,
+                    &path(sid, &format!("/tasks/{}/log", encoded(id))),
+                )
+                .timeout(READ_WAIT),
+            )
+            .await?;
+        let status = response.status();
+        let page: Value = response.json().await.map_err(|_| Error::Decode)?;
+        if status.is_success() {
+            Ok(page)
+        } else {
+            Err(Error::Status {
+                status,
+                code: page["error"]["type"].as_str().map(str::to_owned),
+                message: page["error"]["message"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| format!("gateway HTTP {}", status.as_u16())),
+            })
+        }
     }
 
     pub async fn state_view_action(
@@ -212,7 +281,7 @@ impl Client {
                 &path(sid, &format!("/views/live/{}/log", encoded(id))),
             )
             .query(&[("node", node), ("query", query)])
-            .query(&[("from", from)]),
+            .query(&[("from", from), ("limit", VIEW_LOG_SEARCH_PAGE_SIZE)]),
             READ_WAIT,
         )
         .await
@@ -368,7 +437,8 @@ impl Client {
                 &format!("/v1/providers/{}/limits", encoded(provider)),
             )
             .query(&[("context_session_id", id)]);
-        self.json(req, READ_WAIT).await
+        let answer: Value = self.json(req, READ_WAIT).await?;
+        Ok(answer["report"].clone())
     }
 
     pub async fn state_session_model(&self, id: &str) -> Result<Value, Error> {

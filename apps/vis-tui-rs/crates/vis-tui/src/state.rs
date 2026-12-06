@@ -51,8 +51,41 @@ pub enum Message {
     Move(i32),
     Resize,
     SettingsChanged,
+    FleetGap,
     StreamConnected,
+    FleetAppsLoaded(Value),
+    FleetAppFrame(Value),
+    LocalNotice {
+        text: String,
+        now_ms: u64,
+    },
+    TimedNotice {
+        text: String,
+        level: &'static str,
+        ttl_ms: u64,
+        now_ms: u64,
+    },
+    ReadFleetApp {
+        id: String,
+        now_ms: u64,
+        whole: bool,
+    },
+    FleetAppRead {
+        id: String,
+        view: Option<Value>,
+        now_ms: u64,
+    },
     StreamDisconnected,
+    WatchedFrame {
+        watch: TurnWatch,
+        raw: Value,
+        now_ms: u64,
+    },
+    WatchedResult {
+        watch: TurnWatch,
+        result: Result<Value, vis_tui_wire::events::WaitError>,
+        now_ms: u64,
+    },
     Gateway {
         event: Event,
         now_ms: u64,
@@ -94,6 +127,8 @@ pub enum SessionMsg {
     Cancel {
         now_ms: u64,
     },
+    CancelTask(String),
+    StopAllTasks(Vec<String>),
     RestoreOwnedQueue,
     ReadOlder,
     View(ViewMsg),
@@ -102,11 +137,27 @@ pub enum SessionMsg {
     },
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TurnWatch {
+    pub session: String,
+    pub epoch: u64,
+    pub generation: u64,
+    pub turn: String,
+    pub direct_submit: bool,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
+    WatchTurn(TurnWatch),
+    StopWatching(TurnWatch),
     Subscribe(BTreeMap<String, i64>),
     ReleaseSession(String),
     MarkSessionRead(String),
+    RefreshFleetApps,
+    ReadFleetApp {
+        id: String,
+        held: Option<Value>,
+    },
     Session {
         id: String,
         epoch: u64,
@@ -123,7 +174,6 @@ pub enum SessionRequest {
     },
     Submit {
         row: Box<QueueRow>,
-        attempt: u8,
     },
     Queue(QueueCommand),
     Cancel {
@@ -134,7 +184,18 @@ pub enum SessionRequest {
         owner_key: String,
         generation: u64,
     },
+    CancelTask {
+        id: String,
+        before: Value,
+    },
     CancelDetached,
+    ProbeOwnedTurn {
+        owner_key: String,
+        generation: u64,
+    },
+    Workspace {
+        before: Value,
+    },
     DrainIdle,
     Turn {
         turn_id: String,
@@ -175,6 +236,7 @@ pub struct Update {
     pub effects: Vec<Effect>,
     pub voice: Vec<VoiceEffect>,
     voice_answers: Vec<(String, String)>,
+    notices: Vec<Value>,
 }
 
 pub struct App {
@@ -187,6 +249,7 @@ pub struct App {
     pub theme_id: Option<String>,
     pub notices: VecDeque<Value>,
     pub voice: VoiceState,
+    pub fleet_apps: crate::apps::fleet::FleetApps,
     voice_submit_serial: u64,
     tabs: Vec<String>,
     models: BTreeMap<String, SessionState>,
@@ -206,6 +269,7 @@ impl App {
             theme_id,
             notices: VecDeque::new(),
             voice: VoiceState::default(),
+            fleet_apps: Default::default(),
             voice_submit_serial: 0,
             tabs: Vec::new(),
             models: BTreeMap::new(),
@@ -299,7 +363,43 @@ impl App {
                 self.selected = target;
             }
             Message::Resize => out.repaint = true,
-            Message::SettingsChanged | Message::StreamConnected => {}
+            Message::SettingsChanged | Message::StreamConnected | Message::FleetGap => {}
+            Message::FleetAppsLoaded(views) => {
+                self.fleet_apps.loaded(views);
+                out.repaint = true;
+            }
+            Message::FleetAppFrame(frame) => out.repaint = self.fleet_apps.frame(frame),
+            Message::LocalNotice { text, now_ms } => {
+                if self.notices.len() == 64 {
+                    self.notices.pop_front();
+                }
+                self.notices.push_back(serde_json::json!({"id": format!("local-{now_ms}"), "text": text, "level":"info"}));
+                out.repaint = true;
+            }
+            Message::TimedNotice {
+                text,
+                level,
+                ttl_ms,
+                now_ms,
+            } => {
+                if self.notices.len() == 64 {
+                    self.notices.pop_front();
+                }
+                self.notices.push_back(serde_json::json!({"id": format!("local-{now_ms}"), "text": text, "level":level, "ttl_ms":ttl_ms}));
+                out.repaint = true;
+            }
+            Message::ReadFleetApp { id, now_ms, whole } => {
+                if self.fleet_apps.begin_read(&id, now_ms) {
+                    let held = (!whole)
+                        .then(|| self.fleet_apps.view(&id))
+                        .flatten()
+                        .cloned();
+                    out.effects.push(Effect::ReadFleetApp { id, held });
+                }
+            }
+            Message::FleetAppRead { id, view, now_ms } => {
+                out.repaint = self.fleet_apps.finish_read(&id, view, now_ms);
+            }
             Message::StreamDisconnected => {
                 for id in &self.tabs {
                     if let Some(session) = self.models.get_mut(id) {
@@ -307,6 +407,40 @@ impl App {
                             && self.opened.as_ref().is_some_and(|s| s.id == *id);
                         session.team.stale = true;
                     }
+                }
+            }
+            Message::WatchedFrame { watch, raw, now_ms } => {
+                if self.tabs.contains(&watch.session)
+                    && self
+                        .models
+                        .get(&watch.session)
+                        .is_some_and(|s| s.owns_watch(&watch))
+                {
+                    let event = ingress::decode(raw, now_ms);
+                    // The dedicated stream starts from zero, not the mirror's
+                    // cursor. Never let a ready/elision rewind on one stream
+                    // replace the other stream's cursor.
+                    if event.rewind {
+                        if let Some(model) = self.models.get_mut(&watch.session) {
+                            model.event(event.action, event.seq, event.rewind, now_ms, &mut out);
+                        }
+                    } else {
+                        self.gateway(event, now_ms, &mut out);
+                    }
+                }
+            }
+            Message::WatchedResult {
+                watch,
+                result,
+                now_ms,
+            } => {
+                if self.tabs.contains(&watch.session)
+                    && let Some(model) = self
+                        .models
+                        .get_mut(&watch.session)
+                        .filter(|s| s.owns_watch(&watch))
+                {
+                    model.watched_result(watch, result, now_ms, &mut out);
                 }
             }
             Message::Gateway { event, now_ms } => self.gateway(event, now_ms, &mut out),
@@ -337,6 +471,9 @@ impl App {
             Message::Voice(message) => self.apply_voice(message, &mut out),
         }
         self.speak_live_answers(&mut out);
+        for notice in std::mem::take(&mut out.notices) {
+            out.repaint |= self.push_notice(notice);
+        }
         out
     }
 
@@ -475,6 +612,20 @@ impl App {
         ));
     }
 
+    fn push_notice(&mut self, notice: Value) -> bool {
+        let id = &notice["notice_id"];
+        if notice["text"].as_str().is_none_or(|s| s.trim().is_empty())
+            || (!id.is_null() && self.notices.iter().any(|n| n["notice_id"] == *id))
+        {
+            return false;
+        }
+        if self.notices.len() == 64 {
+            self.notices.pop_front();
+        }
+        self.notices.push_back(notice);
+        true
+    }
+
     fn gateway(&mut self, event: Event, now_ms: u64, out: &mut Update) {
         if !self.tabs.contains(&event.session_id) {
             return;
@@ -497,21 +648,7 @@ impl App {
                 out.repaint = true;
             }
             EventAction::Deleted => self.close(&event.session_id, true, out),
-            EventAction::Notice(notice) => {
-                if notice["text"]
-                    .as_str()
-                    .is_some_and(|s| !s.trim().is_empty())
-                {
-                    let id = &notice["notice_id"];
-                    if id.is_null() || !self.notices.iter().any(|n| n["notice_id"] == *id) {
-                        if self.notices.len() == 64 {
-                            self.notices.pop_front();
-                        }
-                        self.notices.push_back(notice);
-                        out.repaint = true;
-                    }
-                }
-            }
+            EventAction::Notice(notice) => out.repaint |= self.push_notice(notice),
             EventAction::Reload(id) => {
                 if let Some(id) = id {
                     if self.reload_seen.contains(&id) {

@@ -79,10 +79,7 @@ impl Features for PromptView<'_> {
             Slot::Sidebar => {
                 navigator::geometry(area, &self.runtime.navigator).map_or(0, |g| g.rail.width)
             }
-            Slot::Panel => {
-                let geo = live_views::panel_geometry(area.width);
-                if geo.docked { geo.width } else { 0 }
-            }
+            Slot::Panel => live_views::panel_geometry(area.width).width,
             Slot::Composer => composer::height(
                 area.width,
                 (area.height / 3).max(1),
@@ -116,7 +113,9 @@ impl Features for PromptView<'_> {
     }
     fn shows(&self, slot: Slot) -> bool {
         match slot {
-            Slot::Overlay => self.runtime.dialogs.is_active(),
+            Slot::Overlay => {
+                self.runtime.dialogs.is_active() || self.runtime.global_app.view.is_some()
+            }
             Slot::Sidebar => self.runtime.navigator.open,
             Slot::Panel => self.runtime.live_panel,
             Slot::Dock => self
@@ -178,7 +177,7 @@ impl Features for PromptView<'_> {
                     &state.panes,
                     &state.panel,
                     palette,
-                    state.now_ms,
+                    self.now_ms as i64,
                 );
                 shell::layers::apply_live_paint(state, hits, painted);
                 None
@@ -221,7 +220,7 @@ impl Features for PromptView<'_> {
             Slot::Dock => {
                 let session = self.app.active_session()?;
                 let chords = self.runtime.chords();
-                let input = self.runtime.team_input(
+                let mut input = self.runtime.team_input(
                     &session.id,
                     session
                         .active_turn
@@ -230,6 +229,7 @@ impl Features for PromptView<'_> {
                     &chords,
                     self.now_ms,
                 );
+                input.dock.max_lines = Some(usize::from(area.height));
                 for hit in agent_team::render(area, buf, &self.runtime.team, &input, palette) {
                     hits.register(hit.bounds, Action::Dock(hit.action));
                 }
@@ -245,12 +245,27 @@ impl Features for PromptView<'_> {
                 {
                     return runtime.paint_session_app(area, buf, palette, self.now_ms);
                 }
+                if runtime.global_app.view.is_some() && !runtime.dialogs.is_active() {
+                    use crate::apps::{self, AppsMsg};
+                    apps::update(&mut runtime.global_app, AppsMsg::Resize { area, metrics });
+                    apps::render(area, buf, &runtime.global_app, palette);
+                    return apps::cursor(area, &runtime.global_app);
+                }
                 let help_on_top = runtime.dialogs.top().is_some_and(|m| m.id == "help");
                 let painted = if help_on_top {
                     let sections = shell::help::sections(runtime.prompt.editor.keymap());
                     let hovered = self
                         .pointer
                         .is_some_and(|p| runtime.painted.close.contains(p));
+                    // Lanterna's help host changes the paper without resetting the
+                    // graphics ink left by the jump control painted before it.
+                    let jump_visible = self
+                        .app
+                        .active_session()
+                        .and_then(|session| runtime.transcript.get(&session.id))
+                        .and_then(|state| state.remaining_message_count())
+                        .is_some();
+                    let ink = if jump_visible { "button-fg" } else { "text-fg" };
                     let (layout, scroll) = dialogs::components::render_help(
                         area,
                         buf,
@@ -259,7 +274,7 @@ impl Features for PromptView<'_> {
                         dialogs::components::HelpChrome {
                             hovered,
                             metrics,
-                            paper_ink: palette.color("text-fg").unwrap_or_default(),
+                            paper_ink: palette.color(ink).unwrap_or_default(),
                         },
                         palette,
                     );
@@ -442,6 +457,7 @@ pub fn draw(
             thinking_summary: model_row.and_then(|row| row["thinking_summary"].as_bool()),
             speed: model_text("speed"),
             limits,
+            git: session.and_then(|s| serde_json::from_value(s.workspace["git"].clone()).ok()),
             background_tasks: runtime.background.rows.len(),
             apps_marker: session.and_then(|session| {
                 let count = runtime.session_app_count(&session.id);
@@ -495,7 +511,10 @@ pub fn draw(
     );
     geometry.dialog = runtime.dialogs.is_active().then_some(runtime.painted);
     let body = geometry.layout.area(Slot::Transcript);
-    if (host.session_picker || app.opened.is_none()) && !runtime.dialogs.is_active() {
+    if (host.session_picker || app.opened.is_none())
+        && !runtime.dialogs.is_active()
+        && runtime.global_app.view.is_none()
+    {
         navigator::draw(frame, body, app);
     }
     if let Some(cursor) = geometry.cursor {

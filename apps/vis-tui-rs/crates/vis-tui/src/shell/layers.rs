@@ -18,7 +18,7 @@ use crate::{
     live_views::{self, LiveViewsMsg, form::FormKey, layout::Control, model, paint},
     media::{self, MediaMsg, terminal_image::Pixels},
     network::Feature,
-    state::{App, SessionState},
+    state::{App, Message, SessionMsg, SessionState},
 };
 
 use super::{
@@ -28,11 +28,39 @@ use super::{
 };
 
 impl Runtime {
+    /// Fast ticks animate live views; slow ticks update visible team clocks.
+    pub fn visible_motion(&self, sid: &str, now: u64) -> (bool, bool) {
+        if self.dialogs.is_active() {
+            return (false, false);
+        }
+        let live = self.live.get(sid).is_some_and(|state| {
+            state.panes.iter().any(|pane| {
+                let shown = if pane.placement() == "panel" {
+                    self.live_panel
+                        && !state.panel.folded.contains(pane.id())
+                        && state.panel.tab.as_ref().is_none_or(|tab| {
+                            live_views::layout::flat(&pane.view["extension"]) == *tab
+                        })
+                } else {
+                    pane.viewer
+                };
+                shown && pane.animates(now as i64)
+            })
+        });
+        let team = self.team.docks.get(sid).is_some_and(|dock| {
+            self.clocks.iter().any(|clock| clock.busy_since.is_some())
+                || (dock.mode != agent_team::dock::Mode::Folded
+                    && self.agents.iter().any(|agent| agent.busy_since.is_some()))
+        });
+        (live, team)
+    }
+
     pub fn sync_layers(&mut self, app: &App, now: u64) {
         let now = now as i64;
         let sid = app.active_session().map(|session| session.id.clone());
         let notifications = &mut self.team.notifications;
-        notifications.show(sid, now);
+        notifications.show(sid.clone(), now);
+        let mut pushed = false;
         for notice in &app.notices {
             let Some(id) = notice["notice_id"]
                 .as_str()
@@ -45,10 +73,14 @@ impl Runtime {
                 row["id"] = Value::String(id.into());
                 if let Ok(notice) = Notice::from_wire(row) {
                     notifications.push(notice, now);
+                    pushed = true;
                 }
             }
         }
-        notifications.tick(now);
+        if pushed {
+            // Start the newly shown page's clock in the frame that first paints it.
+            notifications.show(sid, now);
+        }
         if let Some(session) = app.active_session() {
             self.sync_live(session, now);
         }
@@ -251,18 +283,32 @@ impl Runtime {
             use agent_team::Effect::*;
             match effect {
                 OpenSession { id } => input.open = Some(id),
-                CancelTask { sid, id } => input.requests.push(Feature::CancelTask { sid, id }),
-                StopAll { sid } => input
-                    .requests
-                    .extend(self.background.rows.iter().map(|row| Feature::CancelTask {
-                        sid: sid.clone(),
-                        id: row.id.clone(),
-                    })),
+                CancelTask { sid, id } => input.messages.push(Message::Session {
+                    id: sid,
+                    action: SessionMsg::CancelTask(id),
+                }),
+                StopAll { sid } => input.messages.push(Message::Session {
+                    id: sid,
+                    action: SessionMsg::StopAllTasks(
+                        self.background
+                            .rows
+                            .iter()
+                            .map(|row| row.id.clone())
+                            .collect(),
+                    ),
+                }),
                 OpenTaskLog { sid, row } => {
-                    input.requests.push(Feature::TaskLog { sid, id: row.id })
+                    let title = row.label().to_owned();
+                    let log = crate::network::TaskLog {
+                        sid,
+                        id: row.id,
+                        title,
+                    };
+                    self.task_log = Some((log.clone(), None));
+                    input.requests.push(Feature::TaskLog(log))
                 }
                 OpenView { id } => input.merge(
-                    self.live_input(&self.background.sid.clone(), LiveViewsMsg::Restore(id)),
+                    self.live_input(&self.background.sid.clone(), LiveViewsMsg::OpenViewer(id)),
                 ),
                 OpenLink(link) => input.merge(self.toast_link(link)),
                 _ => {}
@@ -299,12 +345,7 @@ impl Runtime {
             let id = if slot == Slot::Panel {
                 state.panel.selected.as_deref()
             } else {
-                state
-                    .panes
-                    .iter()
-                    .rev()
-                    .find(|p| p.placement() != "panel" && !p.dormant())
-                    .map(|p| p.id())
+                state.panes.iter().rev().find(|p| p.viewer).map(|p| p.id())
             }?;
             let id = id.to_owned();
             return Some(self.live_input(sid, LiveViewsMsg::Scroll { id, delta }));
@@ -418,9 +459,9 @@ impl Runtime {
                     } else {
                         let from = page["from"].as_u64().unwrap_or(0);
                         let offset = if next {
-                            from.checked_add(200)?
+                            from.checked_add(vis_tui_wire::VIEW_LOG_SEARCH_PAGE_SIZE as u64)?
                         } else {
-                            from.checked_sub(200)?
+                            from.checked_sub(vis_tui_wire::VIEW_LOG_SEARCH_PAGE_SIZE as u64)?
                         };
                         (offset < page["matched"].as_u64().unwrap_or(0)).then_some(offset)?
                     };
@@ -468,8 +509,15 @@ impl Runtime {
             paint::Action::Restore | paint::Action::Row(Control::Restore) => {
                 LiveViewsMsg::Restore(id)
             }
+            paint::Action::OpenViewer => LiveViewsMsg::OpenViewer(id),
             paint::Action::Close => {
                 if state
+                    .panes
+                    .iter()
+                    .any(|pane| pane.id() == id && pane.viewer)
+                {
+                    LiveViewsMsg::CloseViewer(id)
+                } else if state
                     .panes
                     .iter()
                     .any(|pane| pane.id() == id && pane.settlement.is_some())
@@ -621,6 +669,7 @@ impl Runtime {
         now: u64,
     ) -> Option<Position> {
         self.live_band_area = None;
+        let mut cursor = None;
         let full = layout.area(Slot::Overlay);
         let transcript = layout.area(Slot::Transcript);
         let footer = layout.area(Slot::Footer).y;
@@ -628,12 +677,32 @@ impl Runtime {
             .active_session()
             .is_some_and(|s| self.has_session_app_panel(&s.id));
         if let Some(state) = app.active_session().and_then(|s| self.live.get_mut(&s.id)) {
-            let area = Rect::new(transcript.x, full.y, transcript.width, full.height);
-            let prompt = full.bottom().saturating_sub(layout.area(Slot::Composer).y);
-            if state.form.is_some() {
-                live_views::render_band(area, buf, state, palette, prompt);
+            let top = transcript.y.saturating_add(layout.area(Slot::Dock).height);
+            let area = Rect::new(
+                transcript.x,
+                top,
+                transcript.width,
+                full.bottom().saturating_sub(top),
+            );
+            let prompt = layout.area(Slot::Composer).height;
+            if let Some(form) = &state.form {
+                cursor = live_views::form::render(area, buf, form, palette, prompt)
+                    .map(|(x, y)| Position::new(x, y));
             } else {
-                let painted = paint::band(area, buf, &state.panes, palette, prompt, state.now_ms);
+                let painted = state.panes.iter().find(|pane| pane.viewer).map_or_else(
+                    paint::PaintResult::default,
+                    |pane| {
+                        paint::band(
+                            area,
+                            buf,
+                            std::slice::from_ref(pane),
+                            palette,
+                            prompt,
+                            now as i64,
+                        )
+                    },
+                );
+                cursor = painted.cursor;
                 self.live_band_area = painted.rows.map(|(top, bottom)| {
                     Rect::new(
                         area.x,
@@ -668,19 +737,6 @@ impl Runtime {
                         },
                     );
                 }
-            }
-            if self.live_panel && layout.area(Slot::Panel).is_empty() && !panel_app {
-                let geo = live_views::panel_geometry(full.width);
-                let panel = Rect::new(full.x + geo.left, full.y, geo.width, full.height);
-                let painted = paint::panel(
-                    panel,
-                    buf,
-                    &state.panes,
-                    &state.panel,
-                    palette,
-                    state.now_ms,
-                );
-                apply_live_paint(state, hits, painted);
             }
         }
         if self.live_panel && layout.area(Slot::Panel).is_empty() && panel_app {
@@ -727,7 +783,7 @@ impl Runtime {
         } else {
             self.background_geometry = None;
         }
-        None
+        cursor
     }
 }
 
@@ -770,6 +826,38 @@ mod tests {
     use crate::state::ViewMsg;
     use serde_json::json;
     use vis_tui_wire::model::Session;
+
+    #[test]
+    fn motion_ticks_stop_for_hidden_panes_and_dialogs() {
+        let mut runtime = Runtime::default();
+        let pane = live_views::Pane::opened(json!({
+            "id":"v", "placement":"panel", "extension":"sample", "nodes":[
+                {"id":"board", "type":"canvas", "cards":[{"id":"card", "animation":"pulse"}]}
+            ]
+        }));
+        runtime.live.entry("s".into()).or_default().panes.push(pane);
+        assert_eq!(runtime.visible_motion("s", 0), (false, false));
+        runtime.live_panel = true;
+        assert_eq!(runtime.visible_motion("s", 0), (true, false));
+
+        let state = runtime.live.get_mut("s").unwrap();
+        state.panel.folded.insert("v".into());
+        assert_eq!(runtime.visible_motion("s", 0), (false, false));
+        let state = runtime.live.get_mut("s").unwrap();
+        state.panel.folded.clear();
+        state.panel.tab = Some("other".into());
+        assert_eq!(runtime.visible_motion("s", 0), (false, false));
+
+        runtime.live.get_mut("s").unwrap().panel.tab = None;
+        runtime.team.docks.entry("s".into()).or_default();
+        runtime.clocks.push(agent_team::model::TeamClock {
+            busy_since: Some(0),
+            ..Default::default()
+        });
+        assert_eq!(runtime.visible_motion("s", 0), (true, true));
+        runtime.open_help();
+        assert_eq!(runtime.visible_motion("s", 0), (false, false));
+    }
 
     #[test]
     fn live_log_search_owns_the_prompt_and_escape_does_not_interrupt() {
@@ -874,5 +962,20 @@ mod tests {
         let result = pane.settlement.as_ref().unwrap();
         assert_eq!(result.reason, "complete");
         assert_eq!(result.artifact_id.as_deref(), Some("a"));
+
+        let area = Rect::new(0, 0, 80, 1);
+        let palette = vis_tui_theme::Theme::all().next().unwrap();
+        let hit = paint::inline(area, &mut Buffer::empty(area), pane, palette).unwrap();
+        runtime.live_click("session", hit.id, hit.action);
+        let pane = &runtime.live["session"].panes[0];
+        assert!(pane.viewer);
+        assert!(!pane.dormant());
+        runtime.live_click("session", "v".into(), paint::Action::Close);
+        let pane = &runtime.live["session"].panes[0];
+        assert!(pane.dormant());
+        assert_eq!(
+            pane.settlement.as_ref().unwrap().artifact_id.as_deref(),
+            Some("a")
+        );
     }
 }

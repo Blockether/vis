@@ -1,0 +1,1 @@
+let σ = "regular text, not a supported lexer";
