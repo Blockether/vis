@@ -15,6 +15,7 @@ enum Step {
     Release(u32),
     WaitText(String, Duration),
     WaitIdle(Duration),
+    WaitExit(u32, Duration),
     Keys(Vec<String>),
     Paste(String),
     Mouse(String, u16, u16),
@@ -51,6 +52,7 @@ fn step(fields: &[&str]) -> Result<Step> {
         ["wait-text", text] => Step::WaitText((*text).to_owned(), Duration::from_secs(60)),
         ["wait-text", text, timeout] => Step::WaitText((*text).to_owned(), duration(timeout)?),
         ["wait-idle", ms] => Step::WaitIdle(duration(ms)?),
+        ["wait-exit", code, ms] => Step::WaitExit(code.parse()?, duration(ms)?),
         ["keys", more @ ..] if !more.is_empty() => {
             Step::Keys(more.iter().map(|s| (*s).into()).collect())
         }
@@ -115,6 +117,14 @@ impl Script {
             steps.push((index + 1, next));
         }
         ensure!(!snaps.is_empty(), "{} has no snapshots", path.display());
+        ensure!(
+            !steps
+                .iter()
+                .rev()
+                .skip(1)
+                .any(|(_, step)| matches!(step, Step::WaitExit(..))),
+            "wait-exit must be the last step"
+        );
         Ok(Self {
             path: path.to_owned(),
             steps,
@@ -150,6 +160,7 @@ impl Script {
                     .and_then(|clock| clock.tick(*ms, terminal)),
                 Step::WaitText(text, timeout) => terminal.wait_text(text, *timeout),
                 Step::WaitIdle(quiet) => terminal.wait_idle(*quiet),
+                Step::WaitExit(code, timeout) => terminal.wait_exit(*code, *timeout),
                 Step::Keys(keys) => terminal.keys(keys),
                 Step::Paste(text) => terminal.paste(text),
                 Step::Mouse(op, row, col) => terminal.mouse(op, *row, *col),
@@ -253,6 +264,11 @@ mod tests {
     fn script_checks_arguments_and_snapshot_names() {
         assert!(step(&["snap", "../outside"]).is_err());
         assert!(step(&["wait-idle", "-1"]).is_err());
+        assert_eq!(
+            step(&["wait-exit", "0", "3000"]).unwrap(),
+            Step::WaitExit(0, Duration::from_secs(3))
+        );
+        assert!(step(&["wait-exit", "-1", "3000"]).is_err());
         assert_eq!(
             step(&["resize", "120", "40"]).unwrap(),
             Step::Resize(120, 40)

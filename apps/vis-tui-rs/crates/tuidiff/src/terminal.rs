@@ -259,6 +259,31 @@ impl Terminal {
         Ok(())
     }
 
+    pub fn wait_exit(&mut self, code: u32, timeout: Duration) -> Result<()> {
+        let until = Instant::now() + timeout;
+        loop {
+            if let Some(status) = self.child.try_wait()? {
+                ensure!(
+                    status.exit_code() == code && status.signal().is_none(),
+                    "expected exit {code}, got {status:?}"
+                );
+                return Ok(());
+            }
+            let wait = until.saturating_duration_since(Instant::now());
+            ensure!(!wait.is_zero(), "child did not exit in {timeout:?}");
+            let wait = wait.min(Duration::from_millis(20));
+            match self.output.recv_timeout(wait) {
+                Ok(Ok(bytes)) => {
+                    for reply in self.screen.process(&bytes) {
+                        self.send(reply.as_bytes())?;
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                _ => thread::sleep(wait),
+            }
+        }
+    }
+
     pub fn plain(&self) -> String {
         let mut text = String::new();
         for row in 0..self.rows() {

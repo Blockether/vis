@@ -44,6 +44,7 @@ contains only ASCII letters, digits, hyphens, and underscores.
 | --- | --- |
 | `wait-text "text" [timeout-ms]` | Wait for exact visible text. The default timeout is 60 seconds. |
 | `wait-idle MS` | Wait until the PTY gives no output for `MS`, starting at this step. |
+| `wait-exit CODE MS` | Wait up to `MS` for the child to exit with `CODE`. This must be the last step. |
 | `keys C-x h` | Send a sequence of keys. Quote a token to type it literally. |
 | `paste "text"` | Send text in bracketed-paste mode if the app enabled it. |
 | `mouse click ROW COL` | Press and release the left button at one-based coordinates. |
