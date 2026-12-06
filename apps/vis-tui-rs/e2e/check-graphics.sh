@@ -42,7 +42,7 @@ check() {
   local -a term_args=()
   while (($#)); do term_args+=(--env "$1"); shift; done
   mkdir -p "$out/$name"
-  local -a args=(run --cols 80 --rows 24 --script "$PWD/e2e/scenarios/graphics-probe.tuid" \
+  local -a args=(run --cols 80 --rows 24 --script "$PWD/e2e/scenarios/probe-exit.tuid" \
     --out "$out/$name" "${term_args[@]}")
   (
     cd ../vis-tui

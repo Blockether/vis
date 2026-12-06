@@ -1,2 +1,0 @@
-# Read through EOF to preserve every byte of the image operation stream.
-wait-exit 0 120000
