@@ -319,11 +319,12 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                                                 let mut change = result.agent_row.map_or_else(FeatureInput::default, |row| runtime.open_agent(&app, row));
                                                 change.messages.extend(result.messages);
                                                 if result.local_route {
-                                                    runtime.local_command_session = sid.map(str::to_owned);
+                                                    runtime.local_command_session = sid.map(str::to_owned)
+                                                        .or_else(|| Some(app.local_tab()?.key.clone()));
                                                 }
                                                 change.repaint = true;
                                                 if let Some(seed) = result.new_session_seed {
-                                                    change.merge(runtime.new_session_here(app.active_session(), Some(seed)));
+                                                    change.merge(runtime.new_session_here(&app, Some(seed)));
                                                 } else if let Some(action) = result.action {
                                                     change.merge(runtime.composer_action(sid, action, now));
                                                 }

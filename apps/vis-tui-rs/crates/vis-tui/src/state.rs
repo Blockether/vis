@@ -177,6 +177,14 @@ pub struct Update {
     voice_answers: Vec<(String, String)>,
 }
 
+/// A visible tab that does not own a gateway session.
+pub struct LocalTab {
+    pub key: String,
+    pub project_id: Option<String>,
+    pub(crate) workspace_root: Option<String>,
+    pub draft: Draft,
+}
+
 pub struct App {
     pub sessions: Vec<Session>,
     pub selected: usize,
@@ -190,6 +198,9 @@ pub struct App {
     voice_submit_serial: u64,
     tabs: Vec<String>,
     models: BTreeMap<String, SessionState>,
+    locals: BTreeMap<String, LocalTab>,
+    active_local: Option<String>,
+    next_local: u64,
     archived_groups: BTreeSet<String>,
     reload_seen: VecDeque<String>,
     next_epoch: u64,
@@ -209,6 +220,9 @@ impl App {
             voice_submit_serial: 0,
             tabs: Vec::new(),
             models: BTreeMap::new(),
+            locals: BTreeMap::new(),
+            active_local: None,
+            next_local: 0,
             archived_groups: BTreeSet::new(),
             reload_seen: VecDeque::new(),
             next_epoch: 0,
@@ -226,6 +240,14 @@ impl App {
     }
     pub fn active_session(&self) -> Option<&SessionState> {
         self.session(&self.opened.as_ref()?.id)
+    }
+    pub fn local_tab(&self) -> Option<&LocalTab> {
+        self.locals.get(self.active_local.as_deref()?)
+    }
+    pub fn active_project_id(&self) -> Option<&str> {
+        self.active_session()
+            .and_then(|session| session.project_id.as_deref())
+            .or_else(|| self.local_tab()?.project_id.as_deref())
     }
     pub fn tabs(&self) -> impl Iterator<Item = &SessionState> {
         self.tabs.iter().filter_map(|id| self.models.get(id))
@@ -313,6 +335,13 @@ impl App {
             Message::Session { id, action } => {
                 if let Some(session) = self.models.get_mut(&id) {
                     session.action(action, &mut out);
+                } else if let Some(tab) = self.locals.get_mut(&id) {
+                    match action {
+                        SessionMsg::SetDraft(draft) => tab.draft = draft,
+                        SessionMsg::ClearDraft => tab.draft = Draft::default(),
+                        _ => {}
+                    }
+                    out.repaint = true;
                 }
             }
             Message::Response {
@@ -394,12 +423,53 @@ impl App {
         self.subscriptions(out);
     }
 
-    fn activate(&mut self, id: &str, out: &mut Update) {
+    fn defocus(&mut self) {
         if let Some(old) = &self.opened
             && let Some(model) = self.models.get_mut(&old.id)
         {
             model.focused = false;
         }
+    }
+
+    fn activate_local(&mut self, key: String, out: &mut Update) {
+        self.defocus();
+        self.opened = None;
+        self.active_local = Some(key);
+        self.apply_voice(VoiceMsg::SetActive(None), out);
+        out.repaint = true;
+    }
+
+    fn empty_project_tab(
+        &mut self,
+        project_id: Option<String>,
+        root: Option<String>,
+        out: &mut Update,
+    ) {
+        if let Some(tab) = self
+            .locals
+            .values()
+            .find(|tab| tab.project_id == project_id)
+        {
+            self.activate_local(tab.key.clone(), out);
+            return;
+        }
+        self.next_local = self.next_local.wrapping_add(1);
+        let key = format!("local:{}", self.next_local);
+        self.locals.insert(
+            key.clone(),
+            LocalTab {
+                key: key.clone(),
+                project_id,
+                workspace_root: root,
+                draft: Draft::default(),
+            },
+        );
+        self.activate_local(key, out);
+    }
+
+    fn activate(&mut self, id: &str, out: &mut Update) {
+        self.defocus();
+        self.active_local = None;
         if let Some(model) = self.models.get_mut(id) {
             model.focused = true;
             out.repaint |= std::mem::take(&mut model.unread);
@@ -452,11 +522,16 @@ impl App {
                 };
                 if let Some(next) = next.cloned() {
                     self.activate(&next, out);
+                } else if delete {
+                    let removed = &self.models[id];
+                    self.empty_project_tab(
+                        removed.project_id.clone(),
+                        removed.workspace_root.clone(),
+                        out,
+                    );
                 } else {
+                    self.defocus();
                     self.opened = None;
-                    if let Some(model) = self.models.get_mut(id) {
-                        model.focused = false;
-                    }
                 }
             }
             self.subscriptions(out);

@@ -309,6 +309,8 @@ pub fn draw(
         .active_session()
         .and_then(|s| team_model::breadcrumb(&s.id, &runtime.agents));
     let session = app.active_session();
+    let local = app.local_tab().is_some();
+    let chat = session.is_some() || local;
     let model_row = session.and_then(|session| session.model.as_ref());
     let model_text = |field: &str| {
         model_row
@@ -327,7 +329,9 @@ pub fn draw(
                 .as_ref()
                 .and_then(|s| s.title.as_deref())
                 .map(label)
-                .or_else(|| runtime.attempted_startup.then(|| "Untitled session".into())),
+                .or_else(|| {
+                    (local || runtime.attempted_startup).then(|| "Untitled session".into())
+                }),
             session_id: app.opened.as_ref().map(|s| s.id.clone()),
             breadcrumb: breadcrumb.as_ref().map(|b| shell::header::Breadcrumb {
                 text: b.text.clone(),
@@ -364,7 +368,7 @@ pub fn draw(
         },
         empty: app.opened.as_ref().is_some_and(|s| s.turn_count == 0),
         subagent: breadcrumb.is_some(),
-        building: app.opened.is_none() && runtime.attempted_startup,
+        building: !chat && runtime.attempted_startup,
         zen: runtime.zen,
         now_ms,
         ..Model::default()
@@ -379,13 +383,13 @@ pub fn draw(
             app,
             now_ms,
             pointer: host.pointer,
-            shown: app.opened.is_some() && !host.session_picker,
+            shown: chat && !host.session_picker,
         },
         theme,
     );
     geometry.dialog = runtime.dialogs.is_active().then_some(runtime.painted);
     let body = geometry.layout.area(Slot::Transcript);
-    if (host.session_picker || app.opened.is_none()) && !runtime.dialogs.is_active() {
+    if (host.session_picker || !chat) && !runtime.dialogs.is_active() {
         navigator::draw(frame, body, app);
     }
     if runtime.prompt.editor.prefix_group().is_some() {

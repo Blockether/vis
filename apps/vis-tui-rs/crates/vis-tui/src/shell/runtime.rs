@@ -634,7 +634,7 @@ impl Runtime {
                 input.messages.push(Message::ClosedSession);
                 None
             }
-            "new-session" => return self.new_session_here(session, None),
+            "new-session" => return self.new_session_here(app, None),
             "delete-session" | "archive-session" => {
                 return session.map_or(input, |session| self.session_action(session, verb));
             }

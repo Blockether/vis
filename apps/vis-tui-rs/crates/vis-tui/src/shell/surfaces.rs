@@ -115,7 +115,7 @@ impl Runtime {
         self.navigator.now_ms = now as i64;
         let session = app.active_session();
         self.navigator.active_session = session.map(|s| s.id.clone());
-        self.navigator.active_project = session.and_then(|s| s.project_id.clone());
+        self.navigator.active_project = app.active_project_id().map(str::to_owned);
         self.navigator.tabs = app
             .tabs()
             .map(|s| navigator::LocalTab {
@@ -150,8 +150,9 @@ impl Runtime {
         )
     }
 
-    pub fn new_session_here(&self, session: Option<&SessionState>, seed: Option<String>) -> Input {
-        let project = session.and_then(|s| s.project_id.clone());
+    pub fn new_session_here(&self, app: &App, seed: Option<String>) -> Input {
+        let session = app.active_session();
+        let project = app.active_project_id().map(str::to_owned);
         let root = project
             .as_deref()
             .and_then(|project| {
@@ -161,7 +162,8 @@ impl Runtime {
                         .flatten()
                 })
             })
-            .or_else(|| session.and_then(|s| s.workspace_root.clone()));
+            .or_else(|| session.and_then(|s| s.workspace_root.clone()))
+            .or_else(|| app.local_tab()?.workspace_root.clone());
         Input {
             requests: vec![self.scoped_create(
                 root,

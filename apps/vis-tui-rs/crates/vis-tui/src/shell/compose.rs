@@ -103,8 +103,13 @@ pub struct Input {
 impl Prompt {
     pub fn sync(&mut self, app: &App) {
         let session = app.active_session();
-        let id = session.map(|s| s.id.as_str());
-        let draft = session.map(|s| &s.draft);
+        let local = app.local_tab();
+        let id = session
+            .map(|s| s.id.as_str())
+            .or_else(|| local.map(|t| t.key.as_str()));
+        let draft = session
+            .map(|s| &s.draft)
+            .or_else(|| local.map(|t| &t.draft));
         if id != self.session.as_deref() || draft.is_some_and(|d| d != &self.saved) {
             self.session = id.map(str::to_owned);
             self.saved = draft.cloned().unwrap_or_default();
