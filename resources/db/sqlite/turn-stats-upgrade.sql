@@ -25,6 +25,10 @@ INSERT INTO session_turn_contribution
 SELECT turn_id, session_soul_id, created_at, position, answer, user_status, latest_turn_at
 FROM session_turn_contribution_source;
 
+CREATE INDEX idx_session_turn_state_running
+  ON session_turn_state(session_turn_soul_id, version)
+  WHERE status = 'running';
+
 UPDATE vis_schema
 SET generation = 28, updated_at = CAST(unixepoch('subsec') * 1000 AS INTEGER)
 WHERE id = 1;

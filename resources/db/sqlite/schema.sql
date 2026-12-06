@@ -508,6 +508,11 @@ CREATE INDEX idx_session_turn_state_forked_from
 CREATE INDEX idx_session_turn_state_summary
   ON session_turn_state(session_turn_soul_id, version, status, id);
 
+-- Admission reads only the running attempts, not each attempt of the session.
+CREATE INDEX idx_session_turn_state_running
+  ON session_turn_state(session_turn_soul_id, version)
+  WHERE status = 'running';
+
 -- =============================================================================
 -- session_turn_iteration — one LLM round-trip within a session_turn_state.
 -- =============================================================================
