@@ -56,6 +56,7 @@ pub struct Pane {
     pub fresh_nodes: BTreeSet<String>,
     pub fresh_items: BTreeMap<String, BTreeSet<String>>,
     pub anchor: Option<layout::Anchor>,
+    pub anchor_line: usize,
     pub total: usize,
     pub visible: usize,
     pub stop: Option<String>,
@@ -66,6 +67,7 @@ pub struct Pane {
     pub log_search: Option<LogSearch>,
     pub log_fill: Option<(String, u64)>,
     pub unread: BTreeSet<String>,
+    pub scene_motion: BTreeMap<String, scene_motion::Motion>,
 }
 
 #[derive(Clone, Debug)]
@@ -129,6 +131,23 @@ impl Pane {
             .unwrap_or_else(|| self.settlement.is_none() && flag(&node["default_expanded"]))
     }
 
+    /// Keep target poses from the gateway and sample interpolation at paint time.
+    fn retarget_scenes(&mut self, now: i64) {
+        let mut motion = std::mem::take(&mut self.scene_motion);
+        for node in model::walk(&self.view["nodes"]).filter(|n| n["type"] == "scene") {
+            let id = text(&node["id"]);
+            let mut entry = motion.remove(id).unwrap_or_default();
+            entry.retarget(node, now as f64);
+            self.scene_motion.insert(id.to_owned(), entry);
+        }
+    }
+
+    pub fn scene_is_moving(&self, now: i64) -> bool {
+        !self.minimized
+            && self.settlement.is_none()
+            && self.scene_motion.values().any(|m| m.is_moving(now as f64))
+    }
+
     pub fn patch(&mut self, patch: &Value) -> Result<(), model::PatchError> {
         if count(&patch["seq"]) <= count(&self.view["seq"]) {
             return Ok(());
@@ -174,6 +193,7 @@ impl Pane {
         self.stop = None;
         self.minimized = false;
         self.disclosures.clear();
+        self.scene_motion.clear();
         self.settlement = Some(Settlement {
             reason: text(&result["reason"]).to_owned(),
             artifact_id: result["artifact_id"].as_str().map(str::to_owned),
@@ -280,6 +300,13 @@ impl Pane {
             plan.rows
                 .iter()
                 .position(|row| row.anchor.as_ref() == Some(a))
+                .map(|first| {
+                    let same = plan.rows[first..]
+                        .iter()
+                        .take_while(|r| r.anchor.as_ref() == Some(a))
+                        .count();
+                    first + self.anchor_line.min(same.saturating_sub(1))
+                })
                 .or_else(|| {
                     plan.rows
                         .iter()
@@ -294,6 +321,13 @@ impl Pane {
         self.visible = visible;
         self.total = plan.rows.len();
         self.anchor = plan.rows.get(offset).and_then(|r| r.anchor.clone());
+        self.anchor_line = self.anchor.as_ref().map_or(0, |anchor| {
+            plan.rows[..offset]
+                .iter()
+                .rev()
+                .take_while(|r| r.anchor.as_ref() == Some(anchor))
+                .count()
+        });
         self.widths.extend(plan.widths.clone());
     }
 }
@@ -391,17 +425,21 @@ pub fn update(state: &mut LiveViewsState, msg: LiveViewsMsg) -> Vec<Effect> {
             if let Some(pane) = state.panes.iter_mut().find(|p| p.id() == id) {
                 if count(&view["seq"]) >= count(&pane.view["seq"]) {
                     pane.view = model::materialize(view);
+                    pane.retarget_scenes(state.now_ms);
                 }
             } else {
-                state.panes.push(Pane::opened(view));
+                let mut pane = Pane::opened(view);
+                pane.retarget_scenes(state.now_ms);
+                state.panes.push(pane);
             }
         }
         Msg::Patch(patch) => {
             let id = text(&patch["view_id"]);
-            if let Some(pane) = state.panes.iter_mut().find(|p| p.id() == id)
-                && pane.patch(&patch).is_err()
-            {
-                return vec![Effect::Repair(id.to_owned())];
+            if let Some(pane) = state.panes.iter_mut().find(|p| p.id() == id) {
+                if pane.patch(&patch).is_err() {
+                    return vec![Effect::Repair(id.to_owned())];
+                }
+                pane.retarget_scenes(state.now_ms);
             }
         }
         Msg::FormOpen(form) => state.form = Some(form::FormState::new(form)),

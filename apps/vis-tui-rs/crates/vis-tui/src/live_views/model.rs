@@ -151,6 +151,34 @@ fn prune_selected(node: &mut Value, key: &str) {
     }
 }
 
+fn remove_threads(node: &mut Value, ids: &HashSet<&str>, remove_cards: bool) {
+    if let Some(threads) = node.get_mut("threads").and_then(Value::as_array_mut) {
+        threads.retain(|v| {
+            !ids.contains(text(&v["id"])) && (!remove_cards || !ids.contains(text(&v["item_id"])))
+        });
+    }
+}
+
+fn apply_thread(node: &mut Value, thread: &Value) {
+    let mut next = thread.clone();
+    if !next["messages"].is_array() {
+        next["messages"] = Value::Array(Vec::new());
+    }
+    if node["type"] == "thread" {
+        for key in ["anchor", "messages", "draft", "is_resolved"] {
+            if let Some(value) = next.get(key) {
+                node[key] = value.clone();
+            } else {
+                remove_key(node, key);
+            }
+        }
+    } else {
+        let mut threads = take_array(node, "threads");
+        upsert(&mut threads, &[next], false);
+        node["threads"] = threads.into();
+    }
+}
+
 fn append(node: &mut Value, op: &Value) {
     if node["type"] == "log" {
         let total = log_total(node);
@@ -215,16 +243,15 @@ fn apply_node_op(node: &mut Value, op: &Value) -> Result<(), PatchError> {
             match name {
                 "remove" => {
                     let ids: HashSet<_> = items(&op["item_ids"]).iter().map(text).collect();
-                    let mut collection = take_array(node, key);
-                    collection.retain(|v| !ids.contains(text(&v["id"])));
-                    node[key] = collection.into();
-                    if kind == "canvas" && node.get("threads").is_some() {
-                        let mut threads = take_array(node, "threads");
-                        threads.retain(|v| {
-                            !ids.contains(text(&v["id"]))
-                                && !ids.contains(text(&v["anchor"]["card_id"]))
-                        });
-                        node["threads"] = threads.into();
+                    if kind == "diff" {
+                        remove_threads(node, &ids, false);
+                    } else {
+                        let mut collection = take_array(node, key);
+                        collection.retain(|v| !ids.contains(text(&v["id"])));
+                        node[key] = collection.into();
+                        if kind == "canvas" {
+                            remove_threads(node, &ids, true);
+                        }
                     }
                 }
                 "clear" => {
@@ -245,11 +272,7 @@ fn apply_node_op(node: &mut Value, op: &Value) -> Result<(), PatchError> {
             }
             prune_selected(node, key);
         }
-        "thread" => {
-            let mut threads = take_array(node, "threads");
-            upsert(&mut threads, std::slice::from_ref(&op["thread"]), false);
-            node["threads"] = threads.into();
-        }
+        "thread" => apply_thread(node, &op["thread"]),
         _ => return Err(PatchError::InvalidOperation(name.to_owned())),
     }
     Ok(())

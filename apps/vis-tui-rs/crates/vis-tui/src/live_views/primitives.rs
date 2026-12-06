@@ -233,7 +233,6 @@ pub fn layout(pane: &Pane, node: &Value, id: &str, cols: usize) -> Vec<Row> {
         "chart" => chart(node, id, cols),
         "board" => board(node, id, cols),
         "thread" => thread(node, id, cols),
-        "canvas" => super::canvas_map::rows(node, id, cols),
         _ => vec![],
     }
 }

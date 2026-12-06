@@ -289,7 +289,7 @@ fn words(id: &str, text: &str, cols: usize, role: &'static str, flags: Modifier)
         .collect()
 }
 
-fn more(id: &str, behind: usize, noun: &str) -> Row {
+pub(super) fn more(id: &str, behind: usize, noun: &str) -> Row {
     Row {
         control: Some(Control::Expand(id.into())),
         ..plain(
@@ -492,7 +492,7 @@ fn rule(id: &str, ws: &[usize], edge: usize, above: bool, below: bool) -> Row {
     plain(id, format!("{a}{line}{b}"), HINT, Modifier::empty())
 }
 
-fn cut(runs: Vec<Segment>, cols: usize) -> Vec<Segment> {
+pub(super) fn cut(runs: Vec<Segment>, cols: usize) -> Vec<Segment> {
     let mut used = 0;
     let mut out = Vec::new();
     for mut segment in runs {
@@ -1200,10 +1200,19 @@ fn leaves(
             vec![row]
         }
         "card" => card(pane, node, id, cols),
-        "list" | "chart" | "board" | "canvas" | "thread" => {
-            super::primitives::layout(pane, node, id, cols)
+        "canvas" => super::canvas_map::layout_rows(pane, node, id, cols, now),
+        "list" | "chart" | "board" | "thread" => super::primitives::layout(pane, node, id, cols),
+        "scene" => {
+            if let Some(motion) = pane
+                .scene_motion
+                .get(id)
+                .filter(|m| m.is_moving(now as f64))
+            {
+                super::scene_raster::rows(id, &motion.drawn(node, now as f64), cols)
+            } else {
+                super::scene_raster::rows(id, node, cols)
+            }
         }
-        "scene" => super::scene_raster::rows(id, node, cols),
         "image" => super::pictures::rows(node, id, cols),
         "media" => crate::media::media_rows(node, cols as u16)
             .into_iter()
