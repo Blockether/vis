@@ -1,7 +1,7 @@
 //! Run palette actions that need session data before they can open a dialog.
 
 use vis_tui_wire::{
-    Client,
+    Client, Error,
     navigator::{ExportFormat, Mutation, Query},
 };
 
@@ -11,8 +11,8 @@ use crate::{
         menu::{Dialog, ImportPlace, Target, Verb},
         modal,
     },
-    network::Feature,
-    state::App,
+    network::{Feature, FeatureReply},
+    state::{App, Message, SessionMsg},
 };
 
 use super::runtime::{Input, Runtime};
@@ -21,16 +21,22 @@ use super::runtime::{Input, Runtime};
 pub(super) struct State {
     serial: u64,
     pending: Option<u64>,
+    modal: Option<String>,
 }
 
 impl State {
     pub(super) fn waiting(&self) -> bool {
         self.pending.is_some()
     }
+
+    pub(super) fn take_modal(&mut self, id: &str) -> bool {
+        self.modal.as_deref() == Some(id) && self.modal.take().is_some()
+    }
 }
 
 pub enum Request {
     Read(Read),
+    Mutate(Mutation),
     Import {
         path: String,
         place: ImportPlace,
@@ -57,6 +63,7 @@ enum Action {
 
 pub enum Reply {
     Read(ReadReply),
+    Mutated(Mutation, Result<serde_json::Value, Error>),
     Export(Result<Notice, String>),
     Import(Result<(String, Notice), Notice>),
     ImportGroups {
@@ -76,6 +83,10 @@ impl Request {
     pub(crate) async fn run(self, client: &Client) -> Reply {
         match self {
             Self::Read(read) => Reply::Read(read.run(client).await),
+            Self::Mutate(mutation) => {
+                let result = client.navigator_mutation(&mutation).await;
+                Reply::Mutated(mutation, result)
+            }
             Self::Import { path, place } => super::transfer::import(client, path, place).await,
             Self::Export {
                 session,
@@ -121,6 +132,10 @@ impl Read {
             group,
         }
     }
+}
+
+pub(super) fn mutate(mutation: Mutation) -> Feature {
+    Feature::Palette(Request::Mutate(mutation))
 }
 
 impl Runtime {
@@ -191,10 +206,7 @@ impl Runtime {
             match verb {
                 "fork-session" => {
                     return Some(Input {
-                        requests: vec![Feature::Mutate(crate::navigator::fork::mutation(
-                            &session.id,
-                            None,
-                        ))],
+                        requests: vec![mutate(crate::navigator::fork::mutation(&session.id, None))],
                         ..Input::default()
                     });
                 }
@@ -223,6 +235,9 @@ impl Runtime {
     pub(super) fn palette_reply(&mut self, app: &App, reply: Reply, now: u64) -> Input {
         let ReadReply { read, data, group } = match reply {
             Reply::Read(reply) => reply,
+            Reply::Mutated(mutation, result) => {
+                return self.palette_mutated(app, mutation, result, now);
+            }
             Reply::ImportGroups {
                 path,
                 place,
@@ -293,13 +308,140 @@ impl Runtime {
                 })),
             };
             if let Some(request) = request {
-                self.open_navigator_modal(request);
+                self.open_palette_modal(request);
             }
         }
         Input {
             repaint: true,
             ..Input::default()
         }
+    }
+
+    pub(super) fn open_palette_modal(&mut self, request: modal::Request) {
+        self.palette.modal = Some(request.modal.id.clone());
+        self.open_navigator_modal(request);
+    }
+
+    fn palette_mutated(
+        &mut self,
+        app: &App,
+        mutation: Mutation,
+        result: Result<serde_json::Value, Error>,
+        now: u64,
+    ) -> Input {
+        use Mutation::*;
+        let archived = |edit: &serde_json::Value| edit["archived"].as_bool();
+        let value = match result {
+            Ok(value) => value,
+            Err(error) => {
+                let conflict =
+                    matches!(&error, Error::Status { status, .. } if status.as_u16() == 409);
+                let text = match &mutation {
+                    CreateGroup { .. } => {
+                        "Could not create that group - the name may already be taken".into()
+                    }
+                    EditGroup { edit, .. } if edit["name"].is_string() => {
+                        "Could not rename group".into()
+                    }
+                    EditGroup { edit, .. } if edit["color"].is_string() => {
+                        "Could not change group colour".into()
+                    }
+                    EditGroup { .. } if conflict => {
+                        "This group has an active session. Archive it once its turn is done.".into()
+                    }
+                    EditSession { edit, .. } if archived(edit).is_some() && conflict => {
+                        "This session is still active. Archive it once its turn is done.".into()
+                    }
+                    EditGroup { edit, .. } => format!(
+                        "Could not {} group: {error}",
+                        if archived(edit) == Some(true) {
+                            "archive"
+                        } else {
+                            "unarchive"
+                        }
+                    ),
+                    EditSession { edit, .. } if archived(edit).is_some() => format!(
+                        "Could not {} session: {error}",
+                        if archived(edit) == Some(true) {
+                            "archive"
+                        } else {
+                            "unarchive"
+                        }
+                    ),
+                    DeleteGroup { .. } => format!("Could not delete group: {error}"),
+                    DeleteSession { .. } => format!("Could not delete session: {error}"),
+                    _ => error.to_string(),
+                };
+                self.palette_warning(now, &text);
+                return Input {
+                    repaint: true,
+                    ..Input::default()
+                };
+            }
+        };
+        let mut metadata = Vec::new();
+        let notice = match &mutation {
+            CreateGroup { .. } => Some("Created group"),
+            DeleteGroup {
+                delete_sessions, ..
+            } => {
+                for id in value["scattered_session_ids"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(serde_json::Value::as_str)
+                {
+                    metadata.push(Message::Session {
+                        id: id.into(),
+                        action: SessionMsg::Metadata(serde_json::json!({"group_id": null})),
+                    });
+                }
+                Some(if *delete_sessions {
+                    "Deleted group and its sessions"
+                } else {
+                    "Deleted group"
+                })
+            }
+            EditGroup { id, edit } if archived(edit).is_some() => {
+                metadata.push(Message::GroupArchived {
+                    id: id.clone(),
+                    archived: !value["archived_at"].is_null(),
+                });
+                None
+            }
+            EditSession { id, edit } if archived(edit).is_some() => {
+                metadata.push(Message::Session {
+                    id: id.clone(),
+                    action: SessionMsg::Metadata(value.clone()),
+                });
+                Some(if archived(edit) == Some(true) {
+                    "Archived session"
+                } else {
+                    "Unarchived session"
+                })
+            }
+            DeleteSession { .. } => Some("Deleted session"),
+            ForkSession { through, .. } => Some(if through.is_some() {
+                "Forked session at turn"
+            } else {
+                "Forked current session"
+            }),
+            _ => None,
+        };
+        if let Some(text) = notice {
+            self.palette_notice(
+                now,
+                Notice {
+                    text: text.into(),
+                    level: Level::Success,
+                    ttl_ms: Some(1500),
+                    ..Notice::default()
+                },
+            );
+        }
+        let mut input = self.feature_reply(app, FeatureReply::Mutated(mutation, Ok(value)), now);
+        input.messages.extend(metadata);
+        input
     }
 
     fn palette_group(
@@ -321,18 +463,9 @@ impl Runtime {
             return input;
         };
         let dialog = if verb == Verb::NewGroup {
-            let root = self
-                .navigator
-                .projects
-                .iter()
-                .chain(&self.browser.projects)
-                .find(|row| row["id"].as_str() == Some(project))
-                .and_then(|row| row["workspace_root"].as_str())
-                .unwrap_or_default()
-                .into();
             Dialog::NewGroup {
                 project: project.into(),
-                root,
+                root: String::new(),
             }
         } else {
             let Some((id, row)) = group.and_then(|row| Some((row["id"].as_str()?, row))) else {
@@ -350,12 +483,21 @@ impl Runtime {
                     current: label,
                 },
                 Verb::Recolor => Dialog::Recolor { target },
-                Verb::Delete => Dialog::Delete {
-                    targets: vec![target],
-                    label,
-                },
+                Verb::Delete => {
+                    if row["session_count"].as_u64() == Some(0) {
+                        input.requests.push(mutate(Mutation::DeleteGroup {
+                            id: id.into(),
+                            delete_sessions: false,
+                        }));
+                        return input;
+                    }
+                    Dialog::Delete {
+                        targets: vec![target],
+                        label,
+                    }
+                }
                 Verb::Archive => {
-                    input.requests.push(Feature::Mutate(Mutation::EditGroup {
+                    input.requests.push(mutate(Mutation::EditGroup {
                         id: id.into(),
                         edit: serde_json::json!({"archived": row["archived_at"].is_null()}),
                     }));
@@ -364,7 +506,7 @@ impl Runtime {
                 _ => return input,
             }
         };
-        self.open_navigator_modal(modal::action(dialog));
+        self.open_palette_modal(modal::action(dialog));
         input
     }
 }

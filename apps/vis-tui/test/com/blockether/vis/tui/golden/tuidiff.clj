@@ -77,7 +77,15 @@
                                  :runtime-id "python"
                                  :session-id scratch-session-id})]
 
-      (db/db-set-session-project! store sid (:id project)))))
+      (db/db-set-session-project! store sid (:id project)))
+    (:id project)))
+
+(defn- seed-groups!
+  [root]
+  (let [pid (seed! root)
+        store (loop/db-info)
+        group (db/db-create-session-group! store pid {:name "Sample group" :color "blue"})]
+    (db/db-set-session-group! store scratch-session-id (:id group))))
 
 (defn export!
   "Capture the production TUI in both themes. Run from the repository root."
@@ -134,10 +142,13 @@
     "sessions"
     (seed! (.getCanonicalPath (io/file root)))
 
+    "groups"
+    (seed-groups! (.getCanonicalPath (io/file root)))
+
     "keybindings"
     (seed-keybindings! (.getCanonicalPath (io/file root)))
 
-    (throw (ex-info "Use empty, sessions or keybindings" {})))
+    (throw (ex-info "Use empty, sessions, groups or keybindings" {})))
   (let [{:keys [host port]} (gateway/start! {:port (parse-long port)})]
     (println (str "Gateway ready at http://" host ":" port))
     (flush)

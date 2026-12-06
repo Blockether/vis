@@ -107,11 +107,11 @@ list in `shell/palette.rs`; adding a row there does not add a dispatcher.
 | `archive-session` | `dialogs.clj:9742` | `shell/runtime.rs::command` → `session_action` | PARTIAL: `/archive-session` routes locally; no matching PTY proof |
 | `delete-session` | `dialogs.clj:9746` | PARTIAL: `keys-palette-session/palette-delete` matches the confirmation; test a saved deletion. | PARTIAL: `slash-delete` matches the confirmation; test a saved deletion. |
 | `close-tab` | `dialogs.clj:9750` | `Message::ClosedSession` | PARTIAL: `/close-tab` routes locally; no matching PTY proof |
-| `group-new` | `dialogs.clj:9754` | PARTIAL: uses the active session’s project and group; no saved action proof. | PARTIAL: local route; no matching PTY proof. |
-| `group-rename` | `dialogs.clj:9758` | PARTIAL: uses the active session’s project and group; no saved action proof. | PARTIAL: local route; no matching PTY proof. |
-| `group-recolour` | `dialogs.clj:9762` | PARTIAL: uses the active session’s project and group; no saved action proof. | PARTIAL: local route; no matching PTY proof. |
-| `group-archive` | `dialogs.clj:9766` | PARTIAL: uses the active session’s project and group; no saved action proof. | PARTIAL: local route; no matching PTY proof. |
-| `group-delete` | `dialogs.clj:9770` | PARTIAL: uses the active session’s project and group; no saved action proof. | PARTIAL: local route; no matching PTY proof. |
+| `group-new` | `dialogs.clj:9754` | DONE: `keys-palette-groups` opens both prompts and creates the group. | Routes through the same action. |
+| `group-rename` | `dialogs.clj:9758` | Uses the same prompt and write as the alias. | DONE: `keys-palette-groups/rename-group` and the saved rename. |
+| `group-recolour` | `dialogs.clj:9762` | Uses the same prompt and write as the alias. | DONE: `keys-palette-groups/recolour-group` and the saved colour. |
+| `group-archive` | `dialogs.clj:9766` | Uses the same write as the alias. | DONE: `keys-palette-groups` records archive and restore writes. |
+| `group-delete` | `dialogs.clj:9770` | Uses the same confirmation and write as the alias. | DONE: `keys-palette-groups` confirms the delete and shows the notice. |
 | `search-open` | `dialogs.clj:9774` | DONE: `keys-palette-conversation/palette-search` | DONE: `keys-slash/slash-find` and `slash-find-cleared` |
 | `pick-file` | `dialogs.clj:9778` | MISSING: no matching shell action | MISSING: `/pick-file` local route |
 | `toggle-voice-recording` | `dialogs.clj:9782` | `main.rs` → `App::voice_action` | PARTIAL: `/toggle-voice-recording` routes locally; no matching PTY proof |

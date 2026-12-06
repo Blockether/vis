@@ -12,6 +12,7 @@ for name in "$@"; do
   case "$name" in
     navigation|slash|sidebar|palette-conversation|palette-session|palette-fork-transfer|palette-aliases) ;;
     palette-saved-fork) world=${TUIDIFF_WORLD:-e2e/worlds/palette-saved-fork.json} ;;
+    palette-groups) world=${TUIDIFF_WORLD:-e2e/worlds/palette-groups.json} ;;
     extensions) world=${TUIDIFF_WORLD:-e2e/worlds/extensions.json} ;;
     *) exit 2 ;;
   esac
