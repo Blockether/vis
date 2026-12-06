@@ -145,7 +145,8 @@
           {
             "at_ms": 11539,
             "after_request": 1,
-            "data": "event: session.status\n"
+            "data": "event: session.status\n",
+            "after_step": 3
           },
           {
             "at_ms": 11542,
@@ -543,7 +544,8 @@
           {
             "at_ms": 4644,
             "after_request": 1,
-            "data": "id: 4\n"
+            "data": "id: 4\n",
+            "after_step": 1
           },
           {
             "at_ms": 4646,
@@ -583,7 +585,8 @@
           {
             "at_ms": 7733,
             "after_request": 1,
-            "data": "id: 6\n"
+            "data": "id: 6\n",
+            "after_step": 2
           },
           {
             "at_ms": 7735,
@@ -623,7 +626,8 @@
           {
             "at_ms": 11133,
             "after_request": 1,
-            "data": "id: 8\n"
+            "data": "id: 8\n",
+            "after_step": 3
           },
           {
             "at_ms": 11135,
@@ -974,7 +978,8 @@
           {
             "at_ms": 4700,
             "after_request": 1,
-            "data": "id: 4\n"
+            "data": "id: 4\n",
+            "after_step": 1
           },
           {
             "at_ms": 4701,
@@ -1014,7 +1019,8 @@
           {
             "at_ms": 7739,
             "after_request": 1,
-            "data": "id: 6\n"
+            "data": "id: 6\n",
+            "after_step": 2
           },
           {
             "at_ms": 7742,
@@ -1054,7 +1060,8 @@
           {
             "at_ms": 11136,
             "after_request": 1,
-            "data": "id: 8\n"
+            "data": "id: 8\n",
+            "after_step": 3
           },
           {
             "at_ms": 11138,

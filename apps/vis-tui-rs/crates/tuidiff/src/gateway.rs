@@ -172,6 +172,8 @@ struct Chunk {
     at_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     after_request: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    after_step: Option<u32>,
     data: Bytes,
 }
 
@@ -441,6 +443,7 @@ impl Read for SseRecord {
                 if !self.closed {
                     chunks.push(Chunk {
                         after_request,
+                        after_step: None,
                         at_ms: u64::try_from(anchor.elapsed().as_millis()).unwrap_or(u64::MAX),
                         data: line.clone().into(),
                     });
@@ -642,6 +645,10 @@ impl ReplayTimeline {
             let old = serde_json::to_string(old).unwrap();
             let live = serde_json::to_string(live).unwrap();
             output = output.replace(&old, &live);
+            // Some encoders escape slashes in JSON strings, including tab-scoped keys.
+            if old.contains('/') {
+                output = output.replace(&old.replace('/', "\\/"), &live);
+            }
         }
         output.into_bytes()
     }
@@ -654,6 +661,7 @@ struct SseReplay {
     timing: bool,
     closed: bool,
     timeline: Arc<ReplayTimeline>,
+    gates: Option<Arc<Path>>,
 }
 
 impl Read for SseReplay {
@@ -672,6 +680,23 @@ impl Read for SseReplay {
             };
             if self.timing {
                 thread::sleep(Duration::from_millis(chunk.at_ms).saturating_sub(anchor.elapsed()));
+            }
+            if let Some(step) = chunk.after_step {
+                let root = self
+                    .gates
+                    .as_ref()
+                    .ok_or_else(|| io::Error::other("missing TUIDIFF_GATE_DIR"))?;
+                let path = root.join(step.to_string());
+                let deadline = Instant::now() + Duration::from_secs(60);
+                while !path.is_file() {
+                    if Instant::now() >= deadline {
+                        return Err(io::Error::new(
+                            io::ErrorKind::TimedOut,
+                            format!("waiting for replay step {step}"),
+                        ));
+                    }
+                    thread::sleep(Duration::from_millis(10));
+                }
             }
             self.timeline.bytes(&chunk.data)
         } else if self.closed {
@@ -715,6 +740,15 @@ impl Replies {
 pub fn replay(port: u16, path: &Path, timing: bool) -> Result<()> {
     let World { exchanges, .. } =
         World::read(path).with_context(|| format!("read {}", path.display()))?;
+    let gates =
+        std::env::var_os("TUIDIFF_GATE_DIR").map(|path| Arc::<Path>::from(PathBuf::from(path)));
+    ensure!(
+        gates.is_some()
+            || !exchanges.iter().any(|e| matches!(&e.response.body,
+                Body::Sse { chunks, .. } if chunks.iter().any(|c| c.after_step.is_some())
+            )),
+        "this replay world needs TUIDIFF_GATE_DIR"
+    );
     let workspaces = exchanges
         .iter()
         .filter_map(|exchange| {
@@ -775,6 +809,7 @@ pub fn replay(port: u16, path: &Path, timing: bool) -> Result<()> {
                     timing,
                     closed,
                     timeline: timeline.clone(),
+                    gates: gates.clone(),
                 }),
             };
             Ok((reply, reader))
@@ -869,6 +904,7 @@ mod tests {
             chunks: vec![Chunk {
                 at_ms: 0,
                 after_request: Some(1),
+                after_step: None,
                 data: Bytes::Text("data: {\"idempotency_key\":\"recorded\"}\n\n".into()),
             }]
             .into_iter(),
@@ -877,6 +913,7 @@ mod tests {
             timing: true,
             closed: true,
             timeline: timeline.clone(),
+            gates: None,
         };
         let (send, receive) = std::sync::mpsc::channel();
         let worker = thread::spawn(move || {
@@ -889,6 +926,41 @@ mod tests {
         assert_eq!(
             receive.recv_timeout(Duration::from_secs(2)).unwrap(),
             "data: {\"idempotency_key\":\"live\"}\n\n"
+        );
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn sse_replay_waits_for_the_scenario_step_and_maps_escaped_retry_keys() {
+        let gates = tempfile::tempdir().unwrap();
+        let timeline = Arc::new(ReplayTimeline::default());
+        timeline.trigger(1, Some("tab/recorded".into()), Some("tab/live".into()));
+        let mut replay = SseReplay {
+            chunks: vec![Chunk {
+                at_ms: 100_000,
+                after_request: Some(1),
+                after_step: Some(3),
+                data: Bytes::Text(r#"data: {"idempotency_key":"tab\/recorded"}"#.into()),
+            }]
+            .into_iter(),
+            current: Cursor::default(),
+            start: Instant::now(),
+            timing: false,
+            closed: true,
+            timeline,
+            gates: Some(Arc::from(gates.path())),
+        };
+        let (send, receive) = std::sync::mpsc::channel();
+        let worker = thread::spawn(move || {
+            let mut output = String::new();
+            replay.read_to_string(&mut output).unwrap();
+            send.send(output).unwrap();
+        });
+        assert!(receive.recv_timeout(Duration::from_millis(20)).is_err());
+        std::fs::write(gates.path().join("3"), []).unwrap();
+        assert_eq!(
+            receive.recv_timeout(Duration::from_secs(2)).unwrap(),
+            r#"data: {"idempotency_key":"tab/live"}"#
         );
         worker.join().unwrap();
     }
@@ -907,6 +979,7 @@ mod tests {
                 .map(|(i, data)| Chunk {
                     at_ms: 999 * i as u64,
                     after_request: None,
+                    after_step: None,
                     data: data.to_vec().into(),
                 })
                 .collect::<Vec<_>>()
@@ -916,6 +989,7 @@ mod tests {
             timing: false,
             closed: true,
             timeline: Arc::new(ReplayTimeline::default()),
+            gates: None,
         };
         let mut output = Vec::new();
         replay.read_to_end(&mut output).unwrap();

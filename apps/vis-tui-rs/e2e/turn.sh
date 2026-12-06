@@ -19,16 +19,19 @@ gateway=${5:-}
 app=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 tuidiff=${TUIDIFF_BIN:-"$app/target/debug/tuidiff"}
 mkdir -p -- "$out"
+TUIDIFF_GATE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/tuidiff-gates.XXXXXX")
+export TUIDIFF_GATE_DIR
 cleanup() {
   if [[ -n ${server:-} ]]; then
     kill "$server" 2>/dev/null || true
     wait "$server" 2>/dev/null || true
   fi
+  rm -r -- "$TUIDIFF_GATE_DIR"
 }
 trap cleanup EXIT
 
 if [[ -z "$gateway" ]]; then
-  "$tuidiff" gateway replay "$app/e2e/worlds/$world.json" --timing --port 0 >"$out/replay-$scene.log" 2>&1 &
+  "$tuidiff" gateway replay "$app/e2e/worlds/$world.json" --port 0 >"$out/replay-$scene.log" 2>&1 &
   server=$!
   for ((i=0; i<100; i++)); do
     if [[ -s "$out/replay-$scene.log" ]] && read -r marker gateway <"$out/replay-$scene.log" && [[ "$marker" = Gateway: ]]; then break; fi
@@ -40,4 +43,4 @@ if [[ -z "$gateway" ]]; then
 fi
 
 TUIDIFF_WORKSPACE="${TUIDIFF_WORKSPACE:-/tmp/tuidiff-turn/project}" \
-TUIDIFF_SCENARIO="$app/e2e/scenarios/$scene.tuid" "$app/e2e/$client.sh" session "$theme" "$out" "$gateway"
+TUIDIFF_SCENARIO="e2e/scenarios/$scene.tuid" "$app/e2e/$client.sh" session "$theme" "$out" "$gateway"
