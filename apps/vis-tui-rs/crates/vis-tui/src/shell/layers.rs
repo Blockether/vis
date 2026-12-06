@@ -758,11 +758,18 @@ impl Runtime {
             }
         }
         let notices = &self.team.notifications;
+        // Match the chat text margin, not the transcript slot's top row.
+        let toast_area = Rect::new(
+            transcript.x,
+            transcript.y.saturating_add(1),
+            transcript.width,
+            transcript.height.saturating_sub(1),
+        );
         for card in toasts::cards(
             notices.pager(Lane::Global, now as i64),
             notices.pager(Lane::Session, now as i64),
             full,
-            transcript,
+            toast_area,
         )
         .iter()
         .flatten()
