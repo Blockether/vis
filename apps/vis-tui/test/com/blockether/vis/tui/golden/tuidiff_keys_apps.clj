@@ -28,7 +28,9 @@
                                  :children [{:id "read" :type :button :label "Read report"}
                                             {:id "more" :type :menu :label "More choices"
                                              :children [{:id "export" :type :button :label "Export report"}]}]}])]
-    (view/patch-live! id [{:op :log :level :info :message "Read the sample report"}])
+    (view/patch-live! id [{:op :log :level :info :message "Read the sample report"}
+                          {:op :log :level :warn :message "Check the report totals"
+                           :detail "The two totals must match before the review."}])
     (open-app! "Side report" "sidebar"
                [{:id "body" :type :paragraph :text "The side report is ready."}])
     (open-app! "Hidden report" "off"
