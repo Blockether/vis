@@ -245,6 +245,9 @@ The navigator records a page-up, a filter, and the transcript search.
 The turn scenes capture a streamed response, a queued prompt, and cancellation
 with `Esc` or `Ctrl-C`. Replay holds each SSE phase until the recorded request
 arrives. For a chunk with `after_step`, the script must also run `release N`.
+A GET fixture can set `from_step` to return the recorded result after the
+script releases that step. This makes the saved turn read depend on the replay
+phase, not on how many times the client read a running turn.
 The fixed clock lets each client paint a known elapsed time.
 
 From `apps/vis-tui-rs`, run:

@@ -12,7 +12,7 @@ snap pending
 release 1
 wait-text "THINKING" 60000
 # Wait for the gateway start clock, not the optimistic placeholder.
-wait-text "144ms" 60000
+wait-text "79ms" 60000
 tick 210
 snap thinking
 release 2

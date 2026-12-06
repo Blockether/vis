@@ -4,7 +4,7 @@ use anyhow::{Context, Result, ensure};
 use reqwest::{Url, blocking::Client, header};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     fs,
     io::{self, BufRead, BufReader, Cursor, Read},
     path::{Path, PathBuf},
@@ -204,6 +204,8 @@ struct Exchange {
     request: Key,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     trigger: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    from_step: Option<u32>,
     response: Reply,
 }
 
@@ -541,6 +543,7 @@ fn forward(
             record.world.exchanges.push(Exchange {
                 request: incoming.key,
                 trigger,
+                from_step: None,
                 response: reply.clone(),
             })
         })?;
@@ -560,6 +563,7 @@ fn forward(
         record.world.exchanges.push(Exchange {
             request: incoming.key,
             trigger,
+            from_step: None,
             response: reply.clone(),
         });
     })?;
@@ -739,10 +743,20 @@ struct Captured {
 struct Replies {
     items: Vec<Captured>,
     used: usize,
+    stages: BTreeMap<u32, Captured>,
 }
 
 impl Replies {
-    fn next(&mut self, method: &str) -> Option<Captured> {
+    fn next(&mut self, method: &str, gates: Option<&Path>) -> Option<Captured> {
+        if let Some(gate) = gates
+            && let Some((_, answer)) = self
+                .stages
+                .iter()
+                .rev()
+                .find(|(step, _)| gate.join(step.to_string()).is_file())
+        {
+            return Some(answer.clone());
+        }
         if let Some(item) = self.items.get(self.used) {
             self.used += 1;
             Some(item.clone())
@@ -761,9 +775,10 @@ pub fn replay(port: u16, path: &Path, timing: bool) -> Result<()> {
         std::env::var_os("TUIDIFF_GATE_DIR").map(|path| Arc::<Path>::from(PathBuf::from(path)));
     ensure!(
         gates.is_some()
-            || !exchanges.iter().any(|e| matches!(&e.response.body,
-                Body::Sse { chunks, .. } if chunks.iter().any(|c| c.after_step.is_some())
-            )),
+            || !exchanges.iter().any(|e| e.from_step.is_some()
+                || matches!(&e.response.body,
+                    Body::Sse { chunks, .. } if chunks.iter().any(|c| c.after_step.is_some())
+                )),
         "this replay world needs TUIDIFF_GATE_DIR"
     );
     let workspaces = exchanges
@@ -780,17 +795,26 @@ pub fn replay(port: u16, path: &Path, timing: bool) -> Result<()> {
     let mut map = HashMap::<Key, Replies>::new();
     for exchange in exchanges {
         let retry_key = exchange.trigger.and_then(|_| exchange.request.retry_key());
-        map.entry(exchange.request.for_replay(&workspaces))
+        let answers = map
+            .entry(exchange.request.for_replay(&workspaces))
             .or_insert_with(|| Replies {
                 items: vec![],
                 used: 0,
-            })
-            .items
-            .push(Captured {
-                reply: exchange.response,
-                trigger: exchange.trigger,
-                retry_key,
+                stages: BTreeMap::new(),
             });
+        let answer = Captured {
+            reply: exchange.response,
+            trigger: exchange.trigger,
+            retry_key,
+        };
+        if let Some(step) = exchange.from_step {
+            ensure!(
+                answers.stages.insert(step, answer).is_none(),
+                "duplicate replay step {step}"
+            );
+        } else {
+            answers.items.push(answer);
+        }
     }
     let map = Mutex::new(map);
     let timeline = Arc::new(ReplayTimeline::default());
@@ -806,7 +830,7 @@ pub fn replay(port: u16, path: &Path, timing: bool) -> Result<()> {
                 .lock()
                 .map_err(|_| anyhow::anyhow!("replay lock failed"))?
                 .get_mut(&key)
-                .and_then(|item| item.next(&key.method))
+                .and_then(|item| item.next(&key.method, gates.as_deref()))
                 .with_context(|| format!("not recorded: {} {}", key.method, key.path))?;
             if let Some(id) = trigger {
                 timeline.trigger(id, retry_key, live_key);
@@ -837,6 +861,34 @@ pub fn replay(port: u16, path: &Path, timing: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_change_when_the_scenario_releases_a_step() {
+        let gates = tempfile::tempdir().unwrap();
+        let answer = |status| Captured {
+            reply: Reply {
+                status,
+                headers: Vec::new(),
+                body: Body::Http {
+                    data: Bytes::Text("{}".to_owned()),
+                },
+            },
+            trigger: None,
+            retry_key: None,
+        };
+        let mut replies = Replies {
+            items: vec![answer(202)],
+            used: 0,
+            stages: BTreeMap::from([(1, answer(200)), (2, answer(204))]),
+        };
+        let stage = Some(gates.path());
+        assert_eq!(replies.next("GET", stage).unwrap().reply.status, 202);
+        assert_eq!(replies.next("GET", stage).unwrap().reply.status, 202);
+        fs::write(gates.path().join("1"), "").unwrap();
+        assert_eq!(replies.next("GET", stage).unwrap().reply.status, 200);
+        fs::write(gates.path().join("2"), "").unwrap();
+        assert_eq!(replies.next("GET", stage).unwrap().reply.status, 204);
+    }
 
     #[test]
     fn records_a_fixture_stream_id_instead_of_the_capability() {

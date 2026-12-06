@@ -264,14 +264,24 @@ done
 
 ### Turn reconnect replay
 
-The reconnect scenario opens a tab during a turn and checks the saved answer
-after the stream closes and the client attaches again. The queued scenario
-checks the pending message before the same stream reports the start. These
-legacy replay worlds need new captures before they can prove attach v2 parity.
+The reconnect world uses two attach streams with the same epoch. The first
+stream closes after the start. The next attach sends the applied sequence and
+receives the missed terminal event in its snapshot. The queued world changes
+the recorded submit receipt to `queued` and holds the start until the script
+releases it. These are replay overlays, not full gateway recordings.
+
+The empty, saved session, team, live view, and turn worlds use captures of the
+attach v2 gateway. The fleet and error worlds add events or failures to those
+captures. The replay file uses fixture stream IDs in place of capabilities.
+
+The pinned schema accepts the attach control bodies, results, ready frames, and
+snapshots. Captured `session.detail` frames include agent rows with role
+`subagent`. The pinned role schema rejects those rows. This is a difference
+between the reference gateway and the contract, not a replay change.
 
 ### Direct submit queued before it starts
 
-Compare five snapshots per theme after the world is recorded again:
+Compare five snapshots per theme:
 
 ```sh
 out=$(mktemp -d)

@@ -15,5 +15,7 @@ snap queued
 keys Esc
 wait-text "Cancelled by user." 60000
 wait-text "Queue restored to input — not sent" 60000
+# Deliver the queued-delete and terminal frames after the cancel receipt.
+release 1
 tick 100
 snap stopped

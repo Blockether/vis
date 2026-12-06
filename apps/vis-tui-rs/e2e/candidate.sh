@@ -43,6 +43,10 @@ fi
 
 cd -- "$app"
 if [[ -z "$gateway" ]]; then
+  if [[ -z "${TUIDIFF_GATE_DIR:-}" ]]; then
+    export TUIDIFF_GATE_DIR="$private/replay-steps"
+    mkdir -- "$TUIDIFF_GATE_DIR"
+  fi
   timing=${TUIDIFF_TIMING:-}
   if [[ -z "$timing" ]]; then
     case "$mode" in team-*|live-canvas|live-motion) timing=1 ;; *) timing=0 ;; esac
