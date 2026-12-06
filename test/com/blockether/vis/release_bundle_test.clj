@@ -2386,7 +2386,7 @@
               script
               (str "clojure() { echo compiler-out; echo compiler-err >&2; "
                    "if [ \"$1\" = -X:deps ]; then return 0; fi; return " status
-                   "; };\nexport -f clojure; cargo() { clojure "$@"; }; export -f cargo;\n"
+                   "; };\nexport -f clojure; cargo() { clojure \"$@\"; }; export -f cargo;\n"
                    (str/replace body #"(?m)^          " ""))]
 
           (try (let [{:keys [exit output]}

@@ -93,6 +93,8 @@ A local check also used the released v0.9.2 terminal archive and the staged
 macOS Rust archive with a local asset server. Old flat and paired launchers
 refused the Rust archive; the exact refresh command installed it. The bridge
 also installed the old archive, and paired rollback worked in both directions.
+A paired launcher that already contains the bridge can use `vis-agent update`
+directly. Ship the bridge in a Java Sound release first to make this path available.
 Set `VIS_TEST_TUI_RELEASE_ARCHIVE` to the host archive from `bin/release-tui`
 to test the packaged executable instead of a test program.
 
@@ -133,9 +135,9 @@ linker signature; the release must rerun the checks after Developer ID signing.
 
 | Target | v0.9.2 archive bytes | Rust binary bytes | Rust archive bytes |
 | --- | ---: | ---: | ---: |
-| `macos-arm64` | 37,449,044 | 13,467,504 | 6,333,062 |
+| `macos-arm64` | 37,449,044 | 13,467,504 | 6,334,419 |
 | `linux-arm64` | 39,074,012 | 14,301,760 | 6,628,065 |
-| `linux-x64` | 39,276,072 | CI | CI |
+| `linux-x64` | 39,276,072 | 17,545,344 | 7,270,528 |
 
 These are size limits to approve, not performance results. Also record help/startup, time to first useful frame, idle and peak RSS,
 and input/resize latency on the same host, gateway replay and terminal size.
