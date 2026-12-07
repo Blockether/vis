@@ -20,6 +20,8 @@ pub const FILES: &[FileService] = &[
         &["start", "end", "limit"],
     ),
     ("session.edit", "edit", &["path", "old"], &["new"]),
+    ("session.doc", "doc", &["facts", "target"], &["live"]),
+    ("session.apropos", "apropos", &["facts", "pattern"], &[]),
     ("session.page", "__vis_page_call__", &["request"], &[]),
     (
         "session.attach",

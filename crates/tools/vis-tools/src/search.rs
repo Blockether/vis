@@ -382,7 +382,7 @@ fn grep_page(
     let search = tools
         .search
         .ok_or_else(|| Error::tool("Search is not available on this host."))?;
-    let q = pick(raw, &["query", "any", "all"]);
+    let q = pick(raw, &["query", "any", "all", "pattern"]);
     let regex = raw.get("is_regex").is_some_and(crate::truthy);
     let files_only = raw.get("is_files_only").is_some_and(crate::truthy);
     let mut terms =

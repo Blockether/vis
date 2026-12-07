@@ -51,13 +51,13 @@
   },
   "vis-guest": {
     "files": 12,
-    "loc": 2204,
+    "loc": 2206,
     "branches": 272
   },
   "vis-guest-native": {
     "files": 18,
-    "loc": 3894,
-    "branches": 834
+    "loc": 3905,
+    "branches": 837
   },
   "vis-inference-catalog": {
     "files": 1,
@@ -126,8 +126,8 @@
   },
   "vis-tools": {
     "files": 21,
-    "loc": 6708,
-    "branches": 1399
+    "loc": 6948,
+    "branches": 1420
   },
   "vis-tools-native": {
     "files": 11,

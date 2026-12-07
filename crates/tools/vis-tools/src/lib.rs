@@ -1,6 +1,7 @@
 //! Host tool behavior over host-owned file, search, process and time ports.
 
 mod attachments;
+mod discovery;
 mod file;
 mod glob;
 mod home;
@@ -277,8 +278,8 @@ impl<'a> Tools<'a> {
     /// Unknown names are left for the rest of the callback registry.
     pub fn call(&mut self, caller: &Caller, tool: &str, args: HostArguments) -> Option<HostResult> {
         let handler = match tool {
-            "show" | "edit" | "grep" | "ls" | "__vis_file_call__" | "__vis_ls_page__"
-            | "__vis_page_call__" => Some(tool),
+            "show" | "edit" | "grep" | "ls" | "doc" | "apropos" | "__vis_file_call__"
+            | "__vis_ls_page__" | "__vis_page_call__" => Some(tool),
             "_task_start" | "_task_invoke"
                 if args
                     .args
@@ -448,6 +449,15 @@ impl<'a> Tools<'a> {
             "ls" => listing::ls(self, caller, replay),
             "show" => file::show(self.files, self.policy, caller, replay),
             "edit" => file::edit(self.files, self.policy, caller, replay).map(Window::Value),
+            "apropos" => {
+                discovery::apropos(replay.arg(0), replay.arg(1).as_str().unwrap_or_default())
+                    .map(Window::Value)
+            }
+            "doc" => Ok(Window::Value(discovery::doc(
+                replay.arg(0),
+                replay.arg(1).as_str().unwrap_or_default(),
+                replay.arg(2),
+            ))),
             _ if attachments::owns(&replay.tool) => attachments::invoke(self, caller, replay),
             _ if shell::owns(&replay.tool) => shell::invoke(self, caller, replay),
             _ => Err(Error::tool("The tool is not bound to this block.")),

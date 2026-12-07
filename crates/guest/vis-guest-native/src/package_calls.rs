@@ -8,6 +8,18 @@ use vis_guest::runtime::{
 
 pub use vis_guest::runtime::services::{SESSION_ASK_FORM, file_bindings};
 
+/// The facts of the session first, then the target or the pattern.
+fn discovery(name: &str, payload: &mut Object) -> Vec<Value> {
+    let keys: &[&str] = if name == "doc" {
+        &["facts", "target", "live"]
+    } else {
+        &["facts", "pattern"]
+    };
+    keys.iter()
+        .map(|key| payload.remove(*key).unwrap_or_default())
+        .collect()
+}
+
 pub(crate) fn arguments(
     service: &str,
     mut payload: Object,
@@ -35,6 +47,7 @@ pub(crate) fn arguments(
                 .and_then(|v| v.as_object().cloned()),
         ),
         "show" => (vec![take(&mut payload, "path")], Some(payload)),
+        "doc" | "apropos" => (discovery(name, &mut payload), None),
         "edit" => (
             vec![
                 take(&mut payload, "path"),
