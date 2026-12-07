@@ -175,6 +175,9 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
     let mut scroll_at = painted_at;
     // A repaint waits while more input is ready, so a burst of keys paints one frame.
     let mut deferred: Option<Instant> = None;
+    // The top dialog at the last paint. Keys use the layout of the last paint, so a frame
+    // that opens or closes a dialog is not held back.
+    let mut painted_modal: Option<String> = None;
     let result: Result<(u8, Option<String>)> = async {
         loop {
             let mut action = None;
@@ -559,7 +562,12 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
             }
             let since = deferred.take();
             repaint |= since.is_some();
-            if repaint && since.is_none_or(|at| at.elapsed() < INPUT_BURST) && input.ready() {
+            let modal = runtime.dialogs.top().map(|modal| modal.id.as_str());
+            if repaint
+                && modal == painted_modal.as_deref()
+                && since.is_none_or(|at| at.elapsed() < INPUT_BURST)
+                && input.ready()
+            {
                 deferred = Some(since.unwrap_or_else(Instant::now));
                 repaint = false;
             }
@@ -567,6 +575,7 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                 log.detail("Update visible state");
                 paint(&mut tty, &app, &mut host, &mut runtime, full_frame, now)?;
                 painted_at = Instant::now();
+                painted_modal = runtime.dialogs.top().map(|modal| modal.id.clone());
                 if let Some(session) = app.active_session()
                     && let Some(state) = runtime.transcript.get_mut(&session.id)
                     && let Some(picture) = state.next_visible_picture(session)
