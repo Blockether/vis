@@ -226,27 +226,7 @@ impl SqliteStore {
     /// A store keeps a launch receipt for each turn, so startup can check
     /// thousands of runs. Check only the runs whose state is still running.
     pub fn interrupt_abandoned_runs(&self, runs: &[(String, String, String)]) -> Result<usize> {
-        if runs.is_empty() {
-            return Ok(0);
-        }
-        self.write(|db| {
-            // Only a running state can change. Most receipts are of finished turns.
-            let running = rows(
-                db,
-                "SELECT id FROM session_turn_state WHERE status='running'",
-                [],
-                |r| r.get::<_, String>(0),
-            )?
-            .into_iter()
-            .collect::<std::collections::BTreeSet<_>>();
-            let mut changed = 0_usize;
-            for (sid, tid, state) in runs.iter().filter(|(_, _, state)| running.contains(state)) {
-                if interrupt_run(db, sid, tid, state)? {
-                    changed = changed.saturating_add(1);
-                }
-            }
-            Ok(changed)
-        })
+        self.write(|db| interrupt_runs(db, runs))
     }
 
     pub fn store_parked_turn(
@@ -280,6 +260,25 @@ impl SqliteStore {
     ) -> Result<Vec<PendingTurn>> {
         self.read(|db|rows(db,"SELECT turn_id,session_id,kind,position,payload,owner_pid,owner_started_at FROM gateway_pending_turn WHERE session_id=?1 AND kind='parked' ORDER BY position",[sid],pending)?.into_iter().filter(|r|keep_owner(r.owner)).map(decode).collect())
     }
+}
+
+fn interrupt_runs(db: &Connection, runs: &[(String, String, String)]) -> Result<usize> {
+    // Only a running state can change. Most receipts are of finished turns.
+    let running = rows(
+        db,
+        "SELECT id FROM session_turn_state WHERE status='running'",
+        [],
+        |r| r.get::<_, String>(0),
+    )?
+    .into_iter()
+    .collect::<std::collections::BTreeSet<_>>();
+    let mut changed = 0_usize;
+    for (sid, tid, state) in runs.iter().filter(|(_, _, state)| running.contains(state)) {
+        if interrupt_run(db, sid, tid, state)? {
+            changed = changed.saturating_add(1);
+        }
+    }
+    Ok(changed)
 }
 
 fn interrupt_run(db: &Connection, sid: &str, tid: &str, state: &str) -> Result<bool> {
