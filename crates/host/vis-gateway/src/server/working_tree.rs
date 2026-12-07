@@ -33,7 +33,7 @@ fn git(root: &Path, args: &[&str]) -> io::Result<Output> {
         .output()
 }
 
-pub(crate) fn workspace_files(root: &Path) -> Option<Vec<String>> {
+pub(crate) fn vc_files(root: &Path) -> Option<Vec<String>> {
     let output = git(
         root,
         &[
@@ -193,7 +193,7 @@ mod tests {
                 .status
                 .success()
         );
-        let files = workspace_files(root).unwrap();
+        let files = vc_files(root).unwrap();
         assert_eq!(
             files,
             ["untracked space", "tracked"]
@@ -201,7 +201,7 @@ mod tests {
         );
         vis_testkit::assert_schema(
             "extension-host",
-            "workspace-files_service",
+            "vc-files_service",
             &json!({"payload":null,"result":files}),
         );
         assert_eq!(branches(root, None).unwrap()["branch"], "trunk");

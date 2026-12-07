@@ -133,7 +133,7 @@ With the pinned runtime installed, the CLI gives the outputs below.
 The preview starts with `Legacy extension inventory. A candidate is not an
 approval.`. Then it prints `global`, two spaces, the JSON-quoted global
 extensions path and `  No old entries.` on the next line. The project lines
-have the same form with `project` and the workspace path. In the table,
+have the same form with `project` and the project path. In the table,
 `<elapsed>` is the time that the CLI measures.
 
 The local greeter snapshot receipt contains `name`, `version`, `source`,

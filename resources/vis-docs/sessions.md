@@ -92,7 +92,7 @@ for regular use.
 
 Read [Model and voice terms](#model-and-voice-terms) before the download. The commands install
 assets on the configured gateway, which may be on a different computer. Allow about 2.84 GB for
-downloads, plus runtime files and workspace.
+downloads, plus runtime files and session files.
 
 ```bash
 vis-agent speech models licenses

@@ -6,12 +6,12 @@ const STORE_KEY = 'vis.projectFolds';
 /**
  * How many decisions are kept. A fleet holds a few machines and a machine a few
  * projects, so this is far past any real list — it is here so a device that has seen
- * hundreds of throwaway workspaces cannot grow this entry without bound. The oldest
+ * hundreds of throwaway folders cannot grow this entry without bound. The oldest
  * decision is the one that goes.
  */
 const KEEP = 200;
 
-/** A project's identity here: the machine that owns it, then its workspace root. */
+/** A project's identity here: the machine that owns it, then its root. */
 export function projectFoldKey(machine: string, root: string): string {
   return `${machine}\u0000${root}`;
 }

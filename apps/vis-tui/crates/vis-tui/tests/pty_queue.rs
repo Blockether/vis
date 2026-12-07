@@ -21,7 +21,7 @@ fn queue_scenarios_reach_each_expected_screen() {
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let tui = PathBuf::from(env!("CARGO_BIN_EXE_vis-tui"));
     let tuidiff = tui.with_file_name("tuidiff");
-    // The worlds record workspaces in /private/tmp. On Linux, CI makes that folder.
+    // The worlds record roots in /private/tmp. On Linux, CI makes that folder.
     let missing = if tuidiff.is_file() {
         (!Path::new("/private/tmp").is_dir()).then_some("make /private/tmp")
     } else {

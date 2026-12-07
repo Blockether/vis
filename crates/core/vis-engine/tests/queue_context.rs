@@ -391,7 +391,7 @@ fn window_priority_and_pressure_do_not_mutate_exact_utilization() {
     });
     assert!(actual.hint.as_deref().unwrap().starts_with("FOLD NOW"));
     assert!(actual.hint.as_deref().unwrap().contains("fold(t2-t3)"));
-    let session=context::session_view(json!({"session_id":"s","session_turn":4,"session_workspace":{"root":"~/b","id":"internal"},
+    let session=context::session_view(json!({"session_id":"s","session_turn":4,"session_root":"~/b",
         "session_env":{"host":{"clock":123,"os":"macos"}},"session_utilization":actual,"session_agent":{"session_id":"s","leader_id":"s","interactive":false},
         "session_goal_status":"active"}).as_object().unwrap());
     assert_eq!(
@@ -402,7 +402,12 @@ fn window_priority_and_pressure_do_not_mutate_exact_utilization() {
         context::delta_context(&session)["utilization"]["latest_measured_input_tokens"],
         230000
     );
-    assert_eq!(context::standing_context(&session),*json!({"workspace":{"root":"~/b"},"env":{"host":{"os":"macos"}},"agent":{"interactive":false}}).as_object().unwrap());
+    assert_eq!(
+        context::standing_context(&session),
+        *json!({"root":"~/b","env":{"host":{"os":"macos"}},"agent":{"interactive":false}})
+            .as_object()
+            .unwrap()
+    );
     assert_eq!(
         context::structural_delta(
             json!({"env":{"host":{"old":1,"os":"macos"}}})
@@ -487,7 +492,7 @@ fn standing_workspace_uses_compact_root_rows_and_omits_unbound_caches() {
     let rows = context::filesystem_roots(&facts);
     assert_eq!(rows.len(), 17);
     assert_eq!(rows[16], "reference = ~/reference (read) — Read this.");
-    let view=context::session_view(json!({"session_workspace":{"root":"/projects/main","filesystem_roots":rows},"session_access":{"generation":"digest","network":{"mode":"off"}}}).as_object().unwrap());
+    let view=context::session_view(json!({"session_root":"/projects/main","session_access":{"generation":"digest","network":{"mode":"off"},"filesystem_roots":rows}}).as_object().unwrap());
     let standing =
         context::format_snapshot(&context::standing_context(&view), SnapshotFormat::Json).unwrap();
     assert!(!standing.contains("/caches/"));

@@ -80,7 +80,7 @@ describe('a session waiting on a human', () => {
       listSession({
         id: `s${index}`,
         title: `alpha ${String(index).padStart(2, '0')}`,
-        workspace: { root: '/Users/dev/alpha' },
+        root: '/Users/dev/alpha',
         modified_at: at(40 - index),
         ...(index === 39 ? { live: true, is_awaiting_input: true } : {}),
       }),

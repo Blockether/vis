@@ -19,7 +19,7 @@ def check(host, workspace, linked, denied, nested):
     context = host.send(f"/v1/sessions/{sid}/context")
     assert context["session_id"] == sid
     assert "session_access" not in context
-    assert context["session_workspace"]["root"] == str(workspace)
+    assert context["session_root"] == str(workspace)
     path = f"/v1/sessions/{sid}/prompt"
     first = host.send(path, timeout=30)
     assert first["runtime"] == {k: descriptor[k] for k in ("id", "display_name", "tool_name")}

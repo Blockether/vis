@@ -425,9 +425,9 @@ describe('deleting a selected batch of projects', () => {
         {
           label: 'alpha',
           sessions: [
-            listSession({ id: 'o1', title: 'In one', modified_at: at(3), workspace: { root: '/Users/dev/one' } }),
-            listSession({ id: 't1', title: 'In two', modified_at: at(2), workspace: { root: '/Users/dev/two' } }),
-            listSession({ id: 'h1', title: 'In three', modified_at: at(1), workspace: { root: '/Users/dev/three' } }),
+            listSession({ id: 'o1', title: 'In one', modified_at: at(3), root: '/Users/dev/one' }),
+            listSession({ id: 't1', title: 'In two', modified_at: at(2), root: '/Users/dev/two' }),
+            listSession({ id: 'h1', title: 'In three', modified_at: at(1), root: '/Users/dev/three' }),
           ],
         },
       ],

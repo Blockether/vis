@@ -62,16 +62,6 @@ impl Client {
         Ok(value)
     }
 
-    pub async fn session_workspace(&self, sid: &str) -> Result<Value, Error> {
-        let data: Value = self
-            .json(
-                self.request(Method::GET, &path(sid, "/workspace")),
-                READ_WAIT,
-            )
-            .await?;
-        Ok(data["workspace"].clone())
-    }
-
     /// The cached version-control state. The gateway answers at once.
     pub async fn session_vc(&self, sid: &str) -> Result<Value, Error> {
         self.json(self.request(Method::GET, &path(sid, "/vc")), READ_WAIT)

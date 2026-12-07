@@ -202,7 +202,7 @@ pub fn project_label(project: &Value) -> &str {
     let name = text(project, "name").trim();
     let bytes = name.as_bytes();
     if name.is_empty() {
-        folder(text(project, "workspace_root")).unwrap_or("Untitled project")
+        folder(text(project, "root")).unwrap_or("Untitled project")
     } else if name.starts_with(['/', '~'])
         || matches!(bytes, [a, b':', b'/' | b'\\', ..] if a.is_ascii_alphabetic())
     {
@@ -229,7 +229,7 @@ pub fn with_gateway_counts(projects: &mut [Value], overview: &Value) {
     for project in projects {
         if let Some(row) = ids
             .get(text(project, "id"))
-            .or_else(|| roots.get(text(project, "workspace_root")))
+            .or_else(|| roots.get(text(project, "root")))
         {
             for k in [
                 "live_count",

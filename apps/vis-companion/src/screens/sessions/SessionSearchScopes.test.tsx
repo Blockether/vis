@@ -10,8 +10,8 @@ const conns = [conn];
 // Search used to fetch groups for every project after fetching the projects.
 it('shows archived and empty group choices from one catalog request per machine', async () => {
   const projects = [
-    { id: 'p1', name: 'Workbench', workspace_root: '/work' },
-    { id: 'p2', name: 'Archives', workspace_root: '/archives', archived_at: 1 },
+    { id: 'p1', name: 'Workbench', root: '/work' },
+    { id: 'p2', name: 'Archives', root: '/archives', archived_at: 1 },
   ];
   const groups = [
     { id: 'g1', project_id: 'p1', name: 'Other project', color: 'red', session_count: 1 },

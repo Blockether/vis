@@ -263,7 +263,7 @@ it('locks inherited extension rows and opens the settings that decide them', asy
           scopes: ['global'], source: 'global', decided_in: { scope: 'global', label: 'Machine' } },
         { id: 'demo_project', label: 'Project flag', type: 'boolean', enabled: false, scope: 'session',
           scopes: ['global', 'project'], source: 'default',
-          decided_in: { scope: 'project', target_id: 'p1', label: 'Workspace' } },
+          decided_in: { scope: 'project', target_id: 'p1', label: 'Notes' } },
       ],
     }],
   });
@@ -289,7 +289,7 @@ it('locks inherited extension rows and opens the settings that decide them', asy
 
   await user.click(screen.getByRole('button', { name: 'Open Project settings' }));
   expect(onClose).toHaveBeenCalledTimes(1);
-  expect(openScoped).toHaveBeenCalledWith(client, { scope: 'project', target_id: 'p1', label: 'Workspace' });
+  expect(openScoped).toHaveBeenCalledWith(client, { scope: 'project', target_id: 'p1', label: 'Notes' });
   await user.click(screen.getByRole('button', { name: 'Open Machine settings' }));
   expect(openMachine).toHaveBeenCalledWith('http://127.0.0.1:7890');
 });

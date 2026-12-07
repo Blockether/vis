@@ -570,10 +570,10 @@ export function shortAge(millis: number, now: number = Date.now()): string {
 
 /**
  * The path a session is grouped under: THE GATEWAY'S OWN RULE, which is its
- * workspace `root`.
+ * session `root`.
  */
 export function projectPath(session: Session): string {
-  return session.workspace?.root?.replace(/\/+$/, '') || '';
+  return session.root?.replace(/\/+$/, '') || '';
 }
 
 /**
@@ -586,17 +586,13 @@ export function projectPath(session: Session): string {
  * rule `projectDelete` uses before it dares call a group a project.
  */
 export function projectLabel(sessions: Session[]): string {
-  const named = new Set(
-    sessions.map(
-      (session) => session.project_name?.trim() || session.workspace?.label?.trim() || '',
-    ),
-  );
+  const named = new Set(sessions.map((session) => session.project_name?.trim() || ''));
   const agreed = named.size === 1 ? [...named][0] : '';
   const root = sessions.map(projectPath).find(Boolean) ?? '';
   return projectName(agreed, root);
 }
 
-/** Group by workspace root, preserving session order inside each group.
+/** Group by session root, preserving session order inside each group.
  * Roots use stable canonical root order, never activity.
  */
 export function groupByWorkDir(sessions: Session[]): Array<[string, Session[]]> {
@@ -686,7 +682,7 @@ const NO_SESSIONS: Session[] = [];
  * before its own page answers.
  */
 export interface ProjectGroupView {
-  /** Canonical workspace root — the group's identity, and what a page is asked for by. */
+  /** Canonical session root — the group's identity, and what a page is asked for by. */
   root: string;
   /** The name the header wears. */
   label: string;

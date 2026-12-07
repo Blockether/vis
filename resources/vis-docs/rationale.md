@@ -35,7 +35,7 @@ loop, but you can write a repeated procedure as code that you can read and test.
 
 Vis saves the source of the session's helpers, not their objects in memory. The model can reuse
 the helpers when you return to the session, even after a restart. Vis also tells the model about
-its workspace, permissions, and available context. As the conversation grows, the agent keeps
+its session root, permissions, and available context. As the conversation grows, the agent keeps
 relevant evidence and summarizes completed work. Vis still stores the full history.
 
 If your tools cover a workflow, you can turn off Bash so the agent uses those tools instead.

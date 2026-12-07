@@ -12,7 +12,7 @@ import { createContext, useContext } from 'react';
  * `line` is the place in the file worth standing at: a patch header points at its
  * first hunk. Without one the window starts at the top.
  *
- * The screen publishes the opener the way it publishes the workspace roots, because
+ * The screen publishes the opener the way it publishes the session roots, because
  * a file row is drawn deep inside a memoized transcript while the session — and the
  * client that can reach its gateway — is known only at the top.
  *

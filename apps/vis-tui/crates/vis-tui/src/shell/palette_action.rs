@@ -171,9 +171,9 @@ impl Runtime {
                         .chain(&self.browser.projects)
                         .find(|row| row["id"].as_str() == Some(id))
                 })
-                .and_then(|row| row["workspace_root"].as_str())
+                .and_then(|row| row["root"].as_str())
                 .filter(|root| !root.is_empty())
-                .or_else(|| app.active_session()?.workspace_root.as_deref())
+                .or_else(|| app.active_session()?.root.as_deref())
                 .map(str::to_owned)
                 .or_else(|| {
                     std::env::current_dir()

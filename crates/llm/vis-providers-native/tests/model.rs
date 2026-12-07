@@ -210,7 +210,7 @@ fn plan(prompt: &str) -> TurnPlan {
         was_queued: false,
         steps: Vec::new(),
         standing_context: None,
-        workspace_root: None,
+        root: None,
         leader_id: None,
     }
 }

@@ -98,7 +98,7 @@ export function listSession(overrides: Partial<Session> = {}): Session {
     status: 'idle',
     turn_count: 1,
     modified_at: new Date('2024-05-01T10:00:00Z').toISOString(),
-    workspace: { root: '/Users/dev/project' },
+    root: '/Users/dev/project',
     ...overrides,
   } as Session;
 }
@@ -415,7 +415,7 @@ export function renderSessionsScreen({
       return answer(machine.routes[url.pathname]);
     if (url.pathname === '/v1/projects') {
       return answer({ projects: (machine.projects ?? []).map((project) => ({
-        id: project.project_id, name: project.name, workspace_root: project.root,
+        id: project.project_id, name: project.name, root: project.root,
       })) });
     }
     if (url.pathname === '/v1/projects/actions/ensure' && (init?.method ?? 'GET') === 'POST') {
@@ -449,7 +449,7 @@ export function renderSessionsScreen({
       const named = rows.filter(
         (row) =>
           row.archived_at == null &&
-          (body.ids ? body.ids.includes(row.id) : row.workspace?.root === body.root) &&
+          (body.ids ? body.ids.includes(row.id) : row.root === body.root) &&
           !(body.loose && row.group_id),
       );
       const working = named.filter((row) => row.status === 'running').map((row) => row.id);

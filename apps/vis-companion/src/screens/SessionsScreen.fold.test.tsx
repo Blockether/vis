@@ -13,7 +13,7 @@ const rows = [
     listSession({
       id: `a${index}`,
       title: `alpha ${index}`,
-      workspace: { root: '/Users/dev/alpha' },
+      root: '/Users/dev/alpha',
       modified_at: at(4 - index),
     }),
   ),
@@ -21,7 +21,7 @@ const rows = [
     listSession({
       id: `b${index}`,
       title: `beta ${index}`,
-      workspace: { root: '/Users/dev/beta' },
+      root: '/Users/dev/beta',
       modified_at: at(2 - index),
     }),
   ),

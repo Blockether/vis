@@ -531,7 +531,7 @@ fn percent_decode(text: &str) -> Option<String> {
     String::from_utf8(decoded).ok()
 }
 
-pub fn resolve_file(token: &str, workspace: &Path, home: &Path) -> Option<PathBuf> {
+pub fn resolve_file(token: &str, root: &Path, home: &Path) -> Option<PathBuf> {
     let path = if let Some(uri) = token.strip_prefix("file://") {
         let path = uri.strip_prefix("localhost").unwrap_or(uri);
         if !path.starts_with('/') {
@@ -541,7 +541,7 @@ pub fn resolve_file(token: &str, workspace: &Path, home: &Path) -> Option<PathBu
     } else if let Some(path) = token.strip_prefix("~/") {
         home.join(path)
     } else {
-        workspace.join(token)
+        root.join(token)
     };
     if !path.is_file() || File::open(&path).is_err() {
         return None;
@@ -549,10 +549,10 @@ pub fn resolve_file(token: &str, workspace: &Path, home: &Path) -> Option<PathBu
     path.canonicalize().ok()
 }
 
-pub fn dropped_files(text: &str, workspace: &Path, home: &Path) -> Option<Vec<PathBuf>> {
+pub fn dropped_files(text: &str, root: &Path, home: &Path) -> Option<Vec<PathBuf>> {
     drop_tokens(text)?
         .iter()
-        .map(|token| resolve_file(token, workspace, home))
+        .map(|token| resolve_file(token, root, home))
         .collect()
 }
 
@@ -582,18 +582,18 @@ pub struct PickerItem {
 pub fn picker_items<'a>(
     cap: Option<&Capability>,
     paths: impl IntoIterator<Item = &'a str>,
-    workspace: &Path,
+    root: &Path,
     home: &Path,
 ) -> Vec<PickerItem> {
     let Some(cap) = cap else {
         return Vec::new();
     };
-    let base = workspace.canonicalize().ok();
+    let base = root.canonicalize().ok();
     let mut seen = BTreeSet::new();
     paths
         .into_iter()
         .filter_map(|path| {
-            let id = resolve_file(path, workspace, home)?;
+            let id = resolve_file(path, root, home)?;
             if !seen.insert(id.clone()) {
                 return None;
             }
@@ -625,7 +625,7 @@ pub fn picker_items<'a>(
 pub fn typed_path_items(
     cap: Option<&Capability>,
     query: &str,
-    workspace: &Path,
+    root: &Path,
     home: &Path,
 ) -> Vec<PickerItem> {
     let q = query.trim();
@@ -633,7 +633,7 @@ pub fn typed_path_items(
         .iter()
         .any(|prefix| q.starts_with(prefix))
     {
-        picker_items(cap, [q], workspace, home)
+        picker_items(cap, [q], root, home)
     } else {
         Vec::new()
     }
@@ -688,7 +688,7 @@ pub enum Intake {
 /// A clipboard image is considered only when the terminal supplies no text.
 pub fn bracketed_paste(
     text: String,
-    workspace: &Path,
+    root: &Path,
     home: &Path,
     clipboard_image: Option<&Path>,
     contract: Option<&Capability>,
@@ -699,7 +699,7 @@ pub fn bracketed_paste(
             Intake::Files(admit(contract, current, &[path.to_owned()]))
         });
     }
-    match dropped_files(&text, workspace, home) {
+    match dropped_files(&text, root, home) {
         Some(paths) => Intake::Files(admit(contract, current, &paths)),
         None => Intake::Text(text),
     }

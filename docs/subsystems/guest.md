@@ -51,8 +51,8 @@ owned process. Install only commands and configurations that you trust.
 Do not share administrative gateway credentials with untrusted clients.
 
 To confine these commands, set `jail.mcp_stdio: true` in the gateway's global
-configuration. This setting uses the existing workspace file
-policy and disables network access in the child. Project settings and
+configuration. This setting uses the existing file policy of the
+session and disables network access in the child. Project settings and
 process arguments cannot turn it off or add file access. HTTP MCP does not
 use this setting.
 

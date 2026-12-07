@@ -48,7 +48,7 @@ pub struct Project {
     pub position: i64,
     pub created_at: i64,
     pub archived_at: Option<i64>,
-    pub workspace_root: Option<String>,
+    pub root: Option<String>,
     pub session_count: i64,
 }
 
@@ -57,7 +57,7 @@ pub struct NewProject {
     pub name: String,
     pub owner_id: Option<String>,
     pub color: Option<String>,
-    pub workspace_root: Option<String>,
+    pub root: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -66,7 +66,7 @@ pub struct ProjectPatch {
     pub color: Option<Option<String>>,
     pub position: Option<i64>,
     pub archived: Option<bool>,
-    pub workspace_root: Option<String>,
+    pub root: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -139,8 +139,6 @@ pub struct SessionFacts {
     pub session: Session,
     /// The directory of the session.
     pub root: Option<String>,
-    /// The ID of the root row. Only the old wire keys read it.
-    pub root_id: Option<String>,
     pub last_activity_ms: i64,
     pub answer_count: i64,
     pub turn_count: i64,

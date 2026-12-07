@@ -109,10 +109,10 @@ per-server handles are not bound.
 
 `tools/e2e/files.py` checks preview, suggestions, opening a file in a trusted
 editor, and a signed media range request. Native file references use the same
-session read grant. The gateway checks the current workspace and read policy
+session read grant. The gateway checks the current session root and read policy
 on each request, including requests with a ticket. It refuses symbolic links
 and gateway state. The file picker and SDK write routes are not bound here.
-Suggestions use a bounded workspace scan. Extension
+Suggestions use a bounded scan of the session root. Extension
 file access hooks and guest attachment creation are not bound. Set the trusted
 absolute `VIS_FILE_EDITOR` path to enable the editor action.
 
@@ -136,6 +136,6 @@ and live Activity still need host bindings.
 
 Queue rows, hold state and admission receipts reload from SQLite. Native event
 startup also scans abandoned producers before readiness. Production prompt
-assembly, workspace and attachment admission, queued upload durability,
+assembly, session root and attachment admission, queued upload durability,
 folds, warm-cache and goal writes, child handoff and fleet state are not fully
 joined. Owner wait has no wait loop or client-call observation.

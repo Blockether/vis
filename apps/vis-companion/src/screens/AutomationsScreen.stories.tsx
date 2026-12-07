@@ -5,7 +5,7 @@ import { AutomationsPanel } from './settings/AutomationsPanel';
 import { storyAutomationsClient } from '../dev/story-data';
 import { OpenBands } from '../dev/OpenBands';
 
-function Workspace({
+function Board({
   empty = false,
   failed = false,
 }: {
@@ -40,9 +40,9 @@ function Workspace({
 
 const meta = {
   title: 'Settings/Automations/Screen',
-  component: Workspace,
+  component: Board,
   parameters: { layout: 'fullscreen' },
-} satisfies Meta<typeof Workspace>;
+} satisfies Meta<typeof Board>;
 export default meta;
 type Story = StoryObj<typeof meta>;
 

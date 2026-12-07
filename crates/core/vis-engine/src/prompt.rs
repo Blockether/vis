@@ -457,9 +457,9 @@ fn project(input: &PromptInput, runtime: &Runtime) -> Option<Section> {
             continue;
         }
         let (scope, label) = match row.scope {
-            GuidanceScope::Global => ("user-global", "Workspace"),
-            GuidanceScope::Ancestor => ("ancestor directory", "Workspace"),
-            GuidanceScope::Project => ("workspace root", "Main"),
+            GuidanceScope::Global => ("user-global", "Global"),
+            GuidanceScope::Ancestor => ("ancestor directory", "Ancestor"),
+            GuidanceScope::Project => ("session root", "Main"),
         };
         body.push(format!(
             "### {} ({scope}) — {}\n{}",
@@ -495,7 +495,7 @@ fn project(input: &PromptInput, runtime: &Runtime) -> Option<Section> {
     if body.is_empty() {
         return None;
     }
-    body.insert(0,"Project rules from the primary workspace. In one filesystem scope, broader files come first and nearer files override them. CORE wins on conflict.".into());
+    body.insert(0,"Project rules from the session root. In one filesystem scope, broader files come first and nearer files override them. CORE wins on conflict.".into());
     Some(Section {
         tag: "project-instructions",
         content: wrap("project-instructions", &body.join("\n\n")),

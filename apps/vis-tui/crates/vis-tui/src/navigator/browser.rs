@@ -119,7 +119,7 @@ impl SessionRow {
                 .or(gid)
                 .unwrap_or("No group")
                 .into(),
-            root: ["work-dir", "root", "workspace_root"]
+            root: ["work-dir", "root"]
                 .into_iter()
                 .find_map(|k| non_blank(text(session, k)))
                 .unwrap_or("No work dir")

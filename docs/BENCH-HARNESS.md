@@ -36,7 +36,7 @@ Use `--products` or `--kinds` to run a subset. For a smoke test, add
 ## Method
 
 - Three runs per product, with a rotation of the product order. Each run uses one
-  new process, home, workspace and persistent session for 300 sequential text turns,
+  new process, home, session root and persistent session for 300 sequential text turns,
   and a separate one for 100 sequential tool turns. There is no warm-up turn. Vis
   installs a copy of the selected runtime in each test home before the clock starts.
   The copy has time to pass the runtime's one-second digest cache guard.
@@ -207,7 +207,7 @@ still grow from 721 to 3,752 KiB per turn across the two windows. The baseline
 tool run has no window at turn 5,000.
 
 Profiles on sessions with 900 or 4,900 saved fixture turns examine the late-turn
-path without running the earlier tool calls. The workspace and provider calls
+path without running the earlier tool calls. The session root and provider calls
 are real, but this does not build the earlier tool checkpoint catalog. The
 results are not estimates of continuous tool runs.
 

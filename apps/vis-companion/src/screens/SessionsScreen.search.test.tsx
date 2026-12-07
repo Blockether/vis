@@ -618,13 +618,13 @@ describe('the search starts on the session the reader is in', () => {
     id: 'fresh',
     title: 'Fresh work',
     modified_at: '2024-06-01T10:00:00Z',
-    workspace: { root: '/Users/dev/alpha' },
+    root: '/Users/dev/alpha',
   });
   const inUse = listSession({
     id: 'in-use',
     title: 'Work in use',
     modified_at: '2024-01-02T10:00:00Z',
-    workspace: { root: '/Users/dev/zulu' },
+    root: '/Users/dev/zulu',
   });
   /** `session` as the search answers it: a list row carrying one message that matched. */
   const hit = (session: Session, snippet: string) => ({
@@ -730,8 +730,8 @@ describe('explicit search locations and scopes', () => {
       label: 'alpha', sessions: rows,
       routes: {
         '/v1/projects': { projects: [
-          { id: 'p1', name: 'Workbench', workspace_root: '/work' },
-          { id: 'p2', name: 'Archive', workspace_root: '/archive' },
+          { id: 'p1', name: 'Workbench', root: '/work' },
+          { id: 'p2', name: 'Archive', root: '/archive' },
         ] },
         '/v1/session-groups': { groups: [
           { id: 'g1', name: 'Planning', project_id: 'p1', color: 'red' },
@@ -785,7 +785,7 @@ describe('explicit search locations and scopes', () => {
         listSession({ id: 'two', title: 'Needle two', project_id: 'p1', project_name: 'Workbench', group_id: 'g2' }),
       ],
       routes: {
-        '/v1/projects': { projects: [{ id: 'p1', name: 'Workbench', workspace_root: '/work' }] },
+        '/v1/projects': { projects: [{ id: 'p1', name: 'Workbench', root: '/work' }] },
         '/v1/session-groups': { groups: [
           { id: 'g1', name: 'Planning', project_id: 'p1', color: 'red' },
           { id: 'g2', name: 'Review', project_id: 'p1', color: 'blue' },
@@ -809,7 +809,7 @@ describe('explicit search locations and scopes', () => {
       label: 'alpha',
       sessions: [listSession({ id: 'one', title: 'Needle one', project_id: 'p1', project_name: 'Workbench', group_id: 'g1' })],
       routes: {
-        '/v1/projects': { projects: [{ id: 'p1', name: 'Workbench', workspace_root: '/work' }] },
+        '/v1/projects': { projects: [{ id: 'p1', name: 'Workbench', root: '/work' }] },
         '/v1/session-groups': { groups: [{ id: 'g1', name: 'Planning', project_id: 'p1', color: 'red' }] },
       },
     }] });
@@ -826,16 +826,16 @@ describe('explicit search locations and scopes', () => {
   it('pages the selected project and groups as the results scroll', async () => {
     const rows = Array.from({ length: 60 }, (_, index) => listSession({
       id: `hit-${index}`, title: `Needle ${index}`, project_id: 'p1', project_name: 'Workbench',
-      group_id: index % 2 === 0 ? 'g1' : 'g2', workspace: { root: '/work' },
+      group_id: index % 2 === 0 ? 'g1' : 'g2', root: '/work',
     }));
-    rows.push(listSession({ id: 'other', title: 'Needle other', project_id: 'p2', workspace: { root: '/other' } }));
+    rows.push(listSession({ id: 'other', title: 'Needle other', project_id: 'p2', root: '/other' }));
     const view = renderSessionsScreen({ machines: [{
       sessions: rows,
       routes: {
         '/v1/projects': { projects: [
-          { id: 'p1', name: 'Workbench', workspace_root: '/work' },
-          { id: 'p2', name: 'Other', workspace_root: '/other' },
-          { id: 'empty', name: 'Empty project', workspace_root: '/empty', archived_at: 1 },
+          { id: 'p1', name: 'Workbench', root: '/work' },
+          { id: 'p2', name: 'Other', root: '/other' },
+          { id: 'empty', name: 'Empty project', root: '/empty', archived_at: 1 },
         ] },
         '/v1/session-groups': { groups: [
           { id: 'g1', name: 'Planning', project_id: 'p1' },
@@ -903,13 +903,13 @@ describe('explicit search locations and scopes', () => {
 
   it('discards a late continuation when the project changes without changing the query', async () => {
     const rows = Array.from({ length: 51 }, (_, index) => listSession({
-      id: `old-${index}`, title: `Needle old ${index}`, project_id: 'p1', workspace: { root: '/work' },
+      id: `old-${index}`, title: `Needle old ${index}`, project_id: 'p1', root: '/work',
     }));
-    rows.push(listSession({ id: 'other', title: 'Needle other', project_id: 'p2', workspace: { root: '/other' } }));
+    rows.push(listSession({ id: 'other', title: 'Needle other', project_id: 'p2', root: '/other' }));
     const view = renderSessionsScreen({ machines: [{ sessions: rows,
       routes: { '/v1/projects': { projects: [
-        { id: 'p1', name: 'Workbench', workspace_root: '/work' },
-        { id: 'p2', name: 'Other', workspace_root: '/other' },
+        { id: 'p1', name: 'Workbench', root: '/work' },
+        { id: 'p2', name: 'Other', root: '/other' },
       ] } },
     }] });
     restore = view.restore;
@@ -970,12 +970,12 @@ describe('explicit search locations and scopes', () => {
   it('keeps every project to choose when one project cannot list its groups', async () => {
     const view = renderSessionsScreen({ machines: [{
       sessions: [listSession({
-        id: 'w1', title: 'Needle work', project_id: 'p1', group_id: 'g1', workspace: { root: '/work' },
+        id: 'w1', title: 'Needle work', project_id: 'p1', group_id: 'g1', root: '/work',
       })],
       routes: {
         '/v1/projects': { projects: [
-          { id: 'p1', name: 'Workbench', workspace_root: '/work' },
-          { id: 'p2', name: 'Broken', workspace_root: '/broken' },
+          { id: 'p1', name: 'Workbench', root: '/work' },
+          { id: 'p2', name: 'Broken', root: '/broken' },
         ] },
         '/v1/session-groups': { groups: [{ id: 'g1', name: 'Planning', project_id: 'p1' }] },
       },

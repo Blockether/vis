@@ -1,4 +1,4 @@
-# Read session use and attach an explicit local file from the workspace.
+# Read session use and attach an explicit local file from the session root.
 wait-text "Scratch pad" 120000
 wait-idle 500
 keys C-x s u

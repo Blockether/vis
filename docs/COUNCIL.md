@@ -1,8 +1,8 @@
 # Council and subagents
 
 Council writes each entry and its pings before dispatch. Group resolution uses
-the session group, project, project with the same root, or workspace ID in that
-order. The group is not an authorization claim from the caller. A reply is
+the session group, project, project with the same root, or a hash of the owner and
+the session root, in that order. The group is not an authorization claim from the caller. A reply is
 attached to the original request in the same store transaction.
 
 ## Host API

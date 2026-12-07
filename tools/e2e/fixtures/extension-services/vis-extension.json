@@ -5,7 +5,7 @@
   "description": "Check extension state and attachments.",
   "category": "tools",
   "implementations": {"fixture-runtime": "extension.py"},
-  "grants": [{"path": "${workspace}/notes.txt", "mode": "read", "reason": "Read the test notes."}],
+  "grants": [{"path": "${root}/notes.txt", "mode": "read", "reason": "Read the test notes."}],
   "settings": [
     {"id": "fixture_service_mode", "label": "Fixture mode", "type": "string", "default": "default mode"},
     {"id": "fixture_service_external", "label": "Fixture external", "default": false, "read": "read_local", "write": "write_local"}

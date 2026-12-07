@@ -116,7 +116,7 @@ export function MainPane({ view, session, leading }: { view: Destination; sessio
         {leading}
         <div className="min-w-0">
           <h1 className="truncate text-ui font-bold">{view === 'sessions' ? session.title : destinations[view].label}</h1>
-          <p className="truncate font-mono text-meta text-footer-muted">{view === 'sessions' ? `${project?.name} / ${machine?.name}` : 'Vis workspace'}</p>
+          <p className="truncate font-mono text-meta text-footer-muted">{view === 'sessions' ? `${project?.name} / ${machine?.name}` : 'Vis'}</p>
         </div>
       </header>
       {view === 'sessions' ? <Transcript session={session} /> : (
@@ -197,7 +197,7 @@ function DestinationContent({ view }: { view: Exclude<Destination, 'sessions'> }
   const copy = {
     improve: ['Review a suggestion', 'Keep the current session selected when a destination opens.'],
     usage: ['Usage this week', '24 sessions and 18 completed automation runs.'],
-    commands: ['Workspace commands', 'C-x s s · Find a session'],
+    commands: ['Global commands', 'C-x s s · Find a session'],
   }[view];
   return <section className="grid gap-2 border border-edge bg-panel p-4"><h2 className="font-bold">{copy[0]}</h2><p className="text-ui text-footer-muted">{copy[1]}</p></section>;
 }

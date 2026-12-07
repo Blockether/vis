@@ -10,7 +10,7 @@ import activityFixture from '../../../../contract/fixtures/activity.json';
 import argumentCases from '../../../../contract/fixtures/activity-arguments.json';
 import { ACTIVITY_LONG_RUNNING, ACTIVITY_TREE_CHANGES } from '../dev/story-data';
 import * as storyData from '../dev/story-data';
-import { WorkspaceRootsContext } from '../lib/workspace-roots';
+import { SessionRootsContext } from '../lib/session-roots';
 import { activityProjectionFromWire, type ActivityProjection } from '../lib/activity';
 
 afterEach(cleanup);
@@ -1014,11 +1014,11 @@ describe('a path reads short and stays addressable', () => {
   const pathOf = (id: string) => document.querySelector(`[data-path="${id}"]`);
   const written = '/Users/dev/vis/apps/vis-companion/src/lib/path.ts';
 
-  it('shortens against the workspace root and keeps the absolute id', () => {
+  it('shortens against the session root and keeps the absolute id', () => {
     render(
-      <WorkspaceRootsContext.Provider value={['/Users/dev/vis']}>
+      <SessionRootsContext.Provider value={['/Users/dev/vis']}>
         <ActivityPanel activity={ACTIVITY_TREE_CHANGES} />
-      </WorkspaceRootsContext.Provider>,
+      </SessionRootsContext.Provider>,
     );
     openEverySettledStep();
 
@@ -1043,7 +1043,7 @@ it('renders symbol content and replaces progress without changing lifecycle', ()
         headline: 'Verification',
         summary: '1 of 2 checks',
         content: [
-          { type: 'markdown', text: '**Prepared** workspace' },
+          { type: 'markdown', text: '**Prepared** folder' },
           {
             type: 'table',
             columns: ['Suite', 'Result'],

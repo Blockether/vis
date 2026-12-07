@@ -217,7 +217,7 @@ Make a representative call with your actual dependencies. In the shared Vis envi
 A CI reader can put failed test counts in the Activity summary instead of a raw return value.
 This reader uses an existing local report and doesn't check its age. After you [install it](#install-the-report-reader), ask Vis:
 
-> Read the CI report at `/workspace/ci-report.json` and show the passed and failed counts.
+> Read the CI report at `/project/ci-report.json` and show the passed and failed counts.
 
 The **Read CI report** Activity shows **42 passed · 1 failed** with the source path in its detail.
 The agent gets a frozen `CIReport` with all three fields. A successful read does not mean the tests passed. If both counts are zero, the summary says **No tests reported**.
@@ -321,7 +321,7 @@ ext.tool(read_ci_report, activity=activity.Activity(
 The agent discovers `read_ci_report` and calls it directly:
 
 ```python
-report = read_ci_report("/workspace/ci-report.json")
+report = read_ci_report("/project/ci-report.json")
 print(report)
 ```
 

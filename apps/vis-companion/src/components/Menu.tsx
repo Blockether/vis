@@ -252,7 +252,7 @@ export function MenuHeading({
 
 /**
  * One row. The title carries the choice and the hint carries the CONSEQUENCE —
- * a workspace decision is unrecoverable-ish once the agent starts writing, so no
+ * a file-system decision is unrecoverable-ish once the agent starts writing, so no
  * row is allowed to be a bare noun. `min-h-11` keeps every row a real thumb
  * target on a phone.
  *

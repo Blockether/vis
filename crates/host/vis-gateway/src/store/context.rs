@@ -2,7 +2,7 @@
 
 use super::*;
 
-use vis_core::store::context::{Parent, Snapshot, Workspace, snapshot};
+use vis_core::store::context::{Parent, Snapshot, snapshot};
 
 impl NativeStore {
     pub(crate) fn merge_turn_context(
@@ -55,16 +55,7 @@ impl Facts {
         snapshot(Snapshot {
             sid,
             channel: &page.session.channel,
-            state_id: page.state_id.as_deref(),
-            workspace: page
-                .root_id
-                .as_deref()
-                .zip(shown.as_deref())
-                .map(|(id, root)| Workspace {
-                    id,
-                    root,
-                    label: None,
-                }),
+            root: shown.as_deref(),
             vcs_kind,
             parent: page.agent.as_ref().map(|child| Parent {
                 leader: &child.leader_id,
@@ -115,11 +106,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn workspace_under_home_reads_as_tilde() {
+    fn root_under_home_reads_as_tilde() {
         let home = Path::new("/home/user");
         assert_eq!(
-            home_relative(Path::new("/home/user/workspace"), Some(home)),
-            "~/workspace"
+            home_relative(Path::new("/home/user/project"), Some(home)),
+            "~/project"
         );
         assert_eq!(home_relative(Path::new("/home/user"), Some(home)), "~/");
         assert_eq!(

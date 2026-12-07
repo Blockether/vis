@@ -411,17 +411,6 @@ async fn artifact_revision_requires_a_positive_integer_version() {
 }
 
 #[tokio::test]
-async fn reads_workspace() {
-    let step = Exchange::recorded("GET /v1/sessions/:sid/workspace", 0, "");
-    let sid = step.segment(3);
-    let expected = step.value()["workspace"].clone();
-    mock_calls(vec![step], async move |client| {
-        assert_eq!(client.session_workspace(&sid).await.unwrap(), expected)
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn reads_keybindings_and_treats_an_absent_route_as_empty() {
     let step = Exchange::recorded("GET /v1/sessions/:sid/keybindings", 0, "");
     let sid = step.segment(3);
@@ -456,7 +445,7 @@ async fn runs_the_named_extension_binding() {
 }
 
 #[tokio::test]
-async fn ensures_the_project_at_a_workspace_root() {
+async fn ensures_the_project_at_a_root() {
     let step = Exchange::recorded("POST /v1/projects/actions/ensure", 0, "");
     let expected = step.value();
     mock_calls(vec![step], async move |client| {

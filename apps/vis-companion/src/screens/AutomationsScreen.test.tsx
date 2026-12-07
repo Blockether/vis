@@ -21,7 +21,7 @@ async function openAutomation(name: string, client = storyAutomationsClient()) {
   return client;
 }
 
-describe('Automations workspace', () => {
+describe('Automations board', () => {
 
   it('asks before it replaces a secret and shows the new secret only once', async () => {
     const client = await openAutomation('Review new pull requests');
@@ -75,7 +75,7 @@ describe('Automations workspace', () => {
     const remove = vi.spyOn(client, 'deleteAutomation');
     const update = vi.spyOn(client, 'updateAutomation');
     expect(screen.getByText('From extension iceberg · key iceberg-sync')).toBeVisible();
-    expect(screen.getByText('One session for all runs in /workspace/vis, kept after each run')).toBeVisible();
+    expect(screen.getByText('One session for all runs in /work/vis, kept after each run')).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
     click('Pause');
     expect(await screen.findByText('Automation paused.')).toBeVisible();
@@ -101,7 +101,7 @@ describe('Automations workspace', () => {
 
   it('keeps a failed request visible and loads the list again on retry', async () => {
     const client = storyAutomationsClient();
-    // The band reads the list first to show itself; the workspace read fails.
+    // The band reads the list first to show itself; the second read fails.
     const list = client.automations.bind(client);
     const read = vi
       .spyOn(client, 'automations')

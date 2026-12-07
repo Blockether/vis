@@ -18,7 +18,7 @@ function FooterLayout({ declared }: { declared: FooterItem[] }) {
       <aside className="flex w-80 shrink-0 flex-col border-r border-edge bg-panel">
         <SessionList active={session} onSelect={(next) => { setSession(next); goHome(); }} />
         <SessionFooter />
-        <nav aria-label="Workspace shortcuts" className="flex min-h-12 items-center gap-3 border-t border-edge px-3">
+        <nav aria-label="Global shortcuts" className="flex min-h-12 items-center gap-3 border-t border-edge px-3">
           {view === 'sessions' ? footerItems.filter((id) => declared.includes(id)).map((id) => (
             <DestinationButton key={id} id={id} onClick={() => id === 'settings' ? setSettings(true) : setView(id)} />
           )) : <BackButton onClick={goHome} />}

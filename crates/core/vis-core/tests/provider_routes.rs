@@ -96,7 +96,6 @@ impl Store for Host {
                     forked_from: None,
                 },
                 root: None,
-                root_id: None,
                 last_activity_ms: 0,
                 answer_count: 0,
                 turn_count: 0,

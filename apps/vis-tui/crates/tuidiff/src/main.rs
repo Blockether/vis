@@ -15,7 +15,7 @@ const USAGE: &str = "Usage:
   tuidiff frames RAW [--cells N] [--list] [--check steady|resize]
   tuidiff screens RAW --cols C --rows R
   tuidiff gateway record --origin URL --token TOKEN --out FILE --port P
-  tuidiff gateway replay FILE --port P [--timing] [--workspace DIR]";
+  tuidiff gateway replay FILE --port P [--timing] [--root DIR]";
 
 fn options(
     mut args: VecDeque<String>,
@@ -115,17 +115,12 @@ fn gateway(mut args: VecDeque<String>) -> Result<()> {
         }
         Some("replay") => {
             let path = args.pop_front().context("missing world file")?;
-            let opts = options(args, &["--port", "--timing", "--workspace"], &[])?;
+            let opts = options(args, &["--port", "--timing", "--root"], &[])?;
             let port = opts.get("--port").context("missing --port")?[0]
                 .parse()
                 .context("invalid port")?;
-            let workspace = opts.get("--workspace").map(|values| values[0].as_str());
-            gateway::replay(
-                port,
-                path.as_ref(),
-                opts.contains_key("--timing"),
-                workspace,
-            )
+            let root = opts.get("--root").map(|values| values[0].as_str());
+            gateway::replay(port, path.as_ref(), opts.contains_key("--timing"), root)
         }
         _ => bail!("expected gateway record or replay\n{USAGE}"),
     }

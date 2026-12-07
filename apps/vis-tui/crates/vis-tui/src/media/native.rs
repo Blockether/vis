@@ -304,7 +304,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fenced_image_cannot_read_outside_the_workspace() {
+    fn fenced_image_cannot_read_outside_the_root() {
         let parent = tempfile::tempdir().unwrap();
         let root = parent.path().join("project");
         std::fs::create_dir(&root).unwrap();

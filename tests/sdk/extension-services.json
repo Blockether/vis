@@ -20,6 +20,7 @@
       "log",
       "project-root",
       "provider-auth-print",
+      "session-root",
       "setting",
       "setting-root",
       "state-clear",
@@ -31,8 +32,7 @@
       "state-set",
       "state-update",
       "tool-call",
-      "workspace-files",
-      "workspace-root"
+      "vc-files"
     ],
     "unavailable": [],
     "loose_only": [
@@ -71,6 +71,7 @@
       "python-runtime",
       "secret-forget",
       "secret-reveal",
+      "session-root",
       "setting",
       "setting-root",
       "shell",
@@ -96,9 +97,8 @@
       "temp-dir",
       "tool-call",
       "ui-media",
-      "voice-sample",
-      "workspace-files",
-      "workspace-root"
+      "vc-files",
+      "voice-sample"
     ],
     "unavailable": [
       "config",

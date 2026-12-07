@@ -62,11 +62,11 @@ export const Default: Story = {
   render: () => <DeskSplit />,
   play: async ({ canvasElement }) => {
     const page = within(canvasElement);
-    await page.findByText('uberworkspace');
+    await page.findByText('uberproject');
 
     await userEvent.click(page.getByRole('button', { name: 'Hide the session list' }));
 
     await userEvent.click(page.getByRole('button', { name: 'Show the session list' }));
-    await expect(await page.findByText('uberworkspace')).toBeVisible();
+    await expect(await page.findByText('uberproject')).toBeVisible();
   },
 };

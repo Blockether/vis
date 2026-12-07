@@ -1284,7 +1284,7 @@ pass `on_reload=reopen if DEV else None`.
   function raises `TypeError`. The old process exits, so Vis saves the function name and finds it
   in the new code.
 - Vis runs the new function once per app that the reload disconnected, in that app's session.
-  The `app` dict holds `key`, `view_id`, `session_id`, `workspace_root`, and `project_root`.
+  The `app` dict holds `key`, `view_id`, `session_id`, `session_root`, and `project_root`.
 - Read your data first because the old worker's globals are gone. Reopen the same `key` and pass
   `on_reload` again.
 - The hook needs a `key` and an extension that Vis loads. In an SDK program or `py3`, the hook

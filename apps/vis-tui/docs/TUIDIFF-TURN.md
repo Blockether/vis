@@ -31,7 +31,7 @@ system clock. Do not mask them in a comparison.
 ## Record a new turn world
 
 Start a test gateway on a loopback port with an empty `VIS_HOME` for each
-scenario and a workspace at `/tmp/tuidiff-turn/project`. Start `gateway record`
+scenario and a root at `/tmp/tuidiff-turn/project`. Start `gateway record`
 as in `TUIDIFF.md`. For `turn-stream`, set its output path to
 `apps/vis-tui/e2e/worlds/turn-stream.json`. Then run from the repository root:
 

@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 pub struct Snapshot<'a> {
     pub sid: &'a str,
     pub channel: &'a str,
-    pub state_id: Option<&'a str>,
-    pub workspace: Option<Workspace<'a>>,
+    /// The session root as the model sees it.
+    pub root: Option<&'a str>,
     pub vcs_kind: Option<&'a str>,
     pub parent: Option<Parent<'a>>,
     pub routing_locked: bool,
@@ -15,13 +15,6 @@ pub struct Snapshot<'a> {
     pub scope: (i64, i64),
     pub goal: Option<&'a Value>,
     pub saved: Option<&'a Value>,
-}
-
-#[derive(Debug)]
-pub struct Workspace<'a> {
-    pub id: &'a str,
-    pub root: &'a str,
-    pub label: Option<&'a str>,
 }
 
 #[derive(Debug)]
@@ -47,8 +40,7 @@ pub fn snapshot(input: Snapshot<'_>) -> Value {
     let Snapshot {
         sid,
         channel,
-        state_id,
-        workspace,
+        root,
         vcs_kind,
         parent,
         routing_locked,
@@ -72,17 +64,12 @@ pub fn snapshot(input: Snapshot<'_>) -> Value {
         "session_scope".into(),
         json!({"turn":turn,"iter":iter.max(1),"next_form":1}),
     );
-    let mut work = json!({});
-    if let Some(Workspace { id, root, label }) = workspace {
-        work = json!({"id":id,"root":root,"session_id":sid,"session_state_id":state_id});
-        if let Some(label) = label {
-            work["label"] = json!(label);
-        }
-        if let Some(kind) = vcs_kind {
-            work["vcs_kind"] = json!(kind);
-        }
+    if let Some(root) = root {
+        fields.insert("session_root".into(), json!(root));
     }
-    fields.insert("session_workspace".into(), work);
+    if let Some(kind) = vcs_kind {
+        fields.insert("session_vc".into(), json!({"kind":kind}));
+    }
     let mut agent = json!({"session_id":sid,"leader_id":sid,"role":"leader",
         "interactive":channel != "cli", "routing_locked":routing_locked});
     if let Some(parent) = parent {
@@ -122,12 +109,7 @@ mod tests {
         let value = snapshot(Snapshot {
             sid: "session",
             channel: "cli",
-            state_id: None,
-            workspace: Some(Workspace {
-                id: "work",
-                root: "/demo",
-                label: Some("Demo"),
-            }),
+            root: Some("/demo"),
             vcs_kind: Some("git"),
             parent: None,
             routing_locked: true,
@@ -137,11 +119,8 @@ mod tests {
             saved: Some(&saved),
         });
         assert!(value.get("internal_access_token").is_none());
-        assert_eq!(
-            value["session_workspace"],
-            json!({"id":"work","root":"/demo","label":"Demo","session_id":"session",
-                "session_state_id":null,"vcs_kind":"git"})
-        );
+        assert_eq!(value["session_root"], "/demo");
+        assert_eq!(value["session_vc"], json!({"kind":"git"}));
         assert_eq!(
             value["session_scope"],
             json!({"turn":1,"iter":3,"next_form":1})

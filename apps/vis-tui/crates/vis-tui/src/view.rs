@@ -656,7 +656,7 @@ pub fn draw(
                 .filter(|s| s.vc["kind"] == "git" && s.vc["computed_at"].is_u64())
                 .and_then(|s| serde_json::from_value(s.vc.clone()).ok())
                 .map(|git| crate::shell::footer::Git {
-                    is_workspace: true,
+                    is_repo: true,
                     ..git
                 }),
             git_pending: session

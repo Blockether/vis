@@ -65,7 +65,7 @@ export const Default: Story = {
   play: async ({ canvasElement }) => {
     const page = within(canvasElement);
     // This first assertion waits for the screen's asynchronous gateway fixture.
-    await expect(await page.findByText('uberworkspace')).toBeVisible();
+    await expect(await page.findByText('uberproject')).toBeVisible();
     await expect(await page.findByText('svar')).toBeVisible();
     // Projects stand alphabetically by name, whatever order the gateway answered in.
     const names = Array.from(
@@ -75,11 +75,11 @@ export const Default: Story = {
     await expect(names).toEqual(
       [...names].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true })),
     );
-    const expand = page.queryByRole('button', { name: 'Expand uberworkspace' });
+    const expand = page.queryByRole('button', { name: 'Expand uberproject' });
     if (expand) await userEvent.click(expand);
     await expect(
       await page.findByRole('navigation', {
-        name: 'Pages of uberworkspace sessions',
+        name: 'Pages of uberproject sessions',
       }),
     ).toBeVisible();
     const doc = canvasElement.ownerDocument;
@@ -88,9 +88,9 @@ export const Default: Story = {
     const project = canvasElement.querySelector('[data-project-root="~/rewrite"]')!;
     // Compact paging stays beside the project identity and creation action on every device.
     let pager = page.getByRole('navigation', {
-      name: 'Pages of uberworkspace sessions',
+      name: 'Pages of uberproject sessions',
     });
-    const fold = page.getByRole('button', { name: 'Collapse uberworkspace' });
+    const fold = page.getByRole('button', { name: 'Collapse uberproject' });
     // The project band stays uniform across its disclosure and the paging under it.
     const header = fold.closest('header')!;
     // The band carries the boundary; the steps that move the list stand under it, on the
@@ -104,7 +104,7 @@ export const Default: Story = {
     // no way to page one. The band keeps its own shape and its own controls.
     await expect(within(band).queryByRole('navigation')).toBeNull();
     await userEvent.click(fold);
-    pager = await page.findByRole('navigation', { name: 'Pages of uberworkspace sessions' });
+    pager = await page.findByRole('navigation', { name: 'Pages of uberproject sessions' });
     await expect(pager).not.toHaveAttribute('aria-disabled');
     const pageField = within(pager).getByRole('textbox', { name: 'Current page' });
     // The PLACE is kept: the project comes back standing on the page the reader left it on.
@@ -113,7 +113,7 @@ export const Default: Story = {
     await expect(within(pager).getByRole('button', { name: 'Next page' })).toBeEnabled();
     const bandMenus = within(header).getAllByRole('button', { name: /^Actions for/ });
     await expect(bandMenus).toHaveLength(1);
-    await expect(bandMenus[0]).toHaveAccessibleName('Actions for uberworkspace');
+    await expect(bandMenus[0]).toHaveAccessibleName('Actions for uberproject');
     await expect(header.querySelector('[data-swipe-track]')).toBeNull();
     // The set menu stands on the set it acts on, not on the band, so it is found in the
     // project — and only after the fold above, which unmounts it with the list it serves.
@@ -127,7 +127,7 @@ export const Default: Story = {
       await userEvent.unhover(actions);
     }
     await expect(
-      project.querySelectorAll('nav[aria-label="Pages of uberworkspace sessions"]'),
+      project.querySelectorAll('nav[aria-label="Pages of uberproject sessions"]'),
     ).toHaveLength(1);
     const previous = within(pager).getByRole('button', { name: 'Previous page' });
     const next = within(pager).getByRole('button', { name: 'Next page' });

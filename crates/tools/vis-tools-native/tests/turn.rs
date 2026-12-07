@@ -271,7 +271,6 @@ mod mac {
                         forked_from: None,
                     },
                     root: None,
-                    root_id: None,
                     last_activity_ms: 0,
                     answer_count: 0,
                     turn_count: 0,
@@ -612,7 +611,7 @@ except PermissionError:
             steps: Vec::new(),
             cache_ttl: None,
             standing_context: None,
-            workspace_root: None,
+            root: None,
             leader_id: None,
             no_output_text: None,
         };

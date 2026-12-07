@@ -36,7 +36,7 @@ const fleet = () => [
       listSession({
         id: 'one',
         title: 'Alpha one',
-        workspace: { root: '/Users/dev/alpha' },
+        root: '/Users/dev/alpha',
         modified_at: '2024-05-01T11:00:00Z',
       }),
     ],
@@ -148,7 +148,7 @@ describe('a desk keeps the list beside the conversation', () => {
             listSession({
               id: 'one',
               title: 'Alpha one',
-              workspace: { root: '/Users/dev/alpha' },
+              root: '/Users/dev/alpha',
               modified_at: '2024-05-01T11:00:00Z',
               turn_count: 6,
               answer_count: 3,

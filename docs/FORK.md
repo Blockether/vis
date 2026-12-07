@@ -1,7 +1,7 @@
 # Session forks and runtime state
 
 The fork route copies the selected transcript prefix to a new session. The
-session and its workspace have new IDs. Turns, iterations and attachments get
+session and its session root have new IDs. Turns, iterations and attachments get
 new IDs. The source session does not change.
 
 ## Rules
@@ -21,7 +21,7 @@ The native host saves opaque worker state in `runtime-state/<id>.history`.
 An atomic catalog points to the live revision and to the revisions for the
 last eight transcript turns. Only the store writer changes the catalog or
 collects old revisions. A fork checks the seals and links immutable files;
-if linking fails, it makes a bounded copy. The store commits the new workspace,
+if linking fails, it makes a bounded copy. The store commits the new session root,
 transcript and settings only after the state is ready. A transaction error
 removes the staged state. Worker activation uses the existing `vis-runtime/1`
 restore and migration operations. It does not clone a running process.

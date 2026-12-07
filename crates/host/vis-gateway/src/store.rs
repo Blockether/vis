@@ -409,7 +409,7 @@ fn project(p: db::Project) -> Project {
         position: p.position,
         created_at: p.created_at,
         archived_at: p.archived_at,
-        workspace_root: p.root,
+        root: p.root,
         session_count: p.session_count,
     }
 }
@@ -453,7 +453,6 @@ fn scope(page: db::SessionPageFacts, is_claimed: bool) -> db::Result<SessionFact
         was_interrupted: false,
         session,
         root: page.root,
-        root_id: page.root_id,
         is_claimed,
         is_routing_locked: page.is_routing_locked,
     })
@@ -733,7 +732,7 @@ impl Store for NativeStore {
                 name: input.name,
                 owner_id: input.owner_id,
                 color: input.color,
-                root: input.workspace_root,
+                root: input.root,
                 ..Default::default()
             })
             .map(project)
@@ -749,7 +748,7 @@ impl Store for NativeStore {
                         color: patch.color,
                         position: patch.position,
                         archived: patch.archived,
-                        root: patch.workspace_root.map(Some),
+                        root: patch.root.map(Some),
                     },
                 )?
                 .map(project))

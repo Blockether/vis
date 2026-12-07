@@ -21,7 +21,7 @@ const titles = [
   'Show a clear error when a file does not open', 'Add a way to find recent work', 'Check touch targets on a small screen',
   'Show the next step after sign-in', 'Check keyboard order in dialogs', 'Test the new navigation', 'Save the last open view',
   'Make large lists easier to read', 'Write the release notes', 'Fix a jump in the sparkline', 'Add a short tour for new users',
-  'Check links in shared notes', 'Update the list of supported devices', 'Show which filters are active', 'Set a default workspace',
+  'Check links in shared notes', 'Update the list of supported devices', 'Show which filters are active', 'Set a default folder',
   'Fix a blank name in the profile', 'Check the light theme', 'Add tests for date fields', 'Reduce the time to open a panel',
   'Make the activity list easier to scan', 'Update the help links',
 ];

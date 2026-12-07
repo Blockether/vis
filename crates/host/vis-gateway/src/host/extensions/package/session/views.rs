@@ -124,18 +124,18 @@ impl Extensions {
             return false;
         };
         let cwd = root.map(Path::to_owned).or_else(|| env::current_dir().ok());
-        let mut arguments = Object::from_iter([
+        let arguments = Object::from_iter([
             ("key".into(), json!(call.key)),
             ("view_id".into(), json!(call.view_id)),
             ("cwd".into(), json!(cwd)),
-            ("workspace_root".into(), json!(cwd)),
+            (
+                "session_root".into(),
+                json!(root.map(Path::to_owned).or(cwd.clone())),
+            ),
             ("project_root".into(), json!(cwd)),
             ("session_id".into(), json!(call.session)),
             ("channel".into(), json!(channel)),
         ]);
-        if let Some(root) = root {
-            arguments.insert("session_root".into(), json!(root));
-        }
         let Some(request) = callback(
             call.hook,
             call.session.as_deref().unwrap_or_default(),

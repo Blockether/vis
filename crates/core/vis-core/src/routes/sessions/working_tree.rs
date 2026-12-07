@@ -68,33 +68,25 @@ pub(super) fn switch<'a>(
     })
 }
 
-pub(super) fn root<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
-    Box::pin(async move {
-        let id = path_id(p, "sid");
-        let Some(facts) = facts(g, &id).await? else {
-            return answer(200, json!({"workspace":null}));
-        };
-        let body = req.body_json().await?;
-        let path = body
-            .get("path")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| invalid("Path is blank"))?;
-        let root = g
-            .services()
-            .sessions
-            .resolve_root(facts.root, path.into())
-            .await?;
-        let id = facts.session.id;
-        let next = g
-            .services()
-            .store
-            .session_change_root(id.clone(), root)
-            .await?;
-        g.services().sessions.release_session(id).await;
-        answer(200, json!({"workspace":stored_workspace(next.as_ref())}))
-    })
+/// Move a session to another root folder. The store files it under the project of the new root.
+pub(super) async fn change_root(
+    g: &Gateway,
+    facts: SessionFacts,
+    path: &str,
+) -> Result<SessionFacts, ApiError> {
+    let root = g
+        .services()
+        .sessions
+        .resolve_root(facts.root, path.into())
+        .await?;
+    let id = facts.session.id;
+    let next = g
+        .services()
+        .store
+        .session_change_root(id.clone(), root)
+        .await?;
+    g.services().sessions.release_session(id.clone()).await;
+    next.ok_or_else(|| not_found("session", &id))
 }
 
 async fn facts(g: &Gateway, id: &str) -> Result<Option<SessionFacts>, ApiError> {
@@ -105,11 +97,8 @@ async fn facts(g: &Gateway, id: &str) -> Result<Option<SessionFacts>, ApiError> 
 }
 
 fn root_of(facts: &Option<SessionFacts>) -> Result<String, ApiError> {
-    facts.as_ref().and_then(|f| f.root.clone()).ok_or_else(|| {
-        ApiError::new(
-            409,
-            "workspace-unavailable",
-            "Session workspace is unavailable.",
-        )
-    })
+    facts
+        .as_ref()
+        .and_then(|f| f.root.clone())
+        .ok_or_else(|| ApiError::new(409, "root-unavailable", "Session root is unavailable."))
 }

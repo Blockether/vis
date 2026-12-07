@@ -4,8 +4,8 @@ import { MinusIcon, PlusIcon } from '../../components/icons';
 import type { AutomationsClient, AutomationsForm } from '../AutomationsScreen';
 import { SettingsBandsOpen, SettingsPanel } from './SettingsLayout';
 
-const AutomationsWorkspace = lazy(async () => ({
-  default: (await import('../AutomationsScreen')).AutomationsWorkspace,
+const AutomationsBoard = lazy(async () => ({
+  default: (await import('../AutomationsScreen')).AutomationsBoard,
 }));
 
 /**
@@ -66,7 +66,7 @@ export function AutomationsPanel({
       }
     >
       <Suspense fallback={null}>
-        <AutomationsWorkspace
+        <AutomationsBoard
           client={client}
           gatewayUrl={gatewayUrl}
           form={form}

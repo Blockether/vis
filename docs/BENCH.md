@@ -24,7 +24,7 @@ tools/e2e/bench.py --micro /path/to/micro --full /path/to/full \
 ```
 
 Each start has a fresh `HOME`, `VIS_HOME`, runtime scratch, store,
-workspace, token and loopback port. The scripted provider runs outside the
+session root, token and loopback port. The scripted provider runs outside the
 process tree. There is no live account. Startup time ends at the first
 authenticated `/readyz` response from the started PID.
 
@@ -122,7 +122,7 @@ that review and pin read once and that verification detects changes.
 An ordinary worker with a saved checkpoint can run the next turn in
 the same session if it starts within 30 seconds. The existing limit of
 eight idle workers still applies. The worker must be active. A file grant, a different authority,
-workspace, runtime pin or tool binding, or a stale lease prevents reuse.
+session root, runtime pin or tool binding, or a stale lease prevents reuse.
 The relay does not keep the previous turn's bridge. A count test checks
 one start for three nearby turns and a new start after process exit. The
 release profile also saw the same worker PID on the next eval turn. The

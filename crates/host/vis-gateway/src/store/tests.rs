@@ -1167,8 +1167,8 @@ async fn transcript_hydrates_visible_artifacts_and_exports_markdown() {
         context["session_scope"],
         json!({"turn":1,"iter":1,"next_form":1})
     );
-    assert!(context["session_workspace"]["session_state_id"].is_string());
-    assert_eq!(context["session_workspace"]["vcs_kind"], "none");
+    assert!(context["session_root"].is_string());
+    assert_eq!(context["session_vc"], json!({"kind":"none"}));
     let (turn, iid) = store
         .call(move |w| {
             use vis_codec::storage::StoredValue as S;
@@ -1272,7 +1272,7 @@ async fn transcript_hydrates_visible_artifacts_and_exports_markdown() {
         settled["session_scope"],
         json!({"turn":1,"iter":2,"next_form":1})
     );
-    assert_eq!(settled["session_workspace"], context["session_workspace"]);
+    assert_eq!(settled["session_root"], context["session_root"]);
     let page = call(
         &g,
         "GET",
@@ -1541,26 +1541,18 @@ async fn project_routes_move_adopt_and_delete_stored_sessions() {
         Some("project"),
     )
     .await;
-    let conflict = call(
-        &g,
-        "PATCH",
-        &path,
-        json!({"workspace_root":"/occupied"}),
-        409,
-        None,
-    )
-    .await;
+    let conflict = call(&g, "PATCH", &path, json!({"root":"/occupied"}), 409, None).await;
     assert_eq!(conflict["error"]["type"], "project-root-taken");
     let moved = call(
         &g,
         "PATCH",
         &path,
-        json!({"workspace_root":"/new","color":"blue","archived":true}),
+        json!({"root":"/new","color":"blue","archived":true}),
         200,
         Some("project"),
     )
     .await;
-    assert_eq!(moved["workspace_root"], "/new");
+    assert_eq!(moved["root"], "/new");
     assert!(moved["archived_at"].is_number());
     let loose = call(
         &g,

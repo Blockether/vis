@@ -106,7 +106,7 @@ import type {
   SessionAlert,
   ExtensionReload,
   SettingPreviewResult,
-  WorkspaceFile,
+  SessionFile,
 } from './types';
 import { PROTOCOL_HEADERS } from './compat';
 import { inputViewsFromWire, type HumanInputRequest } from './human-input';
@@ -1653,13 +1653,13 @@ export function sessionGoalFromWire(raw: unknown): SessionGoal | null {
  * `GET /v1/sessions/:sid` answers a lean row. Measured against a live gateway,
  * every row it serves omits exactly these three keys, which only the list and
  * the project pages carry. Taking such a row wholesale into the cache DELETED
- * them — and a row with no `workspace` groups under the empty path, so the
+ * them — and a row with no `root` groups under the empty path, so the
  * project it belongs to grew a second, nameless header beside the real one.
  *
  * Only these keys are held. Every OTHER key a payload omits is the gateway
  * saying the field is not set, and must still be allowed to clear the cache.
  */
-const LIST_ONLY_SESSION_KEYS = ['workspace', 'is_unread', 'unread_answers'] as const;
+const LIST_ONLY_SESSION_KEYS = ['root', 'is_unread', 'unread_answers'] as const;
 
 /** Keep what a lean payload cannot carry; everything it does carry still wins. */
 function withHeldListFacts(previous: Session | null, next: Session): Session {
@@ -4044,7 +4044,7 @@ export class GatewayClient {
     return rows ?? [];
   }
 
-  // POST /v1/sessions/:sid/fs/actions/open — open one workspace file in the
+  // POST /v1/sessions/:sid/fs/actions/open — open one file in the
   // editor ON THE MACHINE THAT RUNS THE SESSION. A path in a transcript names a
   // file on that machine, so the press travels back instead of looking for a
   // tree this device does not have.
@@ -4061,7 +4061,7 @@ export class GatewayClient {
     );
   }
 
-  // GET /v1/sessions/:sid/fs/file — the preview of one workspace file, around the
+  // GET /v1/sessions/:sid/fs/file — the preview of one file, around the
   // line a pressed path named. The editor opens where the files are; this is what
   // the device doing the reading can show for itself, phone included. `kind` says
   // whether the answer is a bounded text window, a picture or a binary file.
@@ -4070,9 +4070,9 @@ export class GatewayClient {
     path: string,
     line?: number,
     signal?: AbortSignal,
-  ): Promise<WorkspaceFile> {
+  ): Promise<SessionFile> {
     const at = line === undefined ? '' : `&line=${encodeURIComponent(String(line))}`;
-    return await this.request<WorkspaceFile>(
+    return await this.request<SessionFile>(
       'GET',
       `/v1/sessions/${encodeURIComponent(sid)}/fs/file?path=${encodeURIComponent(path)}${at}`,
       undefined,
@@ -4475,7 +4475,7 @@ export class GatewayClient {
 
   /** Drop every snapshot of one session — it is gone or is being replaced. */
   forgetSession(sid: string): void {
-    this.forgetProjectHeads(sid, this.cachedSession(sid)?.workspace?.root);
+    this.forgetProjectHeads(sid, this.cachedSession(sid)?.root ?? undefined);
     const transcriptKey = this.snapshotKey('transcript', sid);
     snapshots.delete(this.snapshotKey('session', sid));
     dropSnapshot(transcriptKey);
@@ -5166,7 +5166,7 @@ export class GatewayClient {
     };
   }
 
-  /** Add an empty workspace root to the gateway's project inventory, idempotently. */
+  /** Add an empty project root to the gateway's project inventory, idempotently. */
   async ensureProject(root: string): Promise<void> {
     await this.request('POST', '/v1/projects/actions/ensure', { root });
   }
@@ -5176,7 +5176,7 @@ export class GatewayClient {
    * The gateway answers 400 for a folder that does not exist and 409 for a folder
    * another project already uses.
    */
-  async updateProject(pid: string, change: { name?: string; workspace_root?: string }): Promise<void> {
+  async updateProject(pid: string, change: { name?: string; root?: string }): Promise<void> {
     await this.request('PATCH', `/v1/projects/${encodeURIComponent(pid)}`, change);
   }
 
@@ -5208,7 +5208,7 @@ export class GatewayClient {
       row,
       readSnapshot<SessionGoal>(this.snapshotKey('goal', sid)),
     );
-    this.forgetProjectHeads(sid, merged.workspace?.root);
+    this.forgetProjectHeads(sid, merged.root ?? undefined);
     writeSnapshot(this.snapshotKey('session', sid), merged);
     const rows = this.cachedSessions();
     if (rows) {
@@ -5304,7 +5304,7 @@ export class GatewayClient {
     return { archived: answer.archived ?? [], working: answer.working ?? [] };
   }
   /**
-   * The GROUPS one project is divided into, addressed by workspace ROOT.
+   * The GROUPS one project is divided into, addressed by project ROOT.
    *
    * This app groups its list by root and never holds a project id, so the gateway
    * resolves one for it. A root nothing has been filed under yet simply has no
@@ -5515,7 +5515,7 @@ export class GatewayClient {
       group_id: gid,
     });
     // Filing moves a session between bands, so the counts a saved wall paints are stale.
-    this.forgetGroupWalls({ root: row?.workspace?.root, gid });
+    this.forgetGroupWalls({ root: row?.root ?? undefined, gid });
     return this.absorbSessionRow(sid, row);
   }
 

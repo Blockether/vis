@@ -6,7 +6,7 @@ import fixture from '../../../../contract/fixtures/attachment-reference.json';
 import { artifactsFromIndex, attachmentIsReference, referenceShape } from '../lib/artifacts';
 import type { GatewayClient } from '../lib/gateway';
 import { OpenPathContext } from '../lib/open-path';
-import type { IterationAttachment, WorkspaceFile } from '../lib/types';
+import type { IterationAttachment, SessionFile } from '../lib/types';
 import { AttachmentRail } from './ChatContent';
 import type { PdfReader } from './PdfArtifact';
 
@@ -38,7 +38,7 @@ function gateway() {
   const attachmentUrl = vi.fn(async () => 'blob:inline');
   const attachmentBlob = vi.fn(async () => new Blob(['x']));
   const readPath = vi.fn(
-    async (_sid: string, path: string): Promise<WorkspaceFile> =>
+    async (_sid: string, path: string): Promise<SessionFile> =>
       path.endsWith('.mp3')
         ? {
             path,

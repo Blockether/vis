@@ -109,7 +109,7 @@ The replay does not compare the retry key that session creation generates for
 each process. It still compares the rest of that request body. An unrecorded
 request returns an error. SSE keeps the recorded bytes and order.
 Pass `--timing` to replay the recorded delays as well. A stream that did not
-close during recording stays open on replay. Pass `--workspace DIR` to use
+close during recording stays open on replay. Pass `--root DIR` to use
 `DIR` in place of the project root that the world recorded (the `root` of
 its project or session creation request). The client sends its canonical
 working directory, so the recorded root can differ on another host. The
@@ -141,13 +141,13 @@ settings. The Activity data comes from the `contract/fixtures/activity-shell.jso
 fixture. The scripts do not start a turn.
 
 To record a new world, start a test gateway on a loopback port with an empty
-`VIS_HOME` and the workspace `/tmp/tuidiff-slice/project`. In a separate shell,
+`VIS_HOME` and the root `/tmp/tuidiff-slice/project`. In a separate shell,
 start `gateway record` with the token from this test gateway's `gateway.token`
 file. Run `apps/vis-tui/e2e/candidate.sh session dark target/record http://127.0.0.1:17387`
 (or `empty` for the empty world) while recording. Take a new recording for a
-new protocol or canonical workspace path. The checked-in worlds use
+new protocol or canonical root path. The checked-in worlds use
 `/private/tmp/tuidiff-slice/project`, the macOS canonical path for the
-default workspace. `TUIDIFF_WORKSPACE` can select a different path for
+default root. `TUIDIFF_WORKSPACE` can select a different path for
 a new recording and its replay.
 
 Use a new client state folder, the recorded world and `TZ=UTC` for every

@@ -697,7 +697,7 @@ function LongChoicesInDialog() {
               { value: '', label: 'Unassigned' },
               ...Array.from({ length: 30 }, (_, index) => ({
                 value: String(index),
-                label: `Project ${index + 1} · /workspace/companion/accessibility-and-keyboard-navigation`,
+                label: `Project ${index + 1} · /work/companion/accessibility-and-keyboard-navigation`,
               })),
             ]}
           />

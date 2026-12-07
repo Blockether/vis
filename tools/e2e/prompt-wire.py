@@ -43,7 +43,7 @@ def compare(actual, reference, workspace):
     start = "Read-only session snapshot:\n```json\n"
     assert standing.startswith(start) and standing.endswith("\n```")
     facts = json.loads(standing.removeprefix(start).removesuffix("\n```"))
-    assert facts["workspace"]["root"] == str(workspace)
+    assert facts["root"] == str(workspace)
     assert facts["routing"] == {"provider": "anthropic", "model": MODEL}
     for index in (1, 2, 3):
         actual["system"][index]["text"] = reference["system"][index]["text"]

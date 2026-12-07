@@ -1331,8 +1331,8 @@
           "is_repo": false
         },
         {
-          "name": "Workspace",
-          "path": "/home/user/Workspace",
+          "name": "Writing",
+          "path": "/home/user/Writing",
           "entry_count": 26,
           "is_repo": false
         },
@@ -1355,7 +1355,7 @@
       "projects": []
     },
     "GET /v1/projects/:pid": {
-      "workspace_root": "/tmp/vis487/ws",
+      "root": "/tmp/vis487/ws",
       "session_count": 0,
       "id": "3aeb63a5-c1c4-4ec8-b960-83ab009f3558",
       "owner_id": "local",
@@ -1426,7 +1426,10 @@
       "id": "a94e3642-a852-4051-9dab-ccf871180dc2",
       "kind": "tool",
       "name": "council.changed",
-      "value": {"cursor": "42", "requests": []}
+      "value": {
+        "cursor": "42",
+        "requests": []
+      }
     },
     "GET /v1/sessions/:sid/council": {
       "default_group_id": "workspace:6f67cd9423b4007d490e43f65a1c3e647f9e31aa2b92656a791ef2e36e159340",
@@ -1940,21 +1943,6 @@
         "feature"
       ]
     },
-    "GET /v1/sessions/:sid/workspace": {
-      "workspace": {
-        "id": "335d4075-8512-4cb0-8062-fdce5a444441",
-        "root": "/tmp/vis-test-ws8196025361195099359",
-        "agent_name": "Vis",
-        "label": null
-      }
-    },
-    "GET /v1/sessions/:sid/workspace/branches": {
-      "branch": "main",
-      "branches": [
-        "main",
-        "feature"
-      ]
-    },
     "GET /v1/sessions/actions/search": {
       "query": "",
       "sessions": [
@@ -1977,10 +1965,7 @@
           "id": "ec50190a-1dfc-4bd3-a9a0-bcf71fafab1d",
           "was_interrupted": false,
           "current_turn_id": null,
-          "workspace": {
-            "root": "/tmp/vis-test-ws8196025361195099359",
-            "label": null
-          },
+          "root": "/tmp/vis-test-ws8196025361195099359",
           "status": "idle",
           "is_awaiting_input": false,
           "archived_at": null,
@@ -2146,7 +2131,7 @@
       "engine": "parakeet-local"
     },
     "PATCH /v1/projects/:pid": {
-      "workspace_root": "/tmp/vis487/ws",
+      "root": "/tmp/vis487/ws",
       "session_count": 0,
       "id": "3aeb63a5-c1c4-4ec8-b960-83ab009f3558",
       "owner_id": "local",
@@ -2180,21 +2165,6 @@
         "feature",
         "main"
       ]
-    },
-    "PATCH /v1/sessions/:sid/workspace/branch": {
-      "branch": "feature",
-      "branches": [
-        "feature",
-        "main"
-      ]
-    },
-    "PATCH /v1/sessions/:sid/workspace/root": {
-      "workspace": {
-        "id": "b2c02253-5aad-42a7-9058-c3720ae31610",
-        "root": "/tmp/vis487/ws",
-        "agent_name": "Vis",
-        "label": null
-      }
     },
     "POST /v1/attach/:stream_id": {
       "attached": [
@@ -2251,7 +2221,7 @@
       ]
     },
     "POST /v1/projects": {
-      "workspace_root": "/tmp/vis487/ws",
+      "root": "/tmp/vis487/ws",
       "session_count": 0,
       "id": "3aeb63a5-c1c4-4ec8-b960-83ab009f3558",
       "owner_id": "local",
@@ -2262,7 +2232,7 @@
       "color": null
     },
     "POST /v1/projects/actions/ensure": {
-      "workspace_root": "/tmp/vis487/ws",
+      "root": "/tmp/vis487/ws",
       "session_count": 0,
       "id": "3aeb63a5-c1c4-4ec8-b960-83ab009f3558",
       "owner_id": "local",
@@ -2282,7 +2252,13 @@
       "created_at": 1794928642295,
       "archived_at": null
     },
-    "POST /v1/sessions/:sid/agents/run": [{"task_id": "t7", "id": "a1", "session_id": "child-session"}],
+    "POST /v1/sessions/:sid/agents/run": [
+      {
+        "task_id": "t7",
+        "id": "a1",
+        "session_id": "child-session"
+      }
+    ],
     "POST /v1/sessions/:sid/tasks/:task-id/acknowledge": {
       "acknowledged": true
     },
@@ -2314,10 +2290,7 @@
         "id": "910a4112-6617-43c5-8489-7febed0e69d2",
         "was_interrupted": false,
         "current_turn_id": null,
-        "workspace": {
-          "root": "/tmp/vis-test-ws8196025361195099359",
-          "label": null
-        },
+        "root": "/tmp/vis-test-ws8196025361195099359",
         "status": "idle",
         "is_awaiting_input": false,
         "archived_at": null,
@@ -2500,10 +2473,7 @@
       "id": "ec50190a-1dfc-4bd3-a9a0-bcf71fafab1d",
       "was_interrupted": false,
       "current_turn_id": null,
-      "workspace": {
-        "root": "/tmp/vis487/ws",
-        "label": null
-      },
+      "root": "/tmp/vis487/ws",
       "status": "idle",
       "is_awaiting_input": false,
       "archived_at": null,

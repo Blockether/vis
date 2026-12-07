@@ -3,7 +3,7 @@
 ## Host connections
 
 - `SessionHost::runtimes` and `SessionHost::run_block` need the active guest
-  runtime. The default does not list runtimes or run code. A workspace root
+  runtime. The default does not list runtimes or run code. A session root
   change calls `release_session` to discard the old worker.
 - `FileHost::files` accepts `Content`, `Preview`, `Open` and `Suggest`. When
   the host implements these calls, use the session's read grant. Do not use a

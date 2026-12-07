@@ -36,7 +36,7 @@ worker. A [source-only project](#project-and-shared-environments) can use shared
 
 ## Declare the editable project
 
-Keep the code and packaging metadata in the existing package. Add an entry file in the workspace's
+Keep the code and packaging metadata in the existing package. Add an entry file in the project's
 `.vis/extensions/`. This example uses setuptools and an editable `src/` layout. To use
 `vis-agent extension install` instead, follow the
 [package layout](extension-packages.md#package-manifest).
@@ -254,7 +254,7 @@ uses the bundled extension SDK. Install every other dependency in the project, b
 dependency fails the call instead of falling back to shared packages. Preparation does not install
 the project into the model's sandbox.
 
-Automatic preparation uses the workspace's `.venv` and ignores `UV_PROJECT_ENVIRONMENT`. Manual
+Automatic preparation uses the project's `.venv` and ignores `UV_PROJECT_ENVIRONMENT`. Manual
 validation honors that variable. If the environment is incomplete or uses another Python, run the
 sync command from the error and then `/reload`. See
 [Package manifest](extension-packages.md#package-manifest) for interpreter rules or
@@ -262,7 +262,7 @@ sync command from the error and then `/reload`. See
 projects.
 
 The model's sandbox and `vis-agent python --shared` also use shared packages. To import an editable
-checkout in the sandbox, keep it in an allowed [workspace root](jail.md#filesystem-access). The
+checkout in the sandbox, keep it in an allowed [filesystem root](jail.md#filesystem-access). The
 editable install does not grant access.
 
 Editable projects import from the live checkout. A first import can see edits before `/reload`. A

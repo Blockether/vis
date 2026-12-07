@@ -189,14 +189,14 @@ pub struct SessionState {
     pub views: ViewsState,
     pub group_id: Option<String>,
     pub project_id: Option<String>,
-    pub workspace_root: Option<String>,
+    /// The session root folder from the session row or the resume answer.
+    pub root: Option<String>,
     pub archived: bool,
     pub group_archived: bool,
     pub goal: Option<String>,
     pub model: Option<Value>,
     pub provider_limits: BTreeMap<String, Value>,
     pub slashes: Value,
-    pub workspace: Value,
     /// The `session_vc` answer or event. Null until the first answer.
     pub vc: Value,
     pub keybindings: Vec<Value>,
@@ -270,14 +270,13 @@ impl SessionState {
             views: ViewsState::default(),
             group_id: None,
             project_id: None,
-            workspace_root: None,
+            root: None,
             archived: false,
             group_archived: false,
             goal: None,
             model: None,
             provider_limits: BTreeMap::new(),
             slashes: Value::Null,
-            workspace: Value::Null,
             vc: Value::Null,
             keybindings: Vec::new(),
             notice: None,
@@ -346,9 +345,6 @@ impl SessionState {
         let Some(row) = data.as_object() else {
             return;
         };
-        if let Some(value) = row.get("workspace") {
-            self.workspace_root = string(&value["root"]);
-        }
         if let Some(value) = row.get("agent") {
             self.agent_is_subagent = value["role"] == "subagent";
         }
@@ -368,8 +364,8 @@ impl SessionState {
         if let Some(value) = row.get("project_id") {
             self.project_id = string(value);
         }
-        if let Some(value) = row.get("workspace") {
-            self.workspace_root = string(&value["root"]);
+        if let Some(value) = row.get("root") {
+            self.root = string(value);
         }
         if let Some(value) = row.get("goal") {
             self.goal = string(value);
@@ -436,11 +432,8 @@ impl SessionState {
 
     pub(crate) fn open(&mut self, data: Value, known_archived: bool, out: &mut Update) {
         self.metadata(&data);
-        if let Some(workspace) = data["resume"]
-            .get("workspace")
-            .or_else(|| data.get("workspace"))
-        {
-            self.workspace = workspace.clone();
+        if let Some(root) = data["resume"]["root"].as_str() {
+            self.root = Some(root.to_owned());
         }
         if known_archived {
             self.set_group_archived(true);
@@ -1652,12 +1645,6 @@ impl SessionState {
                 self.commit_live_turn(settled, out);
             }
             self.text = TextBlocks::default();
-            self.send(
-                out,
-                SessionRequest::Workspace {
-                    before: self.workspace.clone(),
-                },
-            );
             if let Some(next) = self.deferred_starts.pop_front() {
                 self.start(next, now, out);
             }
@@ -2313,14 +2300,6 @@ impl SessionState {
                     && vc["computed_at"].as_u64() >= self.vc["computed_at"].as_u64()
                 {
                     self.vc = vc;
-                }
-            }
-            SessionRequest::Workspace { before } => {
-                if self.workspace == before
-                    && let Ok(workspace) = result
-                    && workspace["root"].is_string()
-                {
-                    self.workspace = workspace;
                 }
             }
             SessionRequest::ProbeOwnedTurn {

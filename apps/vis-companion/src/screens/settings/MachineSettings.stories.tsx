@@ -24,8 +24,8 @@ const SERVERS: McpServer[] = [
     is_killed: false,
     tools: 14,
     command: 'npx',
-    args: ['-y', '@modelcontextprotocol/server-filesystem', '/workspace'],
-    cwd: '/workspace',
+    args: ['-y', '@modelcontextprotocol/server-filesystem', '/work'],
+    cwd: '/work',
   },
   {
     name: 'linear',

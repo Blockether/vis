@@ -133,7 +133,7 @@ pub(super) async fn run(
                         )
                     }
                     Ok(_) => format!(
-                        "**Can't change root to '{path}': The path is outside the session workspace.**"
+                        "**Can't change root to '{path}': The path is outside the session root.**"
                     ),
                     Err(error) => format!(
                         "**Can't change root to '{path}': {}**",

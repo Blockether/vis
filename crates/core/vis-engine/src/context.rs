@@ -7,19 +7,14 @@ use std::fmt::Write;
 pub type Fields = Map<String, Value>;
 
 const STATIC: &[&str] = &[
-    "workspace",
-    "access",
-    "env",
-    "routing",
-    "symbols",
-    "council",
-    "agent",
+    "root", "vc", "access", "env", "routing", "symbols", "council", "agent",
 ];
 const RESERVED: &[&str] = &[
     "id",
     "turn",
     "scope",
-    "workspace",
+    "root",
+    "vc",
     "access",
     "env",
     "routing",
@@ -51,7 +46,8 @@ pub fn session_view(view: &Fields) -> Fields {
     }
     for key in [
         "utilization",
-        "workspace",
+        "root",
+        "vc",
         "access",
         "goal_status",
         "goal_objective",
@@ -63,24 +59,11 @@ pub fn session_view(view: &Fields) -> Fields {
         "symbols",
     ] {
         let value = rename(key).filter(|v| !v.is_null());
-        let Some(mut value) = value
-            .cloned()
-            .or_else(|| (key == "workspace").then(|| json!({})))
-        else {
+        let Some(mut value) = value.cloned() else {
             continue;
         };
         if let Some(m) = value.as_object_mut() {
             match key {
-                "workspace" => m.retain(|k, _| {
-                    ![
-                        "id",
-                        "workspace_id",
-                        "state_id",
-                        "session_state_id",
-                        "session_id",
-                    ]
-                    .contains(&k.as_str())
-                }),
                 "agent" => {
                     m.shift_remove("session_id");
                     if m.get("leader_id") == result.get("id") {
@@ -543,7 +526,7 @@ pub fn smallest_projection<T>(
     }
 }
 
-/// Root facts are already ordered, deduplicated and authorized by the workspace host.
+/// Root facts are already ordered, deduplicated and authorized by the host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Root<'a> {
     pub path: &'a str,

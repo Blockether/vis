@@ -15,7 +15,7 @@ import type { Session, SessionUsage, Subagent, TranscriptAttachment, TranscriptI
  * of a turn can stay in their chunk until the reader comes near the turn.
  */
 export interface SessionExport {
-  session: Pick<Session, 'id' | 'title' | 'agent_name' | 'workspace' | 'model' | 'model_pref'>;
+  session: Pick<Session, 'id' | 'title' | 'agent_name' | 'root' | 'model' | 'model_pref'>;
   usage: SessionUsage | null;
   turns: ExportTurn[];
   child_session_ids: string[];

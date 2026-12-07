@@ -47,7 +47,7 @@ export function useSessionSearchScope(
       // group choices, never the machine its projects: one refused read used to leave the
       // project picker with no project at all.
       return Promise.all(projects.map(async (project): Promise<CatalogProject> => {
-        const root = String(project.workspace_root ?? '');
+        const root = String(project.root ?? '');
         const page = root
           ? await api.listSessionGroups(root, controller.signal, 'include').catch(() => null)
           : { groups: [] as SessionGroup[] };

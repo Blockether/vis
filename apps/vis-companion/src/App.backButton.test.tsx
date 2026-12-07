@@ -41,7 +41,7 @@ const fleet = () => [
       listSession({
         id: 'one',
         title: 'Alpha one',
-        workspace: { root: '/Users/dev/alpha' },
+        root: '/Users/dev/alpha',
         modified_at: '2024-05-01T11:00:00Z',
       }),
     ],

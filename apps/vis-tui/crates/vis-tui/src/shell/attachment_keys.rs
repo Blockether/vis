@@ -1,4 +1,4 @@
-//! Attach files from the gateway workspace index or an explicit local path.
+//! Attach files from the gateway file index of the session root or an explicit local path.
 
 use std::{collections::HashSet, path::PathBuf};
 
@@ -110,7 +110,7 @@ impl Runtime {
             .iter()
             .find_map(|p| {
                 (p["id"].as_str() == session.project_id.as_deref())
-                    .then(|| p["workspace_root"].as_str())
+                    .then(|| p["root"].as_str())
                     .flatten()
             })
             .map(PathBuf::from)

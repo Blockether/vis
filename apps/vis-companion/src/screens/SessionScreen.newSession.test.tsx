@@ -9,7 +9,7 @@ import { renderSessionScreen, sessionFixture } from './session-screen-harness';
 const inNotes = () =>
   sessionFixture({
     group_id: 'g-receipts',
-    workspace: { root: '/Users/dev/notes' },
+    root: '/Users/dev/notes',
   });
 
 async function runNewSession(text: string) {

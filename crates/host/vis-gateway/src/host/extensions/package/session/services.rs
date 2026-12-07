@@ -110,8 +110,8 @@ enum Service {
     Pop,
     Setting,
     SettingRoot,
-    WorkspaceRoot,
-    WorkspaceFiles,
+    SessionRoot,
+    VcFiles,
     TempDir,
     StateDir,
     HostEnv,
@@ -143,8 +143,8 @@ impl Service {
             "state-pop" => Self::Pop,
             "setting" => Self::Setting,
             "setting-root" => Self::SettingRoot,
-            "workspace-root" | "project-root" => Self::WorkspaceRoot,
-            "workspace-files" => Self::WorkspaceFiles,
+            "session-root" | "project-root" => Self::SessionRoot,
+            "vc-files" => Self::VcFiles,
             "temp-dir" => Self::TempDir,
             "state-dir" => Self::StateDir,
             "host-env" => Self::HostEnv,
@@ -350,10 +350,7 @@ impl HostCalls for Services {
             Some(Service::StateDir) => self.state_directory.is_some(),
             Some(Service::HostEnv) => !self.host_env.is_empty(),
             Some(
-                Service::Setting
-                | Service::SettingRoot
-                | Service::WorkspaceRoot
-                | Service::WorkspaceFiles,
+                Service::Setting | Service::SettingRoot | Service::SessionRoot | Service::VcFiles,
             ) => self.settings.is_some(),
             Some(_) => true,
             None => false,
@@ -555,14 +552,12 @@ impl HostCalls for Services {
             }
             Service::Setting => self.settings.as_ref().ok_or(HostFailure)?.read(&payload)?,
             Service::SettingRoot => self.settings.as_ref().ok_or(HostFailure)?.root(&payload)?,
-            Service::WorkspaceRoot => self
+            Service::SessionRoot => self
                 .settings
                 .as_ref()
                 .ok_or(HostFailure)?
-                .workspace(&payload)?,
-            Service::WorkspaceFiles => {
-                self.settings.as_ref().ok_or(HostFailure)?.files(&payload)?
-            }
+                .session_root(&payload)?,
+            Service::VcFiles => self.settings.as_ref().ok_or(HostFailure)?.files(&payload)?,
             Service::HookEnv if payload.is_null() => hook_env(
                 self.caller.is_some(),
                 self.scratch.as_ref().map(scratch::Directories::root),

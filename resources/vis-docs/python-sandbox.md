@@ -231,7 +231,7 @@ filesystem, process, and network operations, including calls from imported libra
 
 | Capability | Policy with the jail enabled |
 | --- | --- |
-| Filesystem IO | Confined to the allowed workspace roots |
+| Filesystem IO | Confined to the allowed filesystem roots |
 | Start of a process (`subprocess`, `os.system`, `os.popen`) | Vis refuses these calls. Use `bash(...)`, which checks the process policy |
 | `ctypes` and foreign libraries | Refused |
 | HTTP clients | Sent through the gateway policy and the network filters |

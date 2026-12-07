@@ -141,8 +141,8 @@ describe('a session list carried by the fleet stream', () => {
       machines: [
         {
           sessions: [
-            listSession({ id: 'a1', title: 'Alpha', workspace: { root: '/work/alpha' } }),
-            listSession({ id: 'b1', title: 'Beta', workspace: { root: '/work/beta' } }),
+            listSession({ id: 'a1', title: 'Alpha', root: '/work/alpha' }),
+            listSession({ id: 'b1', title: 'Beta', root: '/work/beta' }),
           ],
         },
       ],
@@ -160,9 +160,9 @@ describe('a session list carried by the fleet stream', () => {
     const read = listReads(view.requests);
 
     view.setRows(0, [
-      listSession({ id: 'a2', title: 'Alpha fork', workspace: { root: '/work/alpha' } }),
-      listSession({ id: 'a1', title: 'Alpha', workspace: { root: '/work/alpha' } }),
-      listSession({ id: 'b1', title: 'Beta', workspace: { root: '/work/beta' } }),
+      listSession({ id: 'a2', title: 'Alpha fork', root: '/work/alpha' }),
+      listSession({ id: 'a1', title: 'Alpha', root: '/work/alpha' }),
+      listSession({ id: 'b1', title: 'Beta', root: '/work/beta' }),
     ]);
     await fleet.emit({ type: 'session.created', session_id: 'a2', root: '/work/alpha' } as SseEvent);
     await settle(200);

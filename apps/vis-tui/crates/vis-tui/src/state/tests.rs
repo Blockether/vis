@@ -42,7 +42,7 @@ fn start_build(app: &mut App) -> String {
     let update = app.reduce(Message::StartLocal {
         key: key.clone(),
         project_id: None,
-        workspace_root: None,
+        root: None,
     });
     assert!(update.effects.is_empty());
     key
@@ -1291,22 +1291,15 @@ fn focused_completion_reports_read_once_without_a_local_dot() {
     let frame = json!({"type":"turn.completed","turn_id":"t","seq":2,"content":[{"id":"answer","type":"prose","markdown":"Finished"}]});
     let first = push(&mut app, frame.clone(), 2);
     let repeated = push(&mut app, frame, 3);
-    let request = SessionRequest::Workspace {
-        before: Value::Null,
-    };
     assert!(matches!(
         first.effects.as_slice(),
         [Effect::MarkSessionRead(sid), Effect::Session {
             request: SessionRequest::Turn { purpose: TurnRead::Terminal { .. }, .. },
             ..
-        }, Effect::Session { request: refresh, .. }] if sid == "s" && refresh == &request
+        }] if sid == "s"
     ));
     assert!(repeated.effects.is_empty());
     assert!(!session(&app).unread);
-
-    reply(&mut app, request.clone(), Ok(json!({"root":"/active"})), 4);
-    reply(&mut app, request, Ok(json!({"root":"/stale"})), 5);
-    assert_eq!(session(&app).workspace["root"], "/active");
 }
 
 #[test]
@@ -2174,15 +2167,14 @@ fn bare_keybinding_command_sends_no_draft_attachments_or_pastes() {
 }
 
 #[test]
-fn a_tab_holds_its_canonical_workspace_before_it_paints() {
+fn a_tab_holds_its_canonical_root_before_it_paints() {
     let mut app = App::new(None);
-    let workspace = json!({"id":"ws", "root":"/project"});
     app.reduce(Message::OpenedAt {
         session: row("s"),
-        data: json!({"workspace":workspace}),
+        data: json!({"root":"/project"}),
     });
     let session = app.active_session().unwrap();
-    assert_eq!(session.workspace, workspace);
+    assert_eq!(session.root.as_deref(), Some("/project"));
 }
 
 #[test]
@@ -2606,10 +2598,9 @@ fn a_route_change_reads_the_session_model_again() {
 #[test]
 fn an_opened_session_reads_version_control_after_it_opens() {
     let mut app = App::new(None);
-    let stored = json!({"id":"w","root":"/repo","agent_name":"Vis","label":null});
     let update = app.reduce(Message::OpenedAt {
         session: row("s"),
-        data: json!({"resume":{"cursor":0,"workspace":stored}}),
+        data: json!({"resume":{"cursor":0,"root":"/repo"}}),
     });
     assert!(update.effects.iter().any(|effect| matches!(
         effect,
@@ -2618,7 +2609,7 @@ fn an_opened_session_reads_version_control_after_it_opens() {
             ..
         }
     )));
-    assert_eq!(session(&app).workspace, stored);
+    assert_eq!(session(&app).root.as_deref(), Some("/repo"));
     assert!(session(&app).vc.is_null());
     let cold = json!({"kind":"git","computed_at":null,"stale":false,"computing":true});
     reply(&mut app, SessionRequest::Vc, Ok(cold.clone()), 1);

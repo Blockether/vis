@@ -36,7 +36,7 @@ const fleet = () => [
       listSession({
         id: `s${index}`,
         title: index === 0 ? '' : `Session ${index}`,
-        workspace: { root: `/Users/dev/project-${index % 4}` },
+        root: `/Users/dev/project-${index % 4}`,
       }),
     ),
   },

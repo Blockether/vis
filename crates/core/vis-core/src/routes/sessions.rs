@@ -44,11 +44,6 @@ pub(super) const ROUTES: super::Area = &[
     (Method::Delete, "/v1/sessions/:sid", delete),
     (Method::Get, "/v1/sessions/:sid/context", context),
     (Method::Get, "/v1/sessions/:sid/prompt", prompt),
-    (
-        Method::Get,
-        "/v1/sessions/:sid/workspace",
-        workspace_handler,
-    ),
     (Method::Get, "/v1/sessions/:sid/vc", working_tree::vc),
     (
         Method::Get,
@@ -59,21 +54,6 @@ pub(super) const ROUTES: super::Area = &[
         Method::Patch,
         "/v1/sessions/:sid/vc/branch",
         working_tree::switch,
-    ),
-    (
-        Method::Get,
-        "/v1/sessions/:sid/workspace/branches",
-        working_tree::branches,
-    ),
-    (
-        Method::Patch,
-        "/v1/sessions/:sid/workspace/branch",
-        working_tree::switch,
-    ),
-    (
-        Method::Patch,
-        "/v1/sessions/:sid/workspace/root",
-        working_tree::root,
     ),
     (Method::Post, "/v1/sessions/:sid/release", release),
     (Method::Put, "/v1/sessions/:sid/read", read),
@@ -87,16 +67,6 @@ pub(super) async fn lookup(g: &Gateway, id: &str) -> Result<Option<SessionFacts>
         .store
         .session_get(id.to_ascii_lowercase())
         .await?)
-}
-
-/// The stored workspace of a session. It has no version-control facts, so that
-/// no session route waits for Git. Clients read them from `GET /v1/sessions/:sid/vc`.
-fn stored_workspace(f: Option<&SessionFacts>) -> Value {
-    f.and_then(|f| Some((f.root_id.as_ref()?, f.root.as_ref()?)))
-        .map_or(
-            Value::Null,
-            |(id, root)| json!({"id":id, "root":root, "agent_name":"Vis", "label":null}),
-        )
 }
 
 pub(super) fn soul(g: &Gateway, facts: &SessionFacts, include: Option<&str>) -> Value {
@@ -120,7 +90,7 @@ pub(super) fn soul(g: &Gateway, facts: &SessionFacts, include: Option<&str>) -> 
         payload["model_pref"] = model.clone();
     }
     if let Some(root) = &facts.root {
-        payload["workspace"] = json!({"root":root,"label":null});
+        payload["root"] = json!(root);
     }
     if let Some(turn) = current
         .as_deref()
@@ -222,7 +192,7 @@ fn get<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Res
         let include = req.query_raw("include");
         let mut payload = soul(g, &s, include.as_deref());
         if include.as_deref() == Some("resume") {
-            payload["resume"]["workspace"] = stored_workspace(Some(&s));
+            payload["resume"]["root"] = json!(s.root);
         }
         Ok(Response::json(200, &payload))
     })
@@ -459,10 +429,10 @@ fn create<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
         let session = &s.session;
         let mut payload = json!({"id":session.id, "channel":session.channel, "runtime_id":session.runtime_id,
             "title":session.title,"goal":session.goal,"external_id":session.external_id,
-            "workspace_id":s.root_id,"group_id":session.group_id,"origin":session.origin});
+            "group_id":session.group_id,"origin":session.origin});
         if req.query_raw("include").as_deref() == Some("resume") {
             let fresh = g.services().store.session_get(session.id.clone()).await?;
-            payload["resume"] = json!({"workspace":stored_workspace(fresh.as_ref()),"cursor":g.services().events.cursor(&session.id)});
+            payload["resume"] = json!({"root":fresh.and_then(|f| f.root),"cursor":g.services().events.cursor(&session.id)});
         }
         Ok(Response::json(201, &payload))
     })
@@ -475,7 +445,7 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
         let s = lookup(g, &raw)
             .await?
             .ok_or_else(|| not_found("session", &raw))?;
-        let id = s.session.id;
+        let id = s.session.id.clone();
         let update = if b.get("runtime_id").is_some() {
             const MESSAGE: &str = "A session's runtime cannot change";
             return Err(ApiError::new(400, "immutable-runtime", MESSAGE).public(MESSAGE));
@@ -493,6 +463,14 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
                     .filter(|id| valid_uuid(id))
                     .map(str::to_ascii_lowercase),
             )
+        } else if let Some(v) = b.get("root") {
+            let path = v
+                .as_str()
+                .map(str::trim)
+                .filter(|path| !path.is_empty())
+                .ok_or_else(|| invalid("root must be a non-blank string"))?;
+            let updated = working_tree::change_root(g, s, path).await?;
+            return Ok(Response::json(200, &soul(g, &updated, None)));
         } else if let Some(v) = b.get("tools") {
             if s.session.archived_at.is_some() {
                 return Err(ApiError::new(
@@ -580,17 +558,6 @@ fn context<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
             return answer(200, data);
         }
         Err(not_found("session", &id))
-    })
-}
-
-fn workspace_handler<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
-    Box::pin(async move {
-        let id = path_id(p, "sid");
-        if !valid_uuid(&id) {
-            return Err(not_found("session", &id));
-        }
-        let s = lookup(g, &id).await?;
-        answer(200, json!({"workspace":stored_workspace(s.as_ref())}))
     })
 }
 
@@ -1032,7 +999,7 @@ async fn project_roots(
     Ok(Some(
         projects
             .into_iter()
-            .filter(|p| p.workspace_root.as_deref() == Some(root))
+            .filter(|p| p.root.as_deref() == Some(root))
             .map(|p| p.id)
             .collect(),
     ))

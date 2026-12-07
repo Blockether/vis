@@ -12,14 +12,7 @@ async fn document(g: &Gateway, id: &str, with_files: bool) -> Result<Option<Valu
         return Ok(None);
     };
     let soul = sessions::soul(g, &facts, None);
-    let fields = [
-        "id",
-        "title",
-        "agent_name",
-        "workspace",
-        "model",
-        "model_pref",
-    ];
+    let fields = ["id", "title", "agent_name", "root", "model", "model_pref"];
     let session: serde_json::Map<_, _> = fields
         .into_iter()
         .filter_map(|k| soul.get(k).map(|v| (k.into(), v.clone())))

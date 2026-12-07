@@ -13,7 +13,7 @@ const rows = Array.from({ length: 40 }, (_, index) =>
   listSession({
     id: `s${index}`,
     title: `alpha ${String(index).padStart(2, '0')}`,
-    workspace: { root: '/Users/dev/alpha' },
+    root: '/Users/dev/alpha',
     modified_at: at(40 - index),
   }),
 );
@@ -48,11 +48,11 @@ describe('gateway-backed project pages', () => {
         listSession({
           id: `alpha-${index}`,
           title: `Alpha ${index}`,
-          workspace: { root: '/Users/dev/alpha' },
+          root: '/Users/dev/alpha',
           modified_at: at(200 - index),
         }),
       ),
-      listSession({ id: 'beta', title: 'Beta session', workspace: { root: '/Users/dev/beta' } }),
+      listSession({ id: 'beta', title: 'Beta session', root: '/Users/dev/beta' }),
     ];
     const first = renderSessionsScreen({ machines: [{ sessions, holdsPages: true }] });
     const conns = first.conns;

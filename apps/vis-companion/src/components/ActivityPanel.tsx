@@ -23,9 +23,9 @@ import {
   mergeActivity,
   type OperationGroup,
 } from '../lib/activity';
-import { workspaceRelativePath } from '../lib/path';
+import { rootRelativePath } from '../lib/path';
 import { useOpenPath } from '../lib/open-path';
-import { useWorkspaceRoots } from '../lib/workspace-roots';
+import { useSessionRoots } from '../lib/session-roots';
 
 /** `2 more files`, `3 more steps` — what a rule holds back, counted and named. */
 function moreCount(n: number, noun: string) {
@@ -235,7 +235,7 @@ function readPathCaption(id: string, caption: string): { id: string; note: strin
  * identical rows. Truncate the directory first; truncate the file name only
  * when it exceeds the available width. Keep the complete path in the title.
  *
- * And the words are the path RELATIVE TO THE WORKSPACE, because `/Users/ana/vis/`
+ * And the words are the path RELATIVE TO THE SESSION ROOT, because `/Users/ana/vis/`
  * is on every row, is the same on every row, and is exactly the part `truncate`
  * keeps. The id underneath stays ABSOLUTE — it is what the engine called the file
  * and what a press opens — so only the reading is shortened, never the address.
@@ -252,9 +252,9 @@ function readPathCaption(id: string, caption: string): { id: string; note: strin
  * opener still carry the whole path.
  */
 function ActivityPath({ id, label, note }: { id: string; label?: string; note?: string }) {
-  const roots = useWorkspaceRoots();
+  const roots = useSessionRoots();
   const openPath = useOpenPath();
-  const shown = workspaceRelativePath(id, roots) || id;
+  const shown = rootRelativePath(id, roots) || id;
   const cut = shown.lastIndexOf('/');
   const directory = cut < 0 ? '' : shown.slice(0, cut + 1);
   const name = cut < 0 ? shown : shown.slice(cut + 1);

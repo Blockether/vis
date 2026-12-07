@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { GatewayClient } from '../lib/gateway';
 import { mediaStreamSrc } from '../lib/media-stream';
-import type { FileMedia, TranscriptionSegment, WorkspaceFile } from '../lib/types';
+import type { FileMedia, TranscriptionSegment, SessionFile } from '../lib/types';
 import { ArrowOutIcon } from './icons';
 import { ImageViewer } from './ImageViewer';
 import { MediaRecording, mediaMeta, RecordingPlayer } from './Media';
@@ -49,7 +49,7 @@ export function FilePreview({
   line?: number;
   onClose: () => void;
 }) {
-  const [file, setFile] = useState<WorkspaceFile | null>(null);
+  const [file, setFile] = useState<SessionFile | null>(null);
   const [picture, setPicture] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [isOpening, setIsOpening] = useState(false);

@@ -957,10 +957,10 @@ it('sends a diff toggle change instead of an activation', async () => {
   const view = liveViewFromWire({ ...fixture, nodes: [{
     id: 'diff', type: 'diff', patch: '--- a/file.txt\n+++ b/file.txt\n@@ -1 +1 @@\n-before\n+after',
     children: [{ id: 'area', type: 'toggle', name: 'area', label: 'Area', is_required: true, value: 'work',
-      options: [{ value: 'work', label: 'Workspace' }, { value: 'temp', label: 'Temporary' }] }],
+      options: [{ value: 'work', label: 'Project folder' }, { value: 'temp', label: 'Temporary' }] }],
   }] })!;
   render(<LiveViewPanel view={view} onChange={onChange} onActivate={onActivate} />);
-  expect(screen.getByRole('radio', { name: 'Workspace' })).toBeChecked();
+  expect(screen.getByRole('radio', { name: 'Project folder' })).toBeChecked();
   const other = screen.getByRole('radio', { name: 'Temporary' });
   fireEvent.click(other);
   expect(other).toBeChecked();

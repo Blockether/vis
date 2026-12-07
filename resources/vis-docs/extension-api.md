@@ -446,16 +446,16 @@ results, and notifications. The SDK provides these secret operations:
 | `secrets.forget(handle)` | Removes a secret's cached value. |
 | `secrets.write_file(path, text)` | Writes a private file on the machine that calls it. |
 
-## Workspace root
+## Session root
 
-`context.workspace_root()` returns the workspace as a `pathlib.Path`. `context.workspace_files()`
-returns the files Git sees, or `None` if the backend cannot read local Git data. Use `fs` for an
-explicit session's workspace.
+`context.session_root()` returns the root folder of the session as a `pathlib.Path`.
+`context.vc_files()` returns the files that version control sees, or `None` if the backend cannot
+read local Git data. Use `fs` for the root of an explicit session.
 
 ## Project root
 
-`context.project_root()` returns the path of the project that owns the extension. In a workspace
-with several repositories, the project root can differ from `context.workspace_root()`.
+`context.project_root()` returns the path of the project that owns the extension. If the session
+root holds several repositories, the project root can differ from `context.session_root()`.
 
 ## Python environment
 
@@ -495,7 +495,7 @@ stages bytes for a later turn. The [Sessions API](sessions-api.md#read-the-files
 
 ## Filesystem and processes
 
-File paths are relative to the session workspace. Pass `session=` to use a different session.
+File paths are relative to the session root. Pass `session=` to use a different session.
 Check the session's access policy before you write or remove files. The engine enforces it.
 
 | Operation | Result |
@@ -547,12 +547,12 @@ mode, and adds accepted grants to the extension's jailed child processes, not th
 Use `mode="read_write"` only if a tool must write there. See [process jail rules](jail.md).
 
 To give a package worker access to session files, add a row to `grants` in `vis-extension.json`.
-For example, use `{"path":"${workspace}","mode":"read","reason":"Read project reports."}`.
+For example, use `{"path":"${root}","mode":"read","reason":"Read project reports."}`.
 Review the request before you install the package with `--trust`. If you already installed the
 package, install it again with `--trust` to approve the request.
 
-The approved worker starts in the active workspace. It can read that workspace and the session's
-configured workspace roots. Use `read_write` only if the worker must change project files. Session
+The approved worker starts in the session root. It can read that folder and the session's
+configured filesystem roots. Use `read_write` only if the worker must change project files. Session
 jail restrictions still apply. The grant does not apply to workers outside a session.
 
 ### Background work and reload

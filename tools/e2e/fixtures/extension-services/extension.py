@@ -4,7 +4,7 @@ from blockether import vis
 from blockether.vis import _binding
 
 ext = vis.Extension(prompt="Keep the instructions from the worker binding.")
-ext.grant("${workspace}/notes.txt", "read", reason="Read the test notes.")
+ext.grant("${root}/notes.txt", "read", reason="Read the test notes.")
 ordinary = ext.setting("fixture_service_mode")
 
 

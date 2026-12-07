@@ -35,7 +35,7 @@ function VerticalLayout() {
       >
         <aside inert={!visible} className={`absolute inset-y-0 left-0 flex w-72 flex-col border-r border-edge bg-panel transition-transform duration-150 motion-reduce:transition-none ${visible ? 'translate-x-0' : '-translate-x-full'} ${peek ? 'shadow-float' : ''}`}>
           <header className="flex min-h-12 items-center justify-between border-b border-edge px-3">
-            <h2 className="text-ui font-bold">Workspace</h2>
+            <h2 className="text-ui font-bold">Vis</h2>
             <IconButton label="Hide sidebar" onClick={() => { setOpen(false); setPeek(false); }}><SidebarIcon className="size-4" /></IconButton>
           </header>
           <div className="min-h-0 flex-1 space-y-3 overflow-y-auto py-3">
@@ -53,7 +53,7 @@ function VerticalLayout() {
               ))}
             </section>
           </div>
-          <nav aria-label="Workspace actions" className="flex min-h-12 items-center gap-3 border-t border-edge px-3">
+          <nav aria-label="Global actions" className="flex min-h-12 items-center gap-3 border-t border-edge px-3">
             <DestinationButton id="search" current={view === 'search'} onClick={() => navigate('search')} />
             <DestinationButton id="automations" current={view === 'automations'} onClick={() => navigate('automations')} />
             <DestinationButton id="sessions" label="Home" current={view === 'sessions'} onClick={() => navigate('sessions')} />

@@ -2,7 +2,7 @@
 
 The SQL schema generation is 30. The store keeps no logs: generation 29 moved
 the model routing trace to `logs/<date>/routing/<session>.jsonl`
-(`vis_store_sqlite::logs`). Generation 30 replaced the workspace table with
+(`vis_store_sqlite::logs`). Generation 30 renamed the `workspace` table to
 `session_root`. This list maps the 175 store operations to
 native entry points or gives the reason for a gap. A listed method is not
 proof of HTTP behavior.

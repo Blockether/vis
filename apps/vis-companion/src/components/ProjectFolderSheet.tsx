@@ -167,7 +167,7 @@ export function ProjectFolderSheet({
   label: string;
   /**
    * `add` makes the chosen folder a project; `move` gives an existing project that folder.
-   * `pick` only answers a folder, for a settings field such as a workspace root.
+   * `pick` only answers a folder, for a settings field such as a session root.
    */
   mode: 'add' | 'move' | 'pick';
   /** Where the panel hangs from `sm:` up — the control that opened it. */

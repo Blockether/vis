@@ -55,8 +55,8 @@ function PhoneLayout({ mode }: { mode: 'tabs' | 'drawer' }) {
       {drawerOpen && (
         <div className="absolute inset-0 z-10 flex items-end bg-ink/60">
           <div className="flex max-h-[85%] min-h-0 w-full flex-col">
-            <DialogFrame title="Workspace" onClose={() => setDrawerOpen(false)} manageFocus>
-              <nav aria-label="Workspace destinations" className="divide-y divide-edge">
+            <DialogFrame title="Navigation" onClose={() => setDrawerOpen(false)} manageFocus>
+              <nav aria-label="Destinations" className="divide-y divide-edge">
                 {phoneItems.filter((id) => id !== 'sessions').map((id) => (
                   <ListRow key={id} aria-label={destinations[id].label} aria-description={destinations[id].badgeLabel || undefined} isSelected={view === id} onClick={() => navigate(id)}>
                     <DestinationIcon id={id} /><span className="flex-1 text-ui">{destinations[id].label}</span><Badge id={id} />
@@ -101,7 +101,7 @@ export const PhoneDrawer: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await userEvent.click(canvas.getByRole('button', { name: 'Open navigation' }));
-    await waitFor(() => expect(screen.getByRole('dialog', { name: 'Workspace' })).toBeVisible());
+    await waitFor(() => expect(screen.getByRole('dialog', { name: 'Navigation' })).toBeVisible());
     await userEvent.click(screen.getByRole('button', { name: 'Automations' }));
     await expect(canvas.getByRole('heading', { name: 'Automations' })).toBeVisible();
     await userEvent.click(canvas.getByRole('button', { name: 'Open navigation' }));

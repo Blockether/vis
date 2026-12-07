@@ -45,11 +45,14 @@ const BUILTINS: &[(&str, &str)] = &[
         "defs",
         "List the helpers and values that this session defined.",
     ),
-    ("ls", "List workspace files and folders."),
+    ("ls", "List files and folders in the session root."),
     ("show", "Read a file or a part of it, with line numbers."),
     ("edit", "Replace exact text in a file, or write a new file."),
-    ("grep", "Search workspace text with a regular expression."),
-    ("bash", "Run a shell command as a task in the workspace."),
+    (
+        "grep",
+        "Search text in the session root with a regular expression.",
+    ),
+    ("bash", "Run a shell command as a task in the session root."),
     ("wait", "Wait for a task and return its snapshot."),
     ("wait_first", "Wait for the first of some tasks to finish."),
     ("result", "Wait for a task and return its value."),
@@ -313,7 +316,7 @@ mod tests {
     fn facts() -> Value {
         json!({
             "names": ["grep", "show", "helper", "_hidden", "ls", "mystery"],
-            "docs": {"grep": "Search workspace text.\nMore.", "show": "Read a file.", "_hidden": "x"},
+            "docs": {"grep": "Search text in the session root.\nMore.", "show": "Read a file.", "_hidden": "x"},
             "sigs": {"grep": "(spec)"},
             "kinds": {"show": "tool"},
             "def_docs": {"helper": "My helper."}
@@ -327,15 +330,15 @@ mod tests {
             reply["value"],
             json!([
                 {"name":"mystery","kind":"tool","body":""},
-                {"name":"grep","kind":"tool","body":"Search workspace text."},
+                {"name":"grep","kind":"tool","body":"Search text in the session root."},
                 {"name":"show","kind":"tool","body":"Read a file."},
-                {"name":"ls","kind":"tool","body":"List workspace files and folders."}
+                {"name":"ls","kind":"tool","body":"List files and folders in the session root."}
             ])
         );
         assert_eq!(reply["row_displays"][0], "tool mystery");
         assert_eq!(
             reply["row_displays"][1],
-            "tool grep — Search workspace text."
+            "tool grep — Search text in the session root."
         );
         assert_eq!(
             apropos(&facts(), "helper", vec![]).unwrap()["__vis_display__"],
@@ -348,7 +351,7 @@ mod tests {
     fn doc_prints_the_call_and_the_whole_text() {
         assert_eq!(
             doc(&facts(), "grep", &Value::Null, vec![]),
-            "grep(spec)\n\nSearch workspace text.\nMore."
+            "grep(spec)\n\nSearch text in the session root.\nMore."
         );
         assert!(
             doc(&facts(), "", &Value::Null, vec![])
@@ -405,7 +408,7 @@ mod tests {
         );
         assert_eq!(
             doc(&facts(), "grep", &Value::Null, guides()),
-            "grep(spec)\n\nSearch workspace text.\nMore."
+            "grep(spec)\n\nSearch text in the session root.\nMore."
         );
         let index = doc(&facts(), "", &Value::Null, guides());
         assert!(

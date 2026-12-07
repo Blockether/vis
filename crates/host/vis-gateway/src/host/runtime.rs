@@ -1265,10 +1265,10 @@ impl LazyWorker {
                 json!({"default_group_id":group,"pending_replies":pending}),
             );
         }
-        // The worker's admitted workspace, not a path it cannot read.
+        // The worker's admitted session root, not a path it cannot read.
         let root = fields
-            .get("workspace")
-            .and_then(|workspace| workspace.pointer("/filesystem_roots/0/path"))
+            .get("access")
+            .and_then(|access| access.pointer("/filesystem_roots/0/path"))
             .and_then(Value::as_str)
             .map(PathBuf::from);
         let mut environment =
@@ -1676,11 +1676,13 @@ impl LazyWorker {
             };
             let sid = &self.facts.session.id;
             let id = &self.facts.session.runtime_id;
-            self.session_context
-                .replace(json!({"session":{"id":sid,"runtime_id":id,
-                    "workspace":{"root":workspace,"filesystem_roots":filesystem_roots},
-                    "access":{"is_jailed":authority_enabled,"builtin_roots":named_roots.1}},
-                    "filesystem_roots":filesystem_roots}));
+            self.session_context.replace(
+                json!({"session":{"id":sid,"runtime_id":id,"root":workspace,
+                    "vc":{"kind":workspace.to_str().map_or("none", crate::host::vc::vcs_kind)},
+                    "access":{"is_jailed":authority_enabled,"builtin_roots":named_roots.1,
+                        "filesystem_roots":filesystem_roots}},
+                    "filesystem_roots":filesystem_roots}),
+            );
         }
         let mut add = declarations;
         if cap.supports(runtime::SESSION_SERVICES) {

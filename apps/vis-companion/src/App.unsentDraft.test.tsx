@@ -46,20 +46,20 @@ const fleet = () => [
       listSession({
         id: 'one',
         title: 'Alpha one',
-        workspace: { root: '/Users/dev/alpha' },
+        root: '/Users/dev/alpha',
         modified_at: '2024-05-01T11:00:00Z',
       }),
       listSession({
         id: 'two',
         title: 'Alpha two',
-        workspace: { root: '/Users/dev/alpha' },
+        root: '/Users/dev/alpha',
         modified_at: '2024-05-01T10:00:00Z',
       }),
       listSession({
         id: 'blank',
         title: '',
         turn_count: 0,
-        workspace: { root: '/Users/dev/alpha' },
+        root: '/Users/dev/alpha',
         modified_at: '2024-05-01T09:00:00Z',
       }),
     ],

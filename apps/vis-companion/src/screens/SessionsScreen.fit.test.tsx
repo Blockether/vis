@@ -12,7 +12,7 @@ const rows = Array.from({ length: 40 }, (_, index) =>
   listSession({
     id: `s${index}`,
     title: `alpha ${String(index).padStart(2, '0')}`,
-    workspace: { root: '/Users/dev/alpha' },
+    root: '/Users/dev/alpha',
     modified_at: at(40 - index),
   }),
 );

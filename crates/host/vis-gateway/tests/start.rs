@@ -977,24 +977,23 @@ fn version_control_never_blocks_a_session_route() {
             201,
         );
         vis_testkit::assert_schema("gateway", "session_created", &created);
-        assert!(created["resume"]["workspace"]["root"].is_string());
-        assert!(created["resume"]["workspace"].get("git").is_none());
+        assert!(created["resume"]["root"].is_string());
+        assert!(created["resume"].get("git").is_none());
         created["id"].as_str().unwrap().to_owned()
     };
     let sids: Vec<String> = repos.iter().map(create).collect();
     for sid in &sids {
         for path in [
             format!("/v1/sessions/{sid}?include=resume"),
-            format!("/v1/sessions/{sid}/workspace"),
             format!("/v1/sessions/{sid}/context"),
         ] {
             let answer = send_json(port, "GET", &path, Value::Null, 200);
-            assert!(answer["resume"]["workspace"].get("git").is_none());
-            assert!(answer["workspace"].get("git").is_none());
+            assert!(answer["resume"].get("git").is_none());
+            assert!(answer.get("git").is_none());
         }
     }
     thread::sleep(Duration::from_millis(200));
-    // Create, open, the workspace and the context start no git process.
+    // Create, open and the context start no git process.
     assert!(!calls.exists(), "{:?}", fs::read_to_string(&calls));
 
     // A cold cache answers at once, while git still runs. Each read here is a
@@ -1094,7 +1093,7 @@ fn version_control_never_blocks_a_session_route() {
 }
 
 #[test]
-fn workspace_slash_is_local_and_does_not_follow_links_outside_the_root() {
+fn cd_slash_is_local_and_does_not_follow_links_outside_the_root() {
     use serde_json::{Value, json};
     let mut test = TestHome {
         root: std::env::temp_dir().join(format!(
@@ -1204,10 +1203,10 @@ fn workspace_slash_is_local_and_does_not_follow_links_outside_the_root() {
     };
     assert!(call("/cd").starts_with("**Root:"));
     assert!(call("/cd child folder").contains("Root changed"));
-    assert!(call("/cd link").contains("outside the session workspace"));
-    let workspace = send_json(port, "GET", &format!("{base}/workspace"), Value::Null, 200);
+    assert!(call("/cd link").contains("outside the session root"));
+    let session = send_json(port, "GET", &base, Value::Null, 200);
     assert_eq!(
-        workspace["workspace"]["root"],
+        session["root"],
         child.canonicalize().unwrap().to_str().unwrap()
     );
     provider.set_nonblocking(true).unwrap();

@@ -7085,11 +7085,11 @@
                 },
                 {
                   "name": "Files",
-                  "description": "Read, write, move and preview files in the workspace of a session."
+                  "description": "Read, write, move and preview files in the root of a session."
                 },
                 {
-                  "name": "Workspace",
-                  "description": "The Git state and the branches of the workspace of a session."
+                  "name": "Version control",
+                  "description": "The version-control state and the branches of the root of a session."
                 },
                 {
                   "name": "Bash",
@@ -8886,7 +8886,7 @@
                             }
                           }
                         },
-                        "description": "The workspace is unavailable or the file operation fails."
+                        "description": "The session root is unavailable or the file operation fails."
                       },
                       "4XX":
                       {
@@ -8902,7 +8902,7 @@
                       }
                     },
                     "tags": ["Files"],
-                    "summary": "Write a workspace file",
+                    "summary": "Write a file",
                     "requestBody":
                     {
                       "content":
@@ -8924,7 +8924,7 @@
                       {
                         "$ref": "#/components/parameters/minimum_gateway_protocol"
                       }],
-                    "description": "Create a file in the session workspace or write to an existing file. The call accepts UTF-8 text or base64 data and replaces the file contents unless `append` is true."
+                    "description": "Create a file in the session root or write to an existing file. The call accepts UTF-8 text or base64 data and replaces the file contents unless `append` is true."
                   },
                   "parameters": [
                     {

@@ -35,7 +35,7 @@ jail:
 
 After a security edit, run `/reload`. Each active session uses the policy on its next message.
 In `session["access"]`, the agent sees `is_jailed`, the deny rules, the network rules, and
-`changes_require`. In `session["workspace"]["filesystem_roots"]`, it sees one row for each root,
+`changes_require`. In `session["access"]["filesystem_roots"]`, it sees one row for each root,
 such as `library_path = ~/library (read) — Shared code.`: the Python name, the path, `(read)` for a
 read-only root, and the description.
 
@@ -129,7 +129,7 @@ Vis gives jailed processes read-only access to these host files:
   `~/.config/git/config`, `~/.config/git/ignore`, `~/.config/git/attributes`, and their `include`
   files. Vis respects `XDG_CONFIG_HOME` and `GIT_CONFIG_GLOBAL`. This grant does not give access to Git credential files.
 
-These entries are not in `session["workspace"]["filesystem_roots"]`, because default searches
+These entries are not in `session["access"]["filesystem_roots"]`, because default searches
 skip them and they have no Python name. They do not widen access for Python filesystem tools. Explicit roots keep their access and search settings, and deny rules take precedence. After
 a host toolchain change, run `/reload` to update an existing session.
 

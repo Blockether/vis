@@ -294,7 +294,7 @@ pub struct TurnPlan {
     pub source_key: String,
     pub cache_ttl: Option<CacheTtl>,
     pub standing_context: Option<String>,
-    pub workspace_root: Option<String>,
+    pub root: Option<String>,
     pub leader_id: Option<String>,
     pub no_output_text: Option<String>,
     pub display_language: Option<String>,
@@ -661,7 +661,7 @@ impl<P: Policy> Driver<'_, P> {
         request.stream = true;
         if request.cache_key.is_none() {
             request.cache_key = crate::cache::workspace_key(
-                self.plan.workspace_root.as_deref(),
+                self.plan.root.as_deref(),
                 self.plan.leader_id.as_deref(),
             );
         }

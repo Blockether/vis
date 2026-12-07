@@ -9,10 +9,10 @@ mod model;
 mod paint;
 mod preview;
 mod reducer;
+pub mod roots;
 mod rows;
 pub mod session;
 pub mod transfer;
-pub mod workspace;
 
 #[cfg(test)]
 mod tests;

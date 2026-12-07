@@ -49,12 +49,12 @@ afterEach(() => {
 });
 
 // Regression, duplicate project header: `GET /v1/sessions/:sid` answers a LEAN row
-// — against a live gateway it omits `workspace`, `is_unread` and `unread_answers`
+// — against a live gateway it omits `root`, `is_unread` and `unread_answers`
 // — and the reconcile took it wholesale, so opening a session DELETED the
-// workspace the list had established. The row then grouped under the empty path
+// root the list had established. The row then grouped under the empty path
 // and its project grew a second, nameless header beside the real one.
 describe('a lean single-session payload', () => {
-  const workspace = { root: '/repo/a' };
+  const root = '/repo/a';
 
   const listRow: Session = {
     id: 's1',
@@ -63,14 +63,14 @@ describe('a lean single-session payload', () => {
     current_turn_id: null,
     turn_count: 3,
     server_time_ms: 0,
-    workspace,
+    root,
     is_unread: true,
     unread_answers: 2,
   };
 
   /** Exactly what the gateway answers for one session: the list row, less those keys. */
   function leanRow(extra: Partial<Session> = {}): Record<string, unknown> {
-    const { workspace: _w, is_unread: _u, unread_answers: _a, ...lean } = listRow;
+    const { root: _r, is_unread: _u, unread_answers: _a, ...lean } = listRow;
     return { ...lean, ...extra };
   }
 
@@ -92,14 +92,14 @@ describe('a lean single-session payload', () => {
     return client;
   }
 
-  it('never deletes the workspace the list established', async () => {
+  it('never deletes the root the list established', async () => {
     const client = await warmed(leanRow());
     const merged = await client.session('s1');
 
-    expect(merged.workspace).toEqual(workspace);
-    expect(client.cachedSession('s1')?.workspace).toEqual(workspace);
+    expect(merged.root).toEqual(root);
+    expect(client.cachedSession('s1')?.root).toEqual(root);
     // The list snapshot is what the project headers are grouped from.
-    expect(client.cachedSessions()?.[0]?.workspace).toEqual(workspace);
+    expect(client.cachedSessions()?.[0]?.root).toEqual(root);
     expect(merged.is_unread).toBe(true);
     expect(merged.unread_answers).toBe(2);
   });
@@ -110,13 +110,13 @@ describe('a lean single-session payload', () => {
 
     expect(merged.title).toBe('Renamed');
     expect(merged.turn_count).toBe(4);
-    expect(merged.workspace).toEqual(workspace);
+    expect(merged.root).toEqual(root);
   });
 
-  it('clears a workspace the gateway reports as gone', async () => {
-    const client = await warmed(leanRow({ workspace: null }));
+  it('clears a root the gateway reports as gone', async () => {
+    const client = await warmed(leanRow({ root: null }));
 
-    await expect(client.session('s1')).resolves.toMatchObject({ workspace: null });
+    await expect(client.session('s1')).resolves.toMatchObject({ root: null });
   });
 
   // The full chain the duplicate header came down: open the session (lean row
@@ -128,7 +128,7 @@ describe('a lean single-session payload', () => {
     const starred = await client.setSessionFavorite('s1', true);
 
     expect(starred.favorite_rank).toBe(1);
-    expect(starred.workspace).toEqual(workspace);
-    expect(client.cachedSessions()?.[0]?.workspace).toEqual(workspace);
+    expect(starred.root).toEqual(root);
+    expect(client.cachedSessions()?.[0]?.root).toEqual(root);
   });
 });

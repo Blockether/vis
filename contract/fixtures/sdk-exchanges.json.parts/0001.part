@@ -628,7 +628,7 @@
                             }
                           }
                         },
-                        "description": "The workspace is unavailable or the file operation fails."
+                        "description": "The session root is unavailable or the file operation fails."
                       },
                       "4XX":
                       {
@@ -644,7 +644,7 @@
                       }
                     },
                     "tags": ["Files"],
-                    "summary": "Move a workspace entry",
+                    "summary": "Move an entry",
                     "requestBody":
                     {
                       "content":
@@ -666,7 +666,7 @@
                       {
                         "$ref": "#/components/parameters/minimum_gateway_protocol"
                       }],
-                    "description": "Move a file or directory to another path in the session workspace. The call attempts to replace an existing destination and returns 409 if the move fails."
+                    "description": "Move a file or directory to another path in the session root. The call attempts to replace an existing destination and returns 409 if the move fails."
                   },
                   "parameters": [
                     {
@@ -1196,7 +1196,7 @@
                             }
                           }
                         },
-                        "description": "The workspace is unavailable or the file operation fails."
+                        "description": "The session root is unavailable or the file operation fails."
                       },
                       "4XX":
                       {
@@ -1212,7 +1212,7 @@
                       }
                     },
                     "tags": ["Files"],
-                    "summary": "Read workspace file bytes",
+                    "summary": "Read file bytes",
                     "requestBody":
                     {
                       "content":
@@ -1234,7 +1234,7 @@
                       {
                         "$ref": "#/components/parameters/minimum_gateway_protocol"
                       }],
-                    "description": "Read a regular file in the session workspace and encode its bytes as base64. The call returns 404 if the path does not name a regular file and 413 if the file exceeds 16 MiB."
+                    "description": "Read a regular file in the session root and encode its bytes as base64. The call returns 404 if the path does not name a regular file and 413 if the file exceeds 16 MiB."
                   },
                   "parameters": [
                     {
@@ -2729,74 +2729,83 @@
                     "summary": "Inspect session history",
                     "parameters": [
                       {
-                        "schema":
-                        {
-                          "type": "string",
-                          "default": "index",
-                          "enum": ["index","blocks","diagnosis","usage","council","events","full"]
-                        },
+                        "description": "The session view to read, with `index` as the default. `logs` reads the log files of the session.",
+                        "in": "query",
                         "name": "view",
-                        "description": "The session view to read, with `index` as the default.",
-                        "in": "query"
-                      },
-                      {
                         "schema":
                         {
-                          "minimum": 1,
-                          "type": "integer"
-                        },
-                        "name": "turn",
+                          "default": "index",
+                          "enum": ["index","blocks","diagnosis","usage","council","events","full","logs"],
+                          "type": "string"
+                        }
+                      },
+                      {
                         "description": "The one-based turn number to select.",
-                        "in": "query"
-                      },
-                      {
+                        "in": "query",
+                        "name": "turn",
                         "schema":
                         {
                           "minimum": 1,
                           "type": "integer"
-                        },
-                        "name": "iteration",
+                        }
+                      },
+                      {
                         "description": "The one-based iteration number to select.",
-                        "in": "query"
-                      },
-                      {
+                        "in": "query",
+                        "name": "iteration",
                         "schema":
                         {
                           "minimum": 1,
                           "type": "integer"
-                        },
-                        "name": "block",
-                        "description": "The one-based block number to select.",
-                        "in": "query"
+                        }
                       },
                       {
+                        "description": "The one-based block number to select.",
+                        "in": "query",
+                        "name": "block",
+                        "schema":
+                        {
+                          "minimum": 1,
+                          "type": "integer"
+                        }
+                      },
+                      {
+                        "description": "With `view=logs`, the log file to read, as the list gives its `log` name.",
+                        "in": "query",
+                        "name": "log",
+                        "schema":
+                        {
+                          "type": "string"
+                        }
+                      },
+                      {
+                        "description": "The number of rows to skip. With `log`, the number of bytes to skip.",
+                        "in": "query",
+                        "name": "offset",
                         "schema":
                         {
                           "minimum": 0,
                           "type": "integer"
-                        },
-                        "name": "offset",
-                        "description": "The number of rows to skip.",
-                        "in": "query"
+                        }
                       },
                       {
+                        "description": "The maximum number of rows to return. With `log`, the maximum number of bytes.",
+                        "in": "query",
+                        "name": "limit",
                         "schema":
                         {
                           "minimum": 1,
                           "type": "integer"
-                        },
-                        "name": "limit",
-                        "description": "The maximum number of rows to return.",
-                        "in": "query"
+                        }
                       },
                       {
+                        "description": "The words to find in place of reading the normal view rows.",
+                        "in": "query",
+                        "name": "search",
                         "schema":
                         {
                           "type": "string"
-                        },
-                        "name": "search",
-                        "description": "The words to find in place of reading the normal view rows.",
-                        "in": "query"
+                        }
                       },
                       {
                         "$ref": "#/components/parameters/client_protocol"
@@ -3085,7 +3094,7 @@
                           "type": "string"
                         },
                         "name": "include",
-                        "description": "Set to `resume` to include the workspace and the event cursor. A compatible older gateway can omit `resume`.",
+                        "description": "Set to `resume` to include the session root and the event cursor. A compatible older gateway can omit `resume`.",
                         "in": "query"
                       },
                       {
@@ -3094,7 +3103,7 @@
                       {
                         "$ref": "#/components/parameters/minimum_gateway_protocol"
                       }],
-                    "description": "Create a session in the specified workspace and optional group. Supply both `provider` and `model` to pin the model for the session. Reuse an `idempotency_key` of 1 to 200 characters to get the same session on retry. Omit `runtime_id` to use the workspace default. A new session emits `session.created`."
+                    "description": "Create a session in the specified root and optional group. Supply both `provider` and `model` to pin the model for the session. Reuse an `idempotency_key` of 1 to 200 characters to get the same session on retry. Omit `runtime_id` to use the default. A new session emits `session.created`."
                   },
                   "get":
                   {
@@ -3193,7 +3202,7 @@
                           "type": "string"
                         },
                         "name": "root",
-                        "description": "The project workspace path to filter by, or an empty string for sessions with no project.",
+                        "description": "The project root to filter by, or an empty string for sessions with no project.",
                         "in": "query"
                       },
                       {
@@ -3819,7 +3828,7 @@
                           "type": "string"
                         },
                         "name": "root",
-                        "description": "The project workspace path to filter by, or an empty string for sessions with no project.",
+                        "description": "The project root to filter by, or an empty string for sessions with no project.",
                         "in": "query"
                       },
                       {
@@ -3896,82 +3905,6 @@
                     "description": "Find sessions by title or transcript text. Omit the search text to list recent sessions. Use the returned `next_cursor` to continue."
                   }
                 },
-                "/v1/sessions/{sid}/workspace/root":
-                {
-                  "patch":
-                  {
-                    "x-vis-audience": "sdk",
-                    "operationId": "patch_v1_sessions_sid_workspace_root",
-                    "responses":
-                    {
-                      "426":
-                      {
-                        "$ref": "#/components/responses/incompatible_protocol"
-                      },
-                      "200":
-                      {
-                        "content":
-                        {
-                          "application/json":
-                          {
-                            "schema":
-                            {
-                              "$ref": "#/components/schemas/session_workspace"
-                            }
-                          }
-                        },
-                        "description": "The workspace with its new root."
-                      },
-                      "4XX":
-                      {
-                        "$ref": "#/components/responses/error"
-                      },
-                      "5XX":
-                      {
-                        "$ref": "#/components/responses/error"
-                      },
-                      "default":
-                      {
-                        "$ref": "#/components/responses/error"
-                      }
-                    },
-                    "tags": ["Workspace"],
-                    "summary": "Change the session workspace root",
-                    "requestBody":
-                    {
-                      "content":
-                      {
-                        "application/json":
-                        {
-                          "schema":
-                          {
-                            "$ref": "#/components/schemas/workspace_root"
-                          }
-                        }
-                      },
-                      "required": true
-                    },
-                    "parameters": [
-                      {
-                        "$ref": "#/components/parameters/client_protocol"
-                      },
-                      {
-                        "$ref": "#/components/parameters/minimum_gateway_protocol"
-                      }],
-                    "description": "Set the session workspace root to an existing directory. An invalid path returns 400."
-                  },
-                  "parameters": [
-                    {
-                      "schema":
-                      {
-                        "type": "string"
-                      },
-                      "name": "sid",
-                      "required": true,
-                      "description": "The session id.",
-                      "in": "path"
-                    }]
-                },
                 "/v1/sessions/{sid}/keybindings":
                 {
                   "parameters": [
@@ -4031,7 +3964,7 @@
                       {
                         "$ref": "#/components/parameters/minimum_gateway_protocol"
                       }],
-                    "description": "List the TUI key bindings from extensions active in the session workspace. The gateway loads Python extensions on first use and returns bindings in extension order, then declaration order."
+                    "description": "List the TUI key bindings from extensions active in the session root. The gateway loads Python extensions on first use and returns bindings in extension order, then declaration order."
                   }
                 },
                 "/v1/projects":
@@ -4096,7 +4029,7 @@
                       {
                         "$ref": "#/components/parameters/minimum_gateway_protocol"
                       }],
-                    "description": "Creates a project from a name and an optional colour, owner and workspace root. The new project holds no session. Answers 400 when `name` is blank."
+                    "description": "Creates a project from a name and an optional colour, owner and root. The new project holds no session. Answers 400 when `name` is blank."
                   },
                   "get":
                   {
@@ -4271,7 +4204,7 @@
                             }
                           }
                         },
-                        "description": "The workspace is unavailable or the file operation fails."
+                        "description": "The session root is unavailable or the file operation fails."
                       },
                       "4XX":
                       {
@@ -4287,7 +4220,7 @@
                       }
                     },
                     "tags": ["Files"],
-                    "summary": "Copy a workspace file",
+                    "summary": "Copy a file",
                     "requestBody":
                     {
                       "content":
@@ -4309,7 +4242,7 @@
                       {
                         "$ref": "#/components/parameters/minimum_gateway_protocol"
                       }],
-                    "description": "Copy a regular file to another path in the session workspace. The call replaces an existing destination file."
+                    "description": "Copy a regular file to another path in the session root. The call replaces an existing destination file."
                   },
                   "parameters": [
                     {
@@ -4754,7 +4687,7 @@
                       {
                         "$ref": "#/components/parameters/minimum_gateway_protocol"
                       }],
-                    "description": "Read a session\u2019s current metadata. Set `include=queued` to include its pending turns and queue pause state. Set `include=resume` to include the queue, the workspace and the event cursor. A compatible older gateway can omit `resume`."
+                    "description": "Read a session\u2019s current metadata. Set `include=queued` to include its pending turns and queue pause state. Set `include=resume` to include the queue, the session root and the event cursor. A compatible older gateway can omit `resume`."
                   }
                 },
                 "/v1/machines/order":
@@ -7568,7 +7501,7 @@
                       {
                         "$ref": "#/components/parameters/minimum_gateway_protocol"
                       }],
-                    "description": "Archive active sessions selected by workspace root, project ID, or session IDs. Use `loose` to select sessions outside groups. Sessions that are still working stay active. Set `dry_run` to preview without making changes."
+                    "description": "Archive active sessions selected by root, project ID, or session IDs. Use `loose` to select sessions outside groups. Sessions that are still working stay active. Set `dry_run` to preview without making changes."
                   }
                 },
                 "/v1/providers/{provider-id}/auth/poll":
@@ -9123,7 +9056,7 @@
                             }
                           }
                         },
-                        "description": "The workspace is unavailable or the file operation fails."
+                        "description": "The session root is unavailable or the file operation fails."
                       },
                       "4XX":
                       {
@@ -9139,7 +9072,7 @@
                       }
                     },
                     "tags": ["Files"],
-                    "summary": "Check whether a workspace path exists",
+                    "summary": "Check whether a path exists",
                     "requestBody":
                     {
                       "content":
@@ -9161,7 +9094,7 @@
                       {
                         "$ref": "#/components/parameters/minimum_gateway_protocol"
                       }],
-                    "description": "Check whether a path names an existing entry in the session workspace. The call returns 403 when a file access rule denies the path."
+                    "description": "Check whether a path names an existing entry in the session root. The call returns 403 when a file access rule denies the path."
                   },
                   "parameters": [
                     {
@@ -9302,7 +9235,7 @@
                       }
                     },
                     "tags": ["Files"],
-                    "summary": "Suggest files in a session workspace",
+                    "summary": "Suggest files in a session root",
                     "parameters": [
                       {
                         "schema":
@@ -9338,7 +9271,7 @@
                       {
                         "$ref": "#/components/parameters/minimum_gateway_protocol"
                       }],
-                    "description": "Find matching files in the session workspace. The gateway clamps the result count to 1 through 1,000. A session without a workspace returns 409."
+                    "description": "Find matching files in the session root. The gateway clamps the result count to 1 through 1,000. A session without a root returns 409."
                   }
                 },
                 "/v1/sessions/{sid}/turns/{tid}/attachments/{aid}/link":
@@ -12834,7 +12767,7 @@
                             }
                           }
                         },
-                        "description": "The attachment holds inline bytes or its workspace is unavailable."
+                        "description": "The attachment holds inline bytes or its session root is unavailable."
                       },
                       "4XX":
                       {
@@ -13011,7 +12944,7 @@
                       }
                     },
                     "tags": ["Projects"],
-                    "summary": "Get or create the project of a workspace root",
+                    "summary": "Get or create the project of a root",
                     "requestBody":
                     {
                       "content":
@@ -13033,7 +12966,7 @@
                       {
                         "$ref": "#/components/parameters/minimum_gateway_protocol"
                       }],
-                    "description": "Returns the project bound to the workspace root and creates the project when the root holds none. The call is idempotent, so two TUIs that start in the same folder reach one project. Answers 400 when `root` is blank."
+                    "description": "Returns the project bound to the root and creates the project when the root holds none. The call is idempotent, so two TUIs that start in the same folder reach one project. Answers 400 when `root` is blank."
                   }
                 },
                 "/v1/sessions/{sid}/bash/{bash-id}/input":
@@ -13301,7 +13234,7 @@
                       {
                         "$ref": "#/components/parameters/minimum_gateway_protocol"
                       }],
-                    "description": "Changes the fields the body names: name, colour, position, archived state and workspace root. A new `workspace_root` moves the project and its sessions to that folder; the call answers 400 when the folder is not a directory and 409 when another project already holds it. Answers 400 when the body names no field."
+                    "description": "Changes the fields the body names: name, colour, position, archived state and root. A new `root` moves the project and its sessions to that folder; the call answers 400 when the folder is not a directory and 409 when another project already holds it. Answers 400 when the body names no field."
                   },
                   "parameters": [
                     {
@@ -14360,7 +14293,7 @@
                             }
                           }
                         },
-                        "description": "The workspace is unavailable or the file operation fails."
+                        "description": "The session root is unavailable or the file operation fails."
                       },
                       "4XX":
                       {
@@ -14376,7 +14309,7 @@
                       }
                     },
                     "tags": ["Files"],
-                    "summary": "Create workspace directories",
+                    "summary": "Create directories",
                     "requestBody":
                     {
                       "content":
@@ -14398,7 +14331,7 @@
                       {
                         "$ref": "#/components/parameters/minimum_gateway_protocol"
                       }],
-                    "description": "Create a directory and any missing parent directories in the session workspace. If the directory already exists, the call makes no change."
+                    "description": "Create a directory and any missing parent directories in the session root. If the directory already exists, the call makes no change."
                   },
                   "parameters": [
                     {
@@ -15763,7 +15696,7 @@
                             }
                           }
                         },
-                        "description": "The workspace is unavailable or the file operation fails."
+                        "description": "The session root is unavailable or the file operation fails."
                       },
                       "4XX":
                       {
@@ -15779,7 +15712,7 @@
                       }
                     },
                     "tags": ["Files"],
-                    "summary": "List workspace directory entries",
+                    "summary": "List directory entries",
                     "requestBody":
                     {
                       "content":
@@ -15801,7 +15734,7 @@
                       {
                         "$ref": "#/components/parameters/minimum_gateway_protocol"
                       }],
-                    "description": "List the names of the direct entries in a directory in the session workspace. The call includes files and directories and does not sort the names."
+                    "description": "List the names of the direct entries in a directory in the session root. The call includes files and directories and does not sort the names."
                   },
                   "parameters": [
                     {
@@ -16511,68 +16444,6 @@
                     "description": "Preview a session-readable file as a text window, a base64 image, an audio or video link, or metadata for another binary file. A text window shows up to 400 lines; the call returns 413 for an image larger than 8 MiB."
                   }
                 },
-                "/v1/sessions/{sid}/workspace":
-                {
-                  "parameters": [
-                    {
-                      "schema":
-                      {
-                        "type": "string"
-                      },
-                      "name": "sid",
-                      "required": true,
-                      "description": "The session id.",
-                      "in": "path"
-                    }],
-                  "get":
-                  {
-                    "x-vis-audience": "sdk",
-                    "operationId": "get_v1_sessions_sid_workspace",
-                    "responses":
-                    {
-                      "426":
-                      {
-                        "$ref": "#/components/responses/incompatible_protocol"
-                      },
-                      "200":
-                      {
-                        "content":
-                        {
-                          "application/json":
-                          {
-                            "schema":
-                            {
-                              "$ref": "#/components/schemas/session_workspace"
-                            }
-                          }
-                        },
-                        "description": "The session workspace information."
-                      },
-                      "4XX":
-                      {
-                        "$ref": "#/components/responses/error"
-                      },
-                      "5XX":
-                      {
-                        "$ref": "#/components/responses/error"
-                      },
-                      "default":
-                      {
-                        "$ref": "#/components/responses/error"
-                      }
-                    },
-                    "tags": ["Workspace"],
-                    "summary": "Read the session workspace",
-                    "parameters": [
-                      {
-                        "$ref": "#/components/parameters/client_protocol"
-                      },
-                      {
-                        "$ref": "#/components/parameters/minimum_gateway_protocol"
-                      }],
-                    "description": "Read the workspace information for the session."
-                  }
-                },
                 "/v1/sessions/{sid}/slashes":
                 {
                   "parameters": [
@@ -16641,7 +16512,7 @@
                       {
                         "$ref": "#/components/parameters/minimum_gateway_protocol"
                       }],
-                    "description": "List slash commands for the selected client channel, including commands contributed by the session workspace\u2019s extensions. An unknown channel returns 400."
+                    "description": "List slash commands for the selected client channel, including commands contributed by the extensions of the session root. An unknown channel returns 400."
                   }
                 },
                 "/v1/systemone":
@@ -17021,7 +16892,7 @@
                             }
                           }
                         },
-                        "description": "The workspace is unavailable or the file operation fails."
+                        "description": "The session root is unavailable or the file operation fails."
                       },
                       "4XX":
                       {
@@ -17037,7 +16908,7 @@
                       }
                     },
                     "tags": ["Files"],
-                    "summary": "Read workspace file metadata",
+                    "summary": "Read file metadata",
                     "requestBody":
                     {
                       "content":
@@ -17059,7 +16930,7 @@
                       {
                         "$ref": "#/components/parameters/minimum_gateway_protocol"
                       }],
-                    "description": "Read the kind, size, and modification time of a file or directory in the session workspace. The call returns null if the path does not exist."
+                    "description": "Read the kind, size, and modification time of a file or directory in the session root. The call returns null if the path does not exist."
                   },
                   "parameters": [
                     {
@@ -17904,7 +17775,7 @@
                             }
                           }
                         },
-                        "description": "The workspace is unavailable or the file operation fails."
+                        "description": "The session root is unavailable or the file operation fails."
                       },
                       "4XX":
                       {
@@ -17920,7 +17791,7 @@
                       }
                     },
                     "tags": ["Files"],
-                    "summary": "Remove a workspace entry",
+                    "summary": "Remove an entry",
                     "requestBody":
                     {
                       "content":
@@ -17942,7 +17813,7 @@
                       {
                         "$ref": "#/components/parameters/minimum_gateway_protocol"
                       }],
-                    "description": "Remove a file or an empty directory in the session workspace. The response sets `value` to `true` if the call removes the entry, or to `false` if the path does not exist. The call returns 409 if it cannot remove the entry, such as a directory that is not empty."
+                    "description": "Remove a file or an empty directory in the session root. The response sets `value` to `true` if the call removes the entry, or to `false` if the path does not exist. The call returns 409 if it cannot remove the entry, such as a directory that is not empty."
                   },
                   "parameters": [
                     {
@@ -18108,7 +17979,7 @@
                           "type": "string"
                         },
                         "name": "root",
-                        "description": "The workspace root of a project, for a client that holds no project id.",
+                        "description": "The root of a project, for a client that holds no project id.",
                         "in": "query"
                       },
                       {
@@ -18218,68 +18089,6 @@
                         "$ref": "#/components/parameters/minimum_gateway_protocol"
                       }],
                     "description": "Returns the registered model that the immutable ref names: its revision and the state of its variants. A client reads this after an upload whose answer it lost, instead of retrying the mutation. Answers 404 for a ref that no model carries."
-                  }
-                },
-                "/v1/sessions/{sid}/workspace/branches":
-                {
-                  "parameters": [
-                    {
-                      "schema":
-                      {
-                        "type": "string"
-                      },
-                      "name": "sid",
-                      "required": true,
-                      "description": "The session id.",
-                      "in": "path"
-                    }],
-                  "get":
-                  {
-                    "x-vis-audience": "sdk",
-                    "operationId": "get_v1_sessions_sid_workspace_branches",
-                    "responses":
-                    {
-                      "426":
-                      {
-                        "$ref": "#/components/responses/incompatible_protocol"
-                      },
-                      "200":
-                      {
-                        "content":
-                        {
-                          "application/json":
-                          {
-                            "schema":
-                            {
-                              "$ref": "#/components/schemas/session_workspace_branches"
-                            }
-                          }
-                        },
-                        "description": "The current branch and the list of local branches."
-                      },
-                      "4XX":
-                      {
-                        "$ref": "#/components/responses/error"
-                      },
-                      "5XX":
-                      {
-                        "$ref": "#/components/responses/error"
-                      },
-                      "default":
-                      {
-                        "$ref": "#/components/responses/error"
-                      }
-                    },
-                    "tags": ["Workspace"],
-                    "summary": "List session workspace branches",
-                    "parameters": [
-                      {
-                        "$ref": "#/components/parameters/client_protocol"
-                      },
-                      {
-                        "$ref": "#/components/parameters/minimum_gateway_protocol"
-                      }],
-                    "description": "List local Git branches and the checked-out branch. A workspace without a Git repository returns an empty list. A session without a workspace returns 409."
                   }
                 },
                 "/v1/speech/jobs/{job-id}/audio":
@@ -19242,7 +19051,7 @@
                           "type": "string"
                         },
                         "name": "root",
-                        "description": "The destination workspace directory, which defaults to the group\u2019s project directory or the gateway workspace.",
+                        "description": "The destination root directory. It defaults to the project directory of the group or to the gateway directory.",
                         "in": "query"
                       },
                       {
@@ -19366,7 +19175,7 @@
                             }
                           }
                         },
-                        "description": "The workspace is unavailable or the file operation fails."
+                        "description": "The session root is unavailable or the file operation fails."
                       },
                       "4XX":
                       {
@@ -19382,7 +19191,7 @@
                       }
                     },
                     "tags": ["Files"],
-                    "summary": "Read workspace file text",
+                    "summary": "Read file text",
                     "requestBody":
                     {
                       "content":
@@ -19404,7 +19213,7 @@
                       {
                         "$ref": "#/components/parameters/minimum_gateway_protocol"
                       }],
-                    "description": "Read a regular file in the session workspace and decode its bytes with the requested character encoding. The default encoding is UTF-8. The call returns 404 if the path does not name a regular file and 413 if the file exceeds 16 MiB."
+                    "description": "Read a regular file in the session root and decode its bytes with the requested character encoding. The default encoding is UTF-8. The call returns 404 if the path does not name a regular file and 413 if the file exceeds 16 MiB."
                   },
                   "parameters": [
                     {
@@ -19992,82 +19801,6 @@
                     "description": "Read the session context that the model sees, with the archived context entries. The gateway restores the session runtime if necessary."
                   }
                 },
-                "/v1/sessions/{sid}/workspace/branch":
-                {
-                  "patch":
-                  {
-                    "x-vis-audience": "sdk",
-                    "operationId": "patch_v1_sessions_sid_workspace_branch",
-                    "responses":
-                    {
-                      "426":
-                      {
-                        "$ref": "#/components/responses/incompatible_protocol"
-                      },
-                      "200":
-                      {
-                        "content":
-                        {
-                          "application/json":
-                          {
-                            "schema":
-                            {
-                              "$ref": "#/components/schemas/session_workspace_branches"
-                            }
-                          }
-                        },
-                        "description": "The checked-out branch and the list of local branches."
-                      },
-                      "4XX":
-                      {
-                        "$ref": "#/components/responses/error"
-                      },
-                      "5XX":
-                      {
-                        "$ref": "#/components/responses/error"
-                      },
-                      "default":
-                      {
-                        "$ref": "#/components/responses/error"
-                      }
-                    },
-                    "tags": ["Workspace"],
-                    "summary": "Switch the session workspace branch",
-                    "requestBody":
-                    {
-                      "content":
-                      {
-                        "application/json":
-                        {
-                          "schema":
-                          {
-                            "$ref": "#/components/schemas/session_workspace_branch_request"
-                          }
-                        }
-                      },
-                      "required": true
-                    },
-                    "parameters": [
-                      {
-                        "$ref": "#/components/parameters/client_protocol"
-                      },
-                      {
-                        "$ref": "#/components/parameters/minimum_gateway_protocol"
-                      }],
-                    "description": "Check out a local branch in the session workspace. A working or archived session returns 409. A branch switch that Git refuses, such as a switch blocked by local changes, also returns 409."
-                  },
-                  "parameters": [
-                    {
-                      "schema":
-                      {
-                        "type": "string"
-                      },
-                      "name": "sid",
-                      "required": true,
-                      "description": "The session id.",
-                      "in": "path"
-                    }]
-                },
                 "/v1/sessions/{sid}/fs/file/content":
                 {
                   "parameters": [
@@ -20444,7 +20177,7 @@
                             }
                           }
                         },
-                        "description": "The new model pin and the workspace default."
+                        "description": "The new model pin and the default."
                       },
                       "4XX":
                       {
@@ -20482,7 +20215,7 @@
                       {
                         "$ref": "#/components/parameters/minimum_gateway_protocol"
                       }],
-                    "description": "Pin the session to a provider and model, or clear the pin to use the workspace default. An unknown provider returns 400. An archived session returns 409."
+                    "description": "Pin the session to a provider and model, or clear the pin to use the default. An unknown provider returns 400. An archived session returns 409."
                   },
                   "parameters": [
                     {
@@ -20541,7 +20274,7 @@
                       {
                         "$ref": "#/components/parameters/minimum_gateway_protocol"
                       }],
-                    "description": "Read the pinned provider and model, and the workspace default that applies without a pin."
+                    "description": "Read the pinned provider and model, and the default that applies without a pin."
                   }
                 },
                 "/v1/apps/{view-id}/state":
@@ -21272,6 +21005,206 @@
                       "required": true,
                       "description": "The extension that owns the state.",
                       "in": "path"
+                    }]
+                },
+                "/v1/sessions/{sid}/vc":
+                {
+                  "get":
+                  {
+                    "description": "Answer at once from the version-control cache of the session root. This request never waits for a version-control process. A cold cache answers computing: true with a null state and starts a status read in the background. The session then gets a session.vc event when the state changes. Sessions on the same root share one cache. A session without a root returns 409.",
+                    "operationId": "get_v1_sessions_sid_vc",
+                    "parameters": [
+                      {
+                        "$ref": "#/components/parameters/client_protocol"
+                      },
+                      {
+                        "$ref": "#/components/parameters/minimum_gateway_protocol"
+                      }],
+                    "responses":
+                    {
+                      "200":
+                      {
+                        "content":
+                        {
+                          "application/json":
+                          {
+                            "schema":
+                            {
+                              "$ref": "#/components/schemas/session_vc"
+                            }
+                          }
+                        },
+                        "description": "The cached version-control state."
+                      },
+                      "426":
+                      {
+                        "$ref": "#/components/responses/incompatible_protocol"
+                      },
+                      "4XX":
+                      {
+                        "$ref": "#/components/responses/error"
+                      },
+                      "5XX":
+                      {
+                        "$ref": "#/components/responses/error"
+                      },
+                      "default":
+                      {
+                        "$ref": "#/components/responses/error"
+                      }
+                    },
+                    "summary": "Read the cached version-control state of the session",
+                    "tags": ["Version control"],
+                    "x-vis-audience": "sdk"
+                  },
+                  "parameters": [
+                    {
+                      "description": "The session id.",
+                      "in": "path",
+                      "name": "sid",
+                      "required": true,
+                      "schema":
+                      {
+                        "type": "string"
+                      }
+                    }]
+                },
+                "/v1/sessions/{sid}/vc/branch":
+                {
+                  "parameters": [
+                    {
+                      "description": "The session id.",
+                      "in": "path",
+                      "name": "sid",
+                      "required": true,
+                      "schema":
+                      {
+                        "type": "string"
+                      }
+                    }],
+                  "patch":
+                  {
+                    "description": "Check out a local branch in the session root. A working or archived session returns 409. A branch switch that Git refuses, such as a switch blocked by local changes, also returns 409.",
+                    "operationId": "patch_v1_sessions_sid_vc_branch",
+                    "parameters": [
+                      {
+                        "$ref": "#/components/parameters/client_protocol"
+                      },
+                      {
+                        "$ref": "#/components/parameters/minimum_gateway_protocol"
+                      }],
+                    "requestBody":
+                    {
+                      "content":
+                      {
+                        "application/json":
+                        {
+                          "schema":
+                          {
+                            "$ref": "#/components/schemas/session_vc_branch_request"
+                          }
+                        }
+                      },
+                      "required": true
+                    },
+                    "responses":
+                    {
+                      "200":
+                      {
+                        "content":
+                        {
+                          "application/json":
+                          {
+                            "schema":
+                            {
+                              "$ref": "#/components/schemas/session_vc_branches"
+                            }
+                          }
+                        },
+                        "description": "The checked-out branch and the list of local branches."
+                      },
+                      "426":
+                      {
+                        "$ref": "#/components/responses/incompatible_protocol"
+                      },
+                      "4XX":
+                      {
+                        "$ref": "#/components/responses/error"
+                      },
+                      "5XX":
+                      {
+                        "$ref": "#/components/responses/error"
+                      },
+                      "default":
+                      {
+                        "$ref": "#/components/responses/error"
+                      }
+                    },
+                    "summary": "Switch the session branch",
+                    "tags": ["Version control"],
+                    "x-vis-audience": "sdk"
+                  }
+                },
+                "/v1/sessions/{sid}/vc/branches":
+                {
+                  "get":
+                  {
+                    "description": "List local Git branches and the checked-out branch. A root without a Git repository returns an empty list. A session without a root returns 409.",
+                    "operationId": "get_v1_sessions_sid_vc_branches",
+                    "parameters": [
+                      {
+                        "$ref": "#/components/parameters/client_protocol"
+                      },
+                      {
+                        "$ref": "#/components/parameters/minimum_gateway_protocol"
+                      }],
+                    "responses":
+                    {
+                      "200":
+                      {
+                        "content":
+                        {
+                          "application/json":
+                          {
+                            "schema":
+                            {
+                              "$ref": "#/components/schemas/session_vc_branches"
+                            }
+                          }
+                        },
+                        "description": "The current branch and the list of local branches."
+                      },
+                      "426":
+                      {
+                        "$ref": "#/components/responses/incompatible_protocol"
+                      },
+                      "4XX":
+                      {
+                        "$ref": "#/components/responses/error"
+                      },
+                      "5XX":
+                      {
+                        "$ref": "#/components/responses/error"
+                      },
+                      "default":
+                      {
+                        "$ref": "#/components/responses/error"
+                      }
+                    },
+                    "summary": "List session branches",
+                    "tags": ["Version control"],
+                    "x-vis-audience": "sdk"
+                  },
+                  "parameters": [
+                    {
+                      "description": "The session id.",
+                      "in": "path",
+                      "name": "sid",
+                      "required": true,
+                      "schema":
+                      {
+                        "type": "string"
+                      }
                     }]
                 }
               },
@@ -23623,18 +23556,6 @@
                   {
                     "$ref": "#/components/schemas/schema.automations/$defs/run"
                   },
-                  "workspace_root":
-                  {
-                    "properties":
-                    {
-                      "path":
-                      {
-                        "type": "string"
-                      }
-                    },
-                    "required": ["path"],
-                    "type": "object"
-                  },
                   "sdk_fs_bytes":
                   {
                     "properties":
@@ -23725,7 +23646,7 @@
                       "runtime_id":
                       {
                         "$ref": "#/components/schemas/schema.runtime/$defs/runtime_id",
-                        "description": "Select an installed runtime for the lifetime of the session. Omit this field to use the workspace default. A retry with the same idempotency key keeps the first selection. Send this field when the gateway reports `session_runtime_selection: true`."
+                        "description": "Select an installed runtime for the lifetime of the session. Omit this field to use the default. A retry with the same idempotency key keeps the first selection. Send this field when the gateway reports `session_runtime_selection: true`."
                       }
                     },
                     "anyOf": [
@@ -23945,20 +23866,6 @@
                   "agent_records":
                   {
                     "$ref": "#/components/schemas/schema.agents/$defs/records"
-                  },
-                  "session_workspace_branch_request":
-                  {
-                    "properties":
-                    {
-                      "branch":
-                      {
-                        "minLength": 1,
-                        "type": "string",
-                        "description": "Local branch to check out in the session workspace."
-                      }
-                    },
-                    "required": ["branch"],
-                    "type": "object"
                   },
                   "schema.agents":
                   {
@@ -24691,7 +24598,7 @@
                             "$ref": "#/components/schemas/schema.agents/$defs/file_rules"
                           }
                         },
-                        "$comment": "A subagent file grant. Each rule is a path or a glob, absolute, ~ or relative to the parent's workspace root. Rules also cover files that do not exist yet. deny wins over read_only, and read_only wins over write. With write rules, the child writes only there. An empty or missing list adds no rules.",
+                        "$comment": "A subagent file grant. Each rule is a path or a glob, absolute, ~ or relative to the parent's session root. Rules also cover files that do not exist yet. deny wins over read_only, and read_only wins over write. With write rules, the child writes only there. An empty or missing list adds no rules.",
                         "type": "object",
                         "additionalProperties": false
                       },
@@ -25459,3 +25366,78 @@
                             "minItems": 1,
                             "items":
                             {
+                              "$ref": "#/components/schemas/schema.automations/$defs/trigger"
+                            },
+                            "type": "array"
+                          },
+                          "target":
+                          {
+                            "$ref": "#/components/schemas/schema.automations/$defs/target"
+                          },
+                          "created_at":
+                          {
+                            "$ref": "#/components/schemas/schema.automations/$defs/timestamp"
+                          },
+                          "webhook":
+                          {
+                            "anyOf": [
+                              {
+                                "$ref": "#/components/schemas/schema.automations/$defs/webhook_endpoint"
+                              },
+                              {
+                                "type": "null"
+                              }]
+                          },
+                          "secrets":
+                          {
+                            "$ref": "#/components/schemas/schema.automations/$defs/secrets_state"
+                          }
+                        },
+                        "required": ["id","name","enabled","triggers","prompt","target","delivery","model","deliver_only","created_at","updated_at","next_run_at","webhook","secrets","owner","last_run"],
+                        "type": "object",
+                        "additionalProperties": false
+                      },
+                      "run_list":
+                      {
+                        "properties":
+                        {
+                          "runs":
+                          {
+                            "items":
+                            {
+                              "$ref": "#/components/schemas/schema.automations/$defs/run"
+                            },
+                            "type": "array"
+                          }
+                        },
+                        "required": ["runs"],
+                        "type": "object",
+                        "additionalProperties": false
+                      },
+                      "webhook_trigger":
+                      {
+                        "properties":
+                        {
+                          "filters":
+                          {
+                            "maxItems": 16,
+                            "items":
+                            {
+                              "$ref": "#/components/schemas/schema.automations/$defs/webhook_filter"
+                            },
+                            "type": "array"
+                          },
+                          "signature":
+                          {
+                            "enum": ["github","standard","generic","token"]
+                          },
+                          "events":
+                          {
+                            "maxItems": 32,
+                            "items":
+                            {
+                              "minLength": 1,
+                              "maxLength": 128,
+                              "type": "string"
+                            },
+                            "type": "array",

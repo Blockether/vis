@@ -79,7 +79,7 @@ describe('what a project header names', () => {
   ])(
     'shows $name as $shown and never prints its folder',
     async ({ name, root, shown }) => {
-      const session = listSession({ id: 'project-row', workspace: { root } });
+      const session = listSession({ id: 'project-row', root });
       const view = renderSessionsScreen({
         machines: [
           {
@@ -136,7 +136,7 @@ describe('a fleet far deeper than one window', () => {
         listSession({
           id: `${prefix}-${index}`,
           title: `${prefix} ${index}`,
-          workspace: { root: `/Users/dev/${prefix}-p${Math.floor(index / perProject)}` },
+          root: `/Users/dev/${prefix}-p${Math.floor(index / perProject)}`,
           modified_at: new Date(Date.UTC(2024, 4, 1, 0, 0, count - index)).toISOString(),
         }),
       );
@@ -177,7 +177,7 @@ describe('the live count on a project band', () => {
       machines: [
         {
           sessions: [
-            listSession({ title: 'Another project', workspace: { root: '/Users/dev/other' } }),
+            listSession({ title: 'Another project', root: '/Users/dev/other' }),
             ...Array.from({ length: 120 }, (_, index) =>
               listSession({ id: `quiet-${index}`, title: `Quiet ${index}` }),
             ),

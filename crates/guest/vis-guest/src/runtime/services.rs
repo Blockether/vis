@@ -93,7 +93,7 @@ pub fn grep_binding() -> ToolBinding {
             "parameters".into(),
             json!([{"name":"spec","kind":"var_keyword","required":false}]),
         )]),
-        summary: "Search workspace text.".into(),
+        summary: "Search text in the session root.".into(),
         public_contract: None,
     }
 }

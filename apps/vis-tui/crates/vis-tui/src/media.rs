@@ -356,10 +356,10 @@ pub async fn open_staged_row(row: Value) -> Option<tempfile::TempDir> {
 }
 
 /// The returned file belongs to the caller. Keep it until playback or the TUI ends.
-pub async fn open_media(workspace: &std::path::Path, node: &Value, before: bool) -> OpenMedia {
+pub async fn open_media(root: &std::path::Path, node: &Value, before: bool) -> OpenMedia {
     let source = if before { &node["before"] } else { node };
     if let Some(url) = source["url"].as_str() {
-        return if external_opener::open(workspace, url, false).await.is_ok() {
+        return if external_opener::open(root, url, false).await.is_ok() {
             OpenMedia::Url(url.into())
         } else {
             OpenMedia::Failed

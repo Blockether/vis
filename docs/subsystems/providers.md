@@ -310,13 +310,13 @@ runtime tools, the gateway can also check a `pcctx-v1` digest and fixed-prefix
 weight from stores written by earlier Vis versions. The same schema and
 identity guards apply. The recorded cases cover four prefixes: no tools, one
 tool, two tools, and the reverse of the two-tool list. If the route,
-credential, workspace key, tool shape, standing context, or stable prefix
+credential, root cache key, tool shape, standing context, or stable prefix
 changes, use fresh history. Other source namespaces remain cold. The gateway
 uses `pcctx-rust-v1` when it saves a new checkpoint.
 
 `carries_the_pinned_writer_row_only_for_an_exact_request` reads a recorded
 checkpoint frame with a synthetic completed turn. The test confirms reuse of
-the saved prefix and rejects a different key, origin, workspace key, or tool
+the saved prefix and rejects a different key, origin, root cache key, or tool
 description. This is not a full HTTP turn recording or a live cache hit.
 
 `tools/e2e/prompt-cache.py` uses a local Messages server and a staged runtime.
@@ -350,7 +350,7 @@ Vis home. It returns the driver, `Services.routing`, and `Services.providers`.
 Translate `Config::providers()` into `ProviderConfig` at the native join. Pass
 trusted `OAuthClient` entries at runtime; do not persist client secrets in the
 config. Pass `HostHooks` to save config changes, persist session pins, publish
-model changes, read workspace defaults, and use the owning SDK view vault.
+model changes, read the model defaults of the session root, and use the owning SDK view vault.
 Missing persistence hooks reject writes. Use the `ws` feature to enable the
 native WebSocket port. Set the observer to connect retry and fallback notices to
 the turn journal.
@@ -568,16 +568,16 @@ or use its registered sign-in in the TUI first, as applicable.
 | OpenCode Go | `probe_provider opencode-go` |
 
 After sign-in, select a model that the account can use. The next commands
-can call the live model and incur a charge. Use a disposable workspace and
+can call the live model and incur a charge. Use a disposable folder as the session root and
 pass a listed model name as `model`. Repeat the last GET until the turn ends.
 Check the trace for the provider and model that answered.
 
 ```sh
 probe_api PATCH v1/router --json "$(jq -nc --arg p "$id" --arg m "$model" \
   '{provider:$p,model:$m}')"
-mkdir -p "$VIS_PROBE_HOME/probe-workspace"
+mkdir -p "$VIS_PROBE_HOME/probe-root"
 sid=$(probe_api POST v1/sessions --json "$(jq -nc \
-  --arg w "$VIS_PROBE_HOME/probe-workspace" '{channel:"tui",root:$w,runtime_id:"python"}')" | jq -er .id)
+  --arg w "$VIS_PROBE_HOME/probe-root" '{channel:"tui",root:$w,runtime_id:"python"}')" | jq -er .id)
 tid=$(probe_api POST "v1/sessions/$sid/turns" \
   --json '{"request":"Reply with one word: ready."}' | jq -er .turn_id)
 probe_api GET "v1/sessions/$sid/turns/$tid"

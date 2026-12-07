@@ -12,8 +12,8 @@ shift
 themes=("${@:-dark}")
 cd -- "$app"
 
-# name world scenario workspace
-# The worlds record /private/tmp workspaces. On Linux, CI makes /private/tmp.
+# name world scenario root
+# The worlds record roots in /private/tmp. On Linux, CI makes /private/tmp.
 scenes=(
   "mouse keys-mouse-queue keys-mouse-queue /private/tmp/tuidiff-keys-direct/queue"
   "direct keys-queue-direct keys-queue-direct /private/tmp/tuidiff-keys-direct/queue"
@@ -35,12 +35,12 @@ failed() {
 
 for theme in "${themes[@]}"; do
   for scene in "${scenes[@]}"; do
-    read -r name world scenario workspace <<<"$scene"
+    read -r name world scenario root <<<"$scene"
     dir="$out/$theme/$name"
     # A replay log from an earlier run names an old port.
     rm -rf -- "$dir"
     TUIDIFF_WORLD="e2e/worlds/$world.json" TUIDIFF_SCENARIO="e2e/scenarios/$scenario.tuid" \
-      TUIDIFF_WORKSPACE="$workspace" ./e2e/candidate.sh session "$theme" "$dir" >/dev/null ||
+      TUIDIFF_WORKSPACE="$root" ./e2e/candidate.sh session "$theme" "$dir" >/dev/null ||
       failed "$dir"
   done
   for scene in turn-stop turn-ctrl-c turn-queued; do

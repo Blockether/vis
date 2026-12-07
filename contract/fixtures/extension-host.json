@@ -6,7 +6,7 @@
     },
     {"definition": "load_reply", "value": {"value": true}},
     {"definition": "callback_request", "value": {"op": "callback", "version": 1, "id": "hooks/remember", "payload": {"op": "evaluate", "args": ["code"], "result": 2}}},
-    {"definition": "callback_request", "value": {"op": "callback", "version": 1, "id": "slash_commands/greet", "payload": {"args": ["Ada"], "raw": "/greet Ada", "channel": "tui", "session_id": "example", "workspace_root": "/workspace", "project_root": "/workspace"}}},
+    {"definition": "callback_request", "value": {"op": "callback", "version": 1, "id": "slash_commands/greet", "payload": {"args": ["Ada"], "raw": "/greet Ada", "channel": "tui", "session_id": "example", "session_root": "/project", "project_root": "/project"}}},
     {
       "definition": "call_request",
       "value": {"op": "call", "id": "greet", "args": ["Ada"], "options": {"punctuation": "!"}}

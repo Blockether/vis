@@ -282,8 +282,8 @@ pub trait SessionHost {
             } else {
                 Err(ApiError::new(
                     503,
-                    "workspace-unavailable",
-                    "Session workspace is unavailable.",
+                    "root-unavailable",
+                    "Session root is unavailable.",
                 ))
             }
         })
@@ -294,8 +294,8 @@ pub trait SessionHost {
         Box::pin(async {
             Err(ApiError::new(
                 503,
-                "workspace-unavailable",
-                "Session workspace is unavailable.",
+                "root-unavailable",
+                "Session root is unavailable.",
             ))
         })
     }
@@ -742,7 +742,7 @@ pub trait SettingHost {
     ) -> ApiFuture<'a, ()> {
         Box::pin(async move {
             // Without a canonical path adapter, refuse a changed project grant.
-            if ["workspace", "jail"]
+            if ["filesystem", "jail"]
                 .iter()
                 .any(|key| host[*key] != desired[*key])
             {

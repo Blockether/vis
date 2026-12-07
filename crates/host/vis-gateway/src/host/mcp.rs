@@ -141,11 +141,7 @@ impl Host {
                 Tier::State
             }
             SettingOwner::Project(id) => {
-                paths.root = self
-                    .store
-                    .project_get(id)
-                    .await?
-                    .and_then(|p| p.workspace_root);
+                paths.root = self.store.project_get(id).await?.and_then(|p| p.root);
                 Tier::Overlay
             }
             _ => return Err(config_error()),
@@ -371,11 +367,9 @@ impl mcp::Host for Host {
             {
                 let mut paths = self.configuration.paths.clone();
                 paths.root = match owner {
-                    SettingOwner::Project(id) => self
-                        .store
-                        .project_get(id)
-                        .await?
-                        .and_then(|p| p.workspace_root),
+                    SettingOwner::Project(id) => {
+                        self.store.project_get(id).await?.and_then(|p| p.root)
+                    }
                     SettingOwner::Session(id) => {
                         self.store.session_get(id).await?.and_then(|f| f.root)
                     }

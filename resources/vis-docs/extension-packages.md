@@ -24,7 +24,7 @@ checkout, pin a release for your team, or install a tool for every project.
   explains what Vis reports and how to turn it off.
 - **Settings show a switch for a skill that your extension always needs.** [Leave the skill out of
   settings](#leave-a-skill-out-of-settings).
-- **Your workspace holds several repositories, each with its own extensions.** [Load extensions
+- **Your project folder holds several repositories, each with its own extensions.** [Load extensions
   from nested projects](#load-extensions-from-nested-projects).
 
 For your first tool, start with [Extending Vis](extending.md). If you already have a uv package,
@@ -214,7 +214,7 @@ restore the folder named in the error or change `source`, then sync again.
 ## Load extensions from nested projects
 
 Vis does not search nested repositories' `<repository>/.vis/extensions/` directories. To load those
-extensions in the workspace, add glob sources to its `vis.yml`:
+extensions in the parent folder, add glob sources to its `vis.yml`:
 
 ```yaml
 extensions:
@@ -234,8 +234,8 @@ ignores these entries. Later matches replace earlier loose files with the same r
 One failed file does not prevent other files from loading.
 
 [`context.project_root()`](extension-api.md#project-root) returns the nearest ancestor of the entry
-file with a `.vis` directory. Here, that is `repositories/<name>`, whether the session opens the
-workspace or the repository. For an active nested extension, the session's project rules list that
+file with a `.vis` directory. Here, that is `repositories/<name>`, whether the session root is the
+parent folder or the repository. For an active nested extension, the session's project rules list that
 project's `AGENTS.md` or `CLAUDE.md`. The model reads the file before it uses the project's tools
 or works there. Vis does not copy the file into every request.
 

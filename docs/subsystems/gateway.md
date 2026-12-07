@@ -50,7 +50,7 @@ A port is a trait in `vis-core::ports` that a host implements. Ports return fact
 | `Store` | sessions, turns, events, settings, blobs | SQLite on a thread |
 | `Http` | outbound request with a streamed body | hyper + rustls |
 | `Guest` | run a block, guest RPC, checkpoints | worker processes |
-| `Files`, `Processes` | workspace files, shell Tasks | std + jail |
+| `Files`, `Processes` | session files, shell Tasks | std + jail |
 | `Secrets` | tokens, keychain | files, OS keychain |
 | `Inference` | speech and decision engine operations | `vis-inference-native` or absent |
 

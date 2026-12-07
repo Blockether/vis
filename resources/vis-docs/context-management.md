@@ -59,7 +59,7 @@ its dependencies, preconditions, and tests first.
 
 With `py3`, the model can search, read, edit, and test in one Python block. Only printed output
 reaches the model. The other results stay in variables. Before each block, Vis rebuilds `session`
-with the latest turn, workspace roots, budget, and extension context.
+with the latest turn, filesystem roots, budget, and extension context.
 
 ### Discovery instead of catalogs
 

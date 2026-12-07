@@ -68,7 +68,7 @@ describe('extension reload', () => {
     const client = new GatewayClient(conn);
 
     await expect(
-      client.reloadExtensions({ scope: 'project', target_id: 'p', label: 'Workspace' }),
+      client.reloadExtensions({ scope: 'project', target_id: 'p', label: 'Notes' }),
     ).resolves.toEqual({ loaded: 2, failed: 1 });
     await client.reloadExtensions();
 
@@ -105,7 +105,7 @@ describe('extension reload', () => {
 
     expect((await client.router()).map((row) => row.id)).toEqual(['anthropic']);
     fleet = ['anthropic', 'token-provider'];
-    await client.reloadExtensions({ scope: 'project', target_id: 'p', label: 'Workspace' });
+    await client.reloadExtensions({ scope: 'project', target_id: 'p', label: 'Notes' });
     // The old rows still paint while the read runs, but they are not fresh.
     expect(client.cachedRouter()?.map((row) => row.id)).toEqual(['anthropic']);
     expect(client.isRouterFresh()).toBe(false);

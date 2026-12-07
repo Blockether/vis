@@ -141,22 +141,22 @@ describe('identityPatch', () => {
 
 describe('groupByWorkDir', () => {
   // Regression, issue #session-list-work-dir: project names used to split one working directory into separate groups.
-  it('groups sessions by workspace root even when their project names differ', () => {
+  it('groups sessions by session root even when their project names differ', () => {
     const rows = [
       session('a', {
         project_name: 'first-name',
         modified_at: '2024-05-01T10:00:00Z',
-        workspace: { root: '/Users/me/vis' },
+        root: '/Users/me/vis',
       }),
       session('b', {
         project_name: 'second-name',
         modified_at: '2024-04-01T10:00:00Z',
-        workspace: { root: '/Users/me/vis' },
+        root: '/Users/me/vis',
       }),
       session('c', {
         project_name: 'other',
         modified_at: '2024-03-01T10:00:00Z',
-        workspace: { root: '/Users/me/other' },
+        root: '/Users/me/other',
       }),
     ];
 
@@ -176,11 +176,11 @@ describe('groupByWorkDir', () => {
   it('orders fallback projects by root regardless of arrival order', () => {
     const old = session('old', {
       modified_at: '2024-01-01T00:00:00Z',
-      workspace: { root: '/Users/me/old' },
+      root: '/Users/me/old',
     });
     const fresh = session('fresh', {
       modified_at: '2024-06-01T00:00:00Z',
-      workspace: { root: '/Users/me/fresh' },
+      root: '/Users/me/fresh',
     });
 
     expect(roots([old, fresh])).toEqual(['/Users/me/fresh', '/Users/me/old']);
@@ -194,8 +194,8 @@ describe('projectLabel', () => {
   // moved. A name the whole group does not agree on is not the project's name — the folder is.
   it('uses a name only when every session in the group agrees on it', () => {
     const rows = [
-      session('a', { project_name: 'first-name', workspace: { root: '/Users/me/vis' } }),
-      session('b', { project_name: 'second-name', workspace: { root: '/Users/me/vis' } }),
+      session('a', { project_name: 'first-name', root: '/Users/me/vis' }),
+      session('b', { project_name: 'second-name', root: '/Users/me/vis' }),
     ];
 
     expect(projectLabel(rows)).toBe('vis');
@@ -204,7 +204,7 @@ describe('projectLabel', () => {
   });
 
   it('names an unnamed group after its folder, and a rootless one at all', () => {
-    expect(projectLabel([session('a', { workspace: { root: '/Users/me/vis' } })])).toBe('vis');
+    expect(projectLabel([session('a', { root: '/Users/me/vis' })])).toBe('vis');
     expect(projectLabel([session('a')])).toBe('No project');
     expect(projectLabel([])).toBe('No project');
   });
@@ -440,7 +440,7 @@ describe('sessionOrder', () => {
 describe('projectGroups', () => {
   const rows = (extra: Array<Partial<Session>>) =>
     extra.map((fields, index) =>
-      session(String.fromCharCode(97 + index), { workspace: { root: '/repo/a' }, ...fields }),
+      session(String.fromCharCode(97 + index), { root: '/repo/a', ...fields }),
     );
 
   it('claims the project id when every row of a group agrees on it', () => {
@@ -529,7 +529,7 @@ describe('projectGroups', () => {
       live_count: 0,
       awaiting_count: 0,
     };
-    const local = session('d', { workspace: { root: '/local/x' } });
+    const local = session('d', { root: '/local/x' });
     const groups = projectGroups(overview, [local]);
     expect(groups.map((group) => group.root)).toEqual(['/repo/a', '/local/x']);
     expect(groups[1]?.tally).toEqual({ count: 1, live: 0, awaiting: 0, unread: 0, stopped: 0 });
@@ -585,8 +585,8 @@ describe('machineTally', () => {
   };
 
   const window = () => [
-    session('s1', { live: true, workspace: { root: '/repo/a' } }),
-    session('s2', { workspace: { root: '/repo/a' } }),
+    session('s1', { live: true, root: '/repo/a' }),
+    session('s2', { root: '/repo/a' }),
   ];
 
   it('says what the GATEWAY holds, not what this device has paged in', () => {
@@ -629,20 +629,20 @@ describe('the NEW a header counts', () => {
       ...counted,
     };
   };
-  const inA = { root: '/repo/a' };
+  const inA = '/repo/a';
   // The window after a wake: the two sessions it runs on top, one of them unread, and one
   // unread conversation left under them. The gateway counts a third the wake pushed out.
   const woken = (): Session[] => [
-    session('w1', { live: true, running_request_kind: 'council', workspace: inA }),
+    session('w1', { live: true, running_request_kind: 'council', root: inA }),
     session('w2', {
       live: true,
       running_request_kind: 'council',
       answer_count: 2,
       is_unread: true,
       unread_answers: 1,
-      workspace: inA,
+      root: inA,
     }),
-    session('n1', { answer_count: 4, is_unread: true, unread_answers: 1, workspace: inA }),
+    session('n1', { answer_count: 4, is_unread: true, unread_answers: 1, root: inA }),
   ];
   const isUnread = (row: Session) => unreadTurnCount(row) > 0;
   const held = (rows: Session[], overview: GatewayOverview): FleetMachine => ({
@@ -691,7 +691,7 @@ describe('the NEW a header counts', () => {
 // Regression, user report (paraphrased: STOPPED is missing from the group and project
 // headers): a header counted a stopped conversation as NEW.
 describe('the STOPPED a header counts', () => {
-  const inA = { root: '/repo/a' };
+  const inA = '/repo/a';
   const overviewOf = (stopped?: number): GatewayOverview => {
     const counted = stopped === undefined ? {} : { stopped_count: stopped };
     return {
@@ -724,9 +724,9 @@ describe('the STOPPED a header counts', () => {
       is_unread: true,
       unread_answers: 1,
       was_interrupted: true,
-      workspace: inA,
+      root: inA,
     }),
-    session('n1', { answer_count: 4, is_unread: true, unread_answers: 1, workspace: inA }),
+    session('n1', { answer_count: 4, is_unread: true, unread_answers: 1, root: inA }),
   ];
   const isUnread = (row: Session) => unreadTurnCount(row) > 0;
 
@@ -802,7 +802,7 @@ describe('a row that names its project', () => {
     const stray = session('s1', {
       project_id: 'p-vis',
       project_name: 'vis',
-      workspace: { root: '/Users/me/vis/apps/vis-companion' },
+      root: '/Users/me/vis/apps/vis-companion',
     });
     const groups = projectGroups(overview, [stray]);
 
@@ -813,7 +813,7 @@ describe('a row that names its project', () => {
   it('still falls back to its path when it claims nothing the overview counts', () => {
     const elsewhere = session('s2', {
       project_id: 'p-gone',
-      workspace: { root: '/Users/me/other' },
+      root: '/Users/me/other',
     });
     const groups = projectGroups(overview, [elsewhere]);
 
@@ -825,7 +825,7 @@ describe('a row that names its project', () => {
   // group may still appear — but it must not wear the counted project's name.
   it('never gives a leftover group the counted project name', () => {
     const groups = projectGroups(overview, [
-      session('s3', { project_name: 'vis', workspace: { root: '/Users/me/vis-sandbox' } }),
+      session('s3', { project_name: 'vis', root: '/Users/me/vis-sandbox' }),
     ]);
 
     expect(groups.map((group) => [group.root, group.label])).toEqual([
@@ -842,7 +842,7 @@ describe('a row that names its project', () => {
       projects: overview.projects.map((project) => ({ ...project, name: project.root })),
     };
     const groups = projectGroups(legacy, [
-      session('s5', { project_name: '~/vis-sandbox', workspace: { root: '/Users/me/vis-sandbox' } }),
+      session('s5', { project_name: '~/vis-sandbox', root: '/Users/me/vis-sandbox' }),
     ]);
 
     expect(groups.map((group) => group.label)).toEqual(['vis', 'vis-sandbox']);
@@ -854,12 +854,12 @@ describe('a row that names its project', () => {
 });
 
 // Regression, duplicate project header: the gateway files EVERY session under its
-// workspace `root` (`state/session-project-root`). A second rule on this device
+// session `root` (`state/session-project-root`). A second rule on this device
 // gave one project two headers.
 describe('the path a session is grouped under', () => {
-  it('is the workspace root, the same for two sessions of one project', () => {
-    const first = session('s1', { workspace: { root: '/Users/me/vis' } });
-    const second = session('s2', { workspace: { root: '/Users/me/vis/' } });
+  it('is the session root, the same for two sessions of one project', () => {
+    const first = session('s1', { root: '/Users/me/vis' });
+    const second = session('s2', { root: '/Users/me/vis/' });
 
     expect(groupByWorkDir([first, second])).toEqual([['/Users/me/vis', [first, second]]]);
   });

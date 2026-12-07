@@ -37,7 +37,7 @@ stage. Put the full edition's inference libraries under `resources/inference`.
 ## Method
 
 - The test copies the runtime packages and makes new `HOME`, `VIS_HOME`,
-  scratch, store, workspaces, token and loopback ports under `$TMPDIR`.
+  scratch, store, session roots, token and loopback ports under `$TMPDIR`.
   The provider is a separate loopback HTTP server in the test client.
 - Three clients start a batch every four seconds by default. Each creates
   a session and runs one text turn, one cancelled turn and one jailed

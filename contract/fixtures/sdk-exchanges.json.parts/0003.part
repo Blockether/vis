@@ -1,48 +1,3 @@
-                        "type": "string"
-                      },
-                      "is_imported":
-                      {
-                        "type": "boolean"
-                      },
-                      "language":
-                      {
-                        "type": "string"
-                      }
-                    },
-                    "required": ["id","label"],
-                    "type": "object"
-                  },
-                  "session_archive_request":
-                  {
-                    "properties":
-                    {
-                      "root":
-                      {
-                        "type": "string"
-                      },
-                      "ids":
-                      {
-                        "items":
-                        {
-                          "type": "string"
-                        },
-                        "type": "array"
-                      },
-                      "dry_run":
-                      {
-                        "type": "boolean"
-                      },
-                      "project_id":
-                      {
-                        "type": "string"
-                      },
-                      "loose":
-                      {
-                        "type": "boolean"
-                      }
-                    },
-                    "anyOf": [
-                      {
                         "required": ["root"]
                       },
                       {
@@ -189,6 +144,12 @@
                       "project_id":
                       {
                         "type": ["string","null"]
+                      },
+                      "root":
+                      {
+                        "description": "A new root folder for the session. It must be an existing directory, else the call answers 400. The session moves to the project of the new root.",
+                        "minLength": 1,
+                        "type": "string"
                       }
                     },
                     "type": "object"
@@ -1152,11 +1113,92 @@
                       "view":
                       {
                         "type": "string",
-                        "enum": ["index","blocks","diagnosis","usage","council","events","full"]
+                        "enum": ["index","blocks","diagnosis","usage","council","events","full","logs"]
                       },
                       "next_offset":
                       {
                         "type": ["integer","null"]
+                      },
+                      "log":
+                      {
+                        "additionalProperties": false,
+                        "description": "One page of text of one log file. `offset` and `next_offset` count bytes.",
+                        "properties":
+                        {
+                          "bytes":
+                          {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "kind":
+                          {
+                            "enum": ["shell","routing"],
+                            "type": "string"
+                          },
+                          "log":
+                          {
+                            "type": "string"
+                          },
+                          "modified_at":
+                          {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "next_offset":
+                          {
+                            "type": ["integer","null"]
+                          },
+                          "offset":
+                          {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "text":
+                          {
+                            "type": "string"
+                          }
+                        },
+                        "required": ["log","kind","bytes","modified_at","offset","next_offset","text"],
+                        "type": "object"
+                      },
+                      "logs":
+                      {
+                        "description": "The log files of the session, newest first. Vis reads them from the log folder, not from the database.",
+                        "items":
+                        {
+                          "additionalProperties": false,
+                          "properties":
+                          {
+                            "bytes":
+                            {
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "kind":
+                            {
+                              "enum": ["shell","routing"],
+                              "type": "string"
+                            },
+                            "log":
+                            {
+                              "type": "string"
+                            },
+                            "modified_at":
+                            {
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": ["log","kind","bytes","modified_at"],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "total":
+                      {
+                        "description": "The number of log files of the session.",
+                        "minimum": 0,
+                        "type": "integer"
                       }
                     },
                     "required": ["op","schema_version","scope","view","session_id","session"],
@@ -1481,50 +1523,6 @@
                     "required": ["task"],
                     "type": "object",
                     "additionalProperties": false
-                  },
-                  "session_workspace":
-                  {
-                    "properties":
-                    {
-                      "workspace":
-                      {
-                        "properties":
-                        {
-                          "label":
-                          {
-                            "anyOf": [
-                              {
-                                "type": "string"
-                              },
-                              {
-                                "type": "null"
-                              }]
-                          },
-                          "id":
-                          {
-                            "minLength": 1,
-                            "type": "string"
-                          },
-                          "root":
-                          {
-                            "minLength": 1,
-                            "type": "string"
-                          },
-                          "git":
-                          {
-                            "type": "object"
-                          },
-                          "agent_name":
-                          {
-                            "type": "string"
-                          }
-                        },
-                        "required": ["id","root"],
-                        "type": "object"
-                      }
-                    },
-                    "required": ["workspace"],
-                    "type": "object"
                   },
                   "view_requests":
                   {
@@ -3649,24 +3647,6 @@
                       {
                         "type": "integer"
                       },
-                      "workspace":
-                      {
-                        "properties":
-                        {
-                          "label":
-                          {
-                            "type": ["string","null"]
-                          },
-                          "root":
-                          {
-                            "minLength": 1,
-                            "type": "string"
-                          }
-                        },
-                        "required": ["root","label"],
-                        "type": "object",
-                        "additionalProperties": false
-                      },
                       "status":
                       {
                         "enum": ["idle","running","suspended"]
@@ -3795,7 +3775,7 @@
                         "minLength": 1,
                         "maxLength": 80,
                         "type": "string",
-                        "description": "Coding-agent name resolved by the gateway from the session workspace configuration."
+                        "description": "Coding-agent name resolved by the gateway from the configuration of the session root."
                       },
                       "favorite_rank":
                       {
@@ -3843,23 +3823,23 @@
                           {
                             "$ref": "#/components/schemas/session/properties/queue_paused"
                           },
-                          "workspace":
-                          {
-                            "anyOf": [
-                              {
-                                "$ref": "#/components/schemas/session_workspace/properties/workspace"
-                              },
-                              {
-                                "type": "null"
-                              }]
-                          },
                           "cursor":
                           {
                             "minimum": 0,
                             "type": "integer"
+                          },
+                          "root":
+                          {
+                            "anyOf": [
+                              {
+                                "$ref": "#/components/schemas/session/properties/root"
+                              },
+                              {
+                                "type": "null"
+                              }]
                           }
                         },
-                        "required": ["cursor","workspace","queued_turns","queue_paused","running_client_id"],
+                        "required": ["cursor","root","queued_turns","queue_paused","running_client_id"],
                         "type": "object",
                         "additionalProperties": false
                       },
@@ -3872,6 +3852,12 @@
                           {
                             "$ref": "#/components/schemas/session_goal"
                           }]
+                      },
+                      "root":
+                      {
+                        "description": "The root folder of the session. Absent when the session has no root.",
+                        "minLength": 1,
+                        "type": "string"
                       }
                     },
                     "required": ["id","channel","agent_name","title","goal","model","created_at","project_id","project_name","project_position","group_id","favorite_rank","archived_at","origin","status","live","is_awaiting_input","awaiting_input_count","current_turn_id","turn_count","answer_count","was_interrupted","was_failed","team","agent","server_time_ms"],
@@ -4253,7 +4239,7 @@
                       },
                       "content_url":
                       {
-                        "pattern": "^/v1/sessions/[^/?#]+/iterations/[^/?#]+/attachments/[0-9]+\\?expires=[0-9]+&ticket=redacted",
+                        "pattern": "^/v1/sessions/[^/?#]+/iterations/[^/?#]+/attachments/[0-9]+\\?expires=[0-9]+&ticket=[A-Za-z0-9_-]+$",
                         "type": "string",
                         "description": "The address of GET /v1/sessions/:sid/iterations/:iid/attachments/:idx for this attachment, relative to the gateway origin. Its expires and ticket query parameters authorize the request without a bearer token. The ticket names this session, this iteration and this index only. The route streams the file from disk and answers Range requests. Its Content-Disposition is inline. Add download=1 to the query to get attachment, so that a browser saves the file under its name. A wrong ticket gets 401 invalid-ticket, and a ticket after expires_at gets 401 ticket-expired."
                       }
@@ -7967,6 +7953,118 @@
                     },
                     "required": ["result"],
                     "type": "object"
+                  },
+                  "session_vc":
+                  {
+                    "additionalProperties": false,
+                    "description": "The cached version-control state of a session, and the payload of session.vc. The gateway answers at once and never waits for a version-control process. repo, branch and the counts are absent until the first status read ends. computed_at is the wall time in milliseconds of that read. stale is true when the work tree changed after computed_at. computing is true while a status read runs or waits to run.",
+                    "properties":
+                    {
+                      "ahead":
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "behind":
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "branch":
+                      {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "computed_at":
+                      {
+                        "minimum": 0,
+                        "type": ["integer","null"]
+                      },
+                      "computing":
+                      {
+                        "type": "boolean"
+                      },
+                      "created":
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "deleted":
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "is_upstream":
+                      {
+                        "type": "boolean"
+                      },
+                      "kind":
+                      {
+                        "description": "Open string: git or none today. none when the session root has no known version control or the status read failed. The same value as session_vc.kind in the session context, except after a failed read.",
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "modified":
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "repo":
+                      {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "stale":
+                      {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": ["kind","computed_at","stale","computing"],
+                    "type": "object"
+                  },
+                  "session_vc_branch_request":
+                  {
+                    "properties":
+                    {
+                      "branch":
+                      {
+                        "description": "Local branch to check out in the session root.",
+                        "minLength": 1,
+                        "type": "string"
+                      }
+                    },
+                    "required": ["branch"],
+                    "type": "object"
+                  },
+                  "session_vc_branches":
+                  {
+                    "properties":
+                    {
+                      "branch":
+                      {
+                        "anyOf": [
+                          {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }],
+                        "description": "Checked-out branch; null when HEAD is detached or the session root is not a git repository."
+                      },
+                      "branches":
+                      {
+                        "description": "Local branches, most recently committed first; empty outside git.",
+                        "items":
+                        {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "required": ["branch","branches"],
+                    "type": "object"
                   }
                 },
                 "responses":
@@ -10388,7 +10486,7 @@
           {
             "json":
             {
-              "workspace_root": null,
+              "root": null,
               "session_count": 0,
               "id": "ff825b28-6465-458f-bdc3-9cbd580efe54",
               "owner_id": "local",
@@ -11064,11 +11162,7 @@
                   "current_turn_id": "fc1aa4fc-36cf-4881-aa34-758b282e0ac9",
                   "running_position": 1,
                   "modified_at": 1796504088252,
-                  "workspace":
-                  {
-                    "label": null,
-                    "root": "/fixture/work"
-                  },
+                  "root": "/fixture/work",
                   "status": "running",
                   "is_awaiting_input": false,
                   "archived_at": null,
@@ -11113,11 +11207,7 @@
                   "id": "42c0b6cd-7501-4c92-9854-ce6cb57b0e7e",
                   "was_interrupted": false,
                   "current_turn_id": null,
-                  "workspace":
-                  {
-                    "label": null,
-                    "root": "/fixture/work"
-                  },
+                  "root": "/fixture/work",
                   "status": "idle",
                   "is_awaiting_input": false,
                   "archived_at": null,
@@ -11160,11 +11250,7 @@
                   "id": "e90ac360-aa8d-4304-ae55-00585da64a9f",
                   "was_interrupted": false,
                   "current_turn_id": null,
-                  "workspace":
-                  {
-                    "label": null,
-                    "root": "/fixture/work"
-                  },
+                  "root": "/fixture/work",
                   "status": "idle",
                   "is_awaiting_input": false,
                   "archived_at": null,
@@ -11303,11 +11389,7 @@
               "id": "e90ac360-aa8d-4304-ae55-00585da64a9f",
               "was_interrupted": false,
               "current_turn_id": null,
-              "workspace":
-              {
-                "label": null,
-                "root": "/fixture/work"
-              },
+              "root": "/fixture/work",
               "status": "idle",
               "is_awaiting_input": false,
               "archived_at": null,
@@ -11857,8 +11939,6 @@
                 "iter": 1,
                 "turn": 1
               },
-              "session_workspace":
-              {},
               "session_id": "e90ac360-aa8d-4304-ae55-00585da64a9f",
               "session_symbols":
               {}
@@ -12520,7 +12600,7 @@
                       "label": "Session and environment context",
                       "id": "session-context/0",
                       "digest": "21725f23beca3e84",
-                      "content": "Read-only session snapshot:\n```json\n{\"workspace\":{},\"env\":{\"host\":{\"os\":\"macos\",\"shell\":\"bash\"},\"project\":{\"kind\":\"monorepo\",\"primary_language\":\"rust\"},\"extensions\":{\"active_count\":0,\"aliases\":[]}}}\n```",
+                      "content": "Read-only session snapshot:\n```json\n{\"env\":{\"host\":{\"os\":\"macos\",\"shell\":\"bash\"},\"project\":{\"kind\":\"monorepo\",\"primary_language\":\"rust\"},\"extensions\":{\"active_count\":0,\"aliases\":[]}}}\n```",
                       "tokens": 55
                     }],
                   "lines": 4,
@@ -13212,7 +13292,7 @@
           },
           "body":
           {
-            "text": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, viewport-fit=cover\" />\n    <meta name=\"color-scheme\" content=\"dark light\" />\n    <meta name=\"theme-color\" content=\"#faf3eb\" />\n    <meta name=\"generator\" content=\"Vis transcript export\" />\n    <title>Vis transcript</title>\n  </head>\n  <body>\n    <div id=\"root\"></div>\n    <!-- The engine writes the transcript JSON here (`crates/core/vis-core/src/routes/transcripts/export.rs`). -->\n    <script id=\"vis-transcript-data\" type=\"application/json\">{\"session\":{\"id\":\"e90ac360-aa8d-4304-ae55-00585da64a9f\",\"title\":\"SDK fixture\",\"agent_name\":\"Vis\",\"workspace\":{\"root\":\"\\/private\\/var\\/folders\\/67\\/5js7xvyn2t14v8zq9rrzb8m40000gn\\/T\\/vis-test-ws760138295887429934\",\"label\":null},\"model\":\"\"},\"usage\":{\"input_cache_write_tokens\":0,\"total_cost_usd\":0.0,\"first_turn_at\":1796504088495,\"cost_usd\":0.0,\"last_turn_at\":1796504088495,\"fold_count\":0,\"turn_count\":1,\"input_cache_read_tokens\":0,\"output_reasoning_tokens\":0,\"output_tokens\":0,\"prompt_cache_sample_count\":0,\"prompt_cache_expired_count\":0,\"iteration_count\":0,\"tool_failure_count\":0,\"input_tokens\":0,\"duration_ms\":0,\"tool_call_count\":0,\"reusable_prefix_estimated\":false,\"prompt_cache_reusable_tokens\":0,\"prompt_cache_estimated_sample_count\":0,\"input_regular_tokens\":0,\"prompt_cache_reused_tokens\":0,\"prompt_cache_rebuild_count\":0},\"turns\":[{\"input_cache_write_tokens\":0,\"total_cost\":0.0,\"session_state_id\":\"6f6c1c4a-f400-4b28-b54a-e68a6eb70c89\",\"input_cache_read_tokens\":0,\"iterations\":[],\"output_reasoning_tokens\":0,\"position\":1,\"output_tokens\":0,\"iteration_count\":0,\"status\":\"done\",\"request\":\"Show the result.\",\"input_tokens\":0,\"request_kind\":\"user\",\"content\":[{\"type\":\"prose\",\"markdown\":\"Ready.\"}],\"duration_ms\":0,\"type\":\"turn\",\"created_at\":1796504088495,\"turn_id\":\"246984a5-4285-4956-a345-e12ed6c8ca43\",\"input_regular_tokens\":0}],\"child_session_ids\":[],\"agents\":[],\"attachments\":{},\"failed_tools\":[],\"descendants\":{}}</script>\n    <script type=\"module\" src=\"/src/transcript-export.tsx\"></script>\n  </body>\n</html>\n"
+            "text": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, viewport-fit=cover\" />\n    <meta name=\"color-scheme\" content=\"dark light\" />\n    <meta name=\"theme-color\" content=\"#faf3eb\" />\n    <meta name=\"generator\" content=\"Vis transcript export\" />\n    <title>Vis transcript</title>\n  </head>\n  <body>\n    <div id=\"root\"></div>\n    <!-- The engine writes the transcript JSON here (`crates/core/vis-core/src/routes/transcripts/export.rs`). -->\n    <script id=\"vis-transcript-data\" type=\"application/json\">{\"session\":{\"id\":\"e90ac360-aa8d-4304-ae55-00585da64a9f\",\"title\":\"SDK fixture\",\"agent_name\":\"Vis\",\"root\":\"\\/private\\/var\\/folders\\/67\\/5js7xvyn2t14v8zq9rrzb8m40000gn\\/T\\/vis-test-ws760138295887429934\",\"model\":\"\"},\"usage\":{\"input_cache_write_tokens\":0,\"total_cost_usd\":0.0,\"first_turn_at\":1796504088495,\"cost_usd\":0.0,\"last_turn_at\":1796504088495,\"fold_count\":0,\"turn_count\":1,\"input_cache_read_tokens\":0,\"output_reasoning_tokens\":0,\"output_tokens\":0,\"prompt_cache_sample_count\":0,\"prompt_cache_expired_count\":0,\"iteration_count\":0,\"tool_failure_count\":0,\"input_tokens\":0,\"duration_ms\":0,\"tool_call_count\":0,\"reusable_prefix_estimated\":false,\"prompt_cache_reusable_tokens\":0,\"prompt_cache_estimated_sample_count\":0,\"input_regular_tokens\":0,\"prompt_cache_reused_tokens\":0,\"prompt_cache_rebuild_count\":0},\"turns\":[{\"input_cache_write_tokens\":0,\"total_cost\":0.0,\"session_state_id\":\"6f6c1c4a-f400-4b28-b54a-e68a6eb70c89\",\"input_cache_read_tokens\":0,\"iterations\":[],\"output_reasoning_tokens\":0,\"position\":1,\"output_tokens\":0,\"iteration_count\":0,\"status\":\"done\",\"request\":\"Show the result.\",\"input_tokens\":0,\"request_kind\":\"user\",\"content\":[{\"type\":\"prose\",\"markdown\":\"Ready.\"}],\"duration_ms\":0,\"type\":\"turn\",\"created_at\":1796504088495,\"turn_id\":\"246984a5-4285-4956-a345-e12ed6c8ca43\",\"input_regular_tokens\":0}],\"child_session_ids\":[],\"agents\":[],\"attachments\":{},\"failed_tools\":[],\"descendants\":{}}</script>\n    <script type=\"module\" src=\"/src/transcript-export.tsx\"></script>\n  </body>\n</html>\n"
           }
         }
       }],
@@ -13707,6 +13787,35 @@
                 "prompt_cache_reused_tokens": 0,
                 "prompt_cache_rebuild_count": 0
               }
+            }
+          }
+        }
+      }],
+    "GET /v1/sessions/:sid/vc/branches": [
+      {
+        "request":
+        {
+          "path": "/v1/sessions/e90ac360-aa8d-4304-ae55-00585da64a9f/vc/branches",
+          "headers":
+          {
+            "x-vis-client-id": "fixture",
+            "x-vis-min-gateway-protocol": "22",
+            "x-vis-protocol": "23"
+          }
+        },
+        "response":
+        {
+          "status": 200,
+          "headers":
+          {
+            "content-type": "application/json"
+          },
+          "body":
+          {
+            "json":
+            {
+              "branches": [],
+              "branch": null
             }
           }
         }
@@ -14273,73 +14382,6 @@
           }
         }
       }],
-    "GET /v1/sessions/:sid/workspace": [
-      {
-        "request":
-        {
-          "path": "/v1/sessions/e90ac360-aa8d-4304-ae55-00585da64a9f/workspace",
-          "headers":
-          {
-            "x-vis-client-id": "fixture",
-            "x-vis-min-gateway-protocol": "22",
-            "x-vis-protocol": "23"
-          }
-        },
-        "response":
-        {
-          "status": 200,
-          "headers":
-          {
-            "content-type": "application/json"
-          },
-          "body":
-          {
-            "json":
-            {
-              "workspace":
-              {
-                "label": null,
-                "id": "f0dcf9eb-b8dc-4934-b19a-b0da83e074c2",
-                "root": "/fixture/work",
-                "git":
-                {
-                  "is_workspace": false
-                },
-                "agent_name": "Vis"
-              }
-            }
-          }
-        }
-      }],
-    "GET /v1/sessions/:sid/workspace/branches": [
-      {
-        "request":
-        {
-          "path": "/v1/sessions/e90ac360-aa8d-4304-ae55-00585da64a9f/workspace/branches",
-          "headers":
-          {
-            "x-vis-client-id": "fixture",
-            "x-vis-min-gateway-protocol": "22",
-            "x-vis-protocol": "23"
-          }
-        },
-        "response":
-        {
-          "status": 200,
-          "headers":
-          {
-            "content-type": "application/json"
-          },
-          "body":
-          {
-            "json":
-            {
-              "branches": [],
-              "branch": null
-            }
-          }
-        }
-      }],
     "GET /v1/sessions/actions/search": [
       {
         "request":
@@ -14386,11 +14428,7 @@
                   "id": "e90ac360-aa8d-4304-ae55-00585da64a9f",
                   "was_interrupted": false,
                   "current_turn_id": null,
-                  "workspace":
-                  {
-                    "label": null,
-                    "root": "/fixture/work"
-                  },
+                  "root": "/fixture/work",
                   "status": "idle",
                   "is_awaiting_input": false,
                   "archived_at": null,
@@ -15775,7 +15813,7 @@
           {
             "json":
             {
-              "workspace_root": "/fixture/work",
+              "root": "/fixture/work",
               "session_count": 3,
               "id": "0784b43f-884c-4875-ac9a-c13db7476a1f",
               "owner_id": "local",
@@ -15955,11 +15993,7 @@
               "id": "e90ac360-aa8d-4304-ae55-00585da64a9f",
               "was_interrupted": false,
               "current_turn_id": null,
-              "workspace":
-              {
-                "label": null,
-                "root": "/fixture/work"
-              },
+              "root": "/fixture/work",
               "status": "idle",
               "is_awaiting_input": false,
               "archived_at": null,
@@ -16017,6 +16051,79 @@
                 "is_public": true,
                 "type": "immutable-runtime"
               }
+            }
+          }
+        }
+      },
+      {
+        "request":
+        {
+          "path": "/v1/sessions/cf6ca6a1-3491-4418-811b-c4b1bd898fbb",
+          "headers":
+          {
+            "content-type": "application/json",
+            "x-vis-client-id": "owner",
+            "x-vis-min-gateway-protocol": "22",
+            "x-vis-protocol": "23"
+          },
+          "body":
+          {
+            "json":
+            {
+              "root": "/fixture/work"
+            }
+          }
+        },
+        "response":
+        {
+          "status": 200,
+          "headers":
+          {
+            "content-type": "application/json"
+          },
+          "body":
+          {
+            "json":
+            {
+              "origin": null,
+              "agent":
+              {
+                "interactive": true,
+                "role": "leader",
+                "leader_id": "cf6ca6a1-3491-4418-811b-c4b1bd898fbb",
+                "routing_locked": false,
+                "session_id": "cf6ca6a1-3491-4418-811b-c4b1bd898fbb"
+              },
+              "model": "",
+              "project_name": "vis-sdk-recording10391281581385656071",
+              "project_position": 1,
+              "group_id": "04b1807c-8847-4792-b43c-2fd8334b994d",
+              "turn_count": 1,
+              "id": "cf6ca6a1-3491-4418-811b-c4b1bd898fbb",
+              "was_interrupted": false,
+              "current_turn_id": null,
+              "status": "idle",
+              "is_awaiting_input": false,
+              "archived_at": null,
+              "title": "SDK fixture",
+              "awaiting_input_count": 0,
+              "project_id": "0784b43f-884c-4875-ac9a-c13db7476a1f",
+              "server_time_ms": 1796504090302,
+              "created_at": 1796504088494,
+              "agent_name": "Vis",
+              "favorite_rank": 1,
+              "channel": "api",
+              "runtime_id": "sample",
+              "team":
+              {
+                "total": 0,
+                "active": 0
+              },
+              "answer_count": 1,
+              "live": false,
+              "was_failed": false,
+              "goal": null,
+              "root": "/fixture/work"
             }
           }
         }
@@ -16101,6 +16208,82 @@
               "created_at": 1796504094473,
               "session_id": "1a112ad0-b527-4e0c-b536-10c1bff7e6b4",
               "turn_id": "904d013d-41b5-4bb7-9a06-569115741b35"
+            }
+          }
+        }
+      }],
+    "PATCH /v1/sessions/:sid/vc/branch": [
+      {
+        "request":
+        {
+          "path": "/v1/sessions/62a96db0-4474-48c1-9d0e-0f68a0c20a04/vc/branch",
+          "headers":
+          {
+            "content-type": "application/json",
+            "x-vis-client-id": "owner",
+            "x-vis-min-gateway-protocol": "22",
+            "x-vis-protocol": "23"
+          },
+          "body":
+          {
+            "json":
+            {
+              "branch": "feature"
+            }
+          }
+        },
+        "response":
+        {
+          "status": 200,
+          "headers":
+          {
+            "content-type": "application/json"
+          },
+          "body":
+          {
+            "json":
+            {
+              "branches": ["feature","main"],
+              "branch": "feature"
+            }
+          }
+        }
+      },
+      {
+        "request":
+        {
+          "path": "/v1/sessions/62a96db0-4474-48c1-9d0e-0f68a0c20a04/vc/branch",
+          "headers":
+          {
+            "content-type": "application/json",
+            "x-vis-client-id": "owner",
+            "x-vis-min-gateway-protocol": "22",
+            "x-vis-protocol": "23"
+          },
+          "body":
+          {
+            "json":
+            {
+              "branch": "--detach"
+            }
+          }
+        },
+        "response":
+        {
+          "status": 400,
+          "headers":
+          {
+            "content-type": "application/json"
+          },
+          "body":
+          {
+            "json":
+            {
+              "error":
+              {
+                "message": "No local branch named --detach.",
+                "type": "unknown-branch"
+              }
             }
           }
         }
@@ -16242,128 +16425,6 @@
                 "message": "No such view for this caller.",
                 "is_public": true,
                 "type": "view-not-found"
-              }
-            }
-          }
-        }
-      }],
-    "PATCH /v1/sessions/:sid/workspace/branch": [
-      {
-        "request":
-        {
-          "path": "/v1/sessions/62a96db0-4474-48c1-9d0e-0f68a0c20a04/workspace/branch",
-          "headers":
-          {
-            "content-type": "application/json",
-            "x-vis-client-id": "owner",
-            "x-vis-min-gateway-protocol": "22",
-            "x-vis-protocol": "23"
-          },
-          "body":
-          {
-            "json":
-            {
-              "branch": "feature"
-            }
-          }
-        },
-        "response":
-        {
-          "status": 200,
-          "headers":
-          {
-            "content-type": "application/json"
-          },
-          "body":
-          {
-            "json":
-            {
-              "branches": ["feature","main"],
-              "branch": "feature"
-            }
-          }
-        }
-      },
-      {
-        "request":
-        {
-          "path": "/v1/sessions/62a96db0-4474-48c1-9d0e-0f68a0c20a04/workspace/branch",
-          "headers":
-          {
-            "content-type": "application/json",
-            "x-vis-client-id": "owner",
-            "x-vis-min-gateway-protocol": "22",
-            "x-vis-protocol": "23"
-          },
-          "body":
-          {
-            "json":
-            {
-              "branch": "--detach"
-            }
-          }
-        },
-        "response":
-        {
-          "status": 400,
-          "headers":
-          {
-            "content-type": "application/json"
-          },
-          "body":
-          {
-            "json":
-            {
-              "error":
-              {
-                "message": "No local branch named --detach.",
-                "type": "unknown-branch"
-              }
-            }
-          }
-        }
-      }],
-    "PATCH /v1/sessions/:sid/workspace/root": [
-      {
-        "request":
-        {
-          "path": "/v1/sessions/cf6ca6a1-3491-4418-811b-c4b1bd898fbb/workspace/root",
-          "headers":
-          {
-            "content-type": "application/json",
-            "x-vis-client-id": "owner",
-            "x-vis-min-gateway-protocol": "22",
-            "x-vis-protocol": "23"
-          },
-          "body":
-          {
-            "json":
-            {
-              "path": "/fixture/work"
-            }
-          }
-        },
-        "response":
-        {
-          "status": 200,
-          "headers":
-          {
-            "content-type": "application/json"
-          },
-          "body":
-          {
-            "json":
-            {
-              "workspace":
-              {
-                "label": null,
-                "id": "421da650-d770-4855-ace6-56c63115d9fe",
-                "root": "/fixture/work",
-                "git":
-                {
-                  "is_workspace": false
-                },
-                "agent_name": "Vis"
               }
             }
           }
@@ -18810,7 +18871,7 @@
           {
             "json":
             {
-              "workspace_root": "/fixture/work",
+              "root": "/fixture/work",
               "name": "Probe"
             }
           }
@@ -18826,7 +18887,7 @@
           {
             "json":
             {
-              "workspace_root": null,
+              "root": null,
               "session_count": 0,
               "id": "ff825b28-6465-458f-bdc3-9cbd580efe54",
               "owner_id": "local",
@@ -18870,7 +18931,7 @@
           {
             "json":
             {
-              "workspace_root": "/fixture/work",
+              "root": "/fixture/work",
               "session_count": 1,
               "id": "0784b43f-884c-4875-ac9a-c13db7476a1f",
               "owner_id": "local",
@@ -19439,7 +19500,6 @@
               "external_id": null,
               "group_id": null,
               "id": "42c0b6cd-7501-4c92-9854-ce6cb57b0e7e",
-              "workspace_id": null,
               "title": "First session",
               "channel": "api",
               "runtime_id": "sample",
@@ -20617,11 +20677,7 @@
                 "id": "1d10676d-28c5-4a1c-88e2-caff6f167913",
                 "was_interrupted": false,
                 "current_turn_id": null,
-                "workspace":
-                {
-                  "label": null,
-                  "root": "/fixture/work"
-                },
+                "root": "/fixture/work",
                 "status": "idle",
                 "is_awaiting_input": false,
                 "archived_at": null,
@@ -22288,11 +22344,7 @@
               "id": "e1550b84-3346-4d3d-abd2-f05f16236967",
               "was_interrupted": false,
               "current_turn_id": null,
-              "workspace":
-              {
-                "label": null,
-                "root": "/fixture/work"
-              },
+              "root": "/fixture/work",
               "status": "idle",
               "is_awaiting_input": false,
               "archived_at": null,
@@ -23127,11 +23179,7 @@
               "id": "e90ac360-aa8d-4304-ae55-00585da64a9f",
               "was_interrupted": false,
               "current_turn_id": null,
-              "workspace":
-              {
-                "label": null,
-                "root": "/fixture/work"
-              },
+              "root": "/fixture/work",
               "status": "idle",
               "is_awaiting_input": false,
               "archived_at": null,

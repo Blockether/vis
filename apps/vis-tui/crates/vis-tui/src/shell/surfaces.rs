@@ -250,16 +250,16 @@ impl Runtime {
             .and_then(|project| {
                 self.navigator.projects.iter().find_map(|p| {
                     (p["id"].as_str() == Some(project))
-                        .then(|| p["workspace_root"].as_str().map(str::to_owned))
+                        .then(|| p["root"].as_str().map(str::to_owned))
                         .flatten()
                 })
             })
-            .or_else(|| session.and_then(|s| s.workspace_root.clone()))
-            .or_else(|| app.local_tab()?.workspace_root.clone());
+            .or_else(|| session.and_then(|s| s.root.clone()))
+            .or_else(|| app.local_tab()?.root.clone());
         let mut messages = vec![Message::StartLocal {
             key: key.clone(),
             project_id: project.clone(),
-            workspace_root: root.clone(),
+            root: root.clone(),
         }];
         if let Some(seed) = seed {
             messages.push(Message::Session {
@@ -1163,12 +1163,10 @@ impl Runtime {
                 value["turn_count"] = serde_json::json!(0);
                 value["live"] = serde_json::json!(false);
                 value["status"] = serde_json::json!("idle");
-                value["workspace"] = value["resume"]["workspace"].clone();
-                value["agent_name"] = serde_json::json!(
-                    value["workspace"]["agent_name"]
-                        .as_str()
-                        .unwrap_or_default()
-                );
+                value["root"] = value["resume"]["root"].clone();
+                if !value["agent_name"].is_string() {
+                    value["agent_name"] = serde_json::json!("");
+                }
                 let session: vis_tui_wire::model::Session =
                     match serde_json::from_value(value.clone()) {
                         Ok(session) => session,
