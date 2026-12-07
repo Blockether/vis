@@ -183,15 +183,15 @@ fn wire(snapshot: &Snapshot) -> Value {
             let mut facts = facts.clone();
             facts.remove("is_workspace");
             facts.insert("kind".into(), json!("git"));
-            Value::Object(facts)
+            facts
         }
-        Some(_) => json!({"kind":"none"}),
-        None => json!({"kind":"git"}),
+        Some(_) => serde_json::Map::from_iter([("kind".to_owned(), json!("none"))]),
+        None => serde_json::Map::from_iter([("kind".to_owned(), json!("git"))]),
     };
-    value["computed_at"] = json!(snapshot.computed_at);
-    value["stale"] = json!(snapshot.stale);
-    value["computing"] = json!(snapshot.computing);
-    value
+    value.insert("computed_at".into(), json!(snapshot.computed_at));
+    value.insert("stale".into(), json!(snapshot.stale));
+    value.insert("computing".into(), json!(snapshot.computing));
+    Value::Object(value)
 }
 
 async fn refresh(

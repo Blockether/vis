@@ -95,8 +95,10 @@ pub(super) async fn run(
             Ok(text) => text,
             Err(error) => format!(
                 "**Reload failed**\n\n{}",
-                error.envelope()["error"]["message"]
-                    .as_str()
+                error
+                    .envelope()
+                    .pointer("/error/message")
+                    .and_then(Value::as_str)
                     .unwrap_or("The extension runtime is not available.")
             ),
         },

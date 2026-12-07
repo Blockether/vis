@@ -659,13 +659,7 @@ impl Installed {
             sampling,
         };
         if let Some(pin) = migration {
-            lazy.facts.session.runtime_artifact_digest = Some(pin.new.clone());
-            let files = lazy.files().await.map_err(|_| migration::failed(id))?;
-            let worker = lazy.start(&files, Some(&pin)).await.map_err(|error| {
-                eprintln!("Cannot migrate the session runtime: {error}");
-                migration::failed(id)
-            })?;
-            *lazy.worker.get_mut() = Some((worker, files));
+            lazy.migrate(id, &pin).await?;
         }
         let (mut input, standing) = self.prompt_input(facts, sources, projects).await?;
         input.extensions = prompts;
@@ -912,6 +906,18 @@ async fn display_with(
 }
 
 impl LazyWorker {
+    /// Start the worker on the new pin of a runtime migration.
+    async fn migrate(&mut self, id: &str, pin: &migration::Pin) -> Result<(), ApiError> {
+        self.facts.session.runtime_artifact_digest = Some(pin.new.clone());
+        let files = self.files().await.map_err(|_| migration::failed(id))?;
+        let worker = self.start(&files, Some(pin)).await.map_err(|error| {
+            eprintln!("Cannot migrate the session runtime: {error}");
+            migration::failed(id)
+        })?;
+        *self.worker.get_mut() = Some((worker, files));
+        Ok(())
+    }
+
     /// Start the session worker while the model writes its first reply, so the
     /// first tool call does not wait for the start. The tool call takes the same
     /// slot: it waits for a start in progress, and it starts the worker again
