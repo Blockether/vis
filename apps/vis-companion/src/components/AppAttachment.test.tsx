@@ -307,7 +307,7 @@ describe('AppSurface controls and keys', () => {
       id: 'app-1',
       title: 'Live apps',
       placement: 'attachment',
-      extension: 'live-apps',
+      extension: 'demo-apps',
       seq: 1,
       nodes: [{ id: 'open-todo', type: 'card', title: 'Todo', is_selectable: true, reveals: 'todo' }],
       shortcuts: [{ key: '2', node_id: 'open-todo' }],
@@ -327,7 +327,7 @@ describe('AppSurface controls and keys', () => {
     );
     await screen.findByText('Todo');
     fireEvent.click(nodeButton('open-todo'));
-    await waitFor(() => expect(reveal).toHaveBeenCalledWith({ extension: 'live-apps', key: 'todo' }));
+    await waitFor(() => expect(reveal).toHaveBeenCalledWith({ extension: 'demo-apps', key: 'todo' }));
     fireEvent.keyDown(document.body, { key: '2' });
     await waitFor(() => expect(reveal).toHaveBeenCalledTimes(2));
     refuse = true;

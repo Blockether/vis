@@ -2523,21 +2523,21 @@
                 "heading": "When to use",
                 "href": "/docs/write-runtime#when-to-use",
                 "section": "Guides",
-                "text": "When to use I want Vis to run code in my language. Install and run the Echo package. I need to know what my worker sends. Read the session frames.",
+                "text": "When to use I want Vis to run code in my language. Install and test a runtime package. I need to know what my worker sends. Read the session frames.",
                 "title": "Write a runtime"
               },
               {
-                "heading": "Install and run the Echo package",
-                "href": "/docs/write-runtime#install-and-run-the-echo-package",
+                "heading": "Install and test a runtime package",
+                "href": "/docs/write-runtime#install-and-test-a-runtime-package",
                 "section": "Guides",
-                "text": "Install and run the Echo package The Echo example copies text or passes it to a bound tool. The worker is a small Rust program with no dependencies. To build it, use Cargo on the same operating system and CPU as your gateway. In a checkout of Vis, review examples/runtime-echo before you install it. Install only worker code that you trust. Use macOS or Linux with a working process jail. Build the worker and copy the package into a new directory. If you set VIS_HOME, this command uses that directory instead of ~/.vis. ( set -eu package=&quot;${VIS_HOME:-$HOME/.vis}/runtimes/runtime-echo/1.0.0&quot; cargo build --release --manifest-path examples/runtime-echo/Cargo.toml mkdir -p &quot;$(dirname &quot;$package&quot;)&quot; mkdir &quot;$package&quot; cp examples/runtime-echo/vis-runtime.json &quot;$package/&quot; cp examples/runtime-echo/target/release/echo-worker &quot;$package/&quot; ) Restart the gateway. Send an authenticated GET /v1/runtimes request. Look for an entry with id equal to runtime-echo and tool_name equal to echo_block. Create a session with POST /v1/sessions. Put &quot;runtime_id&quot;: &quot;runtime-echo&quot; in the request with your project root. To set the project default instead, put runtime: runtime-echo in vis.yml and omit runtime_id. Existing sessions keep their runtime. Send {&quot;code&quot;:&quot;Hello, Vis!&quot;} to POST /v1/sessions/{sid}/run. Use the session ID from step 4 in {sid}. The response has result equal to Hello, Vis!. For HTTP credentials and request fields, read Sessions API.",
+                "text": "Install and test a runtime package Install only worker code that you trust. Use macOS or Linux with a working process jail. Build the worker on the same operating system and CPU as your gateway. Copy vis-runtime.json and the worker file into <vis-home>/runtimes/<id>/<version>/. If you set VIS_HOME, Vis uses that directory instead of ~/.vis. Restart the gateway. Send an authenticated GET /v1/runtimes request. Look for an entry with your id and the tool_name from session.tool.name. Create a session with POST /v1/sessions. Put &quot;runtime_id&quot;: &quot;<id>&quot; in the request with your project root. To set the project default instead, put runtime: <id> in vis.yml and omit runtime_id. Existing sessions keep their runtime. Send {&quot;code&quot;:&quot;Hello, Vis!&quot;} to POST /v1/sessions/{sid}/run. Use the session ID from step 3 in {sid}. The response has the result that your worker returns. For HTTP credentials and request fields, read Sessions API.",
                 "title": "Write a runtime"
               },
               {
                 "heading": "Package layout",
                 "href": "/docs/write-runtime#package-layout",
                 "section": "Guides",
-                "text": "Package layout Install each version under <vis-home>/runtimes/<id>/<version>/. The gateway discovers the newest version for each ID at startup. The directory names must match the descriptor fields. The built example has this layout: runtime-echo/1.0.0/ vis-runtime.json echo-worker The gateway requires each command to start a regular file inside the package, with no symbolic links in its path. This makes the example launcher part of the package, not a command on PATH.",
+                "text": "Package layout Install each version under <vis-home>/runtimes/<id>/<version>/. The gateway discovers the newest version for each ID at startup. The directory names must match the descriptor fields. For example, a runtime with id equal to my-runtime and one worker file has this layout: my-runtime/1.0.0/ vis-runtime.json my-worker The gateway requires each command to start a regular file inside the package, with no symbolic links in its path. This makes the worker launcher part of the package, not a command on PATH.",
                 "title": "Write a runtime"
               },
               {
@@ -2551,21 +2551,21 @@
                 "heading": "Platform settings",
                 "href": "/docs/write-runtime#platform-settings",
                 "section": "Guides",
-                "text": "Platform settings Use darwin-arm64, darwin-x64, linux-arm64, linux-x64, or windows-x64 as keys in platforms. Under each key, commands replaces only the commands that it names. unavailable lists the operations to disable: session, extension, or tool. The name tool refers to commands.package. Keep the default command in commands. Do not override and disable it on the same platform. For example, Echo sets platforms.windows-x64.unavailable to [&quot;session&quot;]. Vis refuses a session on that platform before it starts a worker. The API returns 409 with runtime-unsupported-platform. The setting does not affect other operations.",
+                "text": "Platform settings Use darwin-arm64, darwin-x64, linux-arm64, linux-x64, or windows-x64 as keys in platforms. Under each key, commands replaces only the commands that it names. unavailable lists the operations to disable: session, extension, or tool. The name tool refers to commands.package. Keep the default command in commands. Do not override and disable it on the same platform. For example, a worker that needs a Unix socket sets platforms.windows-x64.unavailable to [&quot;session&quot;]. Vis refuses a session on that platform before it starts a worker. The API returns 409 with runtime-unsupported-platform. The setting does not affect other operations.",
                 "title": "Write a runtime"
               },
               {
                 "heading": "Session frames",
                 "href": "/docs/write-runtime#session-frames",
                 "section": "Guides",
-                "text": "Session frames The gateway opens a Unix socket and passes its path to the worker. The worker connects as a client. Send UTF-8 JSON with one object per line on the socket, not on standard output. A request has an id and op. Its reply uses the same id and has either value or error. Each side has its own request ID sequence. The protocol schema defines the message fields. The next examples show traffic from the Echo test. The test binds echo_text as a host tool. The examples replace block UUIDs with fixed IDs and omit unrelated tool bindings.",
+                "text": "Session frames The gateway opens a Unix socket and passes its path to the worker. The worker connects as a client. Send UTF-8 JSON with one object per line on the socket, not on standard output. A request has an id and op. Its reply uses the same id and has either value or error. Each side has its own request ID sequence. The protocol schema defines the message fields. The next examples show traffic from a worker that copies text. The host binds echo_text as a host tool. The examples replace block UUIDs with fixed IDs and omit unrelated tool bindings.",
                 "title": "Write a runtime"
               },
               {
                 "heading": "Start the worker and bind tools",
                 "href": "/docs/write-runtime#start-the-worker-and-bind-tools",
                 "section": "Guides",
-                "text": "Start the worker and bind tools The gateway sends hello first. The worker confirms the protocol version and lists the optional operations it supports. bind_tools adds or removes tools by name. Use only a bound name when you send host_call. The gateway can also send session values in bind_data.slots. Echo does not use those values. {&quot;id&quot;:1,&quot;op&quot;:&quot;hello&quot;,&quot;protocol_version&quot;:1,&quot;role&quot;:&quot;session&quot;,&quot;limits&quot;:{&quot;frame_bytes&quot;:20971520}} {&quot;id&quot;:1,&quot;value&quot;:{&quot;protocol_version&quot;:1,&quot;capabilities&quot;:[]}} {&quot;id&quot;:2,&quot;op&quot;:&quot;bind_tools&quot;,&quot;add&quot;:[{&quot;tool&quot;:&quot;echo_text&quot;,&quot;contract&quot;:{},&quot;summary&quot;:&quot;&quot;}],&quot;remove&quot;:[]} {&quot;id&quot;:2,&quot;value&quot;:null}",
+                "text": "Start the worker and bind tools The gateway sends hello first. The worker confirms the protocol version and lists the optional operations it supports. bind_tools adds or removes tools by name. Use only a bound name when you send host_call. The gateway can also send session values in bind_data.slots. This worker does not use those values. {&quot;id&quot;:1,&quot;op&quot;:&quot;hello&quot;,&quot;protocol_version&quot;:1,&quot;role&quot;:&quot;session&quot;,&quot;limits&quot;:{&quot;frame_bytes&quot;:20971520}} {&quot;id&quot;:1,&quot;value&quot;:{&quot;protocol_version&quot;:1,&quot;capabilities&quot;:[]}} {&quot;id&quot;:2,&quot;op&quot;:&quot;bind_tools&quot;,&quot;add&quot;:[{&quot;tool&quot;:&quot;echo_text&quot;,&quot;contract&quot;:{},&quot;summary&quot;:&quot;&quot;}],&quot;remove&quot;:[]} {&quot;id&quot;:2,&quot;value&quot;:null}",
                 "title": "Write a runtime"
               },
               {
@@ -2593,7 +2593,7 @@
                 "heading": "Current limits",
                 "href": "/docs/write-runtime#current-limits",
                 "section": "Guides",
-                "text": "Current limits The Echo worker has no checkpoint code. A runtime that saves state must implement capture and restore. Send state values as base64 strings. The gateway stores the bytes without interpreting them. The package session worker uses a Unix socket and needs a supported process jail. The Echo package does not run on Windows. The Echo package provides only the session role. The extension installer does not yet accept a new runtime ID for the extension role.",
+                "text": "Current limits A runtime that saves state must implement capture and restore. Send state values as base64 strings. The gateway stores the bytes without interpreting them. The package session worker uses a Unix socket and needs a supported process jail. A session worker does not run on Windows. The extension installer does not yet accept a new runtime ID for the extension role.",
                 "title": "Write a runtime"
               },
               {

@@ -486,7 +486,7 @@ fn resolve_picker_order_layers_and_closed_lifecycle() {
 fn reveal_waits_for_matching_session_owner_and_placement() {
     let reveal = apps::Reveal::new(
         "s1",
-        &json!({"extension":"live-apps"}),
+        &json!({"extension":"demo-apps"}),
         &json!({"reveals":" todo "}),
         1000,
     )
@@ -494,7 +494,7 @@ fn reveal_waits_for_matching_session_owner_and_placement() {
     assert_eq!(reveal.until_ms, 11_000);
     let other = json!({"id":"todo","extension":"other","key":"todo"});
     let right =
-        json!({"id":"todo","extension":"live-apps","key":"todo","surfaces":{"session":"chat"}});
+        json!({"id":"todo","extension":"demo-apps","key":"todo","surfaces":{"session":"chat"}});
     assert_eq!(reveal.step("s1", &[other], 2000), apps::RevealStep::Wait);
     assert_eq!(
         reveal.step("s2", std::slice::from_ref(&right), 2000),

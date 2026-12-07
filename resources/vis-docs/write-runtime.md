@@ -6,39 +6,23 @@ can connect to the control socket and send `vis-runtime/1` messages.
 
 ## When to use
 
-- **I want Vis to run code in my language.** [Install and run the Echo package](#install-and-run-the-echo-package).
+- **I want Vis to run code in my language.** [Install and test a runtime package](#install-and-test-a-runtime-package).
 - **I need to know what my worker sends.** [Read the session frames](#session-frames).
 
-## Install and run the Echo package
+## Install and test a runtime package
 
-The [Echo example](https://github.com/Blockether/vis/tree/main/examples/runtime-echo) copies text or
-passes it to a bound tool. The worker is a small Rust program with no dependencies. To build it,
-use Cargo on the same operating system and CPU as your gateway.
+Install only worker code that you trust. Use macOS or Linux with a working process jail.
+Build the worker on the same operating system and CPU as your gateway.
 
-1. In a checkout of Vis, review `examples/runtime-echo` before you install it. Install only
-   worker code that you trust. Use macOS or Linux with a working process jail.
-2. Build the worker and copy the package into a new directory. If you set `VIS_HOME`, this command
-   uses that directory instead of `~/.vis`.
-
-   ```bash
-   (
-     set -eu
-     package="${VIS_HOME:-$HOME/.vis}/runtimes/runtime-echo/1.0.0"
-     cargo build --release --manifest-path examples/runtime-echo/Cargo.toml
-     mkdir -p "$(dirname "$package")"
-     mkdir "$package"
-     cp examples/runtime-echo/vis-runtime.json "$package/"
-     cp examples/runtime-echo/target/release/echo-worker "$package/"
-   )
-   ```
-
-3. Restart the gateway. Send an authenticated `GET /v1/runtimes` request. Look for an entry with
-   `id` equal to `runtime-echo` and `tool_name` equal to `echo_block`.
-4. Create a session with `POST /v1/sessions`. Put `"runtime_id": "runtime-echo"` in the
+1. Copy `vis-runtime.json` and the worker file into `<vis-home>/runtimes/<id>/<version>/`.
+   If you set `VIS_HOME`, Vis uses that directory instead of `~/.vis`.
+2. Restart the gateway. Send an authenticated `GET /v1/runtimes` request. Look for an entry with
+   your `id` and the `tool_name` from `session.tool.name`.
+3. Create a session with `POST /v1/sessions`. Put `"runtime_id": "<id>"` in the
    request with your project `root`. To set the project default instead, put
-   `runtime: runtime-echo` in `vis.yml` and omit `runtime_id`. Existing sessions keep their runtime.
-5. Send `{"code":"Hello, Vis!"}` to `POST /v1/sessions/{sid}/run`. Use the session ID from
-   step 4 in `{sid}`. The response has `result` equal to `Hello, Vis!`.
+   `runtime: <id>` in `vis.yml` and omit `runtime_id`. Existing sessions keep their runtime.
+4. Send `{"code":"Hello, Vis!"}` to `POST /v1/sessions/{sid}/run`. Use the session ID from
+   step 3 in `{sid}`. The response has the `result` that your worker returns.
 
 For HTTP credentials and request fields, read [Sessions API](sessions-api.md).
 
@@ -46,16 +30,16 @@ For HTTP credentials and request fields, read [Sessions API](sessions-api.md).
 
 Install each version under `<vis-home>/runtimes/<id>/<version>/`. The gateway discovers the
 newest version for each ID at startup. The directory names must match the descriptor fields.
-The built example has this layout:
+For example, a runtime with `id` equal to `my-runtime` and one worker file has this layout:
 
 ```text
-runtime-echo/1.0.0/
+my-runtime/1.0.0/
   vis-runtime.json
-  echo-worker
+  my-worker
 ```
 
 The gateway requires each command to start a regular file inside the package, with no symbolic
-links in its path. This makes the example launcher part of the package, not a command on `PATH`.
+links in its path. This makes the worker launcher part of the package, not a command on `PATH`.
 
 ## Descriptor fields
 
@@ -95,7 +79,7 @@ Under each key, `commands` replaces only the commands that it names.
 The name `tool` refers to `commands.package`.
 Keep the default command in `commands`. Do not override and disable it on the same platform.
 
-For example, Echo sets `platforms.windows-x64.unavailable` to `["session"]`.
+For example, a worker that needs a Unix socket sets `platforms.windows-x64.unavailable` to `["session"]`.
 Vis refuses a session on that platform before it starts a worker. The API returns `409` with `runtime-unsupported-platform`.
 The setting does not affect other operations.
 
@@ -107,14 +91,14 @@ A request has an `id` and `op`. Its reply uses the same `id` and has either `val
 Each side has its own request ID sequence.
 
 The [protocol schema](https://github.com/Blockether/vis/blob/main/contract/schema/runtime-protocol.json)
-defines the message fields. The next examples show traffic from the Echo test. The test binds
+defines the message fields. The next examples show traffic from a worker that copies text. The host binds
 `echo_text` as a host tool. The examples replace block UUIDs with fixed IDs and omit unrelated tool bindings.
 
 ### Start the worker and bind tools
 
 The gateway sends `hello` first. The worker confirms the protocol version and lists the optional
 operations it supports. `bind_tools` adds or removes tools by name. Use only a bound name when
-you send `host_call`. The gateway can also send session values in `bind_data.slots`. Echo does not
+you send `host_call`. The gateway can also send session values in `bind_data.slots`. This worker does not
 use those values.
 
 ```json
@@ -174,13 +158,12 @@ For control of subprocess access, read [Process jail and network policy](jail.md
 
 ## Current limits
 
-- The Echo worker has no checkpoint code. A runtime that saves state must implement `capture`
+- A runtime that saves state must implement `capture`
   and `restore`. Send state values as base64 strings. The gateway stores the bytes without
   interpreting them.
-- The package session worker uses a Unix socket and needs a supported process jail. The Echo
-  package does not run on Windows.
-- The Echo package provides only the `session` role. The extension installer does not yet accept
-  a new runtime ID for the `extension` role.
+- The package session worker uses a Unix socket and needs a supported process jail. A session
+  worker does not run on Windows.
+- The extension installer does not yet accept a new runtime ID for the `extension` role.
 
 ## Find runtime manuals
 

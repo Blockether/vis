@@ -56,24 +56,24 @@ describe('app reveal', () => {
   });
 
   type Open = { id: string; extension?: string; key?: string; is_closed?: boolean };
-  const reveal = { extension: 'live-apps', key: 'todo' };
+  const reveal = { extension: 'demo-apps', key: 'todo' };
 
   it('shows the open app of the same owner with that key', () => {
     const apps: Open[] = [
       { id: 'other-owner', extension: 'someone', key: 'todo' },
-      { id: 'closed', extension: 'live-apps', key: 'todo', is_closed: true },
-      { id: 'todo', extension: 'live-apps', key: 'todo' },
-      { id: 'kanban', extension: 'live-apps', key: 'kanban' },
+      { id: 'closed', extension: 'demo-apps', key: 'todo', is_closed: true },
+      { id: 'todo', extension: 'demo-apps', key: 'todo' },
+      { id: 'kanban', extension: 'demo-apps', key: 'kanban' },
     ];
     expect(revealedApp(apps, reveal)).toBe('todo');
   });
 
   it('waits while the app is disconnected', () => {
-    expect(revealedApp([{ id: 'todo', extension: 'live-apps', key: 'todo', is_disconnected: true }], reveal)).toBeNull();
+    expect(revealedApp([{ id: 'todo', extension: 'demo-apps', key: 'todo', is_disconnected: true }], reveal)).toBeNull();
   });
 
   it('waits while the app is not open yet', () => {
-    expect(revealedApp([{ id: 'kanban', extension: 'live-apps', key: 'kanban' }], reveal)).toBeNull();
+    expect(revealedApp([{ id: 'kanban', extension: 'demo-apps', key: 'kanban' }], reveal)).toBeNull();
   });
 });
 
