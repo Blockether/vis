@@ -2911,6 +2911,24 @@ async fn a_routing_trace_goes_to_the_log_files_and_the_trace_reads_it_back() {
     .await;
     assert!(trace["iterations"][0].get("llm_routing_trace").is_none());
     assert_eq!(trace["iterations"][0]["llm_actual"]["model"], "second");
+    // Deleting the session deletes its logs at once.
+    std::fs::create_dir_all(shell.parent().unwrap()).unwrap();
+    std::fs::write(&shell, "line\n").unwrap();
+    let other = home.0.join("logs/2026-12-07/shell/other-session/1.log");
+    std::fs::create_dir_all(other.parent().unwrap()).unwrap();
+    std::fs::write(&other, "line\n").unwrap();
+    call(
+        &g,
+        "DELETE",
+        &format!("/v1/sessions/{sid}"),
+        Value::Null,
+        204,
+        None,
+    )
+    .await;
+    assert!(!shell.exists());
+    assert!(db::logs::routing_files(&home.0.join("logs"), &sid).is_empty());
+    assert!(other.exists());
     drop(g);
     drop(store);
     worker.join().unwrap();

@@ -163,6 +163,8 @@ impl Worker {
             if let Err(error) = remove_checkpoints(&self.home, id) {
                 eprintln!("Cannot remove a deleted session checkpoint: {error}");
             }
+            // Logs of a deleted session go at once, not at the next log maintenance.
+            crate::session_logs::remove(&self.home.join("logs"), id);
         }
         Ok(deleted)
     }

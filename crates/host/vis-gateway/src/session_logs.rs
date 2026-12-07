@@ -79,6 +79,24 @@ fn entries(root: &Path, sid: &str) -> Vec<Entry> {
     out
 }
 
+/// Delete the shell and routing logs of a deleted session. Returns the files that went.
+pub(crate) fn remove(root: &Path, sid: &str) -> usize {
+    if !safe_name(sid) {
+        return 0;
+    }
+    let mut removed = 0_usize;
+    for entry in entries(root, sid) {
+        if fs::remove_file(&entry.path).is_ok() {
+            removed = removed.saturating_add(1);
+        }
+        // Only an empty folder goes: the session folder of a day, then its parents.
+        if let Some(dir) = entry.path.parent() {
+            let _ = fs::remove_dir(dir);
+        }
+    }
+    removed
+}
+
 fn bad(message: impl Into<String>) -> ApiError {
     ApiError::new(400, "invalid-request", message)
 }
@@ -166,6 +184,36 @@ mod tests {
             offset,
             limit,
         }
+    }
+
+    #[test]
+    fn remove_deletes_only_the_logs_of_the_session() {
+        let root = temp();
+        for name in [
+            "2026-12-06/shell/s1/1.log",
+            "2026-12-07/shell/s1/2.log",
+            "2026-12-07/routing/s1.jsonl",
+            "2026-12-07/shell/s2/1.log",
+            "2026-12-07/routing/s2.jsonl",
+            "2026-12-07/gateway-1.log",
+        ] {
+            let path = root.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "x").unwrap();
+        }
+        let removed = remove(&root, "s1");
+        let refused = remove(&root, "..");
+        let left = (
+            root.join("2026-12-06/shell/s1").exists(),
+            root.join("2026-12-07/shell/s1").exists(),
+            root.join("2026-12-07/routing/s1.jsonl").exists(),
+            root.join("2026-12-07/shell/s2/1.log").exists(),
+            root.join("2026-12-07/routing/s2.jsonl").exists(),
+            root.join("2026-12-07/gateway-1.log").exists(),
+        );
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!((removed, refused), (3, 0));
+        assert_eq!(left, (false, false, false, true, true, true));
     }
 
     #[test]

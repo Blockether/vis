@@ -86,8 +86,8 @@ these variables before the gateway starts. A value of `0` turns the limit off.
 | `VIS_LOG_MAX_MB` | `1024` | Size limit of the whole log tree in MB |
 
 `vis-agent doctor` lists the log files that maintenance will delete. `vis-agent doctor --purge`
-deletes them at once, and `--days N` sets the age limit for that run. Deleting a session does not
-remove its logs. To keep a file, copy it out of the log tree.
+deletes them at once, and `--days N` sets the age limit for that run. Deleting a session deletes
+its Bash command logs and routing logs at once. To keep a file, copy it out of the log tree.
 
 ## Review before sharing
 
