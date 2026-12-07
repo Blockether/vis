@@ -103,7 +103,7 @@ jobs:
       - name: Isolate the self-hosted home
         if: runner.environment == 'self-hosted'
         run: |
-          home="$RUNNER_TEMP/vis-python-home"
+          home="$RUNNER_TEMP/vis-sdk-home"
           rm -rf "$home"
           mkdir -p "$home"
           deps="$RUNNER_TOOL_CACHE/vis-clojure-deps"
@@ -114,7 +114,6 @@ jobs:
           {
             echo "HOME=$home"
             echo "JAVA_TOOL_OPTIONS=-Duser.home=$home"
-            echo "UV_PYTHON_INSTALL_DIR=$RUNNER_TOOL_CACHE/vis-uv-python"
             echo "UV_CACHE_DIR=$home/.cache/uv"
           } >> "$GITHUB_ENV"
       # Every workflow shares the self-hosted workspace. Git cannot unshallow a
@@ -134,14 +133,14 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - uses: astral-sh/setup-uv@v7
-      # setup-python installs into the shared tool cache of a hosted image. On the
+      # The hosted setup action installs into the shared tool cache of an image. On the
       # local Mac, uv makes a new environment for each job.
-      - name: Create the Python ${{ matrix.python }} environment
+      - name: Create a separate interpreter environment
         if: runner.environment == 'self-hosted'
         run: |
-          uv venv --seed --python-preference only-managed --python ${{ matrix.python }} "$RUNNER_TEMP/vis-python"
-          echo "VIRTUAL_ENV=$RUNNER_TEMP/vis-python" >> "$GITHUB_ENV"
-          echo "$RUNNER_TEMP/vis-python/bin" >> "$GITHUB_PATH"
+          uv venv --seed -p ${{ matrix.python }} "$RUNNER_TEMP/vis-env"
+          echo "VIRTUAL_ENV=$RUNNER_TEMP/vis-env" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/vis-env/bin" >> "$GITHUB_PATH"
       - name: Install build and test tools
         run: python -m pip install build twine pytest ruff pyright==1.1.414
       - name: Install coverage tool
@@ -245,7 +244,7 @@ jobs:
             if [ -f "$suite/pyproject.toml" ]; then
               while IFS= read -r dep; do with+=(--with "$dep"); done < <(python3 -c 'import sys, tomllib; print(*(d for d in tomllib.load(open(sys.argv[1], "rb"))["project"].get("dependencies", []) if not d.startswith("vis-agent")), sep="\n")' "$suite/pyproject.toml")
             fi
-            uv run --no-project --python 3.12 --with "$sdk" --with pytest "${with[@]}" python -m pytest "$suite" -q -p no:cacheprovider || status=1
+            uv run --no-project -p 3.12 --with "$sdk" --with pytest "${with[@]}" python -m pytest "$suite" -q -p no:cacheprovider || status=1
             echo "::endgroup::"
           done
           exit "$status"
@@ -287,7 +286,7 @@ jobs:
       - name: Isolate the self-hosted home
         if: runner.environment == 'self-hosted'
         run: |
-          home="$RUNNER_TEMP/vis-python-home"
+          home="$RUNNER_TEMP/vis-sdk-home"
           rm -rf "$home"
           mkdir -p "$home"
           deps="$RUNNER_TOOL_CACHE/vis-clojure-deps"
@@ -298,7 +297,6 @@ jobs:
           {
             echo "HOME=$home"
             echo "JAVA_TOOL_OPTIONS=-Duser.home=$home"
-            echo "UV_PYTHON_INSTALL_DIR=$RUNNER_TOOL_CACHE/vis-uv-python"
             echo "UV_CACHE_DIR=$home/.cache/uv"
           } >> "$GITHUB_ENV"
       # Every workflow shares the self-hosted workspace. Git cannot unshallow a
@@ -330,14 +328,14 @@ jobs:
           python-version: '3.12'
       - uses: astral-sh/setup-uv@v7
         if: runner.environment == 'self-hosted'
-      # setup-python installs into the shared tool cache of a hosted image. On the
+      # The hosted setup action installs into the shared tool cache of an image. On the
       # local Mac, uv makes a new environment for each job.
-      - name: Create the Python 3.12 environment
+      - name: Create a separate interpreter environment
         if: runner.environment == 'self-hosted'
         run: |
-          uv venv --seed --python-preference only-managed --python 3.12 "$RUNNER_TEMP/vis-python"
-          echo "VIRTUAL_ENV=$RUNNER_TEMP/vis-python" >> "$GITHUB_ENV"
-          echo "$RUNNER_TEMP/vis-python/bin" >> "$GITHUB_PATH"
+          uv venv --seed -p 3.12 "$RUNNER_TEMP/vis-env"
+          echo "VIRTUAL_ENV=$RUNNER_TEMP/vis-env" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/vis-env/bin" >> "$GITHUB_PATH"
       - uses: actions/download-artifact@v7
         with:
           name: python-sdk-distributions
