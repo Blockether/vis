@@ -21,7 +21,7 @@ pub(super) struct Facts {
     saved: Option<Value>,
 }
 
-pub(super) fn read(db: &db::SqliteStore, sid: &str) -> db::Result<Option<Facts>> {
+pub(super) fn read(db: &dyn db::Store, sid: &str) -> db::Result<Option<Facts>> {
     let Some(page) = db.session_page_facts(&[sid.into()])?.remove(sid) else {
         return Ok(None);
     };

@@ -187,7 +187,7 @@ struct Inner {
     active: RefCell<HashMap<String, ActiveRun>>,
     reserving: Cell<usize>,
     force_park: Cell<bool>,
-    owner: vis_store_sqlite::PendingOwner,
+    owner: vis_store::PendingOwner,
     waiting_for_owner: Cell<bool>,
     titling: Rc<vis_engine::title::Titling>,
     vc: Rc<crate::host::vc::VcWatch>,
@@ -209,7 +209,7 @@ impl NativeTurns {
             store,
             vc: crate::host::vc::VcWatch::new(events.clone()),
             events,
-            owner: vis_store_sqlite::PendingOwner {
+            owner: vis_store::PendingOwner {
                 owner_pid: Some(i64::from(std::process::id())),
                 owner_started_at: i64::try_from(clock.wall_ms()).ok(),
             },
@@ -780,7 +780,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
         queue: &SessionQueue,
         launch: Option<crate::store::restart::Checkpoint>,
         sent: Vec<Turn>,
-    ) -> Result<Option<vis_store_sqlite::TurnRun>, ApiError> {
+    ) -> Result<Option<vis_store::TurnRun>, ApiError> {
         let queued: Vec<_> = queue.queued().cloned().collect();
         let rows: Vec<_> = queued.iter().map(live).collect();
         let claim = self
@@ -974,8 +974,8 @@ pub(super) fn live(turn: &Turn) -> Value {
     value
 }
 
-pub(super) fn saved(sid: &str, turn: vis_store_sqlite::Turn) -> Value {
-    use vis_store_sqlite::TurnStatus as S;
+pub(super) fn saved(sid: &str, turn: vis_store::Turn) -> Value {
+    use vis_store::TurnStatus as S;
     let status = match turn.meta.status {
         S::Running => "streaming",
         S::Done => "completed",

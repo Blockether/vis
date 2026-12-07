@@ -13,7 +13,7 @@ pub(crate) fn insert_root(db: &Connection, root: &str) -> Result<String> {
 
 impl SqliteStore {
     /// The root directory of one session state.
-    pub fn state_root(&self, state: &str) -> Result<Option<String>> {
+    pub(crate) fn state_root(&self, state: &str) -> vis_store::Result<Option<String>> {
         self.read(|db| {
             one(
                 db,
@@ -25,7 +25,7 @@ impl SqliteStore {
     }
 
     /// Update the latest state and its project in the same transaction.
-    pub fn session_change_root(&self, session: &str, root: &str) -> Result<()> {
+    pub(crate) fn session_change_root(&self, session: &str, root: &str) -> vis_store::Result<()> {
         self.write(|db| {
             let Some(state) = one(db, crate::sql::LATEST_STATE, [session], |r| r.get::<_, String>(0))? else {
                 return Ok(());

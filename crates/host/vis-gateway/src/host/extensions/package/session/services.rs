@@ -603,8 +603,9 @@ mod tests {
     use super::*;
     use vis_codec::storage::StoredValue;
     use vis_core::ports::Random;
-    use vis_store_sqlite::{
-        AggregateFilter, AggregateScope, NewAggregate, NewSession, SqliteStore,
+    use vis_store::{
+        AggregateFilter, AggregateScope, AggregateStore, NewAggregate, NewSession, SessionStore,
+        Store as _,
     };
     use vis_testkit::assert_schema;
 
@@ -819,7 +820,7 @@ mod tests {
         std::fs::create_dir(&home).unwrap();
         let _scratch = super::super::super::Scratch(home.clone());
         let path = home.join("store.sqlite").to_str().unwrap().to_owned();
-        let mut db = SqliteStore::open(&path).unwrap();
+        let mut db = vis_store_sqlite::SqliteStore::open(&path).unwrap();
         let session = db
             .session_create(&NewSession {
                 root: "/work".into(),
@@ -886,7 +887,7 @@ mod tests {
         exchange(&host, "state-keys", Value::Null, json!([]));
         drop(host);
         worker.join().unwrap();
-        let mut db = SqliteStore::open(&path).unwrap();
+        let mut db = vis_store_sqlite::SqliteStore::open(&path).unwrap();
         assert_eq!(
             db.extension_aggregate_list(&AggregateFilter {
                 extension_id: Some("example".into()),

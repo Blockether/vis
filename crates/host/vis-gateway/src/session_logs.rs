@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use vis_core::{ApiError, services::LogQuery};
-use vis_store_sqlite::logs::{ROUTING, is_date, safe_name};
+use vis_store::logs::{ROUTING, is_date, safe_name};
 
 /// The most entries in one list page, and the most bytes in one text page.
 const LIST_LIMIT: u64 = 200;

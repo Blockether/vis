@@ -8,7 +8,7 @@ fn map_err(_: db::Error) -> ApiError {
 
 // A saved trajectory has no attachment bytes.
 pub(super) fn run(
-    store: &db::SqliteStore,
+    store: &dyn db::Store,
     home: &Path,
     id: &str,
     version: &str,
@@ -43,7 +43,7 @@ pub(super) fn run(
 }
 
 struct Builder<'a> {
-    store: &'a db::SqliteStore,
+    store: &'a dyn db::Store,
     home: &'a Path,
     version: &'a str,
     relations: BTreeMap<String, Vec<db::Agent>>,

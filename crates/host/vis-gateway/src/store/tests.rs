@@ -1182,7 +1182,7 @@ async fn transcript_hydrates_visible_artifacts_and_exports_markdown() {
                     phase: db::ActivityPhase::Start,
                     owner: db::ActivityOwner::default(),
                 },
-                |_| {
+                &mut |_| {
                     Ok(S::Map(
                         [
                             ("operation", "cat"),
@@ -1728,7 +1728,7 @@ async fn activity_pages_are_scoped_and_export_never_mixes_revisions() {
                     phase: db::ActivityPhase::Start,
                     owner: db::ActivityOwner::default(),
                 },
-                |_| {
+                &mut |_| {
                     let fields = [
                         ("operation", "cat"),
                         ("presenter", "observation"),

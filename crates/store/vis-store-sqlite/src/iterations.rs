@@ -1,10 +1,9 @@
 use crate::one;
+use crate::types::*;
 use crate::{
-    Error, Result, SqliteStore, Tokens, Turn, TurnStatus, blob_json, blob_text, new_id, now_ms,
-    payload, rows, turns::latest_turn,
+    Result, SqliteStore, blob_json, blob_text, new_id, now_ms, payload, rows, turns::latest_turn,
 };
 use rusqlite::{Connection, Row, params};
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -44,188 +43,12 @@ fn link_council_source(
     Ok(())
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-pub struct ModelRoute {
-    pub provider: Option<String>,
-    pub model: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
-pub struct Routing {
-    pub selected: Option<ModelRoute>,
-    pub actual: Option<ModelRoute>,
-    #[serde(default)]
-    pub fallback: bool,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
-pub struct NewIteration {
-    pub id: Option<String>,
-    pub turn_id: String,
-    pub code: String,
-    #[serde(default)]
-    pub forms: Vec<Value>,
-    pub thinking: Option<String>,
-    pub assistant_prose: Option<String>,
-    pub answer: Option<Value>,
-    pub error: Option<Value>,
-    pub duration_ms: Option<i64>,
-    pub llm_full_duration_ms: Option<i64>,
-    pub tokens: Option<Tokens>,
-    pub cost_usd: Option<f64>,
-    pub llm_routing: Option<Routing>,
-    pub user_input: Option<Value>,
-    pub council_input: Option<Value>,
-    pub council_publications: Option<Value>,
-    pub request_health: Option<Value>,
-    pub presentation_content: Option<Value>,
-    pub presentation_status: Option<String>,
-    pub presentation_repair: Option<Value>,
-    pub prompt_cache_reusable_tokens: Option<i64>,
-    pub prompt_cache_continuity: Option<String>,
-    #[serde(default)]
-    pub returned_empty_code: bool,
-    #[serde(default)]
-    pub attachments: Vec<crate::NewAttachment>,
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub struct Iteration {
-    pub id: String,
-    #[serde(rename = "type")]
-    pub kind: String,
-    pub position: i64,
-    pub status: TurnStatus,
-    pub created_at: i64,
-    pub code: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub forms: Option<Vec<Value>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub thinking: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub assistant_prose: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub duration_ms: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub llm_full_duration_ms: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub finished_at: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub user_input: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub council_input: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub council_publications: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub request_health: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub presentation_content: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub presentation_status: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub presentation_repair: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub provider: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub llm_selected_provider: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub llm_selected_model: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub llm_actual_provider: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub llm_actual_model: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub llm_routing: Option<Routing>,
-    pub is_llm_fallback: bool,
-    pub is_returned_empty_code: bool,
-    pub input_tokens: i64,
-    pub input_regular_tokens: i64,
-    pub input_cache_write_tokens: i64,
-    pub input_cache_read_tokens: i64,
-    pub output_tokens: i64,
-    pub output_reasoning_tokens: i64,
-    pub cost_usd: f64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub prompt_cache_reusable_tokens: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub prompt_cache_continuity: Option<String>,
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub struct IterationUsage {
-    pub id: String,
-    pub position: i64,
-    pub status: TurnStatus,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub forms: Option<Vec<Value>>,
-    pub input_tokens: i64,
-    pub input_cache_write_tokens: i64,
-    pub input_cache_read_tokens: i64,
-    pub output_tokens: i64,
-    pub output_reasoning_tokens: i64,
-    pub cost_usd: f64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub llm_routing: Option<Routing>,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct IterationMeta {
-    pub id: String,
-    pub position: i64,
-    pub status: TurnStatus,
-    pub created_at: i64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub provider: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
-    pub is_local_command_candidate: bool,
-    pub replay_revision: String,
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub struct TurnTrace {
-    pub iterations: Vec<Iteration>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub prefix_revision: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub trace_revision: Option<String>,
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub struct TranscriptRow {
-    #[serde(flatten)]
-    pub turn: Turn,
-    pub iterations: Vec<Iteration>,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
-pub struct IterationReadOptions {
-    pub request_health: bool,
-}
-impl Default for IterationReadOptions {
-    fn default() -> Self {
-        Self {
-            request_health: true,
-        }
-    }
-}
-
 const DISPLAY:&str="i.id,i.session_turn_state_id,i.position,i.status,i.created_at,i.finished_at,i.code,i.tool_calls,i.user_input,
     i.council_input,i.council_publications,i.llm_thinking,i.llm_assistant_prose,i.llm_assistant_raw,
     i.presentation_content,i.presentation_status,i.presentation_repair,i.eval_duration_ms,i.llm_full_duration_ms,
     i.llm_selected_provider,i.llm_selected_model,i.llm_actual_provider,i.llm_actual_model,i.is_llm_fallback,i.is_llm_returned_empty_code,
     i.input_tokens,i.input_regular_tokens,i.input_cache_write_tokens,i.input_cache_read_tokens,i.output_tokens,i.output_reasoning_tokens,i.cost_usd,
     i.prompt_cache_reusable_tokens,i.prompt_cache_continuity";
-
-/// The fields a later model request can replay. Trace and usage readers use `Iteration`.
-#[derive(Debug)]
-pub struct ReplayIteration {
-    pub position: i64,
-    pub forms: Vec<Value>,
-    pub assistant_prose: Option<String>,
-}
 
 fn iteration_forms(r: &Row<'_>, code: &str) -> rusqlite::Result<Option<Vec<Value>>> {
     let mut forms = blob_json(r, "tool_calls")?.and_then(|value| {
@@ -262,7 +85,7 @@ fn iteration(r: &Row<'_>) -> rusqlite::Result<Iteration> {
         id: r.get("id")?,
         kind: "iteration".into(),
         position: r.get("position")?,
-        status: TurnStatus::read(r, "status")?,
+        status: crate::turn_status(r, "status")?,
         created_at: r.get("created_at")?,
         code,
         forms,
@@ -464,35 +287,12 @@ fn request_health(db: &Connection, input: &NewIteration) -> Result<Option<Vec<u8
 }
 
 impl SqliteStore {
-    pub fn iteration_append(&self, input: &NewIteration) -> Result<String> {
-        self.append_iteration(input, None, None)?
-            .ok_or(Error::Invalid("turn-not-found"))
-    }
-
-    pub fn iteration_append_run(
-        &self,
-        input: &NewIteration,
-        state: &str,
-    ) -> Result<Option<String>> {
-        self.append_iteration(input, Some(state), None)
-    }
-
-    /// Commit the model replay data with the client-visible iteration.
-    pub fn iteration_append_checkpoint(
-        &self,
-        input: &NewIteration,
-        state: &str,
-        replay: &crate::NewAggregate,
-    ) -> Result<Option<String>> {
-        self.append_iteration(input, Some(state), Some(replay))
-    }
-
     fn append_iteration(
         &self,
         input: &NewIteration,
         expected: Option<&str>,
-        replay: Option<&crate::NewAggregate>,
-    ) -> Result<Option<String>> {
+        replay: Option<&NewAggregate>,
+    ) -> vis_store::Result<Option<String>> {
         let (code, forms) = stored_forms(input);
         let (mut calls, mut failures, mut folds) = (0, 0, 0);
         for f in &forms {
@@ -593,61 +393,11 @@ impl SqliteStore {
         })
     }
 
-    pub fn turn_iterations(
-        &self,
-        id: &str,
-        options: IterationReadOptions,
-    ) -> Result<Vec<Iteration>> {
-        self.read(|db| latest_for_turn(db, id, options))
-    }
-
-    pub fn turns_iterations(
-        &self,
-        ids: &[String],
-        options: IterationReadOptions,
-    ) -> Result<BTreeMap<String, Vec<Iteration>>> {
-        self.read(|db| turns_iterations_on(db, ids, options))
-    }
-
-    /// Latest-attempt counters, routing, and the tool forms used to compute usage.
-    /// Does not read the code, answer, or request health.
-    pub fn turns_iteration_usage(
-        &self,
-        ids: &[String],
-    ) -> Result<BTreeMap<String, Vec<IterationUsage>>> {
-        let mut result = ids
-            .iter()
-            .map(|id| (id.clone(), Vec::new()))
-            .collect::<BTreeMap<_, _>>();
-        if ids.is_empty() {
-            return Ok(result);
-        }
-        let ids = serde_json::to_string(ids)?;
-        self.read(|db| {
-            let data = rows(db,"SELECT s.session_turn_soul_id,i.id,i.position,i.status,i.tool_calls,i.input_tokens,
-                i.input_cache_write_tokens,i.input_cache_read_tokens,i.output_tokens,i.output_reasoning_tokens,i.cost_usd,
-                i.llm_selected_provider,i.llm_selected_model,i.llm_actual_provider,i.llm_actual_model,i.is_llm_fallback
-                FROM session_turn_state s JOIN session_turn_iteration i ON i.session_turn_state_id=s.id
-                WHERE s.session_turn_soul_id IN (SELECT value FROM json_each(?1)) AND s.version=(SELECT max(x.version) FROM session_turn_state x WHERE x.session_turn_soul_id=s.session_turn_soul_id)
-                ORDER BY i.position",[ids],|r|Ok((r.get::<_,String>("session_turn_soul_id")?,IterationUsage {
-                    id:r.get("id")?,position:r.get("position")?,status:TurnStatus::read(r,"status")?,forms:blob_json(r,"tool_calls")?.and_then(|v|match v {Value::Array(forms)=>Some(forms),_=>None}),
-                    input_tokens:r.get::<_,Option<i64>>("input_tokens")?.unwrap_or_default(),input_cache_write_tokens:r.get::<_,Option<i64>>("input_cache_write_tokens")?.unwrap_or_default(),
-                    input_cache_read_tokens:r.get::<_,Option<i64>>("input_cache_read_tokens")?.unwrap_or_default(),output_tokens:r.get::<_,Option<i64>>("output_tokens")?.unwrap_or_default(),
-                    output_reasoning_tokens:r.get::<_,Option<i64>>("output_reasoning_tokens")?.unwrap_or_default(),cost_usd:r.get::<_,Option<f64>>("cost_usd")?.unwrap_or_default(),
-                    llm_routing:routing_summary(route(r.get("llm_selected_provider")?,r.get("llm_selected_model")?),route(r.get("llm_actual_provider")?,r.get("llm_actual_model")?),r.get("is_llm_fallback")?),
-                })))?;
-            for (id,step) in data {
-                result.entry(id).or_default().push(step);
-            }
-            Ok(result)
-        })
-    }
-
     pub fn iterations_exact(
         &self,
         ids: &[String],
         options: IterationReadOptions,
-    ) -> Result<BTreeMap<String, Iteration>> {
+    ) -> vis_store::Result<BTreeMap<String, Iteration>> {
         self.read(|db| {
             let mut found=BTreeMap::new();
             for batch in ids.chunks(500) {
@@ -656,41 +406,6 @@ impl SqliteStore {
                 found.extend(iterations.into_iter().map(|it|(it.id.clone(),it)));
             }
             Ok(found)
-        })
-    }
-
-    pub fn iterations_meta(&self, ids: &[String]) -> Result<BTreeMap<String, Vec<IterationMeta>>> {
-        self.read(|db| {
-            let mut found:BTreeMap<String,Vec<IterationMeta>>=ids.iter().map(|id|(id.clone(),Vec::new())).collect();
-            for batch in ids.chunks(500) {
-                for (turn,it) in rows(db,"SELECT i.id,i.position,i.status,i.created_at,i.llm_actual_provider,i.llm_actual_model,
-                    CASE WHEN i.llm_actual_provider IS NULL AND ltrim(vis_text(i.code),char(9)||char(10)||char(13)||' ') LIKE '/%' THEN 1 ELSE 0 END,
-                    coalesce(r.revision,(SELECT revision FROM session_turn_replay_revision WHERE id=-1)),s.session_turn_soul_id
-                    FROM session_turn_iteration i JOIN session_turn_state s ON s.id=i.session_turn_state_id LEFT JOIN session_turn_replay_revision r ON r.turn_state_id=s.id
-                    WHERE s.session_turn_soul_id IN (SELECT value FROM json_each(?1)) AND s.version=(SELECT max(x.version) FROM session_turn_state x WHERE x.session_turn_soul_id=s.session_turn_soul_id) ORDER BY i.position",
-                    [serde_json::to_string(batch)?],|r| Ok((r.get::<_,String>(8)?,IterationMeta {id:r.get(0)?,position:r.get(1)?,status:TurnStatus::read(r,"status")?,created_at:r.get(3)?,provider:r.get(4)?,model:r.get(5)?,is_local_command_candidate:r.get(6)?,replay_revision:r.get(7)?})))? {
-                    let group=found.entry(turn).or_default();
-                    if group.last().is_none_or(|prev|prev.position<it.position){group.push(it);}
-                }
-            }
-            Ok(found)
-        })
-    }
-
-    pub fn turn_trace(
-        &self,
-        id: &str,
-        before: Option<usize>,
-        revision: Option<&str>,
-    ) -> Result<TurnTrace> {
-        self.read(|db| {
-            let state=latest_turn(db,id)?;
-            let steps=if let (Some(state),Some(_))=(&state,revision){rows(db,"SELECT id,position FROM session_turn_iteration WHERE session_turn_state_id=?1 ORDER BY position",[state],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?)))?}else{Vec::new()};
-            let current=revision.map(|_| trace_revision(&steps)).transpose()?;
-            let position=before.filter(|_|revision.is_some() && current.as_deref()==revision).and_then(|count|count.checked_sub(1)).and_then(|index|steps.get(index)).map(|step|step.1);
-            let iterations=state.as_deref().map(|state|in_state(db,state,position,IterationReadOptions{request_health:false})).transpose()?.unwrap_or_default();
-            let (prefix_revision,trace_revision)=if position.is_some(){(current,None)}else{(None,current)};
-            Ok(TurnTrace {iterations,prefix_revision,trace_revision})
         })
     }
 }
@@ -723,12 +438,6 @@ fn trace_revision(steps: &[(String, i64)]) -> Result<String> {
     Ok(format!("{:x}", Sha256::digest(text)))
 }
 
-impl SqliteStore {
-    pub fn latest_turn_prose(&self, id: &str) -> Result<Option<String>> {
-        self.read(|db|one(db,"SELECT vis_text(i.llm_assistant_prose) FROM session_turn_iteration i WHERE i.session_turn_state_id=(SELECT id FROM session_turn_state WHERE session_turn_soul_id=?1 ORDER BY version DESC LIMIT 1) AND vis_text(i.llm_assistant_prose)<>'' ORDER BY i.position DESC LIMIT 1",[id],|r|r.get(0)))
-    }
-}
-
 /// Read only iterations with tool forms from the latest attempt.
 pub(crate) fn replay_iterations_on(
     db: &Connection,
@@ -755,4 +464,117 @@ pub(crate) fn replay_iterations_on(
         }
     }
     Ok(found)
+}
+
+impl IterationStore for SqliteStore {
+    fn iteration_append(&self, input: &NewIteration) -> vis_store::Result<String> {
+        self.append_iteration(input, None, None)?
+            .ok_or(Error::Invalid("turn-not-found"))
+    }
+
+    fn iteration_append_run(
+        &self,
+        input: &NewIteration,
+        state: &str,
+    ) -> vis_store::Result<Option<String>> {
+        self.append_iteration(input, Some(state), None)
+    }
+
+    /// Commit the model replay data with the client-visible iteration.
+    fn iteration_append_checkpoint(
+        &self,
+        input: &NewIteration,
+        state: &str,
+        replay: &NewAggregate,
+    ) -> vis_store::Result<Option<String>> {
+        self.append_iteration(input, Some(state), Some(replay))
+    }
+
+    fn turn_iterations(
+        &self,
+        id: &str,
+        options: IterationReadOptions,
+    ) -> vis_store::Result<Vec<Iteration>> {
+        self.read(|db| latest_for_turn(db, id, options))
+    }
+
+    fn turns_iterations(
+        &self,
+        ids: &[String],
+        options: IterationReadOptions,
+    ) -> vis_store::Result<BTreeMap<String, Vec<Iteration>>> {
+        self.read(|db| turns_iterations_on(db, ids, options))
+    }
+
+    /// Latest-attempt counters, routing, and the tool forms used to compute usage.
+    /// Does not read the code, answer, or request health.
+    fn turns_iteration_usage(
+        &self,
+        ids: &[String],
+    ) -> vis_store::Result<BTreeMap<String, Vec<IterationUsage>>> {
+        let mut result = ids
+            .iter()
+            .map(|id| (id.clone(), Vec::new()))
+            .collect::<BTreeMap<_, _>>();
+        if ids.is_empty() {
+            return Ok(result);
+        }
+        let ids = serde_json::to_string(ids)?;
+        self.read(|db| {
+            let data = rows(db,"SELECT s.session_turn_soul_id,i.id,i.position,i.status,i.tool_calls,i.input_tokens,
+                i.input_cache_write_tokens,i.input_cache_read_tokens,i.output_tokens,i.output_reasoning_tokens,i.cost_usd,
+                i.llm_selected_provider,i.llm_selected_model,i.llm_actual_provider,i.llm_actual_model,i.is_llm_fallback
+                FROM session_turn_state s JOIN session_turn_iteration i ON i.session_turn_state_id=s.id
+                WHERE s.session_turn_soul_id IN (SELECT value FROM json_each(?1)) AND s.version=(SELECT max(x.version) FROM session_turn_state x WHERE x.session_turn_soul_id=s.session_turn_soul_id)
+                ORDER BY i.position",[ids],|r|Ok((r.get::<_,String>("session_turn_soul_id")?,IterationUsage {
+                    id:r.get("id")?,position:r.get("position")?,status:crate::turn_status(r,"status")?,forms:blob_json(r,"tool_calls")?.and_then(|v|match v {Value::Array(forms)=>Some(forms),_=>None}),
+                    input_tokens:r.get::<_,Option<i64>>("input_tokens")?.unwrap_or_default(),input_cache_write_tokens:r.get::<_,Option<i64>>("input_cache_write_tokens")?.unwrap_or_default(),
+                    input_cache_read_tokens:r.get::<_,Option<i64>>("input_cache_read_tokens")?.unwrap_or_default(),output_tokens:r.get::<_,Option<i64>>("output_tokens")?.unwrap_or_default(),
+                    output_reasoning_tokens:r.get::<_,Option<i64>>("output_reasoning_tokens")?.unwrap_or_default(),cost_usd:r.get::<_,Option<f64>>("cost_usd")?.unwrap_or_default(),
+                    llm_routing:routing_summary(route(r.get("llm_selected_provider")?,r.get("llm_selected_model")?),route(r.get("llm_actual_provider")?,r.get("llm_actual_model")?),r.get("is_llm_fallback")?),
+                })))?;
+            for (id,step) in data {
+                result.entry(id).or_default().push(step);
+            }
+            Ok(result)
+        })
+    }
+
+    fn iterations_meta(
+        &self,
+        ids: &[String],
+    ) -> vis_store::Result<BTreeMap<String, Vec<IterationMeta>>> {
+        self.read(|db| {
+            let mut found:BTreeMap<String,Vec<IterationMeta>>=ids.iter().map(|id|(id.clone(),Vec::new())).collect();
+            for batch in ids.chunks(500) {
+                for (turn,it) in rows(db,"SELECT i.id,i.position,i.status,i.created_at,i.llm_actual_provider,i.llm_actual_model,
+                    CASE WHEN i.llm_actual_provider IS NULL AND ltrim(vis_text(i.code),char(9)||char(10)||char(13)||' ') LIKE '/%' THEN 1 ELSE 0 END,
+                    coalesce(r.revision,(SELECT revision FROM session_turn_replay_revision WHERE id=-1)),s.session_turn_soul_id
+                    FROM session_turn_iteration i JOIN session_turn_state s ON s.id=i.session_turn_state_id LEFT JOIN session_turn_replay_revision r ON r.turn_state_id=s.id
+                    WHERE s.session_turn_soul_id IN (SELECT value FROM json_each(?1)) AND s.version=(SELECT max(x.version) FROM session_turn_state x WHERE x.session_turn_soul_id=s.session_turn_soul_id) ORDER BY i.position",
+                    [serde_json::to_string(batch)?],|r| Ok((r.get::<_,String>(8)?,IterationMeta {id:r.get(0)?,position:r.get(1)?,status:crate::turn_status(r,"status")?,created_at:r.get(3)?,provider:r.get(4)?,model:r.get(5)?,is_local_command_candidate:r.get(6)?,replay_revision:r.get(7)?})))? {
+                    let group=found.entry(turn).or_default();
+                    if group.last().is_none_or(|prev|prev.position<it.position){group.push(it);}
+                }
+            }
+            Ok(found)
+        })
+    }
+
+    fn turn_trace(
+        &self,
+        id: &str,
+        before: Option<usize>,
+        revision: Option<&str>,
+    ) -> vis_store::Result<TurnTrace> {
+        self.read(|db| {
+            let state=latest_turn(db,id)?;
+            let steps=if let (Some(state),Some(_))=(&state,revision){rows(db,"SELECT id,position FROM session_turn_iteration WHERE session_turn_state_id=?1 ORDER BY position",[state],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?)))?}else{Vec::new()};
+            let current=revision.map(|_| trace_revision(&steps)).transpose()?;
+            let position=before.filter(|_|revision.is_some() && current.as_deref()==revision).and_then(|count|count.checked_sub(1)).and_then(|index|steps.get(index)).map(|step|step.1);
+            let iterations=state.as_deref().map(|state|in_state(db,state,position,IterationReadOptions{request_health:false})).transpose()?.unwrap_or_default();
+            let (prefix_revision,trace_revision)=if position.is_some(){(current,None)}else{(None,current)};
+            Ok(TurnTrace {iterations,prefix_revision,trace_revision})
+        })
+    }
 }

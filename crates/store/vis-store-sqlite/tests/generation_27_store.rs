@@ -7,7 +7,8 @@ use rusqlite::Connection;
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use vis_store_sqlite::*;
+use vis_store::*;
+use vis_store_sqlite::SqliteStore;
 
 const FIXTURE: &[u8] = include_bytes!("fixtures/generation-27.db.zst");
 

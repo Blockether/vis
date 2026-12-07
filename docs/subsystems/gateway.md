@@ -12,7 +12,8 @@ flowchart LR
     providers[vis-providers] --> core
   end
   core --> gw[vis-gateway: vis-micro, vis]
-  store[vis-store-sqlite] --> gw
+  port[vis-store] --> gw
+  sqlite[vis-store-sqlite] --> port
   guest[vis-guest-native] --> gw
   native_inference[vis-inference-native] -. feature full .-> gw
 ```
@@ -21,6 +22,7 @@ flowchart LR
 - `vis-codec`: JSON wire rules, canonical and ordered JSON, ETag hashes, VISJ1 frames, SSE framing. Pure.
 - `vis-core`: all gateway behavior. Request in, response or event stream out. No I/O of its own.
 - `vis-providers`: model wire styles, OAuth flows, router, error classes. Talks through the `Http` port only.
+- `vis-store`: the storage port. The gateway reaches durable state only through its `Store` trait.
 - `vis-store-sqlite`: the `Store` port on SQLite. Native only.
 - `vis-guest-native`: installed runtime descriptors and the `vis-runtime/1` worker protocol. Native only.
 - `vis-inference-native` and `vis-inference-ffi`: native speech and decision engines, only in native `vis`.

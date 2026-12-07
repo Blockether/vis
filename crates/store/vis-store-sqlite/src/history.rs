@@ -1,33 +1,14 @@
 //! Read only the new turns after a verified model history prefix.
+use crate::types::*;
 
 use crate::iterations::replay_iterations_on;
 use crate::sql::TURN_JOIN;
 use crate::turns::{HISTORY_FIELDS, read_history, turn_history_on};
-use crate::{ReplayIteration, Result, SqliteStore, TurnHistory, TurnStatus, one, rows};
+use crate::{Result, SqliteStore, TurnHistory, TurnStatus, one, rows};
 use rusqlite::{Connection, params};
-use std::{
-    collections::BTreeMap,
-    sync::atomic::{AtomicI64, Ordering},
-};
+use std::sync::atomic::{AtomicI64, Ordering};
 
 static NEXT_TIP: AtomicI64 = AtomicI64::new(1);
-
-#[derive(Debug)]
-pub struct HistoryCursor {
-    ticket: i64,
-    state: String,
-    before: i64,
-    ordinal: usize,
-    version: i64,
-}
-
-#[derive(Debug)]
-pub struct HistorySlice {
-    pub rows: Vec<TurnHistory>,
-    pub iterations: BTreeMap<String, Vec<ReplayIteration>>,
-    pub cursor: Option<HistoryCursor>,
-    pub appended: bool,
-}
 
 fn slice(
     db: &Connection,
@@ -122,12 +103,12 @@ impl SqliteStore {
     /// A tip is reusable only for the same root branch and SQLite snapshot.
     /// Local writes invalidate a touched prefix through TEMP triggers. A write
     /// through another connection changes the writer's main data version.
-    pub fn model_history_slice(
+    pub(crate) fn model_history_slice(
         &self,
         sid: &str,
         current: &str,
         old: Option<&HistoryCursor>,
-    ) -> Result<HistorySlice> {
+    ) -> vis_store::Result<HistorySlice> {
         self.writer_snapshot(|db| {
             let Some((state, before)) = one(db, CURRENT_ROOT, params![sid, current], |r| {
                 Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
@@ -166,7 +147,7 @@ mod tests {
     use super::*;
     use crate::{NewTurn, turns::create_on};
 
-    fn seed(store: &SqliteStore) {
+    pub(crate) fn seed(store: &SqliteStore) {
         store
             .write(|db| {
                 db.execute_batch(
@@ -180,7 +161,7 @@ mod tests {
             .unwrap();
     }
 
-    fn append(store: &SqliteStore, ids: std::ops::RangeInclusive<i64>) {
+    pub(crate) fn append(store: &SqliteStore, ids: std::ops::RangeInclusive<i64>) {
         store
             .write(|db| {
                 for i in ids.clone() {
@@ -202,7 +183,7 @@ mod tests {
     }
 
     #[test]
-    fn replays_only_the_new_suffix_after_two_thousand_turns() {
+    pub(crate) fn replays_only_the_new_suffix_after_two_thousand_turns() {
         let store = SqliteStore::memory().unwrap();
         seed(&store);
         append(&store, 1..=20);
@@ -244,7 +225,7 @@ mod tests {
     }
 
     #[test]
-    fn discards_a_prefix_after_another_connection_writes() {
+    pub(crate) fn discards_a_prefix_after_another_connection_writes() {
         let path = std::env::temp_dir().join(format!(
             "vis-history-{}-{}",
             std::process::id(),

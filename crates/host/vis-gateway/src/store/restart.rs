@@ -120,13 +120,13 @@ pub(super) fn replay_filter(sid: &str, state: &str) -> db::AggregateFilter {
     }
 }
 
-pub(super) fn forget(db: &db::SqliteStore, sid: &str, id: &str, state: &str) -> db::Result<()> {
+pub(super) fn forget(db: &dyn db::Store, sid: &str, id: &str, state: &str) -> db::Result<()> {
     db.delete_pending_turn(id)?;
     db.extension_aggregate_delete(&replay_filter(sid, state))?;
     Ok(())
 }
 
-pub(super) fn park(db: &db::SqliteStore, run: &Run, clean: bool) -> db::Result<bool> {
+pub(super) fn park(db: &dyn db::Store, run: &Run, clean: bool) -> db::Result<bool> {
     let Some(row) = db.parked_run(&run.turn_id)? else {
         return Ok(false);
     };
@@ -181,7 +181,7 @@ impl NativeStore {
                 return Ok(None);
             };
             if versions.next().is_some() || stored.meta.status != db::TurnStatus::Running {
-                forget(&w.db, sid, tid, &initial.state_id)?;
+                forget(&*w.db, sid, tid, &initial.state_id)?;
                 return Ok(None);
             }
             let newer =
@@ -192,7 +192,7 @@ impl NativeStore {
                 .zip(checkpoint.turn.started_at)
                 .is_some_and(|(cutoff, start)| start <= cutoff);
             if newer || expired || checkpoint.crashes >= 3 {
-                forget(&w.db, sid, tid, &initial.state_id)?;
+                forget(&*w.db, sid, tid, &initial.state_id)?;
                 w.db.interrupt_abandoned_run(sid, tid, &initial.state_id)?;
                 return Ok(None);
             }

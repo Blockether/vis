@@ -1,0 +1,415 @@
+//! The storage traits. Each trait holds the operations of one domain.
+
+use crate::prelude::*;
+use vis_codec::storage::StoredValue;
+
+/// A step that runs before a fork commits. It gets the new session ID, the copied
+/// turn ID pairs and whether the whole session was copied. An error rolls the fork back.
+pub type BeforeCommit<'a> = dyn FnMut(&str, &[(String, String)], bool) -> Result<()> + 'a;
+
+/// Sessions, their states, roots, forks and snapshots.
+pub trait SessionStore {
+    /// Copy the transcript to a new session with its own root, in one
+    /// transaction. The hook stages host state before commit and can run
+    /// again with new IDs on retry.
+    fn session_fork_with_state(
+        &self,
+        sid: &str,
+        through: &str,
+        root: &str,
+        before_commit: &mut BeforeCommit<'_>,
+    ) -> Result<Option<String>>;
+    /// The root directory of one session state.
+    fn state_root(&self, state: &str) -> Result<Option<String>>;
+    /// Update the latest state and its project in the same transaction.
+    fn session_change_root(&self, session: &str, root: &str) -> Result<()>;
+    fn session_search(
+        &self,
+        channel: Option<&str>,
+        query: &str,
+        session_ids: Option<&[String]>,
+    ) -> Result<Vec<SearchSession>>;
+    fn session_create(&self, input: &NewSession) -> Result<String>;
+    fn session_get(&self, id: &str) -> Result<Option<Session>>;
+    fn session_page_facts(&self, ids: &[String]) -> Result<BTreeMap<String, SessionPageFacts>>;
+    fn session_resolve_id(&self, selector: &str) -> Result<Option<String>>;
+    fn session_list(&self, channel: Option<&str>) -> Result<Vec<SessionListRow>>;
+    fn session_update_title(&self, id: &str, title: Option<&str>) -> Result<bool>;
+    fn session_delete_scope(&self, roots: &[String]) -> Result<Vec<String>>;
+    fn session_delete_tree(&self, id: &str) -> Result<DeletedSessionTree>;
+    fn session_fork(&self, id: &str, input: &ForkSession) -> Result<Option<String>>;
+    fn session_states(&self, id: &str) -> Result<Vec<SessionState>>;
+    fn session_goal(&self, id: &str) -> Result<Option<Value>>;
+    fn session_compare_goal(&self, id: &str, revision: i64, goal: Option<&Value>) -> Result<bool>;
+    /// Change the saved release only if no other migration has changed it.
+    fn session_compare_runtime_pin(&self, id: &str, old: &str, new: &str) -> Result<bool>;
+    fn session_set_model_pref(
+        &self,
+        id: &str,
+        provider: Option<&str>,
+        model: Option<&str>,
+    ) -> Result<()>;
+    fn session_set_favorite(&self, id: &str, enabled: bool) -> Result<Option<i64>>;
+    fn session_set_archived(&self, id: &str, enabled: bool) -> Result<Option<i64>>;
+    fn session_lock_routing(&self, id: &str, locked: bool) -> Result<()>;
+    fn session_prompt_cache(&self, state: &str) -> Result<Option<Value>>;
+    /// The caller supplies the provider TTL. This store does not own provider policy.
+    fn session_set_prompt_cache(
+        &self,
+        state: &str,
+        value: Option<&Value>,
+        ttl_ms: i64,
+    ) -> Result<()>;
+    fn snapshot_tree(&self, sid: &str, limit: usize) -> Result<Option<StoredValue>>;
+    fn restore_snapshot(
+        &self,
+        tree: &StoredValue,
+        input: &RestoreSnapshot,
+    ) -> Result<(String, bool)>;
+    fn next_task_number(&self, sid: &str) -> Result<i64>;
+}
+
+/// Projects, session groups and read marks.
+pub trait NavigationStore {
+    fn project_get(&self, id: &str) -> Result<Option<Project>>;
+    fn project_list(&self, owner: Option<&str>, archive: ArchiveFilter) -> Result<Vec<Project>>;
+    fn project_get_by_root(&self, owner: Option<&str>, root: &str) -> Result<Option<Project>>;
+    fn project_create(&self, input: &NewProject) -> Result<Project>;
+    fn project_update(&self, id: &str, input: &ProjectPatch) -> Result<Option<Project>>;
+    fn project_delete(&self, id: &str) -> Result<bool>;
+    fn session_set_project(&self, sid: &str, pid: Option<&str>) -> Result<String>;
+    fn project_reorder_sessions(&self, pid: &str, ids: &[String], adopt: bool) -> Result<usize>;
+    fn group_get(&self, id: &str) -> Result<Option<SessionGroup>>;
+    fn group_list(
+        &self,
+        project_id: Option<&str>,
+        archive: ArchiveFilter,
+    ) -> Result<Vec<SessionGroup>>;
+    fn group_create(&self, pid: &str, name: &str, color: Option<&str>) -> Result<SessionGroup>;
+    fn group_update(&self, id: &str, input: &GroupPatch) -> Result<Option<SessionGroup>>;
+    fn group_delete(&self, id: &str) -> Result<bool>;
+    fn session_set_group(&self, sid: &str, gid: Option<&str>) -> Result<String>;
+    fn group_session_ids(&self, id: &str) -> Result<Vec<String>>;
+    fn project_session_ids(&self, id: &str) -> Result<Vec<String>>;
+    fn session_read_marks(&self, reader: &str) -> Result<BTreeMap<String, i64>>;
+    fn session_seed_read_marks(
+        &self,
+        reader: &str,
+        marks: &BTreeMap<String, i64>,
+    ) -> Result<Vec<String>>;
+    fn session_mark_read(&self, reader: &str, id: &str, seen: i64) -> Result<Option<i64>>;
+}
+
+/// Turns, their run state and the saved model context.
+pub trait TurnStore {
+    /// A tip is reusable only for the same root branch and SQLite snapshot.
+    /// Local writes invalidate a touched prefix through TEMP triggers. A write
+    /// through another connection changes the writer's main data version.
+    fn model_history_slice(
+        &self,
+        sid: &str,
+        current: &str,
+        old: Option<&HistoryCursor>,
+    ) -> Result<HistorySlice>;
+    fn turn_run_is_active(&self, turn: &str, state: &str) -> Result<bool>;
+    fn turn_create(&self, input: &NewTurn) -> Result<String>;
+    fn turn_finish(&self, id: &str, finish: &FinishTurn) -> Result<bool>;
+    fn turn_finish_run(&self, id: &str, state: &str, finish: &FinishTurn) -> Result<bool>;
+    /// Finish a turn run and, in the same transaction, remove its pending row
+    /// and its replay aggregates. A failed removal does not undo the finish; it
+    /// is returned as the second value.
+    fn turn_finish_run_and_forget(
+        &self,
+        id: &str,
+        state: &str,
+        finish: &FinishTurn,
+        replay: &AggregateFilter,
+    ) -> Result<(bool, Option<Error>)>;
+    fn turn_states(&self, id: &str) -> Result<Vec<TurnState>>;
+    fn session_turns(&self, id: &str) -> Result<Vec<Turn>>;
+    fn session_turns_meta(&self, id: &str) -> Result<Vec<TurnMeta>>;
+    fn session_turn(&self, id: &str, turn: &str) -> Result<Option<Turn>>;
+    fn session_read_turns(&self, id: &str, turns: &[String]) -> Result<BTreeMap<String, Turn>>;
+    /// Read the transcript tail without counting all of its turns.
+    fn session_recent_turn_ids(&self, id: &str, limit: i64) -> Result<Vec<String>>;
+    fn session_turn_window(&self, id: &str, limit: i64, offset: Option<i64>) -> Result<TurnWindow>;
+    fn turn_history(&self, id: &str) -> Result<Vec<TurnHistory>>;
+    fn session_context_tail(&self, sid: &str) -> Result<Option<ContextTail>>;
+    /// Update the context of exactly this running version. Its first write keeps
+    /// prior session facts, also when the previous turn saved a fold checkpoint.
+    /// A null value removes that fact.
+    fn turn_merge_ctx(
+        &self,
+        turn: &str,
+        state: &str,
+        fields: serde_json::Map<String, Value>,
+    ) -> Result<bool>;
+    fn turn_checkpoint_ctx(&self, turn: &str, state: &str, ctx: &Value) -> Result<bool>;
+    fn session_latest_ctx(&self, id: &str) -> Result<Option<Value>>;
+}
+
+/// Iterations of a turn and their trace.
+pub trait IterationStore {
+    fn iteration_append(&self, input: &NewIteration) -> Result<String>;
+    fn iteration_append_run(&self, input: &NewIteration, state: &str) -> Result<Option<String>>;
+    /// Commit the model replay data with the client-visible iteration.
+    fn iteration_append_checkpoint(
+        &self,
+        input: &NewIteration,
+        state: &str,
+        replay: &NewAggregate,
+    ) -> Result<Option<String>>;
+    fn turn_iterations(&self, id: &str, options: IterationReadOptions) -> Result<Vec<Iteration>>;
+    fn turns_iterations(
+        &self,
+        ids: &[String],
+        options: IterationReadOptions,
+    ) -> Result<BTreeMap<String, Vec<Iteration>>>;
+    /// Latest-attempt counters, routing, and the tool forms used to compute usage.
+    /// Does not read the code, answer, or request health.
+    fn turns_iteration_usage(
+        &self,
+        ids: &[String],
+    ) -> Result<BTreeMap<String, Vec<IterationUsage>>>;
+    fn iterations_meta(&self, ids: &[String]) -> Result<BTreeMap<String, Vec<IterationMeta>>>;
+    fn turn_trace(
+        &self,
+        id: &str,
+        before: Option<usize>,
+        revision: Option<&str>,
+    ) -> Result<TurnTrace>;
+}
+
+/// Attachments of turns and iterations.
+pub trait AttachmentStore {
+    fn attachment_bytes(&self, id: &str) -> Result<Option<Vec<u8>>>;
+    fn turns_attachments(
+        &self,
+        ids: &[String],
+        opt: &AttachmentReadOptions,
+    ) -> Result<BTreeMap<String, Vec<Attachment>>>;
+    fn iteration_attachments_meta(&self, id: &str) -> Result<Vec<AttachmentMeta>>;
+    fn iterations_attachments_meta(
+        &self,
+        ids: &[String],
+    ) -> Result<BTreeMap<String, Vec<AttachmentMeta>>>;
+    fn session_attachments_meta(&self, id: &str) -> Result<Vec<SessionAttachment<AttachmentMeta>>>;
+}
+
+/// Token, cost and request statistics.
+pub trait UsageStore {
+    fn session_turn_stats(&self, sid: &str) -> Result<Option<TurnStats>>;
+    fn all_session_turn_stats(&self, listed_only: bool) -> Result<BTreeMap<String, TurnStats>>;
+    fn session_usage(&self, sid: &str, include_empty: bool) -> Result<Option<SessionUsage>>;
+    fn session_subagent_usage(&self, sid: &str) -> Result<Option<SubagentUsage>>;
+    fn session_extension_usage(&self, sid: &str) -> Result<Option<ExtensionUsage>>;
+}
+
+/// Agent sessions of a team.
+pub trait AgentStore {
+    fn agent_info(&self, sid: &str) -> Result<Option<Agent>>;
+    fn agent_list(&self, leader: Option<&str>) -> Result<Vec<Agent>>;
+    fn team_clocks(&self, leader: &str) -> Result<BTreeMap<String, TeamClock>>;
+    fn agent_checkpoint(&self, sid: &str) -> Result<Option<Value>>;
+    fn agent_update(&self, sid: &str, patch: &AgentPatch) -> Result<Option<Agent>>;
+    fn agent_claim_iteration(&self, sid: &str) -> Result<bool>;
+    fn agent_extend_budget(&self, sid: &str, iterations: i64) -> Result<Option<Agent>>;
+    fn agent_resume(&self, sid: &str, turns: i64, now: i64) -> Result<Option<Agent>>;
+    fn agent_create(&self, input: &AgentCreate) -> Result<Agent>;
+    fn agent_timeline(&self, sid: &str, since: i64) -> Result<Vec<Value>>;
+    fn agent_answer_content(&self, sid: &str, after: i64) -> Result<Option<Value>>;
+}
+
+/// Council entries, replies and wakes.
+pub trait CouncilStore {
+    fn council_get(&self, id: i64) -> Result<Option<CouncilEntry>>;
+    fn council_replay(&self, sid: &str, key: &str) -> Result<Option<CouncilReplay>>;
+    /// `infer` must not perform external effects; the writer can retry the operation.
+    fn council_insert(
+        &self,
+        e: &NewCouncilEntry,
+        recipients: &[CouncilRecipient],
+        infer: Option<&mut dyn FnMut(&str) -> CouncilRecipient>,
+    ) -> Result<CouncilReplay>;
+    fn council_bind_wake(&self, id: i64, sid: &str, activation: &str) -> Result<usize>;
+    fn council_skip_wake(&self, id: i64, sid: &str, required: bool) -> Result<usize>;
+    fn council_page(
+        &self,
+        gid: &str,
+        thread: Option<i64>,
+        roots: bool,
+        after: i64,
+        limit: i64,
+    ) -> Result<CouncilPage>;
+    fn council_pending(
+        &self,
+        sid: &str,
+        activation: &str,
+        gid: &str,
+        after: i64,
+        limit: i64,
+    ) -> Result<Vec<CouncilPending>>;
+    /// Read only the obligations already delivered to this active session.
+    fn council_guest_replies(&self, sid: &str, activation: &str, group: &str)
+    -> Result<Vec<Value>>;
+    fn council_unanswered(&self, sid: &str, ids: &[i64]) -> Result<Vec<i64>>;
+    fn council_delivered(&self, sid: &str, ids: &[i64]) -> Result<usize>;
+    fn council_interrupt(&self, sid: &str, activation: &str) -> Result<usize>;
+    fn council_source(&self, sid: &str, source: &CouncilSourceInput) -> Result<CouncilSource>;
+}
+
+/// Durable Activity histories.
+pub trait ActivityStore {
+    /// `reduce` receives the prior durable row. It supplies the complete next row
+    /// without external effects. Identity and lifecycle state come from the store.
+    fn activity_apply(
+        &self,
+        sid: &str,
+        aid: &str,
+        event: &ActivityEdge<'_>,
+        reduce: &mut dyn FnMut(Option<&StoredValue>) -> Result<StoredValue>,
+    ) -> Result<ActivityMetadata>;
+    /// The presenter owns search text. The predicate receives a complete row.
+    fn activity_records(
+        &self,
+        sid: &str,
+        aid: &str,
+        after: i64,
+        limit: usize,
+        keep: &mut dyn FnMut(&StoredValue) -> bool,
+    ) -> Result<Option<ActivityPage>>;
+}
+
+/// Automations, their runs and deliveries.
+pub trait AutomationStore {
+    fn automation_list(&self) -> Result<Vec<Automation>>;
+    fn automation_get(&self, id: &str) -> Result<Option<Automation>>;
+    fn automation_put(&self, a: &Automation) -> Result<Option<Automation>>;
+    fn automation_delete(&self, id: &str) -> Result<bool>;
+    fn automation_upsert_owned(
+        &self,
+        a: &Automation,
+        owner: &AutomationOwner,
+    ) -> Result<Option<Automation>>;
+    fn automation_delete_owned(&self, extension: &str, root: &str, keep: &[&str]) -> Result<usize>;
+    fn automation_delete_other_owners(&self, root: &str, keep: &[&str]) -> Result<usize>;
+    fn automation_run(&self, id: &str) -> Result<Option<AutomationRun>>;
+    /// Link a callback turn before it can have an effect. Only the writer that
+    /// creates the turn can invoke the callback, even after a gateway restart.
+    fn automation_callback_turn(
+        &self,
+        id: &str,
+        owner: &AutomationOwner,
+        owner_pid: i64,
+        input: &NewTurn,
+    ) -> Result<Option<CallbackTurn>>;
+    fn automation_claim_run(&self, r: &AutomationRun) -> Result<Option<AutomationRun>>;
+    fn automation_runs(&self, f: AutomationRunFilter<'_>) -> Result<Vec<AutomationRun>>;
+    fn automation_update_run(
+        &self,
+        id: &str,
+        statuses: &[&str],
+        patch: &AutomationRunPatch,
+    ) -> Result<Option<AutomationRun>>;
+    fn automation_prune_runs(&self, id: &str, limit: i64) -> Result<usize>;
+    fn automation_enqueue_delivery(&self, d: &AutomationDelivery) -> Result<bool>;
+    fn automation_due_deliveries(&self, now: i64, limit: i64) -> Result<Vec<AutomationDelivery>>;
+    fn automation_update_delivery(&self, id: &str, patch: &AutomationDeliveryPatch)
+    -> Result<bool>;
+    /// A status transition used by both gateway hosts. Starting a queued run
+    /// cannot race another gateway into a second run for the same automation.
+    fn automation_transition(
+        &self,
+        id: &str,
+        expected: &str,
+        patch: &AutomationRunPatch,
+    ) -> Result<bool>;
+    fn automation_filtered_runs(
+        &self,
+        automation_id: Option<&str>,
+        status: Option<&str>,
+        session_id: Option<&str>,
+        limit: i64,
+    ) -> Result<Vec<AutomationRun>>;
+}
+
+/// Extension aggregates.
+pub trait AggregateStore {
+    fn extension_aggregate_put(&self, input: &NewAggregate) -> Result<Aggregate>;
+    fn extension_aggregate_get(&self, f: &AggregateFilter) -> Result<Option<Aggregate>>;
+    fn extension_aggregate_list(&self, f: &AggregateFilter) -> Result<Vec<Aggregate>>;
+    fn extension_aggregate_delete(&self, f: &AggregateFilter) -> Result<usize>;
+}
+
+/// Scoped settings of a session or a group.
+pub trait SettingStore {
+    fn scoped_settings(&self, scope: SettingScope, id: &str) -> Result<Settings>;
+    fn set_scoped_setting(
+        &self,
+        scope: SettingScope,
+        id: &str,
+        key: &str,
+        value: Option<&Value>,
+    ) -> Result<Option<Value>>;
+    /// The edit can run again if SQLite reports a busy write. Do not send events from it.
+    fn edit_scoped_settings(
+        &self,
+        scope: SettingScope,
+        id: &str,
+        edit: &mut dyn FnMut(&Settings) -> Result<Settings>,
+    ) -> Result<Settings>;
+}
+
+/// Queued, parked and pending turns.
+pub trait QueueStore {
+    /// Replace queued rows, the queue hold, and sent receipts in one write.
+    fn replace_session_queue(&self, sid: &str, queue: &QueueUpdate) -> Result<()>;
+    /// Commit the new turn, its queue changes, and its initial checkpoint together.
+    fn claim_recoverable_turn(
+        &self,
+        turn: &NewTurn,
+        queue: &QueueUpdate,
+        launch_receipt: Option<&NewAggregate>,
+        checkpoint: Option<&PendingTurnInput>,
+    ) -> Result<TurnRun>;
+    /// Replace a checkpoint only if the previous owner and active attempt still match.
+    fn swap_parked_run(
+        &self,
+        row: &PendingTurn,
+        state: &str,
+        owner: PendingOwner,
+        payload: &StoredValue,
+    ) -> Result<bool>;
+    /// Interrupt the latest run left by a dead gateway and hold its queue.
+    fn interrupt_abandoned_run(&self, sid: &str, tid: &str, state: &str) -> Result<bool>;
+    /// Interrupt each abandoned run in one write transaction. Return how many changed.
+    ///
+    /// A store keeps a launch receipt for each turn, so startup can check
+    /// thousands of runs. Check only the runs whose state is still running.
+    fn interrupt_abandoned_runs(&self, runs: &[(String, String, String)]) -> Result<usize>;
+    fn delete_pending_turn(&self, id: &str) -> Result<bool>;
+    fn parked_run(&self, id: &str) -> Result<Option<PendingTurn>>;
+    fn list_pending_turns(&self) -> Result<PendingTurns>;
+}
+
+/// One storage backend. The gateway owns one value and calls it on its store thread.
+pub trait Store:
+    SessionStore
+    + NavigationStore
+    + TurnStore
+    + IterationStore
+    + AttachmentStore
+    + UsageStore
+    + AgentStore
+    + CouncilStore
+    + ActivityStore
+    + AutomationStore
+    + AggregateStore
+    + SettingStore
+    + QueueStore
+    + std::fmt::Debug
+    + Send
+{
+    /// Release the backend. A later call returns [`Error::Closed`].
+    fn close(&mut self);
+}

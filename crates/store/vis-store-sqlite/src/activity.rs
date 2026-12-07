@@ -1,101 +1,7 @@
+use crate::types::*;
 use crate::{Error, Result, SqliteStore, one, payload, rows};
 use rusqlite::{Connection, params};
-use std::collections::BTreeSet;
 use vis_codec::storage::{StoredValue as S, pack};
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ActivityState {
-    #[default]
-    Idle,
-    Running,
-    Succeeded,
-    Failed,
-    Cancelled,
-}
-impl ActivityState {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Idle => "idle",
-            Self::Running => "running",
-            Self::Succeeded => "succeeded",
-            Self::Failed => "failed",
-            Self::Cancelled => "cancelled",
-        }
-    }
-}
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ActivityCounts {
-    pub running: i64,
-    pub succeeded: i64,
-    pub failed: i64,
-    pub cancelled: i64,
-}
-impl ActivityCounts {
-    fn amount(&mut self, state: ActivityState, change: i64) {
-        let n = match state {
-            ActivityState::Idle => return,
-            ActivityState::Running => &mut self.running,
-            ActivityState::Succeeded => &mut self.succeeded,
-            ActivityState::Failed => &mut self.failed,
-            ActivityState::Cancelled => &mut self.cancelled,
-        };
-        *n += change;
-    }
-    fn state(self) -> ActivityState {
-        if self.running > 0 {
-            ActivityState::Running
-        } else if self.failed > 0 {
-            ActivityState::Failed
-        } else if self.cancelled > 0 {
-            ActivityState::Cancelled
-        } else if self.succeeded > 0 {
-            ActivityState::Succeeded
-        } else {
-            ActivityState::Idle
-        }
-    }
-    pub fn total(self) -> i64 {
-        self.running + self.succeeded + self.failed + self.cancelled
-    }
-}
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ActivityOwner {
-    pub pid: Option<i64>,
-    pub started_at: Option<i64>,
-}
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ActivityMetadata {
-    pub state: ActivityState,
-    pub counts: ActivityCounts,
-    pub revision: i64,
-}
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ActivityRecord {
-    pub id: String,
-    pub sequence: i64,
-    pub state: ActivityState,
-    pub visible: bool,
-    pub row: S,
-}
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ActivityPage {
-    pub history_id: String,
-    pub metadata: ActivityMetadata,
-    pub after: i64,
-    pub next_after: Option<i64>,
-    pub records: Vec<ActivityRecord>,
-}
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ActivitySelection {
-    pub only: Option<BTreeSet<String>>,
-    pub except: BTreeSet<String>,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ActivityPhase {
-    Start,
-    Content,
-    Terminal(ActivityState),
-}
 
 fn kw(name: &str) -> S {
     S::Keyword(None, name.into())
@@ -225,15 +131,50 @@ fn save_metadata(
     })
 }
 impl SqliteStore {
+    pub fn activity_settle(
+        &self,
+        aid: &str,
+        outcome: ActivityState,
+        summary: &str,
+        selection: &ActivitySelection,
+    ) -> vis_store::Result<Option<ActivityMetadata>> {
+        terminal(outcome)?;
+        self.write(|db|{
+            let Some((_,mut m))=history(db,aid)? else{return Ok(None)};
+            let mut after=0;let mut settled=0;
+            if m.counts.running==0 {return Ok(Some(m))}
+            loop {
+                let batch=rows(db,"SELECT id,sequence,state,visible,payload FROM activity_invocation WHERE history_id=?1 AND state='running' AND sequence>?2 ORDER BY sequence LIMIT 32",params![aid,after],record)?;
+                if batch.is_empty(){break}
+                for item in batch {
+                    after=item.1;
+                    if selection.only.as_ref().is_some_and(|ids|!ids.contains(&item.0))||selection.except.contains(&item.0){continue}
+                    let mut r=decode_record(item)?;
+                    set(&mut r.row,"state",kw(outcome.name()))?;set(&mut r.row,"summary",S::String(summary.into()))?;
+                    db.execute("UPDATE activity_invocation SET state=?3,visible=1,payload=?4 WHERE history_id=?1 AND id=?2",params![aid,r.id,outcome.name(),pack(&r.row)?])?;settled+=1;
+                }
+            }
+            if settled>0{m.counts.amount(ActivityState::Running,-settled);m.counts.amount(outcome,settled);m=save_metadata(db,aid,m.counts,m.revision+1)?;}
+            Ok(Some(m))
+        })
+    }
+    pub fn activity_running_owners(&self) -> vis_store::Result<Vec<(String, ActivityOwner)>> {
+        self.read(|db|rows(db,"SELECT h.id,h.owner_pid,h.owner_started_at FROM activity_history h WHERE h.owner_pid IS NOT NULL AND EXISTS(SELECT 1 FROM activity_invocation i WHERE i.history_id=h.id AND i.state='running')",[],|r|Ok((r.get(0)?,ActivityOwner{pid:r.get(1)?,started_at:r.get(2)?}))))
+    }
+}
+
+impl ActivityStore for SqliteStore {
     /// `reduce` receives the prior durable row. It supplies the complete next row
     /// without external effects. Identity and lifecycle state come from the store.
-    pub fn activity_apply(
+    fn activity_apply(
         &self,
         sid: &str,
         aid: &str,
         event: &ActivityEdge<'_>,
-        mut reduce: impl FnMut(Option<&S>) -> Result<S>,
-    ) -> Result<ActivityMetadata> {
+        reduce: &mut dyn FnMut(
+            Option<&vis_codec::storage::StoredValue>,
+        ) -> vis_store::Result<vis_codec::storage::StoredValue>,
+    ) -> vis_store::Result<ActivityMetadata> {
         self.write(|db|{
             let known=history(db,aid)?;
             if known.as_ref().is_some_and(|(owner,_)|owner!=sid){return Err(Error::Invalid("Activity history belongs to another session."))}
@@ -256,47 +197,20 @@ impl SqliteStore {
             save_metadata(db,aid,counts,revision+1)
         })
     }
-    pub fn activity_settle(
-        &self,
-        aid: &str,
-        outcome: ActivityState,
-        summary: &str,
-        selection: &ActivitySelection,
-    ) -> Result<Option<ActivityMetadata>> {
-        terminal(outcome)?;
-        self.write(|db|{
-            let Some((_,mut m))=history(db,aid)? else{return Ok(None)};
-            let mut after=0;let mut settled=0;
-            if m.counts.running==0 {return Ok(Some(m))}
-            loop {
-                let batch=rows(db,"SELECT id,sequence,state,visible,payload FROM activity_invocation WHERE history_id=?1 AND state='running' AND sequence>?2 ORDER BY sequence LIMIT 32",params![aid,after],record)?;
-                if batch.is_empty(){break}
-                for item in batch {
-                    after=item.1;
-                    if selection.only.as_ref().is_some_and(|ids|!ids.contains(&item.0))||selection.except.contains(&item.0){continue}
-                    let mut r=decode_record(item)?;
-                    set(&mut r.row,"state",kw(outcome.name()))?;set(&mut r.row,"summary",S::String(summary.into()))?;
-                    db.execute("UPDATE activity_invocation SET state=?3,visible=1,payload=?4 WHERE history_id=?1 AND id=?2",params![aid,r.id,outcome.name(),pack(&r.row)?])?;settled+=1;
-                }
-            }
-            if settled>0{m.counts.amount(ActivityState::Running,-settled);m.counts.amount(outcome,settled);m=save_metadata(db,aid,m.counts,m.revision+1)?;}
-            Ok(Some(m))
-        })
-    }
-    pub fn activity_running_owners(&self) -> Result<Vec<(String, ActivityOwner)>> {
-        self.read(|db|rows(db,"SELECT h.id,h.owner_pid,h.owner_started_at FROM activity_history h WHERE h.owner_pid IS NOT NULL AND EXISTS(SELECT 1 FROM activity_invocation i WHERE i.history_id=h.id AND i.state='running')",[],|r|Ok((r.get(0)?,ActivityOwner{pid:r.get(1)?,started_at:r.get(2)?}))))
-    }
+
     /// The presenter owns search text. The predicate receives a complete row.
-    pub fn activity_records(
+    fn activity_records(
         &self,
         sid: &str,
         aid: &str,
         after: i64,
         limit: usize,
-        mut keep: impl FnMut(&S) -> bool,
-    ) -> Result<Option<ActivityPage>> {
+        keep: &mut dyn FnMut(&vis_codec::storage::StoredValue) -> bool,
+    ) -> vis_store::Result<Option<ActivityPage>> {
         if after < 0 || limit == 0 {
-            return Err(Error::Invalid("Invalid Activity page parameters."));
+            return Err(vis_store::Error::Invalid(
+                "Invalid Activity page parameters.",
+            ));
         }
         self.read(|db|{
             let Some((owner,metadata))=history(db,aid)? else{return Ok(None)};
@@ -312,11 +226,4 @@ impl SqliteStore {
             Ok(Some(ActivityPage{history_id:aid.into(),metadata,after,next_after,records:selected}))
         })
     }
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ActivityEdge<'a> {
-    pub id: &'a str,
-    pub sequence: i64,
-    pub phase: ActivityPhase,
-    pub owner: ActivityOwner,
 }

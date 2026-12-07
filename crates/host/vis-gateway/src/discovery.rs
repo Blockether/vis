@@ -297,7 +297,7 @@ impl Registry {
         token: &str,
         now: u64,
     ) -> io::Result<Option<Self>> {
-        if matches!(db, ":memory" | "memory") {
+        if crate::store::backend::is_memory(db) {
             return Ok(None);
         }
         let db = canonical_db(Path::new(db))?;

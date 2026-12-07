@@ -6,6 +6,7 @@
 | `serde` | Typed store records | Shared with other crates; measure after host integration |
 | `serde_json` | JSON columns and VISJ1 documents | Shared with other crates; measure after host integration |
 | `vis-codec` | Shared VISJ1, attachment and compressed schema codec | Shared with the gateway |
+| `vis-store` | The storage port that this crate implements, and its row types | No external dependency |
 | `sha2` | Trace and request-root digests | SHA-256 code; measure after host integration |
 | `base64` | Encode and decode padded attachment payloads; use a tested codec instead of writing one | Small Rust codec; measure after host integration |
 

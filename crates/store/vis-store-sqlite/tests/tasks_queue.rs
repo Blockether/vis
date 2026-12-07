@@ -1,6 +1,7 @@
 use serde_json::json;
 use vis_codec::storage::StoredValue;
-use vis_store_sqlite::*;
+use vis_store::*;
+use vis_store_sqlite::SqliteStore;
 
 fn session(db: &SqliteStore) -> String {
     db.session_create(&NewSession {
@@ -130,7 +131,7 @@ fn a_run_claim_rolls_back_with_the_queue_and_fences_old_writers() {
     };
     assert!(matches!(
         db.claim_session_turn(&other, &QueueUpdate::default(), None),
-        Err(Error::Invalid("turn-already-running"))
+        Err(Error::Conflict(Conflict::TurnRunning))
     ));
     let next = db.turn_retry("first", None, None, None).unwrap().unwrap();
     let step = NewIteration {

@@ -149,7 +149,7 @@ impl NativeStore {
         key: Value,
         gist: Option<Value>,
     ) -> StoreFuture<'_, Result<(String, Vec<Intent>), FoldError>> {
-        self.call(move |w| fold_session(&w.db, &run, iteration, key, gist))
+        self.call(move |w| fold_session(&*w.db, &run, iteration, key, gist))
     }
 }
 
@@ -164,7 +164,7 @@ impl NativeStore {
     )
 ))]
 fn fold_session(
-    db: &db::SqliteStore,
+    db: &dyn db::Store,
     run: &vis_engine::driver::Run,
     iteration: u64,
     key: Value,
@@ -275,7 +275,7 @@ mod tests {
 
     #[test]
     fn folds_are_owned_by_the_running_version_and_keep_saved_history() {
-        let db = db::SqliteStore::memory().unwrap();
+        let db: Box<dyn db::Store> = Box::new(vis_store_sqlite::SqliteStore::memory().unwrap());
         let sid = db
             .session_create(&db::NewSession {
                 root: "/fold-fixture".into(),
@@ -310,13 +310,13 @@ mod tests {
             turn_id: second.clone(),
             run_id: db.turn_states(&second).unwrap()[0].state_id.clone(),
         };
-        let active = fold_session(&db, &run, 1, json!("t2/i1"), Some(json!("Not done")))
+        let active = fold_session(&*db, &run, 1, json!("t2/i1"), Some(json!("Not done")))
             .unwrap()
             .unwrap_err();
         assert_eq!(active.code, "vis/fold-session-active-turn");
         assert!(db.session_latest_ctx(&sid).unwrap().is_none());
         let (reply, selected) =
-            fold_session(&db, &run, 1, json!("t1"), Some(json!("Settled summary")))
+            fold_session(&*db, &run, 1, json!("t1"), Some(json!("Settled summary")))
                 .unwrap()
                 .unwrap();
         assert_eq!(reply, "folded t1 → Settled summary");
@@ -339,7 +339,7 @@ mod tests {
         let saved = db.session_latest_ctx(&sid).unwrap().unwrap();
         assert_eq!(ledger(&saved).unwrap(), selected);
         assert_eq!(
-            fold_session(&db, &run, 1, json!("t1"), None)
+            fold_session(&*db, &run, 1, json!("t1"), None)
                 .unwrap()
                 .unwrap_err()
                 .code,

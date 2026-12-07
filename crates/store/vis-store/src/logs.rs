@@ -184,7 +184,9 @@ mod tests {
         let root = std::env::temp_dir().join(format!(
             "vis-routing-log-{}-{}",
             std::process::id(),
-            crate::now_ms()
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |time| time.as_nanos())
         ));
         let line = |iteration: &str, position, at_ms| RoutingLine {
             at_ms,

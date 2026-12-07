@@ -1,126 +1,11 @@
+use crate::types::*;
 use crate::{
     Error, Result, SqliteStore, column_error, json_col, new_id, now_ms, one, payload, rows,
 };
 use rusqlite::{Connection, Row, params, params_from_iter, types::Value as Sql};
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use vis_codec::{
-    storage::{self, StoredValue as S, TextTag},
-    wire::{self, EngineValue as E, Key},
-};
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
-pub struct AggregateScope {
-    pub session_soul_id: Option<String>,
-    pub session_state_id: Option<String>,
-    pub session_turn_state_id: Option<String>,
-    pub iteration_id: Option<String>,
-    pub iteration_form_index: Option<i64>,
-    pub iteration_block_id: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct NewAggregate {
-    pub extension_id: String,
-    pub aggregate_key: S,
-    pub kind: S,
-    pub index_data: Option<Value>,
-    pub content: Option<S>,
-    pub scope: AggregateScope,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Aggregate {
-    pub id: String,
-    pub extension_id: String,
-    pub aggregate_key: Value,
-    pub kind: Value,
-    pub index_data: Option<Value>,
-    pub content: Option<S>,
-    pub scope: AggregateScope,
-    pub created_at: i64,
-    pub updated_at: i64,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct AggregateFilter {
-    pub id: Option<String>,
-    pub extension_id: Option<String>,
-    pub aggregate_key: Option<S>,
-    pub kind: Option<S>,
-    pub scope: AggregateScope,
-    pub exact_scope: bool,
-    pub index_data: std::collections::BTreeMap<String, String>,
-    pub limit: Option<i64>,
-    pub offset: i64,
-}
-
-/// Convert JSON to an aggregate payload with string map keys.
-pub fn aggregate_content_from_json(value: &Value) -> S {
-    payload::typed(value, false)
-}
-
-/// Convert an aggregate payload to JSON for a host service.
-pub fn aggregate_content_to_json(value: S) -> Result<Value> {
-    payload::project(value)
-}
-
-pub fn encode_aggregate_key(value: &S) -> Result<String> {
-    Ok(wire::aggregate_json_str(&normalize(value)?)?)
-}
-
-fn normalize(v: &S) -> Result<E> {
-    let seq = |items: &[S]| items.iter().map(normalize).collect::<Result<Vec<_>>>();
-    let invalid = || Error::Wire(wire::Error::AggregateValue);
-    Ok(match v {
-        S::Null => E::Json(Value::Null),
-        S::Bool(v) => E::Json((*v).into()),
-        S::String(v) => E::Text(v.clone()),
-        S::Integer(v) => E::Json((*v).into()),
-        S::I8(v) => E::Json((*v).into()),
-        S::I16(v) => E::Json((*v).into()),
-        S::I32(v) => E::Json((*v).into()),
-        S::Char(v) => E::Text(
-            char::from_u32(u32::from(*v))
-                .ok_or_else(invalid)?
-                .to_string(),
-        ),
-        S::Keyword(ns, name) | S::Symbol(ns, name) => {
-            E::Named(payload::name(ns.clone(), name.clone()))
-        }
-        S::Tagged(TextTag::Uuid, n) => E::Text(n.clone()),
-        S::Tagged(TextTag::BigInt | TextTag::Decimal, n) => E::Decimal(n.clone()),
-        S::F32(v) => E::F32(f32::from_bits(*v)),
-        S::F64(v) => E::F64(f64::from_bits(*v)),
-        S::Vector(items) | S::List(items) | S::Queue(items) => E::Array(seq(items)?),
-        S::Set(items) | S::SortedSet(items) => E::Set(seq(items)?),
-        S::Map(items) | S::SortedMap(items) => E::Map(
-            items
-                .iter()
-                .map(|(key, value)| Ok((map_key(key)?, normalize(value)?)))
-                .collect::<Result<_>>()?,
-        ),
-        S::Entry(pair) => E::Array(vec![normalize(&pair.0)?, normalize(&pair.1)?]),
-        S::Metadata(pair) => return normalize(&pair.1),
-        _ => return Err(invalid()),
-    })
-}
-
-fn map_key(v: &S) -> Result<Key> {
-    Ok(match v {
-        S::Null => Key::Null,
-        S::String(s) => Key::String(s.clone()),
-        S::Keyword(ns, s) | S::Symbol(ns, s) => Key::Named(payload::name(ns.clone(), s.clone())),
-        S::Bool(v) => Key::Other(v.to_string()),
-        S::Integer(v) => Key::Other(v.to_string()),
-        _ => Key::Other(match normalize(v)? {
-            E::Text(s) | E::Decimal(s) => s,
-            E::Json(v) => v.to_string(),
-            v @ (E::F32(_) | E::F64(_)) => wire::aggregate_json_str(&v)?,
-            _ => return Err(Error::Wire(wire::Error::AggregateValue)),
-        }),
-    })
-}
+use vis_codec::storage::{self, StoredValue as S};
+use vis_store::codec::{encode_aggregate_key, normalized_aggregate_state};
 
 fn row(r: &Row<'_>) -> rusqlite::Result<Aggregate> {
     Ok(Aggregate {
@@ -168,7 +53,7 @@ pub(crate) fn put(db: &Connection, input: &NewAggregate, upsert: bool) -> Result
         input
             .content
             .as_ref()
-            .map(normalized_state)
+            .map(normalized_aggregate_state)
             .transpose()?
             .map(|v| storage::pack(&v))
             .transpose()?
@@ -202,50 +87,6 @@ pub(crate) fn put(db: &Connection, input: &NewAggregate, upsert: bool) -> Result
         ],
         row,
     )?)
-}
-
-// Preserve numeric source types during normalization; the TEXT identifier writer is separate.
-fn normalized_state(v: &S) -> Result<S> {
-    Ok(match v {
-        S::Map(items) | S::SortedMap(items) => {
-            let mut out = Vec::new();
-            for (key, value) in items {
-                let key = match map_key(key)? {
-                    Key::Null => "null".into(),
-                    Key::String(k) | Key::Named(k) | Key::Other(k) => k,
-                };
-                out.push((key, normalized_state(value)?));
-            }
-            out.sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
-            if let Some(key) = out.windows(2).find_map(|pair| match pair {
-                [a, b] if a.0 == b.0 => Some(a.0.clone()),
-                _ => None,
-            }) {
-                return Err(Error::Wire(wire::Error::AggregateKeyConflict(key)));
-            }
-            S::Map(out.into_iter().map(|(k, v)| (S::String(k), v)).collect())
-        }
-        S::Set(items) | S::SortedSet(items) => {
-            let mut out = items
-                .iter()
-                .map(|v| Ok((encode_aggregate_key(v)?, normalized_state(v)?)))
-                .collect::<Result<Vec<_>>>()?;
-            out.sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
-            S::Vector(out.into_iter().map(|(_, v)| v).collect())
-        }
-        S::Vector(items) | S::List(items) | S::Queue(items) => {
-            S::Vector(items.iter().map(normalized_state).collect::<Result<_>>()?)
-        }
-        S::Entry(pair) => S::Vector(vec![normalized_state(&pair.0)?, normalized_state(&pair.1)?]),
-        S::Metadata(pair) => return normalized_state(&pair.1),
-        other => match normalize(other)? {
-            E::Text(s) | E::Named(s) => S::String(s),
-            value => {
-                wire::aggregate_json_str(&value)?;
-                other.clone()
-            }
-        },
-    })
 }
 
 /// The statement and values that delete the aggregates of a filter.
@@ -322,31 +163,16 @@ fn find(db: &Connection, f: &AggregateFilter) -> Result<Option<Aggregate>> {
 }
 
 impl SqliteStore {
-    pub fn extension_aggregate_create(&self, input: &NewAggregate) -> Result<Aggregate> {
+    pub fn extension_aggregate_create(&self, input: &NewAggregate) -> vis_store::Result<Aggregate> {
         self.write(|db| put(db, input, false))
     }
-    pub fn extension_aggregate_put(&self, input: &NewAggregate) -> Result<Aggregate> {
-        self.write(|db| put(db, input, true))
-    }
-    pub fn extension_aggregate_get(&self, f: &AggregateFilter) -> Result<Option<Aggregate>> {
-        self.read(|db| find(db, f))
-    }
-    pub fn extension_aggregate_list(&self, f: &AggregateFilter) -> Result<Vec<Aggregate>> {
-        let (w, mut p) = selection(f)?;
-        p.push(f.limit.map_or(100, |n| if n > 0 { n } else { -1 }).into());
-        p.push(f.offset.max(0).into());
-        self.read(|db|rows(db,&format!("SELECT * FROM extension_aggregate{w} ORDER BY updated_at DESC,created_at DESC LIMIT ? OFFSET ?"),params_from_iter(p),row))
-    }
-    pub fn extension_aggregate_delete(&self, f: &AggregateFilter) -> Result<usize> {
-        let (sql, p) = delete_sql(f)?;
-        self.write(|db| Ok(db.execute(&sql, params_from_iter(&p))?))
-    }
+
     /// A retry can call the edit again. Do not perform external effects here.
     pub fn extension_aggregate_swap(
         &self,
         input: &NewAggregate,
         mut edit: impl FnMut(Option<&S>) -> Result<Option<S>>,
-    ) -> Result<Aggregate> {
+    ) -> vis_store::Result<Aggregate> {
         self.write(|db| {
             let current = find(
                 db,
@@ -366,5 +192,27 @@ impl SqliteStore {
             }
             put(db, &input, true)
         })
+    }
+}
+
+impl AggregateStore for SqliteStore {
+    fn extension_aggregate_put(&self, input: &NewAggregate) -> vis_store::Result<Aggregate> {
+        self.write(|db| put(db, input, true))
+    }
+
+    fn extension_aggregate_get(&self, f: &AggregateFilter) -> vis_store::Result<Option<Aggregate>> {
+        self.read(|db| find(db, f))
+    }
+
+    fn extension_aggregate_list(&self, f: &AggregateFilter) -> vis_store::Result<Vec<Aggregate>> {
+        let (w, mut p) = selection(f)?;
+        p.push(f.limit.map_or(100, |n| if n > 0 { n } else { -1 }).into());
+        p.push(f.offset.max(0).into());
+        self.read(|db|rows(db,&format!("SELECT * FROM extension_aggregate{w} ORDER BY updated_at DESC,created_at DESC LIMIT ? OFFSET ?"),params_from_iter(p),row))
+    }
+
+    fn extension_aggregate_delete(&self, f: &AggregateFilter) -> vis_store::Result<usize> {
+        let (sql, p) = delete_sql(f)?;
+        self.write(|db| Ok(db.execute(&sql, params_from_iter(&p))?))
     }
 }

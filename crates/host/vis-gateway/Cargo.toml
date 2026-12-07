@@ -30,6 +30,7 @@ vis-providers-native = { path = "../../llm/vis-providers-native" }
 vis-model = { path = "../../llm/vis-model" }
 vis-mcp-native = { path = "../../guest/vis-mcp-native" }
 vis-config = { path = "../../core/vis-config" }
+vis-store = { path = "../../store/vis-store" }
 vis-store-sqlite = { path = "../../store/vis-store-sqlite" }
 vis-codec = { path = "../../core/vis-codec" }
 vis-schema = { path = "../../core/vis-schema" }

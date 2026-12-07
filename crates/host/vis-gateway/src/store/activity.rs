@@ -2,7 +2,7 @@ use super::*;
 use vis_core::activity::{self as projection, History, Record};
 
 pub(super) fn page(
-    db: &db::SqliteStore,
+    db: &dyn db::Store,
     sid: &str,
     aid: &str,
     query: ActivityQuery,
@@ -11,7 +11,7 @@ pub(super) fn page(
         .search
         .filter(|s| !s.trim().is_empty())
         .map(|s| s.to_lowercase());
-    let Some(page) = db.activity_records(sid, aid, query.after, query.limit, |row| {
+    let Some(page) = db.activity_records(sid, aid, query.after, query.limit, &mut |row| {
         needle
             .as_ref()
             .is_none_or(|needle| projection::contains(row, needle))

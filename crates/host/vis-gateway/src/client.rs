@@ -306,7 +306,7 @@ struct Target<'a> {
 
 impl<'a> Target<'a> {
     fn new(opt: &'a Options) -> io::Result<Self> {
-        if matches!(opt.db.as_str(), ":memory" | "memory") {
+        if crate::store::backend::is_memory(&opt.db) {
             return Err(argument("A memory DB has no gateway registry."));
         }
         let db = discovery::canonical_db(Path::new(&opt.db))?;
@@ -480,7 +480,7 @@ impl<'a> Target<'a> {
             cmd.arg(format!("-Duser.home={home}"));
         }
         cmd.args(["gateway", "start", "--db"])
-            .arg(&self.db)
+            .arg(&*self.db)
             .args([
                 "--port",
                 &port.to_string(),
@@ -931,7 +931,7 @@ fn execute(
                 return Ok(Output::stdout(status_report(&data, false)));
             }
             let opt = Options::new(globals, args)?;
-            if matches!(opt.db.as_str(), ":memory" | "memory") {
+            if crate::store::backend::is_memory(&opt.db) {
                 return Ok(Output::stdout("gateway stopped\n"));
             }
             let local = Target::new(&opt)?;
@@ -947,7 +947,7 @@ fn execute(
         }
         GatewayCommand::Stop => {
             let opt = Options::new(globals, args)?;
-            if matches!(opt.db.as_str(), ":memory" | "memory") {
+            if crate::store::backend::is_memory(&opt.db) {
                 return Ok(if args.flag("if-idle") {
                     Output::default()
                 } else {

@@ -1,4 +1,5 @@
 //! Raw generation-27 rows in the VISJ1 snapshot tree. Remap local keys on restore.
+use crate::types::*;
 use crate::{
     Error, Result, SqliteStore, new_id, now_ms, one, rows, sessions::latest_state,
     turns::latest_turn,
@@ -73,55 +74,6 @@ fn raw_attachment(mut row: Fields, blobs: &mut BTreeMap<String, S>, limit: usize
     Ok(map(row))
 }
 
-impl SqliteStore {
-    pub fn snapshot_tree(&self, sid: &str, limit: usize) -> Result<Option<S>> {
-        self.read(|db| {
-            let Some(state_id) = latest_state(db, sid)? else { return Ok(None) };
-            let unsupported = one(db,"SELECT 1 FROM session_agent WHERE leader_id=?1 OR session_id=?1 LIMIT 1",[sid],|r| r.get::<_,i64>(0))?.is_some();
-            if unsupported { return Err(Error::Invalid("A managed session tree is not available for snapshot export.")); }
-            if one(db, "SELECT 1 FROM activity_history WHERE session_soul_id=?1 LIMIT 1", [sid], |r| r.get::<_, i64>(0))?.is_some() {
-                return Err(Error::Invalid("Activity history is not available for snapshot export."));
-            }
-            let soul = one_row(db,"SELECT * FROM session_soul WHERE id=?1",sid)?;
-            let mut state = one_row(db,"SELECT * FROM session_state WHERE id=?1",&state_id)?;
-            for k in ["prompt_cache_state","prompt_cache_expires_at","root_id"] { state.remove(k); }
-            let settings = row_map(db,"SELECT setting_id,value FROM session_setting WHERE owner_id=?1 ORDER BY setting_id",sid)?;
-            let ids = rows(db,"SELECT q.id FROM session_turn_soul q JOIN session_state s ON q.session_state_id=s.id WHERE s.session_soul_id=?1 ORDER BY s.version,q.position",[sid],|r| r.get::<_,String>(0))?;
-            let mut turns = Vec::new();
-            let mut blobs = BTreeMap::new();
-            for id in ids {
-                let soul = one_row(db,"SELECT * FROM session_turn_soul WHERE id=?1",&id)?;
-                if text(&soul,"request_kind") == Some("council") {
-                    return Err(Error::Invalid("Council history is not available for snapshot export."));
-                }
-                let (state, iterations) = if let Some(state_id) = latest_turn(db,&id)? {
-                    let state = one_row(db,"SELECT * FROM session_turn_state WHERE id=?1",&state_id)?;
-                    let iterations = row_map(db,"SELECT * FROM session_turn_iteration WHERE session_turn_state_id=?1 ORDER BY position",&state_id)?;
-                    (map(state),iterations.into_iter().map(map).collect())
-                } else { (S::Null, Vec::new()) };
-                let attachments = row_map(db,"SELECT * FROM session_attachment WHERE session_turn_soul_id=?1 ORDER BY position,id",&id)?
-                    .into_iter().map(|row| raw_attachment(row,&mut blobs,limit)).collect::<Result<Vec<_>>>()?;
-                turns.push(map([("soul",map(soul)),("state",state),("iterations", S::Vector(iterations)),("attachments",S::Vector(attachments)),("council-later-entry-ids",S::Vector(vec![]))]));
-            }
-            let session = map([("soul",map(soul)),("state",map(state)),("parent-id",S::Null),
-                ("settings",S::Vector(settings.into_iter().map(map).collect())),("agent",S::Null),
-                ("turns",S::Vector(turns)),("histories",map([] as [(&str,S);0]))]);
-            Ok(Some(map([("root-id",S::String(sid.into())),("sessions",S::Vector(vec![session])),
-                ("council",map([("entries",S::Vector(vec![])),("pings",S::Vector(vec![]))])),
-                ("blobs", S::Map(blobs.into_iter().map(|(hash,data)| (S::String(hash),data)).collect()))])))
-        })
-    }
-}
-
-#[derive(Debug)]
-pub struct RestoreSnapshot {
-    pub root: String,
-    pub group_id: Option<String>,
-    pub key: Option<String>,
-    pub sha256: String,
-    pub is_atif: bool,
-}
-
 fn sql_value(value: S) -> Result<Sql> {
     Ok(match value {
         S::Null => Sql::Null,
@@ -159,8 +111,54 @@ fn insert(db: &Connection, table: &'static str, mut row: Fields) -> Result<()> {
 }
 
 impl SqliteStore {
-    pub fn restore_snapshot(&self, tree: &S, input: &RestoreSnapshot) -> Result<(String, bool)> {
-        let plan = Plan::read(tree)?;
+    pub(crate) fn snapshot_tree(
+        &self,
+        sid: &str,
+        limit: usize,
+    ) -> vis_store::Result<Option<vis_codec::storage::StoredValue>> {
+        self.read(|db| {
+            let Some(state_id) = latest_state(db, sid)? else { return Ok(None) };
+            let unsupported = one(db,"SELECT 1 FROM session_agent WHERE leader_id=?1 OR session_id=?1 LIMIT 1",[sid],|r| r.get::<_,i64>(0))?.is_some();
+            if unsupported { return Err(Error::Invalid("A managed session tree is not available for snapshot export.")); }
+            if one(db, "SELECT 1 FROM activity_history WHERE session_soul_id=?1 LIMIT 1", [sid], |r| r.get::<_, i64>(0))?.is_some() {
+                return Err(Error::Invalid("Activity history is not available for snapshot export."));
+            }
+            let soul = one_row(db,"SELECT * FROM session_soul WHERE id=?1",sid)?;
+            let mut state = one_row(db,"SELECT * FROM session_state WHERE id=?1",&state_id)?;
+            for k in ["prompt_cache_state","prompt_cache_expires_at","root_id"] { state.remove(k); }
+            let settings = row_map(db,"SELECT setting_id,value FROM session_setting WHERE owner_id=?1 ORDER BY setting_id",sid)?;
+            let ids = rows(db,"SELECT q.id FROM session_turn_soul q JOIN session_state s ON q.session_state_id=s.id WHERE s.session_soul_id=?1 ORDER BY s.version,q.position",[sid],|r| r.get::<_,String>(0))?;
+            let mut turns = Vec::new();
+            let mut blobs = BTreeMap::new();
+            for id in ids {
+                let soul = one_row(db,"SELECT * FROM session_turn_soul WHERE id=?1",&id)?;
+                if text(&soul,"request_kind") == Some("council") {
+                    return Err(Error::Invalid("Council history is not available for snapshot export."));
+                }
+                let (state, iterations) = if let Some(state_id) = latest_turn(db,&id)? {
+                    let state = one_row(db,"SELECT * FROM session_turn_state WHERE id=?1",&state_id)?;
+                    let iterations = row_map(db,"SELECT * FROM session_turn_iteration WHERE session_turn_state_id=?1 ORDER BY position",&state_id)?;
+                    (map(state),iterations.into_iter().map(map).collect())
+                } else { (S::Null, Vec::new()) };
+                let attachments = row_map(db,"SELECT * FROM session_attachment WHERE session_turn_soul_id=?1 ORDER BY position,id",&id)?
+                    .into_iter().map(|row| raw_attachment(row,&mut blobs,limit)).collect::<Result<Vec<_>>>()?;
+                turns.push(map([("soul",map(soul)),("state",state),("iterations", S::Vector(iterations)),("attachments",S::Vector(attachments)),("council-later-entry-ids",S::Vector(vec![]))]));
+            }
+            let session = map([("soul",map(soul)),("state",map(state)),("parent-id",S::Null),
+                ("settings",S::Vector(settings.into_iter().map(map).collect())),("agent",S::Null),
+                ("turns",S::Vector(turns)),("histories",map([] as [(&str,S);0]))]);
+            Ok(Some(map([("root-id",S::String(sid.into())),("sessions",S::Vector(vec![session])),
+                ("council",map([("entries",S::Vector(vec![])),("pings",S::Vector(vec![]))])),
+                ("blobs", S::Map(blobs.into_iter().map(|(hash,data)| (S::String(hash),data)).collect()))])))
+        })
+    }
+
+    pub(crate) fn restore_snapshot(
+        &self,
+        tree: &vis_codec::storage::StoredValue,
+        input: &RestoreSnapshot,
+    ) -> vis_store::Result<(String, bool)> {
+        let plan = Plan::read(tree).map_err(Error::from)?;
         self.write(|db| {
             if let Some(key) = &input.key
                 && let Some(id) = one(db,"SELECT id FROM session_soul WHERE owner_id='local' AND json_extract(imported_from,'$.key')=?1",[key],|r| r.get(0))? {

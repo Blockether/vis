@@ -1,5 +1,6 @@
 use serde_json::json;
-use vis_store_sqlite::*;
+use vis_store::*;
+use vis_store_sqlite::SqliteStore;
 
 #[test]
 fn owner_reload_keeps_pause_and_timestamp_when_unchanged() {

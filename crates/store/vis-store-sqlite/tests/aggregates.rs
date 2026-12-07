@@ -1,6 +1,8 @@
 use serde_json::json;
 use vis_codec::storage::StoredValue as S;
-use vis_store_sqlite::*;
+use vis_store::codec::encode_aggregate_key;
+use vis_store::*;
+use vis_store_sqlite::SqliteStore;
 
 #[test]
 fn aggregate_identifiers_sort_and_rich_content_stays_typed() {
@@ -21,7 +23,10 @@ fn aggregate_identifiers_sort_and_rich_content_stays_typed() {
     ]);
     assert!(matches!(
         encode_aggregate_key(&collision),
-        Err(Error::Wire(vis_codec::wire::Error::AggregateKeyConflict(_)))
+        Err(Error::Codec(error)) if matches!(
+            error.downcast_ref::<vis_codec::wire::Error>(),
+            Some(vis_codec::wire::Error::AggregateKeyConflict(_))
+        )
     ));
     assert!(encode_aggregate_key(&S::Ratio("2".into(), "3".into())).is_err());
     assert!(encode_aggregate_key(&S::F64(f64::NAN.to_bits())).is_err());

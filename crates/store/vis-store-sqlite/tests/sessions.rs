@@ -1,6 +1,7 @@
 use serde_json::json;
 use std::collections::BTreeMap;
-use vis_store_sqlite::*;
+use vis_store::*;
+use vis_store_sqlite::SqliteStore;
 
 fn session(store: &SqliteStore, channel: &str, claimed: bool) -> String {
     store
@@ -175,7 +176,7 @@ fn read_marks_settings_and_archive_are_durable() {
         false
     );
     store
-        .edit_scoped_settings(SettingScope::Session, &sid, |_| Ok(Settings::new()))
+        .edit_scoped_settings(SettingScope::Session, &sid, &mut |_| Ok(Settings::new()))
         .unwrap();
     assert!(
         store

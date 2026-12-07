@@ -1,4 +1,5 @@
-use vis_store_sqlite::*;
+use vis_store::*;
+use vis_store_sqlite::SqliteStore;
 
 fn ping(sid: &str, activation: &str) -> CouncilRecipient {
     CouncilRecipient {

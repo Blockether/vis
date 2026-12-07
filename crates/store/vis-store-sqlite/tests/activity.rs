@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use vis_codec::storage::StoredValue as S;
-use vis_store_sqlite::*;
+use vis_store::*;
+use vis_store_sqlite::SqliteStore;
 
 fn session(db: &SqliteStore) -> String {
     db.session_create(&NewSession {
@@ -33,20 +34,23 @@ fn page_is_owner_scoped_and_settlement_preserves_hidden_receipts() {
             )]))
         };
         assert_eq!(
-            db.activity_apply(&sid, "history", &event, reducer)
+            db.activity_apply(&sid, "history", &event, &mut { reducer })
                 .unwrap()
                 .counts
                 .running,
             seq
         );
-        assert!(db.activity_apply(&sid, "history", &event, reducer).is_err());
         assert!(
-            db.activity_apply(&other, "history", &event, reducer)
+            db.activity_apply(&sid, "history", &event, &mut { reducer })
+                .is_err()
+        );
+        assert!(
+            db.activity_apply(&other, "history", &event, &mut { reducer })
                 .is_err()
         );
     }
     let page = db
-        .activity_records(&sid, "history", 0, 1, |_| true)
+        .activity_records(&sid, "history", 0, 1, &mut |_| true)
         .unwrap()
         .unwrap();
     assert_eq!(page.records[0].id, "b");
@@ -56,7 +60,7 @@ fn page_is_owner_scoped_and_settlement_preserves_hidden_receipts() {
         [("history".into(), owner)]
     );
     assert!(
-        db.activity_records(&other, "history", 0, 1, |_| true)
+        db.activity_records(&other, "history", 0, 1, &mut |_| true)
             .unwrap()
             .is_none()
     );
@@ -72,7 +76,7 @@ fn page_is_owner_scoped_and_settlement_preserves_hidden_receipts() {
     assert_eq!(counts.counts.failed, 1);
     assert_eq!(counts.revision, 4);
     let page = db
-        .activity_records(&sid, "history", 0, 4, |_| true)
+        .activity_records(&sid, "history", 0, 4, &mut |_| true)
         .unwrap()
         .unwrap();
     assert_eq!(page.records[0].id, "a");

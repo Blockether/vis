@@ -13,11 +13,12 @@ use std::{
 use tokio::sync::{mpsc, oneshot};
 use vis_core::automation::{Automation as Auto, Delivery, Run, RunFilter};
 use vis_core::{ports::LocalBoxFuture, store::*, views::ViewRecord};
-use vis_store_sqlite as db;
+use vis_store as db;
 
 mod activity;
 mod agents;
 mod automation;
+pub(crate) mod backend;
 mod context;
 mod council;
 pub(crate) mod devices;
@@ -133,7 +134,7 @@ fn check_fork_state(home: &std::path::Path, id: &str) -> db::Result<()> {
 }
 
 struct Worker {
-    db: db::SqliteStore,
+    db: Box<dyn db::Store>,
     creates: BTreeMap<String, (Instant, SessionFacts)>,
     replay_history: BTreeMap<String, turns::ReplayHistory>,
     views: ViewStore,
@@ -190,11 +191,7 @@ impl NativeStore {
         let worker = thread::Builder::new()
             .name("vis-store".into())
             .spawn(move || {
-                let mut worker = match if matches!(path.as_str(), ":memory:" | "memory") {
-                    db::SqliteStore::memory()
-                } else {
-                    db::SqliteStore::open_with_logs(&path, &home.join("logs"))
-                } {
+                let mut worker = match backend::Backend::parse(&path).open(&home.join("logs")) {
                     Ok(db) => Worker {
                         db,
                         creates: BTreeMap::new(),
@@ -295,7 +292,7 @@ impl NativeStore {
             if turns.is_empty() || through.is_some_and(|id| !turns.iter().any(|t| t.id == id)) {
                 return Ok(None);
             }
-            session(&w.db, &id)
+            session(&*w.db, &id)
         })
     }
     fn call<T: Send + 'static>(
@@ -375,10 +372,7 @@ impl NativeStore {
 fn store_error(error: db::Error) -> StoreError {
     match error {
         db::Error::Closed => StoreError::Unavailable,
-        db::Error::Invalid("Stale settings revision." | "turn-already-running") => {
-            StoreError::Conflict
-        }
-        ref error if error.is_constraint_violation() => StoreError::Conflict,
+        db::Error::Conflict(_) => StoreError::Conflict,
         _ => StoreError::Failed,
     }
 }
@@ -462,7 +456,7 @@ fn scope(page: db::SessionPageFacts, is_claimed: bool) -> db::Result<SessionFact
 }
 
 fn facts(
-    store: &db::SqliteStore,
+    store: &dyn db::Store,
     page: db::SessionPageFacts,
     is_claimed: bool,
 ) -> db::Result<SessionFacts> {
@@ -487,7 +481,7 @@ fn facts(
     Ok(scoped)
 }
 
-fn session(store: &db::SqliteStore, id: &str) -> db::Result<Option<SessionFacts>> {
+fn session(store: &dyn db::Store, id: &str) -> db::Result<Option<SessionFacts>> {
     store
         .session_page_facts(&[id.into()])?
         .remove(id)
@@ -830,7 +824,7 @@ impl Store for NativeStore {
         })
     }
     fn session_get(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
-        self.call(move |w| session(&w.db, &id))
+        self.call(move |w| session(&*w.db, &id))
     }
     fn session_scope(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
         self.call(move |w| {
@@ -849,7 +843,7 @@ impl Store for NativeStore {
                 .filter_map(|s| {
                     pages
                         .remove(&s.id)
-                        .map(|page| facts(&w.db, page, s.claimed_at != 0))
+                        .map(|page| facts(&*w.db, page, s.claimed_at != 0))
                 })
                 .collect()
         })
@@ -948,7 +942,7 @@ impl Store for NativeStore {
                 return Ok(json!({"iterations":[]}));
             }
             transcript::trace(
-                &w.db,
+                &*w.db,
                 &w.home.join("logs"),
                 &id,
                 &turn,
@@ -968,11 +962,11 @@ impl Store for NativeStore {
                 return Ok(ForkOutcome::UnknownTurn);
             }
             let source =
-                session(&w.db, &id)?.ok_or(db::Error::Invalid("Missing source session."))?;
+                session(&*w.db, &id)?.ok_or(db::Error::Invalid("Missing source session."))?;
             let root = source.root.unwrap_or_else(current_dir);
             let created = finish_fork(w, &id, &through, &source.session.runtime_id, &root)?;
             let facts =
-                session(&w.db, &created)?.ok_or(db::Error::Invalid("Missing forked session."))?;
+                session(&*w.db, &created)?.ok_or(db::Error::Invalid("Missing forked session."))?;
             Ok(ForkOutcome::Created(Box::new(facts)))
         })
     }
@@ -1037,7 +1031,7 @@ impl Store for NativeStore {
                 };
                 w.db.session_set_project(&id, Some(&project.id))?;
             }
-            let reply = session(&w.db, &id)?.ok_or(db::Error::Invalid("Missing new session."))?;
+            let reply = session(&*w.db, &id)?.ok_or(db::Error::Invalid("Missing new session."))?;
             if let Some(key) = key {
                 w.creates.insert(key, (Instant::now(), reply.clone()));
             }
@@ -1073,7 +1067,7 @@ impl Store for NativeStore {
                     w.db.session_set_group(&id, group.as_deref())?;
                 }
             }
-            session(&w.db, &id)
+            session(&*w.db, &id)
         })
     }
     fn session_change_root(
@@ -1083,7 +1077,7 @@ impl Store for NativeStore {
     ) -> StoreFuture<'_, Option<SessionFacts>> {
         self.call(move |w| {
             w.db.session_change_root(&id, &root)?;
-            session(&w.db, &id)
+            session(&*w.db, &id)
         })
     }
     fn session_delete_scope(&self, roots: Vec<String>) -> StoreFuture<'_, Vec<String>> {
@@ -1094,7 +1088,7 @@ impl Store for NativeStore {
     }
     fn session_context(&self, id: String) -> StoreFuture<'_, Option<Value>> {
         let sid = id.clone();
-        let facts = self.call(move |w| context::read(&w.db, &id));
+        let facts = self.call(move |w| context::read(&*w.db, &id));
         Box::pin(async move { Ok(facts.await?.map(|facts| facts.project(&sid))) })
     }
     fn session_mark_read(
@@ -1116,7 +1110,7 @@ impl Store for NativeStore {
         self.call(move |w| w.db.session_seed_read_marks(&reader, &marks))
     }
     fn transcript(&self, id: String, query: TranscriptQuery) -> StoreFuture<'_, TranscriptPage> {
-        self.call(move |w| transcript::load(&w.db, &w.home.join("logs"), &id, query))
+        self.call(move |w| transcript::load(&*w.db, &w.home.join("logs"), &id, query))
     }
     fn activity_page(
         &self,
@@ -1124,10 +1118,10 @@ impl Store for NativeStore {
         activity: String,
         query: ActivityQuery,
     ) -> StoreFuture<'_, Option<ActivityPage>> {
-        self.call(move |w| activity::page(&w.db, &id, &activity, query))
+        self.call(move |w| activity::page(&*w.db, &id, &activity, query))
     }
     fn session_artifacts(&self, id: String) -> StoreFuture<'_, Vec<Value>> {
-        self.call(move |w| transcript::artifacts(&w.db, &id))
+        self.call(move |w| transcript::artifacts(&*w.db, &id))
     }
     fn session_child_ids(&self, id: String) -> StoreFuture<'_, Vec<String>> {
         self.call(move |w| {
@@ -1144,7 +1138,7 @@ impl Store for NativeStore {
         iteration: String,
         index: usize,
     ) -> StoreFuture<'_, Option<ArtifactBytes>> {
-        self.call(move |w| transcript::bytes(&w.db, &id, &iteration, index))
+        self.call(move |w| transcript::bytes(&*w.db, &id, &iteration, index))
     }
     fn attachment_note_put(
         &self,
@@ -1162,7 +1156,7 @@ impl Store for NativeStore {
         index: usize,
     ) -> StoreFuture<'_, Option<Value>> {
         self.call(move |w| {
-            transcript::artifact_meta(&w.db, &id, &iteration, index)?
+            transcript::artifact_meta(&*w.db, &id, &iteration, index)?
                 .map(serde_json::to_value)
                 .transpose()
                 .map_err(Into::into)
@@ -1174,7 +1168,7 @@ impl Store for NativeStore {
         turn: String,
         attachment: String,
     ) -> StoreFuture<'_, Option<ArtifactBytes>> {
-        self.call(move |w| transcript::turn_bytes(&w.db, &id, &turn, &attachment))
+        self.call(move |w| transcript::turn_bytes(&*w.db, &id, &turn, &attachment))
     }
     fn turn_attachments(
         &self,
@@ -1184,7 +1178,7 @@ impl Store for NativeStore {
         descriptors: bool,
     ) -> StoreFuture<'_, Option<Vec<Value>>> {
         self.call(move |w| {
-            let rows = transcript::turn_attachments(&w.db, &id, &turn, attachment, descriptors)?;
+            let rows = transcript::turn_attachments(&*w.db, &id, &turn, attachment, descriptors)?;
             rows.map(|rows| {
                 rows.into_iter()
                     .map(|row| serde_json::to_value(row).map_err(Into::into))
@@ -1211,9 +1205,9 @@ impl Store for NativeStore {
     ) -> StoreFuture<'_, Settings> {
         self.call(move |w| {
             if let Some((scope, id)) = scoped(&owner) {
-                return w.db.edit_scoped_settings(scope, id, |s| {
+                return w.db.edit_scoped_settings(scope, id, &mut |s| {
                     if *s != expected {
-                        return Err(db::Error::Invalid("Stale settings revision."));
+                        return Err(db::Conflict::StaleRevision.into());
                     }
                     Ok(apply_changes(s, &changes))
                 });

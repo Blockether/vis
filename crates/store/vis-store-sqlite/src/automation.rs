@@ -1,42 +1,8 @@
+use crate::types::*;
 use crate::{Result, SqliteStore, json_col, one, rows};
 use rusqlite::{Connection, Row, params, params_from_iter, types::Value as Sql};
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
-
-#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
-pub struct Automation {
-    pub id: String,
-    pub name: String,
-    pub enabled: bool,
-    pub definition: Value,
-    pub webhook_secret: Option<String>,
-    pub callback_secret: Option<String>,
-    pub created_at: i64,
-    pub updated_at: i64,
-    pub owner: Option<AutomationOwner>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-pub struct AutomationOwner {
-    pub extension: String,
-    pub key: String,
-    pub root: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CallbackTurn {
-    pub turn_id: String,
-    /// A replay has no attempt ID and cannot call the extension again.
-    pub attempt_id: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AutomationStamp {
-    pub id: String,
-    pub enabled: bool,
-    pub updated_at: i64,
-}
 
 fn automation(r: &Row<'_>) -> rusqlite::Result<Automation> {
     Ok(Automation {
@@ -70,62 +36,78 @@ fn owned(db: &Connection, owner: &AutomationOwner) -> Result<Option<Automation>>
     )
 }
 
-macro_rules! row_type {
-    ($name:ident { $($key:ident:$ty:ty),* $(,)? }) => {
-        #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
-        pub struct $name { $(pub $key:$ty,)* }
-        impl $name {
-            fn decode(r:&Row<'_>)->rusqlite::Result<Self>{Ok(Self{$($key:r.get(stringify!($key))?,)*})}
-        }
-    }
-}
-row_type!(AutomationRun {
-    id:String, automation_id:String, trigger_kind:String, trigger_key:String, status:String,
-    reason:Option<String>, request:Option<String>, scheduled_at:Option<i64>, created_at:i64,
-    started_at:Option<i64>, finished_at:Option<i64>, session_id:Option<String>, turn_id:Option<String>,
-    answer:Option<String>, error:Option<String>, is_silent:bool, owner_pid:Option<i64>,
-    owner_started_at:Option<i64>, automation_name:Option<String>,
-});
-row_type!(AutomationDelivery {
-    id:String, run_id:String, event:String, payload:String, status:String, attempts:i64,
-    next_attempt_at:i64, last_error:Option<String>, created_at:i64, updated_at:i64,
-    callback_url:Option<String>, callback_secret:Option<String>,
-});
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct AutomationRunFilter<'a> {
-    pub automation_id: Option<&'a str>,
-    pub statuses: &'a [&'a str],
-    pub session_id: Option<&'a str>,
-    pub limit: Option<i64>,
+/// Decode one row by its column names.
+macro_rules! decode_row {
+    ($name:ident { $($key:ident),* $(,)? }) => {
+        |r: &Row<'_>| -> rusqlite::Result<$name> { Ok($name { $($key: r.get(stringify!($key))?,)* }) }
+    };
 }
 
-macro_rules! patch_type {
-    ($name:ident { $($key:ident:$ty:ty),* $(,)? }) => {
-        #[derive(Clone, Debug, Default, PartialEq, Eq)]
-        pub struct $name { $(pub $key:Option<$ty>,)* }
-        impl $name {
-            fn update(&self)->(Vec<&'static str>,Vec<Sql>){
-                let mut sets=Vec::new(); let mut args=Vec::new();
-                $(if let Some(v)=&self.$key {sets.push(concat!(stringify!($key),"=?"));args.push(v.clone().into());})*
-                (sets,args)
-            }
-        }
-    }
+/// The SET terms and values of a patch.
+macro_rules! patch_terms {
+    ($patch:expr; $($key:ident),* $(,)?) => {{
+        let patch = $patch;
+        let mut sets: Vec<&'static str> = Vec::new();
+        let mut args: Vec<Sql> = Vec::new();
+        $(if let Some(v) = &patch.$key { sets.push(concat!(stringify!($key), "=?")); args.push(v.clone().into()); })*
+        (sets, args)
+    }};
 }
-patch_type!(AutomationRunPatch {
-    status:String, reason:Option<String>, request:Option<String>, scheduled_at:Option<i64>,
-    started_at:Option<i64>, finished_at:Option<i64>, session_id:Option<String>, turn_id:Option<String>,
-    answer:Option<String>, error:Option<String>, is_silent:bool, owner_pid:Option<i64>, owner_started_at:Option<i64>,
-});
-patch_type!(AutomationDeliveryPatch {
-    status:String, attempts:i64, next_attempt_at:i64, last_error:Option<String>, updated_at:i64,
-});
+
+fn decode_run(r: &Row<'_>) -> rusqlite::Result<AutomationRun> {
+    decode_row!(AutomationRun {
+        id,
+        automation_id,
+        trigger_kind,
+        trigger_key,
+        status,
+        reason,
+        request,
+        scheduled_at,
+        created_at,
+        started_at,
+        finished_at,
+        session_id,
+        turn_id,
+        answer,
+        error,
+        is_silent,
+        owner_pid,
+        owner_started_at,
+        automation_name,
+    })(r)
+}
+
+fn decode_delivery(r: &Row<'_>) -> rusqlite::Result<AutomationDelivery> {
+    decode_row!(AutomationDelivery {
+        id,
+        run_id,
+        event,
+        payload,
+        status,
+        attempts,
+        next_attempt_at,
+        last_error,
+        created_at,
+        updated_at,
+        callback_url,
+        callback_secret,
+    })(r)
+}
+
+fn run_terms(patch: &AutomationRunPatch) -> (Vec<&'static str>, Vec<Sql>) {
+    patch_terms!(patch; status, reason, request, scheduled_at, started_at, finished_at, session_id,
+        turn_id, answer, error, is_silent, owner_pid, owner_started_at)
+}
+
+fn delivery_terms(patch: &AutomationDeliveryPatch) -> (Vec<&'static str>, Vec<Sql>) {
+    patch_terms!(patch; status, attempts, next_attempt_at, last_error, updated_at)
+}
 
 const RUNS: &str = "SELECT r.*,a.name automation_name FROM automation_run r LEFT JOIN automation a ON a.id=r.automation_id";
 const NEWEST: &str = "r.created_at DESC,r.rowid DESC";
 fn run(db: &Connection, id: &str) -> Result<Option<AutomationRun>> {
-    one(db, crate::sql::AUTO_RUN_GET, [id], AutomationRun::decode)
+    one(db, crate::sql::AUTO_RUN_GET, [id], decode_run)
 }
 fn placeholders(n: usize) -> String {
     std::iter::repeat_n("?", n).collect::<Vec<_>>().join(",")
@@ -138,13 +120,21 @@ fn add_list(sql: &mut String, args: &mut Vec<Sql>, predicate: &str, list: &[&str
     args.extend(list.iter().map(|s| Sql::from((*s).to_string())));
 }
 impl SqliteStore {
-    pub fn automation_list(&self) -> Result<Vec<Automation>> {
+    pub fn automation_last_runs(&self) -> vis_store::Result<BTreeMap<String, AutomationRun>> {
+        self.read(|db|Ok(rows(db,"SELECT r.*,NULL automation_name FROM automation a JOIN automation_run r ON r.id=(SELECT x.id FROM automation_run x WHERE x.automation_id=a.id ORDER BY x.created_at DESC,x.rowid DESC LIMIT 1)",[],decode_run)?.into_iter().map(|r|(r.automation_id.clone(),r)).collect()))
+    }
+}
+
+impl AutomationStore for SqliteStore {
+    fn automation_list(&self) -> vis_store::Result<Vec<Automation>> {
         self.read(|db| rows(db, crate::sql::AUTO_LIST, [], automation))
     }
-    pub fn automation_get(&self, id: &str) -> Result<Option<Automation>> {
+
+    fn automation_get(&self, id: &str) -> vis_store::Result<Option<Automation>> {
         self.read(|db| get(db, id))
     }
-    pub fn automation_put(&self, a: &Automation) -> Result<Option<Automation>> {
+
+    fn automation_put(&self, a: &Automation) -> vis_store::Result<Option<Automation>> {
         let def = serde_json::to_string(&a.definition)?;
         self.write(|db| {
             db.execute(
@@ -163,14 +153,16 @@ impl SqliteStore {
             get(db, &a.id)
         })
     }
-    pub fn automation_delete(&self, id: &str) -> Result<bool> {
+
+    fn automation_delete(&self, id: &str) -> vis_store::Result<bool> {
         self.write(|db| Ok(db.execute(crate::sql::AUTO_DELETE, [id])? > 0))
     }
-    pub fn automation_upsert_owned(
+
+    fn automation_upsert_owned(
         &self,
         a: &Automation,
         owner: &AutomationOwner,
-    ) -> Result<Option<Automation>> {
+    ) -> vis_store::Result<Option<Automation>> {
         self.write(|db|{
             if let Some(old)=owned(db,owner)? {
                 let mut def=a.definition.clone();
@@ -184,19 +176,25 @@ impl SqliteStore {
             owned(db,owner)
         })
     }
-    pub fn automation_delete_owned(
+
+    fn automation_delete_owned(
         &self,
         extension: &str,
         root: &str,
         keep: &[&str],
-    ) -> Result<usize> {
+    ) -> vis_store::Result<usize> {
         let mut sql =
             String::from("DELETE FROM automation WHERE owner_extension=? AND owner_root=?");
         let mut args = vec![extension.to_string().into(), root.to_string().into()];
         add_list(&mut sql, &mut args, "owner_key NOT IN", keep);
         self.write(|db| Ok(db.execute(&sql, params_from_iter(&args))?))
     }
-    pub fn automation_delete_other_owners(&self, root: &str, keep: &[&str]) -> Result<usize> {
+
+    fn automation_delete_other_owners(
+        &self,
+        root: &str,
+        keep: &[&str],
+    ) -> vis_store::Result<usize> {
         let mut sql = String::from(
             "DELETE FROM automation WHERE owner_root=? AND owner_extension IS NOT NULL",
         );
@@ -204,18 +202,20 @@ impl SqliteStore {
         add_list(&mut sql, &mut args, "owner_extension NOT IN", keep);
         self.write(|db| Ok(db.execute(&sql, params_from_iter(&args))?))
     }
-    pub fn automation_run(&self, id: &str) -> Result<Option<AutomationRun>> {
+
+    fn automation_run(&self, id: &str) -> vis_store::Result<Option<AutomationRun>> {
         self.read(|db| run(db, id))
     }
+
     /// Link a callback turn before it can have an effect. Only the writer that
     /// creates the turn can invoke the callback, even after a gateway restart.
-    pub fn automation_callback_turn(
+    fn automation_callback_turn(
         &self,
         id: &str,
         owner: &AutomationOwner,
         owner_pid: i64,
-        input: &crate::NewTurn,
-    ) -> Result<Option<CallbackTurn>> {
+        input: &NewTurn,
+    ) -> vis_store::Result<Option<CallbackTurn>> {
         self.write(|db| {
             let Some(run) = run(db, id)? else {
                 return Ok(None);
@@ -249,10 +249,7 @@ impl SqliteStore {
         })
     }
 
-    pub fn automation_last_runs(&self) -> Result<BTreeMap<String, AutomationRun>> {
-        self.read(|db|Ok(rows(db,"SELECT r.*,NULL automation_name FROM automation a JOIN automation_run r ON r.id=(SELECT x.id FROM automation_run x WHERE x.automation_id=a.id ORDER BY x.created_at DESC,x.rowid DESC LIMIT 1)",[],AutomationRun::decode)?.into_iter().map(|r|(r.automation_id.clone(),r)).collect()))
-    }
-    pub fn automation_claim_run(&self, r: &AutomationRun) -> Result<Option<AutomationRun>> {
+    fn automation_claim_run(&self, r: &AutomationRun) -> vis_store::Result<Option<AutomationRun>> {
         self.write(|db| {
             let n = db.execute(
                 crate::sql::AUTO_CLAIM,
@@ -280,7 +277,8 @@ impl SqliteStore {
             if n > 0 { run(db, &r.id) } else { Ok(None) }
         })
     }
-    pub fn automation_runs(&self, f: AutomationRunFilter<'_>) -> Result<Vec<AutomationRun>> {
+
+    fn automation_runs(&self, f: AutomationRunFilter<'_>) -> vis_store::Result<Vec<AutomationRun>> {
         let mut sql = format!("{RUNS} WHERE 1");
         let mut args = Vec::new();
         for (field, val) in [
@@ -295,15 +293,16 @@ impl SqliteStore {
         add_list(&mut sql, &mut args, "r.status IN", f.statuses);
         sql.push_str(&format!(" ORDER BY {NEWEST} LIMIT ?"));
         args.push(f.limit.unwrap_or(50).into());
-        self.read(|db| rows(db, &sql, params_from_iter(&args), AutomationRun::decode))
+        self.read(|db| rows(db, &sql, params_from_iter(&args), decode_run))
     }
-    pub fn automation_update_run(
+
+    fn automation_update_run(
         &self,
         id: &str,
         statuses: &[&str],
         patch: &AutomationRunPatch,
-    ) -> Result<Option<AutomationRun>> {
-        let (sets, mut args) = patch.update();
+    ) -> vis_store::Result<Option<AutomationRun>> {
+        let (sets, mut args) = run_terms(patch);
         if sets.is_empty() {
             return Ok(None);
         }
@@ -318,10 +317,12 @@ impl SqliteStore {
             }
         })
     }
-    pub fn automation_prune_runs(&self, id: &str, limit: i64) -> Result<usize> {
+
+    fn automation_prune_runs(&self, id: &str, limit: i64) -> vis_store::Result<usize> {
         self.write(|db|Ok(db.execute(&format!("DELETE FROM automation_run WHERE automation_id=?1 AND status NOT IN ('queued','running') AND id NOT IN (SELECT r.id FROM automation_run r WHERE r.automation_id=?1 ORDER BY {NEWEST} LIMIT ?2)"),params![id,limit])?))
     }
-    pub fn automation_enqueue_delivery(&self, d: &AutomationDelivery) -> Result<bool> {
+
+    fn automation_enqueue_delivery(&self, d: &AutomationDelivery) -> vis_store::Result<bool> {
         self.write(|db| {
             Ok(db.execute(
                 crate::sql::AUTO_DELIVERY_PUT,
@@ -340,26 +341,28 @@ impl SqliteStore {
             )? > 0)
         })
     }
-    pub fn automation_due_deliveries(
+
+    fn automation_due_deliveries(
         &self,
         now: i64,
         limit: i64,
-    ) -> Result<Vec<AutomationDelivery>> {
+    ) -> vis_store::Result<Vec<AutomationDelivery>> {
         self.read(|db| {
             rows(
                 db,
                 crate::sql::AUTO_DELIVERY_DUE,
                 params![now, limit],
-                AutomationDelivery::decode,
+                decode_delivery,
             )
         })
     }
-    pub fn automation_update_delivery(
+
+    fn automation_update_delivery(
         &self,
         id: &str,
         patch: &AutomationDeliveryPatch,
-    ) -> Result<bool> {
-        let (sets, mut args) = patch.update();
+    ) -> vis_store::Result<bool> {
+        let (sets, mut args) = delivery_terms(patch);
         if sets.is_empty() {
             return Ok(false);
         }
@@ -374,17 +377,15 @@ impl SqliteStore {
             )? > 0)
         })
     }
-}
 
-impl SqliteStore {
     /// A status transition used by both gateway hosts. Starting a queued run
     /// cannot race another gateway into a second run for the same automation.
-    pub fn automation_transition(
+    fn automation_transition(
         &self,
         id: &str,
         expected: &str,
         patch: &AutomationRunPatch,
-    ) -> Result<bool> {
+    ) -> vis_store::Result<bool> {
         self.write(|db| {
             Ok(db.execute(
                 crate::sql::AUTO_UPDATE,
@@ -405,19 +406,19 @@ impl SqliteStore {
         })
     }
 
-    pub fn automation_filtered_runs(
+    fn automation_filtered_runs(
         &self,
         automation_id: Option<&str>,
         status: Option<&str>,
         session_id: Option<&str>,
         limit: i64,
-    ) -> Result<Vec<AutomationRun>> {
+    ) -> vis_store::Result<Vec<AutomationRun>> {
         self.read(|db| {
             rows(
                 db,
                 crate::sql::AUTO_RUNS,
                 params![automation_id, status, session_id, limit],
-                AutomationRun::decode,
+                decode_run,
             )
         })
     }

@@ -870,7 +870,7 @@ impl NativeStore {
                 w.discard_attachments(&run);
                 w.council_publications
                     .retain(|(state, _), _| *state != run.run_id);
-                Ok((restart::park(&w.db, &run, clean)?, None))
+                Ok((restart::park(&*w.db, &run, clean)?, None))
             }
         })
     }
@@ -948,7 +948,7 @@ fn state(
     let decode = |row: db::Aggregate| -> db::Result<Value> {
         row.content.map_or(Ok(Value::Null), |data| {
             if !sdk {
-                return db::aggregate_content_to_json(data);
+                return db::codec::aggregate_content_to_json(data);
             }
             let text = json_document(&data).map_err(|_| db::Error::Invalid("Invalid state."))?;
             let doc: Value =
@@ -961,7 +961,7 @@ fn state(
             parse_document(json!({"version":1,"value":value}).to_string().as_bytes())
                 .map_err(|_| db::Error::Invalid("Invalid SDK state."))?
         } else {
-            db::aggregate_content_from_json(&value)
+            db::codec::aggregate_content_from_json(&value)
         };
         worker.db.extension_aggregate_put(&db::NewAggregate {
             extension_id: root.extension_id.clone().unwrap_or_default(),

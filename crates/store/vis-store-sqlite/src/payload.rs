@@ -66,13 +66,6 @@ pub(crate) fn json(bytes: &[u8]) -> Result<Value> {
     project(unpack(bytes)?)
 }
 
-pub(crate) fn name(ns: Option<String>, s: String) -> String {
-    match ns {
-        Some(ns) => format!("{ns}/{s}"),
-        None => s,
-    }
-}
-
 pub(crate) fn project(value: S) -> Result<Value> {
     Ok(storage::to_json(value)?)
 }

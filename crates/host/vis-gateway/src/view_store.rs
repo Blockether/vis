@@ -6,7 +6,7 @@ use std::{
 };
 use vis_codec::id::is_uuid;
 use vis_core::views::ViewRecord;
-use vis_store_sqlite as db;
+use vis_store as db;
 
 pub(crate) struct ViewStore(PathBuf);
 

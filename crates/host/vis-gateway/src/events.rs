@@ -168,8 +168,8 @@ impl NativeEvents {
         self.push.replace(Rc::downgrade(gateway));
     }
 
-    pub(crate) fn record_turn(&self, sid: &str, finish: &vis_store_sqlite::FinishTurn) {
-        use vis_store_sqlite::TurnStatus;
+    pub(crate) fn record_turn(&self, sid: &str, finish: &vis_store::FinishTurn) {
+        use vis_store::TurnStatus;
         let tokens = finish.tokens.as_ref();
         let input = tokens.and_then(|t| t.input).unwrap_or_default();
         let output = tokens.and_then(|t| t.output).unwrap_or_default();

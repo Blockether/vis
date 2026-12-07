@@ -1,3 +1,4 @@
+use crate::types::*;
 use crate::{
     Result, SqliteStore, blob_json, blob_text, column_error, json_col, new_id, one, payload, rows,
     turns::CHAIN,
@@ -7,8 +8,6 @@ use base64::{
     engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig, general_purpose::STANDARD},
 };
 use rusqlite::{Connection, Row, params};
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::collections::BTreeMap;
 
 const MAX_BYTES: usize = 64 * 1024 * 1024;
@@ -18,118 +17,6 @@ const DECODE: GeneralPurpose = GeneralPurpose::new(
         .with_decode_padding_mode(DecodePaddingMode::Indifferent)
         .with_decode_allow_trailing_bits(true),
 );
-
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AttachmentSource {
-    User,
-    Tool,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
-pub struct NewAttachment {
-    pub id: Option<String>,
-    pub version: Option<i64>,
-    pub media_type: String,
-    pub kind: Option<String>,
-    pub filename: Option<String>,
-    pub reference: Option<String>,
-    pub audience: Option<String>,
-    pub base64: Option<String>,
-    pub storage_uri: Option<String>,
-    pub size: Option<i64>,
-    pub tool_call_id: Option<String>,
-    pub transcription: Option<String>,
-    pub transcription_segments: Option<Value>,
-    pub transcription_status: Option<String>,
-    pub view_id: Option<String>,
-    pub owner: Option<AttachmentOwner>,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct AttachmentOwner {
-    pub invocation_id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub activity_id: Option<String>,
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub struct AttachmentInfo {
-    pub id: String,
-    pub source: AttachmentSource,
-    pub tool_call_id: Option<String>,
-    pub position: i64,
-    pub kind: String,
-    pub media_type: String,
-    pub filename: Option<String>,
-    pub reference: Option<String>,
-    pub version: i64,
-    pub audience: String,
-    pub transcription: Option<String>,
-    pub transcription_segments: Option<Value>,
-    pub storage_uri: Option<String>,
-    pub size: i64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub queued_turn_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub view_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub owner: Option<AttachmentOwner>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub duration: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub peaks: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub transcription_status: Option<String>,
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub struct Attachment {
-    #[serde(flatten)]
-    pub info: AttachmentInfo,
-    /// Absent when a byte-limited read omits the payload; null for an external payload.
-    #[serde(
-        default,
-        deserialize_with = "inline_payload",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub base64: Option<Option<String>>,
-}
-
-fn inline_payload<'de, D: serde::Deserializer<'de>>(
-    d: D,
-) -> std::result::Result<Option<Option<String>>, D::Error> {
-    Option::<String>::deserialize(d).map(Some)
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub struct AttachmentMeta {
-    #[serde(flatten)]
-    pub info: AttachmentInfo,
-    pub has_bytes: bool,
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub struct SessionAttachment<T> {
-    pub turn_soul_id: String,
-    pub iteration_id: Option<String>,
-    #[serde(flatten)]
-    pub attachment: T,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-pub struct AttachmentReadOptions {
-    pub inline_limit: Option<i64>,
-    pub attachment_id: Option<String>,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct StoredAttachment {
-    pub id: String,
-    pub turn_id: String,
-    pub version: i64,
-    pub position: i64,
-}
 
 const INFO:&str="a.id,a.session_turn_soul_id,a.session_turn_iteration_id,a.tool_call_id,a.position,a.kind,a.media_type,a.filename,a.reference,a.version,
  a.audience,a.transcription,a.transcription_segments,a.storage_uri,a.size_bytes,a.queued_turn_id,a.view_id,a.live_invocation_id,a.live_activity_id,
@@ -414,24 +301,34 @@ fn iteration_group<T>(
     Ok(result)
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct AttachmentAddress {
-    pub attachment_id: String,
-    pub session_id: String,
-    pub turn_id: String,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct TranscriptionUpdate {
-    pub changed: Option<AttachmentAddress>,
-}
-
 impl SqliteStore {
-    pub fn attachment_get(&self, id: &str) -> Result<Option<Attachment>> {
-        self.read(|db|one(db,&format!("SELECT {INFO},a.bytes,a.storage_codec FROM session_attachment a {AUDIO} WHERE a.id=?1"),[id],attachment))
+    pub fn turn_attachments(&self, turn: &str) -> vis_store::Result<Vec<Attachment>> {
+        self.read(|db|rows(db,&format!("SELECT {INFO},a.bytes,a.storage_codec FROM session_attachment a {AUDIO} WHERE a.session_turn_soul_id=?1 AND a.session_turn_iteration_id IS NULL AND a.queued_turn_id IS NULL ORDER BY a.position"),[turn],attachment))
     }
 
-    pub fn attachment_bytes(&self, id: &str) -> Result<Option<Vec<u8>>> {
+    pub fn iterations_attachments(
+        &self,
+        ids: &[String],
+    ) -> vis_store::Result<BTreeMap<String, Vec<Attachment>>> {
+        self.read(|db| iteration_group(db, ids, "a.bytes,a.storage_codec", attachment))
+    }
+
+    pub fn append_iteration_attachment(
+        &self,
+        id: &str,
+        input: &NewAttachment,
+    ) -> vis_store::Result<Option<StoredAttachment>> {
+        self.write(|db| {
+            let Some(turn)=one(db,"SELECT s.session_turn_soul_id FROM session_turn_iteration i JOIN session_turn_state s ON s.id=i.session_turn_state_id WHERE i.id=?1",[id],|r|r.get::<_,String>(0))? else{return Ok(None)};
+            let position=db.query_row("SELECT coalesce(max(position)+1,0) FROM session_attachment WHERE session_turn_iteration_id=?1 AND tool_call_id IS NULL",[id],|r|r.get(0))?;
+            let mut input=input.clone();input.tool_call_id=None;input.id=None;input.version=None;input.reference=None;input.transcription=None;input.transcription_segments=None;input.transcription_status=None;
+            insert(db,&AttachmentTarget{turn:&turn,iteration:Some(id),queued:None,position,now:crate::now_ms()},&input,"doc","user")
+        })
+    }
+}
+
+impl AttachmentStore for SqliteStore {
+    fn attachment_bytes(&self, id: &str) -> vis_store::Result<Option<Vec<u8>>> {
         self.read(|db| {
             Ok(one(
                 db,
@@ -443,258 +340,30 @@ impl SqliteStore {
         })
     }
 
-    pub fn turn_attachments(&self, turn: &str) -> Result<Vec<Attachment>> {
-        self.read(|db|rows(db,&format!("SELECT {INFO},a.bytes,a.storage_codec FROM session_attachment a {AUDIO} WHERE a.session_turn_soul_id=?1 AND a.session_turn_iteration_id IS NULL AND a.queued_turn_id IS NULL ORDER BY a.position"),[turn],attachment))
-    }
-
-    pub fn turns_attachments(
+    fn turns_attachments(
         &self,
         ids: &[String],
         opt: &AttachmentReadOptions,
-    ) -> Result<BTreeMap<String, Vec<Attachment>>> {
+    ) -> vis_store::Result<BTreeMap<String, Vec<Attachment>>> {
         self.read(|db| grouped_user_attachments(db, ids, opt, false))
     }
 
-    pub fn iteration_attachments_meta(&self, id: &str) -> Result<Vec<AttachmentMeta>> {
+    fn iteration_attachments_meta(&self, id: &str) -> vis_store::Result<Vec<AttachmentMeta>> {
         self.read(|db| rows(db,&format!("SELECT {INFO},a.bytes IS NOT NULL has_bytes FROM session_attachment a {AUDIO} WHERE a.session_turn_iteration_id=?1 ORDER BY a.tool_call_id,a.position"),[id],meta))
     }
 
-    pub fn iterations_attachments(
+    fn iterations_attachments_meta(
         &self,
         ids: &[String],
-    ) -> Result<BTreeMap<String, Vec<Attachment>>> {
-        self.read(|db| iteration_group(db, ids, "a.bytes,a.storage_codec", attachment))
-    }
-
-    pub fn iterations_attachments_meta(
-        &self,
-        ids: &[String],
-    ) -> Result<BTreeMap<String, Vec<AttachmentMeta>>> {
+    ) -> vis_store::Result<BTreeMap<String, Vec<AttachmentMeta>>> {
         self.read(|db| iteration_group(db, ids, "a.bytes IS NOT NULL has_bytes", meta))
     }
 
-    pub fn session_attachments_meta(
+    fn session_attachments_meta(
         &self,
         id: &str,
-    ) -> Result<Vec<SessionAttachment<AttachmentMeta>>> {
+    ) -> vis_store::Result<Vec<SessionAttachment<AttachmentMeta>>> {
         self.read(|db| rows(db,&format!("{CHAIN} SELECT {INFO},a.bytes IS NOT NULL has_bytes FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id=c.id
             JOIN session_attachment a ON a.session_turn_soul_id=q.id {AUDIO} ORDER BY c.depth DESC,q.position,a.session_turn_iteration_id IS NOT NULL,a.position"),[id],|r|session_attachment(r,meta)))
-    }
-
-    pub fn append_iteration_attachment(
-        &self,
-        id: &str,
-        input: &NewAttachment,
-    ) -> Result<Option<StoredAttachment>> {
-        self.write(|db| {
-            let Some(turn)=one(db,"SELECT s.session_turn_soul_id FROM session_turn_iteration i JOIN session_turn_state s ON s.id=i.session_turn_state_id WHERE i.id=?1",[id],|r|r.get::<_,String>(0))? else{return Ok(None)};
-            let position=db.query_row("SELECT coalesce(max(position)+1,0) FROM session_attachment WHERE session_turn_iteration_id=?1 AND tool_call_id IS NULL",[id],|r|r.get(0))?;
-            let mut input=input.clone();input.tool_call_id=None;input.id=None;input.version=None;input.reference=None;input.transcription=None;input.transcription_segments=None;input.transcription_status=None;
-            insert(db,&AttachmentTarget{turn:&turn,iteration:Some(id),queued:None,position,now:crate::now_ms()},&input,"doc","user")
-        })
-    }
-
-    pub fn turn_attachment_set_transcription(
-        &self,
-        turn: &str,
-        position: i64,
-        text: &str,
-        segments: Option<&Value>,
-    ) -> Result<Option<TranscriptionUpdate>> {
-        if text.trim().is_empty() {
-            return Ok(None);
-        }
-        let text_blob = payload::pack(&text.into())?;
-        let segments = segments.map(payload::pack).transpose()?;
-        self.write(|db| {
-            let Some((address, prior, prior_segments))=one(db,&format!("SELECT a.id,s.session_soul_id,a.transcription,a.transcription_segments FROM session_attachment a JOIN session_turn_soul t ON t.id=a.session_turn_soul_id JOIN session_state s ON s.id=t.session_state_id WHERE {INBOUND}"),params![turn,position],|r|Ok((AttachmentAddress{attachment_id:r.get(0)?,session_id:r.get(1)?,turn_id:turn.into()},blob_text(r,"transcription")?,r.get::<_,Option<Vec<u8>>>(3)?)))? else { return Ok(None) };
-            if prior.as_deref()==Some(text) && (segments.is_none() || prior_segments==segments) {
-                return Ok(Some(TranscriptionUpdate{changed:None}));
-            }
-            db.execute("UPDATE session_attachment SET transcription=?2,transcription_segments=coalesce(?3,transcription_segments) WHERE id=?1",params![address.attachment_id,text_blob,segments])?;
-            db.execute("UPDATE session_state SET prompt_cache_state=NULL,prompt_cache_expires_at=NULL WHERE session_soul_id=?1",[&address.session_id])?;
-            Ok(Some(TranscriptionUpdate{changed:Some(address)}))
-        })
-    }
-
-    pub fn turn_attachment_set_transcription_status(
-        &self,
-        turn: &str,
-        position: i64,
-        status: &str,
-    ) -> Result<Option<AttachmentAddress>> {
-        if !matches!(status, "silent" | "unavailable") {
-            return Ok(None);
-        }
-        self.write(|db|{
-            let Some((address, transcript))=one(db,&format!("SELECT a.id,s.session_soul_id,a.transcription FROM session_attachment a JOIN session_turn_soul t ON t.id=a.session_turn_soul_id JOIN session_state s ON s.id=t.session_state_id WHERE {INBOUND} AND a.media_type GLOB 'audio/*'"),params![turn,position],|r|Ok((AttachmentAddress{attachment_id:r.get(0)?,session_id:r.get(1)?,turn_id:turn.into()},blob_text(r,"transcription")?)))? else { return Ok(None) };
-            if transcript.is_some_and(|s| !s.trim().is_empty()) {
-                return Ok(None);
-            }
-            let n=db.execute("INSERT INTO session_attachment_transcription_status(attachment_id,status) VALUES (?1,?2) ON CONFLICT(attachment_id) DO UPDATE SET status=excluded.status WHERE status<>excluded.status",params![address.attachment_id,status])?;
-            Ok((n>0).then_some(address))
-        })
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AttachmentCompaction {
-    pub id: String,
-    pub media_type: String,
-    pub bytes: Option<Vec<u8>>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CompactedAttachment {
-    pub bytes: Vec<u8>,
-    pub codec: String,
-    pub size: i64,
-    pub media_type: Option<String>,
-}
-
-impl SqliteStore {
-    pub fn claim_attachment_compaction(&self) -> Result<Option<AttachmentCompaction>> {
-        const NEXT: &str = "SELECT id FROM session_attachment WHERE compaction_pending=1 LIMIT 1";
-        let first = |db: &Connection| one(db, NEXT, [], |r| r.get::<_, String>(0));
-        if self.read(first)?.is_none() {
-            return Ok(None);
-        }
-        self.write(|db| {
-            let Some(id) = first(db)? else {return Ok(None)};
-            db.execute("UPDATE session_attachment SET compaction_pending=0 WHERE id=?1",[&id])?;
-            one(db,"SELECT id,media_type,CASE WHEN storage_codec='raw' THEN bytes END FROM session_attachment WHERE id=?1",[&id],|r|Ok(AttachmentCompaction{id:r.get(0)?,media_type:r.get(1)?,bytes:r.get(2)?}))
-        })
-    }
-
-    pub fn finish_attachment_compaction(
-        &self,
-        id: &str,
-        stored: &[u8],
-        compacted: &CompactedAttachment,
-    ) -> Result<()> {
-        self.write(|db| {
-            db.execute("UPDATE session_attachment SET bytes=?3,storage_codec=?4,size_bytes=?5,media_type=coalesce(?6,media_type) WHERE id=?1 AND storage_codec='raw' AND bytes=?2",params![id,stored,compacted.bytes,compacted.codec,compacted.size,compacted.media_type])?;
-            Ok(())
-        })
-    }
-
-    pub fn set_attachment_audio(
-        &self,
-        id: &str,
-        duration: f64,
-        peaks: &[f64],
-    ) -> Result<Option<AttachmentAddress>> {
-        let peaks = serde_json::to_string(peaks)?;
-        self.write(|db| {
-            db.execute("INSERT INTO session_attachment_audio(attachment_id,duration,peaks) SELECT id,?2,?3 FROM session_attachment WHERE id=?1 ON CONFLICT(attachment_id) DO UPDATE SET duration=excluded.duration,peaks=excluded.peaks",params![id,duration,peaks])?;
-            one(db,"SELECT s.session_soul_id,t.id,a.id FROM session_attachment a JOIN session_turn_soul t ON t.id=a.session_turn_soul_id JOIN session_state s ON s.id=t.session_state_id WHERE a.id=?1 AND a.session_turn_iteration_id IS NULL AND a.queued_turn_id IS NULL",[id],|r|Ok(AttachmentAddress{session_id:r.get(0)?,turn_id:r.get(1)?,attachment_id:r.get(2)?}))
-        })
-    }
-}
-
-const INBOUND: &str = "a.session_turn_soul_id=?1 AND a.position=?2 AND a.session_turn_iteration_id IS NULL AND a.queued_turn_id IS NULL";
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{NewSession, NewTurn};
-    use serde_json::json;
-
-    #[test]
-    fn reads_compacted_audio_and_invalidates_prefix_only_when_words_change() {
-        let db = SqliteStore::memory().unwrap();
-        let sid = db
-            .session_create(&NewSession {
-                root: "/work".into(),
-                ..Default::default()
-            })
-            .unwrap();
-        let data = vec![42_u8; 2048];
-        let tid = db
-            .turn_create(&NewTurn {
-                session_id: sid.clone(),
-                attachments: vec![NewAttachment {
-                    media_type: "audio/wav".into(),
-                    filename: Some("audio.wav".into()),
-                    base64: Some(STANDARD.encode(&data)),
-                    ..Default::default()
-                }],
-                ..Default::default()
-            })
-            .unwrap();
-        let id = db.turn_attachments(&tid).unwrap()[0].info.id.clone();
-        let next = db.claim_attachment_compaction().unwrap().unwrap();
-        assert_eq!(next.id, id);
-        assert_eq!(next.bytes.as_deref(), Some(data.as_slice()));
-        assert!(db.claim_attachment_compaction().unwrap().is_none());
-        let compressed = vis_codec::attachment::pack(&data).bytes.into_owned();
-        let replacement = CompactedAttachment {
-            bytes: compressed,
-            codec: "zstd".into(),
-            size: data.len() as i64,
-            media_type: None,
-        };
-        db.finish_attachment_compaction(&id, b"wrong bytes", &replacement)
-            .unwrap();
-        assert_eq!(db.attachment_bytes(&id).unwrap(), Some(data.clone()));
-        db.finish_attachment_compaction(&id, &data, &replacement)
-            .unwrap();
-        let address = db
-            .set_attachment_audio(&id, 2.0, &[0.01, 0.02])
-            .unwrap()
-            .unwrap();
-        assert_eq!(address.session_id, sid);
-        assert_eq!(
-            db.attachment_get(&id).unwrap().unwrap().info.duration,
-            Some(2.0)
-        );
-        assert_eq!(db.attachment_bytes(&id).unwrap(), Some(data));
-        assert_eq!(
-            db.turn_attachment_set_transcription_status(&tid, 0, "silent")
-                .unwrap()
-                .unwrap()
-                .attachment_id,
-            id
-        );
-        assert!(
-            db.turn_attachment_set_transcription_status(&tid, 0, "silent")
-                .unwrap()
-                .is_none()
-        );
-        let state = db.session_latest_state_id(&sid).unwrap().unwrap();
-        let cache = json!({"route":["openai"],"entry":{"at-ms":1}});
-        db.session_set_prompt_cache(&state, Some(&cache), 1000)
-            .unwrap();
-        assert!(
-            db.turn_attachment_set_transcription(&tid, 0, "  ", None)
-                .unwrap()
-                .is_none()
-        );
-        assert_eq!(
-            db.session_prompt_cache(&state).unwrap(),
-            Some(cache.clone())
-        );
-        let segments = json!([{"start":0.0,"end":1.0,"text":"words"}]);
-        let changed = db
-            .turn_attachment_set_transcription(&tid, 0, "words", Some(&segments))
-            .unwrap()
-            .unwrap()
-            .changed
-            .unwrap();
-        assert_eq!(changed.session_id, sid);
-        assert_eq!(changed.attachment_id, id);
-        assert_eq!(db.session_prompt_cache(&state).unwrap(), None);
-        let stored = db.attachment_get(&id).unwrap().unwrap();
-        assert_eq!(stored.info.transcription.as_deref(), Some("words"));
-        assert_eq!(stored.info.transcription_segments, Some(segments));
-        assert_eq!(stored.info.transcription_status, None);
-        db.session_set_prompt_cache(&state, Some(&cache), 1000)
-            .unwrap();
-        assert_eq!(
-            db.turn_attachment_set_transcription(&tid, 0, "words", None)
-                .unwrap(),
-            Some(TranscriptionUpdate { changed: None })
-        );
-        assert_eq!(db.session_prompt_cache(&state).unwrap(), Some(cache));
     }
 }

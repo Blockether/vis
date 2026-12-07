@@ -42,7 +42,7 @@ impl Snapshots for NativeStore {
         token: String,
     ) -> ApiFuture<'_, Option<Value>> {
         Box::pin(async move {
-            self.call(move |w| Ok(trajectory::run(&w.db, &w.home, &id, &version, token)))
+            self.call(move |w| Ok(trajectory::run(&*w.db, &w.home, &id, &version, token)))
                 .await?
         })
     }
@@ -63,7 +63,7 @@ impl Snapshots for NativeStore {
                     else {
                         return Ok(None);
                     };
-                    let info = session(&w.db, &id).map_err(|e| mapped(e, incomplete))?;
+                    let info = session(&*w.db, &id).map_err(|e| mapped(e, incomplete))?;
                     let root = info
                         .as_ref()
                         .and_then(|row| row.root.as_deref())
@@ -120,7 +120,7 @@ impl Snapshots for NativeStore {
                             },
                         )
                         .map_err(|e| mapped(e, invalid))?;
-                    let session = session(&w.db, &id)
+                    let session = session(&*w.db, &id)
                         .map_err(|e| mapped(e, invalid))?
                         .ok_or_else(|| invalid("The imported session is missing."))?;
                     Ok((session, created))

@@ -176,21 +176,21 @@ fn copy_turn(
     Ok(id)
 }
 
-type BeforeCommit<'a> = dyn FnMut(&str, &[(String, String)], bool) -> Result<()> + 'a;
-
 impl SqliteStore {
     /// Copy the transcript to a new session with its own root, in one
     /// transaction. The hook stages host state before commit and can run
     /// again with new IDs on retry.
-    pub fn session_fork_with_state(
+    pub(crate) fn session_fork_with_state(
         &self,
         sid: &str,
         through: &str,
         root: &str,
-        before_commit: &mut BeforeCommit<'_>,
-    ) -> Result<Option<String>> {
+        before_commit: &mut vis_store::BeforeCommit<'_>,
+    ) -> vis_store::Result<Option<String>> {
         if through.is_empty() {
-            return Err(Error::Invalid("persistance/missing-through-turn-id"));
+            return Err(vis_store::Error::Invalid(
+                "persistance/missing-through-turn-id",
+            ));
         }
         self.write(|db| {
             let Some(current)=latest_state(db,sid)? else{return Ok(None)};

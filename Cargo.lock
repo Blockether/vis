@@ -4824,6 +4824,7 @@ dependencies = [
  "vis-providers",
  "vis-providers-native",
  "vis-schema",
+ "vis-store",
  "vis-store-sqlite",
  "vis-testkit",
  "vis-tools",
@@ -4992,6 +4993,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "vis-store"
+version = "1.0.0-dev"
+dependencies = [
+ "serde",
+ "serde_json",
+ "vis-codec",
+]
+
+[[package]]
 name = "vis-store-sqlite"
 version = "1.0.0-dev"
 dependencies = [
@@ -5001,6 +5011,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "vis-codec",
+ "vis-store",
 ]
 
 [[package]]

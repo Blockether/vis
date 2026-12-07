@@ -3,7 +3,7 @@
 use super::*;
 use crate::discovery::pid_alive;
 use std::collections::BTreeSet;
-use vis_store_sqlite::PendingKind;
+use vis_store::PendingKind;
 
 impl NativeTurns {
     async fn wait_until_idle(&self, duration: u64) -> usize {

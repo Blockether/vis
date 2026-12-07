@@ -1,90 +1,8 @@
 use crate::sql::{self, GROUP_MEMBERS, READ_MARKS};
+use crate::types::*;
 use crate::{Error, Result, SqliteStore, new_id, now_ms, one, rows};
 use rusqlite::{Connection, Row, params};
-use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ArchiveFilter {
-    #[default]
-    Exclude,
-    Include,
-    Only,
-}
-
-impl ArchiveFilter {
-    fn condition(self) -> Option<bool> {
-        match self {
-            Self::Exclude => Some(false),
-            Self::Only => Some(true),
-            Self::Include => None,
-        }
-    }
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct Project {
-    pub id: String,
-    pub owner_id: String,
-    pub name: String,
-    pub color: Option<String>,
-    pub position: i64,
-    pub created_at: i64,
-    pub archived_at: Option<i64>,
-    pub root: Option<String>,
-    pub session_count: i64,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-pub struct NewProject {
-    pub owner_id: Option<String>,
-    pub name: String,
-    pub color: Option<String>,
-    pub position: Option<i64>,
-    pub root: Option<String>,
-}
-
-/// Skip an absent patch field when the patch is written.
-pub(crate) fn none<T>(value: &Option<T>) -> bool {
-    value.is_none()
-}
-
-pub(crate) fn nullable<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
-    d: D,
-) -> std::result::Result<Option<Option<T>>, D::Error> {
-    Option::<T>::deserialize(d).map(Some)
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-pub struct ProjectPatch {
-    pub name: Option<String>,
-    #[serde(default, deserialize_with = "nullable", skip_serializing_if = "none")]
-    pub color: Option<Option<String>>,
-    pub position: Option<i64>,
-    pub archived: Option<bool>,
-    #[serde(default, deserialize_with = "nullable", skip_serializing_if = "none")]
-    pub root: Option<Option<String>>,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct SessionGroup {
-    pub id: String,
-    pub project_id: String,
-    pub name: String,
-    pub color: String,
-    pub active_at: i64,
-    pub created_at: i64,
-    pub archived_at: Option<i64>,
-    pub session_count: i64,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-pub struct GroupPatch {
-    pub name: Option<String>,
-    pub color: Option<String>,
-    pub archived: Option<bool>,
-}
 
 fn project(r: &Row<'_>) -> rusqlite::Result<Project> {
     Ok(Project {
@@ -135,16 +53,16 @@ pub(crate) fn assign_project(db: &Connection, sid: &str, pid: Option<&str>) -> R
     Ok(())
 }
 
-impl SqliteStore {
-    pub fn project_get(&self, id: &str) -> Result<Option<Project>> {
+impl NavigationStore for SqliteStore {
+    fn project_get(&self, id: &str) -> vis_store::Result<Option<Project>> {
         self.read(|db| get_project(db, id))
     }
 
-    pub fn project_list(
+    fn project_list(
         &self,
         owner: Option<&str>,
         archive: ArchiveFilter,
-    ) -> Result<Vec<Project>> {
+    ) -> vis_store::Result<Vec<Project>> {
         self.read(|db| {
             rows(
                 db,
@@ -155,14 +73,18 @@ impl SqliteStore {
         })
     }
 
-    pub fn project_get_by_root(&self, owner: Option<&str>, root: &str) -> Result<Option<Project>> {
+    fn project_get_by_root(
+        &self,
+        owner: Option<&str>,
+        root: &str,
+    ) -> vis_store::Result<Option<Project>> {
         if root.trim().is_empty() {
             return Ok(None);
         }
         self.read(|db| one(db, &sql::project_root(), params![owner, root], project))
     }
 
-    pub fn project_create(&self, input: &NewProject) -> Result<Project> {
+    fn project_create(&self, input: &NewProject) -> vis_store::Result<Project> {
         valid(&input.name, "persistance/invalid-project-name")?;
         let root = input.root.as_deref().filter(|s| !s.trim().is_empty());
         self.write(|db| {
@@ -183,7 +105,7 @@ impl SqliteStore {
         })
     }
 
-    pub fn project_update(&self, id: &str, input: &ProjectPatch) -> Result<Option<Project>> {
+    fn project_update(&self, id: &str, input: &ProjectPatch) -> vis_store::Result<Option<Project>> {
         if let Some(name) = &input.name {
             valid(name, "persistance/invalid-project-name")?;
         }
@@ -211,7 +133,7 @@ impl SqliteStore {
         })
     }
 
-    pub fn project_delete(&self, id: &str) -> Result<bool> {
+    fn project_delete(&self, id: &str) -> vis_store::Result<bool> {
         self.write(|db| {
             let project = get_project(db, id)?;
             let n = db.execute("DELETE FROM project WHERE id=?1", [id])?;
@@ -222,19 +144,19 @@ impl SqliteStore {
         })
     }
 
-    pub fn session_set_project(&self, sid: &str, pid: Option<&str>) -> Result<String> {
+    fn session_set_project(&self, sid: &str, pid: Option<&str>) -> vis_store::Result<String> {
         self.write(|db| {
             assign_project(db, sid, pid)?;
             Ok(sid.into())
         })
     }
 
-    pub fn project_reorder_sessions(
+    fn project_reorder_sessions(
         &self,
         pid: &str,
         ids: &[String],
         adopt: bool,
-    ) -> Result<usize> {
+    ) -> vis_store::Result<usize> {
         self.write(|db| {
             if adopt {
                 for id in ids {
@@ -256,15 +178,15 @@ impl SqliteStore {
         })
     }
 
-    pub fn group_get(&self, id: &str) -> Result<Option<SessionGroup>> {
+    fn group_get(&self, id: &str) -> vis_store::Result<Option<SessionGroup>> {
         self.read(|db| get_group(db, id))
     }
 
-    pub fn group_list(
+    fn group_list(
         &self,
         project_id: Option<&str>,
         archive: ArchiveFilter,
-    ) -> Result<Vec<SessionGroup>> {
+    ) -> vis_store::Result<Vec<SessionGroup>> {
         self.read(|db| {
             rows(
                 db,
@@ -275,7 +197,12 @@ impl SqliteStore {
         })
     }
 
-    pub fn group_create(&self, pid: &str, name: &str, color: Option<&str>) -> Result<SessionGroup> {
+    fn group_create(
+        &self,
+        pid: &str,
+        name: &str,
+        color: Option<&str>,
+    ) -> vis_store::Result<SessionGroup> {
         let name = valid(name, "persistance/invalid-group-name")?.trim();
         let color = color
             .map(str::trim)
@@ -288,7 +215,11 @@ impl SqliteStore {
         })
     }
 
-    pub fn group_update(&self, id: &str, input: &GroupPatch) -> Result<Option<SessionGroup>> {
+    fn group_update(
+        &self,
+        id: &str,
+        input: &GroupPatch,
+    ) -> vis_store::Result<Option<SessionGroup>> {
         if input == &GroupPatch::default() {
             return Ok(None);
         }
@@ -314,11 +245,11 @@ impl SqliteStore {
         })
     }
 
-    pub fn group_delete(&self, id: &str) -> Result<bool> {
+    fn group_delete(&self, id: &str) -> vis_store::Result<bool> {
         self.write(|db| Ok(db.execute("DELETE FROM session_group WHERE id=?1", [id])? != 0))
     }
 
-    pub fn session_set_group(&self, sid: &str, gid: Option<&str>) -> Result<String> {
+    fn session_set_group(&self, sid: &str, gid: Option<&str>) -> vis_store::Result<String> {
         self.write(|db| {
             if let Some(gid) = gid {
                 let Some(pid) = one(
@@ -340,10 +271,11 @@ impl SqliteStore {
         })
     }
 
-    pub fn group_session_ids(&self, id: &str) -> Result<Vec<String>> {
+    fn group_session_ids(&self, id: &str) -> vis_store::Result<Vec<String>> {
         self.read(|db| rows(db, GROUP_MEMBERS, [id], |r| r.get(0)))
     }
-    pub fn project_session_ids(&self, id: &str) -> Result<Vec<String>> {
+
+    fn project_session_ids(&self, id: &str) -> vis_store::Result<Vec<String>> {
         self.read(|db| {
             rows(
                 db,
@@ -354,7 +286,7 @@ impl SqliteStore {
         })
     }
 
-    pub fn session_read_marks(&self, reader: &str) -> Result<BTreeMap<String, i64>> {
+    fn session_read_marks(&self, reader: &str) -> vis_store::Result<BTreeMap<String, i64>> {
         if reader.trim().is_empty() {
             return Ok(BTreeMap::new());
         }
@@ -367,11 +299,11 @@ impl SqliteStore {
         })
     }
 
-    pub fn session_seed_read_marks(
+    fn session_seed_read_marks(
         &self,
         reader: &str,
         marks: &BTreeMap<String, i64>,
-    ) -> Result<Vec<String>> {
+    ) -> vis_store::Result<Vec<String>> {
         if reader.trim().is_empty() || marks.is_empty() {
             return Ok(Vec::new());
         }
@@ -385,7 +317,12 @@ impl SqliteStore {
         })
     }
 
-    pub fn session_mark_read(&self, reader: &str, id: &str, seen: i64) -> Result<Option<i64>> {
+    fn session_mark_read(
+        &self,
+        reader: &str,
+        id: &str,
+        seen: i64,
+    ) -> vis_store::Result<Option<i64>> {
         if reader.trim().is_empty() {
             return Ok(None);
         }

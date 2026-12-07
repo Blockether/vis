@@ -4,7 +4,8 @@
 | --- | --- | --- |
 | `vis-cli` | Parse engine commands and render pinned help | Includes CLI text and validation; no other dependencies |
 | `vis-codec` | Discovery record JSON and key digest | Shared with `vis-core` |
-| `vis-store-sqlite` | Open the native database on the store thread | Includes bundled SQLite |
+| `vis-store` | The storage port: each store call of the gateway goes through its `Store` trait | Row types and the trait; no new external dependency |
+| `vis-store-sqlite` | The SQLite backend. Only `store/backend.rs` opens it | Includes bundled SQLite |
 | `vis-core` | Run the gateway logic | Route handlers and middleware |
 | `vis-contract` | Check route audience and response kind for the owned pipe | Reuses the route table linked by `vis-core` |
 | `vis-inference-native` | Install the local model port if its sidecars open | `full` only; 1,743,904 bytes on macOS arm64 with the media commands and all inference dependencies |

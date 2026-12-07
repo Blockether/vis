@@ -1,133 +1,11 @@
 pub(crate) use crate::sql::LATEST_STATE;
 use crate::sql::{self, CREATE_SOUL, CREATE_STATE, LOCKED, ROOTS, SESSION_LIST};
+use crate::types::*;
 use crate::{Error, Result, SqliteStore, json_col, new_id, now_ms, one, payload, rows};
 use rusqlite::{Connection, Row, params};
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use vis_codec::id::is_uuid;
-
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
-pub struct NewSession {
-    pub id: Option<String>,
-    /// The directory of the session. Required.
-    pub root: String,
-    pub channel: Option<String>,
-    pub runtime_id: Option<String>,
-    pub runtime_artifact_digest: Option<String>,
-    pub external_id: Option<String>,
-    pub owner_id: Option<String>,
-    pub parent_state_id: Option<String>,
-    pub parent_session_id: Option<String>,
-    pub title: Option<String>,
-    pub provider: Option<String>,
-    pub model: Option<String>,
-    pub claimed: Option<bool>,
-    pub origin: Option<Value>,
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub struct Session {
-    pub id: String,
-    #[serde(rename = "type")]
-    pub kind: String,
-    pub channel: String,
-    pub runtime_id: String,
-    pub runtime_artifact_digest: Option<String>,
-    pub external_id: Option<String>,
-    pub title: Option<String>,
-    pub goal: Option<Value>,
-    pub model: Option<String>,
-    pub version: i64,
-    pub created_at: i64,
-    pub owner_id: Option<String>,
-    pub project_id: Option<String>,
-    pub project_position: i64,
-    pub group_id: Option<String>,
-    pub favorite_rank: Option<i64>,
-    pub archived_at: Option<i64>,
-    pub origin: Option<Value>,
-    pub imported_from: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub provider: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub project_name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub model_pref: Option<ModelPref>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub forked_from: Option<ForkedFrom>,
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub struct SessionListRow {
-    pub id: String,
-    pub channel: String,
-    pub external_id: Option<String>,
-    pub title: Option<String>,
-    pub goal: Option<Value>,
-    pub version: i64,
-    pub fork_count: i64,
-    pub created_at: i64,
-    pub runtime_id: String,
-    pub claimed_at: i64,
-    pub owner_id: Option<String>,
-    pub project_id: Option<String>,
-    pub project_position: i64,
-    pub project_name: Option<String>,
-    pub group_id: Option<String>,
-    pub favorite_rank: Option<i64>,
-    pub archived_at: Option<i64>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
-pub struct SessionListFilter {
-    pub channel: Option<String>,
-    pub project_id: Option<String>,
-    pub group_id: Option<String>,
-    pub archived: Option<bool>,
-    pub limit: Option<u32>,
-    pub offset: u32,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct ForkedFrom {
-    pub session_id: String,
-    pub turn_id: Option<String>,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct ModelPref {
-    pub provider: Option<String>,
-    pub model: String,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct SessionState {
-    pub state_id: String,
-    pub version: i64,
-    pub parent_state_id: Option<String>,
-    pub title: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub provider: Option<String>,
-    pub model: String,
-    pub created_at: i64,
-    pub turn_count: i64,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-pub struct ForkSession {
-    /// The directory of the new state. Required.
-    pub root: String,
-    pub title: Option<String>,
-    pub provider: Option<String>,
-    pub model: Option<String>,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct DeletedSessionTree {
-    pub deleted_session_ids: Vec<String>,
-    pub extension_session_ids: Vec<String>,
-}
 
 pub(crate) fn latest_state(db: &Connection, sid: &str) -> Result<Option<String>> {
     one(db, LATEST_STATE, [sid], |r| r.get(0))
@@ -182,26 +60,134 @@ fn session_row(r: &Row<'_>) -> rusqlite::Result<Session> {
     })
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub struct SessionPageFacts {
-    pub session: Session,
-    pub state_id: Option<String>,
-    pub root: Option<String>,
-    /// The ID of the root row of the latest state.
-    pub root_id: Option<String>,
-    pub agent: Option<crate::Agent>,
-    pub team: Option<crate::AgentTeamCounts>,
-    pub is_routing_locked: bool,
-}
-
 pub(crate) fn get_session(db: &Connection, id: &str) -> Result<Option<Session>> {
     one(db, &sql::session_by_id(), [id], session_row)
 }
 
 impl SqliteStore {
-    pub fn session_create(&self, input: &NewSession) -> Result<String> {
+    pub fn session_list_filtered(
+        &self,
+        f: &SessionListFilter,
+    ) -> vis_store::Result<Vec<SessionListRow>> {
+        self.read(|db| {
+            rows(
+                db,
+                SESSION_LIST,
+                params![
+                    f.channel,
+                    f.project_id,
+                    f.group_id,
+                    f.archived,
+                    f.limit.map_or(-1, i64::from),
+                    f.offset
+                ],
+                |r| {
+                    Ok(SessionListRow {
+                        id: r.get("id")?,
+                        channel: r.get("channel")?,
+                        external_id: r.get("external_id")?,
+                        title: r.get("title")?,
+                        goal: map_goal(r)?,
+                        version: r.get("version")?,
+                        fork_count: r.get("fork_count")?,
+                        created_at: r.get("created_at")?,
+                        runtime_id: r.get("runtime_id")?,
+                        claimed_at: r.get("claimed_at")?,
+                        owner_id: r.get("owner_id")?,
+                        project_id: r.get("project_id")?,
+                        project_position: r.get("project_position")?,
+                        project_name: r.get("project_name")?,
+                        group_id: r.get("group_id")?,
+                        favorite_rank: r.get("favorite_rank")?,
+                        archived_at: r.get("archived_at")?,
+                    })
+                },
+            )
+        })
+    }
+
+    pub fn session_claim(&self, id: &str) -> vis_store::Result<bool> {
+        self.write(|db| {
+            Ok(db.execute(
+                "UPDATE session_soul SET claimed_at=?2 WHERE id=?1 AND claimed_at IS NULL",
+                params![id, now_ms()],
+            )? > 0)
+        })
+    }
+
+    pub fn session_latest_state_id(&self, id: &str) -> vis_store::Result<Option<String>> {
+        self.read(|db| latest_state(db, id))
+    }
+
+    pub fn session_roots(&self) -> vis_store::Result<BTreeMap<String, String>> {
+        self.read(|db| Ok(rows(db,"SELECT s.session_soul_id,r.root FROM session_state s JOIN session_root r ON r.id=s.root_id
+            WHERE s.version=(SELECT max(x.version) FROM session_state x WHERE x.session_soul_id=s.session_soul_id) AND r.root<>''",[],|r| Ok((r.get(0)?,r.get(1)?)))?.into_iter().collect()))
+    }
+
+    pub fn session_routing_locked(&self, id: &str) -> vis_store::Result<bool> {
+        self.read(|db| {
+            Ok(one(
+                db,
+                "SELECT locked FROM session_routing_policy WHERE session_id=?1",
+                [id],
+                |r| r.get(0),
+            )?
+            .unwrap_or(false))
+        })
+    }
+}
+
+impl SessionStore for SqliteStore {
+    fn next_task_number(&self, sid: &str) -> vis_store::Result<i64> {
+        SqliteStore::next_task_number(self, sid)
+    }
+
+    fn restore_snapshot(
+        &self,
+        tree: &vis_codec::storage::StoredValue,
+        input: &RestoreSnapshot,
+    ) -> vis_store::Result<(String, bool)> {
+        SqliteStore::restore_snapshot(self, tree, input)
+    }
+
+    fn snapshot_tree(
+        &self,
+        sid: &str,
+        limit: usize,
+    ) -> vis_store::Result<Option<vis_codec::storage::StoredValue>> {
+        SqliteStore::snapshot_tree(self, sid, limit)
+    }
+
+    fn session_search(
+        &self,
+        channel: Option<&str>,
+        query: &str,
+        session_ids: Option<&[String]>,
+    ) -> vis_store::Result<Vec<SearchSession>> {
+        SqliteStore::session_search(self, channel, query, session_ids)
+    }
+
+    fn session_change_root(&self, session: &str, root: &str) -> vis_store::Result<()> {
+        SqliteStore::session_change_root(self, session, root)
+    }
+
+    fn state_root(&self, state: &str) -> vis_store::Result<Option<String>> {
+        SqliteStore::state_root(self, state)
+    }
+
+    fn session_fork_with_state(
+        &self,
+        sid: &str,
+        through: &str,
+        root: &str,
+        before_commit: &mut BeforeCommit<'_>,
+    ) -> vis_store::Result<Option<String>> {
+        SqliteStore::session_fork_with_state(self, sid, through, root, before_commit)
+    }
+
+    fn session_create(&self, input: &NewSession) -> vis_store::Result<String> {
         if input.root.is_empty() {
-            return Err(Error::Invalid("persistance/missing-root"));
+            return Err(vis_store::Error::Invalid("persistance/missing-root"));
         }
         let origin = input
             .origin
@@ -250,11 +236,14 @@ impl SqliteStore {
         })
     }
 
-    pub fn session_get(&self, id: &str) -> Result<Option<Session>> {
+    fn session_get(&self, id: &str) -> vis_store::Result<Option<Session>> {
         self.read(|db| get_session(db, id))
     }
 
-    pub fn session_page_facts(&self, ids: &[String]) -> Result<BTreeMap<String, SessionPageFacts>> {
+    fn session_page_facts(
+        &self,
+        ids: &[String],
+    ) -> vis_store::Result<BTreeMap<String, SessionPageFacts>> {
         if ids.is_empty() {
             return Ok(BTreeMap::new());
         }
@@ -302,7 +291,7 @@ impl SqliteStore {
         })
     }
 
-    pub fn session_resolve_id(&self, selector: &str) -> Result<Option<String>> {
+    fn session_resolve_id(&self, selector: &str) -> vis_store::Result<Option<String>> {
         if selector == "latest" {
             self.read(|db| {
                 one(
@@ -317,72 +306,25 @@ impl SqliteStore {
         }
     }
 
-    pub fn session_list(&self, channel: Option<&str>) -> Result<Vec<SessionListRow>> {
+    fn session_list(&self, channel: Option<&str>) -> vis_store::Result<Vec<SessionListRow>> {
         self.session_list_filtered(&SessionListFilter {
             channel: channel.map(str::to_owned),
             ..Default::default()
         })
     }
 
-    pub fn session_list_filtered(&self, f: &SessionListFilter) -> Result<Vec<SessionListRow>> {
-        self.read(|db| {
-            rows(
-                db,
-                SESSION_LIST,
-                params![
-                    f.channel,
-                    f.project_id,
-                    f.group_id,
-                    f.archived,
-                    f.limit.map_or(-1, i64::from),
-                    f.offset
-                ],
-                |r| {
-                    Ok(SessionListRow {
-                        id: r.get("id")?,
-                        channel: r.get("channel")?,
-                        external_id: r.get("external_id")?,
-                        title: r.get("title")?,
-                        goal: map_goal(r)?,
-                        version: r.get("version")?,
-                        fork_count: r.get("fork_count")?,
-                        created_at: r.get("created_at")?,
-                        runtime_id: r.get("runtime_id")?,
-                        claimed_at: r.get("claimed_at")?,
-                        owner_id: r.get("owner_id")?,
-                        project_id: r.get("project_id")?,
-                        project_position: r.get("project_position")?,
-                        project_name: r.get("project_name")?,
-                        group_id: r.get("group_id")?,
-                        favorite_rank: r.get("favorite_rank")?,
-                        archived_at: r.get("archived_at")?,
-                    })
-                },
-            )
-        })
-    }
-
-    pub fn session_update_title(&self, id: &str, title: Option<&str>) -> Result<bool> {
+    fn session_update_title(&self, id: &str, title: Option<&str>) -> vis_store::Result<bool> {
         self.write(|db| Ok(db.execute(&sql::session_title(), params![id, title])? > 0))
     }
 
-    pub fn session_claim(&self, id: &str) -> Result<bool> {
-        self.write(|db| {
-            Ok(db.execute(
-                "UPDATE session_soul SET claimed_at=?2 WHERE id=?1 AND claimed_at IS NULL",
-                params![id, now_ms()],
-            )? > 0)
-        })
-    }
-
-    pub fn session_delete_scope(&self, roots: &[String]) -> Result<Vec<String>> {
+    fn session_delete_scope(&self, roots: &[String]) -> vis_store::Result<Vec<String>> {
         self.read(|db| {
             let roots = serde_json::to_string(roots)?;
             rows(db, sql::SESSION_DELETE_SCOPE, [roots], |r| r.get(0))
         })
     }
 
-    pub fn session_delete_tree(&self, id: &str) -> Result<DeletedSessionTree> {
+    fn session_delete_tree(&self, id: &str) -> vis_store::Result<DeletedSessionTree> {
         self.write(|db| {
             let tree=rows(db,"WITH RECURSIVE tree(id) AS (SELECT id FROM session_soul WHERE id=?1 UNION
                 SELECT s.id FROM tree t JOIN session_state st ON st.session_soul_id=t.id JOIN session_soul s ON s.parent_state_id=st.id)
@@ -392,9 +334,9 @@ impl SqliteStore {
         })
     }
 
-    pub fn session_fork(&self, id: &str, input: &ForkSession) -> Result<Option<String>> {
+    fn session_fork(&self, id: &str, input: &ForkSession) -> vis_store::Result<Option<String>> {
         if input.root.is_empty() {
-            return Err(Error::Invalid("persistance/missing-root"));
+            return Err(vis_store::Error::Invalid("persistance/missing-root"));
         }
         self.write(|db| {
             let Some(parent)=latest_state(db,id)? else {return Ok(None)};
@@ -408,22 +350,13 @@ impl SqliteStore {
         })
     }
 
-    pub fn session_states(&self, id: &str) -> Result<Vec<SessionState>> {
+    fn session_states(&self, id: &str) -> vis_store::Result<Vec<SessionState>> {
         self.read(|db| rows(db,"SELECT id,version,parent_state_id,title,llm_root_provider,llm_root_model,created_at,
             (SELECT count(*) FROM session_turn_soul t WHERE t.session_state_id=s.id) FROM session_state s
             WHERE session_soul_id=?1 ORDER BY version",[id],|r| Ok(SessionState {state_id:r.get(0)?,version:r.get(1)?,parent_state_id:r.get(2)?,title:r.get(3)?,provider:r.get(4)?,model:r.get(5)?,created_at:r.get(6)?,turn_count:r.get(7)?})))
     }
 
-    pub fn session_latest_state_id(&self, id: &str) -> Result<Option<String>> {
-        self.read(|db| latest_state(db, id))
-    }
-
-    pub fn session_roots(&self) -> Result<BTreeMap<String, String>> {
-        self.read(|db| Ok(rows(db,"SELECT s.session_soul_id,r.root FROM session_state s JOIN session_root r ON r.id=s.root_id
-            WHERE s.version=(SELECT max(x.version) FROM session_state x WHERE x.session_soul_id=s.session_soul_id) AND r.root<>''",[],|r| Ok((r.get(0)?,r.get(1)?)))?.into_iter().collect()))
-    }
-
-    pub fn session_goal(&self, id: &str) -> Result<Option<Value>> {
+    fn session_goal(&self, id: &str) -> vis_store::Result<Option<Value>> {
         self.read(|db| {
             Ok(one(
                 db,
@@ -435,18 +368,23 @@ impl SqliteStore {
         })
     }
 
-    pub fn session_compare_goal(
+    fn session_compare_goal(
         &self,
         id: &str,
         revision: i64,
         goal: Option<&Value>,
-    ) -> Result<bool> {
+    ) -> vis_store::Result<bool> {
         let goal = goal.map(serde_json::to_string).transpose()?;
         self.write(|db| Ok(db.execute("UPDATE session_soul SET goal=?3 WHERE id=?1 AND coalesce(json_extract(goal,'$.revision'),0)=?2", params![id,revision,goal])? > 0))
     }
 
     /// Change the saved release only if no other migration has changed it.
-    pub fn session_compare_runtime_pin(&self, id: &str, old: &str, new: &str) -> Result<bool> {
+    fn session_compare_runtime_pin(
+        &self,
+        id: &str,
+        old: &str,
+        new: &str,
+    ) -> vis_store::Result<bool> {
         self.write(|db| {
             Ok(db.execute(
                 "UPDATE session_soul SET runtime_artifact_digest=?3
@@ -456,12 +394,12 @@ impl SqliteStore {
         })
     }
 
-    pub fn session_set_model_pref(
+    fn session_set_model_pref(
         &self,
         id: &str,
         provider: Option<&str>,
         model: Option<&str>,
-    ) -> Result<()> {
+    ) -> vis_store::Result<()> {
         let model = model.map(str::trim).filter(|m| !m.is_empty());
         let provider = model.and(provider).map(str::trim).filter(|p| !p.is_empty());
         self.write(|db| {
@@ -473,7 +411,7 @@ impl SqliteStore {
         })
     }
 
-    pub fn session_set_favorite(&self, id: &str, enabled: bool) -> Result<Option<i64>> {
+    fn session_set_favorite(&self, id: &str, enabled: bool) -> vis_store::Result<Option<i64>> {
         self.write(|db| {
             Ok(one(
                 db,
@@ -487,7 +425,7 @@ impl SqliteStore {
         })
     }
 
-    pub fn session_set_archived(&self, id: &str, enabled: bool) -> Result<Option<i64>> {
+    fn session_set_archived(&self, id: &str, enabled: bool) -> vis_store::Result<Option<i64>> {
         self.write(|db| {
             Ok(one(
                 db,
@@ -500,23 +438,11 @@ impl SqliteStore {
         })
     }
 
-    pub fn session_routing_locked(&self, id: &str) -> Result<bool> {
-        self.read(|db| {
-            Ok(one(
-                db,
-                "SELECT locked FROM session_routing_policy WHERE session_id=?1",
-                [id],
-                |r| r.get(0),
-            )?
-            .unwrap_or(false))
-        })
-    }
-
-    pub fn session_lock_routing(&self, id: &str, locked: bool) -> Result<()> {
+    fn session_lock_routing(&self, id: &str, locked: bool) -> vis_store::Result<()> {
         self.write(|db| { db.execute("INSERT INTO session_routing_policy VALUES (?1,?2) ON CONFLICT(session_id) DO UPDATE SET locked=excluded.locked",params![id,locked])?; Ok(()) })
     }
 
-    pub fn session_prompt_cache(&self, state: &str) -> Result<Option<Value>> {
+    fn session_prompt_cache(&self, state: &str) -> vis_store::Result<Option<Value>> {
         self.read(|db| {
             let bytes = one(
                 db,
@@ -530,12 +456,12 @@ impl SqliteStore {
     }
 
     /// The caller supplies the provider TTL. This store does not own provider policy.
-    pub fn session_set_prompt_cache(
+    fn session_set_prompt_cache(
         &self,
         state: &str,
         value: Option<&Value>,
         ttl_ms: i64,
-    ) -> Result<()> {
+    ) -> vis_store::Result<()> {
         let expires = value.map(|value| {
             let provider = value
                 .get("route")

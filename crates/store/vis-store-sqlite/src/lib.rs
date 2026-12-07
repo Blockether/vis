@@ -9,42 +9,29 @@ mod council;
 mod forks;
 mod history;
 mod iterations;
-pub mod logs;
 mod navigation;
 mod payload;
 mod queue;
+mod roots;
 mod search;
 mod sessions;
 mod settings;
 mod snapshot;
 mod snapshot_plan;
-pub use snapshot::RestoreSnapshot;
-mod roots;
 mod tasks;
 mod turns;
 mod usage;
 
-pub use activity::*;
-pub use agents::*;
-pub use aggregates::*;
-pub use attachments::*;
-pub use automation::*;
-pub use council::*;
-pub use history::{HistoryCursor, HistorySlice};
-pub use iterations::*;
-pub use navigation::*;
-pub use queue::*;
-pub use search::*;
-pub use sessions::*;
-pub use settings::*;
-pub use tasks::*;
-pub use turns::*;
-pub use usage::*;
-
 pub use connection::{GENERATION, SchemaError, SqliteStore};
+use vis_store::StoreVersion;
+
+/// The row types of the storage port, with the local error type of this crate.
+pub(crate) mod types {
+    pub(crate) use vis_store::*;
+}
 use rusqlite::{Connection, OptionalExtension, Params, Row};
-use serde::{Deserialize, Serialize};
 use std::fmt;
+use types::*;
 
 #[derive(Debug)]
 pub enum Error {
@@ -55,6 +42,10 @@ pub enum Error {
     Wire(vis_codec::wire::Error),
     Schema(SchemaError),
     Invalid(&'static str),
+    /// Another write won.
+    Conflict(Conflict),
+    /// An error of a caller step, returned without change.
+    Port(vis_store::Error),
     Closed,
 }
 
@@ -76,12 +67,40 @@ impl fmt::Display for Error {
             Self::Wire(error) => error.fmt(f),
             Self::Schema(error) => f.write_str(error.message()),
             Self::Invalid(message) => f.write_str(message),
+            Self::Conflict(conflict) => vis_store::Error::Conflict(*conflict).fmt(f),
+            Self::Port(error) => error.fmt(f),
             Self::Closed => f.write_str("The SQLite store is closed."),
         }
     }
 }
 
 impl std::error::Error for Error {}
+
+impl From<vis_store::Error> for Error {
+    fn from(error: vis_store::Error) -> Self {
+        Self::Port(error)
+    }
+}
+
+impl From<Error> for vis_store::Error {
+    #[cold]
+    fn from(error: Error) -> Self {
+        if error.is_constraint_violation() {
+            return Self::Conflict(Conflict::Constraint);
+        }
+        match error {
+            Error::Port(error) => error,
+            Error::Conflict(conflict) => Self::Conflict(conflict),
+            Error::Invalid(message) => Self::Invalid(message),
+            Error::Closed => Self::Closed,
+            Error::Io(error) => Self::Io(error),
+            Error::Json(error) => Self::Codec(Box::new(error)),
+            Error::Storage(error) => Self::Codec(Box::new(error)),
+            Error::Wire(error) => Self::Codec(Box::new(error)),
+            error @ (Error::Sqlite(_) | Error::Schema(_)) => Self::backend(error),
+        }
+    }
+}
 
 macro_rules! from_error {
     ($kind:ident, $ty:ty) => {
@@ -99,6 +118,12 @@ from_error!(Storage, vis_codec::storage::Error);
 from_error!(Wire, vis_codec::wire::Error);
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+/// Read a turn status column.
+fn turn_status(row: &Row<'_>, column: &str) -> rusqlite::Result<TurnStatus> {
+    let status: String = row.get(column)?;
+    status.parse().map_err(|_| rusqlite::Error::InvalidQuery)
+}
 
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
@@ -156,12 +181,6 @@ fn select_rows(
         map(row)?;
     }
     Ok(())
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct StoreVersion {
-    pub generation: u64,
-    pub data_version: i64,
 }
 
 fn execute_cached(db: &Connection, sql: &str, params: impl Params) -> Result<usize> {

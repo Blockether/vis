@@ -1,5 +1,6 @@
 use serde_json::json;
-use vis_store_sqlite::*;
+use vis_store::*;
+use vis_store_sqlite::SqliteStore;
 
 fn session(db: &SqliteStore, title: &str) -> String {
     db.session_create(&NewSession {

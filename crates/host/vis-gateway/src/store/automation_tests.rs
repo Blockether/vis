@@ -289,7 +289,8 @@ async fn automation_hook_claim_turn_and_callback_use_the_same_durable_run() {
     drop(turns);
     drop(store);
     worker.join().unwrap();
-    let reopened = db::SqliteStore::open(&db_path).unwrap();
+    let reopened: Box<dyn db::Store> =
+        Box::new(vis_store_sqlite::SqliteStore::open(&db_path).unwrap());
     assert_eq!(
         reopened
             .automation_run(done["id"].as_str().unwrap())

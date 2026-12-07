@@ -1,0 +1,15 @@
+[package]
+name = "vis-store"
+description = "Storage port of the Vis gateway: the Store trait, row types and typed errors."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+vis-codec = { path = "../../core/vis-codec" }
+
+[lints]
+workspace = true

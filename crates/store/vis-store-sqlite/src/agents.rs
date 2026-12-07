@@ -1,113 +1,10 @@
-use crate::navigation::{none, nullable};
 use crate::sql;
+use crate::types::*;
 use crate::{Result, SqliteStore, blob_json, column_error, json_col, new_id, now_ms, one, rows};
 use rusqlite::{Connection, Row, params};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
-
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub struct Agent {
-    pub session_id: String,
-    pub parent_id: String,
-    pub leader_id: String,
-    pub team_id: String,
-    pub task: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub role: Option<String>,
-    pub status: String,
-    pub iteration_budget: i64,
-    pub iterations_used: i64,
-    pub inherited_turns: i64,
-    pub allowed_models: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub fallback_model: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub files: Option<Value>,
-    pub spawn_key: String,
-    pub spawn_fingerprint: String,
-    pub created_at: i64,
-    pub resumed_turns: i64,
-    pub resumed_at: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub result: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub outcome: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub finished_at: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub id: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub after: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub runs: Vec<AgentRun>,
-    pub worked_ms: i64,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub turn_ids: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub started_at: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub busy_since: Option<i64>,
-    // Keep this as metadata, not on the wire.
-    #[serde(skip)]
-    pub spawn_files: Option<Value>,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct AgentRun {
-    pub start: Option<i64>,
-    pub end: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub status: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub outcome: Option<String>,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct AgentTeamCounts {
-    pub active: i64,
-    pub total: i64,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct TeamClock {
-    pub worked_ms: i64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub busy_since: Option<i64>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
-pub struct AgentPatch {
-    pub status: Option<String>,
-    pub resumed_turns: Option<i64>,
-    #[serde(default, deserialize_with = "nullable", skip_serializing_if = "none")]
-    pub resumed_at: Option<Option<i64>>,
-    #[serde(default, deserialize_with = "nullable", skip_serializing_if = "none")]
-    pub started_at: Option<Option<i64>>,
-    #[serde(default, deserialize_with = "nullable", skip_serializing_if = "none")]
-    pub finished_at: Option<Option<i64>>,
-    #[serde(default, deserialize_with = "nullable", skip_serializing_if = "none")]
-    pub result: Option<Option<String>>,
-    #[serde(default, deserialize_with = "nullable", skip_serializing_if = "none")]
-    pub outcome: Option<Option<String>>,
-    #[serde(default, deserialize_with = "nullable", skip_serializing_if = "none")]
-    pub files: Option<Option<serde_json::Map<String, Value>>>,
-    pub runs: Option<Vec<AgentRun>>,
-    pub turn_ids: Option<Vec<String>>,
-    pub worked_ms: Option<i64>,
-    pub budget_attempt: Option<BudgetAttempt>,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct BudgetAttempt {
-    pub status: String,
-    pub resumed_at: Option<i64>,
-    pub resumed_turns: i64,
-    pub started_at: Option<i64>,
-    pub iterations_used: i64,
-}
 
 fn terminal(status: &str) -> bool {
     matches!(
@@ -195,96 +92,17 @@ pub(crate) fn team_counts(db: &Connection, ids: &str) -> Result<BTreeMap<String,
 }
 
 impl SqliteStore {
-    pub fn agent_info(&self, sid: &str) -> Result<Option<Agent>> {
-        self.read(|db| agent_info(db, sid))
-    }
-
-    pub fn agent_list(&self, leader: Option<&str>) -> Result<Vec<Agent>> {
-        self.read(|db| rows(db, sql::AGENT_LIST, [leader], agent_row))
-    }
-
-    pub fn agent_team_counts(&self, ids: &[String]) -> Result<BTreeMap<String, AgentTeamCounts>> {
+    pub fn agent_team_counts(
+        &self,
+        ids: &[String],
+    ) -> vis_store::Result<BTreeMap<String, AgentTeamCounts>> {
         let ids = serde_json::to_string(ids)?;
         self.read(|db| team_counts(db, &ids))
-    }
-
-    pub fn team_clocks(&self, leader: &str) -> Result<BTreeMap<String, TeamClock>> {
-        self.read(|db| team_clocks(db, leader))
-    }
-
-    pub fn agent_checkpoint(&self, sid: &str) -> Result<Option<Value>> {
-        self.read(|db| {
-            Ok(one(
-                db,
-                "SELECT checkpoint FROM session_agent WHERE session_id=?1",
-                [sid],
-                |r| blob_json(r, "checkpoint"),
-            )?
-            .flatten())
-        })
-    }
-
-    pub fn agent_update(&self, sid: &str, patch: &AgentPatch) -> Result<Option<Agent>> {
-        if *patch == AgentPatch::default() {
-            return self.agent_info(sid);
-        }
-        self.write(|db| {
-            let Some(before)=agent_info(db,sid)? else {return Ok(None)};
-            if let Some(attempt)= &patch.budget_attempt && (before.iterations_used<before.iteration_budget
-                || attempt.status!=before.status || attempt.resumed_at!=before.resumed_at || attempt.resumed_turns!=before.resumed_turns
-                || attempt.started_at!=before.started_at || attempt.iterations_used!=before.iterations_used) {
-                return Ok(Some(before));
-            }
-            let raw_files=patch.files.as_ref().map(|files|{
-                let mut m=files.clone().unwrap_or_default();
-                let spawn=before.spawn_files.clone().or_else(||before.files.clone()).unwrap_or(Value::Null);
-                m.insert("spawn_files".into(),spawn);
-                serde_json::to_string(&m)
-            }).transpose()?;
-            let runs=patch.runs.as_ref().map(|items|as_nonempty_json(items.as_slice())).transpose()?.flatten();
-            let turns=patch.turn_ids.as_ref().map(|items|as_nonempty_json(items.as_slice())).transpose()?.flatten();
-            let end=if patch.worked_ms.is_none() {
-                patch.finished_at.flatten().or_else(||patch.status.as_deref().filter(|s|terminal(s)).map(|_|now_ms()))
-            } else {None};
-            let accrual=if let (Some(end),None,Some(start))=(end,before.finished_at,before.started_at) {end.saturating_sub(start).max(0)} else {0};
-            let finished_at=end.map(|end|before.finished_at.or(Some(end))).unwrap_or_else(||patch.finished_at.unwrap_or(before.finished_at));
-            let worked_ms=patch.worked_ms.unwrap_or_else(||before.worked_ms.saturating_add(accrual));
-            db.execute("UPDATE session_agent SET status=coalesce(?2,status),resumed_turns=coalesce(?3,resumed_turns),resumed_at=?4,started_at=?5,finished_at=?6,
-                result=?7,outcome=?8,files=coalesce(?9,files),runs=CASE WHEN ?10 THEN ?11 ELSE runs END,turn_ids=CASE WHEN ?12 THEN ?13 ELSE turn_ids END,worked_ms=?14
-                WHERE session_id=?1",params![sid,patch.status,patch.resumed_turns,patch.resumed_at.unwrap_or(before.resumed_at),patch.started_at.unwrap_or(before.started_at),finished_at,
-                    patch.result.as_ref().unwrap_or(&before.result),patch.outcome.as_ref().unwrap_or(&before.outcome),raw_files,patch.runs.is_some(),runs,patch.turn_ids.is_some(),turns,worked_ms])?;
-            if patch.status.is_some()||patch.resumed_at.is_some()||patch.started_at.is_some()||patch.finished_at.is_some()||patch.runs.is_some()||patch.turn_ids.is_some(){refresh_teams(db,&before.leader_id)?;}
-            agent_info(db,sid)
-        })
-    }
-
-    pub fn agent_claim_iteration(&self, sid: &str) -> Result<bool> {
-        self.write(|db| {
-            let before=one(db,"SELECT leader_id,started_at,status FROM session_agent WHERE session_id=?1",[sid],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<i64>>(1)?,r.get::<_,String>(2)?)))?;
-            let Some((leader, start, status))=before else{return Ok(false)};
-            let ended=terminal(&status);
-            let changed=db.execute("UPDATE session_agent SET iterations_used=iterations_used+1,status='running',claimed_at=?2,
-               runs=CASE WHEN ?3 THEN json_insert(coalesce(runs,'[]'),'$[#]',json_object('start',coalesce(started_at,finished_at,resumed_at,created_at),'end',coalesce(finished_at,started_at,resumed_at,created_at),'status',status,'outcome',outcome)) ELSE runs END,
-               started_at=CASE WHEN ?3 THEN ?2 ELSE coalesce(started_at,?2) END,
-               finished_at=CASE WHEN ?3 THEN NULL ELSE finished_at END
-               WHERE session_id=?1 AND status NOT IN ('cancelled','budget_limited') AND iterations_used<iteration_budget",params![sid,now_ms(),ended])?>0;
-            if changed && (start.is_none() || ended) { refresh_teams(db,&leader)?; }
-            Ok(changed)
-        })
     }
 }
 
 impl SqliteStore {
-    pub fn agent_extend_budget(&self, sid: &str, iterations: i64) -> Result<Option<Agent>> {
-        self.write(|db| {
-            if db.execute(sql::AGENT_EXTEND, params![sid, iterations])? > 0 {
-                agent_info(db, sid)
-            } else {
-                Ok(None)
-            }
-        })
-    }
-    pub fn agent_end_orphan(&self, sid: &str) -> Result<Option<Agent>> {
+    pub fn agent_end_orphan(&self, sid: &str) -> vis_store::Result<Option<Agent>> {
         const START: &str = "coalesce(started_at,resumed_at,created_at)";
         self.write(|db|{
             let end=format!("max({START},coalesce(claimed_at,0))");
@@ -292,25 +110,6 @@ impl SqliteStore {
             let agent=agent_info(db,sid)?;
             if let Some(a)=&agent {refresh_teams(db,&a.leader_id)?;}
             Ok(agent)
-        })
-    }
-    pub fn agent_resume(&self, sid: &str, turns: i64, now: i64) -> Result<Option<Agent>> {
-        self.write(|db|{
-            let Some(a)=agent_info(db,sid)? else{return Ok(None)};
-            if matches!(a.status.as_str(),"queued"|"running") || a.iterations_used>=a.iteration_budget {return Ok(None)}
-            let marks=rows(db,&format!("{} SELECT q.id,q.created_at FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id=c.id WHERE EXISTS(SELECT 1 FROM session_turn_state s WHERE s.session_turn_soul_id=q.id) ORDER BY q.created_at,c.depth DESC,q.position",crate::turns::CHAIN),[&a.leader_id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?)))?;
-            let after=|ms|marks.iter().take_while(|(_,at)|*at<=ms).last().map(|(id,_)|id.clone());
-            let mut ids=a.turn_ids.clone();
-            if ids.is_empty() {
-                ids.push(a.team_id.clone());
-                let starts=a.runs.iter().filter_map(|run|run.start).chain(a.resumed_at).collect::<Vec<_>>();
-                if starts.len()>1 {for time in starts {if let Some(id)=after(time) && !ids.contains(&id) { ids.push(id);}}}
-            }
-            if let Some(id)=after(now) && !ids.contains(&id) {ids.push(id);}
-            let ids=if ids==[a.team_id.clone()] {None} else {Some(serde_json::to_string(&ids)?)};
-            db.execute("UPDATE session_agent SET runs=CASE WHEN ?5 THEN json_insert(coalesce(runs,'[]'),'$[#]',json_object('start',coalesce(started_at,finished_at,resumed_at,created_at),'end',coalesce(finished_at,started_at,resumed_at,created_at),'status',status,'outcome',outcome)) ELSE runs END, status='queued',resumed_turns=?2,resumed_at=?3,started_at=NULL,claimed_at=NULL,result=NULL,outcome=NULL,finished_at=NULL,turn_ids=?4 WHERE session_id=?1",params![sid,turns,now,ids,terminal(&a.status)])?;
-            refresh_teams(db,&a.leader_id)?;
-            agent_info(db,sid)
         })
     }
 }
@@ -447,6 +246,228 @@ fn refresh_teams(db: &Connection, leader: &str) -> Result<()> {
         )?;
     }
     Ok(())
+}
+
+impl AgentStore for SqliteStore {
+    fn agent_info(&self, sid: &str) -> vis_store::Result<Option<Agent>> {
+        self.read(|db| agent_info(db, sid))
+    }
+
+    fn agent_list(&self, leader: Option<&str>) -> vis_store::Result<Vec<Agent>> {
+        self.read(|db| rows(db, sql::AGENT_LIST, [leader], agent_row))
+    }
+
+    fn team_clocks(&self, leader: &str) -> vis_store::Result<BTreeMap<String, TeamClock>> {
+        self.read(|db| team_clocks(db, leader))
+    }
+
+    fn agent_checkpoint(&self, sid: &str) -> vis_store::Result<Option<Value>> {
+        self.read(|db| {
+            Ok(one(
+                db,
+                "SELECT checkpoint FROM session_agent WHERE session_id=?1",
+                [sid],
+                |r| blob_json(r, "checkpoint"),
+            )?
+            .flatten())
+        })
+    }
+
+    fn agent_update(&self, sid: &str, patch: &AgentPatch) -> vis_store::Result<Option<Agent>> {
+        if *patch == AgentPatch::default() {
+            return self.agent_info(sid);
+        }
+        self.write(|db| {
+            let Some(before)=agent_info(db,sid)? else {return Ok(None)};
+            if let Some(attempt)= &patch.budget_attempt && (before.iterations_used<before.iteration_budget
+                || attempt.status!=before.status || attempt.resumed_at!=before.resumed_at || attempt.resumed_turns!=before.resumed_turns
+                || attempt.started_at!=before.started_at || attempt.iterations_used!=before.iterations_used) {
+                return Ok(Some(before));
+            }
+            let raw_files=patch.files.as_ref().map(|files|{
+                let mut m=files.clone().unwrap_or_default();
+                let spawn=before.spawn_files.clone().or_else(||before.files.clone()).unwrap_or(Value::Null);
+                m.insert("spawn_files".into(),spawn);
+                serde_json::to_string(&m)
+            }).transpose()?;
+            let runs=patch.runs.as_ref().map(|items|as_nonempty_json(items.as_slice())).transpose()?.flatten();
+            let turns=patch.turn_ids.as_ref().map(|items|as_nonempty_json(items.as_slice())).transpose()?.flatten();
+            let end=if patch.worked_ms.is_none() {
+                patch.finished_at.flatten().or_else(||patch.status.as_deref().filter(|s|terminal(s)).map(|_|now_ms()))
+            } else {None};
+            let accrual=if let (Some(end),None,Some(start))=(end,before.finished_at,before.started_at) {end.saturating_sub(start).max(0)} else {0};
+            let finished_at=end.map(|end|before.finished_at.or(Some(end))).unwrap_or_else(||patch.finished_at.unwrap_or(before.finished_at));
+            let worked_ms=patch.worked_ms.unwrap_or_else(||before.worked_ms.saturating_add(accrual));
+            db.execute("UPDATE session_agent SET status=coalesce(?2,status),resumed_turns=coalesce(?3,resumed_turns),resumed_at=?4,started_at=?5,finished_at=?6,
+                result=?7,outcome=?8,files=coalesce(?9,files),runs=CASE WHEN ?10 THEN ?11 ELSE runs END,turn_ids=CASE WHEN ?12 THEN ?13 ELSE turn_ids END,worked_ms=?14
+                WHERE session_id=?1",params![sid,patch.status,patch.resumed_turns,patch.resumed_at.unwrap_or(before.resumed_at),patch.started_at.unwrap_or(before.started_at),finished_at,
+                    patch.result.as_ref().unwrap_or(&before.result),patch.outcome.as_ref().unwrap_or(&before.outcome),raw_files,patch.runs.is_some(),runs,patch.turn_ids.is_some(),turns,worked_ms])?;
+            if patch.status.is_some()||patch.resumed_at.is_some()||patch.started_at.is_some()||patch.finished_at.is_some()||patch.runs.is_some()||patch.turn_ids.is_some(){refresh_teams(db,&before.leader_id)?;}
+            agent_info(db,sid)
+        })
+    }
+
+    fn agent_claim_iteration(&self, sid: &str) -> vis_store::Result<bool> {
+        self.write(|db| {
+            let before=one(db,"SELECT leader_id,started_at,status FROM session_agent WHERE session_id=?1",[sid],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<i64>>(1)?,r.get::<_,String>(2)?)))?;
+            let Some((leader, start, status))=before else{return Ok(false)};
+            let ended=terminal(&status);
+            let changed=db.execute("UPDATE session_agent SET iterations_used=iterations_used+1,status='running',claimed_at=?2,
+               runs=CASE WHEN ?3 THEN json_insert(coalesce(runs,'[]'),'$[#]',json_object('start',coalesce(started_at,finished_at,resumed_at,created_at),'end',coalesce(finished_at,started_at,resumed_at,created_at),'status',status,'outcome',outcome)) ELSE runs END,
+               started_at=CASE WHEN ?3 THEN ?2 ELSE coalesce(started_at,?2) END,
+               finished_at=CASE WHEN ?3 THEN NULL ELSE finished_at END
+               WHERE session_id=?1 AND status NOT IN ('cancelled','budget_limited') AND iterations_used<iteration_budget",params![sid,now_ms(),ended])?>0;
+            if changed && (start.is_none() || ended) { refresh_teams(db,&leader)?; }
+            Ok(changed)
+        })
+    }
+
+    fn agent_extend_budget(&self, sid: &str, iterations: i64) -> vis_store::Result<Option<Agent>> {
+        self.write(|db| {
+            if db.execute(sql::AGENT_EXTEND, params![sid, iterations])? > 0 {
+                agent_info(db, sid)
+            } else {
+                Ok(None)
+            }
+        })
+    }
+
+    fn agent_resume(&self, sid: &str, turns: i64, now: i64) -> vis_store::Result<Option<Agent>> {
+        self.write(|db|{
+            let Some(a)=agent_info(db,sid)? else{return Ok(None)};
+            if matches!(a.status.as_str(),"queued"|"running") || a.iterations_used>=a.iteration_budget {return Ok(None)}
+            let marks=rows(db,&format!("{} SELECT q.id,q.created_at FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id=c.id WHERE EXISTS(SELECT 1 FROM session_turn_state s WHERE s.session_turn_soul_id=q.id) ORDER BY q.created_at,c.depth DESC,q.position",crate::turns::CHAIN),[&a.leader_id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?)))?;
+            let after=|ms|marks.iter().take_while(|(_,at)|*at<=ms).last().map(|(id,_)|id.clone());
+            let mut ids=a.turn_ids.clone();
+            if ids.is_empty() {
+                ids.push(a.team_id.clone());
+                let starts=a.runs.iter().filter_map(|run|run.start).chain(a.resumed_at).collect::<Vec<_>>();
+                if starts.len()>1 {for time in starts {if let Some(id)=after(time) && !ids.contains(&id) { ids.push(id);}}}
+            }
+            if let Some(id)=after(now) && !ids.contains(&id) {ids.push(id);}
+            let ids=if ids==[a.team_id.clone()] {None} else {Some(serde_json::to_string(&ids)?)};
+            db.execute("UPDATE session_agent SET runs=CASE WHEN ?5 THEN json_insert(coalesce(runs,'[]'),'$[#]',json_object('start',coalesce(started_at,finished_at,resumed_at,created_at),'end',coalesce(finished_at,started_at,resumed_at,created_at),'status',status,'outcome',outcome)) ELSE runs END, status='queued',resumed_turns=?2,resumed_at=?3,started_at=NULL,claimed_at=NULL,result=NULL,outcome=NULL,finished_at=NULL,turn_ids=?4 WHERE session_id=?1",params![sid,turns,now,ids,terminal(&a.status)])?;
+            refresh_teams(db,&a.leader_id)?;
+            agent_info(db,sid)
+        })
+    }
+
+    fn agent_create(&self, input: &AgentCreate) -> vis_store::Result<Agent> {
+        let parent = &input.parent;
+        let id = &input.id;
+        let at = input.created_at;
+        let files = input
+            .files
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()?;
+        let allowed = input
+            .allowed
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()?;
+        let fallback = input
+            .fallback
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()?;
+        let after = input
+            .after
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()?;
+        let checkpoint = crate::payload::pack(&input.checkpoint)?;
+        self.write(|db| {
+            if let Some(previous) = one(
+                db,
+                sql::AGENT_SPAWN_KEY,
+                params![parent, input.key],
+                agent_row,
+            )? {
+                return Ok(previous);
+            }
+            let root_id = new_id(db)?;
+            db.execute(sql::AGENT_ROOT, params![parent, root_id, at])?;
+            db.execute(
+                sql::AGENT_SOUL,
+                params![parent, id, at, input.turn, input.provider, input.model],
+            )?;
+            db.execute(
+                sql::CREATE_STATE,
+                params![
+                    input.state_id,
+                    id,
+                    root_id,
+                    input.session_title,
+                    input.model,
+                    input.provider,
+                    at
+                ],
+            )?;
+            db.execute(
+                sql::AGENT_ADD,
+                params![
+                    id,
+                    parent,
+                    input.turn,
+                    input.task,
+                    input.role,
+                    input.title,
+                    input.status,
+                    input.budget,
+                    input.inherited_turns,
+                    allowed,
+                    fallback,
+                    files,
+                    input.key,
+                    input.fingerprint,
+                    checkpoint,
+                    at,
+                    after
+                ],
+            )?;
+            agent_info(db, id)?.ok_or(crate::Error::Invalid("New subagent not found."))
+        })
+    }
+
+    fn agent_timeline(&self, sid: &str, since: i64) -> vis_store::Result<Vec<Value>> {
+        self.read(|db| {
+            let turns = rows(db,sql::AGENT_TIMELINE,params![sid,since],|r|Ok((r.get::<_,i64>(1)?,r.get::<_,String>(2)?)))?;
+            let mut out = Vec::new();
+            for (index,(at,state)) in turns.into_iter().enumerate() {
+                out.push(serde_json::json!({"at":at,"kind":if index == 0 { "started" } else { "continued" }}));
+                let steps = rows(db,sql::AGENT_TIMELINE_STEPS,[state],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,Option<i64>>(1)?,r.get::<_,Option<String>>(2)?,blob_json(r,"council_publications")?)))?;
+                for (start,end,note,published) in steps {
+                    let at = end.unwrap_or(start);
+                    if let Some(note) = note.filter(|s| !s.trim().is_empty()) {
+                        out.push(serde_json::json!({"at":at,"kind":"note","text":note.chars().take(600).collect::<String>()}));
+                    }
+                    if let Some(Value::Array(entries)) = published {
+                        for entry in entries {
+                            let Some(id) = entry["entry_id"].as_i64() else { continue };
+                            if let Some(content) = one(db,sql::COUNCIL_GET,[id],|r|crate::blob_text(r,"content"))?.flatten().filter(|s| !s.trim().is_empty()) {
+                                out.push(serde_json::json!({"at":at,"kind":"message","text":content.chars().take(600).collect::<String>()}));
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(out)
+        })
+    }
+
+    fn agent_answer_content(&self, sid: &str, after: i64) -> vis_store::Result<Option<Value>> {
+        self.read(|db| {
+            one(db, sql::AGENT_ANSWER, params![sid, after], |r| {
+                r.get::<_, Option<String>>(0)
+            })
+            .and_then(|v| {
+                v.flatten()
+                    .map(|text| Ok(serde_json::from_str(&text)?))
+                    .transpose()
+            })
+        })
+    }
 }
 
 #[cfg(test)]
@@ -661,149 +682,5 @@ mod tests {
                 busy_since: Some(31)
             })
         );
-    }
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct AgentCreate {
-    pub id: String,
-    pub state_id: String,
-    pub parent: String,
-    pub turn: String,
-    pub task: String,
-    pub session_title: String,
-    pub title: Option<String>,
-    pub role: String,
-    pub status: String,
-    pub model: String,
-    pub provider: String,
-    pub budget: i64,
-    pub inherited_turns: i64,
-    pub files: Option<Value>,
-    pub allowed: Option<Value>,
-    pub fallback: Option<Value>,
-    pub key: String,
-    pub fingerprint: String,
-    pub checkpoint: Value,
-    pub created_at: i64,
-    pub after: Option<Vec<i64>>,
-}
-
-impl SqliteStore {
-    pub fn agent_create(&self, input: &AgentCreate) -> Result<Agent> {
-        let parent = &input.parent;
-        let id = &input.id;
-        let at = input.created_at;
-        let files = input
-            .files
-            .as_ref()
-            .map(serde_json::to_string)
-            .transpose()?;
-        let allowed = input
-            .allowed
-            .as_ref()
-            .map(serde_json::to_string)
-            .transpose()?;
-        let fallback = input
-            .fallback
-            .as_ref()
-            .map(serde_json::to_string)
-            .transpose()?;
-        let after = input
-            .after
-            .as_ref()
-            .map(serde_json::to_string)
-            .transpose()?;
-        let checkpoint = crate::payload::pack(&input.checkpoint)?;
-        self.write(|db| {
-            if let Some(previous) = one(
-                db,
-                sql::AGENT_SPAWN_KEY,
-                params![parent, input.key],
-                agent_row,
-            )? {
-                return Ok(previous);
-            }
-            let root_id = new_id(db)?;
-            db.execute(sql::AGENT_ROOT, params![parent, root_id, at])?;
-            db.execute(
-                sql::AGENT_SOUL,
-                params![parent, id, at, input.turn, input.provider, input.model],
-            )?;
-            db.execute(
-                sql::CREATE_STATE,
-                params![
-                    input.state_id,
-                    id,
-                    root_id,
-                    input.session_title,
-                    input.model,
-                    input.provider,
-                    at
-                ],
-            )?;
-            db.execute(
-                sql::AGENT_ADD,
-                params![
-                    id,
-                    parent,
-                    input.turn,
-                    input.task,
-                    input.role,
-                    input.title,
-                    input.status,
-                    input.budget,
-                    input.inherited_turns,
-                    allowed,
-                    fallback,
-                    files,
-                    input.key,
-                    input.fingerprint,
-                    checkpoint,
-                    at,
-                    after
-                ],
-            )?;
-            agent_info(db, id)?.ok_or(crate::Error::Invalid("New subagent not found."))
-        })
-    }
-
-    pub fn agent_timeline(&self, sid: &str, since: i64) -> Result<Vec<Value>> {
-        self.read(|db| {
-            let turns = rows(db,sql::AGENT_TIMELINE,params![sid,since],|r|Ok((r.get::<_,i64>(1)?,r.get::<_,String>(2)?)))?;
-            let mut out = Vec::new();
-            for (index,(at,state)) in turns.into_iter().enumerate() {
-                out.push(serde_json::json!({"at":at,"kind":if index == 0 { "started" } else { "continued" }}));
-                let steps = rows(db,sql::AGENT_TIMELINE_STEPS,[state],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,Option<i64>>(1)?,r.get::<_,Option<String>>(2)?,blob_json(r,"council_publications")?)))?;
-                for (start,end,note,published) in steps {
-                    let at = end.unwrap_or(start);
-                    if let Some(note) = note.filter(|s| !s.trim().is_empty()) {
-                        out.push(serde_json::json!({"at":at,"kind":"note","text":note.chars().take(600).collect::<String>()}));
-                    }
-                    if let Some(Value::Array(entries)) = published {
-                        for entry in entries {
-                            let Some(id) = entry["entry_id"].as_i64() else { continue };
-                            if let Some(content) = one(db,sql::COUNCIL_GET,[id],|r|crate::blob_text(r,"content"))?.flatten().filter(|s| !s.trim().is_empty()) {
-                                out.push(serde_json::json!({"at":at,"kind":"message","text":content.chars().take(600).collect::<String>()}));
-                            }
-                        }
-                    }
-                }
-            }
-            Ok(out)
-        })
-    }
-
-    pub fn agent_answer_content(&self, sid: &str, after: i64) -> Result<Option<Value>> {
-        self.read(|db| {
-            one(db, sql::AGENT_ANSWER, params![sid, after], |r| {
-                r.get::<_, Option<String>>(0)
-            })
-            .and_then(|v| {
-                v.flatten()
-                    .map(|text| Ok(serde_json::from_str(&text)?))
-                    .transpose()
-            })
-        })
     }
 }

@@ -161,11 +161,7 @@ impl SqliteStore {
         }))))
     }
 
-    /// Release this handle. Other handles to the same file remain open.
-    pub fn close(&mut self) {
-        self.0 = None;
-    }
-
+    /// The database file, or none for a store in memory.
     pub fn path(&self) -> Option<&Path> {
         self.0.as_ref()?.path.as_deref()
     }
@@ -194,7 +190,12 @@ impl SqliteStore {
         Ok(pool)
     }
 
-    pub(crate) fn read<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+    /// Run `f` in one read transaction.
+    pub(crate) fn read<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> vis_store::Result<T> {
+        Ok(self.read_local(f)?)
+    }
+
+    fn read_local<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
         let mut f = Some(f);
         let mut value = None;
         self.read_transaction(&mut |conn| {
@@ -223,7 +224,14 @@ impl SqliteStore {
         Ok(())
     }
 
-    pub(crate) fn writer_snapshot<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+    pub(crate) fn writer_snapshot<T>(
+        &self,
+        f: impl FnOnce(&Connection) -> Result<T>,
+    ) -> vis_store::Result<T> {
+        Ok(self.writer_snapshot_local(f)?)
+    }
+
+    fn writer_snapshot_local<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
         let pool = self.pool()?;
         let conn = pool
             .writer
@@ -235,7 +243,12 @@ impl SqliteStore {
         Ok(value)
     }
 
-    pub(crate) fn write<T>(&self, mut f: impl FnMut(&Connection) -> Result<T>) -> Result<T> {
+    /// Run `f` in one write transaction. A busy database runs it again.
+    pub(crate) fn write<T>(&self, f: impl FnMut(&Connection) -> Result<T>) -> vis_store::Result<T> {
+        Ok(self.write_local(f)?)
+    }
+
+    fn write_local<T>(&self, mut f: impl FnMut(&Connection) -> Result<T>) -> Result<T> {
         let mut value = None;
         self.write_transaction(&mut |conn| {
             value = Some(f(conn)?);
@@ -268,6 +281,13 @@ impl SqliteStore {
                 _ => return result,
             }
         }
+    }
+}
+
+impl vis_store::Store for SqliteStore {
+    /// Release this handle. Other handles to the same file remain open.
+    fn close(&mut self) {
+        self.0 = None;
     }
 }
 
@@ -360,7 +380,7 @@ fn install(conn: &mut Connection, logs: Option<&Path>) -> Result<bool> {
 fn move_routing_log(tx: &Connection, logs: Option<&Path>) -> Result<()> {
     let lines = rows(tx, crate::sql::ROUTING_LOG_ROWS, [], |r| {
         let event: String = r.get("event_json")?;
-        Ok(crate::logs::RoutingLine {
+        Ok(vis_store::logs::RoutingLine {
             at_ms: r.get("created_at")?,
             session_id: r.get("session_id")?,
             turn_id: r.get("turn_id")?,
@@ -371,7 +391,7 @@ fn move_routing_log(tx: &Connection, logs: Option<&Path>) -> Result<()> {
     })?;
     if !lines.is_empty() {
         let root = logs.ok_or(Error::Invalid("The store upgrade needs a log folder."))?;
-        crate::logs::append_routing(root, &lines)?;
+        vis_store::logs::append_routing(root, &lines)?;
     }
     tx.execute_batch(crate::sql::ROUTING_LOG_DROP)?;
     tx.execute(

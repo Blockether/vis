@@ -2,25 +2,28 @@
 
 The SQL schema generation is 30. The store keeps no logs: generation 29 moved
 the model routing trace to `logs/<date>/routing/<session>.jsonl`
-(`vis_store_sqlite::logs`). Generation 30 replaced the workspace table with
-`session_root`. This list maps the 175 store operations to
+(`vis_store::logs`). Generation 30 replaced the workspace table with
+`session_root`. This list maps the 165 store operations to
 native entry points or gives the reason for a gap. A listed method is not
 proof of HTTP behavior.
 
 ## Join points
 
+- The gateway reaches the store only through the `vis_store::Store` trait. The
+  trait is a set of focused traits, one for each domain (`SessionStore`,
+  `TurnStore`, `CouncilStore` and others). `vis-store-sqlite` is one backend.
+  The gateway chooses the backend once, at start. A store error is typed:
+  `Error::Conflict` tells the caller that another write won.
 - The native gateway owns the store thread. Map its typed commands to
-  `SqliteStore`. Keep SQL and synchronous reads out of `vis-core`. Use
+  the `Store` trait. Keep SQL and synchronous reads out of `vis-core`. Use
   caller-supplied process identity for pending turns, Tasks, and Activity.
 - The Activity presenter checks lifecycle events and produces durable rows for
   `activity_apply`. It groups rows and enforces row, byte, and search bounds
   for the wire page. Iteration and trace assembly must hydrate the returned
   Activity history reference. The storage reader does not infer a view from an
   operation name or use a legacy inline view as an ersatz durable page.
-- `claim_attachment_compaction` clears the marker before it gives the host the
-  bytes. The media worker calls `finish_attachment_compaction` with the
-  original bytes for the compare-and-set. Resolve external attachment URIs in
-  the host; a path reference is not an inline payload.
+- Resolve external attachment URIs in the host; a path reference is not an
+  inline payload.
 - Goals and goal revisions are in SQLite. The caller implements goal status
   transitions and event emission; the store compares revisions in one write.
 - Automation SQLite operations do not start scheduled work, send callbacks, or
@@ -100,7 +103,6 @@ proof of HTTP behavior.
 | store session turn | `turn_create` |
 | update session turn | `turn_finish` |
 | store iteration | `iteration_append` |
-| list session turns by status | `turns_by_status` |
 | list session turns | `session_turns` |
 | list session turns meta | `session_turns_meta` |
 | read session turn | `session_turn` |
@@ -113,7 +115,6 @@ proof of HTTP behavior.
 | retry session turn | `turn_retry` |
 | list session turn states | `turn_states` |
 | list turn attachments | `turn_attachments` |
-| set turn attachment transcription | `turn_attachment_set_transcription` |
 | list turns attachments | `turns_attachments` |
 | list turn all attachments | `turn_all_attachments` |
 | list session attachments | `session_attachments` |
@@ -127,14 +128,12 @@ proof of HTTP behavior.
 | list iterations attachments | `iterations_attachments` |
 | list iteration attachments meta | `iteration_attachments_meta` |
 | list iterations attachments meta | `iterations_attachments_meta` |
-| read attachment | `attachment_get` — Returns row descriptors and inline bytes; external bytes are a host seam. |
 | read attachment bytes | `attachment_bytes` — Returns inline bytes. External `storage_uri` resolution is a host seam. |
 | append iteration attachment | `append_iteration_attachment` |
 | search | `search` |
 | turn history | `turn_history` |
 | checkpoint session turn ctx | `turn_checkpoint_ctx` |
 | load latest ctx | `session_latest_ctx` |
-| load ctx history | `session_ctx_history` |
 | create extension aggregate | `extension_aggregate_create` |
 | put extension aggregate | `extension_aggregate_put` |
 | get extension aggregate | `extension_aggregate_get` |
@@ -189,21 +188,15 @@ proof of HTTP behavior.
 | agent team counts | `agent_team_counts` |
 | agent end orphan | `agent_end_orphan` |
 | team clocks | `team_clocks` |
-| latest turn prose | `latest_turn_prose` |
 | latest session notes | `latest_session_notes` |
 | turn published after | `turn_published_after` |
 | council settle | `council_settle` |
 | export session tree | Not implemented. Export must read the tree in one snapshot, resolve offloaded bytes through the attachment host, and deduplicate them by SHA-256. A raw SQL dump is not a portable snapshot. |
 | import session tree | Not implemented. Import must remap the full graph, resolve the destination root and group under the same writer, retain the import receipt, and settle live rows. Committing only a subset would corrupt the restored tree. |
-| claim next attachment compaction | `claim_attachment_compaction` |
-| finish attachment compaction | `finish_attachment_compaction` |
-| set turn attachment transcription status | `turn_attachment_set_transcription_status` |
-| set attachment audio | `set_attachment_audio` |
 | with read snapshot | Not public. Multi-step reads in this crate already use one SQLite read transaction. The core port needs a typed compound read before callers can request arbitrary cross-operation snapshots; do not expose a connection or call public readers under the writer lock. |
 | read turn trace | `turn_trace` — Durable Activity references still need the first-page join. |
 | session turn window | `session_turn_window` |
 | previous session request usage | `previous_session_request_usage` |
-| session fold count | `session_fold_count` |
 | list session turns council inputs | `turns_council_inputs` |
 | council get many | `council_get_many` |
 | agent info many | `agent_info_many` |

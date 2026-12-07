@@ -282,7 +282,7 @@ async fn extension_stream_replays_only_the_bound_session_after_the_cursor() {
 
 #[tokio::test]
 async fn metrics_count_finished_turns_and_their_persisted_usage() {
-    use vis_store_sqlite::{FinishTurn, Tokens, TurnCost, TurnStatus};
+    use vis_store::{FinishTurn, Tokens, TurnCost, TurnStatus};
     let (native, facts, _home) = setup().await;
     let sid = &facts.session.id;
     assert_eq!(native.metrics()["turns_total"], 0);
@@ -348,7 +348,7 @@ async fn metrics_count_finished_turns_and_their_persisted_usage() {
 
 #[tokio::test]
 async fn usage_keeps_one_row_per_deleted_session() {
-    use vis_store_sqlite::FinishTurn;
+    use vis_store::FinishTurn;
     let (native, _, _home) = setup().await;
     let finish = FinishTurn::default();
     for i in 0..841 {

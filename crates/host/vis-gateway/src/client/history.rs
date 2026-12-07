@@ -1,10 +1,11 @@
 use super::table::{self, Column};
 use super::*;
+use crate::store::backend::Backend;
 use std::{
     fmt::Write as _,
     io::{Read, Write as _},
 };
-use vis_store_sqlite as db;
+use vis_store as db;
 
 const SNAPSHOT_LIMIT: usize = 1024 * 1024 * 1024;
 const LONG: Duration = Duration::from_secs(600);
@@ -14,19 +15,22 @@ pub(super) fn execute(globals: &Globals, path: &[&str], args: &Arguments) -> io:
         return import(globals, args);
     }
     let opt = Options::new(globals, args)?;
-    let store = if Path::new(&opt.db).exists() {
-        db::SqliteStore::open_with_logs(&opt.db, &opt.home.join("logs"))
+    let backend = if Path::new(&opt.db).exists() {
+        Backend::parse(&opt.db)
     } else {
-        db::SqliteStore::memory()
-    }
-    .map_err(io::Error::other)?;
+        Backend::SqliteMemory
+    };
+    let store = backend
+        .open(&opt.home.join("logs"))
+        .map_err(io::Error::other)?;
+
     if let ["projects", op] = path {
-        return projects(globals, args, &store, op);
+        return projects(globals, args, &*store, op);
     }
     match path {
-        ["sessions", "list"] => list(&store, args.value("channel")),
-        ["sessions", "search"] => search(&store, args),
-        ["sessions", op] => session(globals, args, &store, op),
+        ["sessions", "list"] => list(&*store, args.value("channel")),
+        ["sessions", "search"] => search(&*store, args),
+        ["sessions", op] => session(globals, args, &*store, op),
         _ => Ok(Output::unimplemented()),
     }
 }
@@ -38,7 +42,8 @@ pub(super) fn session_ids() -> io::Result<Vec<(String, String)>> {
     if !Path::new(&opt.db).exists() {
         return Ok(Vec::new());
     }
-    let store = db::SqliteStore::open_with_logs(&opt.db, &opt.home.join("logs"))
+    let store = Backend::parse(&opt.db)
+        .open(&opt.home.join("logs"))
         .map_err(io::Error::other)?;
     let mut sessions = store.session_list(None).map_err(io::Error::other)?;
     sessions.sort_by_key(|s| std::cmp::Reverse(s.created_at));
@@ -55,7 +60,7 @@ fn stdout_error(line: String, code: u8) -> Output {
     }
 }
 
-fn resolve(store: &db::SqliteStore, input: &str) -> db::Result<Option<db::Session>> {
+fn resolve(store: &dyn db::Store, input: &str) -> db::Result<Option<db::Session>> {
     if let Some(id) = store.session_resolve_id(input)?
         && let Some(s) = store.session_get(&id)?
     {
@@ -79,7 +84,7 @@ fn resolve(store: &db::SqliteStore, input: &str) -> db::Result<Option<db::Sessio
 fn session(
     globals: &Globals,
     args: &Arguments,
-    store: &db::SqliteStore,
+    store: &dyn db::Store,
     op: &str,
 ) -> io::Result<Output> {
     let input = args.value("session-id").unwrap_or_default().trim();
@@ -147,7 +152,7 @@ fn date(value: Option<i64>) -> String {
     value.map_or_else(|| "-".into(), table::date)
 }
 
-fn list(store: &db::SqliteStore, channel: Option<&str>) -> io::Result<Output> {
+fn list(store: &dyn db::Store, channel: Option<&str>) -> io::Result<Output> {
     let mut output = String::new();
     let filter = match channel {
         Some(ch @ ("tui" | "cli")) => Some(ch),
@@ -222,7 +227,7 @@ fn list(store: &db::SqliteStore, channel: Option<&str>) -> io::Result<Output> {
     Ok(Output::stdout(output))
 }
 
-fn show(store: &db::SqliteStore, s: &db::Session) -> db::Result<String> {
+fn show(store: &dyn db::Store, s: &db::Session) -> db::Result<String> {
     let stat = store.session_turn_stats(&s.id)?;
     let states = store.session_states(&s.id)?;
     let id = &s.id;
@@ -286,7 +291,7 @@ fn show(store: &db::SqliteStore, s: &db::Session) -> db::Result<String> {
     Ok(text)
 }
 
-fn search(store: &db::SqliteStore, args: &Arguments) -> io::Result<Output> {
+fn search(store: &dyn db::Store, args: &Arguments) -> io::Result<Output> {
     let query = args.value("query").unwrap_or_default();
     if query.trim().is_empty() {
         return Ok(stdout_error("vis-agent sessions search <query> [--limit N]\n\nSearches transcripts exactly like the TUI session navigator.\n".into(),1));
@@ -337,7 +342,7 @@ fn search(store: &db::SqliteStore, args: &Arguments) -> io::Result<Output> {
 fn projects(
     globals: &Globals,
     args: &Arguments,
-    store: &db::SqliteStore,
+    store: &dyn db::Store,
     op: &str,
 ) -> io::Result<Output> {
     let rows = store

@@ -1,4 +1,5 @@
 use super::*;
+use vis_store::{SessionStore as _, Store as _, TurnStore as _};
 
 struct Temp(PathBuf);
 impl Temp {

@@ -179,8 +179,6 @@ pub(crate) fn install(ctx: &Ctx, choice: &Choice) -> io::Result<Stamp> {
     fs::create_dir_all(&bundle)?;
     copy_resources(ctx, &bundle)?;
     stage_runtimes(ctx, &source, &bundle);
-    stage_jail(ctx, &source, &bundle)?;
-    check_jail(&source, &bundle)?;
     render_manual(ctx, &source, &bundle);
     install::replace_executable(&built, &bundle.join(paths::engine_file()))?;
     if let Some(tui) = tui {
@@ -242,78 +240,6 @@ fn stage_runtimes(ctx: &Ctx, source: &Path, bundle: &Path) {
         ctx.warn(&format!(
             "the dev build keeps the runtime packages of the previous bundle: {error}"
         ));
-    }
-}
-
-/// The copy of the source jail pin in `vis-jail/` of a dev bundle.
-const JAIL_PIN: &str = "pin.json";
-
-/// Stage the jail that the source pins. The engine accepts only the library of
-/// its pin, so a dev bundle with the jail of the previous bundle cannot start a
-/// worker after a pin change. When the previous bundle has the same pin, keep
-/// its jail. A failure stops the installation.
-fn stage_jail(ctx: &Ctx, source: &Path, bundle: &Path) -> io::Result<()> {
-    let pin = source.join("contract/engine/resources/vis-jail/release.json");
-    let script = source.join("bin/release");
-    let (Ok(text), true) = (fs::read_to_string(&pin), script.is_file()) else {
-        return Ok(());
-    };
-    let jail = bundle.join("vis-jail");
-    if fs::read_to_string(jail.join(JAIL_PIN)).is_ok_and(|old| old == text) {
-        return Ok(());
-    }
-    if cfg!(windows) {
-        ctx.warn("the dev build keeps the jail of the previous bundle on Windows");
-        return Ok(());
-    }
-    ctx.say("staging the pinned jail");
-    let work = bundle.join("vis-jail.new");
-    let _ = fs::remove_dir_all(&work);
-    let mut command = Command::new(&script);
-    command.current_dir(source).arg("--stage-jail").arg(&work);
-    let done = run(ctx, &mut command, "the jail").and_then(|()| {
-        let staged = work.join("vis-jail");
-        fs::write(staged.join(JAIL_PIN), &text)?;
-        let _ = fs::remove_dir_all(&jail);
-        fs::rename(&staged, &jail)
-    });
-    let _ = fs::remove_dir_all(&work);
-    done
-}
-
-/// Refuse a bundle whose jail is not the one that the source pins. The engine
-/// loads only the library of its pin; another jail stops every worker.
-fn check_jail(source: &Path, bundle: &Path) -> io::Result<()> {
-    let commit = |path: &Path| -> Option<String> {
-        let text = fs::read_to_string(path).ok()?;
-        let value: serde_json::Value = serde_json::from_str(&text).ok()?;
-        value["commit"].as_str().map(str::to_owned)
-    };
-    let Some(pinned) = commit(&source.join("contract/engine/resources/vis-jail/release.json"))
-    else {
-        return Ok(());
-    };
-    let prebuilds = bundle.join("vis-jail/prebuilds");
-    let mut found = false;
-    for entry in fs::read_dir(&prebuilds).into_iter().flatten().flatten() {
-        found = true;
-        if commit(&entry.path().join("release.json")).as_deref() != Some(pinned.as_str()) {
-            return Err(fail(&[
-                format!(
-                    "the dev bundle jail in {} is not the pinned jail {pinned}",
-                    entry.path().display()
-                ),
-                "Installation unchanged.".to_owned(),
-            ]));
-        }
-    }
-    if found {
-        Ok(())
-    } else {
-        Err(fail(&[
-            "the dev bundle has no jail".to_owned(),
-            "Installation unchanged.".to_owned(),
-        ]))
     }
 }
 
@@ -485,71 +411,6 @@ echo x >> "$runs"
         stage_runtimes(&ctx, &source, &bundle);
         assert_eq!(fs::read_to_string(source.join("bin/runs")).unwrap(), "x\n");
         assert!(!bundle.join("runtimes.new").exists());
-        let _ = fs::remove_dir_all(&dir);
-    }
-}
-
-#[cfg(all(test, unix))]
-mod jail_tests {
-    use super::*;
-    use std::os::unix::fs::PermissionsExt;
-
-    // A stand-in for `bin/release --stage-jail`.
-    const RELEASE: &str = r#"#!/bin/sh
-set -eu
-for dir; do :; done
-mkdir -p "$dir/vis-jail/prebuilds/host"
-echo new > "$dir/vis-jail/prebuilds/host/lib"
-echo x >> "$(dirname "$0")/runs"
-"#;
-
-    #[test]
-    fn a_dev_bundle_uses_the_jail_of_the_source_pin() {
-        let dir = std::env::temp_dir().join(format!("vis-dev-jail-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        let (source, bundle) = (dir.join("source"), dir.join("bundle"));
-        fs::create_dir_all(source.join("contract/engine/resources/vis-jail")).unwrap();
-        fs::create_dir_all(source.join("bin")).unwrap();
-        fs::write(
-            source.join("contract/engine/resources/vis-jail/release.json"),
-            "{\"tag\":\"new\"}\n",
-        )
-        .unwrap();
-        let release = source.join("bin/release");
-        fs::write(&release, RELEASE).unwrap();
-        fs::set_permissions(&release, fs::Permissions::from_mode(0o755)).unwrap();
-        // The previous bundle gave an older jail.
-        fs::create_dir_all(bundle.join("vis-jail/prebuilds/host")).unwrap();
-        fs::write(bundle.join("vis-jail/prebuilds/host/lib"), "old\n").unwrap();
-        let ctx = Ctx {
-            env: crate::paths::Env::fixed(&[]),
-            layout: crate::paths::Layout::at(dir.join("home")),
-            edition: "vis-micro",
-        };
-        stage_jail(&ctx, &source, &bundle).unwrap();
-        let lib = bundle.join("vis-jail/prebuilds/host/lib");
-        assert_eq!(fs::read_to_string(&lib).unwrap(), "new\n");
-        // The same pin again keeps the jail and stages nothing.
-        stage_jail(&ctx, &source, &bundle).unwrap();
-        assert_eq!(fs::read_to_string(source.join("bin/runs")).unwrap(), "x\n");
-        assert!(!bundle.join("vis-jail.new").exists());
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn a_dev_bundle_with_another_jail_is_refused() {
-        let dir = std::env::temp_dir().join(format!("vis-dev-jail-check-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        let (source, bundle) = (dir.join("source"), dir.join("bundle"));
-        let pin = source.join("contract/engine/resources/vis-jail/release.json");
-        let built = bundle.join("vis-jail/prebuilds/host/release.json");
-        fs::create_dir_all(pin.parent().unwrap()).unwrap();
-        fs::create_dir_all(built.parent().unwrap()).unwrap();
-        fs::write(&pin, r#"{"tag":"v2","commit":"new"}"#).unwrap();
-        fs::write(&built, r#"{"tag":"v1","commit":"old"}"#).unwrap();
-        assert!(check_jail(&source, &bundle).is_err());
-        fs::write(&built, r#"{"tag":"v2","commit":"new"}"#).unwrap();
-        check_jail(&source, &bundle).unwrap();
         let _ = fs::remove_dir_all(&dir);
     }
 }

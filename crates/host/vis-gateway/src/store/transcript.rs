@@ -2,7 +2,7 @@ use super::*;
 use vis_core::activity::history_id;
 
 pub(super) fn load(
-    db: &db::SqliteStore,
+    db: &dyn db::Store,
     logs: &Path,
     sid: &str,
     query: TranscriptQuery,
@@ -92,7 +92,7 @@ pub(super) fn load(
 }
 
 fn activity_pages<'a>(
-    db: &db::SqliteStore,
+    db: &dyn db::Store,
     sid: &str,
     steps: impl Iterator<Item = &'a db::Iteration>,
 ) -> db::Result<BTreeMap<String, Value>> {
@@ -121,7 +121,7 @@ fn activity_pages<'a>(
 }
 
 pub(super) fn trace(
-    db: &db::SqliteStore,
+    db: &dyn db::Store,
     logs: &Path,
     sid: &str,
     turn: &str,
@@ -269,7 +269,7 @@ pub(super) fn descriptors(iteration: &str, rows: Vec<db::AttachmentMeta>) -> Vec
         .collect()
 }
 
-pub(super) fn artifacts(db: &db::SqliteStore, sid: &str) -> db::Result<Vec<Value>> {
+pub(super) fn artifacts(db: &dyn db::Store, sid: &str) -> db::Result<Vec<Value>> {
     let ordinal: BTreeMap<_, _> = db
         .session_turns_meta(sid)?
         .into_iter()
@@ -307,7 +307,7 @@ pub(super) fn artifacts(db: &db::SqliteStore, sid: &str) -> db::Result<Vec<Value
 }
 
 pub(super) fn artifact_meta(
-    db: &db::SqliteStore,
+    db: &dyn db::Store,
     sid: &str,
     iteration: &str,
     index: usize,
@@ -328,7 +328,7 @@ pub(super) fn artifact_meta(
 }
 
 pub(super) fn bytes(
-    db: &db::SqliteStore,
+    db: &dyn db::Store,
     sid: &str,
     iteration: &str,
     index: usize,
@@ -343,7 +343,7 @@ pub(super) fn bytes(
 }
 
 pub(super) fn turn_attachments(
-    db: &db::SqliteStore,
+    db: &dyn db::Store,
     sid: &str,
     turn: &str,
     attachment_id: Option<String>,
@@ -367,7 +367,7 @@ pub(super) fn turn_attachments(
 }
 
 pub(super) fn turn_bytes(
-    db: &db::SqliteStore,
+    db: &dyn db::Store,
     sid: &str,
     turn: &str,
     attachment: &str,

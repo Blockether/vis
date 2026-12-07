@@ -1,79 +1,7 @@
-use crate::{CouncilTurn, Error, RequestKind, Result, SqliteStore, rows, turns::read_council};
+use crate::types::*;
+use crate::{Error, RequestKind, Result, SqliteStore, rows, turns::read_council};
 use rusqlite::{Connection, params};
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SearchSide {
-    Request,
-    Reply,
-    Thinking,
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub struct SearchHit {
-    pub side: SearchSide,
-    pub snippet: Option<String>,
-    pub at: i64,
-    pub request_kind: RequestKind,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub council: Option<CouncilTurn>,
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub struct SearchSession {
-    pub id: String,
-    pub rank: u8,
-    pub is_in_title: bool,
-    pub is_in_request: bool,
-    pub is_in_reply: bool,
-    pub is_in_thinking: bool,
-    pub request_snippet: Option<String>,
-    pub reply_snippet: Option<String>,
-    pub hits: Vec<SearchHit>,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(untagged)]
-pub enum SearchQuery {
-    Text(String),
-    Expr(SearchExpr),
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SearchExpr {
-    Term(String),
-    Phrase(String),
-    Prefix(String),
-    Near(NearQuery),
-    All(Vec<SearchQuery>),
-    Any(Vec<SearchQuery>),
-    Not(Box<SearchQuery>),
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct NearQuery {
-    pub terms: Vec<String>,
-    pub within: i64,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-pub struct SearchOptions {
-    pub owner_table: Option<String>,
-    pub field: Option<String>,
-    pub limit: Option<u32>,
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub struct FieldHit {
-    pub owner_table: String,
-    pub owner_id: String,
-    pub field: String,
-    pub snippet: Option<String>,
-    pub rank: f64,
-}
 
 const REQUEST: &str = "transcript_request_fts";
 const REPLY: &str = "transcript_reply_fts";
@@ -258,12 +186,52 @@ fn to_match(query: &SearchQuery) -> Result<String> {
 }
 
 impl SqliteStore {
-    pub fn session_search(
+    pub fn session_search_ids(
+        &self,
+        channel: Option<&str>,
+        query: &str,
+    ) -> vis_store::Result<Vec<String>> {
+        Ok(self
+            .session_search(channel, query, None)?
+            .into_iter()
+            .map(|s| s.id)
+            .collect())
+    }
+
+    pub fn search(
+        &self,
+        query: &SearchQuery,
+        options: &SearchOptions,
+    ) -> vis_store::Result<Vec<FieldHit>> {
+        if matches!(query,SearchQuery::Text(text) if text.trim().is_empty()) {
+            return Ok(Vec::new());
+        }
+        let query = to_match(query)?;
+        let limit = options.limit.unwrap_or(50).max(1);
+        self.read(|db| {
+            let mut result=Vec::new();
+            for (fts,owner,field,column,index) in [
+                (REQUEST,"session_turn_soul","user_request","user_request",0),
+                (REPLY,"session_turn_iteration","answer_text","llm_assistant_prose",0),
+                (REPLY,"session_turn_iteration","thinking_text","llm_thinking",1),
+            ] {
+                if options.owner_table.as_deref().is_some_and(|v|v!=owner)||options.field.as_deref().is_some_and(|v|v!=field){continue;}
+                result.extend(rows(db,&format!("SELECT o.id,snippet({fts},{index},'[',']','…',32),bm25({fts}) score FROM {fts} JOIN {owner} o ON o.rowid={fts}.rowid WHERE {fts} MATCH ?1 ORDER BY score LIMIT ?2"),params![format!("{column} : ({query})"),limit],|r|Ok(FieldHit {owner_table:owner.into(),owner_id:r.get(0)?,field:field.into(),snippet:r.get(1)?,rank:r.get(2)?}))?);
+            }
+            result.sort_by(|a,b|a.rank.total_cmp(&b.rank));
+            result.truncate(limit as usize);
+            Ok(result)
+        })
+    }
+}
+
+impl SqliteStore {
+    pub(crate) fn session_search(
         &self,
         channel: Option<&str>,
         query: &str,
         session_ids: Option<&[String]>,
-    ) -> Result<Vec<SearchSession>> {
+    ) -> vis_store::Result<Vec<SearchSession>> {
         let (ids, q) = scope(query, session_ids)?;
         if q.is_empty() || session_ids.is_some_and(<[String]>::is_empty) {
             return Ok(Vec::new());
@@ -298,36 +266,6 @@ impl SqliteStore {
                 result.push(SearchSession {id,rank,is_in_title,is_in_request,is_in_reply,is_in_thinking,request_snippet,reply_snippet,hits});
             }
             result.sort_by(|a,b|activity.get(&b.id).cmp(&activity.get(&a.id)).then(a.rank.cmp(&b.rank)).then(a.id.cmp(&b.id)));
-            Ok(result)
-        })
-    }
-
-    pub fn session_search_ids(&self, channel: Option<&str>, query: &str) -> Result<Vec<String>> {
-        Ok(self
-            .session_search(channel, query, None)?
-            .into_iter()
-            .map(|s| s.id)
-            .collect())
-    }
-
-    pub fn search(&self, query: &SearchQuery, options: &SearchOptions) -> Result<Vec<FieldHit>> {
-        if matches!(query,SearchQuery::Text(text) if text.trim().is_empty()) {
-            return Ok(Vec::new());
-        }
-        let query = to_match(query)?;
-        let limit = options.limit.unwrap_or(50).max(1);
-        self.read(|db| {
-            let mut result=Vec::new();
-            for (fts,owner,field,column,index) in [
-                (REQUEST,"session_turn_soul","user_request","user_request",0),
-                (REPLY,"session_turn_iteration","answer_text","llm_assistant_prose",0),
-                (REPLY,"session_turn_iteration","thinking_text","llm_thinking",1),
-            ] {
-                if options.owner_table.as_deref().is_some_and(|v|v!=owner)||options.field.as_deref().is_some_and(|v|v!=field){continue;}
-                result.extend(rows(db,&format!("SELECT o.id,snippet({fts},{index},'[',']','…',32),bm25({fts}) score FROM {fts} JOIN {owner} o ON o.rowid={fts}.rowid WHERE {fts} MATCH ?1 ORDER BY score LIMIT ?2"),params![format!("{column} : ({query})"),limit],|r|Ok(FieldHit {owner_table:owner.into(),owner_id:r.get(0)?,field:field.into(),snippet:r.get(1)?,rank:r.get(2)?}))?);
-            }
-            result.sort_by(|a,b|a.rank.total_cmp(&b.rank));
-            result.truncate(limit as usize);
             Ok(result)
         })
     }
