@@ -3919,9 +3919,9 @@
             (let [{:keys [exit output]} (invoke flag "tui" "--continue")]
               (expect (zero? exit) output)
               (expect (str/includes? output
-                                     (str "<-M:vis><gateway><tui><--><" (.getCanonicalPath source)
+                                     (str "<-M:vis><gateway><tui><--><" (.getPath source)
                                           "/target/release/vis-tui><" flag "><--continue>")) output)
-              (expect (str/includes? output (str "<-J-Duser.dir=" (.getCanonicalPath root) ">")) output)
+              (expect (str/includes? output (str "<-J-Duser.dir=" (.getPath root) ">")) output)
               ;; #479: the engine starts Vis again through this wrapper.
               (expect (str/includes? output (str "<-J-Dvis.agent.launcher=" launcher ">")) output)))
           (finally (delete-tree! root)))))
