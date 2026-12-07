@@ -607,6 +607,7 @@ describe('ProjectGroup groups', () => {
     const actions = { rename: vi.fn(async () => {}), move: vi.fn(), remove: vi.fn(async () => {}) };
     const { user } = mount(machine(), undefined, '', ROWS, actions);
     const dots = await screen.findByRole('button', { name: `Actions for ${name}` });
+    await band('Wallet work');
 
     expect(fireEvent.contextMenu(dots.closest('header')!, { clientX: 40, clientY: 40 })).toBe(false);
     expect(within(sheet(name)).getAllByRole('button').map((button) => button.textContent)).toEqual([
@@ -640,9 +641,11 @@ describe('ProjectGroup groups', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name })).toBeNull());
   });
 
-  it('keeps both set menus reachable in an empty project after folding and expanding it', async () => {
+  // User report: a project without groups painted an empty Groups row only to hold
+  // "New group". The project's own menu holds it instead.
+  it('hides the Groups set in a project without groups and creates one from the project menu', async () => {
     const empty = { rows: [], total: 0, awaiting: [], grouped: [], nextCursor: '' };
-    const { user } = mount(
+    const { client, user } = mount(
       machine({
         heldProjectPage: () => empty,
         listProjectPage: vi.fn(async () => empty),
@@ -652,13 +655,20 @@ describe('ProjectGroup groups', () => {
       '',
       [],
     );
-    expect(await screen.findByRole('button', { name: `Actions for groups in ${ROOT}` })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: `Actions for sessions in ${ROOT}` })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: `Collapse ${STORY_NEWER_PROJECT.name}` }));
+    const name = STORY_NEWER_PROJECT.name;
+    expect(await screen.findByRole('button', { name: `Actions for sessions in ${ROOT}` })).toBeInTheDocument();
+    expect(screen.queryByText('Groups')).toBeNull();
     expect(screen.queryByRole('button', { name: `Actions for groups in ${ROOT}` })).toBeNull();
-    await user.click(screen.getByRole('button', { name: `Expand ${STORY_NEWER_PROJECT.name}` }));
-    expect(screen.getByRole('button', { name: `Actions for groups in ${ROOT}` })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: `Collapse ${name}` }));
+    await user.click(screen.getByRole('button', { name: `Expand ${name}` }));
     expect(screen.getByRole('button', { name: `Actions for sessions in ${ROOT}` })).toBeInTheDocument();
+    expect(screen.queryByText('Groups')).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: `Actions for ${name}` }));
+    await user.click(within(sheet(name)).getByText('New group'));
+    await user.type(screen.getByLabelText('Group name'), 'Receipts');
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(client.createSessionGroup).toHaveBeenCalledWith(ROOT, 'Receipts'));
   });
 
   it('folds one group without folding the project', async () => {
@@ -1649,8 +1659,9 @@ describe('ProjectGroup groups', () => {
         ),
       });
       const { user } = mount(client, undefined, '', []);
-      await user.click(await screen.findByRole('button', { name: `Actions for groups in ${ROOT}` }));
-      await user.click(within(sheet(`Groups in ${ROOT}`)).getByText('Show archived groups'));
+      const name = STORY_NEWER_PROJECT.name;
+      await user.click(await screen.findByRole('button', { name: `Actions for ${name}` }));
+      await user.click(within(sheet(name)).getByText('Show archived groups'));
       const firstBand = await band(names[0].name);
       await waitFor(() =>
         expect(firstBand.querySelector(`[data-session-id="${firstRow.id}"]`)).toBeInTheDocument(),

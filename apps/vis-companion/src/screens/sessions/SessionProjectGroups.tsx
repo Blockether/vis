@@ -105,7 +105,7 @@ import { creationKey } from './creation-key';
 type MenuStep =
   | { kind: 'root' }
   | { kind: 'sessions' }
-  | { kind: 'new' }
+  | { kind: 'new'; from?: 'project' }
   | { kind: 'group'; id: string }
   | { kind: 'delete'; id: string }
   | { kind: 'colour'; id: string }
@@ -136,6 +136,50 @@ type GroupStatusCounts = {
  * (`ProjectGroup`).
  */
 type Retitle = { from: Session['title']; to: string };
+
+/**
+ * Whether a project paints its Groups set (only when it has groups to show, and not
+ * during a query), and whether its own menu holds the group verbs instead.
+ */
+function groupSet(
+  searching: boolean,
+  hasGroups: boolean,
+  isRevealing: boolean,
+  pageCount: number,
+): { isPainted: boolean; isInProjectMenu: boolean } {
+  const hasSet = hasGroups || isRevealing || pageCount > 1;
+  return { isPainted: !searching && hasSet, isInProjectMenu: !hasSet };
+}
+
+/** Whether the open menu step belongs to the project's own menu, besides its root. */
+function fromProjectMenu(step: MenuStep | undefined): boolean {
+  return step?.kind === 'drop-project' || (step?.kind === 'new' && step.from === 'project');
+}
+
+/** Where the new-group form goes back to, and where it goes after it creates the group. */
+function newGroupReturn(
+  step: Extract<MenuStep, { kind: 'new' }>,
+  project: string,
+): { label: string; back: MenuStep; next: MenuStep | 'close' } {
+  return step.from
+    ? { label: `Back to ${project}`, back: { kind: 'project' }, next: 'close' }
+    : { label: `Back to groups in ${project}`, back: { kind: 'root' }, next: { kind: 'root' } };
+}
+
+/** The group verbs of a project menu when the project paints no Groups set. */
+function FirstGroupVerbs({ isShown, onNew, onReveal }: {
+  isShown: boolean;
+  onNew: () => void;
+  onReveal: () => void;
+}) {
+  if (!isShown) return null;
+  return (
+    <>
+      <MenuItem title="New group" icon={<ProjectsIcon className="size-3.5" />} onSelect={onNew} />
+      <MenuItem title="Show archived groups" icon={<ArchiveIcon className="size-3.5" />} onSelect={onReveal} />
+    </>
+  );
+}
 
 /**
  * The row to paint for one session: what the list holds, unless this band has just
@@ -2360,9 +2404,11 @@ export const ProjectGroup = memo(function ProjectGroup({
     </>
   );
 
-  // The project paints two sets: groups and loose sessions. Each keeps its own
-  // actions on its own header, even when empty. A query shows one session set.
+  // The project paints two sets: groups and loose sessions. A project without groups
+  // hides the Groups set; its header menu then creates the first group. A query
+  // shows one session set.
   const hasGroups = bands.length > 0;
+  const groupView = groupSet(searching, hasGroups, isGroupRevealing, groupPageCount);
   // `listed` was computed above so selection and the rendered list share one order.
   // Each archive answers for its own set, including when the other set has rows.
   const emptyGroups =
@@ -2428,7 +2474,7 @@ export const ProjectGroup = memo(function ProjectGroup({
               label={`Actions for ${project}`}
               variant="quiet"
               aria-haspopup="dialog"
-              aria-expanded={menu?.step.kind === 'project' || menu?.step.kind === 'drop-project'}
+              aria-expanded={menu?.step.kind === 'project' || fromProjectMenu(menu?.step)}
               onClick={(event) => openMenu(event.currentTarget, { kind: 'project' })}
             >
               <DotsIcon className="size-3.5" />
@@ -2454,7 +2500,7 @@ export const ProjectGroup = memo(function ProjectGroup({
             ref={rowsRef}
             className="border-b border-edge bg-set-sessions"
           >
-            {!searching && (
+            {groupView.isPainted && (
               <div>
                 <SetHeader
                   label="Groups"
@@ -2695,16 +2741,17 @@ export const ProjectGroup = memo(function ProjectGroup({
                 <>
                   <NameForm
                     label="Group name"
-                    backLabel={`Back to groups in ${project}`}
-                    onBack={() => goTo({ kind: 'root' })}
+                    backLabel={newGroupReturn(step, project).label}
+                    onBack={() => goTo(newGroupReturn(step, project).back)}
                     value={typed}
                     commit="Create"
                     isBusy={isBusy}
                     onChange={setTyped}
                     onCommit={() =>
-                      void attempt(() => getClient(conn).createSessionGroup(root, typed.trim()), {
-                        kind: 'root',
-                      })
+                      void attempt(
+                        () => getClient(conn).createSessionGroup(root, typed.trim()),
+                        newGroupReturn(step, project).next,
+                      )
                     }
                   />
                   {failure && <MenuNote>{failure}</MenuNote>}
@@ -2741,6 +2788,17 @@ export const ProjectGroup = memo(function ProjectGroup({
                       />
                     </>
                   )}
+                  <FirstGroupVerbs
+                    isShown={groupView.isInProjectMenu}
+                    onNew={() => {
+                      setTyped('');
+                      goTo({ kind: 'new', from: 'project' });
+                    }}
+                    onReveal={() => {
+                      revealGroups(true);
+                      setMenu(null);
+                    }}
+                  />
                   <MenuItem
                     title="Copy path"
                     icon={<CopyIcon className="size-3.5" />}

@@ -55,9 +55,11 @@ export const Default: Story = {
     await expect(header.querySelector('[data-swipe-track]')).toBeNull();
 
     // Regression: repeated project controls and row controls must stay unframed. Each set
-    // under the band carries its own menu, so the menus are found in the group.
+    // under the band carries its own menu, so the menus are found in the group. This
+    // project has no groups, so it paints no Groups set.
     const menus = within(group).getAllByRole('button', { name: /^Actions for (groups|sessions) in / });
-    await expect(menus).toHaveLength(2);
+    await expect(menus).toHaveLength(1);
+    await expect(menus[0]).toHaveAccessibleName(/^Actions for sessions in /);
     const rows = header.nextElementSibling!;
     // THE SET CARRIES THE LINE between the band and its page: the word is ruled on both
     // edges, the first session under it adds none, and an internal row wears the row's own

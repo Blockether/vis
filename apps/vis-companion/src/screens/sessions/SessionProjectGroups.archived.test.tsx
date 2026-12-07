@@ -244,15 +244,19 @@ function painted(scope: HTMLElement = document.body): (string | null)[] {
   );
 }
 
-/** Open the menu for one set and choose its archive verb. */
+/** Open the menu for one set and choose its archive verb. A project without groups
+ * has no Groups set, so its own menu holds the group verbs. */
 async function press(
   user: ReturnType<typeof userEvent.setup>,
   verb: string,
   set: 'groups' | 'sessions' = 'groups',
 ): Promise<void> {
   const label = set === 'groups' ? MENU : SESSIONS_MENU;
-  await user.click(await screen.findByRole('button', { name: `Actions for ${set} in ${ROOT}` }));
-  await user.click(within(screen.getByRole('dialog', { name: label })).getByText(verb));
+  await screen.findByRole('button', { name: `Actions for sessions in ${ROOT}` });
+  const own = screen.queryByRole('button', { name: `Actions for ${set} in ${ROOT}` });
+  const project = STORY_NEWER_PROJECT.name;
+  await user.click(own ?? screen.getByRole('button', { name: `Actions for ${project}` }));
+  await user.click(within(screen.getByRole('dialog', { name: own ? label : project })).getByText(verb));
 }
 
 async function showBoth(user: ReturnType<typeof userEvent.setup>): Promise<void> {
@@ -475,6 +479,7 @@ describe('a project shows the sessions it archived', () => {
   });
   it('opens the archive when no active sessions remain in the project', async () => {
     const { user } = mount(machine(), []);
+    await band('Wallet work');
     await press(user, 'Show archived groups');
     expect(painted(await band('Receipts'))).toEqual([AWAY_FILED.id]);
   });

@@ -358,8 +358,9 @@ describe('the live count on a project band', () => {
     restore = view.restore;
 
     await screen.findByRole('button', { name: 'Open the live session' });
-    fireEvent.click(screen.getByRole('button', { name: 'Actions for groups in /Users/dev/project' }));
-    const menu = within(await screen.findByRole('dialog', { name: 'Groups in project' }));
+    // A project without groups keeps the group verbs in its own menu.
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for project' }));
+    const menu = within(await screen.findByRole('dialog', { name: 'project' }));
     fireEvent.click(menu.getByRole('button', { name: 'Show archived groups' }));
     await screen.findByText('Archived');
     expect(screen.queryByRole('button', { name: 'Open the live session' })).toBeNull();
