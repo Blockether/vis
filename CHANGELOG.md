@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [v0.10.3] - 2026-12-07
+
+### Fixed
+
+- Release: the native SDK test step reads the host load with options that BSD ps also accepts. The v0.10.2 release failed on this step on macOS and was not published.
+
 ## [v0.10.2] - 2026-12-07
 
 ### Changed
