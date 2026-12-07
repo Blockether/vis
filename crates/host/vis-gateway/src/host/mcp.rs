@@ -376,11 +376,9 @@ impl mcp::Host for Host {
                         .project_get(id)
                         .await?
                         .and_then(|p| p.workspace_root),
-                    SettingOwner::Session(id) => self
-                        .store
-                        .session_get(id)
-                        .await?
-                        .and_then(|f| f.workspace.map(|w| w.root)),
+                    SettingOwner::Session(id) => {
+                        self.store.session_get(id).await?.and_then(|f| f.root)
+                    }
                     _ => None,
                 };
                 let config = Config::read(

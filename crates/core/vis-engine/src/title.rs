@@ -104,7 +104,7 @@ async fn settings(gw: &Gateway, sid: &str) -> Settings {
     let config = &services.configuration;
     let mut paths = config.paths.clone();
     paths.root = match services.store.session_get(sid.into()).await {
-        Ok(Some(facts)) => facts.workspace.map(|w| w.root),
+        Ok(Some(facts)) => facts.root,
         _ => None,
     };
     let sources = services

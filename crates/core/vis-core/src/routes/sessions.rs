@@ -9,7 +9,6 @@ use crate::{
     services::{ApiFuture, PromptOptions},
     store::{
         Archive, ModelPin, NewSession, SessionCreation, SessionFacts, SessionLookup, SessionPatch,
-        Workspace,
     },
 };
 use serde_json::{Value, json};
@@ -92,11 +91,12 @@ pub(super) async fn lookup(g: &Gateway, id: &str) -> Result<Option<SessionFacts>
 
 /// The stored workspace of a session. It has no version-control facts, so that
 /// no session route waits for Git. Clients read them from `GET /v1/sessions/:sid/vc`.
-fn stored_workspace(w: Option<&Workspace>) -> Value {
-    w.map_or(
-        Value::Null,
-        |w| json!({"id":w.id, "root":w.root, "agent_name":"Vis", "label":w.label}),
-    )
+fn stored_workspace(f: Option<&SessionFacts>) -> Value {
+    f.and_then(|f| Some((f.root_id.as_ref()?, f.root.as_ref()?)))
+        .map_or(
+            Value::Null,
+            |(id, root)| json!({"id":id, "root":root, "agent_name":"Vis", "label":null}),
+        )
 }
 
 pub(super) fn soul(g: &Gateway, facts: &SessionFacts, include: Option<&str>) -> Value {
@@ -119,8 +119,8 @@ pub(super) fn soul(g: &Gateway, facts: &SessionFacts, include: Option<&str>) -> 
     if let Some(model) = &s.model_pref {
         payload["model_pref"] = model.clone();
     }
-    if let Some(w) = &facts.workspace {
-        payload["workspace"] = json!({"root":w.root,"label":w.label});
+    if let Some(root) = &facts.root {
+        payload["workspace"] = json!({"root":root,"label":null});
     }
     if let Some(turn) = current
         .as_deref()
@@ -209,7 +209,7 @@ fn get<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Res
         let include = req.query_raw("include");
         let mut payload = soul(g, &s, include.as_deref());
         if include.as_deref() == Some("resume") {
-            payload["resume"]["workspace"] = stored_workspace(s.workspace.as_ref());
+            payload["resume"]["workspace"] = stored_workspace(Some(&s));
         }
         Ok(Response::json(200, &payload))
     })
@@ -407,7 +407,6 @@ fn create<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
                 .prepare(NewSession {
                     model_pref: pin.clone(),
                     root,
-                    workspace_id: text(&b["workspace_id"]),
                     group_id: group.map(|id| id.to_ascii_lowercase()),
                     channel: Some(b["channel"].as_str().unwrap_or("api").to_owned()),
                     title: b["title"].as_str().map(str::to_owned),
@@ -446,10 +445,10 @@ fn create<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
         let session = &s.session;
         let mut payload = json!({"id":session.id, "channel":session.channel, "runtime_id":session.runtime_id,
             "title":session.title,"goal":session.goal,"external_id":session.external_id,
-            "workspace_id":s.workspace.as_ref().map(|w| &w.id),"group_id":session.group_id,"origin":session.origin});
+            "workspace_id":s.root_id,"group_id":session.group_id,"origin":session.origin});
         if req.query_raw("include").as_deref() == Some("resume") {
             let fresh = g.services().store.session_get(session.id.clone()).await?;
-            payload["resume"] = json!({"workspace":stored_workspace(fresh.as_ref().and_then(|f| f.workspace.as_ref())),"cursor":g.services().events.cursor(&session.id)});
+            payload["resume"] = json!({"workspace":stored_workspace(fresh.as_ref()),"cursor":g.services().events.cursor(&session.id)});
         }
         Ok(Response::json(201, &payload))
     })
@@ -577,10 +576,7 @@ fn workspace_handler<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFu
             return Err(not_found("session", &id));
         }
         let s = lookup(g, &id).await?;
-        answer(
-            200,
-            json!({"workspace":stored_workspace(s.as_ref().and_then(|s|s.workspace.as_ref()))}),
-        )
+        answer(200, json!({"workspace":stored_workspace(s.as_ref())}))
     })
 }
 

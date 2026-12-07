@@ -712,10 +712,8 @@ impl ProviderRoutes for Routes {
         self.hooks.session_pin(id, pin)
     }
     fn session_default(&self, session: &SessionFacts) -> ApiFuture<'_, Option<ModelPin>> {
-        self.hooks.session_default(
-            session,
-            session.workspace.as_ref().and_then(|_| self.primary()),
-        )
+        self.hooks
+            .session_default(session, session.root.as_ref().and_then(|_| self.primary()))
     }
     fn reveal_secret(&self, handle: String) -> ApiFuture<'_, Option<String>> {
         self.hooks.reveal_secret(handle)

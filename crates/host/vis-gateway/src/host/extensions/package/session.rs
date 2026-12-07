@@ -1066,9 +1066,9 @@ impl Extensions {
         facts: &vis_core::store::SessionFacts,
     ) -> Option<String> {
         let root = facts
-            .workspace
+            .root
             .as_ref()
-            .map(|w| PathBuf::from(&w.root))
+            .map(PathBuf::from)
             .or_else(|| env::current_dir().ok())?;
         let root = root.to_str()?;
         let session = self.session.as_ref()?;
@@ -1080,7 +1080,7 @@ impl Extensions {
             ("session_id".into(), json!(session)),
             ("channel".into(), json!(facts.session.channel)),
         ]);
-        if facts.workspace.is_some() {
+        if facts.root.is_some() {
             arguments.insert("session_root".into(), json!(root));
         }
         let callback = self.workers.get(worker)?.peer.request(Frame::Call(Call {

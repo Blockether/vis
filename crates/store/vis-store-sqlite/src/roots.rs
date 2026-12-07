@@ -1,0 +1,47 @@
+use crate::{Result, SqliteStore, new_id, now_ms, one};
+use rusqlite::{Connection, params};
+
+/// Add the root row of a new session state and return its ID.
+pub(crate) fn insert_root(db: &Connection, root: &str) -> Result<String> {
+    let id = new_id(db)?;
+    db.execute(
+        "INSERT INTO session_root (id,root,created_at) VALUES (?1,?2,?3)",
+        params![id, root, now_ms()],
+    )?;
+    Ok(id)
+}
+
+impl SqliteStore {
+    /// The root directory of one session state.
+    pub fn state_root(&self, state: &str) -> Result<Option<String>> {
+        self.read(|db| {
+            one(
+                db,
+                "SELECT r.root FROM session_state s JOIN session_root r ON r.id=s.root_id WHERE s.id=?1",
+                [state],
+                |r| r.get(0),
+            )
+        })
+    }
+
+    /// Update the latest state and its project in the same transaction.
+    pub fn session_change_root(&self, session: &str, root: &str) -> Result<()> {
+        self.write(|db| {
+            let Some(state) = one(db, crate::sql::LATEST_STATE, [session], |r| r.get::<_, String>(0))? else {
+                return Ok(());
+            };
+            let current = one(db, "SELECT r.root FROM session_state s JOIN session_root r ON r.id=s.root_id WHERE s.id=?1", [&state], |r| r.get::<_, String>(0))?;
+            if current.as_deref() == Some(root) { return Ok(()); }
+            // The old row stays as the root history of the session.
+            let id = insert_root(db, root)?;
+            db.execute("UPDATE session_state SET root_id=?2 WHERE id=?1", params![state,id])?;
+            let project = one(db, "SELECT p.id FROM session_soul s LEFT JOIN project p
+                ON p.owner_id=coalesce(s.owner_id,'local') AND p.root=?2
+                WHERE s.id=?1 AND s.project_id IS NOT NULL", params![session,root], |r| r.get::<_, Option<String>>(0))?;
+            if let Some(project) = project {
+                crate::navigation::assign_project(db, session, project.as_deref())?;
+            }
+            Ok(())
+        })
+    }
+}

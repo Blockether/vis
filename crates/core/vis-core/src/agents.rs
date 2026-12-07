@@ -19,7 +19,6 @@ use vis_codec::{etag::sha256_hex, wire::canonical_json_str};
 pub struct NewAgent {
     pub id: String,
     pub state_id: String,
-    pub workspace_id: String,
     pub parent: String,
     pub turn: String,
     pub task: String,
@@ -746,7 +745,6 @@ async fn spawn(
         .agent_create(NewAgent {
             id: council::call_id(gw)?,
             state_id: council::call_id(gw)?,
-            workspace_id: council::call_id(gw)?,
             parent: sid.clone(),
             turn: context.turn_id,
             task: task.into(),

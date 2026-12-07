@@ -66,8 +66,8 @@ impl Snapshots for NativeStore {
                     let info = session(&w.db, &id).map_err(|e| mapped(e, incomplete))?;
                     let root = info
                         .as_ref()
-                        .and_then(|row| row.workspace.as_ref())
-                        .map(|w| Path::new(&w.root));
+                        .and_then(|row| row.root.as_deref())
+                        .map(Path::new);
                     let scrub = redact::new(&w.home, root, token);
                     scrub.tree(&mut tree, limit)?;
                     let now = crate::server::wall_ms();
@@ -100,7 +100,7 @@ impl Snapshots for NativeStore {
                         .root
                         .or_else(|| {
                             let group = w.db.group_get(options.group_id.as_deref()?).ok()??;
-                            w.db.project_get(&group.project_id).ok()??.workspace_root
+                            w.db.project_get(&group.project_id).ok()??.root
                         })
                         .or_else(|| {
                             std::env::current_dir()

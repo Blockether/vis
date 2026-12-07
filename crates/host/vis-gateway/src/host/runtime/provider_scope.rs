@@ -328,10 +328,7 @@ impl Installed {
         if self.resources.is_none() || self.gateway.borrow().strong_count() == 0 {
             return Ok(None);
         }
-        let root = facts
-            .workspace
-            .as_ref()
-            .map(|workspace| PathBuf::from(&workspace.root));
+        let root = facts.root.as_ref().map(PathBuf::from);
         let root = root.map(|root| root.canonicalize().unwrap_or(root));
         let sources = self
             .store

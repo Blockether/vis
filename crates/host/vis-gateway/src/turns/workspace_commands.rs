@@ -91,24 +91,22 @@ pub(super) async fn run(
             .await
             .map_err(api)?
             .ok_or(RunError::StaleRun)?,
-        Command::Reload => {
-            match slashes::reload(&gateway, facts.workspace.map(|w| w.root), args).await {
-                Ok(text) => text,
-                Err(error) => format!(
-                    "**Reload failed**\n\n{}",
-                    error.envelope()["error"]["message"]
-                        .as_str()
-                        .unwrap_or("The extension runtime is not available.")
-                ),
-            }
-        }
+        Command::Reload => match slashes::reload(&gateway, facts.root, args).await {
+            Ok(text) => text,
+            Err(error) => format!(
+                "**Reload failed**\n\n{}",
+                error.envelope()["error"]["message"]
+                    .as_str()
+                    .unwrap_or("The extension runtime is not available.")
+            ),
+        },
         Command::Slashes | Command::Usage => slashes::read(&gateway, &facts, command, args)
             .await
             .map_err(api)?,
         Command::Test => "**Extension tests are not available in this process**".into(),
         Command::NetProbe => "**Network filter tests are not available in this process**".into(),
         Command::Cd => {
-            let root = facts.workspace.map(|w| w.root);
+            let root = facts.root;
             let path = args;
             if path.is_empty() {
                 slashes::show_root(root.as_deref())

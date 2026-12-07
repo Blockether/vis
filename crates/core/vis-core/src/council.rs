@@ -186,12 +186,7 @@ async fn session_group(gw: &Gateway, facts: &SessionFacts) -> Result<Option<Stri
     if let Some(gid) = session.group_id.as_ref().or(session.project_id.as_ref()) {
         return Ok(Some(gid.clone()));
     }
-    let Some(root) = facts
-        .workspace
-        .as_ref()
-        .map(|w| &w.root)
-        .filter(|r| !r.is_empty())
-    else {
+    let Some(root) = facts.root.as_ref().filter(|r| !r.is_empty()) else {
         return Ok(None);
     };
     if let Some(project) = gw
@@ -206,6 +201,7 @@ async fn session_group(gw: &Gateway, facts: &SessionFacts) -> Result<Option<Stri
         session.owner_id.as_deref().unwrap_or("local"),
         root
     ]));
+    // A stored group ID. Keep the prefix, or saved Council groups lose their members.
     Ok(Some(format!("workspace:{}", sha256_hex(key.as_bytes()))))
 }
 

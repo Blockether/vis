@@ -604,7 +604,7 @@ mod tests {
     use vis_codec::storage::StoredValue;
     use vis_core::ports::Random;
     use vis_store_sqlite::{
-        AggregateFilter, AggregateScope, NewAggregate, NewSession, NewWorkspace, SqliteStore,
+        AggregateFilter, AggregateScope, NewAggregate, NewSession, SqliteStore,
     };
     use vis_testkit::assert_schema;
 
@@ -820,16 +820,9 @@ mod tests {
         let _scratch = super::super::super::Scratch(home.clone());
         let path = home.join("store.sqlite").to_str().unwrap().to_owned();
         let mut db = SqliteStore::open(&path).unwrap();
-        let workspace = db
-            .workspace_insert(&NewWorkspace {
-                repo_id: "repo".into(),
-                root: "/work".into(),
-                ..Default::default()
-            })
-            .unwrap();
         let session = db
             .session_create(&NewSession {
-                workspace_id: workspace.id,
+                root: "/work".into(),
                 ..Default::default()
             })
             .unwrap();

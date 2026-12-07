@@ -46,27 +46,24 @@ impl Facts {
             scope,
             saved,
         } = self;
-        let vcs_kind = page
-            .workspace
-            .as_ref()
-            .map(|w| crate::host::vc::vcs_kind(&w.root));
+        let vcs_kind = page.root.as_deref().map(crate::host::vc::vcs_kind);
         let home = std::env::var_os("HOME").map(PathBuf::from);
         let shown = page
-            .workspace
+            .root
             .as_ref()
-            .map(|w| home_relative(Path::new(&w.root), home.as_deref()));
+            .map(|root| home_relative(Path::new(root), home.as_deref()));
         snapshot(Snapshot {
             sid,
             channel: &page.session.channel,
             state_id: page.state_id.as_deref(),
             workspace: page
-                .workspace
-                .as_ref()
+                .root_id
+                .as_deref()
                 .zip(shown.as_deref())
-                .map(|(w, root)| Workspace {
-                    id: &w.id,
+                .map(|(id, root)| Workspace {
+                    id,
                     root,
-                    label: w.label.as_deref(),
+                    label: None,
                 }),
             vcs_kind,
             parent: page.agent.as_ref().map(|child| Parent {

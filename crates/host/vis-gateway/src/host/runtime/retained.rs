@@ -75,7 +75,7 @@ impl Cache {
         let session = &facts.session;
         if Some(saved.key.pin.as_str()) != session.runtime_artifact_digest.as_deref()
             || saved.key.runtime_id != session.runtime_id
-            || saved.key.workspace_id.as_deref() != facts.workspace.as_ref().map(|w| w.id.as_str())
+            || saved.key.session_root.as_deref() != facts.root.as_deref()
         {
             return None;
         }
@@ -157,9 +157,11 @@ async fn reap(state: Weak<RefCell<State>>) {
 
 pub(super) struct Key {
     pub home: PathBuf,
-    pub workspace: PathBuf,
-    pub workspace_id: Option<String>,
-    pub workspace_inode: Option<(u64, u64)>,
+    /// The canonical session root.
+    pub root: PathBuf,
+    /// The stored session root. A root change makes a new key.
+    pub session_root: Option<String>,
+    pub root_inode: Option<(u64, u64)>,
     pub policy: Policy,
     pub pin: String,
     pub runtime_id: String,
@@ -173,8 +175,8 @@ pub(super) fn inode(path: &Path) -> io::Result<(u64, u64)> {
 }
 
 impl Key {
-    pub fn permits(&self, home: &Path, workspace: &Path, policy: &Policy) -> bool {
-        self.home == home && self.workspace == workspace && self.policy == *policy
+    pub fn permits(&self, home: &Path, root: &Path, policy: &Policy) -> bool {
+        self.home == home && self.root == root && self.policy == *policy
             // A literal and a glob can have the same canonical spelling.
             && [&policy.deny_read, &policy.deny_write, &policy.deny_exec]
                 .into_iter()
@@ -397,9 +399,9 @@ mod tests {
                     continuity: Some(Continuity {
                         key: Key {
                             home: root.clone(),
-                            workspace: root.clone(),
-                            workspace_id: None,
-                            workspace_inode: None,
+                            root: root.clone(),
+                            session_root: None,
+                            root_inode: None,
                             policy: Policy::default(),
                             pin: "pin".into(),
                             runtime_id: "runtime".into(),
@@ -443,9 +445,9 @@ mod tests {
         };
         let key = Key {
             home: home.clone(),
-            workspace: workspace.clone(),
-            workspace_id: None,
-            workspace_inode: None,
+            root: workspace.clone(),
+            session_root: None,
+            root_inode: None,
             policy: policy.clone(),
             pin: String::new(),
             runtime_id: String::new(),

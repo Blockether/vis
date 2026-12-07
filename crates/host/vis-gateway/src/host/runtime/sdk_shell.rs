@@ -411,8 +411,8 @@ mod native {
             None => grant.live,
         };
         if !current
-            .and_then(|facts| facts.workspace)
-            .is_some_and(|row| Path::new(&row.root) == workspace)
+            .and_then(|facts| facts.root)
+            .is_some_and(|root| Path::new(&root) == workspace)
         {
             return Err(confinement());
         }

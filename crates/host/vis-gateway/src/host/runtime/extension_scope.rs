@@ -278,7 +278,7 @@ impl Installed {
                 .settings_read(SettingOwner::Session(sid.into()))
                 .await?;
             let sources = ConfigSources::from_saved(settings.get(vis_config::SESSION_SOURCES));
-            let root = facts.workspace.as_ref().map(|w| PathBuf::from(&w.root));
+            let root = facts.root.as_ref().map(PathBuf::from);
             if let Ok(catalog) = self
                 .extension_scope(sid, root.clone(), sources, package)
                 .await

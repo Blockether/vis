@@ -185,7 +185,7 @@ impl Installed {
             return Err(ApiError::new(400, "invalid-audience", &message).public(message));
         }
         let sources = self.prompt_sources(&facts).await?;
-        let root = facts.workspace.as_ref().map(|w| Path::new(&w.root));
+        let root = facts.root.as_deref().map(Path::new);
         let catalog = packages
             .iter()
             .find(|p| p.descriptor().id == requested)
@@ -276,7 +276,7 @@ impl Installed {
         let id = &facts.session.id;
         let snapshot = self.store.session_context(id.clone()).await?;
         let mut paths = self.configuration.paths.clone();
-        paths.root = facts.workspace.as_ref().map(|w| w.root.clone());
+        paths.root = facts.root.clone();
         let configured = Config::read(self.configuration.files.clone(), paths.clone(), sources)
             .await
             .ok()

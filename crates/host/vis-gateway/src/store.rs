@@ -72,12 +72,12 @@ fn finish_fork(
     id: &str,
     through: &str,
     runtime: &str,
-    workspace: &db::NewWorkspace,
+    root: &str,
 ) -> db::Result<String> {
     use crate::host::runtime::checkpoint::{ForkState, fork_state};
     let mut staged: Option<ForkState> = None;
     let created =
-        w.db.session_fork_with_state(id, through, workspace, &mut |dest, turns, whole| {
+        w.db.session_fork_with_state(id, through, root, &mut |dest, turns, whole| {
             drop(staged.take());
             staged = Some(fork_state(&w.home, id, dest, runtime, turns, whole)?);
             Ok(())
@@ -101,10 +101,10 @@ fn finish_fork(
     id: &str,
     through: &str,
     _runtime: &str,
-    workspace: &db::NewWorkspace,
+    root: &str,
 ) -> db::Result<String> {
     check_fork_state(&w.home, id)?;
-    w.db.session_fork_with_state(id, through, workspace, &mut |_, _, _| Ok(()))?
+    w.db.session_fork_with_state(id, through, root, &mut |_, _, _| Ok(()))?
         .ok_or(db::Error::Invalid("Missing forked session."))
 }
 
@@ -395,16 +395,27 @@ macro_rules! copy_record {
     };
 }
 
+/// The directory of the gateway process, for a session without a root.
+fn current_dir() -> String {
+    std::env::current_dir().map_or_else(|_| ".".into(), |path| path.to_string_lossy().into_owned())
+}
+
 fn project(p: db::Project) -> Project {
-    copy_record!(p => Project {id,owner_id,name,color,position,created_at,archived_at,workspace_root,session_count})
+    Project {
+        id: p.id,
+        owner_id: p.owner_id,
+        name: p.name,
+        color: p.color,
+        position: p.position,
+        created_at: p.created_at,
+        archived_at: p.archived_at,
+        workspace_root: p.root,
+        session_count: p.session_count,
+    }
 }
 
 fn group(g: db::SessionGroup) -> Group {
     copy_record!(g => Group {id,project_id,name,color,active_at,created_at,archived_at,session_count})
-}
-
-fn workspace(w: db::Workspace) -> Workspace {
-    copy_record!(w => Workspace {id,root,repo_id,state,label})
 }
 
 fn scope(page: db::SessionPageFacts, is_claimed: bool) -> db::Result<SessionFacts> {
@@ -441,7 +452,8 @@ fn scope(page: db::SessionPageFacts, is_claimed: bool) -> db::Result<SessionFact
         was_failed: false,
         was_interrupted: false,
         session,
-        workspace: page.workspace.map(workspace),
+        root: page.root,
+        root_id: page.root_id,
         is_claimed,
         is_routing_locked: page.is_routing_locked,
     })
@@ -698,7 +710,7 @@ impl Store for NativeStore {
             }
             let input = db::NewProject {
                 owner_id: owner,
-                workspace_root: Some(root),
+                root: Some(root),
                 name,
                 ..Default::default()
             };
@@ -707,7 +719,7 @@ impl Store for NativeStore {
                 Err(error) => {
                     w.db.project_get_by_root(
                         input.owner_id.as_deref(),
-                        input.workspace_root.as_deref().unwrap_or_default(),
+                        input.root.as_deref().unwrap_or_default(),
                     )?
                     .map(project)
                     .ok_or(error)
@@ -721,7 +733,7 @@ impl Store for NativeStore {
                 name: input.name,
                 owner_id: input.owner_id,
                 color: input.color,
-                workspace_root: input.workspace_root,
+                root: input.workspace_root,
                 ..Default::default()
             })
             .map(project)
@@ -729,10 +741,6 @@ impl Store for NativeStore {
     }
     fn project_patch(&self, id: String, patch: ProjectPatch) -> StoreFuture<'_, Option<Project>> {
         self.call(move |w| {
-            let repo_id = patch
-                .workspace_root
-                .as_ref()
-                .map(|root| vis_codec::etag::sha256_hex(root.as_bytes()));
             Ok(w.db
                 .project_update(
                     &id,
@@ -741,8 +749,7 @@ impl Store for NativeStore {
                         color: patch.color,
                         position: patch.position,
                         archived: patch.archived,
-                        workspace_root: patch.workspace_root.map(Some),
-                        repo_id,
+                        root: patch.workspace_root.map(Some),
                     },
                 )?
                 .map(project))
@@ -960,21 +967,8 @@ impl Store for NativeStore {
             }
             let source =
                 session(&w.db, &id)?.ok_or(db::Error::Invalid("Missing source session."))?;
-            let (root, repo_id) = source.workspace.map_or_else(
-                || {
-                    let root = std::env::current_dir()
-                        .map_or_else(|_| ".".into(), |path| path.to_string_lossy().into_owned());
-                    let repo_id = vis_codec::etag::sha256_hex(root.as_bytes());
-                    (root, repo_id)
-                },
-                |w| (w.root, w.repo_id),
-            );
-            let workspace = db::NewWorkspace {
-                root,
-                repo_id,
-                ..Default::default()
-            };
-            let created = finish_fork(w, &id, &through, &source.session.runtime_id, &workspace)?;
+            let root = source.root.unwrap_or_else(current_dir);
+            let created = finish_fork(w, &id, &through, &source.session.runtime_id, &root)?;
             let facts =
                 session(&w.db, &created)?.ok_or(db::Error::Invalid("Missing forked session."))?;
             Ok(ForkOutcome::Created(Box::new(facts)))
@@ -994,27 +988,12 @@ impl Store for NativeStore {
             }
             let root = input.root.or_else(|| {
                 let group = w.db.group_get(input.group_id.as_deref()?).ok()??;
-                w.db.project_get(&group.project_id).ok()??.workspace_root
+                w.db.project_get(&group.project_id).ok()??.root
             });
-            let should_file =
-                input.group_id.is_none() && (root.is_some() || input.workspace_id.is_some());
-            let workspace_id = if let Some(id) = input.workspace_id {
-                id
-            } else {
-                let root = root.unwrap_or_else(|| {
-                    std::env::current_dir()
-                        .map_or_else(|_| ".".into(), |path| path.to_string_lossy().into_owned())
-                });
-                let repo_id = vis_codec::etag::sha256_hex(root.as_bytes());
-                w.db.workspace_insert(&db::NewWorkspace {
-                    root,
-                    repo_id,
-                    ..Default::default()
-                })?
-                .id
-            };
+            let should_file = input.group_id.is_none() && root.is_some();
+            let root = root.unwrap_or_else(current_dir);
             let id = w.db.session_create(&db::NewSession {
-                workspace_id: workspace_id.clone(),
+                root: root.clone(),
                 title: input.title,
                 channel: input.channel,
                 runtime_id: input.runtime_id,
@@ -1039,10 +1018,7 @@ impl Store for NativeStore {
             if let Some(gid) = input.group_id {
                 w.db.session_set_group(&id, Some(&gid))?;
             }
-            if should_file
-                && let Some(root) = w.db.workspace_get(&workspace_id)?.map(|w| w.root)
-                && std::path::Path::new(&root).is_dir()
-            {
+            if should_file && std::path::Path::new(&root).is_dir() {
                 let owner = Some("local");
                 let project = match w.db.project_get_by_root(owner, &root)? {
                     Some(found) => found,
@@ -1053,7 +1029,7 @@ impl Store for NativeStore {
                             .find(|s| !s.is_empty())
                             .unwrap_or("/")
                             .into(),
-                        workspace_root: Some(root),
+                        root: Some(root),
                         ..Default::default()
                     })?,
                 };

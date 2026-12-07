@@ -312,8 +312,8 @@ async fn turn_limits(
     facts: &SessionFacts,
 ) -> vis_engine::limits::TurnLimits {
     let mut paths = configuration.paths.clone();
-    if let Some(workspace) = &facts.workspace {
-        paths.root = Some(workspace.root.clone());
+    if let Some(root) = &facts.root {
+        paths.root = Some(root.clone());
     }
     vis_config::Config::read(
         configuration.files.clone(),

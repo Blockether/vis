@@ -3,7 +3,7 @@ use crate::{
     Error, Result, SqliteStore, new_id, now_ms, one, rows, sessions::latest_state,
     turns::latest_turn,
 };
-use rusqlite::{Connection, params, params_from_iter, types::Value as Sql};
+use rusqlite::{Connection, params_from_iter, types::Value as Sql};
 use std::collections::BTreeMap;
 use vis_codec::storage::StoredValue as S;
 
@@ -84,7 +84,7 @@ impl SqliteStore {
             }
             let soul = one_row(db,"SELECT * FROM session_soul WHERE id=?1",sid)?;
             let mut state = one_row(db,"SELECT * FROM session_state WHERE id=?1",&state_id)?;
-            for k in ["prompt_cache_state","prompt_cache_expires_at","workspace_id"] { state.remove(k); }
+            for k in ["prompt_cache_state","prompt_cache_expires_at","root_id"] { state.remove(k); }
             let settings = row_map(db,"SELECT setting_id,value FROM session_setting WHERE owner_id=?1 ORDER BY setting_id",sid)?;
             let ids = rows(db,"SELECT q.id FROM session_turn_soul q JOIN session_state s ON q.session_state_id=s.id WHERE s.session_soul_id=?1 ORDER BY s.version,q.position",[sid],|r| r.get::<_,String>(0))?;
             let mut turns = Vec::new();
@@ -167,7 +167,7 @@ impl SqliteStore {
                 return Ok((id,false));
             }
             let now = now_ms();
-            let (sid, state_id, workspace) = (new_id(db)?,new_id(db)?,new_id(db)?);
+            let (sid, state_id) = (new_id(db)?,new_id(db)?);
             let mut imported = serde_json::json!({"session_id":plan.original});
             if input.is_atif {
                 imported["atif_sha256"] = serde_json::json!(input.sha256);
@@ -184,12 +184,12 @@ impl SqliteStore {
             set(&mut target_soul,&[("id",s(&sid)),("claimed_at",S::Integer(now)),("owner_id",s("local")),("imported_from",s(&imported.to_string()))]);
             if let Some((id,project)) = group { set(&mut target_soul,&[("group_id",s(id)),("project_id",s(&project)),("project_position",S::Integer(position))]); }
             insert(db,"session_soul",target_soul)?;
-            db.execute("INSERT INTO workspace (id,repo_id,root,created_at) VALUES (?1,?2,?3,?4)",params![workspace,vis_codec::etag::sha256_hex(input.root.as_bytes()),input.root,now])?;
+            let root_id = crate::roots::insert_root(db, &input.root)?;
             let mut target_state = plan.state();
             if input.is_atif {
                 target_state.entry("llm_root_model".into()).or_insert_with(|| s(""));
             }
-            set(&mut target_state,&[("id",s(&state_id)),("session_soul_id",s(&sid)),("workspace_id",s(&workspace)),("version",S::Integer(0))]);
+            set(&mut target_state,&[("id",s(&state_id)),("session_soul_id",s(&sid)),("root_id",s(&root_id)),("version",S::Integer(0))]);
             insert(db,"session_state",target_state)?;
             plan.turns(&state_id, || new_id(db), |table, row| insert(db, table, row))?;
             // Restored history does not set permissions or imported executable settings.

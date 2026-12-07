@@ -9,10 +9,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
-use crate::schema::{schema, turn_stats_upgrade};
+use crate::schema::{roots_upgrade, schema, turn_stats_upgrade};
 use crate::sql::{EMPTY, GENERATION_READ, GENERATION_TABLE, GENERATION_WRITE};
-/// The native store generation. Generation 29 keeps no log rows: the routing trace is a log file.
-pub const GENERATION: i64 = 29;
+/// The native store generation. Generation 30 keeps one session_root row per state, not a workspace.
+pub const GENERATION: i64 = 30;
 // The vendored `schema.sql` must be the generation that this store writes.
 const _: () = assert!(crate::sql::GENERATION == GENERATION);
 static NEXT_POOL: AtomicU64 = AtomicU64::new(1);
@@ -326,23 +326,26 @@ fn install(conn: &mut Connection, logs: Option<&Path>) -> Result<bool> {
             tx.execute(GENERATION_WRITE, (GENERATION, now_ms()))?;
         } else {
             let table = rows(tx, GENERATION_TABLE, [], |r| r.get::<_, i64>(0))?;
-            let mut stored = if table.is_empty() {
+            let stored = if table.is_empty() {
                 0
             } else {
                 one(tx, GENERATION_READ, [], |r| r.get::<_, Option<i64>>(0))?
                     .flatten()
                     .unwrap_or(0)
             };
-            if stored == crate::sql::UPGRADES_FROM {
-                // Like Vis: upgrade a generation-27 store in place.
-                tx.execute_batch(&turn_stats_upgrade()?)?;
-                stored = crate::sql::ROUTING_LOG_FROM;
+            if !(crate::sql::UPGRADES_FROM..=GENERATION).contains(&stored) {
+                return Err(SchemaError::mismatch(Some(stored)));
             }
-            if stored == crate::sql::ROUTING_LOG_FROM {
+            // Upgrade an older store in place, one generation after the other.
+            if stored == crate::sql::UPGRADES_FROM {
+                tx.execute_batch(&turn_stats_upgrade()?)?;
+            }
+            if stored <= crate::sql::ROUTING_LOG_FROM {
                 move_routing_log(tx, logs)?;
                 moved = true;
-            } else if stored != GENERATION {
-                return Err(SchemaError::mismatch(Some(stored)));
+            }
+            if stored <= crate::sql::ROOTS_FROM {
+                tx.execute_batch(&roots_upgrade()?)?;
             }
             // Release 1.0.0 saved child turns as leader turns of a finished task.
             crate::agents::repair_child_turn_ids(tx)?;
@@ -373,7 +376,7 @@ fn move_routing_log(tx: &Connection, logs: Option<&Path>) -> Result<()> {
     tx.execute_batch(crate::sql::ROUTING_LOG_DROP)?;
     tx.execute(
         "UPDATE vis_schema SET generation=?1,updated_at=?2 WHERE id=1",
-        (GENERATION, now_ms()),
+        (crate::sql::ROUTING_LOG_FROM + 1, now_ms()),
     )?;
     Ok(())
 }

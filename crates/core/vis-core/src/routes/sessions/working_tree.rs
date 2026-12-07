@@ -84,7 +84,7 @@ pub(super) fn root<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFu
         let root = g
             .services()
             .sessions
-            .resolve_root(facts.workspace.map(|w| w.root), path.into())
+            .resolve_root(facts.root, path.into())
             .await?;
         let id = facts.session.id;
         let next = g
@@ -93,10 +93,7 @@ pub(super) fn root<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFu
             .session_change_root(id.clone(), root)
             .await?;
         g.services().sessions.release_session(id).await;
-        answer(
-            200,
-            json!({"workspace":stored_workspace(next.as_ref().and_then(|f| f.workspace.as_ref()))}),
-        )
+        answer(200, json!({"workspace":stored_workspace(next.as_ref())}))
     })
 }
 
@@ -108,15 +105,11 @@ async fn facts(g: &Gateway, id: &str) -> Result<Option<SessionFacts>, ApiError> 
 }
 
 fn root_of(facts: &Option<SessionFacts>) -> Result<String, ApiError> {
-    facts
-        .as_ref()
-        .and_then(|f| f.workspace.as_ref())
-        .map(|w| w.root.clone())
-        .ok_or_else(|| {
-            ApiError::new(
-                409,
-                "workspace-unavailable",
-                "Session workspace is unavailable.",
-            )
-        })
+    facts.as_ref().and_then(|f| f.root.clone()).ok_or_else(|| {
+        ApiError::new(
+            409,
+            "workspace-unavailable",
+            "Session workspace is unavailable.",
+        )
+    })
 }

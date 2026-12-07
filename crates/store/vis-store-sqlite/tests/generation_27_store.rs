@@ -1,7 +1,7 @@
 //! A store of generation 27, written by an earlier Vis version, must open and upgrade in place.
 //!
 //! The fixture is compressed with zstd. It has two sessions with turns, an empty session, a
-//! Council turn and an in-flight retry. Vis writes generation 29.
+//! Council turn and an in-flight retry. Vis upgrades it to generation 28, 29 and 30.
 
 use rusqlite::Connection;
 use serde_json::json;
@@ -45,6 +45,40 @@ fn rows(conn: &Connection, sql: &str) -> Vec<String> {
                 row.push(format!("{:?}", r.get_ref(i)?));
             }
             Ok(row.join("|"))
+        })
+        .unwrap()
+        .map(|row| row.unwrap())
+        .collect();
+    out.sort();
+    out
+}
+
+/// The schema without SQL comments, quotes and layout. An in-place upgrade keeps
+/// the comments of an old table text and quotes a renamed name.
+fn schema(conn: &Connection) -> Vec<String> {
+    let mut stmt = conn
+        .prepare("SELECT type, name, tbl_name, coalesce(sql, '') FROM sqlite_schema WHERE name <> 'sqlite_sequence'")
+        .unwrap();
+    let mut out: Vec<String> = stmt
+        .query_map([], |r| {
+            let sql: String = r.get(3)?;
+            let text = sql
+                .lines()
+                .map(|line| line.split("--").next().unwrap_or_default())
+                .collect::<Vec<_>>()
+                .join(" ")
+                .replace('"', "");
+            let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            let sql = words
+                .replace("( ", "(")
+                .replace(" )", ")")
+                .replace(" ,", ",");
+            Ok(format!(
+                "{}|{}|{}|{sql}",
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?
+            ))
         })
         .unwrap()
         .map(|row| row.unwrap())
@@ -104,6 +138,22 @@ fn table_rows(conn: &Connection) -> BTreeMap<String, Vec<String>> {
         .collect()
 }
 
+/// The rows of generation 27 as generation 30 keeps them: the workspace rows
+/// become session roots with only their ID, root and time.
+fn as_generation_30(
+    mut tables: BTreeMap<String, Vec<String>>,
+    conn: &Connection,
+) -> BTreeMap<String, Vec<String>> {
+    tables.remove("repo_focus");
+    if tables.remove("workspace").is_some() {
+        tables.insert(
+            "session_root".into(),
+            rows(conn, "SELECT id, root, created_at FROM workspace"),
+        );
+    }
+    tables
+}
+
 fn generation(conn: &Connection) -> i64 {
     conn.query_row("SELECT generation FROM vis_schema WHERE id = 1", [], |r| {
         r.get(0)
@@ -120,7 +170,7 @@ fn upgrades_a_generation_27_store_and_keeps_every_row() {
         let old_stats = stats(&conn);
         assert_eq!(old_stats.len(), 2);
         assert_eq!(old_stats, full_stats(&conn));
-        let mut before = table_rows(&conn);
+        let mut before = as_generation_30(table_rows(&conn), &conn);
         // Generation 29 has no log table. Its rows go to log files.
         assert_eq!(before.remove("llm_routing_event"), Some(vec![]));
         (before, old_stats)
@@ -130,7 +180,7 @@ fn upgrades_a_generation_27_store_and_keeps_every_row() {
         store.close();
     }
     let conn = raw(&temp.0);
-    assert_eq!(generation(&conn), 29);
+    assert_eq!(generation(&conn), 30);
     assert_eq!(table_rows(&conn), before);
     assert_eq!(stats(&conn), old_stats);
     assert!(rows(&conn, "PRAGMA foreign_key_check").is_empty());
@@ -219,10 +269,9 @@ fn a_new_store_has_the_schema_of_an_upgraded_generation_27_store() {
         let mut store = SqliteStore::open(dir).unwrap();
         store.close();
     }
-    let sql = "SELECT type, name, tbl_name, sql FROM sqlite_schema WHERE name <> 'sqlite_sequence'";
     let (old, new) = (raw(&old.0), raw(&new.0));
-    assert_eq!(rows(&old, sql), rows(&new, sql));
-    assert_eq!(generation(&new), 29);
+    assert_eq!(schema(&old), schema(&new));
+    assert_eq!(generation(&new), 30);
 }
 
 const TRACE: &str = r#"{"event/type":"llm.routing/provider-retry","provider":"p","status":429,"error":"Too many requests"}"#;
@@ -255,7 +304,7 @@ fn upgrade_moves_the_routing_trace_to_log_files_and_keeps_session_data() {
     let logs = temp.0.join("logs");
     let before = {
         let conn = raw(&temp.0);
-        let mut before = table_rows(&conn);
+        let mut before = as_generation_30(table_rows(&conn), &conn);
         assert_eq!(before.remove("llm_routing_event").unwrap().len(), 3);
         before
     };
@@ -263,7 +312,7 @@ fn upgrade_moves_the_routing_trace_to_log_files_and_keeps_session_data() {
     let main = store.session_turn_stats("main").unwrap().unwrap();
     store.close();
     let conn = raw(&temp.0);
-    assert_eq!(generation(&conn), 29);
+    assert_eq!(generation(&conn), 30);
     assert_eq!(table_rows(&conn), before);
     assert!(
         rows(

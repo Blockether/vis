@@ -3,15 +3,8 @@ use vis_codec::storage::StoredValue;
 use vis_store_sqlite::*;
 
 fn session(db: &SqliteStore) -> String {
-    let ws = db
-        .workspace_insert(&NewWorkspace {
-            repo_id: "repo".into(),
-            root: "/work".into(),
-            ..Default::default()
-        })
-        .unwrap();
     db.session_create(&NewSession {
-        workspace_id: ws.id,
+        root: "/work".into(),
         ..Default::default()
     })
     .unwrap()

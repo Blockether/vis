@@ -114,19 +114,12 @@ fn session(
                 .canonicalize()?
                 .to_string_lossy()
                 .into_owned();
-            let workspace = store
-                .workspace_insert(&db::NewWorkspace {
-                    repo_id: root.clone(),
-                    root,
-                    ..Default::default()
-                })
-                .map_err(io::Error::other)?;
             let title = args.value("title");
             let state = store
                 .session_fork(
                     id,
                     &db::ForkSession {
-                        workspace_id: workspace.id,
+                        root,
                         title: title.filter(|s| !s.trim().is_empty()).map(str::to_owned),
                         ..Default::default()
                     },
@@ -251,9 +244,9 @@ fn show(store: &db::SqliteStore, s: &db::Session) -> db::Result<String> {
         }
     }
     if let Some(state) = states.last()
-        && let Some(ws) = store.workspace_for_session(&state.state_id)?
+        && let Some(root) = store.state_root(&state.state_id)?
     {
-        let _ = writeln!(text, "  Root:         {}", ws.root);
+        let _ = writeln!(text, "  Root:         {root}");
     }
     if !states.is_empty() {
         text.push_str("\n  States\n");
@@ -361,7 +354,7 @@ fn projects(
                 vec![
                     p.id,
                     p.name,
-                    p.workspace_root.unwrap_or_else(|| "-".into()),
+                    p.root.unwrap_or_else(|| "-".into()),
                     p.session_count.to_string(),
                     if p.archived_at.is_some() {
                         "archived".into()

@@ -191,7 +191,7 @@ fn target<'a>(g: &'a Gateway, scope: &'a str, id: Option<&'a str>) -> ApiFuture<
                     None
                 }
                 .ok_or_else(absent)?;
-                result.root = found.workspace.map(|w| w.root);
+                result.root = found.root;
                 project = if let Some(pid) = found.session.project_id {
                     store.project_get(pid).await?
                 } else if let Some(root) = &result.root {

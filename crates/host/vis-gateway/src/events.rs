@@ -792,8 +792,8 @@ impl Events for NativeEvents {
     fn created(&self, facts: &SessionFacts) {
         self.hub.ensure_session(&facts.session.id, 0);
         let mut fields = Fields::new();
-        if let Some(w) = &facts.workspace {
-            fields.insert("root".into(), json!(w.root));
+        if let Some(root) = &facts.root {
+            fields.insert("root".into(), json!(root));
         }
         for (key, value) in [
             ("project_id", &facts.session.project_id),

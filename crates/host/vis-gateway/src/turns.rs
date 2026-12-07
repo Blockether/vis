@@ -579,7 +579,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                     selected_route: execution.route,
                     source_key: execution.source_key,
                     display_language: execution.language,
-                    workspace_root: facts.workspace.as_ref().map(|w| w.root.clone()),
+                    workspace_root: facts.root.clone(),
                     leader_id: child
                         .as_ref()
                         .and_then(|row| row["leader_id"].as_str().map(str::to_owned))
@@ -1164,7 +1164,7 @@ impl NativeTurns {
             query,
         } = call;
         let sid = session.session.id.clone();
-        let root = session.workspace.as_ref().map(|w| w.root.clone());
+        let root = session.root.clone();
         let state = self.session(&sid);
         let mut slot = Session::lock_for(&state, op).await;
         if !slot.loaded {

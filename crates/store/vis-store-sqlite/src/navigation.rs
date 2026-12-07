@@ -32,7 +32,7 @@ pub struct Project {
     pub position: i64,
     pub created_at: i64,
     pub archived_at: Option<i64>,
-    pub workspace_root: Option<String>,
+    pub root: Option<String>,
     pub session_count: i64,
 }
 
@@ -42,7 +42,7 @@ pub struct NewProject {
     pub name: String,
     pub color: Option<String>,
     pub position: Option<i64>,
-    pub workspace_root: Option<String>,
+    pub root: Option<String>,
 }
 
 /// Skip an absent patch field when the patch is written.
@@ -64,8 +64,7 @@ pub struct ProjectPatch {
     pub position: Option<i64>,
     pub archived: Option<bool>,
     #[serde(default, deserialize_with = "nullable", skip_serializing_if = "none")]
-    pub workspace_root: Option<Option<String>>,
-    pub repo_id: Option<String>,
+    pub root: Option<Option<String>>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -96,7 +95,7 @@ fn project(r: &Row<'_>) -> rusqlite::Result<Project> {
         position: r.get("position")?,
         created_at: r.get("created_at")?,
         archived_at: r.get("archived_at")?,
-        workspace_root: r.get("workspace_root")?,
+        root: r.get("root")?,
         session_count: r.get("session_count")?,
     })
 }
@@ -165,10 +164,7 @@ impl SqliteStore {
 
     pub fn project_create(&self, input: &NewProject) -> Result<Project> {
         valid(&input.name, "persistance/invalid-project-name")?;
-        let root = input
-            .workspace_root
-            .as_deref()
-            .filter(|s| !s.trim().is_empty());
+        let root = input.root.as_deref().filter(|s| !s.trim().is_empty());
         self.write(|db| {
             let id = new_id(db)?;
             db.execute(
@@ -195,7 +191,7 @@ impl SqliteStore {
             && input.color.is_none()
             && input.position.is_none()
             && input.archived.is_none()
-            && input.workspace_root.is_none()
+            && input.root.is_none()
         {
             return Ok(None);
         }
@@ -204,10 +200,10 @@ impl SqliteStore {
             let now=now_ms();
             db.execute("UPDATE project SET name=coalesce(?2,name),color=CASE WHEN ?3 THEN ?4 ELSE color END,
                 position=coalesce(?5,position),archived_at=CASE WHEN ?6 IS NULL THEN archived_at WHEN ?6 THEN ?7 END,
-                workspace_root=CASE WHEN ?8 THEN ?9 ELSE workspace_root END WHERE id=?1",
-                params![id,input.name,input.color.is_some(),input.color.as_ref().and_then(Option::as_ref),input.position,input.archived,now,input.workspace_root.is_some(),input.workspace_root.as_ref().and_then(Option::as_ref)])?;
-            if let (Some(from),Some(Some(to)))=(&before.workspace_root,&input.workspace_root) && from!=to {
-                db.execute("UPDATE workspace SET root=?2,repo_id=coalesce(?3,repo_id) WHERE root=?1",params![from,to,input.repo_id])?;
+                root=CASE WHEN ?8 THEN ?9 ELSE root END WHERE id=?1",
+                params![id,input.name,input.color.is_some(),input.color.as_ref().and_then(Option::as_ref),input.position,input.archived,now,input.root.is_some(),input.root.as_ref().and_then(Option::as_ref)])?;
+            if let (Some(from),Some(Some(to)))=(&before.root,&input.root) && from!=to {
+                db.execute("UPDATE session_root SET root=?2 WHERE root=?1",params![from,to])?;
                 db.execute("DELETE FROM automation WHERE owner_root=?2 AND (owner_extension,owner_key) IN (SELECT owner_extension,owner_key FROM automation WHERE owner_root=?1)",params![from,to])?;
                 db.execute("UPDATE automation SET owner_root=?2, definition=json_set(definition,'$.target.root',?2),updated_at=max(?3,updated_at+1) WHERE owner_root=?1",params![from,to,now])?;
             }
@@ -219,7 +215,7 @@ impl SqliteStore {
         self.write(|db| {
             let project = get_project(db, id)?;
             let n = db.execute("DELETE FROM project WHERE id=?1", [id])?;
-            if let Some(root) = project.and_then(|p| p.workspace_root) {
+            if let Some(root) = project.and_then(|p| p.root) {
                 db.execute("DELETE FROM automation WHERE owner_root=?1", [root])?;
             }
             Ok(n != 0)

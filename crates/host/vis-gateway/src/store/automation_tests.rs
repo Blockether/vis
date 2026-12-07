@@ -468,14 +468,9 @@ async fn callback_link_commits_once_and_recovery_only_settles_terminal_turns() {
             };
             let mut links = Vec::new();
             for (id, done) in [("completed", true), ("unfinished", false)] {
-                let workspace = w.db.workspace_insert(&db::NewWorkspace {
-                    repo_id: "fixture".into(),
-                    root: format!("/fixture/{id}"),
-                    ..Default::default()
-                })?;
                 let sid =
                     w.db.session_create(&db::NewSession {
-                        workspace_id: workspace.id.clone(),
+                        root: format!("/fixture/{id}"),
                         ..Default::default()
                     })
                     .expect("create the session");

@@ -123,7 +123,7 @@ impl Installed {
         if let Some(attempt) = claim.attempt_id {
             let call = AutomationCall {
                 owner: owner.clone(),
-                root: facts.workspace.as_ref().map(|w| PathBuf::from(&w.root)),
+                root: facts.root.as_ref().map(PathBuf::from),
                 sources: ConfigSources::from_saved(settings.get(vis_config::SESSION_SOURCES)),
                 id,
                 payload,

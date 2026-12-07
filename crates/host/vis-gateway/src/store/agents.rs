@@ -42,7 +42,6 @@ pub(super) fn create(store: &NativeStore, input: NewAgent) -> StoreFuture<'_, Va
         let input = db::AgentCreate {
             id: input.id,
             state_id: input.state_id,
-            workspace_id: input.workspace_id,
             parent: input.parent,
             turn: input.turn,
             task: input.task,

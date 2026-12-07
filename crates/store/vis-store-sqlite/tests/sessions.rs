@@ -2,21 +2,10 @@ use serde_json::json;
 use std::collections::BTreeMap;
 use vis_store_sqlite::*;
 
-fn workspace(store: &SqliteStore) -> String {
-    store
-        .workspace_insert(&NewWorkspace {
-            repo_id: "repo".into(),
-            root: "/work".into(),
-            ..Default::default()
-        })
-        .unwrap()
-        .id
-}
-
 fn session(store: &SqliteStore, channel: &str, claimed: bool) -> String {
     store
         .session_create(&NewSession {
-            workspace_id: workspace(store),
+            root: "/work".into(),
             channel: Some(channel.into()),
             title: Some("Original".into()),
             claimed: Some(claimed),
@@ -30,7 +19,7 @@ fn runtime_pin_changes_only_from_the_reviewed_source() {
     let store = SqliteStore::memory().unwrap();
     let id = store
         .session_create(&NewSession {
-            workspace_id: workspace(&store),
+            root: "/work".into(),
             runtime_artifact_digest: Some("old".into()),
             ..Default::default()
         })
@@ -76,7 +65,7 @@ fn session_identity_listing_and_state_forks() {
         .session_fork(
             &sid,
             &ForkSession {
-                workspace_id: workspace(&store),
+                root: "/work".into(),
                 model: Some("gpt-4o".into()),
                 ..Default::default()
             },
@@ -91,7 +80,7 @@ fn session_identity_listing_and_state_forks() {
     assert_eq!(states[1].version, 1);
     assert_eq!(states[1].model, "gpt-4o");
     assert_eq!(store.session_list(Some("api")).unwrap()[0].fork_count, 1);
-    assert_eq!(store.session_workspace_roots().unwrap()[&sid], "/work");
+    assert_eq!(store.session_roots().unwrap()[&sid], "/work");
 }
 
 #[test]
@@ -100,7 +89,7 @@ fn membership_reversal_group_adoption_and_unfile() {
     let p = store
         .project_create(&NewProject {
             name: "One".into(),
-            workspace_root: Some("/work".into()),
+            root: Some("/work".into()),
             ..Default::default()
         })
         .unwrap();

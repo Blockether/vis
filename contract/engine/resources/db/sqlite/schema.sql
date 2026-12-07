@@ -13,9 +13,15 @@ INSERT INTO owner (id, name, created_at) VALUES ('local', 'local', 0);
 -- =============================================================================
 -- project — the CROSS-CHANNEL "what belongs together" axis. A project OWNS its
 -- member sessions (the TUI calls them TABS), ordered by
--- session_soul.project_position. `workspace_root` binds a project to a
--- directory so "workspace = project = tab set". No channel column: every
--- channel sees the same projects.
+-- session_soul.project_position. `root` binds a project to a directory: the
+-- sessions with that session root belong to the project. No channel column:
+-- every channel sees the same projects.
+--
+-- `root` is the canonical absolute path of the directory. NULL = a LOOSE
+-- project (made with the move-to-project picker), not tied to a directory. It
+-- is the same directory as `session_root.root`. Callers store a canonical,
+-- case-normalized path, so a directory never splits into two projects. The
+-- CHECK forbids a blank binding that poses as "bound".
 -- =============================================================================
 CREATE TABLE project (
   id             TEXT PRIMARY KEY NOT NULL,
@@ -25,24 +31,17 @@ CREATE TABLE project (
   position       INTEGER NOT NULL DEFAULT 0,  -- manual ordering
   created_at     INTEGER NOT NULL,
   archived_at    INTEGER,                     -- soft-hide without deleting
-
-  -- Canonical absolute path of the workspace root this project is bound to.
-  -- NULL = a LOOSE project (hand-created via the move-to-project picker), not
-  -- tied to a directory. It is the same directory as `workspace.root`, named
-  -- `workspace_root` so the two `root`s one join apart never collide. Callers store a
-  -- java.io.File/getCanonicalPath (case-normalized so a dir never fragments
-  -- into two projects). The CHECK forbids a blank binding posing as "bound".
-  workspace_root TEXT CHECK (workspace_root IS NULL OR trim(workspace_root) <> '')
+  root           TEXT CHECK (root IS NULL OR trim(root) <> '')
 );
 
 CREATE INDEX idx_project_owner
   ON project(owner_id, position, created_at);
 
--- One project per (owner, workspace_root): partial-unique makes get-or-create
+-- One project per (owner, root): partial-unique makes get-or-create
 -- race-safe (a losing concurrent insert fails and the caller re-reads).
-CREATE UNIQUE INDEX idx_project_owner_workspace_root
-  ON project(owner_id, workspace_root)
-  WHERE workspace_root IS NOT NULL;
+CREATE UNIQUE INDEX idx_project_owner_root
+  ON project(owner_id, root)
+  WHERE root IS NOT NULL;
 
 -- =============================================================================
 -- session_group — the human's own division of ONE project's sessions. A project
@@ -310,39 +309,17 @@ CREATE TABLE session_read_mark (
 CREATE INDEX idx_session_read_mark_session ON session_read_mark(session_id);
 
 -- =============================================================================
--- workspace — the directory a session works in. One row = one
--- session-binding (1:1).
+-- session_root — the directory a session state works in. One row = one
+-- session state (1:1). A root change adds a row; the older rows stay.
 -- =============================================================================
-CREATE TABLE workspace (
+CREATE TABLE session_root (
   id                   TEXT PRIMARY KEY NOT NULL,
-  repo_id              TEXT NOT NULL,
   root                 TEXT NOT NULL,     -- the real cwd of the session
-
-  state                TEXT NOT NULL DEFAULT 'active'
-                       CHECK (state IN ('active', 'discarded')),
-
-  label                TEXT,              -- human label overriding session.title in the TUI strip
-  last_focused_at_ms   INTEGER,           -- last workspace/focus! (NULL -> created_at)
-
-  created_at           INTEGER NOT NULL,
-  discarded_at         INTEGER
-);
-
-CREATE INDEX idx_workspace_repo_state
-  ON workspace(repo_id, state);
-
--- =============================================================================
--- repo_focus — per-repo last-active workspace pointer.
--- =============================================================================
-CREATE TABLE repo_focus (
-  repo_id        TEXT PRIMARY KEY NOT NULL,
-  workspace_id   TEXT NOT NULL
-                 REFERENCES workspace(id) ON DELETE CASCADE,
-  updated_at_ms  INTEGER NOT NULL
+  created_at           INTEGER NOT NULL
 );
 
 -- =============================================================================
--- session_state — forkable mutable snapshot. Pinned 1:1 to a workspace.
+-- session_state — forkable mutable snapshot. Pinned 1:1 to a session root.
 -- =============================================================================
 CREATE TABLE session_state (
   id                    TEXT PRIMARY KEY NOT NULL,
@@ -350,8 +327,8 @@ CREATE TABLE session_state (
                         REFERENCES session_soul(id) ON DELETE CASCADE,
   parent_state_id       TEXT
                         REFERENCES session_state(id) ON DELETE CASCADE,
-  workspace_id          TEXT NOT NULL
-                        REFERENCES workspace(id) ON DELETE RESTRICT,
+  root_id               TEXT NOT NULL
+                        REFERENCES session_root(id) ON DELETE RESTRICT,
   title                 TEXT,
   version               INTEGER NOT NULL CHECK (version >= 0),
   llm_root_provider     TEXT,
@@ -363,9 +340,9 @@ CREATE TABLE session_state (
   UNIQUE (session_soul_id, version)
 );
 
--- Each workspace pins to exactly one session_state (1:1 invariant).
-CREATE UNIQUE INDEX uq_session_state_workspace
-  ON session_state(workspace_id);
+-- Each session root pins to exactly one session_state (1:1 invariant).
+CREATE UNIQUE INDEX uq_session_state_root
+  ON session_state(root_id);
 
 CREATE INDEX idx_session_state_prompt_cache_expiry
   ON session_state(prompt_cache_expires_at) WHERE prompt_cache_state IS NOT NULL;

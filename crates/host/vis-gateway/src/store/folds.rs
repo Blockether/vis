@@ -276,16 +276,9 @@ mod tests {
     #[test]
     fn folds_are_owned_by_the_running_version_and_keep_saved_history() {
         let db = db::SqliteStore::memory().unwrap();
-        let workspace = db
-            .workspace_insert(&db::NewWorkspace {
-                repo_id: "fold-fixture".into(),
-                root: "/fold-fixture".into(),
-                ..Default::default()
-            })
-            .unwrap();
         let sid = db
             .session_create(&db::NewSession {
-                workspace_id: workspace.id,
+                root: "/fold-fixture".into(),
                 ..Default::default()
             })
             .unwrap();

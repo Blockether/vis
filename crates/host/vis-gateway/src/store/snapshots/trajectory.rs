@@ -26,11 +26,7 @@ pub(super) fn run(
             .or_default()
             .push(agent);
     }
-    let mut scrub = redact::new(
-        home,
-        top.workspace.as_ref().map(|w| Path::new(&w.root)),
-        token,
-    );
+    let mut scrub = redact::new(home, top.root.as_deref().map(Path::new), token);
     let mut done = BTreeSet::new();
     let mut build = Builder {
         store,
@@ -70,7 +66,7 @@ impl Builder<'_> {
         }
         self.done.insert(sid.clone());
         if depth != 0
-            && let Some(root) = facts.workspace.as_ref().map(|w| Path::new(&w.root))
+            && let Some(root) = facts.root.as_deref().map(Path::new)
         {
             self.scrub
                 .include(redact::new(self.home, Some(root), String::new()));
@@ -110,7 +106,7 @@ impl Builder<'_> {
             self.store
                 .project_get(pid)
                 .map_err(map_err)?
-                .and_then(|p| p.workspace_root)
+                .and_then(|p| p.root)
         } else {
             None
         };

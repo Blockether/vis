@@ -48,7 +48,7 @@ fn creates_store_without_changing_old_file() {
             assert_eq!(
                 db.query_row("SELECT generation FROM vis_schema WHERE id=1", [], |r| r
                     .get::<_, i64>(0))?,
-                29
+                30
             );
             assert_eq!(
                 db.query_row("SELECT vis_text(NULL)", [], |r| r
@@ -87,7 +87,7 @@ fn refuses_alias_of_old_store() {
 fn refuses_schema_without_modifying_file() {
     for (generation, kind) in [
         (26, "persistance/older-schema"),
-        (30, "persistance/newer-schema"),
+        (31, "persistance/newer-schema"),
     ] {
         let temp = Temp::new();
         let path = temp.0.join("store.db");
@@ -106,7 +106,7 @@ fn refuses_schema_without_modifying_file() {
         };
         assert_eq!(
             serde_json::to_value(error).unwrap(),
-            serde_json::json!({"type":kind,"vis/user-error":true,"generation":29,"stored-generation":generation})
+            serde_json::json!({"type":kind,"vis/user-error":true,"generation":30,"stored-generation":generation})
         );
         assert_eq!(fs::read(&path).unwrap(), before);
     }
@@ -140,9 +140,8 @@ fn newest_row_lookups_keep_their_compiled_plan() {
 fn memory_stores_are_isolated_and_not_wal() {
     let store = SqliteStore::memory().unwrap();
     assert_eq!(store.store_version().unwrap(), None);
-    let ws = store
-        .workspace_insert(&crate::NewWorkspace {
-            repo_id: "example".into(),
+    let sid = store
+        .session_create(&crate::NewSession {
             root: "/work".into(),
             ..Default::default()
         })
@@ -150,7 +149,7 @@ fn memory_stores_are_isolated_and_not_wal() {
     assert!(
         SqliteStore::memory()
             .unwrap()
-            .workspace_get(&ws.id)
+            .session_get(&sid)
             .unwrap()
             .is_none()
     );
@@ -199,22 +198,14 @@ fn moved_database_invalidates_stale_handles() {
 fn a_turn_list_reads_only_the_turns_of_its_session() {
     // A plan that scans every turn and filters by session made each session
     // in the list cost a pass over all turns: minutes for 10k sessions.
-    use crate::{NewSession, NewTurn, NewWorkspace};
+    use crate::{NewSession, NewTurn};
     use rusqlite::StatementStatus;
 
     let store = SqliteStore::memory().unwrap();
     let session = |root: &str| {
-        let workspace_id = store
-            .workspace_insert(&NewWorkspace {
-                repo_id: "repo".into(),
-                root: root.into(),
-                ..Default::default()
-            })
-            .unwrap()
-            .id;
         store
             .session_create(&NewSession {
-                workspace_id,
+                root: root.into(),
                 channel: Some("api".into()),
                 ..Default::default()
             })

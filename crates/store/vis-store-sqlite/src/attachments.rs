@@ -597,22 +597,15 @@ const INBOUND: &str = "a.session_turn_soul_id=?1 AND a.position=?2 AND a.session
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{NewSession, NewTurn, NewWorkspace};
+    use crate::{NewSession, NewTurn};
     use serde_json::json;
 
     #[test]
     fn reads_compacted_audio_and_invalidates_prefix_only_when_words_change() {
         let db = SqliteStore::memory().unwrap();
-        let ws = db
-            .workspace_insert(&NewWorkspace {
-                repo_id: "repo".into(),
-                root: "/work".into(),
-                ..Default::default()
-            })
-            .unwrap();
         let sid = db
             .session_create(&NewSession {
-                workspace_id: ws.id,
+                root: "/work".into(),
                 ..Default::default()
             })
             .unwrap();

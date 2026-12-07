@@ -19,10 +19,10 @@ mod settings;
 mod snapshot;
 mod snapshot_plan;
 pub use snapshot::RestoreSnapshot;
+mod roots;
 mod tasks;
 mod turns;
 mod usage;
-mod workspaces;
 
 pub use activity::*;
 pub use agents::*;
@@ -30,7 +30,6 @@ pub use aggregates::*;
 pub use attachments::*;
 pub use automation::*;
 pub use council::*;
-pub use forks::*;
 pub use history::{HistoryCursor, HistorySlice};
 pub use iterations::*;
 pub use navigation::*;
@@ -41,7 +40,6 @@ pub use settings::*;
 pub use tasks::*;
 pub use turns::*;
 pub use usage::*;
-pub use workspaces::*;
 
 pub use connection::{GENERATION, SchemaError, SqliteStore};
 use rusqlite::{Connection, OptionalExtension, Params, Row};

@@ -333,7 +333,7 @@ impl HostHooks for Hooks {
         session: &SessionFacts,
         global: Option<ModelPin>,
     ) -> ApiFuture<'_, Option<ModelPin>> {
-        let root = session.workspace.as_ref().map(|w| w.root.clone());
+        let root = session.root.clone();
         Box::pin(async move {
             let Some(root) = root else {
                 return Ok(None);

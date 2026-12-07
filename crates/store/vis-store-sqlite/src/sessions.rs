@@ -1,5 +1,5 @@
 pub(crate) use crate::sql::LATEST_STATE;
-use crate::sql::{self, CREATE_SOUL, CREATE_STATE, LOCKED, SESSION_LIST, WORKSPACES};
+use crate::sql::{self, CREATE_SOUL, CREATE_STATE, LOCKED, ROOTS, SESSION_LIST};
 use crate::{Error, Result, SqliteStore, json_col, new_id, now_ms, one, payload, rows};
 use rusqlite::{Connection, Row, params};
 use serde::{Deserialize, Serialize};
@@ -10,7 +10,8 @@ use vis_codec::id::is_uuid;
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct NewSession {
     pub id: Option<String>,
-    pub workspace_id: String,
+    /// The directory of the session. Required.
+    pub root: String,
     pub channel: Option<String>,
     pub runtime_id: Option<String>,
     pub runtime_artifact_digest: Option<String>,
@@ -115,7 +116,8 @@ pub struct SessionState {
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ForkSession {
-    pub workspace_id: String,
+    /// The directory of the new state. Required.
+    pub root: String,
     pub title: Option<String>,
     pub provider: Option<String>,
     pub model: Option<String>,
@@ -184,7 +186,9 @@ fn session_row(r: &Row<'_>) -> rusqlite::Result<Session> {
 pub struct SessionPageFacts {
     pub session: Session,
     pub state_id: Option<String>,
-    pub workspace: Option<crate::Workspace>,
+    pub root: Option<String>,
+    /// The ID of the root row of the latest state.
+    pub root_id: Option<String>,
     pub agent: Option<crate::Agent>,
     pub team: Option<crate::AgentTeamCounts>,
     pub is_routing_locked: bool,
@@ -196,8 +200,8 @@ pub(crate) fn get_session(db: &Connection, id: &str) -> Result<Option<Session>> 
 
 impl SqliteStore {
     pub fn session_create(&self, input: &NewSession) -> Result<String> {
-        if input.workspace_id.is_empty() {
-            return Err(Error::Invalid("persistance/missing-workspace-id"));
+        if input.root.is_empty() {
+            return Err(Error::Invalid("persistance/missing-root"));
         }
         let origin = input
             .origin
@@ -229,12 +233,13 @@ impl SqliteStore {
                     origin
                 ],
             )?;
+            let root_id = crate::roots::insert_root(db, &input.root)?;
             db.execute(
                 CREATE_STATE,
                 params![
                     state_id,
                     id,
-                    input.workspace_id,
+                    root_id,
                     input.title,
                     input.model,
                     input.provider,
@@ -259,19 +264,20 @@ impl SqliteStore {
                 Ok((
                     session_row(r)?,
                     r.get::<_, Option<String>>("state_id")?,
-                    r.get::<_, Option<String>>("workspace_id")?,
+                    r.get::<_, Option<String>>("root_id")?,
                 ))
             })?;
-            let workspace_ids = serde_json::to_string(
+            let root_ids = serde_json::to_string(
                 &sessions
                     .iter()
-                    .filter_map(|(_, _, w)| w.as_ref())
+                    .filter_map(|(_, _, r)| r.as_ref())
                     .collect::<Vec<_>>(),
             )?;
-            let workspaces = rows(db, WORKSPACES, [workspace_ids], crate::Workspace::row)?
-                .into_iter()
-                .map(|w| (w.id.clone(), w))
-                .collect::<BTreeMap<_, _>>();
+            let roots = rows(db, ROOTS, [root_ids], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })?
+            .into_iter()
+            .collect::<BTreeMap<_, _>>();
             let locked = rows(db, LOCKED, [&ids], |r| r.get::<_, String>(0))?
                 .into_iter()
                 .collect::<std::collections::BTreeSet<_>>();
@@ -279,12 +285,13 @@ impl SqliteStore {
             let mut teams = crate::agents::team_counts(db, &ids)?;
             Ok(sessions
                 .into_iter()
-                .map(|(session, state_id, workspace_id)| {
+                .map(|(session, state_id, root_id)| {
                     let id = session.id.clone();
                     let facts = SessionPageFacts {
                         session,
                         state_id,
-                        workspace: workspace_id.and_then(|id| workspaces.get(&id).cloned()),
+                        root: root_id.as_ref().and_then(|id| roots.get(id).cloned()),
+                        root_id,
                         agent: agents.remove(&id),
                         team: teams.remove(&id),
                         is_routing_locked: locked.contains(&id),
@@ -386,15 +393,16 @@ impl SqliteStore {
     }
 
     pub fn session_fork(&self, id: &str, input: &ForkSession) -> Result<Option<String>> {
-        if input.workspace_id.is_empty() {
-            return Err(Error::Invalid("persistance/missing-workspace-id"));
+        if input.root.is_empty() {
+            return Err(Error::Invalid("persistance/missing-root"));
         }
         self.write(|db| {
             let Some(parent)=latest_state(db,id)? else {return Ok(None)};
             let state=new_id(db)?;
-            db.execute("INSERT INTO session_state (id,session_soul_id,parent_state_id,workspace_id,title,version,llm_root_model,llm_root_provider,created_at)
+            let root_id=crate::roots::insert_root(db,&input.root)?;
+            db.execute("INSERT INTO session_state (id,session_soul_id,parent_state_id,root_id,title,version,llm_root_model,llm_root_provider,created_at)
                 SELECT ?1,session_soul_id,id,?2,coalesce(?3,coalesce(title,'')||' (fork)'),version+1,coalesce(?4,llm_root_model),coalesce(?5,llm_root_provider),?6 FROM session_state WHERE id=?7",
-                params![state,input.workspace_id,input.title,input.model,input.provider,now_ms(),parent])?;
+                params![state,root_id,input.title,input.model,input.provider,now_ms(),parent])?;
             db.execute("UPDATE session_state SET title=title||' [forked]' WHERE id=?1 AND instr(title,'[forked]')=0",[parent])?;
             Ok(Some(state))
         })
@@ -410,9 +418,9 @@ impl SqliteStore {
         self.read(|db| latest_state(db, id))
     }
 
-    pub fn session_workspace_roots(&self) -> Result<BTreeMap<String, String>> {
-        self.read(|db| Ok(rows(db,"SELECT s.session_soul_id,w.root FROM session_state s JOIN workspace w ON w.id=s.workspace_id
-            WHERE s.version=(SELECT max(x.version) FROM session_state x WHERE x.session_soul_id=s.session_soul_id) AND w.root<>''",[],|r| Ok((r.get(0)?,r.get(1)?)))?.into_iter().collect()))
+    pub fn session_roots(&self) -> Result<BTreeMap<String, String>> {
+        self.read(|db| Ok(rows(db,"SELECT s.session_soul_id,r.root FROM session_state s JOIN session_root r ON r.id=s.root_id
+            WHERE s.version=(SELECT max(x.version) FROM session_state x WHERE x.session_soul_id=s.session_soul_id) AND r.root<>''",[],|r| Ok((r.get(0)?,r.get(1)?)))?.into_iter().collect()))
     }
 
     pub fn session_goal(&self, id: &str) -> Result<Option<Value>> {
@@ -555,16 +563,9 @@ mod prompt_cache_tests {
     #[test]
     fn reads_and_writes_the_stored_prompt_cache_row() {
         let db = SqliteStore::memory().unwrap();
-        let ws = db
-            .workspace_insert(&crate::NewWorkspace {
-                repo_id: "repo".into(),
-                root: "/fixture".into(),
-                ..Default::default()
-            })
-            .unwrap();
         let sid = db
             .session_create(&NewSession {
-                workspace_id: ws.id,
+                root: "/fixture".into(),
                 ..Default::default()
             })
             .unwrap();

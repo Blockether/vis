@@ -781,16 +781,9 @@ mod prompt_queries {
     #[test]
     fn prompt_tip_reads_do_not_scan_settled_history() {
         let store = SqliteStore::memory().unwrap();
-        let workspace = store
-            .workspace_insert(&crate::NewWorkspace {
-                root: "/workspace".into(),
-                repo_id: "repo".into(),
-                ..Default::default()
-            })
-            .unwrap();
         let sid = store
             .session_create(&crate::NewSession {
-                workspace_id: workspace.id,
+                root: "/work".into(),
                 ..Default::default()
             })
             .unwrap();
@@ -849,8 +842,8 @@ mod prompt_queries {
         store.write(|db| {
             db.execute_batch(
                 "INSERT INTO session_soul(id,created_at) VALUES('session',0);
-                INSERT INTO workspace(id,repo_id,root,created_at) VALUES('work','repo','/',0);
-                INSERT INTO session_state(id,session_soul_id,workspace_id,version,created_at)
+                INSERT INTO session_root(id,root,created_at) VALUES('work','/',0);
+                INSERT INTO session_state(id,session_soul_id,root_id,version,created_at)
                 VALUES('branch','session','work',0,0);
                 INSERT INTO session_turn_soul(id,session_state_id,position,created_at)
                 VALUES('retried','branch',1,0);

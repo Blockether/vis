@@ -1,20 +1,10 @@
 use serde_json::json;
 use vis_store_sqlite::*;
 
-fn workspace(store: &SqliteStore) -> String {
-    store
-        .workspace_insert(&NewWorkspace {
-            repo_id: "repo".into(),
-            root: "/work".into(),
-            ..Default::default()
-        })
-        .unwrap()
-        .id
-}
 fn session(store: &SqliteStore) -> String {
     store
         .session_create(&NewSession {
-            workspace_id: workspace(store),
+            root: "/work".into(),
             channel: Some("api".into()),
             ..Default::default()
         })
@@ -135,7 +125,7 @@ fn window_keeps_fork_order_and_offsets() {
     db.session_fork(
         &sid,
         &ForkSession {
-            workspace_id: workspace(&db),
+            root: "/work".into(),
             ..Default::default()
         },
     )

@@ -1,18 +1,9 @@
 use serde_json::json;
 use vis_store_sqlite::*;
 
-fn workspace(db: &SqliteStore) -> String {
-    db.workspace_insert(&NewWorkspace {
-        repo_id: "repo".into(),
-        root: "/work".into(),
-        ..Default::default()
-    })
-    .unwrap()
-    .id
-}
 fn session(db: &SqliteStore, title: &str) -> String {
     db.session_create(&NewSession {
-        workspace_id: workspace(db),
+        root: "/work".into(),
         channel: Some("api".into()),
         title: Some(title.into()),
         ..Default::default()
@@ -220,16 +211,10 @@ fn fork_at_turn_copies_a_prefix_with_fresh_ids_and_settings() {
         .unwrap();
     db.session_lock_routing(&sid, true).unwrap();
     let fork = db
-        .session_fork_at_turn(
-            &sid,
-            &ForkAtTurn {
-                workspace_id: workspace(&db),
-                through_turn_id: old.clone(),
-                title: None,
-            },
-        )
+        .session_fork_with_state(&sid, &old, "/fork", &mut |_, _, _| Ok(()))
         .unwrap()
         .unwrap();
+    assert_eq!(db.session_roots().unwrap()[&fork], "/fork");
     let transcript = db.session_transcript(&fork).unwrap();
     assert_eq!(transcript.len(), 1);
     assert_ne!(transcript[0].turn.meta.id, old);
@@ -259,18 +244,13 @@ fn fork_at_turn_copies_a_prefix_with_fresh_ids_and_settings() {
 }
 
 #[test]
-fn state_stage_error_rolls_back_the_fork_and_workspace() {
+fn state_stage_error_rolls_back_the_fork_and_its_root() {
     let db = SqliteStore::memory().unwrap();
     let parent = session(&db, "parent");
     let selected = turn(&db, &parent, "read state");
-    let workspace = NewWorkspace {
-        repo_id: "fork-state-repo".into(),
-        root: "/work".into(),
-        ..Default::default()
-    };
     let mut child = String::new();
     let result =
-        db.session_fork_with_state(&parent, &selected, &workspace, &mut |id, turns, whole| {
+        db.session_fork_with_state(&parent, &selected, "/fork", &mut |id, turns, whole| {
             child = id.into();
             assert!(whole);
             assert_eq!(turns.len(), 1);
@@ -284,10 +264,9 @@ fn state_stage_error_rolls_back_the_fork_and_workspace() {
     ));
     assert!(!child.is_empty());
     assert!(db.session_get(&child).unwrap().is_none());
-    assert!(
-        db.workspace_list_by_repo("fork-state-repo", &[])
-            .unwrap()
-            .is_empty()
+    assert_eq!(
+        db.session_roots().unwrap().into_keys().collect::<Vec<_>>(),
+        [parent]
     );
 }
 

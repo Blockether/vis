@@ -1,6 +1,6 @@
 use crate::navigation::{none, nullable};
 use crate::sql;
-use crate::{Result, SqliteStore, blob_json, column_error, json_col, now_ms, one, rows};
+use crate::{Result, SqliteStore, blob_json, column_error, json_col, new_id, now_ms, one, rows};
 use rusqlite::{Connection, Row, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -452,22 +452,14 @@ fn refresh_teams(db: &Connection, leader: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{NewProject, NewSession, NewWorkspace};
+    use crate::{NewProject, NewSession};
     use serde_json::json;
 
     fn sessions() -> (SqliteStore, String, String, String) {
         let db = SqliteStore::memory().unwrap();
         let create = |title: &str, channel: &str| {
-            let workspace = db
-                .workspace_insert(&NewWorkspace {
-                    repo_id: "repo".into(),
-                    root: "/work".into(),
-                    ..Default::default()
-                })
-                .unwrap()
-                .id;
             db.session_create(&NewSession {
-                workspace_id: workspace,
+                root: "/work".into(),
                 channel: Some(channel.into()),
                 title: Some(title.into()),
                 ..Default::default()
@@ -538,7 +530,7 @@ mod tests {
             facts[&child].agent.as_ref().unwrap().files,
             Some(json!({"write":["src/**"]}))
         );
-        assert_eq!(facts[&child].workspace.as_ref().unwrap().root, "/work");
+        assert_eq!(facts[&child].root.as_deref(), Some("/work"));
         assert!(db.session_page_facts(&[]).unwrap().is_empty());
     }
 
@@ -676,7 +668,6 @@ mod tests {
 pub struct AgentCreate {
     pub id: String,
     pub state_id: String,
-    pub workspace_id: String,
     pub parent: String,
     pub turn: String,
     pub task: String,
@@ -733,10 +724,8 @@ impl SqliteStore {
             )? {
                 return Ok(previous);
             }
-            db.execute(
-                sql::AGENT_WORKSPACE,
-                params![parent, input.workspace_id, at],
-            )?;
+            let root_id = new_id(db)?;
+            db.execute(sql::AGENT_ROOT, params![parent, root_id, at])?;
             db.execute(
                 sql::AGENT_SOUL,
                 params![parent, id, at, input.turn, input.provider, input.model],
@@ -746,7 +735,7 @@ impl SqliteStore {
                 params![
                     input.state_id,
                     id,
-                    input.workspace_id,
+                    root_id,
                     input.session_title,
                     input.model,
                     input.provider,

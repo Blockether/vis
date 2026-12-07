@@ -95,8 +95,7 @@ async fn later_turns_replay_saved_calls_but_not_opaque_thinking() {
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
     opened.await.unwrap().unwrap();
     let (sid, current) = store.call(|w| {
-        let ws = w.db.workspace_insert(&db::NewWorkspace {repo_id: "history".into(), root: "/history-fixture".into(), ..Default::default()})?;
-        let sid = w.db.session_create(&db::NewSession { workspace_id: ws.id, ..Default::default() })?;
+        let sid = w.db.session_create(&db::NewSession { root: "/history-fixture".into(), ..Default::default() })?;
         let make = |request: &str| w.db.turn_create(&db::NewTurn {
             session_id: sid.clone(), user_request: Some(request.into()), ..Default::default()
         });
@@ -170,13 +169,8 @@ async fn keeps_a_long_text_history_warm_past_the_fingerprint_limit() {
     opened.await.unwrap().unwrap();
     let (sid, current) = store
         .call(|w| {
-            let ws = w.db.workspace_insert(&db::NewWorkspace {
-                repo_id: "long-history".into(),
-                root: "/long-history".into(),
-                ..Default::default()
-            })?;
             let sid = w.db.session_create(&db::NewSession {
-                workspace_id: ws.id,
+                root: "/long-history".into(),
                 ..Default::default()
             })?;
             for _ in 0..=vis_engine::cache::MESSAGE_LIMIT / 2 {
@@ -223,8 +217,7 @@ async fn oversized_block_output_elides_and_recovers_full_stdout_by_turn_id() {
     let raw = format!("head {} tail\n", "0123456789abcdef".repeat(65_536));
     let stdout = raw.clone();
     let (sid, old, current) = store.call(move |w| {
-        let ws = w.db.workspace_insert(&db::NewWorkspace {repo_id: "output".into(), root: "/output-fixture".into(), ..Default::default()})?;
-        let sid = w.db.session_create(&db::NewSession { workspace_id: ws.id, ..Default::default() })?;
+        let sid = w.db.session_create(&db::NewSession { root: "/output-fixture".into(), ..Default::default() })?;
         let make = |request: &str| w.db.turn_create(&db::NewTurn {
             session_id: sid.clone(), user_request: Some(request.into()), ..Default::default()
         });
@@ -1077,7 +1070,6 @@ async fn stopping_children_does_not_read_the_provider_router() {
         .agent_create(NewAgent {
             id: "child".into(),
             state_id: "child-state".into(),
-            workspace_id: "child-workspace".into(),
             parent: parent.clone(),
             turn: "leader-turn".into(),
             task: "Wait.".into(),

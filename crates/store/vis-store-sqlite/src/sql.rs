@@ -1,11 +1,13 @@
 //! SQL statements of the SQLite store.
 
 /// The generation of the vendored `schema.sql`.
-pub(crate) const GENERATION: i64 = 29;
+pub(crate) const GENERATION: i64 = 30;
 /// The oldest generation that the store upgrades in place, like Vis.
 pub(crate) const UPGRADES_FROM: i64 = 27;
 /// Generation 28 kept the routing trace in `llm_routing_event`. Generation 29 moves it to log files.
 pub(crate) const ROUTING_LOG_FROM: i64 = 28;
+/// Generation 29 kept a workspace row per state. Generation 30 keeps a session_root row.
+pub(crate) const ROOTS_FROM: i64 = 29;
 pub(crate) const ROUTING_LOG_ROWS: &str = "SELECT e.session_turn_iteration_id AS iteration_id,e.position,e.event_json,e.created_at,
     coalesce(ts.session_turn_soul_id,'') AS turn_id,coalesce(ss.session_soul_id,'unknown') AS session_id
     FROM llm_routing_event e
@@ -20,7 +22,7 @@ pub const CHAIN: &str = "WITH RECURSIVE chain(id,parent_state_id,depth) AS (
     UNION ALL SELECT s.id,s.parent_state_id,c.depth+1 FROM chain c JOIN session_state s ON s.id=c.parent_state_id)";
 pub const CREATE_SOUL: &str = "INSERT INTO session_soul (id,channel,runtime_id,runtime_artifact_digest,external_id,owner_id,parent_state_id,created_at,claimed_at,origin)
                 VALUES (?1,coalesce(?2,'tui'),coalesce(?3,'python'),?4,?5,coalesce(?6,'local'),?7,?8,?9,?10)";
-pub const CREATE_STATE: &str = "INSERT INTO session_state (id,session_soul_id,workspace_id,title,version,llm_root_model,llm_root_provider,created_at)
+pub const CREATE_STATE: &str = "INSERT INTO session_state (id,session_soul_id,root_id,title,version,llm_root_model,llm_root_provider,created_at)
                 VALUES (?1,?2,?3,?4,0,coalesce(?5,''),?6,?7)";
 pub const EMPTY: &str = "SELECT NOT EXISTS(SELECT 1 FROM sqlite_schema)";
 pub const GENERATION_READ: &str = "SELECT generation FROM vis_schema WHERE id=1";
@@ -44,7 +46,7 @@ pub const LATEST_STATE: &str =
 pub const LOCKED: &str = "SELECT session_id FROM session_routing_policy WHERE locked=1 AND session_id IN (SELECT value FROM json_each(?1))";
 pub const META: &str = "q.id,q.position,q.created_at,q.request_kind,ts.status";
 pub const ORDER: &str = "ORDER BY c.depth DESC,q.position,q.created_at";
-pub const CREATE_PROJECT: &str = "INSERT INTO project (id,owner_id,name,color,position,workspace_root,created_at)
+pub const CREATE_PROJECT: &str = "INSERT INTO project (id,owner_id,name,color,position,root,created_at)
                 VALUES (?1,coalesce(?2,'local'),?3,?4,coalesce(?5,(SELECT max(position)+1 FROM project WHERE owner_id=coalesce(?2,'local')),0),?6,?7)";
 pub const PROJECT: &str = "SELECT p.*,(SELECT count(*) FROM session_soul s WHERE s.project_id=p.id) session_count FROM project p";
 pub fn project_get() -> String {
@@ -56,7 +58,7 @@ pub fn project_list() -> String {
     )
 }
 pub fn project_root() -> String {
-    format!("{PROJECT} WHERE p.owner_id=coalesce(?1,'local') AND p.workspace_root=?2")
+    format!("{PROJECT} WHERE p.owner_id=coalesce(?1,'local') AND p.root=?2")
 }
 pub const READ_MARKS: &str =
     "SELECT session_id,seen_answers FROM session_read_mark WHERE reader_id=?1";
@@ -102,7 +104,7 @@ pub const SESSION_LIST: &str = "SELECT s.id,s.channel,s.external_id,st.title,s.g
 pub fn session_page() -> String {
     format!("{SESSION_SELECT} WHERE s.id IN (SELECT value FROM json_each(?1))")
 }
-pub const SESSION_SELECT: &str = "SELECT s.*,st.id state_id,st.workspace_id,st.title,st.version,st.llm_root_provider,st.llm_root_model,p.name project_name
+pub const SESSION_SELECT: &str = "SELECT s.*,st.id state_id,st.root_id,st.title,st.version,st.llm_root_provider,st.llm_root_model,p.name project_name
         FROM session_soul s LEFT JOIN session_state st ON st.id=(SELECT id FROM session_state
         WHERE session_soul_id=s.id ORDER BY version DESC LIMIT 1)
         LEFT JOIN project p ON p.id=s.project_id";
@@ -115,8 +117,8 @@ pub fn turn_meta() -> String {
         "{CHAIN} SELECT {META} FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id=c.id {TURN_JOIN} {ORDER}"
     )
 }
-pub const WORKSPACES: &str =
-    "SELECT * FROM workspace WHERE id IN (SELECT value FROM json_each(?1))";
+pub const ROOTS: &str =
+    "SELECT id,root FROM session_root WHERE id IN (SELECT value FROM json_each(?1))";
 
 pub const AUTO_LIST: &str = "SELECT * FROM automation ORDER BY created_at,id";
 pub const AUTO_GET: &str = "SELECT * FROM automation WHERE id=?1";
@@ -152,8 +154,8 @@ pub const COUNCIL_SOURCE_TURN: &str = "SELECT t.id AS session_turn_soul_id,t.ses
 pub const AGENT_INFO: &str = "SELECT * FROM session_agent WHERE session_id=?1";
 pub const AGENT_LIST: &str = "SELECT * FROM session_agent WHERE ?1 IS NULL OR leader_id=?1 ORDER BY created_at,ordinal,session_id";
 pub const AGENT_EXTEND: &str = "UPDATE session_agent SET iteration_budget=iteration_budget+?2 WHERE session_id=?1 AND iteration_budget<=9223372036854775807-?2";
-pub const AGENT_WORKSPACE: &str = "INSERT INTO workspace(id,repo_id,root,created_at)
-    SELECT ?2,w.repo_id,w.root,?3 FROM workspace w JOIN session_state st ON st.workspace_id=w.id WHERE st.id=(SELECT id FROM session_state WHERE session_soul_id=?1 ORDER BY version DESC LIMIT 1)";
+pub const AGENT_ROOT: &str = "INSERT INTO session_root(id,root,created_at)
+    SELECT ?2,r.root,?3 FROM session_root r JOIN session_state st ON st.root_id=r.id WHERE st.id=(SELECT id FROM session_state WHERE session_soul_id=?1 ORDER BY version DESC LIMIT 1)";
 pub const AGENT_SOUL: &str = "INSERT INTO session_soul(id,channel,runtime_id,runtime_artifact_digest,owner_id,created_at,claimed_at,project_id,group_id,project_position,parent_state_id,forked_from_session_id,forked_from_turn_id,llm_pref_provider,llm_pref_model)
     SELECT ?2,s.channel,s.runtime_id,s.runtime_artifact_digest,s.owner_id,?3,?3,s.project_id,s.group_id,
     coalesce((SELECT max(project_position)+1 FROM session_soul WHERE project_id=s.project_id),0),st.id,s.id,?4,?5,?6

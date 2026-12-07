@@ -159,6 +159,10 @@ fn run(root: &Path, check: bool) -> ExitCode {
             store_asset("crates/store/vis-store-sqlite/src/turn_stats_28.sql"),
         ),
         (
+            root.join("crates/store/vis-store-sqlite/src/roots_30.gen.sql.zst"),
+            store_asset("crates/store/vis-store-sqlite/src/roots_30.sql"),
+        ),
+        (
             root.join("crates/core/vis-engine/src/prompts.gen.txt.zst"),
             pack(
                 &[

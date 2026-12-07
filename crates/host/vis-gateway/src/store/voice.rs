@@ -115,13 +115,8 @@ mod tests {
         let (sid, other) = store
             .call(|w| {
                 let session = |root: &str| {
-                    let workspace = w.db.workspace_insert(&db::NewWorkspace {
-                        root: root.into(),
-                        repo_id: root.into(),
-                        ..Default::default()
-                    })?;
                     w.db.session_create(&db::NewSession {
-                        workspace_id: workspace.id,
+                        root: root.into(),
                         ..Default::default()
                     })
                 };

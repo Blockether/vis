@@ -59,7 +59,7 @@ pub(super) async fn grant(
         .session_scope(sid.clone())
         .await?
         .ok_or_else(|| ApiError::new(404, "session-not-found", "No such session."))?;
-    let workspace = facts.workspace.ok_or_else(unavailable)?.root;
+    let workspace = facts.root.ok_or_else(unavailable)?;
     let files = store
         .agent_get(sid.clone())
         .await?

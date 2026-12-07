@@ -20,6 +20,23 @@ pub(crate) fn turn_stats_upgrade() -> crate::Result<String> {
         .map_err(|_| crate::Error::Invalid("The built-in store upgrade is not valid."))
 }
 
+const ROOTS: &[u8] = include_bytes!("roots_30.gen.sql.zst");
+const ROOTS_LEN: usize = include_bytes!("roots_30.sql").len();
+
+/// The SQL that upgrades generation 29 to generation 30 in one transaction.
+pub(crate) fn roots_upgrade() -> crate::Result<String> {
+    let bytes = vis_codec::compression::decompress(ROOTS, ROOTS_LEN)
+        .map_err(|_| crate::Error::Invalid("The built-in store upgrade is not valid."))?;
+    String::from_utf8(bytes)
+        .map_err(|_| crate::Error::Invalid("The built-in store upgrade is not valid."))
+}
+
+#[cfg(test)]
+#[test]
+fn embedded_roots_upgrade_has_the_original_bytes() {
+    assert_eq!(roots_upgrade().unwrap(), include_str!("roots_30.sql"));
+}
+
 #[cfg(test)]
 #[test]
 fn embedded_upgrade_has_the_original_bytes() {

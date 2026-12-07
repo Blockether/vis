@@ -96,16 +96,6 @@ pub struct GroupDeletion {
     pub session_count: usize,
 }
 
-#[derive(Clone, Debug, Serialize)]
-pub struct Workspace {
-    pub id: String,
-    pub root: String,
-    pub repo_id: String,
-    pub state: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub label: Option<String>,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ModelPin {
     pub provider: String,
@@ -147,7 +137,10 @@ pub struct Session {
 #[derive(Clone, Debug)]
 pub struct SessionFacts {
     pub session: Session,
-    pub workspace: Option<Workspace>,
+    /// The directory of the session.
+    pub root: Option<String>,
+    /// The ID of the root row. Only the old wire keys read it.
+    pub root_id: Option<String>,
     pub last_activity_ms: i64,
     pub answer_count: i64,
     pub turn_count: i64,
@@ -165,7 +158,6 @@ pub struct SessionCreation {
 
 #[derive(Clone, Debug, Default)]
 pub struct NewSession {
-    pub workspace_id: Option<String>,
     pub root: Option<String>,
     pub group_id: Option<String>,
     pub channel: Option<String>,
@@ -278,7 +270,7 @@ macro_rules! store_methods {
 
 /// The core calls this port on its local executor. Its futures need not be `Send`.
 pub trait Store {
-    /// Look up session and workspace facts without transcript statistics.
+    /// Look up session and root facts without transcript statistics.
     fn session_scope(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
         self.session_get(id)
     }

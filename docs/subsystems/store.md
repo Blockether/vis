@@ -1,8 +1,9 @@
 # SQLite Store coverage
 
-The SQL schema generation is 29. The store keeps no logs: generation 29 moved
+The SQL schema generation is 30. The store keeps no logs: generation 29 moved
 the model routing trace to `logs/<date>/routing/<session>.jsonl`
-(`vis_store_sqlite::logs`). This list maps the 184 store operations to
+(`vis_store_sqlite::logs`). Generation 30 replaced the workspace table with
+`session_root`. This list maps the 175 store operations to
 native entry points or gives the reason for a gap. A listed method is not
 proof of HTTP behavior.
 
@@ -39,17 +40,8 @@ proof of HTTP behavior.
 | Operation | Store method or remaining work |
 |---|---|
 | store version | `store_version` |
-| workspace insert | `workspace_insert` |
-| workspace update state | `workspace_update_state` |
-| workspace update label | `workspace_update_label` |
-| workspace touch focus | `workspace_touch_focus` |
-| repo focus get | `repo_focus_get` |
-| repo focus set | `repo_focus_set` |
-| workspace get | `workspace_get` |
-| workspace list by repo | `workspace_list_by_repo` |
-| workspace for session | `workspace_for_session` |
-| session state list for workspace | `session_states_for_workspace` |
-| session state set workspace | `session_state_set_workspace` |
+| state root | `state_root` |
+| change session root | `session_change_root` |
 | store session | `session_create` |
 | get session | `session_get` |
 | resolve session id | `session_resolve_id` |
@@ -63,7 +55,7 @@ proof of HTTP behavior.
 | claim session | `session_claim` |
 | delete session tree | `session_delete_tree` |
 | fork session | `session_fork` |
-| fork session at turn | `session_fork_at_turn` |
+| fork session at turn | `session_fork_with_state` |
 | agent info | `agent_info` |
 | agent list | `agent_list` |
 | session page facts | `session_page_facts` |
@@ -74,7 +66,7 @@ proof of HTTP behavior.
 | lock routing | `session_lock_routing` |
 | list session states | `session_states` |
 | latest session state id | `session_latest_state_id` |
-| session workspace roots | `session_workspace_roots` |
+| session roots | `session_roots` |
 | get session prompt cache state | `session_prompt_cache` |
 | set session prompt cache state | `session_set_prompt_cache` |
 | get session model pref | `session_model_pref` |
@@ -202,7 +194,7 @@ proof of HTTP behavior.
 | turn published after | `turn_published_after` |
 | council settle | `council_settle` |
 | export session tree | Not implemented. Export must read the tree in one snapshot, resolve offloaded bytes through the attachment host, and deduplicate them by SHA-256. A raw SQL dump is not a portable snapshot. |
-| import session tree | Not implemented. Import must remap the full graph, resolve destination workspace and group under the same writer, retain the import receipt, and settle live rows. Committing only a subset would corrupt the restored tree. |
+| import session tree | Not implemented. Import must remap the full graph, resolve the destination root and group under the same writer, retain the import receipt, and settle live rows. Committing only a subset would corrupt the restored tree. |
 | claim next attachment compaction | `claim_attachment_compaction` |
 | finish attachment compaction | `finish_attachment_compaction` |
 | set turn attachment transcription status | `turn_attachment_set_transcription_status` |

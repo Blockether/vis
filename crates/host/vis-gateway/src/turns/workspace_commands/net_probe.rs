@@ -114,7 +114,7 @@ pub(super) async fn run(
                 .ok_or(RunError::StaleRun)?;
             let config = &services.configuration;
             let mut paths = config.paths.clone();
-            paths.root = facts.workspace.map(|w| w.root);
+            paths.root = facts.root;
             let settings = store
                 .settings_read(SettingOwner::Session(run.session_id.clone()))
                 .await

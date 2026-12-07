@@ -122,7 +122,7 @@ fn open<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
         let path = path(&body, "path")
             .filter(|p| !p.trim().is_empty())
             .ok_or_else(|| invalid("path must be a non-blank string"))?;
-        workspace_required(facts.workspace.is_some())?;
+        workspace_required(facts.root.is_some())?;
         answer(
             200,
             g.services()
@@ -146,7 +146,7 @@ fn suggest<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a,
                 format!("unknown suggest kind: {kind}"),
             ));
         }
-        workspace_required(facts.workspace.is_some())?;
+        workspace_required(facts.root.is_some())?;
         let call = FileCall::Suggest {
             query: req.query_str("q").unwrap_or_default(),
             limit: req.query::<i64>("limit").unwrap_or(20).clamp(1, 1000) as usize,

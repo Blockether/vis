@@ -388,10 +388,7 @@ impl Installed {
             .await?;
         super::extensions::loose_names(
             &self.home,
-            facts
-                .workspace
-                .as_ref()
-                .map(|workspace| Path::new(&workspace.root)),
+            facts.root.as_deref().map(Path::new),
             &package,
             resources,
             ConfigSources::from_saved(settings.get(vis_config::SESSION_SOURCES)),
@@ -606,7 +603,7 @@ impl Installed {
         let catalog = if package.descriptor().roles.contains(&Role::Extension) {
             self.extension_scope(
                 &facts.session.id,
-                facts.workspace.as_ref().map(|w| PathBuf::from(&w.root)),
+                facts.root.as_ref().map(PathBuf::from),
                 sources,
                 package.clone(),
             )
@@ -1380,7 +1377,7 @@ impl LazyWorker {
         };
 
         let mut paths = self.configuration.paths.clone();
-        paths.root = self.facts.workspace.as_ref().map(|w| w.root.clone());
+        paths.root = self.facts.root.clone();
         let config = Config::read(
             self.configuration.files.clone(),
             paths,
@@ -1394,11 +1391,7 @@ impl LazyWorker {
         worker_settings(&raw, &self.facts.session.runtime_id, &mut limits);
         let resources = self.resources.clone();
         let home = self.home.clone();
-        let workspace = self
-            .facts
-            .workspace
-            .as_ref()
-            .map(|w| PathBuf::from(&w.root));
+        let workspace = self.facts.root.as_ref().map(PathBuf::from);
         let sid = self.facts.session.id.clone();
         let files = files.clone();
         let pinned = self.facts.session.runtime_artifact_digest.as_deref();
@@ -1448,11 +1441,10 @@ impl LazyWorker {
                 && key.runtime_id == self.facts.session.runtime_id
                 && key.tool == self.tool_name
                 && key.declarations == declarations
-                && key.workspace_id.as_deref()
-                    == self.facts.workspace.as_ref().map(|w| w.id.as_str())
+                && key.session_root.as_deref() == self.facts.root.as_deref()
             {
                 let root = workspace.clone();
-                let saved_root = key.workspace.clone();
+                let saved_root = key.root.clone();
                 let state = home.clone();
                 let global = global.clone();
                 let raw = raw.clone();
@@ -1466,12 +1458,12 @@ impl LazyWorker {
                 .await
                 .map_err(io::Error::other)?;
                 if let Ok((home, root, policy, inode)) = admitted
-                    && key.workspace_inode == Some(inode)
+                    && key.root_inode == Some(inode)
                     && key.permits(&home, &root, &policy)
                     && self.lease.current()
                 {
                     bindings.handles = saved.handles.clone();
-                    let workspace = self.facts.workspace.as_ref().map(|_| root.as_path());
+                    let workspace = self.facts.root.as_ref().map(|_| root.as_path());
                     bindings.mcp_roots = super::mcp::session_roots(workspace, &policy);
                     saved.relay.replace(Some(self.callbacks(bindings)));
                     self.session_context.replace(saved.context.clone());
@@ -1544,15 +1536,15 @@ impl LazyWorker {
         let (can_read, can_write) = (admitted(Access::Read), admitted(Access::Write));
         let authority_enabled = policy.enabled;
         bindings.mcp_roots = super::mcp::session_roots(
-            self.facts.workspace.as_ref().map(|_| workspace.as_path()),
+            self.facts.root.as_ref().map(|_| workspace.as_path()),
             &policy,
         );
         let continuity = pin.map(|pin| retained::Continuity {
             key: retained::Key {
                 home: scope.home.clone(),
-                workspace: workspace.clone(),
-                workspace_id: self.facts.workspace.as_ref().map(|w| w.id.clone()),
-                workspace_inode: retained::inode(&workspace).ok(),
+                root: workspace.clone(),
+                session_root: self.facts.root.clone(),
+                root_inode: retained::inode(&workspace).ok(),
                 policy: policy.clone(),
                 pin: pin.into(),
                 runtime_id: self.facts.session.runtime_id.clone(),

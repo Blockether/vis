@@ -171,8 +171,8 @@ mod tests {
             .write(|db| {
                 db.execute_batch(
                     "INSERT INTO session_soul(id,created_at) VALUES('session',0);
-                INSERT INTO workspace(id,repo_id,root,created_at) VALUES('work','repo','/',0);
-                INSERT INTO session_state(id,session_soul_id,workspace_id,version,created_at)
+                INSERT INTO session_root(id,root,created_at) VALUES('work','/',0);
+                INSERT INTO session_state(id,session_soul_id,root_id,version,created_at)
                 VALUES('branch','session','work',0,0);",
                 )?;
                 Ok(())
