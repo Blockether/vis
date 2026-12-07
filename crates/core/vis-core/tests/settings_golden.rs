@@ -43,6 +43,7 @@ fn pinned_recorded_settings_match() {
                 .clone()
         };
         let mut expected = response("/v1/settings");
+        speech_idle_default(&mut expected);
         let mut actual = get("/v1/settings");
         // Revisions are opaque and include process-local inputs. Compare their public form.
         for document in [&mut expected, &mut actual] {
@@ -63,5 +64,31 @@ fn pinned_recorded_settings_match() {
             get("/v1/settings/subagent_models"),
             response("/v1/settings/subagent_models")
         );
+    }
+}
+
+/// The recorded gateway unloads an idle voice model after 5 minutes by default.
+/// This gateway keeps it for 1 hour and offers that choice (docs/DIVERGENCE.md).
+fn speech_idle_default(value: &mut Value) {
+    match value {
+        Value::Object(row) if row.get("id") == Some(&Value::from("speech_model_idle_unload")) => {
+            if let Some(Value::Array(choices)) = row.get_mut("choices") {
+                let at = choices
+                    .iter()
+                    .position(|c| c == "never")
+                    .unwrap_or(choices.len());
+                choices.insert(at, Value::from("1 hour"));
+            }
+            for (field, source) in [("value", "source"), ("inherited_value", "inherited_source")] {
+                if row.get(field) == Some(&Value::from("5 minutes"))
+                    && row.get(source) == Some(&Value::from("default"))
+                {
+                    row.insert(field.into(), Value::from("1 hour"));
+                }
+            }
+        }
+        Value::Object(map) => map.values_mut().for_each(speech_idle_default),
+        Value::Array(items) => items.iter_mut().for_each(speech_idle_default),
+        _ => {}
     }
 }

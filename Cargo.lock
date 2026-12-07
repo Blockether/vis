@@ -4432,6 +4432,7 @@ version = "1.0.0-dev"
 dependencies = [
  "futures-util",
  "getrandom 0.3.4",
+ "libc",
  "serde_json",
  "tokenizers",
  "tokio",

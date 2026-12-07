@@ -16,8 +16,8 @@
   },
   "vis-config": {
     "files": 8,
-    "loc": 2168,
-    "branches": 501
+    "loc": 2175,
+    "branches": 502
   },
   "vis-contract": {
     "files": 4,
@@ -26,8 +26,8 @@
   },
   "vis-core": {
     "files": 101,
-    "loc": 31059,
-    "branches": 6227
+    "loc": 31071,
+    "branches": 6229
   },
   "vis-engine": {
     "files": 23,
@@ -46,13 +46,13 @@
   },
   "vis-gateway": {
     "files": 149,
-    "loc": 46923,
-    "branches": 9087
+    "loc": 46956,
+    "branches": 9091
   },
   "vis-golden": {
     "files": 7,
-    "loc": 2608,
-    "branches": 761
+    "loc": 2667,
+    "branches": 777
   },
   "vis-guest": {
     "files": 12,
@@ -71,8 +71,8 @@
   },
   "vis-inference-ffi": {
     "files": 7,
-    "loc": 1916,
-    "branches": 308
+    "loc": 1947,
+    "branches": 307
   },
   "vis-inference-laya": {
     "files": 2,
@@ -80,9 +80,9 @@
     "branches": 107
   },
   "vis-inference-native": {
-    "files": 15,
-    "loc": 4710,
-    "branches": 1049
+    "files": 17,
+    "loc": 5067,
+    "branches": 1092
   },
   "vis-jail-native": {
     "files": 13,

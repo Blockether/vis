@@ -42,11 +42,27 @@ The gateway keeps loaded models in memory. Change these settings under **General
 | Setting | Default | Effect |
 |---|---|---|
 | **Voice model memory limit** | 4 GB | Unloads the least recently used model when the loaded models exceed the limit. |
-| **Unload idle voice models** | 5 minutes | Unloads a model after this much idle time. The next request takes a few seconds to load it again. |
-| **Preload the voice model** | Off | Keeps the transcription model loaded while it is idle. |
+| **Unload idle voice models** | 1 hour | Unloads a model after this much idle time. The next request loads it again, which takes about 0.7 seconds for Parakeet. |
+| **Preload the voice model** | Off | Loads the transcription model at startup and keeps it loaded while it is idle. |
 
 The gateway keeps models in use and the last model it used. The limit counts model file sizes,
 not the gateway's total memory use, which is higher.
+
+You can also set these values in `config.yml`. A changed value applies within 30 seconds:
+
+```yaml
+speech_model_idle_unload: 1 hour   # 1 minute, 5 minutes, 15 minutes, 1 hour or never
+speech_model_memory: 4 GB          # 2 GB, 4 GB, 8 GB, 16 GB or no limit
+speech_preload_model: false
+```
+
+When a client shows a voice control, it reads the transcription model state. The gateway then
+starts to load an installed Parakeet model, so the first recording does not wait for the load.
+
+The gateway unloads each model that is not in use when the machine is short of memory, before the
+system swaps. On macOS, this is a memory pressure warning. On Linux, it is a pressure stall
+(PSI) of 10% or more, or less than 1 GB of available memory. The gateway does not preload a model
+when the load would cause this.
 
 ## Speak text
 

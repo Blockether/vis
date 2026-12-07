@@ -1,4 +1,5 @@
 use crate::assets::{Assets, CLIPS, PARAKEET, POCKET, field};
+use crate::resident::{Limits, Resident};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -6,11 +7,35 @@ use std::{
     sync::{Arc, Mutex},
 };
 use vis_core::ports::{Audio, SpeechWork};
-use vis_inference_ffi::Runtime;
+use vis_inference_ffi::{Recognizer, Runtime, Voice};
+
+/// A loaded Sherpa model.
+#[derive(Debug)]
+enum Model {
+    Asr(Recognizer),
+    Tts(Voice),
+}
+
+/// The bytes of the regular files directly in `dir`: the model files.
+fn model_bytes(dir: &Path) -> u64 {
+    fs::read_dir(dir).map_or(0, |entries| {
+        entries
+            .filter_map(Result::ok)
+            .filter_map(|entry| entry.metadata().ok())
+            .filter(fs::Metadata::is_file)
+            .map(|meta| meta.len())
+            .sum()
+    })
+}
 
 #[derive(Debug)]
 pub(crate) struct Worker {
     pub(crate) assets: Arc<Assets>,
+    // Loaded Sherpa models. They come before `runtime`, so they drop before
+    // the library that owns their destructors.
+    models: Resident<Model>,
+    limits: Mutex<Limits>,
+    preloading: std::sync::atomic::AtomicBool,
     runtime: Runtime,
     batch: Mutex<()>,
     pub(crate) asr: crate::live::Decoder,
@@ -23,6 +48,9 @@ impl Worker {
     pub(crate) fn new(home: &Path, runtime: Runtime) -> Self {
         Self {
             assets: Arc::new(Assets::new(home)),
+            models: Resident::default(),
+            limits: Mutex::default(),
+            preloading: std::sync::atomic::AtomicBool::new(false),
             runtime,
             batch: Mutex::new(()),
             asr: crate::live::Decoder::default(),
@@ -52,10 +80,114 @@ impl Worker {
             return Err("The Parakeet model is not installed".into());
         }
         let _batch = self.batch.lock().map_err(|_| "The speech worker failed")?;
-        let chunks = self
-            .runtime
-            .transcribe(&self.assets.dir(asset), rate, &pcm, progress)?;
+        let chunks = self.recognizer(&self.assets.dir(asset), |recognizer| {
+            self.runtime.transcribe(recognizer, rate, &pcm, progress)
+        })?;
         crate::transcript::render(chunks)
+    }
+
+    fn limits(&self) -> Limits {
+        self.limits.lock().map(|limits| *limits).unwrap_or_default()
+    }
+
+    pub(crate) fn set_limits(&self, limits: Limits) {
+        if let Ok(mut current) = self.limits.lock() {
+            *current = limits;
+        }
+    }
+
+    fn recognizer<R>(
+        &self,
+        dir: &Path,
+        work: impl FnOnce(&Recognizer) -> Result<R, String>,
+    ) -> Result<R, String> {
+        self.models.with(
+            &format!("asr:{}", dir.display()),
+            self.limits(),
+            || {
+                Ok((
+                    Model::Asr(self.runtime.open_recognizer(dir)?),
+                    model_bytes(dir),
+                ))
+            },
+            |model| match model {
+                Model::Asr(recognizer) => work(recognizer),
+                Model::Tts(_) => Err("The speech worker failed".into()),
+            },
+        )
+    }
+
+    fn voice<R>(
+        &self,
+        key: &str,
+        dir: &Path,
+        open: impl FnOnce() -> Result<Voice, String>,
+        work: impl FnOnce(&Voice) -> Result<R, String>,
+    ) -> Result<R, String> {
+        self.models.with(
+            key,
+            self.limits(),
+            || Ok((Model::Tts(open()?), model_bytes(dir))),
+            |model| match model {
+                Model::Tts(voice) => work(voice),
+                Model::Asr(_) => Err("The speech worker failed".into()),
+            },
+        )
+    }
+
+    /// Load the installed Parakeet model in the background, so that the first
+    /// recording does not wait for it. Skip it under memory pressure.
+    pub(crate) fn preload_recognizer(self: &Arc<Self>) {
+        use std::sync::atomic::Ordering;
+        let asset = self.assets.entry(PARAKEET);
+        let dir = self.assets.dir(asset);
+        if !self.assets.installed(asset)
+            || self.models.loaded(&format!("asr:{}", dir.display()))
+            || crate::pressure::would_press(model_bytes(&dir))
+            || self.preloading.swap(true, Ordering::AcqRel)
+        {
+            return;
+        }
+        let worker = Arc::clone(self);
+        let started = std::thread::Builder::new()
+            .name("vis-speech-preload".into())
+            .spawn(move || {
+                let _ = worker.recognizer(&dir, |_| Ok(()));
+                worker.preloading.store(false, Ordering::Release);
+            });
+        if started.is_err() {
+            self.preloading.store(false, Ordering::Release);
+        }
+    }
+
+    /// Drop the speech models that are idle for the limit, or every model that
+    /// is not in use under memory pressure.
+    pub(crate) fn sweep(&self) {
+        let pressure = crate::pressure::now();
+        self.models
+            .sweep(std::time::Instant::now(), self.limits(), pressure);
+    }
+
+    /// The `speech_models` value of `/healthz`.
+    pub(crate) fn report(&self) -> Value {
+        let limits = self.limits();
+        let (models, bytes) = self.models.report();
+        json!({
+            "models": models,
+            "bytes": bytes,
+            "limit_bytes": limits.memory.unwrap_or(0),
+            "idle_unload_seconds": limits.idle.map_or(0, |idle| idle.as_secs()),
+        })
+    }
+
+    fn pocket_model<R>(&self, work: impl FnOnce(&Voice) -> Result<R, String>) -> Result<R, String> {
+        let dir = self.assets.dir(self.assets.entry(POCKET));
+        self.voice(
+            &format!("pocket:{}", dir.display()),
+            &dir,
+            || self.runtime.open_pocket(&dir),
+            work,
+        )
     }
 
     pub(crate) fn synthesize(
@@ -88,7 +220,12 @@ impl Worker {
                 .expect("Piper model file");
             let espeak =
                 crate::env_path("VIS_ESPEAK_NG_DATA").unwrap_or_else(|| dir.join("espeak-ng-data"));
-            self.runtime.piper(&dir, file, &espeak, &work.text)?
+            self.voice(
+                &format!("piper:{}:{file}:{}", dir.display(), espeak.display()),
+                &dir,
+                || self.runtime.open_piper(&dir, file, &espeak),
+                |voice| self.runtime.piper(voice, &work.text),
+            )?
         } else {
             let clip_pack = self.assets.entry(CLIPS);
             let (path, transcript) = if let Some(id) = work.voice.as_deref()
@@ -107,21 +244,19 @@ impl Worker {
             };
             let clip = fs::read(path).map_err(|_| "Cannot read the reference clip")?;
             let (rate, pcm) = mono(&clip).ok_or("Invalid voice clip")?;
-            self.runtime.pocket(
-                &self.assets.dir(self.assets.entry(POCKET)),
-                (rate, &pcm),
-                &transcript,
-                &work.text,
-            )?
+            self.pocket_model(|voice| {
+                self.runtime
+                    .pocket(voice, (rate, &pcm), &transcript, &work.text)
+            })?
         };
         Ok((rate, wav(rate, &samples)?))
     }
 
     pub(crate) fn prepare_live(&self) -> Result<(), String> {
         self.asr.prepare(&self.assets)?;
-        let path = self.assets.dir(self.assets.entry(POCKET));
         self.pocket_input(None)?;
-        self.runtime.prepare_pocket(&path)
+        // Load the model now and keep it for the first sentence.
+        self.pocket_model(|_| Ok(()))
     }
 
     pub(crate) fn pocket_stream(
@@ -137,13 +272,10 @@ impl Worker {
         }
         let (clip, transcript) = self.pocket_input(id)?;
         let (rate, pcm) = mono(&clip).ok_or("Invalid voice clip")?;
-        self.runtime.pocket_stream(
-            &self.assets.dir(self.assets.entry(POCKET)),
-            (rate, &pcm),
-            &transcript,
-            text,
-            sink,
-        )
+        self.pocket_model(|voice| {
+            self.runtime
+                .pocket_stream(voice, (rate, &pcm), &transcript, text, sink)
+        })
     }
 
     fn pocket_input(&self, id: Option<&str>) -> Result<(Vec<u8>, String), String> {

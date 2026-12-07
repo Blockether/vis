@@ -551,6 +551,34 @@ fn inference_port(home: &std::path::Path) -> Option<Rc<vis_inference_native::Nat
     }
 }
 
+/// Apply the voice model settings from `config.yml` and `state.yml` while the
+/// inference port lives. A changed setting applies within the period.
+#[cfg(feature = "inference")]
+async fn speech_settings(
+    port: std::rc::Weak<vis_inference_native::NativeInference>,
+    files: Rc<dyn vis_config::ConfigFiles>,
+    paths: vis_config::ConfigPaths,
+) {
+    use vis_config::settings::global_value;
+    loop {
+        let Some(live) = port.upgrade() else {
+            return;
+        };
+        let read = vis_config::Config::read(files.clone(), paths.clone(), Default::default()).await;
+        if let Ok(config) = read {
+            let text = |id| global_value(&config, id).and_then(|v| v.as_str().map(str::to_owned));
+            let limits = vis_inference_native::SpeechLimits::from_settings(
+                text("speech_model_idle_unload").as_deref(),
+                text("speech_model_memory").as_deref(),
+            );
+            let preload = global_value(&config, "speech_preload_model") == Some(Value::Bool(true));
+            live.set_speech_limits(limits, preload);
+        }
+        drop(live);
+        tokio::time::sleep(Duration::from_secs(30)).await;
+    }
+}
+
 pub(crate) async fn build_gateway(
     config: Config,
     options: &Options,
@@ -599,6 +627,14 @@ pub(crate) async fn build_gateway(
         .inference
         .then(|| inference_port(&options.home))
         .flatten();
+    #[cfg(feature = "inference")]
+    if let Some(port) = &inference {
+        spawn_local(Box::pin(speech_settings(
+            Rc::downgrade(port),
+            services.configuration.files.clone(),
+            services.configuration.paths.clone(),
+        )));
+    }
     #[cfg(feature = "inference")]
     let decision_registry = inference.as_ref().map(|port| {
         Rc::new(port.decision_registry(home)) as Rc<dyn vis_core::services::DecisionRegistry>

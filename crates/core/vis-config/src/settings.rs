@@ -719,6 +719,16 @@ pub fn agent_name(config: &Config) -> Value {
     row
 }
 
+/// The global value of a built-in setting: `state.yml`, then `config.yml`,
+/// then the default. A value that the setting does not accept is skipped.
+pub fn global_value(config: &Config, id: &str) -> Option<Value> {
+    let spec = builtins().iter().find(|spec| spec.id == id)?;
+    [Tier::State, Tier::GlobalYaml]
+        .into_iter()
+        .find_map(|tier| config.layer(tier).get(id).and_then(|v| spec.coerce(v)))
+        .or_else(|| Some(spec.default.clone()))
+}
+
 pub fn effective_machine_name(config: &Config) -> Option<String> {
     machine_environment(config).or_else(|| saved_machine_name(config))
 }

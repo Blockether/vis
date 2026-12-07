@@ -10,7 +10,10 @@ pub use decision::install as install_decision;
 mod jobs;
 mod laya;
 mod live;
+mod pressure;
 mod qwen;
+mod resident;
+pub use resident::Limits as SpeechLimits;
 mod speech;
 mod transcript;
 mod vibe_tts;
@@ -102,16 +105,44 @@ impl NativeInference {
         decision_training::Registry::new(home, self.decisions.clone())
     }
 
+    /// Apply the voice settings: idle unload, memory limit and preload.
+    pub fn set_speech_limits(&self, limits: SpeechLimits, preload: bool) {
+        self.work.set_limits(limits);
+        if preload {
+            self.work.preload_recognizer();
+        }
+        self.work.sweep();
+    }
+
     /// Callers must leave the port absent on failure. This operation does not
     /// create a home, start a download, or load a model.
     pub fn open(home: &Path, sidecar: &Path) -> Result<Self, String> {
         let runtime = Runtime::load(sidecar)?;
+        let work = Arc::new(speech::Worker::new(home, runtime));
+        sweep_idle_models(Arc::downgrade(&work));
         Ok(Self {
-            work: Arc::new(speech::Worker::new(home, runtime)),
+            work,
             decisions: Arc::new(decision::Store::new(home)),
             jobs: Arc::new(Jobs::default()),
         })
     }
+}
+
+/// Unload idle speech models until the worker is gone.
+fn sweep_idle_models(worker: std::sync::Weak<speech::Worker>) {
+    // Check often: memory pressure must unload a model before the system swaps.
+    let every = std::time::Duration::from_secs(5);
+    let _ = std::thread::Builder::new()
+        .name("vis-speech-idle".into())
+        .spawn(move || {
+            loop {
+                std::thread::sleep(every);
+                let Some(worker) = worker.upgrade() else {
+                    return;
+                };
+                worker.sweep();
+            }
+        });
 }
 
 /// Print attribution from the pinned asset catalog, without loading a sidecar.
@@ -162,6 +193,15 @@ async fn blocking<T: Send + 'static>(
         .await
         .map_err(|_| failure("The model worker failed"))?
         .map_err(failure)
+}
+
+/// A client reads the transcription model state when it shows a voice control.
+/// Start to load a ready Parakeet model then, so that the first recording does
+/// not wait for the load.
+fn preload(worker: &Arc<speech::Worker>, request: &SpeechModel, state: &Value) {
+    if request.engine == "parakeet-local" && state["status"] == "ready" {
+        worker.preload_recognizer();
+    }
 }
 
 fn model(worker: &speech::Worker, request: &SpeechModel, prepare: bool) -> Value {
@@ -246,11 +286,23 @@ impl Inference for NativeInference {
     }
 
     fn speech_readiness(&self, request: SpeechModel) -> ApiFuture<'_, Value> {
-        Box::pin(async move { Ok(model(&self.work, &request, false)) })
+        Box::pin(async move {
+            let state = model(&self.work, &request, false);
+            preload(&self.work, &request, &state);
+            Ok(state)
+        })
     }
 
     fn prepare(&self, request: SpeechModel) -> ApiFuture<'_, Value> {
-        Box::pin(async move { Ok(model(&self.work, &request, true)) })
+        Box::pin(async move {
+            let state = model(&self.work, &request, true);
+            preload(&self.work, &request, &state);
+            Ok(state)
+        })
+    }
+
+    fn speech_models(&self) -> Option<Value> {
+        Some(self.work.report())
     }
 
     fn submit(&self, work: SpeechBatch) -> ApiFuture<'_, Value> {

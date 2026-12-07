@@ -23,14 +23,14 @@ impl<T> Owned<T> {
 
 impl<T> Drop for Owned<T> {
     fn drop(&mut self) {
-        // Each pointer is valid until its matching Sherpa destroy call.
+        // SAFETY: each pointer is valid until its matching Sherpa destroy call.
         unsafe { (self.destroy)(self.ptr) };
     }
 }
 
 macro_rules! symbol {
     ($self:expr, $name:ident, $ty:ty) => {{
-        // The prototype comes from the same pinned header as the records.
+        // SAFETY: the prototype comes from the same pinned header as the records.
         unsafe {
             *$self
                 ._sherpa
@@ -75,18 +75,49 @@ fn duration(samples: usize, rate: i32) -> Result<usize, String> {
     Ok(rate)
 }
 
+/// A loaded Parakeet recognizer. Keep it to skip the model load on the next
+/// request. Drop it before the `Runtime` that opened it.
+pub struct Recognizer {
+    model: Owned<Opaque>,
+    // Sherpa can keep pointers into the configuration strings.
+    _paths: [CString; 4],
+}
+
+/// A loaded Piper or Pocket voice model. Drop it before its `Runtime`.
+pub struct Voice {
+    tts: Owned<Opaque>,
+    _paths: Vec<CString>,
+}
+
+#[expect(
+    clippy::non_send_fields_in_send_ty,
+    reason = "a lock serializes each handle"
+)]
+// SAFETY: Sherpa handles have no thread affinity. The caller keeps each handle
+// behind a lock, so one thread at a time uses it.
+unsafe impl Send for Recognizer {}
+#[expect(
+    clippy::non_send_fields_in_send_ty,
+    reason = "a lock serializes each handle"
+)]
+// SAFETY: as for `Recognizer`.
+unsafe impl Send for Voice {}
+
+impl std::fmt::Debug for Recognizer {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.debug_struct("Recognizer").finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for Voice {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.debug_struct("Voice").finish_non_exhaustive()
+    }
+}
+
 impl Runtime {
-    /// Run the pinned Parakeet TDT transducer and report consumed audio.
-    pub fn transcribe(
-        &self,
-        dir: &Path,
-        rate: u32,
-        pcm: &[f32],
-        mut progress: impl FnMut(u32),
-    ) -> Result<Vec<Chunk>, String> {
-        let sample_rate = i32::try_from(rate).map_err(|_| "Invalid PCM sample rate")?;
-        let samples = pcm.len();
-        let rate = duration(samples, sample_rate)?;
+    /// Load the pinned Parakeet TDT transducer.
+    pub fn open_recognizer(&self, dir: &Path) -> Result<Recognizer, String> {
         let encoder = path(dir, "encoder.int8.onnx")?;
         let decoder = path(dir, "decoder.int8.onnx")?;
         let joiner = path(dir, "joiner.int8.onnx")?;
@@ -123,6 +154,25 @@ impl Runtime {
             SherpaOnnxDestroyOfflineRecognizer,
             unsafe extern "C" fn(*const Opaque)
         );
+        // SAFETY: the configuration strings move into the handle and outlive the recognizer.
+        let model = Owned::new(unsafe { create(&config) }, destroy)?;
+        Ok(Recognizer {
+            model,
+            _paths: [encoder, decoder, joiner, tokens],
+        })
+    }
+
+    /// Run a loaded recognizer and report consumed audio.
+    pub fn transcribe(
+        &self,
+        recognizer: &Recognizer,
+        rate: u32,
+        pcm: &[f32],
+        mut progress: impl FnMut(u32),
+    ) -> Result<Vec<Chunk>, String> {
+        let sample_rate = i32::try_from(rate).map_err(|_| "Invalid PCM sample rate")?;
+        let samples = pcm.len();
+        let rate = duration(samples, sample_rate)?;
         let stream = symbol!(
             self,
             SherpaOnnxCreateOfflineStream,
@@ -153,8 +203,7 @@ impl Runtime {
             SherpaOnnxDestroyOfflineStreamResultJson,
             unsafe extern "C" fn(*const c_char)
         );
-        // The configuration strings outlive the recognizer. Work never shares a handle.
-        let recognizer = Owned::new(unsafe { create(&config) }, destroy)?;
+        let recognizer = &recognizer.model;
         let mut out = Vec::new();
         let mut start = 0;
         while start < samples {
@@ -183,14 +232,8 @@ impl Runtime {
         Ok(out)
     }
 
-    /// Generate Piper audio with the installed voice and eSpeak data.
-    pub fn piper(
-        &self,
-        dir: &Path,
-        model_file: &str,
-        espeak: &Path,
-        text: &str,
-    ) -> Result<(u32, Vec<f32>), String> {
+    /// Load a Piper voice with its eSpeak data.
+    pub fn open_piper(&self, dir: &Path, model_file: &str, espeak: &Path) -> Result<Voice, String> {
         let model = path(dir, model_file)?;
         let tokens = path(dir, "tokens.txt")?;
         if !espeak.join("phontab").is_file() {
@@ -217,59 +260,25 @@ impl Runtime {
             silence_scale: 0.2,
             ..Default::default()
         };
+        self.open_tts(&config, vec![model, tokens, data])
+    }
+
+    /// Generate Piper audio with a loaded voice.
+    pub fn piper(&self, voice: &Voice, text: &str) -> Result<(u32, Vec<f32>), String> {
         self.generate(
-            &config,
+            voice,
             &GenerationConfig {
                 silence_scale: 0.2,
                 speed: 1.0,
                 ..Default::default()
             },
-            Some(text),
+            text,
             None,
         )
     }
 
-    /// Generate Pocket audio from an installed reference recording and its text.
-    pub fn pocket(
-        &self,
-        dir: &Path,
-        pcm: (u32, &[f32]),
-        reference: &str,
-        text: &str,
-    ) -> Result<(u32, Vec<f32>), String> {
-        self.pocket_with(dir, pcm, reference, Some(text), None)
-    }
-
-    /// Deliver finite PCM chunks from the synchronous Sherpa callback.
-    pub fn pocket_stream(
-        &self,
-        dir: &Path,
-        pcm: (u32, &[f32]),
-        reference: &str,
-        text: &str,
-        sink: &mut dyn FnMut(&[f32]) -> bool,
-    ) -> Result<(), String> {
-        let (rate, _) = self.pocket_with(dir, pcm, reference, Some(text), Some(sink))?;
-        if rate != 24_000 {
-            return Err("The Pocket voice must generate 24 kHz audio".into());
-        }
-        Ok(())
-    }
-
-    /// Open the pinned Pocket assets without producing audio.
-    pub fn prepare_pocket(&self, dir: &Path) -> Result<(), String> {
-        self.pocket_with(dir, (24_000, &[0.0]), "", None, None)
-            .map(|_| ())
-    }
-
-    fn pocket_with(
-        &self,
-        dir: &Path,
-        pcm: (u32, &[f32]),
-        reference: &str,
-        text: Option<&str>,
-        sink: Option<PcmSink<'_>>,
-    ) -> Result<(u32, Vec<f32>), String> {
+    /// Load the pinned Pocket model.
+    pub fn open_pocket(&self, dir: &Path) -> Result<Voice, String> {
         let flow = path(dir, "lm_flow.int8.onnx")?;
         let main = path(dir, "lm_main.int8.onnx")?;
         let encoder = path(dir, "encoder.onnx")?;
@@ -297,6 +306,47 @@ impl Runtime {
             silence_scale: 0.2,
             ..Default::default()
         };
+        self.open_tts(
+            &config,
+            vec![flow, main, encoder, decoder, conditioner, vocab, scores],
+        )
+    }
+
+    /// Generate Pocket audio from a reference recording and its text.
+    pub fn pocket(
+        &self,
+        voice: &Voice,
+        pcm: (u32, &[f32]),
+        reference: &str,
+        text: &str,
+    ) -> Result<(u32, Vec<f32>), String> {
+        self.pocket_with(voice, pcm, reference, text, None)
+    }
+
+    /// Deliver finite PCM chunks from the synchronous Sherpa callback.
+    pub fn pocket_stream(
+        &self,
+        voice: &Voice,
+        pcm: (u32, &[f32]),
+        reference: &str,
+        text: &str,
+        sink: &mut dyn FnMut(&[f32]) -> bool,
+    ) -> Result<(), String> {
+        let (rate, _) = self.pocket_with(voice, pcm, reference, text, Some(sink))?;
+        if rate != 24_000 {
+            return Err("The Pocket voice must generate 24 kHz audio".into());
+        }
+        Ok(())
+    }
+
+    fn pocket_with(
+        &self,
+        voice: &Voice,
+        pcm: (u32, &[f32]),
+        reference: &str,
+        text: &str,
+        sink: Option<PcmSink<'_>>,
+    ) -> Result<(u32, Vec<f32>), String> {
         let reference_sample_rate =
             i32::try_from(pcm.0).map_err(|_| "Invalid reference sample rate")?;
         let reference_audio_len =
@@ -306,7 +356,7 @@ impl Runtime {
         }
         let reference = CString::new(reference).map_err(|_| "Reference text contains NUL")?;
         self.generate(
-            &config,
+            voice,
             &GenerationConfig {
                 silence_scale: 0.2,
                 speed: 1.0,
@@ -322,13 +372,7 @@ impl Runtime {
         )
     }
 
-    fn generate(
-        &self,
-        config: &OfflineTtsConfig,
-        run: &GenerationConfig,
-        text: Option<&str>,
-        sink: Option<PcmSink<'_>>,
-    ) -> Result<(u32, Vec<f32>), String> {
+    fn open_tts(&self, config: &OfflineTtsConfig, paths: Vec<CString>) -> Result<Voice, String> {
         let create = symbol!(
             self,
             SherpaOnnxCreateOfflineTts,
@@ -339,6 +383,18 @@ impl Runtime {
             SherpaOnnxDestroyOfflineTts,
             unsafe extern "C" fn(*const Opaque)
         );
+        // SAFETY: the configuration strings move into the handle and outlive the model.
+        let tts = Owned::new(unsafe { create(config) }, destroy)?;
+        Ok(Voice { tts, _paths: paths })
+    }
+
+    fn generate(
+        &self,
+        voice: &Voice,
+        run: &GenerationConfig,
+        text: &str,
+        sink: Option<PcmSink<'_>>,
+    ) -> Result<(u32, Vec<f32>), String> {
         type Callback = Option<unsafe extern "C" fn(*const f32, i32, f32, *mut c_void) -> i32>;
         let generate = symbol!(
             self,
@@ -356,10 +412,7 @@ impl Runtime {
             SherpaOnnxDestroyOfflineTtsGeneratedAudio,
             unsafe extern "C" fn(*const GeneratedAudio)
         );
-        let text = text
-            .map(CString::new)
-            .transpose()
-            .map_err(|_| "The text contains NUL")?;
+        let text = CString::new(text).map_err(|_| "The text contains NUL")?;
         let mut state = sink.map(|sink| Sink {
             sink,
             stopped: false,
@@ -371,11 +424,7 @@ impl Runtime {
         };
         // The callback is synchronous and does not keep its sample slice.
         unsafe {
-            let tts = Owned::new(create(config), destroy)?;
-            let Some(text) = text else {
-                return Ok((0, Vec::new()));
-            };
-            let ptr = generate(tts.ptr, text.as_ptr(), run, callback, user);
+            let ptr = generate(voice.tts.ptr, text.as_ptr(), run, callback, user);
             let owned = Owned::new(ptr, free);
             if state.as_ref().is_some_and(|s| s.stopped) {
                 return Err("The speech consumer closed".into());

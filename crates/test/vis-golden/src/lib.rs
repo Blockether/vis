@@ -521,6 +521,96 @@ fn align_settings_revision(
     }
 }
 
+/// The recorded gateway unloads an idle voice model after 5 minutes by default.
+/// This gateway keeps it for 1 hour and offers that choice. Give back the
+/// recorded setting row, and the recorded `idle_unload_seconds` of the loaded
+/// model report, when the reply differs only in that default.
+fn align_speech_idle_default(expected: &Value, actual: &mut Value) {
+    match (expected, actual) {
+        (Value::Object(want), Value::Object(got))
+            if want.get("id") == Some(&json!("speech_model_idle_unload")) =>
+        {
+            let now = speech_idle_now(want);
+            if *got == now {
+                got.clone_from(want);
+            }
+        }
+        (Value::Object(want), Value::Object(got)) => {
+            for (key, value) in got.iter_mut() {
+                let Some(recorded) = want.get(key) else {
+                    continue;
+                };
+                if key == "idle_unload_seconds" && *recorded == json!(300) && *value == json!(3600)
+                {
+                    value.clone_from(recorded);
+                }
+                align_speech_idle_default(recorded, value);
+            }
+        }
+        (Value::Array(want), Value::Array(got)) => {
+            for (recorded, value) in want.iter().zip(got.iter_mut()) {
+                align_speech_idle_default(recorded, value);
+            }
+        }
+        (
+            Value::Null
+            | Value::Bool(_)
+            | Value::Number(_)
+            | Value::String(_)
+            | Value::Array(_)
+            | Value::Object(_),
+            _,
+        ) => {}
+    }
+}
+
+/// The recorded `speech_model_idle_unload` row with this gateway's default.
+fn speech_idle_now(recorded: &serde_json::Map<String, Value>) -> serde_json::Map<String, Value> {
+    let mut row = recorded.clone();
+    if let Some(Value::Array(choices)) = row.get_mut("choices")
+        && !choices.contains(&json!("1 hour"))
+    {
+        let at = choices
+            .iter()
+            .position(|choice| choice == "never")
+            .unwrap_or(choices.len());
+        choices.insert(at, json!("1 hour"));
+    }
+    for (field, source) in [("value", "source"), ("inherited_value", "inherited_source")] {
+        if recorded.get(field) == Some(&json!("5 minutes"))
+            && recorded.get(source) == Some(&json!("default"))
+        {
+            row.insert(field.into(), json!("1 hour"));
+        }
+    }
+    row
+}
+
+#[test]
+fn speech_idle_default_aligns_only_the_new_default() {
+    let recorded = json!({"body":{"json":{"groups":[{"toggles":[{"id":"speech_model_idle_unload",
+        "choices":["1 minute","5 minutes","15 minutes","never"],"value":"5 minutes","source":"default",
+        "inherited_value":"5 minutes","inherited_source":"default"}]}]}}});
+    let mut now = recorded.clone();
+    now["body"]["json"]["groups"][0]["toggles"][0] = json!({"id":"speech_model_idle_unload",
+        "choices":["1 minute","5 minutes","15 minutes","1 hour","never"],"value":"1 hour","source":"default",
+        "inherited_value":"1 hour","inherited_source":"default"});
+    let mut changed = now.clone();
+    align_speech_idle_default(&recorded, &mut now);
+    assert_eq!(now, recorded);
+    changed["body"]["json"]["groups"][0]["toggles"][0]["value"] = json!("never");
+    align_speech_idle_default(&recorded, &mut changed);
+    assert_ne!(changed, recorded, "another difference stays a difference");
+
+    let recorded = json!({"speech_models":{"idle_unload_seconds":300,"models":[]}});
+    let mut now = json!({"speech_models":{"idle_unload_seconds":3600,"models":[]}});
+    align_speech_idle_default(&recorded, &mut now);
+    assert_eq!(now, recorded);
+    let mut never = json!({"speech_models":{"idle_unload_seconds":null,"models":[]}});
+    align_speech_idle_default(&recorded, &mut never);
+    assert_ne!(never, recorded, "another value stays a difference");
+}
+
 fn mixed_snapshot(reply: &Value) -> Option<&serde_json::Map<String, Value>> {
     let frames = reply.pointer("/body/sse")?.as_array()?;
     let ready = frames.first()?.pointer("/data/json")?.as_object()?;
@@ -1025,6 +1115,7 @@ fn replay_using(
                     &mut actual,
                     &mut revisions,
                 );
+                align_speech_idle_default(&exchange.response, &mut actual);
                 align_interface_topology(&req, &exchange.response, &mut actual);
                 align_live_snapshot(&req, &exchange.response, &mut actual);
                 align_cancel_snapshot(&req, &exchange.response, &mut actual);

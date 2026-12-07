@@ -466,6 +466,15 @@ impl Gateway {
             "client_replacements_total": leases.replacements, "client_leases_reaped_total": leases.reaped,
             "running_turns": self.services.turns.status_running_count(), "speech_models": {"models": [], "bytes": 0, "limit_bytes": 4294967296u64, "idle_unload_seconds": 300}
         });
+        if let Some(models) = self
+            .services
+            .inference
+            .as_ref()
+            .and_then(|port| port.speech_models())
+            && let Some(row) = result.as_object_mut()
+        {
+            row.insert("speech_models".into(), models);
+        }
         if let Some(name) = name.as_ref().or(self.config.machine_name.as_ref()) {
             result["machine_name"] = json!(name);
         }

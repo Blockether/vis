@@ -283,11 +283,12 @@
       "global"
     ],
     "type": "enum",
-    "default": "5 minutes",
+    "default": "1 hour",
     "choices": [
       "1 minute",
       "5 minutes",
       "15 minutes",
+      "1 hour",
       "never"
     ]
   },

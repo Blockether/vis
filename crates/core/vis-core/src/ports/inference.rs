@@ -393,6 +393,11 @@ pub trait Inference {
         self.speech_readiness(model)
     }
 
+    /// The loaded speech models for `/healthz`. `None` keeps the fixed answer.
+    fn speech_models(&self) -> Option<Value> {
+        None
+    }
+
     fn submit(&self, _work: SpeechBatch) -> ApiFuture<'_, Value> {
         unavailable()
     }

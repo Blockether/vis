@@ -724,7 +724,6 @@
       "vis-gateway": 8,
       "vis-golden": 1,
       "vis-guest-native": 2,
-      "vis-inference-ffi": 1,
       "vis-inference-native": 2,
       "vis-providers-native": 1,
       "vis-schema": 1
@@ -858,7 +857,7 @@
       "vis-golden": 9,
       "vis-guest": 2,
       "vis-guest-native": 6,
-      "vis-inference-ffi": 3,
+      "vis-inference-ffi": 1,
       "vis-inference-native": 13,
       "vis-jail-native": 3,
       "vis-mcp-native": 4,
@@ -880,7 +879,7 @@
     },
     "clippy::undocumented_unsafe_blocks": {
       "vis-guest-native": 1,
-      "vis-inference-ffi": 10,
+      "vis-inference-ffi": 7,
       "vis-jail-native": 8
     },
     "clippy::unnecessary_wraps": {

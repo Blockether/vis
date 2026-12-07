@@ -12,7 +12,7 @@ mod vibe_tts;
 pub use vibe_tts::{VibeTts, VibeVoicePrompt};
 
 use libloading::Library;
-pub use speech::Chunk;
+pub use speech::{Chunk, Recognizer, Voice};
 use std::{
     ffi::{CStr, c_char},
     path::Path,
