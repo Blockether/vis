@@ -435,9 +435,7 @@ def release(args):
 
 
 RUNTIME_LOCK = ROOT / "contract/engine/runtimes.lock"
-# These exact runtime revisions have no checked Windows package.
-# Platforms that no pinned runtime repository builds a package for yet.
-NO_RUNTIME_PACKAGES = {"windows-arm64"}
+# These exact runtime revisions have no checked package for a Windows platform.
 WINDOWS_UNAVAILABLE = {
     "c4431a442e0b96e485644aa5db7761a5179db90c",
     "1cf47bc14364ba152c96e1d1e90f28532798386e",
@@ -448,7 +446,12 @@ WINDOWS_UNAVAILABLE = {
     "be8e61a401e1a87328a4e2f62e946ba91dadcd94",
     "a614f98d5887e043ff3a93e7665cd504ce96e46f",
     "d5a52c23d97f57e6bf973d5fd924c85abcf5fd82",
+    "04ba524998034a34d6e2d70d875d5b3615b0e215",
 }
+WINDOWS_ARM64_UNAVAILABLE = {
+    "c9b652d240ca9708cfc1351ee21107a2387964ba",
+}
+UNAVAILABLE_RUNTIMES = {"windows-x64": WINDOWS_UNAVAILABLE, "windows-arm64": WINDOWS_ARM64_UNAVAILABLE}
 ID = re.compile(r"[a-z][a-z0-9-]{0,39}\Z")
 RUNTIME_VERSION = re.compile(r"[^/\\:\x00-\x1f\x7f]{1,80}\Z")
 REPO = re.compile(r"https://github\.com/Blockether/([a-zA-Z0-9-]+)\Z")
@@ -459,9 +462,9 @@ def runtime_git(*args, cwd=None):
     return sp.run(args, cwd=cwd, check=True, text=True, stdout=sp.PIPE).stdout.strip()
 
 
-def runtime_pins():
+def runtime_pins(lock=RUNTIME_LOCK):
     used = set()
-    for row in RUNTIME_LOCK.read_text().splitlines():
+    for row in lock.read_text().splitlines():
         parts = row.split("#", 1)[0].split()
         if not parts:
             continue
@@ -543,10 +546,7 @@ def bundle_runtimes(target, work):
     installed, unavailable = [], []
     for name, url, revision in runtime_pins():
         pin = {"repository": url, "revision": revision}
-        if tag == "windows-x64" and revision in WINDOWS_UNAVAILABLE:
-            unavailable.append(dict(pin, reason="No Windows package at the runtime pin."))
-            continue
-        if tag in NO_RUNTIME_PACKAGES:
+        if revision in UNAVAILABLE_RUNTIMES.get(tag, ()):
             unavailable.append(dict(pin, reason=f"No {tag} package at the runtime pin."))
             continue
         with tempfile.TemporaryDirectory(prefix="runtime-", dir=work) as tmp:
@@ -573,12 +573,13 @@ def stage_runtimes(argv):
     parser = argparse.ArgumentParser(description="Install only unchanged runtime packages from the lock.")
     parser.add_argument("home", type=Path, help="Use this Vis home; no default is used.")
     parser.add_argument("--repository", action="append", help="Stage only this name from the lock.")
+    parser.add_argument("--lock", type=Path, default=RUNTIME_LOCK, help="Read the pins from this lock.")
     args = parser.parse_args(argv)
     system = {"Darwin": "macos", "Linux": "linux"}.get(platform.system())
     arch = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x64"}.get(platform.machine())
     if system is None or arch is None:
         parser.error("The locked build scripts require macOS or Linux on arm64 or x64.")
-    lock = list(runtime_pins())
+    lock = list(runtime_pins(args.lock))
     wanted = set(args.repository or (name for name, _, _ in lock))
     if wanted - {name for name, _, _ in lock}:
         parser.error("Select runtime repositories from the lock.")

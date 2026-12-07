@@ -274,7 +274,9 @@ local release folder and runs `install.sh` or `install.ps1` on each operating
 system, Windows x64 and arm64 included. `tools/e2e/release-smoke.py` then uses
 the installation: it starts the installed engine as a gateway on its own port,
 makes a session, and runs a text turn and a jailed runtime tool turn against the
-loopback golden provider. Then it opens a session with the installed command in
+loopback golden provider. The tool turn needs a runtime with the `py3` tool. A
+platform with no package of that runtime runs the text turns only. On Linux the
+job first allows unprivileged user namespaces, as the jail needs them. Then it opens a session with the installed command in
 a pseudo terminal (a pty, or a ConPTY from `pywinpty` on Windows). It types a
 prompt at once, before the session opens, and checks that the prompt becomes a
 turn of that session. Then the job updates and uninstalls. The `ready` job
@@ -328,10 +330,10 @@ bin/stage-runtime-packages <test-vis-home>
 ```
 
 The packer and this command read `contract/engine/runtimes.lock`. They run
-the package build scripts at the exact source commits. Those scripts
-verify the published native assets. The release manifest records each pin;
-one locked runtime has no Windows package, so the Windows manifest marks that
-entry unavailable. The archive does not change the launcher. Copy its
+unchanged package build scripts at the exact source commits. Those scripts
+verify the published native assets. The release manifest records each pin.
+`bin/release` lists the locked revisions that have no package for a Windows
+platform, and the manifest of that platform marks them unavailable. The archive leaves the launcher unchanged. Copy its
 `runtimes/` tree
 into a new test home; standalone staging refuses to replace an installed
 version.

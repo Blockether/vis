@@ -85,6 +85,7 @@ fn scan(root: &Path) -> io::Result<Scan> {
         if [
             BASELINE,
             "contract/engine/runtimes.lock",
+            "tests/golden/runtimes.lock",
             "crates/xtask/src/runtime_names.rs",
         ]
         .contains(&path)

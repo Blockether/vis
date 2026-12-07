@@ -1,0 +1,5 @@
+# The runtime package set of the golden recordings. Replay stages the same set.
+# Record again with a new set, then update this file. contract/engine/runtimes.lock
+# is the set that releases ship.
+https://github.com/Blockether/vis-runtime-babashka c9b652d240ca9708cfc1351ee21107a2387964ba
+https://github.com/Blockether/vis-python-runtime d5a52c23d97f57e6bf973d5fd924c85abcf5fd82

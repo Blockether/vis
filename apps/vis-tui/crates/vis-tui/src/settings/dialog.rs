@@ -44,7 +44,7 @@ pub fn paint(
     ))
 }
 
-/// Route a custom key from the host. The shell still owns the global keymap and F1.
+/// Route a custom key from the host. The shell still owns the global keymap.
 pub fn input(layout: Layout, key: Key) -> Option<SettingsMsg> {
     Some(match key {
         Key::Up => SettingsMsg::Up,

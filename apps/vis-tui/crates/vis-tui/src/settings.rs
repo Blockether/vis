@@ -55,9 +55,6 @@ impl Target {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Editor {
-    Details {
-        row: Row,
-    },
     Message {
         title: String,
         body: String,
@@ -170,7 +167,6 @@ pub enum SettingsMsg {
     Right,
     Enter,
     Escape,
-    Details,
     Search(char),
     Backspace,
     MouseDown(Position),
@@ -980,17 +976,13 @@ fn update_key(state: &mut SettingsState, msg: SettingsMsg) -> Option<Effect> {
                 state.refocus(Some(&label));
             }
         }
-        SettingsMsg::Right | SettingsMsg::Enter | SettingsMsg::Details => {
+        SettingsMsg::Right | SettingsMsg::Enter => {
             let row = shown.get(selected)?;
             let row_ref = row.row;
-            if row.fold == Fold::Closed && !matches!(msg, SettingsMsg::Details) {
+            if row.fold == Fold::Closed {
                 let label = row_ref.label.clone();
                 state.folded.remove(&label);
                 state.refocus(Some(&label));
-            } else if row.selectable() && matches!(msg, SettingsMsg::Details) {
-                return Some(Effect::OpenEditor(Box::new(Editor::Details {
-                    row: row_ref.clone(),
-                })));
             } else if row.selectable() && matches!(msg, SettingsMsg::Enter) {
                 return Some(action(state, &row_ref.clone()));
             }

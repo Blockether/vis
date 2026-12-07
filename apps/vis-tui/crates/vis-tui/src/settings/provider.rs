@@ -70,15 +70,7 @@ pub fn rows(fleet: &Value) -> Vec<Row> {
             if id == scoped_fallback {
                 parts.push(tagged("fallback", text(fleet, "fallback_model")));
             }
-            let verdict = match text(status, "auth_state") {
-                "verified" if p["auth_kind"] == "none" => "local, reachable",
-                "verified" => "verified",
-                "rejected" => "credentials rejected",
-                "degraded" => "live check unavailable",
-                _ if status["is_authenticated"] == true => "saved, not verified",
-                _ => "not signed in",
-            };
-            parts.push(verdict.into());
+            parts.push(verdict(p["auth_kind"] == "none", status).into());
             if !first.is_empty() {
                 parts.push(first.into());
             }
@@ -101,6 +93,85 @@ pub fn rows(fleet: &Value) -> Vec<Row> {
             row
         })
         .collect()
+}
+
+fn verdict(local: bool, status: &Value) -> &'static str {
+    match text(status, "auth_state") {
+        "verified" if local => "local, reachable",
+        "verified" => "verified",
+        "rejected" => "credentials rejected",
+        "degraded" => "live check unavailable",
+        _ if status["is_authenticated"] == true => "saved, not verified",
+        _ => "not signed in",
+    }
+}
+
+fn until(reset_ms: u64, now_ms: u64) -> String {
+    let sec = reset_ms.saturating_sub(now_ms) / 1000;
+    match sec {
+        86_400.. => format!("{}d {}h", sec / 86_400, sec % 86_400 / 3_600),
+        3_600.. => format!("{}h {}m", sec / 3_600, sec % 3_600 / 60),
+        60.. => format!("{}m", sec / 60),
+        _ => format!("{sec}s"),
+    }
+}
+
+/// Lines of the provider status and limits dialog, from the gateway's
+/// `/status` and `/limits` answers.
+pub fn report(
+    provider: &Value,
+    status: Result<Value, String>,
+    limits: Result<Value, String>,
+    now_ms: u64,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    match status {
+        Ok(answer) => {
+            let status = &answer["status"];
+            out.push(format!(
+                "Account: {}",
+                verdict(provider["auth_kind"] == "none", status)
+            ));
+            let error = text(status, "error");
+            if !error.is_empty() {
+                out.push(format!("Error: {error}"));
+            }
+        }
+        Err(error) => out.push(format!("Status unavailable: {error}")),
+    }
+    out.push(String::new());
+    out.push("Limits".into());
+    let report = match limits {
+        Ok(answer) => answer["report"].clone(),
+        Err(error) => {
+            out.push(format!("Unavailable: {error}"));
+            return out;
+        }
+    };
+    let mut rows: Vec<_> = list(&report["dynamic"], "limits")
+        .iter()
+        .filter(|row| row["presentation"].is_object())
+        .collect();
+    rows.sort_by_key(|row| row["presentation"]["rank"].as_i64());
+    for row in &rows {
+        let p = &row["presentation"];
+        let mut line = format!("{}: {}", text(p, "label"), text(p, "value"));
+        if let Some(reset) = row["window"]["resets_at_ms"].as_u64() {
+            line.push_str(&format!(" · resets in {}", until(reset, now_ms)));
+        }
+        out.push(line);
+    }
+    let message = text(&report["error"], "message");
+    if !message.is_empty() {
+        out.push(format!("Error: {message}"));
+    } else if rows.is_empty() {
+        out.push("None reported".into());
+    }
+    let note = text(&report["dynamic"], "note");
+    if !note.is_empty() {
+        out.push(note.into());
+    }
+    out
 }
 
 pub fn section(fleet: Option<&Value>, error: Option<&str>) -> Vec<Row> {
@@ -408,6 +479,37 @@ mod tests {
                 .map(|a| a.key)
                 .collect::<String>(),
             "dftsx"
+        );
+    }
+
+    #[test]
+    fn report_lists_limits_left_in_rank_order_with_reset_time() {
+        let p = json!({"id":"openai-codex","auth_kind":"oauth"});
+        let status = json!({"status":{"auth_state":"verified","is_authenticated":true}});
+        let limits = json!({"report":{"status":"ok","dynamic":{"limits":[
+            {"id":"week","window":{"resets_at_ms":3_600_000 * 50},
+             "presentation":{"rank":1,"label":"Weekly","value":"80% left"}},
+            {"id":"5h","window":{"resets_at_ms":3_600_000 * 3 + 60_000 * 5},
+             "presentation":{"rank":0,"label":"5h","value":"12% left"}},
+            {"id":"raw"}]}}});
+        assert_eq!(
+            report(&p, Ok(status), Ok(limits), 0),
+            [
+                "Account: verified",
+                "",
+                "Limits",
+                "5h: 12% left · resets in 3h 5m",
+                "Weekly: 80% left · resets in 2d 2h",
+            ]
+        );
+        assert_eq!(
+            report(&p, Err("down".into()), Err("down".into()), 0),
+            [
+                "Status unavailable: down",
+                "",
+                "Limits",
+                "Unavailable: down"
+            ]
         );
     }
 

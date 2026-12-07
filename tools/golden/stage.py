@@ -12,6 +12,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 RELEASE = runpy.run_path(str(ROOT / "bin/release"))
+# The runtime package set of the recordings. Releases can ship a later set.
+GOLDEN_LOCK = ROOT / "tests/golden/runtimes.lock"
 
 
 def host_target():
@@ -47,7 +49,7 @@ def package_stage():
     target = host_target()
     if target is None:
         return None
-    pins = tuple(RELEASE["runtime_pins"]())
+    pins = tuple(RELEASE["runtime_pins"](GOLDEN_LOCK))
     if not pins:
         raise ValueError("Set at least one package in the runtime lock.")
     key = hashlib.sha256(repr(pins).encode()).hexdigest()
@@ -76,7 +78,7 @@ def stage_packages():
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="stage-", dir=destination.parent) as temp:
         home = Path(temp) / "home"
-        subprocess.run([ROOT / "bin/stage-runtime-packages", home], check=True)
+        subprocess.run([ROOT / "bin/stage-runtime-packages", "--lock", GOLDEN_LOCK, home], check=True)
         (home / "ready").touch()
         home.rename(destination)
     return destination

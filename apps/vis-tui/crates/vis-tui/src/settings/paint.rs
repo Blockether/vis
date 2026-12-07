@@ -9,14 +9,16 @@ use ratatui::{
 use vis_tui_theme::{Palette, contrast_ratio, mix_color};
 use vis_tui_width::{ellipsize, graphemes, text_index, width};
 
-const NARROW_HINTS: &[(&str, &str)] =
-    &[("↑/↓", "scroll"), ("F1", "details"), ("Esc", "clear/close")];
+const NARROW_HINTS: &[(&str, &str)] = &[
+    ("↑/↓", "scroll"),
+    ("Enter", "change"),
+    ("Esc", "clear/close"),
+];
 const WIDE_HINTS: &[(&str, &str)] = &[
     ("↑/↓", "scroll"),
     ("PgUp/PgDn", "scroll"),
     ("Enter", "change"),
     ("←/→", "fold"),
-    ("F1", "details"),
     ("Esc", "clear/close"),
 ];
 

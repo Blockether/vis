@@ -164,6 +164,39 @@ fn browser_launch_is_not_a_native_command() {
 }
 
 #[test]
+fn windows_arm64_selects_its_own_override_among_six_platforms() {
+    let home = Temp::new();
+    let mut value = load_fixture("runtime-package")["valid"]
+        ["Both roles with platform overrides and unavailable operations"]["value"]
+        .clone();
+    let platforms = &mut value["platforms"];
+    platforms["windows-arm64"] = serde_json::json!({"commands": {"session": ["bin/example-arm64.exe", "${control_socket}"]}});
+    platforms["linux-arm64"] = serde_json::json!({"unavailable": ["tool"]});
+    platforms["linux-x64"] = serde_json::json!({"unavailable": ["tool"]});
+    assert_eq!(platforms.as_object().map(serde_json::Map::len), Some(6));
+    let root = home.0.join("runtimes/example/1.0.0");
+    write_descriptor(&root, &value);
+    fs::write(
+        root.join("bin/example-arm64.exe"),
+        "fixture executable (never started)",
+    )
+    .unwrap();
+    let socket = home.0.join("test channel");
+    let paths = CommandPaths {
+        control_socket: Some(&socket),
+        ..CommandPaths::default()
+    };
+    for (target, program) in [
+        (Target::WindowsArm64, "bin/example-arm64.exe"),
+        (Target::WindowsX64, "bin/example.exe"),
+    ] {
+        let package = &Package::discover_at(&home.0, target).unwrap()[0];
+        let command = package.command(CommandKind::Session, paths).unwrap();
+        assert_eq!(command.get_program(), package.root().join(program));
+    }
+}
+
+#[test]
 fn refuses_invalid_descriptors_and_programs_outside_the_package() {
     let home = Temp::new();
     let fixtures = load_fixture("runtime-package");

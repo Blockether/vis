@@ -11,9 +11,9 @@ class PackageStageTest(unittest.TestCase):
         other = ("runtime-other", "https://example.test/other", "2" * 40)
         updated = (*other[:2], "3" * 40)
         with patch.object(stage, "host_target", return_value="aarch64-apple-darwin"):
-            with patch.dict(stage.RELEASE, runtime_pins=lambda: iter([first, other])):
+            with patch.dict(stage.RELEASE, runtime_pins=lambda *_: iter([first, other])):
                 before = stage.package_stage()
-            with patch.dict(stage.RELEASE, runtime_pins=lambda: iter([first, updated])):
+            with patch.dict(stage.RELEASE, runtime_pins=lambda *_: iter([first, updated])):
                 after = stage.package_stage()
         self.assertNotEqual(before, after)
 

@@ -198,7 +198,7 @@ fn platforms<'de, D: Deserializer<'de>>(
         fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
             let mut platforms = BTreeMap::new();
             while let Some((tag, platform)) = map.next_entry::<String, Platform>()? {
-                if platforms.len() == 5 || platforms.insert(tag, platform).is_some() {
+                if platforms.len() == 6 || platforms.insert(tag, platform).is_some() {
                     return Err(de::Error::custom("Invalid or repeated platform."));
                 }
             }

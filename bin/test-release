@@ -209,14 +209,26 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual([(entry["repository"], entry["revision"]) for entry in unavailable],
                          [(url, revision) for _, url, revision in pins])
 
-    def test_a_platform_without_runtime_packages_records_each_pin(self):
+    def test_windows_arm64_builds_each_available_package(self):
         pins = list(RELEASE["runtime_pins"]())
+        missing = RELEASE["UNAVAILABLE_RUNTIMES"]["windows-arm64"]
         stage = RELEASE["bundle_runtimes"]
-        with patch.dict(stage.__globals__, {"prepare_runtime": lambda *_: self.fail("unexpected build")}):
+        built = []
+
+        def prepare(work, _url, revision, tag):
+            self.assertEqual(tag, "windows-arm64")
+            built.append(revision)
+            package = work / "package"
+            package.mkdir()
+            return package, f"runtime{len(built)}", "1"
+
+        with patch.dict(stage.__globals__, {"prepare_runtime": prepare}):
             installed, unavailable = stage("aarch64-pc-windows-msvc", self.work)
-        self.assertEqual(installed, [])
-        self.assertEqual([(entry["repository"], entry["revision"]) for entry in unavailable],
-                         [(url, revision) for _, url, revision in pins])
+        self.assertEqual(built, [revision for _, _, revision in pins if revision not in missing])
+        self.assertTrue(built, "The default runtime has a windows-arm64 package.")
+        self.assertEqual([entry["revision"] for entry in installed], built)
+        self.assertEqual([entry["revision"] for entry in unavailable],
+                         [revision for _, _, revision in pins if revision in missing])
         self.assertTrue(all("windows-arm64" in entry["reason"] for entry in unavailable))
 
     def test_inference_manifest_checks_libraries_licenses_and_digest(self):
@@ -514,9 +526,8 @@ def verify(archive, root):
     if target not in RELEASE["TARGETS"]:
         raise ValueError("Unknown release target.")
     expected = {(repo, sha) for _, repo, sha in RELEASE["runtime_pins"]()}
-    no_packages = RELEASE["TARGETS"][target][0] in RELEASE["NO_RUNTIME_PACKAGES"]
-    unavailable = {(repo, sha) for repo, sha in expected
-                   if no_packages or (target.endswith("-msvc") and sha in RELEASE["WINDOWS_UNAVAILABLE"])}
+    missing = RELEASE["UNAVAILABLE_RUNTIMES"].get(RELEASE["TARGETS"][target][0], set())
+    unavailable = {(repo, sha) for repo, sha in expected if sha in missing}
     for name, pins in (("runtimes", expected - unavailable), ("unavailable_runtimes", unavailable)):
         entries = [(entry["repository"], entry["revision"]) for entry in manifest[name]]
         if len(entries) != len(pins) or set(entries) != pins:

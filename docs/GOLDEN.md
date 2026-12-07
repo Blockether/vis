@@ -381,8 +381,11 @@ the release archives and the source archive. Run `bin/golden stage --cache
 /path/to/archives` to reuse local archives. The stage is under
 `target/golden-runtime`. Fixtures with `runtime_packages: true` need this
 stage. The runtime catalog and prompt sets can list every installed runtime.
-`bin/golden stage` uses the full lock. To replay with another package set, set
-`VIS_GOLDEN_RUNTIME_STORE` to the `runtimes` directory of that home.
+`bin/golden stage` uses `tests/golden/runtimes.lock`, the package set of the
+recordings. A release can ship a later set in `contract/engine/runtimes.lock`.
+After a new recording, copy its set into `tests/golden/runtimes.lock`. To
+replay with another package set, set `VIS_GOLDEN_RUNTIME_STORE` to the
+`runtimes` directory of that home.
 
 The model sets are optional and use only pinned public model packs. They do
 not load a model from the user's home or contact a model provider. Stage the

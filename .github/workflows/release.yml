@@ -177,7 +177,8 @@ jobs:
           - {name: ubuntu-24.04, runner: ubuntu-24.04, edition: vis}
           - {name: ubuntu-24.04-arm, runner: ubuntu-24.04-arm, edition: vis}
           - {name: windows-2025, runner: windows-2025, edition: vis}
-          - {name: windows-11-arm, runner: windows-11-arm, edition: vis}
+          # The native arm64 bundle is vis-micro only. install.ps1 selects it on Windows on Arm.
+          - {name: windows-11-arm, runner: windows-11-arm, edition: vis-micro}
     name: Install and use on ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -244,6 +245,15 @@ jobs:
           $version = & $vis --version
           if ($version -ne "vis-agent $($env:VIS_TAG.Substring(1))") { throw "unexpected version: $version" }
           & $vis switch list
+      - name: Enable the user namespace for the jail
+        if: runner.os == 'Linux'
+        run: |
+          # Ubuntu 24.04 restricts unprivileged user namespaces under AppArmor.
+          # Without them the session worker cannot start in the jail.
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          unshare --user --map-root-user --mount true
       # A gateway on its own port, a session, a text turn and a jailed runtime tool
       # turn against the loopback golden provider, then a prompt typed in the
       # terminal client. On Windows, pywinpty gives the client a ConPTY.
@@ -278,7 +288,6 @@ jobs:
         if: matrix.runner == 'windows-11-arm'
         shell: pwsh
         run: |
-          # install.ps1 picks the x64 build here until the runtimes have windows-arm64.
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'local-arm64'

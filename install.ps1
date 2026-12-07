@@ -12,10 +12,8 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
 switch ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture) {
-    # The native arm64 bundle has no runtime package yet. Windows on ARM64 runs the
-    # x64 build through its x64 emulation until the runtime pin has windows-arm64.
     'X64' { $target = 'x86_64-pc-windows-msvc' }
-    'Arm64' { $target = 'x86_64-pc-windows-msvc' }
+    'Arm64' { $target = 'aarch64-pc-windows-msvc' }
     default { throw "install.ps1: no Vis release for Windows $_" }
 }
 $asset = "vis-agent-$target.exe"

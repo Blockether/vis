@@ -91,8 +91,11 @@ impl Runtime {
                 text("JSON value", row.data["value"].to_string(), false),
                 Some(Intent::Json(row)),
             ),
-            Editor::Message { title, body } => (title, details(vec![body]), None),
-            Editor::Details { row } => (row.label, details(vec![row.description]), None),
+            Editor::Message { title, body } => (
+                title,
+                details(body.lines().map(str::to_owned).collect()),
+                None,
+            ),
             _ => return,
         };
         self.settings_edit = intent;

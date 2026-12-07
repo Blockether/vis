@@ -95,7 +95,20 @@ class Terminal:
         os.close(self.fd)
 
 
-def attach(host, home, workspace):
+# The golden provider calls this tool for its scripted tool turn.
+SCRIPTED_TOOL = "py3"
+
+
+def session_runtime(host):
+    """The runtime for the turns, and True when the golden tool turn can run in it."""
+    runtimes = [r for r in host.send("/v1/runtimes")["runtimes"] if r.get("available")]
+    if not runtimes:
+        raise RuntimeError("The installation has no available session runtime.")
+    scripted = [r for r in runtimes if r.get("tool_name") == SCRIPTED_TOOL]
+    return (scripted or runtimes)[0]["id"], bool(scripted)
+
+
+def attach(host, home, workspace, reply):
     """Open a session in the installed terminal client and type a prompt at once."""
     command = json.loads((home / "install" / "install.json").read_text())["command"]
     state = host.send("/v1/sessions", {
@@ -118,13 +131,13 @@ def attach(host, home, workspace):
         deadline = time.monotonic() + 60
         while True:
             turns = host.send(path)["turns"]
-            if turns and turns[-1]["status"] == "completed" and terminal.shows(b"Hello"):
+            if turns and turns[-1]["status"] == "completed" and terminal.shows(reply.split()[-1].encode()):
                 break
             if time.monotonic() > deadline:
                 raise RuntimeError(f"The typed prompt did not become a turn of the session; {len(turns)} turns saved.")
             time.sleep(0.2)
         assert len(turns) == 1, turns
-        assert "Hello from the scripted provider." in json.dumps(turns[0]["content"]), turns[0]
+        assert reply in json.dumps(turns[0]["content"]), turns[0]
     except BaseException:
         print(repr(terminal.tail().replace(token.encode(), b"[token]")), file=sys.stderr)
         raise
@@ -158,9 +171,16 @@ def main():
           output: 15
 """
         with LIVE["gateway"](args, home, Path(temp) / "user", reuse=True) as host:
-            LIVE["check"](host, workspace.resolve(), "chat")
-            print("release smoke: gateway, session, text turn and jailed tool turn passed", flush=True)
-            attach(host, home, workspace.resolve())
+            host.runtime_id, tool = session_runtime(host)
+            LIVE["check"](host, workspace.resolve(), "chat", text_only=not tool)
+            if tool:
+                print(f"release smoke: {host.runtime_id}: text turn and jailed tool turn passed", flush=True)
+            else:
+                # The platform has no package of the scripted runtime at its pin.
+                print(f"release smoke: {host.runtime_id}: text turn passed; "
+                      f"no available runtime has the {SCRIPTED_TOOL} tool, so no tool turn", flush=True)
+            reply = "Hello from the scripted provider." if tool else "Golden reply."
+            attach(host, home, workspace.resolve(), reply)
             print("release smoke: a prompt typed in the terminal client became a turn", flush=True)
     version = subprocess.run([str(tui), "--version"], check=True, capture_output=True, text=True)
     if not version.stdout.strip() or version.stdout.strip() == "dev":
