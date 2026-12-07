@@ -212,8 +212,13 @@ fn controlling_terminal() -> io::Result<()> {
     if unsafe { libc::setsid() } < 0 {
         return Err(io::Error::last_os_error());
     }
+    // The request type of ioctl is the type of TIOCSCTTY on Linux only.
+    #[cfg(target_os = "linux")]
+    let request = libc::TIOCSCTTY;
+    #[cfg(not(target_os = "linux"))]
+    let request = libc::TIOCSCTTY.into();
     // SAFETY: descriptor 0 is the pseudo-terminal and TIOCSCTTY takes an int.
-    if unsafe { libc::ioctl(0, libc::TIOCSCTTY.into(), 0) } < 0 {
+    if unsafe { libc::ioctl(0, request, 0) } < 0 {
         return Err(io::Error::last_os_error());
     }
     Ok(())
