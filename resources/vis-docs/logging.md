@@ -47,7 +47,8 @@ credential, an HTTP error, or a closed stream.
 2. Give the request ID to the support of the provider.
 
 The agent can use `read_session()` to get the same evidence. The `failures` and `diagnosis` fields
-summarize failed steps.
+summarize failed steps. `read_session(view="logs")` lists the Bash command logs and routing logs of
+the session and reads them in pages. See [Inspect the record of a session](sessions-api.md#inspect-the-record-of-a-session).
 
 ## Hang reports
 

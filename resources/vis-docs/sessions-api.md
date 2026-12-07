@@ -779,13 +779,21 @@ The result matches `Session.inspect` in an extension.
 
 | Parameter | Effect |
 |---|---|
-| `view` | `index`, `blocks`, `diagnosis`, `usage`, `council`, `events`, or `full`. The default is `index` |
+| `view` | `index`, `blocks`, `diagnosis`, `usage`, `council`, `events`, `full`, or `logs`. The default is `index` |
 | `turn`, `iteration`, `block` | Select one turn, one iteration of the turn, and one block of the iteration. Positions start at 1 |
-| `offset`, `limit` | Select the next part of a long answer, of block output, or of a list |
+| `log` | With `view="logs"`, the `log` name of one file from the list |
+| `offset`, `limit` | Select the next part of a long answer, of block output, or of a list. With `log`, they count bytes |
 | `search` | Words to find in the views `index` and `blocks`. The answer then has `matches` |
 
 You do not need `introspection`. A parameter that the view does not accept returns 400
 `invalid-request`.
+
+`view="logs"` reads the [log files](logging.md#find-the-right-file) of the session, not the
+database. Without `log`, `logs` lists the Bash command logs and routing logs, newest first, with
+`log`, `kind`, `bytes`, and `modified_at`. A page has 50 files by default and 200 at most. With
+`log`, the answer has `log.text` from byte `offset`, 16 KB by default and 64 KB at most.
+`log.next_offset` is the start of the next page, or `null` at the end. Log maintenance deletes old
+files, so a file in an earlier list can be gone.
 
 ## Fork a session
 

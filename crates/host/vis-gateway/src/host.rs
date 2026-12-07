@@ -182,6 +182,7 @@ pub(crate) async fn join(
         NativeTurns::with_factories(store.clone(), events.clone(), clock, Rc::new(execution));
     let sessions = crate::server::NativeSessionHost {
         turns: Some(turns.clone()),
+        logs: Some(home.join("logs")),
         #[cfg(any(
             all(
                 any(target_os = "macos", target_os = "linux"),

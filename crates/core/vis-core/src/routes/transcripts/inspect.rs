@@ -7,6 +7,7 @@ fn selectors(view: &str) -> Option<&'static [&'static str]> {
         "diagnosis" | "usage" => &["turn"],
         "council" => &["turn", "iteration", "offset", "limit"],
         "events" | "full" => &["turn", "offset", "limit"],
+        "logs" => &["log", "offset", "limit"],
         _ => return None,
     })
 }
@@ -77,6 +78,7 @@ pub(super) fn route<'a>(
             .collect::<std::collections::BTreeSet<_>>();
         let known = [
             "view",
+            "log",
             "search",
             "turn",
             "iteration",
@@ -196,6 +198,21 @@ pub(super) fn route<'a>(
                     result["current_turn"] = latest.rows.last().map_or(Value::Null, current);
                     let next = offset.saturating_add(limit);
                     result["next_offset"] = json!((next < facts.turn_count).then_some(next));
+                }
+            }
+            "logs" => {
+                let query = crate::services::LogQuery {
+                    log: req.query_raw("log").map(|log| log.trim().to_owned()),
+                    offset: u64::try_from(offset).ok(),
+                    limit: page_limit.and_then(|limit| u64::try_from(limit).ok()),
+                };
+                let page = g
+                    .services()
+                    .sessions
+                    .session_logs(sid.clone(), query)
+                    .await?;
+                if let (Some(out), Value::Object(fields)) = (result.as_object_mut(), page) {
+                    out.extend(fields);
                 }
             }
             "usage" if turn.is_none() => {

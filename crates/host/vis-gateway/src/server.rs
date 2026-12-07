@@ -89,6 +89,8 @@ pub(crate) use working_tree::workspace_files;
 #[derive(Default)]
 pub(crate) struct NativeSessionHost {
     pub(crate) turns: Option<crate::turns::NativeTurns>,
+    /// The log tree, `<home>/logs`, for `read_session(view="logs")`.
+    pub(crate) logs: Option<std::path::PathBuf>,
     pub(crate) previews: crate::sound_settings::PreviewPlayer,
     #[cfg(any(
         all(
@@ -100,6 +102,24 @@ pub(crate) struct NativeSessionHost {
     pub(crate) runtime: Option<Rc<crate::host::runtime::Installed>>,
 }
 impl SessionHost for NativeSessionHost {
+    fn session_logs(
+        &self,
+        id: String,
+        query: vis_core::services::LogQuery,
+    ) -> ApiFuture<'_, Value> {
+        let root = self.logs.clone();
+        Box::pin(async move {
+            let root = root.ok_or_else(|| {
+                vis_core::ApiError::new(503, "logs-unavailable", "This gateway keeps no log files.")
+            })?;
+            tokio::task::spawn_blocking(move || crate::session_logs::read(&root, &id, &query))
+                .await
+                .map_err(|_| {
+                    vis_core::ApiError::new(500, "internal-error", "Cannot read the log files.")
+                })?
+        })
+    }
+
     #[cfg(any(
         all(
             any(target_os = "macos", target_os = "linux"),

@@ -1,0 +1,245 @@
+//! The log files of one session, for `read_session(view="logs")`. This reads files under
+//! `<home>/logs`, never the store.
+
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::{Read, Seek, SeekFrom},
+    path::{Path, PathBuf},
+};
+use vis_core::{ApiError, services::LogQuery};
+use vis_store_sqlite::logs::{ROUTING, is_date, safe_name};
+
+/// The most entries in one list page, and the most bytes in one text page.
+const LIST_LIMIT: u64 = 200;
+const LIST_DEFAULT: u64 = 50;
+const TEXT_LIMIT: u64 = 65_536;
+const TEXT_DEFAULT: u64 = 16_384;
+
+struct Entry {
+    name: String,
+    kind: &'static str,
+    path: PathBuf,
+    bytes: u64,
+    modified: u64,
+}
+
+fn modified(meta: &fs::Metadata) -> u64 {
+    meta.modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+fn entry(root: &Path, name: String, kind: &'static str) -> Option<Entry> {
+    let path = root.join(&name);
+    let meta = fs::symlink_metadata(&path).ok()?;
+    meta.is_file().then(|| Entry {
+        name,
+        kind,
+        path,
+        bytes: meta.len(),
+        modified: modified(&meta),
+    })
+}
+
+/// The shell output and routing files of the session, newest first.
+fn entries(root: &Path, sid: &str) -> Vec<Entry> {
+    let mut dates: Vec<String> = fs::read_dir(root)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|row| row.file_name().into_string().ok())
+        .filter(|name| is_date(name))
+        .collect();
+    dates.sort();
+    let mut out = Vec::new();
+    for date in dates.iter().rev() {
+        let shell = format!("{date}/shell/{sid}");
+        let mut names: Vec<String> = fs::read_dir(root.join(&shell))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|row| row.file_name().into_string().ok())
+            .filter(|name| safe_name(name))
+            .collect();
+        names.sort();
+        out.extend(
+            names
+                .into_iter()
+                .rev()
+                .filter_map(|name| entry(root, format!("{shell}/{name}"), "shell")),
+        );
+        out.extend(entry(
+            root,
+            format!("{date}/{ROUTING}/{sid}.jsonl"),
+            "routing",
+        ));
+    }
+    out
+}
+
+fn bad(message: impl Into<String>) -> ApiError {
+    ApiError::new(400, "invalid-request", message)
+}
+
+fn describe(entry: &Entry) -> Value {
+    json!({"log":entry.name,"kind":entry.kind,"bytes":entry.bytes,"modified_at":entry.modified})
+}
+
+/// One page of the list, or one page of text of one file.
+pub(crate) fn read(root: &Path, sid: &str, query: &LogQuery) -> Result<Value, ApiError> {
+    if !safe_name(sid) {
+        return Err(bad("This session has no log files."));
+    }
+    let all = entries(root, sid);
+    let Some(name) = query.log.as_deref() else {
+        let offset = query.offset.unwrap_or(0);
+        let limit = query.limit.unwrap_or(LIST_DEFAULT).clamp(1, LIST_LIMIT);
+        let start = usize::try_from(offset).unwrap_or(usize::MAX);
+        let take = usize::try_from(limit).unwrap_or(usize::MAX);
+        let next = offset.saturating_add(limit);
+        let total = u64::try_from(all.len()).unwrap_or(u64::MAX);
+        return Ok(json!({
+            "logs": all.iter().skip(start).take(take).map(describe).collect::<Vec<_>>(),
+            "total": total,
+            "next_offset": (next < total).then_some(next),
+        }));
+    };
+    // Only a name from the list of this session can be read.
+    let entry = all
+        .into_iter()
+        .find(|entry| entry.name == name)
+        .ok_or_else(|| {
+            bad(format!(
+                "Log {name} is not a log of this session. See view=\"logs\"."
+            ))
+        })?;
+    let offset = query.offset.unwrap_or(0).min(entry.bytes);
+    let limit = query.limit.unwrap_or(TEXT_DEFAULT).clamp(1, TEXT_LIMIT);
+    let unreadable = |_| ApiError::new(500, "internal-error", "Cannot read the log file.");
+    let mut file = fs::File::open(&entry.path).map_err(unreadable)?;
+    file.seek(SeekFrom::Start(offset)).map_err(unreadable)?;
+    let mut bytes = Vec::new();
+    file.take(limit)
+        .read_to_end(&mut bytes)
+        .map_err(unreadable)?;
+    let end = offset.saturating_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
+    // Stop before a character that the page cuts. The next page starts with it. A page
+    // shorter than one character keeps its bytes, so that the reader moves on.
+    let cut = std::str::from_utf8(&bytes)
+        .err()
+        .filter(|error| error.error_len().is_none() && end < entry.bytes)
+        .map_or(bytes.len(), |error| error.valid_up_to());
+    if cut > 0 {
+        bytes.truncate(cut);
+    }
+    let end = offset.saturating_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
+    Ok(json!({"log": {
+        "log": entry.name,
+        "kind": entry.kind,
+        "bytes": entry.bytes,
+        "modified_at": entry.modified,
+        "offset": offset,
+        "next_offset": (end < entry.bytes).then_some(end),
+        "text": String::from_utf8_lossy(&bytes),
+    }}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp() -> PathBuf {
+        use vis_core::ports::Random;
+        let root = std::env::temp_dir().join(format!(
+            "vis-session-logs-{}",
+            crate::server::NativeRandom.uuid().unwrap()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    fn query(log: Option<&str>, offset: Option<u64>, limit: Option<u64>) -> LogQuery {
+        LogQuery {
+            log: log.map(str::to_owned),
+            offset,
+            limit,
+        }
+    }
+
+    #[test]
+    fn lists_and_pages_the_session_logs_and_refuses_other_files() {
+        let root = temp();
+        let put = |name: &str, text: &str| {
+            let path = root.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        put("2026-12-06/shell/s1/1.log", "first\n");
+        put("2026-12-07/shell/s1/2.log", "héllo world\n");
+        put("2026-12-07/routing/s1.jsonl", "{}\n");
+        put("2026-12-07/shell/s2/1.log", "other session\n");
+        put("2026-12-07/gateway-1.log", "gateway\n");
+        let list = read(&root, "s1", &query(None, None, None)).unwrap();
+        let first = read(&root, "s1", &query(None, Some(1), Some(1))).unwrap();
+        let page = read(
+            &root,
+            "s1",
+            &query(Some("2026-12-07/shell/s1/2.log"), None, Some(2)),
+        )
+        .unwrap();
+        let next = read(
+            &root,
+            "s1",
+            &query(Some("2026-12-07/shell/s1/2.log"), Some(1), Some(2)),
+        )
+        .unwrap();
+        let rest = read(
+            &root,
+            "s1",
+            &query(Some("2026-12-07/shell/s1/2.log"), Some(3), None),
+        )
+        .unwrap();
+        let other = read(
+            &root,
+            "s1",
+            &query(Some("2026-12-07/shell/s2/1.log"), None, None),
+        );
+        let escape = read(&root, "s1", &query(Some("../../etc/passwd"), None, None));
+        let gateway = read(
+            &root,
+            "s1",
+            &query(Some("2026-12-07/gateway-1.log"), None, None),
+        );
+        let _ = fs::remove_dir_all(&root);
+        let names: Vec<_> = list["logs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| (row["log"].as_str().unwrap(), row["kind"].as_str().unwrap()))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("2026-12-07/shell/s1/2.log", "shell"),
+                ("2026-12-07/routing/s1.jsonl", "routing"),
+                ("2026-12-06/shell/s1/1.log", "shell"),
+            ]
+        );
+        assert_eq!(list["total"], 3);
+        assert!(list["next_offset"].is_null());
+        assert_eq!(first["logs"][0]["log"], "2026-12-07/routing/s1.jsonl");
+        assert_eq!(first["next_offset"], 2);
+        assert_eq!(page["log"]["text"], "h");
+        assert_eq!(page["log"]["next_offset"], 1);
+        assert_eq!(next["log"]["text"], "é");
+        assert_eq!(next["log"]["next_offset"], 3);
+        assert_eq!(rest["log"]["text"], "llo world\n");
+        assert!(rest["log"]["next_offset"].is_null());
+        assert_eq!(rest["log"]["bytes"], 13);
+        for refused in [other, escape, gateway] {
+            assert_eq!(refused.unwrap_err().status, 400);
+        }
+    }
+}

@@ -2763,6 +2763,10 @@ async fn a_routing_trace_goes_to_the_log_files_and_the_trace_reads_it_back() {
         Services {
             store: store.clone(),
             routing: Rc::new(TestRouting),
+            sessions: Rc::new(crate::server::NativeSessionHost {
+                logs: Some(home.0.join("logs")),
+                ..Default::default()
+            }),
             ..Default::default()
         },
     );
@@ -2855,6 +2859,53 @@ async fn a_routing_trace_goes_to_the_log_files_and_the_trace_reads_it_back() {
     let step = &trace["iterations"][0];
     assert_eq!(step["is_llm_fallback"], true);
     assert_eq!(step["llm_routing_trace"][0]["error"], "Too many requests");
+    // read_session(view="logs") reads the same files, never the store.
+    let shell = home.0.join(format!("logs/2026-12-07/shell/{sid}/1.log"));
+    std::fs::create_dir_all(shell.parent().unwrap()).unwrap();
+    std::fs::write(&shell, "line one\nline two\n").unwrap();
+    let inspect = format!("/v1/sessions/{sid}/inspect");
+    let list = call(
+        &g,
+        "GET",
+        &format!("{inspect}?view=logs"),
+        Value::Null,
+        200,
+        Some("session_inspect"),
+    )
+    .await;
+    assert_eq!(list["total"], 2);
+    let kinds: Vec<_> = list["logs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["kind"].as_str().unwrap())
+        .collect();
+    assert!(
+        kinds.contains(&"shell") && kinds.contains(&"routing"),
+        "{list}"
+    );
+    let page = call(
+        &g,
+        "GET",
+        &format!("{inspect}?view=logs&log=2026-12-07/shell/{sid}/1.log&offset=5&limit=8"),
+        Value::Null,
+        200,
+        Some("session_inspect"),
+    )
+    .await;
+    assert_eq!(page["log"]["text"], "one\nline");
+    assert_eq!(page["log"]["next_offset"], 13);
+    for bad in ["log=../../vis.mdb/store.db", "turn=1"] {
+        call(
+            &g,
+            "GET",
+            &format!("{inspect}?view=logs&{bad}"),
+            Value::Null,
+            400,
+            None,
+        )
+        .await;
+    }
     // Log maintenance can delete the file: the step keeps its routing summary.
     std::fs::remove_dir_all(home.0.join("logs")).unwrap();
     let trace = call(

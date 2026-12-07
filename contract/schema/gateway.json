@@ -4749,11 +4749,12 @@
                   "usage",
                   "council",
                   "events",
-                  "full"
+                  "full",
+                  "logs"
                 ],
                 "default": "index"
               },
-              "description": "The session view to read, with `index` as the default."
+              "description": "The session view to read, with `index` as the default. `logs` reads the log files of the session."
             },
             {
               "name": "turn",
@@ -4783,13 +4784,21 @@
               "description": "The one-based block number to select."
             },
             {
+              "name": "log",
+              "in": "query",
+              "schema": {
+                "type": "string"
+              },
+              "description": "With `view=logs`, the log file to read, as the list gives its `log` name."
+            },
+            {
               "name": "offset",
               "in": "query",
               "schema": {
                 "type": "integer",
                 "minimum": 0
               },
-              "description": "The number of rows to skip."
+              "description": "The number of rows to skip. With `log`, the number of bytes to skip."
             },
             {
               "name": "limit",
@@ -4798,7 +4807,7 @@
                 "type": "integer",
                 "minimum": 1
               },
-              "description": "The maximum number of rows to return."
+              "description": "The maximum number of rows to return. With `log`, the maximum number of bytes."
             },
             {
               "name": "search",
@@ -18396,7 +18405,8 @@
             "usage",
             "council",
             "events",
-            "full"
+            "full",
+            "logs"
           ]
         },
         "session_id": {
@@ -18903,6 +18913,92 @@
           "items": {
             "type": "object"
           }
+        },
+        "logs": {
+          "description": "The log files of the session, newest first. Vis reads them from the log folder, not from the database.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "log": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "shell",
+                  "routing"
+                ]
+              },
+              "bytes": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "modified_at": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "log",
+              "kind",
+              "bytes",
+              "modified_at"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "total": {
+          "description": "The number of log files of the session.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "log": {
+          "description": "One page of text of one log file. `offset` and `next_offset` count bytes.",
+          "type": "object",
+          "properties": {
+            "log": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "shell",
+                "routing"
+              ]
+            },
+            "bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "modified_at": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "offset": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "next_offset": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "log",
+            "kind",
+            "bytes",
+            "modified_at",
+            "offset",
+            "next_offset",
+            "text"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [

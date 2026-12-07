@@ -22,6 +22,7 @@ mod policy_settings;
 pub mod push;
 mod runtime_dir;
 mod server;
+mod session_logs;
 mod site;
 mod sound_settings;
 mod stdio;

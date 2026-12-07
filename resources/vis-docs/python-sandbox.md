@@ -139,7 +139,8 @@ record without a backing field iterates over its field names like a dictionary.
 
 `read_session()` prints turn previews. Use `read_session(turn=N)` for the final answer and steps of turn `N`.
 For saved code, stdout, and errors, including folded steps, pass `view="blocks"` with `turn` and
-`iteration`. Use `list_sessions(search=...)` to find other sessions. See [Find and read
+`iteration`. Pass `view="logs"` to list and read the Bash command logs of the session. Use
+`list_sessions(search=...)` to find other sessions. See [Find and read
 sessions](extension-api.md#find-and-read-sessions) for arguments and result fields.
 
 ## Host Tasks

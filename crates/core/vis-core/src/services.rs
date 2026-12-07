@@ -181,8 +181,29 @@ pub struct PromptOptions {
     pub interactive: Option<bool>,
 }
 
+/// One page of the log files of a session, for `read_session(view="logs")`. Without `log`
+/// the page lists the files. With `log` it is text of that file, and `offset` and `limit`
+/// count bytes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LogQuery {
+    pub log: Option<String>,
+    pub offset: Option<u64>,
+    pub limit: Option<u64>,
+}
+
 /// Runtime-independent hooks. The default does not bind or inspect guest code.
 pub trait SessionHost {
+    /// Read the log files of a session. The host reads files, never the store.
+    fn session_logs(&self, _session: String, _query: LogQuery) -> ApiFuture<'_, Value> {
+        Box::pin(async {
+            Err(ApiError::new(
+                503,
+                "logs-unavailable",
+                "This gateway keeps no log files.",
+            ))
+        })
+    }
+
     /// Check or migrate the source runtime pin before the fork transaction.
     fn prepare_fork(&self, _session: String, _through: Option<String>) -> ApiFuture<'_, ()> {
         Box::pin(async { Ok(()) })
