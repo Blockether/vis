@@ -49,6 +49,10 @@ paint, and a mask from left to right. Red cells differ. Set `VIS_TUI_GRID_PNG=1`
 write the PNG after a match too. Use `CARGO_TARGET_DIR` to set the output
 directory instead of `target`.
 
+Set `VIS_TUI_GRID_UPDATE=1` to write the actual paint over each golden grid
+that differs. The id, source and palette stay. Do not edit a grid by hand.
+Review the changed grids and their PNGs before a commit.
+
 The PNG uses Noto Sans Mono for review. A character absent from that font
 uses the replacement glyph. The cell comparison still uses the original
 character, colors and flags. The PNG does not test terminal font shaping.
