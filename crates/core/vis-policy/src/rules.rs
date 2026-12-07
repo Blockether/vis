@@ -143,7 +143,14 @@ fn glob_expression(glob: &str) -> Result<String, InvalidRule> {
     let mut braces = false;
     while let Some(c) = chars.next() {
         match c {
-            '*' if chars.next_if_eq(&'*').is_some() => out.push_str(".*"),
+            // `**/` matches zero or more whole directories.
+            '*' if chars.next_if_eq(&'*').is_some() => {
+                if chars.next_if_eq(&'/').is_some() {
+                    out.push_str("(?:.*/)?");
+                } else {
+                    out.push_str(".*");
+                }
+            }
             '*' => out.push_str("[^/]*"),
             '?' => out.push_str("[^/]"),
             '[' => {
@@ -211,6 +218,20 @@ fn glob_expression(glob: &str) -> Result<String, InvalidRule> {
 #[cfg(all(test, not(windows)))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_double_star_slash_matches_zero_or_more_directories() {
+        let rule = Rule::glob("/w".into(), "**/.env*").unwrap();
+        assert!(rule.covers(Path::new("/w/.env")));
+        assert!(rule.covers(Path::new("/w/.env.local")));
+        assert!(rule.covers(Path::new("/w/a/b/.env.production")));
+        assert!(!rule.covers(Path::new("/w/x.env")));
+        assert!(!rule.covers(Path::new("/w/a/x.env")));
+        let nested = Rule::glob("/w".into(), "src/**/secret.txt").unwrap();
+        assert!(nested.covers(Path::new("/w/src/secret.txt")));
+        assert!(nested.covers(Path::new("/w/src/a/b/secret.txt")));
+        assert!(!nested.covers(Path::new("/w/srcsecret.txt")));
+    }
 
     #[test]
     fn bracket_ranges_cannot_match_a_path_separator() {

@@ -282,7 +282,14 @@ fn glob(text: &str) -> String {
     let mut braces = false;
     while let Some(c) = chars.next() {
         match c {
-            '*' if chars.next_if_eq(&'*').is_some() => result.push_str(".*"),
+            // `**/` matches zero or more whole directories.
+            '*' if chars.next_if_eq(&'*').is_some() => {
+                if chars.next_if_eq(&'/').is_some() {
+                    result.push_str("(.*/)?");
+                } else {
+                    result.push_str(".*");
+                }
+            }
             '*' => result.push_str("[^/]*"),
             '?' => result.push_str("[^/]"),
             '{' => {
@@ -358,4 +365,16 @@ fn network(sb: &mut String, profile: &Profile) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::glob;
+
+    #[test]
+    fn a_double_star_slash_matches_zero_or_more_directories() {
+        assert_eq!(glob("**/.env*"), r"(.*/)?\.env[^/]*");
+        assert_eq!(glob("src/**/a?.txt"), r"src/(.*/)?a[^/]\.txt");
+        assert_eq!(glob("cache/**"), "cache/.*");
+    }
 }

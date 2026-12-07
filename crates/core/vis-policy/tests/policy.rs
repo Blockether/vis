@@ -153,3 +153,47 @@ fn project_ceiling_and_worker_manifest_do_not_add_authority() {
     );
     assert_eq!(profile.read_write, [Path::new("/tmp/run")]);
 }
+
+#[test]
+fn file_tools_apply_deny_rules_with_the_jail_off_and_read_only_roots_with_it_on() {
+    let (main, _) = setup();
+    let scope = Scope {
+        workspace: Path::new(main),
+        scratch: None,
+    };
+    let off = Policy {
+        enabled: false,
+        deny_read: vec![Rule::glob(main.into(), "**/.env*").unwrap()],
+        deny_write: vec![literal("/work/main/deploy/production")],
+        ..Policy::default()
+    };
+    let refused = |policy: &Policy, path: &str, access| {
+        policy
+            .file_refusal(scope, Path::new(path), access, false)
+            .map(|r| r.to_string())
+    };
+    for path in ["/work/main/.env", "/work/main/sub/.env.local"] {
+        assert!(refused(&off, path, Access::Read).is_some_and(|r| r.contains("deny_read")));
+    }
+    let production = "/work/main/deploy/production/app.cfg";
+    assert_eq!(refused(&off, production, Access::Read), None);
+    assert!(refused(&off, production, Access::Write).is_some_and(|r| r.contains("deny_write")));
+    assert_eq!(refused(&off, "/elsewhere/file", Access::Write), None);
+
+    let on = Policy {
+        enabled: true,
+        read_only: vec!["/books".into()],
+        read_write: vec!["/cache".into()],
+        ..off
+    };
+    assert_eq!(refused(&on, "/books/a.txt", Access::Read), None);
+    assert_eq!(
+        on.file_refusal(scope, Path::new("/books/a.txt"), Access::Write, false),
+        Some(Refusal::OutsideRoots)
+    );
+    assert_eq!(refused(&on, "/cache/x", Access::Write), None);
+    assert_eq!(
+        on.file_refusal(scope, Path::new("/elsewhere/file"), Access::Read, false),
+        Some(Refusal::OutsideRoots)
+    );
+}
