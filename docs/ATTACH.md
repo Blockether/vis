@@ -56,5 +56,5 @@ mirrored turn. The socket check also verifies a restart with a new epoch.
 ## Size limits
 
 Attach adds the retained-range reader and the stream control path. In
-Chromium, attach loads only when requested. The full browser limit is 413,956
+Chromium, attach loads only when requested. The full browser limit is 526,400
 gzip bytes. The native full build can add no more than 3 MiB to micro.
