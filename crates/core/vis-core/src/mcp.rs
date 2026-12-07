@@ -932,6 +932,72 @@ pub fn unknown() -> ApiError {
     fault(404, "mcp/not-found", "Unknown MCP server")
 }
 
+/// The saved `env` and `headers` names that a write keeps: `keep_env` and `keep_headers`.
+/// A client never gets the values, so an edit names the values that stay.
+pub fn kept_names(body: &Value) -> Result<[(&'static str, Vec<String>); 2], ApiError> {
+    let read = |key: &str| -> Result<Vec<String>, ApiError> {
+        match &body[key] {
+            Value::Null => Ok(Vec::new()),
+            Value::Array(names) => names
+                .iter()
+                .map(|n| n.as_str().map(str::to_owned))
+                .collect::<Option<_>>()
+                .ok_or_else(|| {
+                    fault(
+                        400,
+                        "mcp/invalid-server",
+                        format!("{key} must be a list of names"),
+                    )
+                }),
+            _ => Err(fault(
+                400,
+                "mcp/invalid-server",
+                format!("{key} must be a list of names"),
+            )),
+        }
+    };
+    Ok([
+        ("env", read("keep_env")?),
+        ("headers", read("keep_headers")?),
+    ])
+}
+
+/// Copy the kept values of the saved server into the written server. A kept name that the
+/// saved server does not have is an error, so a write never stores an empty secret.
+pub fn keep_values(
+    mut raw: Value,
+    previous: Option<&Value>,
+    keep: &[(&'static str, Vec<String>); 2],
+) -> Result<Value, ApiError> {
+    for (key, names) in keep {
+        if names.is_empty() {
+            continue;
+        }
+        let saved = previous.and_then(|p| p[*key].as_object());
+        if !raw.is_object() {
+            return Err(fault(
+                400,
+                "mcp/invalid-server",
+                "MCP server must be an object",
+            ));
+        }
+        if !raw[*key].is_object() {
+            raw[*key] = json!({});
+        }
+        for name in names {
+            let value = saved.and_then(|m| m.get(name)).ok_or_else(|| {
+                fault(
+                    400,
+                    "mcp/invalid-server",
+                    format!("The saved server has no {key} value named {name}"),
+                )
+            })?;
+            raw[*key][name] = value.clone();
+        }
+    }
+    Ok(raw)
+}
+
 pub fn normalize_spec(raw: &Value, previous: Option<&Value>) -> Result<Value, ApiError> {
     let error = || fault(400, "mcp/invalid-server", "Invalid MCP server definition");
     let mut spec = raw

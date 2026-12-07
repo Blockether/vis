@@ -610,3 +610,42 @@ fn group_servers_connect_once_per_session_and_refresh_after_edits() {
     list("second");
     assert_eq!(host.1.get(), 5);
 }
+
+// An edit from a client cannot read the saved env values. It names the values to keep,
+// changes others, and drops the names it leaves out.
+#[test]
+fn an_edit_keeps_the_named_saved_values_and_drops_the_others() {
+    let g = setup();
+    let server = |env: Value| json!({"transport":"stdio","command":"fixture-mcp","env":env});
+    request(
+        &g,
+        "POST",
+        SERVERS,
+        json!({"name":"figma-dev","server":server(json!({"A":"saved-a","B":"saved-b"}))}),
+        200,
+        "mcp_server",
+    );
+    let edited = request(
+        &g,
+        "PUT",
+        ROW,
+        json!({"server":server(json!({"C":"new-c"})),"keep_env":["A"]}),
+        200,
+        "mcp_server",
+    );
+    assert_eq!(edited["env_names"], json!(["A", "C"]));
+    let saved = ready(g.services().mcp.own(&SettingOwner::Global)).unwrap();
+    assert_eq!(
+        saved["figma-dev"].spec["env"],
+        json!({"C":"new-c","A":"saved-a"})
+    );
+    let refused = request(
+        &g,
+        "PUT",
+        ROW,
+        json!({"server":server(json!({})),"keep_env":["B"]}),
+        400,
+        "error_response",
+    );
+    assert_eq!(refused["error"]["type"], "invalid-server");
+}

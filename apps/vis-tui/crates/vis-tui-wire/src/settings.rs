@@ -93,6 +93,12 @@ pub enum AuthStep<'a> {
 
 pub enum McpChange<'a> {
     Save(&'a Value),
+    /// Write a server and keep the saved values of the named env values and headers.
+    Edit {
+        server: &'a Value,
+        keep_env: &'a [String],
+        keep_headers: &'a [String],
+    },
     Test(&'a Value),
     Delete,
     Enable(bool),
@@ -428,6 +434,21 @@ impl Client {
                 };
                 self.request(Method::POST, &format!("/v1/mcp/servers{suffix}"))
                     .json(&scope.body(json!({"name":name,"server":spec})))
+            }
+            McpChange::Edit {
+                server,
+                keep_env,
+                keep_headers,
+            } => {
+                let mut body = json!({"name":name,"server":server});
+                if !keep_env.is_empty() {
+                    body["keep_env"] = json!(keep_env);
+                }
+                if !keep_headers.is_empty() {
+                    body["keep_headers"] = json!(keep_headers);
+                }
+                self.request(Method::POST, "/v1/mcp/servers")
+                    .json(&scope.body(body))
             }
             McpChange::Delete => {
                 scope.query(self.request(Method::DELETE, &format!("/v1/mcp/servers/{id}")))

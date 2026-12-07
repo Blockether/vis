@@ -202,7 +202,11 @@ pub fn pairs(text: &str) -> serde_json::Map<String, Value> {
         .collect()
 }
 
-#[derive(Clone)]
+/// The value shown for a saved env value or header. The gateway never sends these values.
+/// An entry that keeps this value keeps the saved value.
+pub const SAVED: &str = "•••";
+
+#[derive(Clone, PartialEq)]
 pub struct Form {
     pub transport: String,
     pub command_line: String,
@@ -213,6 +217,49 @@ pub struct Form {
     pub bearer: String,
     pub timeout_ms: String,
     pub enabled: bool,
+    /// The saved names, from the inventory row.
+    pub env_names: Vec<String>,
+    pub header_names: Vec<String>,
+}
+
+// The form can contain secrets. The debug output must not contain them.
+impl std::fmt::Debug for Form {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Form")
+            .field("transport", &self.transport)
+            .finish_non_exhaustive()
+    }
+}
+
+// The server can contain secrets. The debug output must not contain them.
+impl std::fmt::Debug for Write {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Write")
+            .field("keep_env", &self.keep_env)
+            .field("keep_headers", &self.keep_headers)
+            .finish_non_exhaustive()
+    }
+}
+
+/// One field of the edit form.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Field {
+    Transport,
+    Command,
+    Cwd,
+    Env,
+    Url,
+    Headers,
+    Bearer,
+    Timeout,
+}
+
+/// The body of an edit: the server, and the saved names whose values stay.
+#[derive(Clone, PartialEq)]
+pub struct Write {
+    pub server: Value,
+    pub keep_env: Vec<String>,
+    pub keep_headers: Vec<String>,
 }
 
 impl Default for Form {
@@ -227,6 +274,8 @@ impl Default for Form {
             bearer: String::new(),
             timeout_ms: String::new(),
             enabled: true,
+            env_names: Vec::new(),
+            header_names: Vec::new(),
         }
     }
 }
@@ -246,16 +295,154 @@ impl Form {
             .map(|(k, v)| format!("{k}={}", value_text(v)))
             .collect::<Vec<_>>()
             .join(", ");
+        let names = |key: &str| -> Vec<String> {
+            list(row, key)
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        };
+        let env_names = names("env_names");
+        let header_names = names("header_names");
+        let env = if env.is_empty() {
+            env_names
+                .iter()
+                .map(|name| format!("{name}={SAVED}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        } else {
+            env
+        };
         Self {
             transport: row["transport"].as_str().unwrap_or("stdio").into(),
             command_line: command.join(" "),
             cwd: text(row, "cwd").into(),
             url: text(row, "url").into(),
             env,
+            headers: header_names
+                .iter()
+                .map(|name| (name.clone(), Value::String(SAVED.into())))
+                .collect(),
             timeout_ms: value_text(&row["timeout_ms"]),
             enabled: row["enabled"].as_bool().unwrap_or(true),
+            env_names,
+            header_names,
             ..Self::default()
         }
+    }
+
+    pub fn remote(&self) -> bool {
+        !matches!(self.transport.as_str(), "" | "stdio")
+    }
+
+    /// The fields of this transport, in form order.
+    pub fn fields(&self) -> Vec<Field> {
+        if self.remote() {
+            vec![
+                Field::Transport,
+                Field::Url,
+                Field::Headers,
+                Field::Bearer,
+                Field::Timeout,
+            ]
+        } else {
+            vec![
+                Field::Transport,
+                Field::Command,
+                Field::Cwd,
+                Field::Env,
+                Field::Timeout,
+            ]
+        }
+    }
+
+    pub fn label(field: Field) -> &'static str {
+        match field {
+            Field::Transport => "Transport",
+            Field::Command => "Command",
+            Field::Cwd => "Working folder",
+            Field::Env => "Environment",
+            Field::Url => "URL",
+            Field::Headers => "Headers",
+            Field::Bearer => "Bearer token",
+            Field::Timeout => "Timeout (ms)",
+        }
+    }
+
+    /// The text of a field. The bearer token shows only whether it is set.
+    pub fn value(&self, field: Field) -> String {
+        match field {
+            Field::Transport => self.transport.clone(),
+            Field::Command => self.command_line.clone(),
+            Field::Cwd => self.cwd.clone(),
+            Field::Env => self.env.clone(),
+            Field::Url => self.url.clone(),
+            Field::Headers => self
+                .headers
+                .iter()
+                .map(|(k, v)| format!("{k}={}", v.as_str().unwrap_or_default()))
+                .collect::<Vec<_>>()
+                .join(", "),
+            Field::Bearer => String::new(),
+            Field::Timeout => self.timeout_ms.clone(),
+        }
+    }
+
+    pub fn set(&mut self, field: Field, text: String) {
+        match field {
+            Field::Transport => self.transport = text,
+            Field::Command => self.command_line = text,
+            Field::Cwd => self.cwd = text,
+            Field::Env => self.env = text,
+            Field::Url => self.url = text,
+            Field::Headers => self.headers = pairs(&text),
+            Field::Bearer => self.bearer = text,
+            Field::Timeout => self.timeout_ms = text,
+        }
+    }
+
+    /// The edit body. A saved name that keeps [`SAVED`] keeps its value. A saved name that
+    /// the form leaves out is removed.
+    pub fn write(&self, name: &str) -> Result<Write, &'static str> {
+        let mut server = self.spec(name)?;
+        let kept = |entries: &serde_json::Map<String, Value>, saved: &[String]| -> Vec<String> {
+            entries
+                .iter()
+                .filter(|(name, value)| *value == SAVED && saved.contains(name))
+                .map(|(name, _)| name.clone())
+                .collect()
+        };
+        let remote = self.remote();
+        let keep_env = if remote {
+            Vec::new()
+        } else {
+            kept(&pairs(&self.env), &self.env_names)
+        };
+        let keep_headers = if remote && self.bearer.trim().is_empty() {
+            kept(&self.headers, &self.header_names)
+        } else if remote {
+            // A new bearer token replaces the saved Authorization header.
+            let mut headers = self.headers.clone();
+            headers.retain(|name, _| !name.eq_ignore_ascii_case("authorization"));
+            kept(&headers, &self.header_names)
+        } else {
+            Vec::new()
+        };
+        // Send the map even when it is empty, so the saved names that the form left out
+        // are removed.
+        let (key, saved) = if remote {
+            ("headers", &self.header_names)
+        } else {
+            ("env", &self.env_names)
+        };
+        if !saved.is_empty() && !server[key].is_object() {
+            server[key] = serde_json::json!({});
+        }
+        Ok(Write {
+            server,
+            keep_env,
+            keep_headers,
+        })
     }
 
     pub fn spec(&self, name: &str) -> Result<Value, &'static str> {
@@ -273,6 +460,7 @@ impl Form {
             }
             spec["url"] = json!(url);
             let mut headers = self.headers.clone();
+            headers.retain(|_, value| value != SAVED);
             if !self.bearer.trim().is_empty() {
                 headers.retain(|name, _| !name.eq_ignore_ascii_case("authorization"));
                 headers.insert(
@@ -293,7 +481,8 @@ impl Form {
             if !self.cwd.trim().is_empty() {
                 spec["cwd"] = json!(self.cwd.trim());
             }
-            let env = pairs(&self.env);
+            let mut env = pairs(&self.env);
+            env.retain(|_, value| value != SAVED);
             if !env.is_empty() {
                 spec["env"] = Value::Object(env);
             }
@@ -373,6 +562,38 @@ mod tests {
             json!({"Authorization":"Bearer test-token","Test":"value"})
         );
         assert!(spec.get("command").is_none());
+    }
+
+    // An edit cannot read the saved env values. It must keep the names that still show
+    // the saved marker, and remove the names that the person deleted.
+    #[test]
+    fn an_edit_keeps_saved_values_by_name_and_removes_deleted_names() {
+        let row = json!({"name":"srv","transport":"stdio","command":"tool","env_names":["A","B"]});
+        let mut form = Form::from_row(&row);
+        assert_eq!(form.value(Field::Env), "A=•••, B=•••");
+        let write = form.write("srv").unwrap();
+        assert_eq!(write.server["env"], json!({}));
+        assert_eq!(write.keep_env, ["A", "B"]);
+        form.set(Field::Env, "A=•••, C=new".into());
+        let write = form.write("srv").unwrap();
+        assert_eq!(write.server["env"], json!({"C":"new"}));
+        assert_eq!(write.keep_env, ["A"]);
+        form.set(Field::Env, String::new());
+        let write = form.write("srv").unwrap();
+        assert_eq!(write.server["env"], json!({}));
+        assert!(write.keep_env.is_empty());
+        assert!(!format!("{form:?} {write:?}").contains("new"));
+
+        let row = json!({"name":"web","transport":"streamable_http","url":"https://mcp.test/","header_names":["Authorization"]});
+        let mut form = Form::from_row(&row);
+        assert_eq!(form.fields()[1], Field::Url);
+        let write = form.write("web").unwrap();
+        assert_eq!(write.keep_headers, ["Authorization"]);
+        assert!(write.server.get("env").is_none());
+        form.set(Field::Bearer, "fresh".into());
+        let write = form.write("web").unwrap();
+        assert!(write.keep_headers.is_empty());
+        assert_eq!(write.server["headers"]["Authorization"], "Bearer fresh");
     }
 
     #[test]

@@ -30,6 +30,8 @@ pub(super) enum Intent {
         flow_id: String,
         redirect: bool,
     },
+    McpForm(Row, Box<settings::mcp::Form>),
+    McpField(Row, Box<settings::mcp::Form>, settings::mcp::Field),
     /// Closing the instructions cancels the sign-in.
     Login(tokio::sync::watch::Sender<bool>),
 }
@@ -269,6 +271,81 @@ impl Runtime {
                     }),
                 )
             }
+            Editor::McpForm { row, form } => {
+                use settings::mcp::Form;
+                let mut items: Vec<Item> = form
+                    .fields()
+                    .into_iter()
+                    .map(|field| {
+                        let value = form.value(field);
+                        let shown = match field {
+                            settings::mcp::Field::Bearer if !form.bearer.is_empty() => {
+                                "(new value)".to_owned()
+                            }
+                            _ if value.is_empty() => "—".to_owned(),
+                            _ => value,
+                        };
+                        Item {
+                            label: Form::label(field).into(),
+                            description: Some(shown),
+                            value: json!(format!("{field:?}")),
+                            ..Item::default()
+                        }
+                    })
+                    .collect();
+                items.push(Item {
+                    label: "Save".into(),
+                    description: Some("Write the server and reconnect it".into()),
+                    value: json!("save"),
+                    ..Item::default()
+                });
+                let selected = items.len() - 1;
+                (
+                    format!("Edit {}", row.label),
+                    Dialog::Picker(Picker::new(
+                        items,
+                        PickerOptions {
+                            selected,
+                            content_height: true,
+                            ..PickerOptions::default()
+                        },
+                    )),
+                    Some(Intent::McpForm(row, Box::new(form))),
+                )
+            }
+            Editor::McpField { row, form, field } => {
+                use settings::mcp::{Field, Form};
+                if field == Field::Transport {
+                    let choices = ["stdio", "streamable_http", "sse"];
+                    let selected = choices
+                        .iter()
+                        .position(|c| *c == form.transport)
+                        .unwrap_or_default();
+                    (
+                        Form::label(field).into(),
+                        choose(
+                            choices
+                                .into_iter()
+                                .map(|c| (c.to_owned(), Value::String(c.into()))),
+                            selected,
+                        ),
+                        Some(Intent::McpField(row, Box::new(form), field)),
+                    )
+                } else {
+                    let hint = match field {
+                        Field::Env | Field::Headers => {
+                            " (NAME=value, comma separated; ••• keeps the saved value)"
+                        }
+                        _ => "",
+                    };
+                    let label = format!("{}{hint}", Form::label(field));
+                    (
+                        Form::label(field).into(),
+                        text(&label, form.value(field), field == Field::Bearer),
+                        Some(Intent::McpField(row, Box::new(form), field)),
+                    )
+                }
+            }
             Editor::Login { .. } | Editor::Provider { .. } | Editor::Action { .. } => return,
         };
         self.settings_edit = intent;
@@ -431,6 +508,48 @@ impl Runtime {
                     AuthOp::Key { flow_id, key: text }
                 };
                 SettingsMsg::Run(Box::new(Effect::Auth { target, owner, op }))
+            }
+            (Some(Intent::McpForm(row, form)), DialogResult::Item(item)) => {
+                if item.value == "save" {
+                    SettingsMsg::SaveMcp {
+                        row: Box::new(row),
+                        form,
+                    }
+                } else {
+                    let Some(field) = form
+                        .fields()
+                        .into_iter()
+                        .find(|f| item.value == format!("{f:?}"))
+                    else {
+                        return Input::default();
+                    };
+                    self.settings_editor(Editor::McpField {
+                        row,
+                        form: *form,
+                        field,
+                    });
+                    return Input {
+                        repaint: true,
+                        ..Input::default()
+                    };
+                }
+            }
+            (Some(Intent::McpField(row, mut form, field)), result) => {
+                match result {
+                    DialogResult::Text(text) => form.set(field, text.trim().to_owned()),
+                    DialogResult::Item(item) => {
+                        if let Some(value) = item.value.as_str() {
+                            form.set(field, value.to_owned());
+                        }
+                    }
+                    // Escape goes back to the form without a change.
+                    _ => {}
+                }
+                self.settings_editor(Editor::McpForm { row, form: *form });
+                return Input {
+                    repaint: true,
+                    ..Input::default()
+                };
             }
             (Some(Intent::Login(cancel)), _) => {
                 let _ = cancel.send(true);

@@ -121,6 +121,17 @@ pub enum Editor {
         redirect: bool,
         hint: String,
     },
+    /// The fields of an MCP server. Pick one to change it, or save.
+    McpForm {
+        row: Row,
+        form: mcp::Form,
+    },
+    /// Change one field of an MCP server form.
+    McpField {
+        row: Row,
+        form: mcp::Form,
+        field: mcp::Field,
+    },
     /// Show the sign-in instructions while the client waits for the gateway.
     Login {
         owner: Owner,
@@ -165,12 +176,13 @@ pub enum ProviderOp {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum McpOp {
     Start,
     Kill,
     Enable(bool),
     Remove,
+    Edit(mcp::Write),
 }
 
 #[derive(Clone, PartialEq)]
@@ -324,6 +336,11 @@ pub enum SettingsMsg {
     Route {
         row: Box<Row>,
         route: Route,
+    },
+    /// Save the edit form of an MCP server.
+    SaveMcp {
+        row: Box<Row>,
+        form: Box<mcp::Form>,
     },
     /// An effect that the user confirmed, or the answer to a sign-in question.
     Run(Box<Effect>),
@@ -915,11 +932,7 @@ fn editor(row: &Row, state: &SettingsState) -> Editor {
     if row.kind == Kind::Mcp {
         return Editor::McpActions {
             row: row.clone(),
-            // Edit needs the full server form. Use the companion or the config file for it.
-            actions: mcp::actions(&row.data)
-                .into_iter()
-                .filter(|a| a.id != mcp::Verb::Edit)
-                .collect(),
+            actions: mcp::actions(&row.data),
         };
     }
     let data = &row.data;
@@ -1133,7 +1146,10 @@ fn mcp_verb(state: &SettingsState, row: &Row, verb: mcp::Verb) -> Option<Effect>
         Verb::Auth => auth(AuthOp::Start),
         Verb::Logout => auth(AuthOp::Logout),
         Verb::Details => message(&row.label, mcp::details(&row.data).join("\n")),
-        Verb::Edit => return None,
+        Verb::Edit => Effect::OpenEditor(Box::new(Editor::McpForm {
+            row: row.clone(),
+            form: mcp::Form::from_row(&row.data),
+        })),
     })
 }
 
@@ -1530,6 +1546,15 @@ pub fn update(state: &mut SettingsState, msg: SettingsMsg) -> Vec<Effect> {
             target: state.target.clone(),
             id: row.id,
             op: ProviderOp::Route(route),
+        }),
+        SettingsMsg::SaveMcp { row, form } => Some(match form.write(&row.id) {
+            Ok(write) => Effect::Mcp {
+                target: state.target.clone(),
+                name: row.id.clone(),
+                op: McpOp::Edit(write),
+            },
+            // The typed values are lost. Open Edit again to change them.
+            Err(problem) => message(format!("{}: not saved", row.label), problem),
         }),
         SettingsMsg::Run(effect) => Some(*effect),
         msg => update_key(state, msg),

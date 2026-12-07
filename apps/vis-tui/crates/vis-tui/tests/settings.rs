@@ -655,7 +655,7 @@ fn enter_on_a_provider_offers_its_commands_and_each_command_reaches_the_gateway(
     ));
 }
 
-// User report: Enter on an MCP server in Settings did nothing.
+// User report: Enter on an MCP server in Settings did nothing, and Edit was missing.
 #[test]
 fn enter_on_an_mcp_server_offers_its_commands() {
     use settings::{McpOp, mcp::Verb};
@@ -664,8 +664,24 @@ fn enter_on_an_mcp_server_offers_its_commands() {
         panic!("No MCP commands")
     };
     let keys: String = actions.iter().map(|a| a.key).collect();
-    assert_eq!(keys, "kdxav");
+    assert_eq!(keys, "kdcxav");
     let docs = row_of(&state, "docs");
+    let [Effect::OpenEditor(form)] = &update(
+        &mut state,
+        SettingsMsg::McpVerb {
+            row: docs.clone(),
+            verb: Verb::Edit,
+        },
+    )[..] else {
+        panic!("Edit opened no form")
+    };
+    let Editor::McpForm { form, .. } = form.as_ref() else {
+        panic!("No MCP form")
+    };
+    assert!(matches!(
+        &update(&mut state, SettingsMsg::SaveMcp { row: docs.clone(), form: Box::new(form.clone()) })[..],
+        [Effect::Mcp { name, op: McpOp::Edit(write), .. }] if name == "docs" && write.server["url"] == "https://mcp.test/"
+    ));
     assert!(matches!(
         &update(&mut state, SettingsMsg::McpVerb { row: docs.clone(), verb: Verb::Disable })[..],
         [Effect::Mcp { name, op: McpOp::Enable(false), .. }] if name == "docs"

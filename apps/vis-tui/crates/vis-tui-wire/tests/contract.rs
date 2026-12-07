@@ -716,3 +716,39 @@ async fn browser_launch_keeps_the_receipt_in_the_fragment() {
     })
     .await;
 }
+
+// An MCP edit names the saved env values that stay. The body uses only keys of the
+// `mcp_server_write` schema.
+#[tokio::test]
+async fn mcp_edit_names_the_saved_values_that_stay() {
+    use vis_tui_wire::settings::{McpChange, Scope};
+    let schema: Value =
+        serde_json::from_str(include_str!("../../../../../contract/schema/gateway.json")).unwrap();
+    let body = json!({"name":"docs","server":{"transport":"stdio","command":"tool","env":{"C":"new"}},
+        "keep_env":["A"],"scope":"global"});
+    let allowed = &schema["$defs"]["mcp_server_write"]["properties"];
+    for key in body.as_object().unwrap().keys() {
+        assert!(allowed.get(key).is_some(), "{key} is not in the schema");
+    }
+    let row = json!({"name":"docs","transport":"stdio","enabled":true,"is_connected":false,"status":"connecting","is_managed":true,"env_names":["A","C"]});
+    let step = Exchange::json("POST /v1/mcp/servers", body.clone(), &row);
+    mock_calls(vec![step], async move |client| {
+        let answer = client
+            .change_mcp(
+                Scope {
+                    name: "global",
+                    target_id: None,
+                },
+                "docs",
+                McpChange::Edit {
+                    server: &body["server"],
+                    keep_env: &["A".to_owned()],
+                    keep_headers: &[],
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(answer["env_names"], json!(["A", "C"]));
+    })
+    .await;
+}

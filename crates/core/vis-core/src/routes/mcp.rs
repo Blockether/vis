@@ -221,6 +221,7 @@ fn manage<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
                 .await?;
             return Ok(ok(scope.row(registry, current, &def).await?));
         }
+        let keep = mcp::kept_names(&body)?;
         let raw = body.get("server").cloned().unwrap_or_else(|| {
             let mut fields = body;
             if let Some(map) = fields.as_object_mut() {
@@ -233,6 +234,7 @@ fn manage<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
             .as_ref()
             .filter(|d| !global || d.managed)
             .map(|d| &d.spec);
+        let raw = mcp::keep_values(raw, before, &keep)?;
         let spec = mcp::normalize_spec(&raw, before)?;
         let def = Definition {
             name: name.clone(),

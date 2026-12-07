@@ -165,11 +165,16 @@ pub async fn run(
             provider_op(client, home, target, session, &id, op).await
         }
         Effect::Mcp { target, name, op } => {
-            let change = match op {
+            let change = match &op {
                 McpOp::Start => McpChange::Start,
                 McpOp::Kill => McpChange::Kill,
-                McpOp::Enable(on) => McpChange::Enable(on),
+                McpOp::Enable(on) => McpChange::Enable(*on),
                 McpOp::Remove => McpChange::Delete,
+                McpOp::Edit(write) => McpChange::Edit {
+                    server: &write.server,
+                    keep_env: &write.keep_env,
+                    keep_headers: &write.keep_headers,
+                },
             };
             client.change_mcp(scope(&target), &name, change).await?;
             Ok(load(client, target, session).await)

@@ -10205,6 +10205,20 @@
         },
         "name": {
           "type": "string"
+        },
+        "keep_env": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Names of saved environment variables that keep their saved values. The written server gets these values. Each name must be saved."
+        },
+        "keep_headers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Names of saved request headers that keep their saved values. The written server gets these values. Each name must be saved."
         }
       }
     },
