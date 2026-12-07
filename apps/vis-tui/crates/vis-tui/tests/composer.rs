@@ -160,7 +160,7 @@ fn golden_composer_grids() {
                         .map(|r| queue::Row::from_wire(&renamed(r)))
                         .collect::<Vec<_>>();
                     let pause = q["paused"].is_object().then(|| queue::Pause {
-                        breaker_open: q["paused"]["is-breaker-open"] == true,
+                        held: q["paused"]["held"].as_u64(),
                         reason: q["paused"]["reason"].as_str().map(str::to_owned),
                     });
                     let focus = q["focus"].is_object().then(|| queue::Focus {
@@ -529,7 +529,16 @@ fn queue_controls_use_only_markable_gateway_rows() {
             style.zebra_bg(style.zebra_bg(style.color("terminal-bg"))),
         )
     };
-    let hits = draw(&mut buf, &rows);
+    let row_icon = |h: &queue::Hit| {
+        matches!(
+            h.action,
+            queue::Control::EditRow { .. } | queue::Control::Remove { .. }
+        )
+    };
+    let all = draw(&mut buf, &rows);
+    // Each gateway row has its edit and remove icons. The unsent row has none.
+    assert_eq!(all.iter().filter(|h| row_icon(h)).count(), 6);
+    let hits: Vec<_> = all.into_iter().filter(|h| !row_icon(h)).collect();
     assert_eq!(hits.len(), 4);
     assert_eq!(
         hits.iter()
@@ -555,7 +564,13 @@ fn queue_controls_use_only_markable_gateway_rows() {
         }
     );
     rows[0].deliver = queue::Delivery::NextIteration;
-    assert_eq!(draw(&mut buf, &rows).len(), 3);
+    assert_eq!(
+        draw(&mut buf, &rows)
+            .iter()
+            .filter(|h| !row_icon(h))
+            .count(),
+        3
+    );
     assert_eq!(
         queue::preview(&queue::Row {
             text: "/tmp/drop.png\nLOOK AT THIS".to_owned(),
@@ -563,7 +578,43 @@ fn queue_controls_use_only_markable_gateway_rows() {
         }),
         "drop.png LOOK AT THIS"
     );
+    // A held queue offers Continue queue at the row end, as Companion does.
+    let pause = queue::Pause {
+        held: Some(2),
+        reason: Some("turn_failed".into()),
+    };
+    let held = queue::render(
+        area,
+        &mut buf,
+        queue::Tray {
+            rows: &rows,
+            session_id: "s1",
+            pause: Some(&pause),
+            ..Default::default()
+        },
+        style,
+        &BUILTIN,
+        style.zebra_bg(style.zebra_bg(style.color("terminal-bg"))),
+    );
+    let resume = held
+        .iter()
+        .find(|h| {
+            h.action
+                == queue::Control::Resume {
+                    session_id: "s1".to_owned(),
+                }
+        })
+        .expect("Continue queue control");
+    assert_eq!(resume.bounds.right(), 128);
+    let line: String = (0..130)
+        .map(|x| buf[(x, resume.bounds.y)].symbol().to_owned())
+        .collect();
+    assert!(
+        line.contains("Queue paused · 2 held · turn failed"),
+        "{line}"
+    );
     let key = |k, m| queue::focus_event(KeyEvent::new(k, m));
+    assert_eq!(key(K::Char('c'), M::NONE), Some(queue::QueueInput::Resume));
     assert_eq!(key(K::Up, M::SHIFT), Some(queue::QueueInput::Reorder(-1)));
     assert_eq!(key(K::Char('u'), M::NONE), Some(queue::QueueInput::Undo));
     assert_eq!(
@@ -710,4 +761,168 @@ fn terminal_clipboard_protocols_keep_escaped_utf8_and_screen_chunks() {
             .find("\x1b\\\x1bP"),
         Some(76)
     );
+}
+
+// User report: on a short terminal the queue tray was cut at the bottom. Later rows and
+// the focused row left the screen with no sign that they were still queued.
+#[test]
+fn a_short_queue_tray_keeps_the_focused_row_and_counts_the_rest() {
+    let rows: Vec<_> = (1..=6)
+        .map(|n| queue::Row {
+            text: format!("row {n}"),
+            turn_id: Some(format!("t{n}")),
+            ..Default::default()
+        })
+        .collect();
+    let style = vis_tui_theme::Theme::by_id("vis-dark").unwrap();
+    let paint = |height: u16, focus: Option<&queue::Focus>| {
+        let area = Rect::new(0, 0, 80, height);
+        let mut buf = ratatui::buffer::Buffer::empty(area);
+        queue::render(
+            area,
+            &mut buf,
+            queue::Tray {
+                rows: &rows,
+                session_id: "s1",
+                focus,
+                ..Default::default()
+            },
+            style,
+            &BUILTIN,
+            style.color("terminal-bg"),
+        );
+        (0..height)
+            .map(|y| {
+                (0..80)
+                    .map(|x| buf[(x, y)].symbol().to_owned())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let short = paint(8, None);
+    assert!(
+        short.contains("row 3") && !short.contains("row 4"),
+        "{short}"
+    );
+    assert!(short.contains("… 3 more queued"), "{short}");
+    assert!(short.contains('└'), "{short}");
+    let last = queue::Focus {
+        index: 5,
+        ..Default::default()
+    };
+    let focused = paint(8, Some(&last));
+    assert!(focused.contains("row 6"), "{focused}");
+    let tiny = paint(2, None);
+    assert!(tiny.contains("QUEUED · 6"), "{tiny}");
+}
+
+fn tray_text(tray: queue::Tray<'_>, cols: u16) -> (String, Vec<queue::Hit>) {
+    let style = vis_tui_theme::Theme::by_id("vis-dark").unwrap();
+    let height = queue::height(tray) as u16;
+    let area = Rect::new(0, 0, cols, height.max(1));
+    let mut buf = ratatui::buffer::Buffer::empty(area);
+    let hits = queue::render(
+        area,
+        &mut buf,
+        tray,
+        style,
+        &BUILTIN,
+        style.color("terminal-bg"),
+    );
+    let text = (0..area.height)
+        .map(|y| {
+            (0..cols)
+                .map(|x| buf[(x, y)].symbol().to_owned())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    (text, hits)
+}
+
+// User report: a queued message with only a picture showed an empty row.
+#[test]
+fn a_queued_row_with_only_attachments_shows_their_names_as_in_companion() {
+    let rows = [
+        queue::Row {
+            turn_id: Some("t1".into()),
+            attachments: vec!["shot.png".into(), "plan.jpg".into()],
+            ..Default::default()
+        },
+        queue::Row {
+            turn_id: Some("t2".into()),
+            ..Default::default()
+        },
+    ];
+    let (text, _) = tray_text(
+        queue::Tray {
+            rows: &rows,
+            session_id: "s1",
+            ..Default::default()
+        },
+        80,
+    );
+    assert!(text.contains("shot.png, plan.jpg"), "{text}");
+    assert!(text.contains("(empty)"), "{text}");
+}
+
+// User report: a paused queue with no rows hid the pause and its Continue control.
+#[test]
+fn a_paused_queue_with_no_rows_still_offers_continue() {
+    let pause = queue::Pause {
+        held: Some(0),
+        reason: Some("turn_failed".into()),
+    };
+    let tray = queue::Tray {
+        rows: &[],
+        session_id: "s1",
+        pause: Some(&pause),
+        ..Default::default()
+    };
+    assert!(queue::height(tray) > 0);
+    let (text, hits) = tray_text(tray, 80);
+    assert!(
+        text.contains("Queue paused · 0 held · turn failed"),
+        "{text}"
+    );
+    assert!(
+        hits.iter().any(
+            |h| matches!(&h.action, queue::Control::Resume { session_id } if session_id == "s1")
+        ),
+        "{hits:?}"
+    );
+}
+
+// Companion has a pencil and a trash button on each row. The TUI rows had no mouse
+// control for edit or remove.
+#[test]
+fn each_queued_row_has_edit_and_remove_controls() {
+    let rows = [queue::Row {
+        text: "check the logs".into(),
+        turn_id: Some("t1".into()),
+        ..Default::default()
+    }];
+    let (text, hits) = tray_text(
+        queue::Tray {
+            rows: &rows,
+            session_id: "s1",
+            running: true,
+            ..Default::default()
+        },
+        100,
+    );
+    assert!(text.contains('✎') && text.contains('✕'), "{text}");
+    let edit = hits
+        .iter()
+        .find(|h| matches!(&h.action, queue::Control::EditRow { key, .. } if key == "t1"))
+        .expect("edit control");
+    let remove = hits
+        .iter()
+        .find(|h| matches!(&h.action, queue::Control::Remove { key, .. } if key == "t1"))
+        .expect("remove control");
+    assert_eq!(edit.bounds.y, remove.bounds.y);
+    assert!(edit.bounds.x < remove.bounds.x);
+    let line = text.lines().nth(usize::from(edit.bounds.y)).unwrap();
+    assert!(line.contains("check the logs"), "{line}");
 }

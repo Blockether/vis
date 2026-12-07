@@ -664,6 +664,83 @@ fn a_completed_reply_waits_for_saved_usage_and_keeps_the_live_trace() {
 }
 
 #[test]
+fn a_fleet_title_does_not_hide_the_next_session_frames() {
+    let mut app = open();
+    push(
+        &mut app,
+        json!({"type":"turn.started", "turn_id":"t1", "seq":1}),
+        10,
+    );
+    // The fleet stream numbers its frames on its own cursor.
+    let fleet = Message::fleet(
+        json!({"type":"session.title_updated", "scope":"fleet", "session_id":"s",
+               "title":"Named", "seq":40}),
+        11,
+    );
+    app.reduce(fleet.expect("a title frame"));
+    assert_eq!(session(&app).summary.title.as_deref(), Some("Named"));
+    push(
+        &mut app,
+        json!({"type":"turn.completed", "turn_id":"t1", "seq":3,
+               "content":[{"type":"prose", "markdown":"Done"}]}),
+        12,
+    );
+    assert!(!session(&app).is_loading());
+}
+
+#[test]
+fn a_late_saved_reply_keeps_its_place_before_newer_turns() {
+    let mut app = open();
+    push(
+        &mut app,
+        json!({"type":"turn.started", "turn_id":"t1", "position":1}),
+        10,
+    );
+    let update = push(
+        &mut app,
+        json!({"type":"turn.completed", "turn_id":"t1", "position":1,
+               "content":[{"type":"prose", "markdown":"First"}]}),
+        12,
+    );
+    // The queue drains at once: the next turn starts and ends before the saved read of t1.
+    push(
+        &mut app,
+        json!({"type":"turn.started", "turn_id":"t2", "position":2}),
+        13,
+    );
+    let order = |app: &App| -> Vec<String> {
+        session(app)
+            .transcript_turns()
+            .iter()
+            .filter_map(|t| t.id.clone())
+            .collect()
+    };
+    assert_eq!(order(&app), ["t1", "t2"]);
+    let second = push(
+        &mut app,
+        json!({"type":"turn.completed", "turn_id":"t2", "position":2,
+               "content":[{"type":"prose", "markdown":"Second"}]}),
+        14,
+    );
+    reply(
+        &mut app,
+        request(&second),
+        Ok(json!({"turn_id":"t2", "position":2, "status":"completed",
+                  "content":[{"type":"prose", "markdown":"Second"}]})),
+        15,
+    );
+    assert_eq!(order(&app), ["t1", "t2"]);
+    reply(
+        &mut app,
+        request(&update),
+        Ok(json!({"turn_id":"t1", "position":1, "status":"completed",
+                  "content":[{"type":"prose", "markdown":"First"}]})),
+        16,
+    );
+    assert_eq!(order(&app), ["t1", "t2"]);
+}
+
+#[test]
 fn terminal_uses_exact_correlation_and_does_not_clear_new_editor_text() {
     let mut app = open();
     draft(&mut app, "local request");
@@ -2409,3 +2486,96 @@ fn older_history_reads_from_the_oldest_offset_down_to_explicit_zero() {
 
 #[path = "attach_recovery_tests.rs"]
 mod attach_recovery;
+
+// User report: editing a row that another device queued with a picture brought back
+// only the text. The gateway holds the bytes; read them before the row is deleted.
+#[test]
+fn editing_another_devices_row_reads_its_images_before_it_deletes_the_row() {
+    let mut app = open();
+    push(
+        &mut app,
+        json!({"type":"turn.started","turn_id":"active"}),
+        0,
+    );
+    push(
+        &mut app,
+        json!({"type":"turn.queued","turn_id":"q","request":"look at this","attachment_previews":[{"filename":"shot.png","media_type":"image/png"}]}),
+        1,
+    );
+    let edit = scoped(&mut app, SessionMsg::Queue(QueueMsg::EditRow("q".into())));
+    let fetch = request(&edit);
+    assert_eq!(
+        fetch,
+        SessionRequest::Queue(QueueCommand::FetchThenDelete("q".into()))
+    );
+    assert_eq!(session(&app).draft.text, "", "no text before the bytes");
+    let image = json!({"filename":"shot.png","media_type":"image/png","base64":"iVBORw0KGgo="});
+    reply(
+        &mut app,
+        fetch,
+        Ok(json!({"attachments":[image.clone()],"deleted":{"accepted":true}})),
+        2,
+    );
+    assert_eq!(session(&app).draft.text, "look at this");
+    assert_eq!(session(&app).draft.attachments, [image]);
+    assert!(session(&app).queue.rows.is_empty());
+}
+
+#[test]
+fn a_failed_image_read_keeps_the_row_queued_and_the_composer_empty() {
+    let mut app = open();
+    push(
+        &mut app,
+        json!({"type":"turn.started","turn_id":"active"}),
+        0,
+    );
+    push(
+        &mut app,
+        json!({"type":"turn.queued","turn_id":"q","request":"look","attachment_previews":[{"filename":"a.png"}]}),
+        1,
+    );
+    let fetch = request(&scoped(
+        &mut app,
+        SessionMsg::Queue(QueueMsg::EditRow("q".into())),
+    ));
+    reply(&mut app, fetch, Err("offline".into()), 2);
+    assert_eq!(session(&app).draft.text, "");
+    assert_eq!(session(&app).queue.rows.len(), 1);
+}
+
+// The trash control on a row deletes that row, not the focused one.
+#[test]
+fn the_row_remove_control_deletes_that_row() {
+    let mut app = open();
+    push(
+        &mut app,
+        json!({"type":"turn.started","turn_id":"active"}),
+        0,
+    );
+    for id in ["a", "b"] {
+        push(
+            &mut app,
+            json!({"type":"turn.queued","turn_id":id,"request":id}),
+            1,
+        );
+    }
+    let update = scoped(
+        &mut app,
+        SessionMsg::Queue(QueueMsg::RemoveRow {
+            key: "b".into(),
+            now_ms: 2,
+        }),
+    );
+    assert_eq!(
+        request(&update),
+        SessionRequest::Queue(QueueCommand::Delete("b".into()))
+    );
+    assert_eq!(session(&app).draft.text, "");
+    let left: Vec<_> = session(&app)
+        .queue
+        .rows
+        .iter()
+        .map(|r| r.turn_id.clone().unwrap())
+        .collect();
+    assert_eq!(left, ["a"]);
+}

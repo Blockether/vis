@@ -52,7 +52,7 @@ fn queue_status(session: &SessionState, now: u64) -> (Option<queue::Focus>, Opti
         undo: session.queue.undo_open(now),
     });
     let pause = session.queue.paused.as_ref().map(|row| queue::Pause {
-        breaker_open: row["is_breaker_open"] == true,
+        held: row["held"].as_u64(),
         reason: row["reason"].as_str().map(str::to_owned),
     });
     (focus, pause)
@@ -704,6 +704,7 @@ pub fn draw(
                     client_id: row.client_id.clone(),
                     unsent: row.awaiting_ack,
                     deliver: queue::Delivery::from_wire(row.delivery.wire()),
+                    attachments: row.attachment_names(),
                 })
                 .collect(),
             starting_queue,

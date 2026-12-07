@@ -38,6 +38,17 @@ pub enum Action {
     QueueSendAll {
         session: String,
     },
+    QueueResume {
+        session: String,
+    },
+    QueueEditRow {
+        session: String,
+        key: String,
+    },
+    QueueRemove {
+        session: String,
+        key: String,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]

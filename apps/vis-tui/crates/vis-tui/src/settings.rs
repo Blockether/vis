@@ -213,6 +213,8 @@ pub struct SettingsState {
     dragging_scrollbar: bool,
     open: bool,
     display_label: Option<String>,
+    /// True from an open until the gateway answers with the catalog or an error.
+    loading: bool,
 }
 
 impl SettingsState {
@@ -1011,6 +1013,7 @@ pub fn update(state: &mut SettingsState, msg: SettingsMsg) -> Vec<Effect> {
                 state.display_label = None;
             }
             state.open = true;
+            state.loading = true;
             state.dragging_scrollbar = false;
             state.down = None;
             state.target = target;
@@ -1029,6 +1032,7 @@ pub fn update(state: &mut SettingsState, msg: SettingsMsg) -> Vec<Effect> {
             inventory,
         } => {
             if state.target == target && state.session == session {
+                state.loading = false;
                 let groups = inventory.get("groups").unwrap_or(&inventory);
                 state.replace_rows(catalog::project(groups, target.scope() != "global"));
             }
@@ -1043,6 +1047,7 @@ pub fn update(state: &mut SettingsState, msg: SettingsMsg) -> Vec<Effect> {
             agent,
         } => {
             if state.target == target && state.session == session {
+                state.loading = false;
                 let rows = catalog::assemble(
                     &catalog,
                     &target,
@@ -1064,6 +1069,7 @@ pub fn update(state: &mut SettingsState, msg: SettingsMsg) -> Vec<Effect> {
             message,
         } => {
             if state.target == target && state.session == session {
+                state.loading = false;
                 state.rows.retain(|r| r.id != "settings-load-error");
                 let mut r = Row::new(Kind::Info, "settings-load-error", "Settings unavailable");
                 r.description = message;

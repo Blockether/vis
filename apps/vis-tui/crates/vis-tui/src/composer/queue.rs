@@ -43,6 +43,7 @@ pub struct Row {
     pub client_id: Option<String>,
     pub unsent: bool,
     pub deliver: Delivery,
+    pub attachments: Vec<String>,
 }
 impl Row {
     pub fn from_wire(v: &Value) -> Self {
@@ -54,6 +55,12 @@ impl Row {
             client_id: get("client_id"),
             unsent: v["unsent"] == true,
             deliver: Delivery::from_wire(v["deliver"].as_str().unwrap_or_default()),
+            attachments: v["attachments"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|name| name.as_str().map(str::to_owned))
+                .collect(),
         }
     }
     pub fn identity(&self) -> Option<&str> {
@@ -75,9 +82,10 @@ pub struct Focus {
     pub marked: BTreeSet<String>,
     pub undo: bool,
 }
+/// The gateway hold of the queue (`queue_paused_marker`): held turns wait for a person.
 #[derive(Clone, Debug, Default)]
 pub struct Pause {
-    pub breaker_open: bool,
+    pub held: Option<u64>,
     pub reason: Option<String>,
 }
 #[derive(Clone, Copy, Debug, Default)]
@@ -100,6 +108,7 @@ pub enum QueueInput {
     Mark,
     Deliver(Delivery),
     Undo,
+    Resume,
     Blur,
 }
 
@@ -125,6 +134,7 @@ pub fn focus_event(key: KeyEvent) -> Option<QueueInput> {
             's' => Q::Deliver(Delivery::NextIteration),
             'l' => Q::Deliver(Delivery::TurnEnd),
             'u' => Q::Undo,
+            'c' => Q::Resume,
             '1'..='9' => Q::Select((c as u8 - b'1').into()),
             _ => return None,
         },
@@ -138,6 +148,17 @@ pub enum Control {
         session_id: String,
     },
     Edit,
+    EditRow {
+        session_id: String,
+        key: String,
+    },
+    Remove {
+        session_id: String,
+        key: String,
+    },
+    Resume {
+        session_id: String,
+    },
     Send {
         session_id: String,
         turn_id: String,
@@ -152,7 +173,12 @@ pub struct Hit {
 
 pub fn height(tray: Tray<'_>) -> usize {
     if tray.rows.is_empty() {
-        return 0;
+        // A paused queue with no rows still shows its banner, as in Companion.
+        return if tray.pause.is_some() {
+            3 + usize::from(!tray.under_team)
+        } else {
+            0
+        };
     }
     tray.rows.len()
         + 3
@@ -198,6 +224,14 @@ pub fn preview(row: &Row) -> String {
         .flat_map(str::split_whitespace)
         .collect::<Vec<_>>()
         .join(" ");
+    // As in Companion: the text, else the attachment names, else "(empty)".
+    let words = if !words.is_empty() {
+        words
+    } else if !row.attachments.is_empty() {
+        row.attachments.join(", ")
+    } else {
+        "(empty)".to_owned()
+    };
     let mut chars = words.chars();
     let clipped: String = chars.by_ref().take(240).collect();
     let overflow = if chars.next().is_some() { "…" } else { "" };
@@ -210,6 +244,8 @@ pub fn preview(row: &Row) -> String {
 const BUTTON: usize = " Unsend (C-x q 9) ".len();
 const MARKED: &str = "next iter";
 const WIDE: usize = 70;
+/// Columns for the two row icons, " ✎ " and " ✕ ".
+const ICONS: usize = 6;
 
 struct TrayPaint<'a, 'b> {
     p: Paint<'a>,
@@ -247,13 +283,11 @@ impl TrayPaint<'_, '_> {
         let bold = mono.add_modifier(Modifier::BOLD);
         self.p.fill(2, y, self.inner + 2, mono);
         self.border(y, None);
-        let suffix = self.tray.pause.map_or("", |p| {
-            if p.breaker_open {
-                " · provider unhealthy"
-            } else {
-                " · paused"
-            }
-        });
+        let suffix = if self.tray.pause.is_some() {
+            " · paused"
+        } else {
+            ""
+        };
         let title = format!("QUEUED · {}{suffix}", self.tray.rows.len());
         self.p.put(3, y, &title, bold);
         let rule = (self.inner + 2).saturating_sub(BUTTON);
@@ -309,10 +343,16 @@ impl TrayPaint<'_, '_> {
         self.p.fill(2, y, self.inner + 2, pane);
         self.border(y, None);
         let state = self.buttons && self.inner > WIDE;
-        let text_w = (self.inner + usize::from(self.buttons))
+        let full_w = (self.inner + usize::from(self.buttons))
             .saturating_sub(if self.buttons { BUTTON + 3 } else { 0 })
             .saturating_sub(if state { MARKED.len() + 3 } else { 0 })
             .max(1);
+        // Edit and Remove for each row, as the pencil and trash buttons in Companion.
+        let icons = row
+            .identity()
+            .filter(|_| !row.unsent && full_w >= ICONS + 8)
+            .map(str::to_owned);
+        let text_w = full_w - if icons.is_some() { ICONS } else { 0 };
         let text = format!("{}{}", if checked { "✓ " } else { "" }, preview(row));
         let text_style = if selected {
             self.p.style("terminal-bg", bg).add_modifier(Modifier::BOLD)
@@ -320,12 +360,29 @@ impl TrayPaint<'_, '_> {
             pane
         };
         self.p.put(3, y, &ellipsize(&text, text_w), text_style);
+        if let Some(key) = icons {
+            let icon = self.p.style("dialog-hint", bg);
+            let session_id = self.tray.session_id.to_owned();
+            let x = 3 + text_w;
+            self.p.put(x + 1, y, "✎", icon);
+            self.hit(
+                x,
+                y,
+                " ✎ ",
+                Control::EditRow {
+                    session_id: session_id.clone(),
+                    key: key.clone(),
+                },
+            );
+            self.p.put(x + 4, y, "✕", icon);
+            self.hit(x + 3, y, " ✕ ", Control::Remove { session_id, key });
+        }
         if !self.buttons {
             return;
         }
         let edge = self.p.style("dialog-border", bg);
-        self.p.put(4 + text_w, y, "│", edge);
-        let mut start = 6 + text_w;
+        self.p.put(4 + full_w, y, "│", edge);
+        let mut start = 6 + full_w;
         let marked = row.deliver == Delivery::NextIteration && row.markable();
         if state {
             if marked {
@@ -367,6 +424,45 @@ impl TrayPaint<'_, '_> {
                     } else {
                         Delivery::NextIteration
                     },
+                },
+            );
+        }
+    }
+    /// Mirror the Companion hold banner: the held count, the reason and Continue queue.
+    fn pause(&mut self, y: usize, pause: &Pause) {
+        let reason = pause
+            .reason
+            .as_deref()
+            .unwrap_or("turn_failed")
+            .replace('_', " ");
+        let held = pause.held.unwrap_or(self.tray.rows.len() as u64);
+        let cap = if self.tray.focus.is_some() {
+            " Continue queue (c) "
+        } else {
+            " Continue queue "
+        };
+        let room = self.inner.saturating_sub(width(cap) + 1);
+        self.border(y, None);
+        self.p.put(
+            3,
+            y,
+            &ellipsize(&format!("Queue paused · {held} held · {reason}"), room),
+            self.p.style("dialog-hint", "terminal-bg"),
+        );
+        if self.inner > width(cap) {
+            let x = self.inner + 4 - width(cap);
+            let style = self
+                .p
+                .style("code-block-fg", "terminal-bg")
+                .bg(self.secondary)
+                .add_modifier(Modifier::BOLD);
+            self.p.put(x, y, cap, style);
+            self.hit(
+                x,
+                y,
+                cap,
+                Control::Resume {
+                    session_id: self.tray.session_id.to_owned(),
                 },
             );
         }
@@ -414,26 +510,45 @@ pub fn render(
         ui.p.fill(0, y, area.width.into(), empty);
     }
     let mut y = usize::from(!tray.under_team);
+    if tray.rows.is_empty() {
+        if let Some(pause) = tray.pause {
+            ui.border(y, Some(("┌", "┐")));
+            ui.pause(y + 1, pause);
+            ui.border(y + 2, Some(("└", "┘")));
+        }
+        return ui.hits;
+    }
+    // A short terminal cannot hold every row. Keep the frame, the notes and the focused
+    // row, and count the rest, so a queued message never leaves the screen in silence.
+    let room = height.saturating_sub(self::height(tray) - tray.rows.len());
+    if room == 0 && !tray.rows.is_empty() {
+        ui.band(height - 1);
+        return ui.hits;
+    }
     ui.border(y, Some(("┌", "┐")));
     y += 1;
     ui.band(y);
     y += 1;
-    for (i, row) in tray.rows.iter().enumerate() {
+    let shown = if room < tray.rows.len() {
+        room.saturating_sub(1).max(1).min(room)
+    } else {
+        tray.rows.len()
+    };
+    let focus = tray.focus.map_or(0, |f| f.index);
+    let start = (focus + 1)
+        .saturating_sub(shown)
+        .min(tray.rows.len() - shown);
+    for (i, row) in tray.rows.iter().enumerate().skip(start).take(shown) {
         ui.row(y, i, row);
         y += 1;
     }
+    if shown < room {
+        let hidden = tray.rows.len() - shown;
+        ui.note(y, &format!("… {hidden} more queued"));
+        y += 1;
+    }
     if let Some(pause) = tray.pause {
-        let reason = pause
-            .reason
-            .as_deref()
-            .unwrap_or("provider unhealthy")
-            .replace('_', " ");
-        let advice = if pause.breaker_open {
-            "resumes automatically"
-        } else {
-            "send a message to continue"
-        };
-        ui.note(y, &format!("held — {reason} · {advice}"));
+        ui.pause(y, pause);
         y += 1;
     }
     if let Some(focus) = tray.focus {

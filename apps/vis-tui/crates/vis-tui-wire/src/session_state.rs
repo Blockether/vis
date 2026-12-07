@@ -447,6 +447,21 @@ impl Client {
         .await
     }
 
+    /// Clear a paused queue and start its head (Companion "Continue queue").
+    pub async fn state_queue_resume(&self, id: &str) -> Result<Value, Error> {
+        self.json(
+            self.request(Method::POST, &path(id, "/resume-queue")),
+            READ_WAIT,
+        )
+        .await
+    }
+
+    /// The stored attachments of a turn, with their bytes.
+    pub async fn state_turn_attachments(&self, id: &str, turn: &str) -> Result<Value, Error> {
+        let req = self.request(Method::GET, &format!("{}/attachments", turn_path(id, turn)));
+        self.json(req, READ_WAIT).await
+    }
+
     pub async fn state_attachment_words(&self, id: &str, turn: &str) -> Result<Value, Error> {
         let req = self
             .request(Method::GET, &format!("{}/attachments", turn_path(id, turn)))

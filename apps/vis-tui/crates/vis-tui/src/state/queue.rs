@@ -39,6 +39,8 @@ pub struct QueueRow {
     pub client_id: Option<String>,
     pub draft: Draft,
     pub preview: Option<String>,
+    /// File names from the byte-free `attachment_previews` chips.
+    pub chips: Vec<String>,
     pub delivery: Delivery,
     pub owned: bool,
     pub awaiting_ack: bool,
@@ -57,6 +59,10 @@ impl QueueRow {
                 ..Draft::default()
             },
             preview: string(&row["request_preview"]).or_else(|| string(&row["display_request"])),
+            chips: array(&row["attachment_previews"])
+                .iter()
+                .map(|chip| string(&chip["filename"]).unwrap_or_else(|| "image".into()))
+                .collect(),
             delivery: Delivery::from_wire(&row["deliver"]).unwrap_or_default(),
             created_ms: row["created_at"].as_u64(),
             command: row["request_kind"] == "slash",
@@ -66,6 +72,26 @@ impl QueueRow {
 
     pub fn key(&self) -> Option<&str> {
         self.turn_id.as_deref().or(self.client_id.as_deref())
+    }
+    /// The attachment names that the tray shows when the row has no text.
+    pub fn attachment_names(&self) -> Vec<String> {
+        if !self.chips.is_empty() {
+            return self.chips.clone();
+        }
+        self.draft
+            .attachments
+            .iter()
+            .filter_map(|a| a["filename"].as_str().map(str::to_owned))
+            .collect()
+    }
+    /// True when the row shows images that this client holds no bytes for.
+    pub fn needs_bytes(&self) -> bool {
+        !self.chips.is_empty()
+            && !self
+                .draft
+                .attachments
+                .iter()
+                .any(|a| a["base64"].as_str().is_some_and(|b| !b.is_empty()))
     }
     pub fn markable(&self) -> bool {
         let request = self.draft.text.trim_start();
@@ -92,22 +118,46 @@ pub enum QueueMsg {
     Unfocus,
     Edit(Option<usize>),
     EditSelected,
-    DeleteSelected { now_ms: u64 },
-    Undo { now_ms: u64, client_id: String },
+    DeleteSelected {
+        now_ms: u64,
+    },
+    Undo {
+        now_ms: u64,
+        client_id: String,
+    },
     MoveSelected(isize),
     ToggleDelivery(Option<usize>),
     ToggleDeliveryFor(String),
     DeliverSelected(Delivery),
     SetFocusedDelivery(Delivery),
     SendNow,
+    Resume,
+    /// Edit one row by its key, from the row's mouse control.
+    EditRow(String),
+    /// Remove one row by its key, from the row's mouse control.
+    RemoveRow {
+        key: String,
+        now_ms: u64,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum QueueCommand {
     Delete(String),
-    Move { turn_id: String, position: usize },
-    Deliver { turn_id: String, delivery: Delivery },
+    /// Edit a row that another device queued with images: read the bytes from the
+    /// gateway first, then delete the row, as Companion does. Without the bytes the
+    /// composer gets the text of the message and loses its pictures.
+    FetchThenDelete(String),
+    Move {
+        turn_id: String,
+        position: usize,
+    },
+    Deliver {
+        turn_id: String,
+        delivery: Delivery,
+    },
     SendNow,
+    Resume,
     Enqueue(Box<QueueRow>),
 }
 
@@ -219,6 +269,9 @@ impl QueueState {
             }
             if let Some(value) = row.preview {
                 old.preview = Some(value);
+            }
+            if !row.chips.is_empty() {
+                old.chips = row.chips;
             }
             if wire["deliver"].is_string() {
                 old.delivery = row.delivery;
@@ -485,6 +538,22 @@ impl QueueState {
                     return self.take(vec![index], draft, true);
                 }
             }
+            QueueMsg::EditRow(key) => {
+                if let Some(index) = self.rows.iter().position(|r| r.key() == Some(&key)) {
+                    draft.queue_edit_position =
+                        Some(draft.queue_edit_position.unwrap_or(index).min(index));
+                    return self.take(vec![index], draft, true);
+                }
+            }
+            QueueMsg::RemoveRow { key, now_ms } => {
+                if let Some(index) = self.rows.iter().position(|r| r.key() == Some(&key)) {
+                    self.undo = Some((
+                        now_ms.saturating_add(UNDO_MS),
+                        vec![self.rows[index].clone()],
+                    ));
+                    return self.take(vec![index], draft, false);
+                }
+            }
             QueueMsg::EditSelected => {
                 let selected = self.focused_indices();
                 if let Some(first) = selected.first() {
@@ -612,6 +681,11 @@ impl QueueState {
                 self.selected.clear();
                 return commands;
             }
+            QueueMsg::Resume => {
+                if self.paused.is_some() {
+                    return vec![QueueCommand::Resume];
+                }
+            }
             QueueMsg::SendNow => {
                 if self
                     .rows
@@ -660,6 +734,21 @@ fn remember(items: &mut VecDeque<String>, id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn continue_queue_asks_the_gateway_only_for_a_paused_queue() {
+        let mut state = QueueState::default();
+        let mut draft = Draft::default();
+        state.upsert(&json!({"turn_id": "held", "request": "Held"}));
+        assert!(state.update(QueueMsg::Resume, &mut draft).is_empty());
+        state.paused = Some(json!({"reason": "turn_failed", "held": 1}));
+        assert_eq!(
+            state.update(QueueMsg::Resume, &mut draft),
+            vec![QueueCommand::Resume]
+        );
+        // The hold stays until the gateway sends `queue.resumed`.
+        assert!(state.paused.is_some());
+    }
 
     #[test]
     fn queue_focus_changes_only_accepted_order_and_replays_undo() {

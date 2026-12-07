@@ -977,16 +977,11 @@ async fn serve(
                     }
                     Some(Signal::Fleet(event)) => {
                         refresh |= ingress::refresh_fleet(&event);
-                        match event["type"].as_str() {
-                            Some("event.elided") => {
-                                reads.push(read_effect(client, Effect::RefreshFleetApps, None));
-                                Some(Message::FleetGap)
-                            }
-                            Some("settings.changed") => Some(Message::SettingsChanged),
-                            Some("view.open" | "view.patch" | "view.close") => Some(Message::FleetAppFrame(event)),
-                            Some("session.deleted" | "session.title_updated" | "extensions.reloaded") => Some(Message::Gateway { event: ingress::decode(event, now_ms()), now_ms: now_ms() }),
-                            _ => None,
+                        let message = Message::fleet(event, now_ms());
+                        if matches!(message, Some(Message::FleetGap)) {
+                            reads.push(read_effect(client, Effect::RefreshFleetApps, None));
                         }
+                        message
                     }
                     Some(signal @ (Signal::Missing(_) | Signal::NotLive(_))) => {
                         let (tab, missing) = match signal {
@@ -1283,6 +1278,11 @@ async fn read_or_write(
             QueueCommand::Delete(turn) => {
                 queue_delete_result(client.state_queue_delete(id, turn).await)
             }
+            QueueCommand::FetchThenDelete(turn) => {
+                let read = client.state_turn_attachments(id, turn).await?;
+                let deleted = queue_delete_result(client.state_queue_delete(id, turn).await)?;
+                Ok(json!({"attachments": read["attachments"], "deleted": deleted}))
+            }
             QueueCommand::Move { turn_id, position } => {
                 client
                     .state_queue_edit(
@@ -1298,6 +1298,7 @@ async fn read_or_write(
                     .await
             }
             QueueCommand::SendNow => client.state_queue_send_now(id).await,
+            QueueCommand::Resume => client.state_queue_resume(id).await,
             QueueCommand::Enqueue(row) => client.state_submit(id, &request_body(row)).await,
         },
         SessionRequest::Cancel { turn_id, .. } => {

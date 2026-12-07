@@ -102,12 +102,38 @@ fn fleet_status_does_not_reload_recent_sessions() {
     assert!(refresh_fleet(&serde_json::json!({"type": "event.elided"})));
 }
 
+// Rust gateway report: a retry with no `error` showed
+// {"attempt":0,"delay_ms":18498,"type":"provider-retry"} in the transcript.
+#[cfg(test)]
+#[test]
+fn a_retry_without_an_error_has_a_readable_message() {
+    let data = json!({"turn_id":"t","iteration":1,"attempt":0,"delay_ms":18498,
+        "event":{"provider":"golden","next_provider":"golden","category":"stream_interrupted"}});
+    let Some(IterationDelta::Chunk(Chunk::Retry { error, .. })) = delta("provider.retry", &data, 0)
+    else {
+        panic!("expected a retry chunk");
+    };
+    assert_eq!(
+        error["message"],
+        "The provider request failed (stream interrupted). Retrying."
+    );
+}
+
 pub fn decode(raw: Value, now_ms: u64) -> Event {
     let action = action(&raw, now_ms);
     Event {
         session_id: string(&raw["session_id"]).unwrap_or_default(),
         seq: raw["seq"].as_i64(),
         action,
+    }
+}
+
+/// A fleet frame counts on the fleet cursor, not on the session cursor. Its `seq`
+/// must not move the session cursor, or the session drops its next frames as old.
+pub fn decode_fleet(raw: Value, now_ms: u64) -> Event {
+    Event {
+        seq: None,
+        ..decode(raw, now_ms)
     }
 }
 
@@ -301,6 +327,17 @@ fn delta(kind: &str, data: &Value, now_ms: u64) -> Option<IterationDelta> {
             let mut error = json!({"type":raw["type"].as_str().unwrap_or(reason)});
             let mut route = json!({"type":"llm.routing/provider-retry", "reason":reason});
             copy_fields(&mut error, raw, &["message"]);
+            if error["message"].is_null() {
+                // The contract makes `error` optional. Without it the step painted the
+                // raw retry object as JSON. Companion shows "retrying" there.
+                error["message"] = json!(match data["event"]["category"].as_str() {
+                    Some(category) => format!(
+                        "The provider request failed ({}). Retrying.",
+                        category.replace('_', " ")
+                    ),
+                    None => "Retrying the provider request.".into(),
+                });
+            }
             copy_fields(&mut error, data, &["attempt", "max_retries", "delay_ms"]);
             copy_fields(&mut route, data, &["attempt", "delay_ms"]);
             copy_fields(&mut route, &data["event"], &["provider", "model"]);

@@ -116,6 +116,25 @@ pub enum Message {
     Voice(VoiceMsg),
 }
 
+impl Message {
+    /// Map one fleet frame. A fleet frame counts on the fleet cursor, so a frame
+    /// for one session keeps that session's cursor as it was.
+    pub fn fleet(event: Value, now_ms: u64) -> Option<Self> {
+        match event["type"].as_str() {
+            Some("event.elided") => Some(Self::FleetGap),
+            Some("settings.changed") => Some(Self::SettingsChanged),
+            Some("view.open" | "view.patch" | "view.close") => Some(Self::FleetAppFrame(event)),
+            Some("session.deleted" | "session.title_updated" | "extensions.reloaded") => {
+                Some(Self::Gateway {
+                    event: ingress::decode_fleet(event, now_ms),
+                    now_ms,
+                })
+            }
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum SessionMsg {
     SetDraft(Draft),
