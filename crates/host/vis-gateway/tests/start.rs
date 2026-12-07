@@ -536,6 +536,42 @@ fn engine_help_and_version_have_the_pinned_shape() {
     );
 }
 
+/// The doctor reads the running gateway from inside its own runtime. Before the
+/// fix, the nested request runtime stopped the process with an abort.
+#[test]
+fn doctor_reads_a_running_gateway() {
+    let root = std::env::temp_dir().join(format!(
+        "vis-doctor-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let workspace = root.join("workspace");
+    fs::create_dir_all(&workspace).unwrap();
+    let (daemon, port) = start_ready(&root, &workspace);
+    let test = TestHome {
+        root: root.clone(),
+        daemon: Some(daemon),
+    };
+    let result = cli(&root)
+        .current_dir(&workspace)
+        .env("VIS_GATEWAY_URL", format!("http://127.0.0.1:{port}"))
+        .arg("doctor")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    assert!(
+        matches!(result.status.code(), Some(0..=2)),
+        "{:?}\n{stdout}\n{}",
+        result.status,
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(stdout.starts_with("vis-agent doctor"), "{stdout}");
+    drop(test);
+}
+
 #[test]
 fn runtime_dir_refusal_precedes_version() {
     let result = Command::new(env!("CARGO_BIN_EXE_vis-micro"))
@@ -1443,4 +1479,155 @@ fn a_new_gateway_keeps_the_queued_turn_of_a_dead_one() {
         .find(|row| row["turn_id"] == queued["turn_id"])
         .unwrap_or_else(|| panic!("{all}"));
     assert_eq!(row["created_at"], queued["created_at"], "{all}");
+}
+
+/// A fake gateway for the one-shot client. Its event stream closes at once,
+/// and the turn record stays `streaming` for `streaming_reads` reads.
+struct FakeGateway {
+    port: u16,
+    log: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+const FAKE_SID: &str = "11111111-1111-4111-8111-111111111111";
+const FAKE_TID: &str = "22222222-2222-4222-8222-222222222222";
+const FAKE_CID: &str = "33333333-3333-4333-8333-333333333333";
+
+fn fake_gateway(streaming_reads: usize) -> FakeGateway {
+    use std::net::TcpListener;
+    use std::sync::{Arc, Mutex};
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&log);
+    thread::spawn(move || {
+        let mut reads = 0;
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            if reader.read_line(&mut line).is_err() {
+                continue;
+            }
+            let mut length = 0;
+            loop {
+                let mut header = String::new();
+                reader.read_line(&mut header).unwrap();
+                if header.trim().is_empty() {
+                    break;
+                }
+                if let Some(v) = header.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = v.trim().parse().unwrap();
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            let mut parts = line.split_whitespace();
+            let method = parts.next().unwrap_or_default().to_owned();
+            let path = parts.next().unwrap_or_default().to_owned();
+            seen.lock().unwrap().push(format!("{method} {path}"));
+            let turn = format!("/v1/sessions/{FAKE_SID}/turns/{FAKE_TID}");
+            let (kind, data) = match (method.as_str(), path.as_str()) {
+                ("GET", "/healthz") => ("application/json", r#"{"status":"ok"}"#.to_owned()),
+                ("POST", "/v1/clients") => (
+                    "application/json",
+                    format!(r#"{{"client_id":"{FAKE_CID}"}}"#),
+                ),
+                ("POST", "/v1/sessions") => {
+                    ("application/json", format!(r#"{{"id":"{FAKE_SID}"}}"#))
+                }
+                ("GET", p) if p.ends_with("/seq") => ("application/json", r#"{"seq":0}"#.into()),
+                ("POST", p) if p.ends_with("/turns") => (
+                    "application/json",
+                    format!(r#"{{"turn_id":"{FAKE_TID}","status":"queued"}}"#),
+                ),
+                ("GET", p) if p.starts_with("/v1/events") => ("text/event-stream", String::new()),
+                ("GET", p) if p == turn => {
+                    reads += 1;
+                    let status = if reads <= streaming_reads {
+                        "streaming"
+                    } else {
+                        "completed"
+                    };
+                    (
+                        "application/json",
+                        format!(
+                            r#"{{"turn_id":"{FAKE_TID}","status":"{status}","content":[{{"type":"text","text":"done"}}]}}"#
+                        ),
+                    )
+                }
+                _ => ("application/json", "{}".to_owned()),
+            };
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{data}",
+                data.len()
+            );
+        }
+    });
+    FakeGateway { port, log }
+}
+
+fn one_shot(port: u16, home: &std::path::Path) -> Command {
+    let mut cmd = cli(home);
+    cmd.args([
+        "-p",
+        "--json",
+        "--gateway",
+        &format!("http://127.0.0.1:{port}"),
+        "say done",
+    ]);
+    cmd
+}
+
+/// `-p --json` waits for the final turn record, also when the event stream
+/// ends first, and prints one JSON object.
+#[test]
+fn one_shot_json_waits_for_the_final_record() {
+    let home = std::env::temp_dir().join(format!("vis-oneshot-{}", std::process::id()));
+    fs::create_dir_all(&home).unwrap();
+    let gateway = fake_gateway(3);
+    let output = one_shot(gateway.port, &home).output().unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let value: serde_json::Value = serde_json::from_str(stdout.trim()).unwrap();
+    assert_eq!(value["status"], "completed");
+    assert_eq!(value["session_id"], FAKE_SID);
+    let _ = fs::remove_dir_all(&home);
+}
+
+/// Ctrl-C during `-p` cancels the turn of this client.
+#[test]
+fn one_shot_interrupt_cancels_its_turn() {
+    let home = std::env::temp_dir().join(format!("vis-oneshot-int-{}", std::process::id()));
+    fs::create_dir_all(&home).unwrap();
+    let gateway = fake_gateway(usize::MAX);
+    let mut child = one_shot(gateway.port, &home)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let turn = format!("GET /v1/sessions/{FAKE_SID}/turns/{FAKE_TID}");
+    for _ in 0..200 {
+        if gateway.log.lock().unwrap().contains(&turn) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    Command::new("kill")
+        .args(["-INT", &child.id().to_string()])
+        .status()
+        .unwrap();
+    let status = child.wait().unwrap();
+    assert!(!status.success());
+    let cancel = format!("POST /v1/sessions/{FAKE_SID}/turns/{FAKE_TID}/cancel");
+    assert!(
+        gateway.log.lock().unwrap().contains(&cancel),
+        "{:?}",
+        gateway.log.lock().unwrap()
+    );
+    let _ = fs::remove_dir_all(&home);
 }

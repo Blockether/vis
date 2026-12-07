@@ -185,38 +185,87 @@ fn run(
     }
 }
 
-/// Run one turn. Plain output streams the Markdown answer to stdout.
-fn turn(
+/// True while a turn record has no final status.
+fn active(value: &Value) -> bool {
+    matches!(
+        at(value, "status").as_str(),
+        Some("running" | "streaming" | "queued" | "pending")
+    )
+}
+
+/// Set when the user stops the command (Ctrl-C, or the terminal closes). The
+/// command then cancels its own turn, so that no turn stays without an owner.
+fn interrupted() -> &'static std::sync::atomic::AtomicBool {
+    use std::sync::{OnceLock, atomic::AtomicBool};
+    static FLAG: OnceLock<&'static AtomicBool> = OnceLock::new();
+    FLAG.get_or_init(|| {
+        let flag: &'static AtomicBool = Box::leak(Box::new(AtomicBool::new(false)));
+        let _ = thread::Builder::new()
+            .name("vis-interrupt".into())
+            .spawn(move || {
+                let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                else {
+                    return;
+                };
+                rt.block_on(stop_signal());
+                flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            });
+        flag
+    })
+}
+
+#[cfg(unix)]
+async fn stop_signal() {
+    use tokio::signal::unix::{SignalKind, signal};
+    let (Ok(mut term), Ok(mut hangup)) = (
+        signal(SignalKind::terminate()),
+        signal(SignalKind::hangup()),
+    ) else {
+        let _ = tokio::signal::ctrl_c().await;
+        return;
+    };
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        _ = term.recv() => {}
+        _ = hangup.recv() => {}
+    }
+}
+
+#[cfg(not(unix))]
+async fn stop_signal() {
+    let _ = tokio::signal::ctrl_c().await;
+}
+
+fn stopped() -> bool {
+    interrupted().load(std::sync::atomic::Ordering::SeqCst)
+}
+
+const TICK: Duration = Duration::from_millis(250);
+
+/// Read the event stream of the turn until its final event. `Ok(None)` when
+/// the stream ends, fails or stays quiet first: the caller then reads the
+/// turn record until it is final.
+fn stream(
     endpoint: &Endpoint,
-    sid: &str,
-    route: &str,
-    request: &str,
+    events: &str,
+    tid: &str,
     plain: bool,
-) -> io::Result<(Value, bool)> {
-    let seq = endpoint.request(Method::GET, &format!("{route}/seq"), None)?;
-    let cursor = at(&seq, "seq").as_u64().unwrap_or_default();
-    let submit = req(
-        endpoint,
-        Method::POST,
-        &format!("{route}/turns"),
-        Some(json!({"request": request})),
-    )?;
-    let tid = at(&submit, "turn_id")
-        .as_str()
-        .filter(|id| is_uuid(id))
-        .ok_or_else(|| argument("The gateway did not return a turn ID."))?;
-    let events = format!("/v1/events?sids={sid}:{cursor}&app_patches=elided&app_opens=summary");
+    streamed: &mut bool,
+) -> io::Result<Option<Value>> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    let mut streamed = false;
-    let terminal = rt.block_on(async {
-        let (response, driver) = tokio::time::timeout(
+    rt.block_on(async {
+        let Ok(Ok((response, driver))) = tokio::time::timeout(
             Duration::from_secs(10),
-            endpoint.send(Method::GET, &events, None, "text/event-stream"),
+            endpoint.send(Method::GET, events, None, "text/event-stream"),
         )
         .await
-        .map_err(|_| argument("Gateway event stream did not open."))??;
+        else {
+            return Ok(None);
+        };
         let result = async {
             if !response.status().is_success()
                 || !response
@@ -225,22 +274,33 @@ fn turn(
                     .and_then(|v| v.to_str().ok())
                     .is_some_and(|v| v.starts_with("text/event-stream"))
             {
-                return Err(io::Error::other(format!(
-                    "Gateway event stream refused: HTTP {}.",
-                    response.status()
-                )));
+                return Ok(None);
             }
             let mut body = response.into_body();
             let mut parser = Decoder::new(4 * 1024 * 1024);
-            while let Some(frame) = tokio::time::timeout(Duration::from_secs(90), body.frame())
-                .await
-                .map_err(|_| argument("No gateway events arrived."))?
-            {
-                let frame = frame.map_err(io::Error::other)?;
+            let mut quiet = Duration::ZERO;
+            loop {
+                if stopped() {
+                    return Err(io::Error::from(io::ErrorKind::Interrupted));
+                }
+                let Ok(next) = tokio::time::timeout(TICK, body.frame()).await else {
+                    quiet = quiet.saturating_add(TICK);
+                    if quiet >= Duration::from_secs(90) {
+                        return Ok(None);
+                    }
+                    continue;
+                };
+                quiet = Duration::ZERO;
+                let Some(Ok(frame)) = next else {
+                    return Ok(None);
+                };
                 let Ok(bytes) = frame.into_data() else {
                     continue;
                 };
-                for item in parser.push(&bytes).map_err(io::Error::other)? {
+                let Ok(items) = parser.push(&bytes) else {
+                    return Ok(None);
+                };
+                for item in items {
                     let Item::Event(frame) = item else {
                         continue;
                     };
@@ -257,24 +317,75 @@ fn turn(
                                 let mut out = io::stdout().lock();
                                 out.write_all(text.as_bytes())?;
                                 out.flush()?;
-                                streamed = true;
+                                *streamed = true;
                             }
                         }
                         _ => {}
                     }
                 }
             }
-            Ok::<_, io::Error>(None)
         }
         .await;
         driver.abort();
         result
-    })?;
-    let value = match terminal {
-        Some(terminal) if plain => terminal,
-        _ => req(endpoint, Method::GET, &format!("{route}/turns/{tid}"), None)?,
-    };
-    Ok((value, streamed))
+    })
+}
+
+/// Read the turn record until it is final.
+fn settle(endpoint: &Endpoint, path: &str) -> io::Result<Value> {
+    loop {
+        let value = req(endpoint, Method::GET, path, None)?;
+        if !active(&value) {
+            return Ok(value);
+        }
+        let until = Instant::now() + Duration::from_millis(500);
+        while Instant::now() < until {
+            if stopped() {
+                return Err(io::Error::from(io::ErrorKind::Interrupted));
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+/// Run one turn and wait for its final record. Plain output streams the
+/// Markdown answer to stdout. When the user stops the command, it cancels the turn.
+fn turn(
+    endpoint: &Endpoint,
+    sid: &str,
+    route: &str,
+    request: &str,
+    plain: bool,
+) -> io::Result<(Value, bool)> {
+    interrupted();
+    let seq = endpoint.request(Method::GET, &format!("{route}/seq"), None)?;
+    let cursor = at(&seq, "seq").as_u64().unwrap_or_default();
+    let submit = req(
+        endpoint,
+        Method::POST,
+        &format!("{route}/turns"),
+        Some(json!({"request": request})),
+    )?;
+    let tid = at(&submit, "turn_id")
+        .as_str()
+        .filter(|id| is_uuid(id))
+        .ok_or_else(|| argument("The gateway did not return a turn ID."))?;
+    let events = format!("/v1/events?sids={sid}:{cursor}&app_patches=elided&app_opens=summary");
+    let record = format!("{route}/turns/{tid}");
+    let mut streamed = false;
+    let result =
+        stream(endpoint, &events, tid, plain, &mut streamed).and_then(|terminal| match terminal {
+            Some(terminal) if plain => Ok(terminal),
+            _ => settle(endpoint, &record),
+        });
+    match result {
+        Ok(value) => Ok((value, streamed)),
+        Err(error) if error.kind() == io::ErrorKind::Interrupted => {
+            let _ = endpoint.request(Method::POST, &format!("{record}/cancel"), None);
+            Err(argument("Stopped. The turn is cancelled."))
+        }
+        Err(error) => Err(error),
+    }
 }
 
 fn answer(mut value: Value, sid: &str, args: &Arguments, streamed: bool) -> Output {

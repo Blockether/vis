@@ -272,8 +272,15 @@ pub(super) fn doctor(globals: &Globals, args: &Arguments) -> io::Result<Output> 
                 .and_then(|target| target.discover().ok().flatten())
                 .map(|(endpoint, _)| endpoint),
         };
+        // The doctor checks run in a runtime. A request makes its own runtime,
+        // so it runs on a different thread.
         let get = |path: &str| match &endpoint {
-            Some(endpoint) => endpoint.request(hyper::Method::GET, path, None),
+            Some(endpoint) => std::thread::scope(|scope| {
+                scope
+                    .spawn(|| endpoint.request(hyper::Method::GET, path, None))
+                    .join()
+                    .unwrap_or_else(|_| Err(io::Error::other("The gateway request failed.")))
+            }),
             None => Err(io::Error::other("The gateway is not running.")),
         };
         let gateway: Option<&doctor::Get<'_>> = endpoint.is_some().then_some(&get);
