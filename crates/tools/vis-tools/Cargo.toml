@@ -15,7 +15,8 @@ vis-core = { path = "../../core/vis-core" }
 vis-guest = { path = "../../guest/vis-guest" }
 
 [target.'cfg(any(unix, windows))'.dependencies]
-ignore = "0.4"
+# The Blockether fork of FFF at tag v0.11.0-blockether.15. docs/deps/vis-tools.md tells why.
+fff-search = { git = "https://github.com/Blockether/fff", rev = "f07f4d8f66f3840ab74611f6210a975844138cec", default-features = false, features = ["ripgrep"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["event", "fs", "process", "termios"] }

@@ -295,7 +295,7 @@ fn walked(
         .path(&client, Access::Search, root.to_str().unwrap())
         .unwrap();
     let spec = GrepSpec {
-        terms: vec!["needle".into()],
+        terms: Vec::new(),
         regex: false,
         files_only: true,
         hidden,
@@ -440,10 +440,173 @@ fn ignore_rules_read_the_exclude_file_of_a_linked_worktree() {
         format!("gitdir: {}\n", common.join("worktrees/tree").display()),
     )
     .unwrap();
-    let read = |path: &Path| fs::read(path).ok();
-    let mut rules = native::Ignores::new(None, &tree, &tree, &read);
-    rules.push(&tree, &read);
-    assert!(rules.is_ignored(&tree.join("local.txt"), false));
-    assert!(rules.is_ignored(&tree.join(".git"), false));
-    assert!(!rules.is_ignored(&tree.join("other.txt"), false));
+    fs::write(tree.join("local.txt"), "needle\n").unwrap();
+    fs::write(tree.join("other.txt"), "needle\n").unwrap();
+    let id = Ids::default();
+    let clock = Time(Instant::now());
+    let files = NativeFiles::new(&root, &id);
+    let search = NativeSearch::new(tree.clone(), &root, &files, &clock).with_global_excludes(None);
+    assert_eq!(walked(&search, &root, &tree, true, false), ["other.txt"]);
+}
+
+fn quiet(settings: native::index::Settings) -> native::index::Settings {
+    native::index::Settings {
+        global: native::index::Global::Off,
+        ..settings
+    }
+}
+
+#[test]
+fn grep_settings_include_ignored_paths_and_always_exclude() {
+    let root = Scratch::new();
+    let repo = root.0.join("repo");
+    fs::create_dir_all(repo.join(".git")).unwrap();
+    fs::write(repo.join(".gitignore"), "repositories/\n").unwrap();
+    for name in [
+        "main.rs",
+        "repositories/lib/a.rs",
+        "logs/today.txt",
+        "node_modules/pkg/index.js",
+    ] {
+        let path = repo.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "needle\n").unwrap();
+    }
+    let id = Ids::default();
+    let clock = Time(Instant::now());
+    let files = NativeFiles::new(&root, &id);
+    let defaults = quiet(native::index::Settings::from_config(&json!({})));
+    let search = NativeSearch::new(repo.clone(), &root, &files, &clock).with_settings(defaults);
+    assert_eq!(
+        walked(&search, &root, &repo, false, false),
+        ["logs/today.txt", "main.rs"]
+    );
+    let configured = quiet(native::index::Settings::from_config(&json!({"grep":{
+        "include_gitignored_paths":["repositories/"],
+        "always_exclude":["logs/"]
+    }})));
+    let search = NativeSearch::new(repo.clone(), &root, &files, &clock).with_settings(configured);
+    let expected = [
+        "main.rs",
+        "node_modules/pkg/index.js",
+        "repositories/lib/a.rs",
+    ];
+    assert_eq!(walked(&search, &root, &repo, false, false), expected);
+
+    // `ls` uses the same settings.
+    let client = caller("native");
+    let grant = root
+        .path(&client, Access::List, repo.to_str().unwrap())
+        .unwrap();
+    let options = WalkOptions {
+        depth: 10,
+        hidden: false,
+        ignored: false,
+    };
+    let listing = search.list(&client, &grant, &options).unwrap();
+    let mut names = Vec::new();
+    listed(&listing.entries, &mut names, &repo);
+    names.sort();
+    assert_eq!(names, expected);
+}
+
+fn grep_text(tools: &mut Tools<'_>, repo: &Path) -> String {
+    let value = call(
+        tools,
+        &caller("native"),
+        "grep",
+        json!([{"query":["needle"],"paths":[repo.to_str().unwrap()]}]),
+        Value::Null,
+    );
+    value["__vis_page__"]["text"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn the_index_follows_new_files_and_tool_writes() {
+    let root = Scratch::new();
+    let repo = root.0.join("repo");
+    fs::create_dir_all(repo.join(".git")).unwrap();
+    fs::write(repo.join("main.rs"), "fn main() {}\n").unwrap();
+    let id = Ids::default();
+    let clock = Time(Instant::now());
+    let files = NativeFiles::new(&root, &id);
+    let search = NativeSearch::new(repo.clone(), &root, &files, &clock)
+        .with_settings(quiet(native::index::Settings::default()));
+    let mut tools = Tools::new(&files, &root, &id).with_search(&search, &clock);
+    assert!(!grep_text(&mut tools, &repo).contains("main.rs"));
+
+    // A tool write shows in the next search at once.
+    call(
+        &mut tools,
+        &caller("native"),
+        "edit",
+        json!([
+            repo.join("main.rs").to_str().unwrap(),
+            "fn main",
+            "fn needle"
+        ]),
+        Value::Null,
+    );
+    assert!(grep_text(&mut tools, &repo).contains("main.rs"));
+
+    // The watcher adds a file that another program writes.
+    fs::write(repo.join("new.rs"), "needle\n").unwrap();
+    let start = Instant::now();
+    while !grep_text(&mut tools, &repo).contains("new.rs") {
+        assert!(
+            start.elapsed() < Duration::from_secs(20),
+            "the watcher missed new.rs"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn opened_files_rank_first_in_the_file_index() {
+    let state = Scratch::new();
+    native::index::open_frecency(&state.0.join("frecency"));
+    let root = Scratch::new();
+    let repo = root.0.join("repo");
+    fs::create_dir_all(repo.join(".git")).unwrap();
+    for name in ["alpha_aa.rs", "alpha_bb.rs", "alpha_cc.rs"] {
+        fs::write(repo.join(name), "x\n").unwrap();
+    }
+    let settings = quiet(native::index::Settings::default());
+    let index = native::index::index(&repo, &settings).unwrap();
+    assert!(index.ready(Duration::from_secs(20)));
+    let first = || {
+        index
+            .fuzzy("alpha", "", 3)
+            .first()
+            .unwrap()
+            .relative
+            .clone()
+    };
+    let target = if first() == "alpha_bb.rs" {
+        "alpha_cc.rs"
+    } else {
+        "alpha_bb.rs"
+    };
+    let id = Ids::default();
+    let clock = Time(Instant::now());
+    let files = NativeFiles::new(&root, &id);
+    let search = NativeSearch::new(repo.clone(), &root, &files, &clock).with_settings(settings);
+    let mut tools = Tools::new(&files, &root, &id).with_search(&search, &clock);
+    for _ in 0..10 {
+        call(
+            &mut tools,
+            &caller("native"),
+            "show",
+            json!([repo.join(target).to_str().unwrap()]),
+            Value::Null,
+        );
+    }
+    let start = Instant::now();
+    while first() != target {
+        assert!(
+            start.elapsed() < Duration::from_secs(20),
+            "frecency did not rank {target}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }

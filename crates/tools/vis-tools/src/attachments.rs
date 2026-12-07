@@ -213,6 +213,9 @@ fn capture(
         if let Some(name) = grant.path.rsplit('/').find(|s| !s.is_empty()) {
             fallback = name.to_owned();
         }
+        if let Some(search) = tools.search {
+            search.accessed(&grant.path);
+        }
         (
             data,
             (size > ATTACHMENT_LIMIT as u64).then_some((grant.path, size)),

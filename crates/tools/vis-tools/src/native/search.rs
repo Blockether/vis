@@ -1,33 +1,29 @@
-use super::ignores::{Ignores, global_excludes, is_git_folder};
+use super::index::{self, Global, Index, Kind as Walk, Settings};
 use crate::{
     Access, Caller, Candidate, Candidates, Clock, Entry, Error, Files, GrepSpec, Listing,
     PathGrant, Policy, Search, WalkOptions,
 };
-#[cfg(unix)]
-use rustix::{
-    fs::{self, AtFlags, Dir, FileType},
-    io::Errno,
-};
+use fff_search::{ListEntry, ListOptions, list_directory_with};
 use std::{
-    ffi::OsStr,
+    collections::{BTreeMap, HashMap, HashSet},
     fmt,
     path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
 };
 
 #[cfg(unix)]
-use super::files::{identity, open_dir, path_error};
+use super::files::{open_dir, path_error};
 #[cfg(windows)]
 use super::windows::{open_dir, path_error, reparse};
-#[cfg(unix)]
-use std::os::unix::ffi::OsStrExt;
 
 #[cfg(unix)]
-type WalkError = Errno;
+type WalkError = rustix::io::Errno;
 #[cfg(windows)]
 type WalkError = std::io::Error;
 
 #[cfg(unix)]
-fn error_kind(error: &WalkError) -> Errno {
+fn error_kind(error: &WalkError) -> WalkError {
     *error
 }
 #[cfg(windows)]
@@ -51,14 +47,15 @@ const CHANGED: Kind = Kind::STALE;
 #[cfg(windows)]
 const CHANGED: Kind = Kind::StaleNetworkFileHandle;
 
-const MAX_CANDIDATES: usize = 20_000;
+/// Fuzzy name matches that a search keeps after its page.
+const EXTRA_NAMES: usize = 200;
 
+/// Search and list through the FFF indexes of [`index`].
 pub struct NativeSearch<'a> {
     workspace: PathBuf,
     policy: &'a dyn Policy,
-    files: &'a dyn Files,
     clock: &'a dyn Clock,
-    global: Option<PathBuf>,
+    settings: Option<Settings>,
 }
 
 impl fmt::Debug for NativeSearch<'_> {
@@ -69,26 +66,45 @@ impl fmt::Debug for NativeSearch<'_> {
     }
 }
 
+/// The index for one search root and the root's folder in it.
+struct Source {
+    index: Arc<Index>,
+    prefix: String,
+}
+
 impl<'a> NativeSearch<'a> {
     pub fn new(
         workspace: PathBuf,
         policy: &'a dyn Policy,
-        files: &'a dyn Files,
+        _files: &'a dyn Files,
         clock: &'a dyn Clock,
     ) -> Self {
         Self {
             workspace,
             policy,
-            files,
             clock,
-            global: global_excludes(),
+            settings: None,
         }
+    }
+
+    /// Use these settings in place of the settings of the workspace.
+    pub fn with_settings(mut self, settings: Settings) -> Self {
+        self.settings = Some(settings);
+        self
     }
 
     /// Use this global excludes file in place of the one in the Git configuration.
     pub fn with_global_excludes(mut self, path: Option<PathBuf>) -> Self {
-        self.global = path;
+        let mut settings = self.settings();
+        settings.global = path.map_or(Global::Off, Global::File);
+        self.settings = Some(settings);
         self
+    }
+
+    fn settings(&self) -> Settings {
+        self.settings
+            .clone()
+            .unwrap_or_else(|| index::settings(&self.workspace))
     }
 
     fn display(&self, path: &Path) -> String {
@@ -106,73 +122,75 @@ impl<'a> NativeSearch<'a> {
             .is_ok_and(|grant| grant.path == path)
     }
 
-    fn read_rules(&self, caller: &Caller, path: &Path) -> Option<Vec<u8>> {
-        let grant = self
-            .policy
-            .path(caller, Access::Read, path.to_str()?)
-            .ok()?;
-        self.files.read(caller, &grant, 1024 * 1024).ok()
+    fn remaining(&self, deadline: u64) -> Duration {
+        Duration::from_millis(deadline.saturating_sub(self.clock.monotonic_ms()))
     }
 
-    fn ignores(&self, caller: &Caller, directory: &Path) -> Ignores {
-        Ignores::new(
-            self.global.as_deref(),
-            &self.workspace,
-            directory,
-            &|path| self.read_rules(caller, path),
+    /// The index for a folder. A folder in the workspace uses the pooled
+    /// index of the workspace. A folder that the walk of that index skipped,
+    /// such as an ignored folder that the caller names, gets its own walk.
+    fn source(&self, root: &Path, settings: &Settings, ignored: bool) -> Result<Source, String> {
+        let own = |kind| {
+            Index::open(root, settings, kind).map(|index| Source {
+                index: Arc::new(index),
+                prefix: String::new(),
+            })
+        };
+        if ignored {
+            return own(Walk::Everything);
+        }
+        if let Ok(relative) = root.strip_prefix(&self.workspace) {
+            let index = index::index(&self.workspace, settings)?;
+            let prefix = relative
+                .to_str()
+                .filter(|s| !s.is_empty())
+                .map(|s| format!("{}/", s.replace('\\', "/")))
+                .unwrap_or_default();
+            return Ok(Source { index, prefix });
+        }
+        index::index(root, settings).map_or_else(
+            |_| own(Walk::Snapshot),
+            |index| {
+                Ok(Source {
+                    index,
+                    prefix: String::new(),
+                })
+            },
         )
     }
 
-    #[cfg(unix)]
-    fn children(&self, path: &Path) -> Result<Vec<(PathBuf, bool, u64)>, WalkError> {
-        let handle = open_dir(path)?;
-        let original = identity(&fs::fstat(&handle)?);
-        let mut dir = Dir::read_from(&handle)?;
-        let mut entries = Vec::new();
-        while let Some(entry) = dir.read() {
-            let entry = entry?;
-            let name = OsStr::from_bytes(entry.file_name().to_bytes());
-            if name == "." || name == ".." {
-                continue;
-            }
-            let Ok(stat) = fs::statat(&handle, name, AtFlags::SYMLINK_NOFOLLOW) else {
-                continue;
-            };
-            let ty = FileType::from_raw_mode(stat.st_mode);
-            if !matches!(ty, FileType::RegularFile | FileType::Directory) {
-                continue;
-            }
-            entries.push((
-                path.join(name),
-                ty == FileType::Directory,
-                stat.st_size.max(0) as u64,
-            ));
+    /// The same source, with its own walk when the root is not in the index.
+    fn ready_source(
+        &self,
+        root: &Path,
+        settings: &Settings,
+        ignored: bool,
+        deadline: u64,
+    ) -> Option<Source> {
+        let source = self.source(root, settings, ignored).ok()?;
+        if !source.index.ready(self.remaining(deadline)) {
+            return None;
         }
-        if identity(&fs::fstat(open_dir(path)?)?) != original {
-            return Err(Errno::STALE);
+        if source.prefix.is_empty() || source.index.holds(&source.prefix) {
+            return Some(source);
         }
-        entries.sort_by(|a, b| a.0.cmp(&b.0));
-        Ok(entries)
+        let own = Source {
+            index: Arc::new(Index::open(root, settings, Walk::Snapshot).ok()?),
+            prefix: String::new(),
+        };
+        own.index.ready(self.remaining(deadline)).then_some(own)
     }
 
-    #[cfg(windows)]
-    fn children(&self, path: &Path) -> Result<Vec<(PathBuf, bool, u64)>, WalkError> {
-        let directory = open_dir(path)?;
-        let mut entries = Vec::new();
-        for entry in path.read_dir()? {
-            let entry = entry?;
-            let Ok(meta) = entry.metadata() else {
-                continue;
-            };
-            if !reparse(&meta) && (meta.is_file() || meta.is_dir()) {
-                entries.push((entry.path(), meta.is_dir(), meta.len()));
-            }
+    fn candidate(&self, source: &Source, relative: &str, hidden: bool) -> Option<Candidate> {
+        let below = relative.strip_prefix(&source.prefix)?;
+        if !hidden && below.split('/').any(|part| part.starts_with('.')) {
+            return None;
         }
-        if open_dir(path)?.id != directory.id {
-            return Err(CHANGED.into());
-        }
-        entries.sort_by(|a, b| a.0.cmp(&b.0));
-        Ok(entries)
+        let path = source.index.root().join(relative);
+        Some(Candidate {
+            display: self.display(&path),
+            path: path.to_str()?.to_owned(),
+        })
     }
 
     fn ls_error(&self, caller: &Caller, root: &Path, error: WalkError) -> Error {
@@ -194,153 +212,85 @@ impl<'a> NativeSearch<'a> {
             _ => path_error(error, &shown),
         }
     }
-}
 
-struct Walk<'a, 'b> {
-    search: &'a NativeSearch<'b>,
-    caller: &'a Caller,
-    hidden: bool,
-    ignored: bool,
-    deadline: Option<u64>,
-    paths: Vec<Candidate>,
-    partial: bool,
-}
-
-impl Walk<'_, '_> {
-    fn skips(&self, name: &str, path: &Path, directory: bool, rules: &Ignores) -> bool {
-        is_git_folder(name.as_ref())
-            || !self.hidden && name.starts_with('.')
-            || !self.ignored && rules.is_ignored(path, directory)
+    /// Build the tree of a flat listing. A folder that the caller may not
+    /// list is left out with its entries.
+    fn tree(
+        &self,
+        caller: &Caller,
+        root: &Path,
+        listed: Vec<ListEntry>,
+        depth: usize,
+    ) -> Vec<Entry> {
+        let mut below: HashMap<String, Vec<ListEntry>> = HashMap::new();
+        for entry in listed {
+            let parent = entry
+                .relative_path
+                .rsplit_once('/')
+                .map(|(parent, _)| parent.to_owned())
+                .unwrap_or_default();
+            below.entry(parent).or_default().push(entry);
+        }
+        self.level(caller, root, &mut below, "", 1, depth)
     }
 
-    fn walk(
-        &mut self,
+    fn level(
+        &self,
+        caller: &Caller,
         root: &Path,
+        below: &mut HashMap<String, Vec<ListEntry>>,
+        parent: &str,
         depth: usize,
-        rules: &mut Ignores,
-    ) -> Result<Vec<Entry>, WalkError> {
-        let collect = self.deadline.is_some();
-        if self
-            .deadline
-            .is_some_and(|deadline| self.search.clock.monotonic_ms() >= deadline)
-        {
-            self.partial = true;
-            return Ok(Vec::new());
-        }
+        max: usize,
+    ) -> Vec<Entry> {
         let mut entries = Vec::new();
-        let items = self.search.children(root)?;
-        if depth == 0 {
-            return Ok(entries);
-        }
-        let (search, caller) = (self.search, self.caller);
-        let mark = if self.ignored {
-            None
-        } else {
-            Some(rules.push(root, &|path| search.read_rules(caller, path)))
-        };
-        for (path, directory, size) in items {
-            if self
-                .deadline
-                .is_some_and(|deadline| self.search.clock.monotonic_ms() >= deadline)
-            {
-                self.partial = true;
-                break;
-            }
-            let Some(name) = path.file_name().and_then(OsStr::to_str) else {
-                continue;
-            };
-            if self.skips(name, &path, directory, rules) {
+        for item in below.remove(parent).unwrap_or_default() {
+            if item.name == ".git" {
                 continue;
             }
+            let path = root.join(&item.relative_path);
             let Some(raw) = path.to_str() else {
                 continue;
             };
-            let access = if directory {
-                if collect {
-                    Access::Search
-                } else {
-                    Access::List
-                }
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+            #[cfg(windows)]
+            let linked = reparse(&meta);
+            #[cfg(not(windows))]
+            let linked = meta.file_type().is_symlink();
+            if linked || !(meta.is_dir() || meta.is_file()) {
+                continue;
+            }
+            let access = if item.is_dir {
+                Access::List
             } else {
                 Access::Read
             };
-            if !self.search.permits(self.caller, access, raw) {
+            if !self.permits(caller, access, raw) {
                 continue;
             }
-            if directory {
-                let children = if depth > 1 {
-                    self.walk(&path, depth - 1, rules).ok()
-                } else {
-                    None
-                };
-                if !collect {
-                    entries.push(Entry {
-                        name: name.into(),
-                        path: raw.into(),
-                        size,
-                        directory,
-                        children,
-                    });
-                }
-            } else if collect {
-                if self.paths.len() == MAX_CANDIDATES {
-                    self.partial = true;
-                    break;
-                }
-                self.paths.push(Candidate {
-                    path: raw.into(),
-                    display: self.search.display(&path),
-                });
-            } else {
-                entries.push(Entry {
-                    name: name.into(),
-                    path: raw.into(),
-                    size,
-                    directory,
-                    children: None,
-                });
-            }
-            if self.partial {
-                break;
-            }
+            let children = (item.is_dir && depth < max).then(|| {
+                self.level(
+                    caller,
+                    root,
+                    below,
+                    &item.relative_path,
+                    depth.saturating_add(1),
+                    max,
+                )
+            });
+            entries.push(Entry {
+                name: item.name,
+                path: raw.into(),
+                size: item.size,
+                directory: item.is_dir,
+                children,
+            });
         }
-        if let Some(mark) = mark {
-            rules.truncate(mark);
-        }
-        Ok(entries)
+        entries.sort_by(|a, b| a.path.cmp(&b.path));
+        entries
     }
-}
-
-fn density(terms: &[String], name: &str) -> Option<usize> {
-    let name = name.rsplit('/').next().unwrap_or(name);
-    if terms.is_empty() {
-        return Some(0);
-    }
-    terms
-        .iter()
-        .filter_map(|term| {
-            let case = term.chars().any(char::is_uppercase);
-            let hay = if case {
-                name.into()
-            } else {
-                name.to_lowercase()
-            };
-            let needle = if case {
-                term.clone()
-            } else {
-                term.to_lowercase()
-            };
-            if hay.contains(&needle) {
-                return Some(0);
-            }
-            let mut score = 0;
-            let mut remain = hay.chars();
-            for c in needle.chars() {
-                score += remain.position(|other| other == c)? + 1;
-            }
-            (needle.chars().count() * 2 >= score).then_some(score)
-        })
-        .min()
 }
 
 impl Search for NativeSearch<'_> {
@@ -354,23 +304,24 @@ impl Search for NativeSearch<'_> {
         if !self.permits(caller, Access::List, &root.path) {
             return Err(Error::tool("ls: a directory changed during the call."));
         }
-        let mut walk = Walk {
-            search: self,
-            caller,
-            hidden: options.hidden,
-            ignored: options.ignored,
-            deadline: None,
-            paths: Vec::new(),
-            partial: false,
-        };
-        let mut rules = if options.ignored {
-            Ignores::default()
+        open_dir(path).map_err(|e| self.ls_error(caller, path, e))?;
+        let entries = if options.depth == 0 {
+            Vec::new()
         } else {
-            self.ignores(caller, path)
+            let settings = self.settings();
+            let listed = list_directory_with(
+                path,
+                &ListOptions {
+                    max_depth: options.depth,
+                    include_hidden: options.hidden,
+                    respect_ignore_files: !options.ignored,
+                    follow_symlinks: false,
+                },
+                &settings.overlay(path),
+            )
+            .map_err(|error| Error::tool(format!("ls: {error}")))?;
+            self.tree(caller, path, listed, options.depth)
         };
-        let entries = walk
-            .walk(path, options.depth, &mut rules)
-            .map_err(|e| self.ls_error(caller, path, e))?;
         if self.policy.path(caller, Access::List, &root.path)?.path != root.path {
             return Err(Error::tool("ls: a directory changed during the call."));
         }
@@ -386,56 +337,97 @@ impl Search for NativeSearch<'_> {
         roots: &[PathGrant],
         opts: &GrepSpec,
     ) -> Result<Candidates, Error> {
-        let mut walk = Walk {
-            search: self,
-            caller,
-            hidden: opts.hidden,
-            ignored: opts.ignored,
-            deadline: Some(opts.deadline_ms),
-            paths: Vec::new(),
-            partial: false,
-        };
+        let settings = self.settings();
+        let mut content = Vec::new();
+        let mut ranked: BTreeMap<(usize, String), Candidate> = BTreeMap::new();
+        let mut timed_out = false;
+        let names = !opts.regex && !opts.files_only && !opts.terms.is_empty();
+        let wanted = opts
+            .offset
+            .saturating_add(opts.limit)
+            .saturating_add(EXTRA_NAMES);
         for root in roots {
             if !self.permits(caller, Access::Search, &root.path) {
                 continue;
             }
             let path = Path::new(&root.path);
-            let mut rules = if opts.ignored {
-                Ignores::default()
-            } else {
-                self.ignores(caller, path)
-            };
-            match walk.walk(path, usize::MAX, &mut rules) {
-                Err(e)
-                    if error_kind(&e) == NOT_DIRECTORY
-                        && self.permits(caller, Access::Read, &root.path) =>
-                {
-                    walk.paths.push(Candidate {
-                        path: root.path.clone(),
-                        display: self.display(path),
-                    })
+            match std::fs::metadata(path) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    return Err(Error::tool(format!("{}: {error}", root.display)));
                 }
-                Err(e) if error_kind(&e) != MISSING => return Err(path_error(e, &root.display)),
-                _ => {}
+                Ok(meta) if !meta.is_dir() => {
+                    if self.permits(caller, Access::Read, &root.path) {
+                        content.push(Candidate {
+                            path: root.path.clone(),
+                            display: self.display(path),
+                        });
+                    }
+                    continue;
+                }
+                Ok(_) => {}
             }
-            if walk.partial {
+            let Some(source) = self.ready_source(path, &settings, opts.ignored, opts.deadline_ms)
+            else {
+                timed_out = true;
                 break;
+            };
+            let matched = source.index.grep(
+                &opts.terms,
+                opts.regex,
+                &source.prefix,
+                self.remaining(opts.deadline_ms),
+            );
+            if matched.as_ref().is_some_and(|found| !found.complete) {
+                timed_out = true;
+            }
+            let files = source.index.files(&source.prefix);
+            content.extend(
+                files
+                    .iter()
+                    .filter(|file| {
+                        matched
+                            .as_ref()
+                            .is_none_or(|found| found.files.contains(&file.relative))
+                    })
+                    .filter_map(|file| self.candidate(&source, &file.relative, opts.hidden)),
+            );
+            if opts.terms.is_empty() && !opts.regex && !opts.files_only {
+                for file in &files {
+                    if let Some(found) = self.candidate(&source, &file.relative, opts.hidden) {
+                        ranked.insert((0, found.display.clone()), found);
+                    }
+                }
+            }
+            if names {
+                for term in &opts.terms {
+                    let found = source.index.fuzzy(term, &source.prefix, wanted);
+                    for (rank, file) in found.iter().enumerate() {
+                        if let Some(found) = self.candidate(&source, &file.relative, opts.hidden) {
+                            ranked.entry((rank, found.display.clone())).or_insert(found);
+                        }
+                    }
+                }
             }
         }
-        let mut names = if opts.regex || opts.files_only {
-            Vec::new()
-        } else {
-            walk.paths
-                .iter()
-                .filter_map(|p| Some((density(&opts.terms, &p.display)?, p.clone())))
-                .collect::<Vec<_>>()
-        };
-        names.sort_by(|a, b| (a.0, &a.1.display).cmp(&(b.0, &b.1.display)));
+        let mut seen = HashSet::new();
+        let names = ranked
+            .into_values()
+            .filter(|candidate| seen.insert(candidate.display.clone()))
+            .collect();
         Ok(Candidates {
-            content: walk.paths,
-            names: names.into_iter().map(|(_, p)| p).collect(),
-            timed_out: walk.partial,
+            content,
+            names,
+            timed_out,
             hint: None,
         })
+    }
+
+    fn accessed(&self, path: &str) {
+        index::accessed(Path::new(path));
+    }
+
+    fn changed(&self, path: &str) {
+        index::changed(&[PathBuf::from(path)]);
     }
 }

@@ -461,8 +461,16 @@ impl<'a> Tools<'a> {
         match replay.tool.as_str() {
             "grep" => search::grep(self, caller, replay),
             "ls" => listing::ls(self, caller, replay),
-            "show" => file::show(self.files, self.policy, caller, replay),
-            "edit" => file::edit(self.files, self.policy, caller, replay).map(Window::Value),
+            "show" => {
+                let window = file::show(self.files, self.policy, caller, replay)?;
+                self.touched(caller, replay, Access::Read);
+                Ok(window)
+            }
+            "edit" => {
+                let value = file::edit(self.files, self.policy, caller, replay)?;
+                self.touched(caller, replay, Access::Write);
+                Ok(Window::Value(value))
+            }
             "apropos" => discovery::apropos(
                 replay.arg(0),
                 replay.arg(1).as_str().unwrap_or_default(),
@@ -478,6 +486,24 @@ impl<'a> Tools<'a> {
             _ if attachments::owns(&replay.tool) => attachments::invoke(self, caller, replay),
             _ if shell::owns(&replay.tool) => shell::invoke(self, caller, replay),
             _ => Err(Error::tool("The tool is not bound to this block.")),
+        }
+    }
+
+    /// Tell the search index that a tool read or wrote the file of `replay`.
+    fn touched(&self, caller: &Caller, replay: &Replay, access: Access) {
+        let Some(search) = self.search else {
+            return;
+        };
+        let Some(path) = replay.arg(0).as_str().map(spelling) else {
+            return;
+        };
+        let Ok(grant) = self.policy.path(caller, access, &path) else {
+            return;
+        };
+        if access == Access::Write {
+            search.changed(&grant.path);
+        } else {
+            search.accessed(&grant.path);
         }
     }
 

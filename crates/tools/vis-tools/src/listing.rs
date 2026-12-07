@@ -480,4 +480,8 @@ pub trait Search {
         roots: &[PathGrant],
         options: &crate::GrepSpec,
     ) -> Result<crate::Candidates, Error>;
+    /// The model opened or attached this file. A host can rank it higher.
+    fn accessed(&self, _path: &str) {}
+    /// A tool wrote this file. A host index must show the change to the next search.
+    fn changed(&self, _path: &str) {}
 }

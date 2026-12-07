@@ -1385,6 +1385,8 @@ migrate sessions from `vis.db`. It rejects `store.db` if the schema version is i
 
 Search, `ls`, and the `@` file list skip each path that Git ignores. Vis reads `.gitignore`,
 `.ignore`, and `.rgignore` in each folder, `.git/info/exclude`, and the global `core.excludesFile`.
+Vis keeps one file index for each workspace and starts it when you open a session. A file watcher
+keeps the index current, and the `@` file list ranks the files that you open or attach first.
 A path that you give by name still works. To include a path that Git ignores, such as a directory of vendored
 repositories, add it to `include_gitignored_paths`:
 
@@ -1398,9 +1400,7 @@ grep:
 replaces the default list, so omit the key to keep the defaults:
 
 - `.git/`, `node_modules/`, `target/`, `build/`, `dist/`, `__pycache__/`, `.venv/`, `.gradle/`,
-  `vendor/`, and `.next/`.
-- `out/`, `.m2/`, `.shadow-cljs/`, `cljs-runtime/`, `.cpcache/`, `.clj-kondo/`, `.calva/`, and
-  `.lsp/`.
+  `vendor/`, `.next/`, and `out/`.
 
 Run `/reload` after you edit either list.
 

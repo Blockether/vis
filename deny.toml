@@ -60,8 +60,8 @@ crate = "symphonia-format-riff"
 allow = ["MPL-2.0"]
 crate = "symphonia-metadata"
 
-# The gateway watches workspace roots with notify. CC0-1.0 is a public domain
-# dedication with no conditions.
+# The gateway watches workspace roots with notify, and fff-search uses it as its
+# file watcher. CC0-1.0 is a public domain dedication with no conditions.
 [[licenses.exceptions]]
 allow = ["CC0-1.0"]
 crate = "notify"
@@ -84,4 +84,5 @@ deny = ["raw_value"]
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-allow-git = []
+# The Blockether fork of FFF (fff-search, fff-grep, fff-query-parser). docs/deps/vis-tools.md.
+allow-git = ["https://github.com/Blockether/fff"]

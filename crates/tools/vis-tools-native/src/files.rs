@@ -28,6 +28,7 @@ use vis_core::{
 };
 use vis_jail_native::files::{Authority, Identity};
 use vis_policy::Access;
+use vis_tools::native::index;
 
 const MAX_READ: u64 = 16 * 1024 * 1024;
 const NO_LINK: OFlags = OFlags::NOFOLLOW
@@ -124,7 +125,14 @@ async fn background<T: Send + 'static>(
 impl FileGrant {
     /// Check a reference with the same grant as a content request.
     pub async fn check_reference(self, path: String) -> Result<(), ApiError> {
-        background(move || self.open_content(&path, false).map(|_| ())).await
+        background(move || {
+            self.open_content(&path, false)?;
+            if let Ok(resolved) = self.path(&path, Access::Read, false) {
+                index::accessed(&resolved);
+            }
+            Ok(())
+        })
+        .await
     }
 
     /// Open a stream with this read grant and the client's range options.
@@ -325,6 +333,42 @@ impl FileGrant {
         }
     }
 
+    /// Remove one file or empty folder. `None` when it does not exist.
+    fn remove(&self, path: &Path) -> Result<Option<Value>, ApiError> {
+        let Some(stat) = self.stat(path, Access::Write)? else {
+            return Ok(None);
+        };
+        let (dir, name) = parent(path).map_err(sys)?;
+        if !same(&stat, &checked_stat(&dir, name)?) {
+            return Err(failed());
+        }
+        let flags = if kind(&stat) == FileType::Directory {
+            AtFlags::REMOVEDIR
+        } else {
+            AtFlags::empty()
+        };
+        fs::unlinkat(dir, name, flags).map_err(sys)?;
+        index::changed(&[path.to_owned()]);
+        Ok(Some(json!(true)))
+    }
+
+    fn rename(&self, from: &Path, to: &Path) -> Result<Value, ApiError> {
+        let src = self.stat(from, Access::Write)?.ok_or_else(missing)?;
+        let dst = self.stat(to, Access::Write)?;
+        let ((dir, name), (dest, target)) = (parent(from).map_err(sys)?, parent(to).map_err(sys)?);
+        if !same(&src, &checked_stat(&dir, name)?) {
+            return Err(failed());
+        }
+        match (dst, fs::statat(&dest, target, AtFlags::SYMLINK_NOFOLLOW)) {
+            (Some(before), Ok(after)) if same(&before, &after) => (),
+            (None, Err(Errno::NOENT)) => (),
+            _ => return Err(failed()),
+        }
+        fs::renameat(dir, name, dest, target).map_err(sys)?;
+        index::changed(&[from.to_owned(), to.to_owned()]);
+        Ok(Value::Null)
+    }
+
     fn sdk(&self, call: FileAction) -> FileResult {
         let read = |p: &str| self.path(p, Access::Read, true);
         let write = |p: &str| self.path(p, Access::Write, true);
@@ -340,7 +384,10 @@ impl FileGrant {
             FileAction::Write { path, data, base64, append } => {
                 let bytes = if base64 { STANDARD.decode(data).map_err(|_| invalid())? }
                     else { data.into_bytes() };
-                json!(self.write(&write(&path)?, &bytes, append)?)
+                let path = write(&path)?;
+                let written = json!(self.write(&path, &bytes, append)?);
+                index::changed(&[path]);
+                written
             }
             FileAction::List(path) => {
                 let path = read(&path)?;
@@ -353,36 +400,27 @@ impl FileGrant {
                 json!({"kind":kind,"size":s.st_size,"mtime":s.st_mtime as f64 + ((s.st_mtime_nsec / 1_000_000) as f64 / 1000.0)})
             }),
             FileAction::Exists(path) => json!(self.stat(&read(&path)?, Access::Read)?.is_some()),
-            FileAction::Mkdir(path) => json!(self.dirs(&write(&path)?, &self.scope.workspace)?),
-            FileAction::Remove(path) => {
+            FileAction::Mkdir(path) => {
                 let path = write(&path)?;
-                let Some(stat) = self.stat(&path, Access::Write)? else { return Ok(json!({"value":false})); };
-                let (dir, name) = parent(&path).map_err(sys)?;
-                if !same(&stat, &checked_stat(&dir, name)?) { return Err(failed()); }
-                let flags = if kind(&stat) == FileType::Directory { AtFlags::REMOVEDIR } else { AtFlags::empty() };
-                fs::unlinkat(dir, name, flags).map_err(sys)?;
-                json!(true)
+                let made = json!(self.dirs(&path, &self.scope.workspace)?);
+                index::changed(&[path]);
+                made
             }
+            FileAction::Remove(path) => match self.remove(&write(&path)?)? {
+                Some(value) => value,
+                None => return Ok(json!({"value":false})),
+            },
             FileAction::Copy { from, to } => {
                 let (file, stat) = self.read(&read(&from)?)?;
                 let to = write(&to)?;
                 if self.stat(&to, Access::Write)?.is_some_and(|s| same(&s, &stat)) { json!(stat.st_size) }
-                else { json!(self.write(&to, &bounded(file, MAX_READ)?, false)?) }
-            }
-            FileAction::Move { from, to } => {
-                let (from, to) = (write(&from)?, write(&to)?);
-                let src = self.stat(&from, Access::Write)?.ok_or_else(missing)?;
-                let dst = self.stat(&to, Access::Write)?;
-                let ((dir, name), (dest, target)) = (parent(&from).map_err(sys)?, parent(&to).map_err(sys)?);
-                if !same(&src, &checked_stat(&dir, name)?) { return Err(failed()); }
-                match (dst, fs::statat(&dest, target, AtFlags::SYMLINK_NOFOLLOW)) {
-                    (Some(before), Ok(after)) if same(&before, &after) => (),
-                    (None, Err(Errno::NOENT)) => (),
-                    _ => return Err(failed()),
+                else {
+                    let written = json!(self.write(&to, &bounded(file, MAX_READ)?, false)?);
+                    index::changed(&[to]);
+                    written
                 }
-                fs::renameat(dir, name, dest, target).map_err(sys)?;
-                Value::Null
             }
+            FileAction::Move { from, to } => self.rename(&write(&from)?, &write(&to)?)?,
         };
         Ok(json!({"value":value}))
     }

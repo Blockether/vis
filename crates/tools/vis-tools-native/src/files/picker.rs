@@ -1,10 +1,11 @@
 use super::*;
-use vis_tools::native::{Ignores, ignores::global_excludes};
+use vis_tools::native::index;
 
 impl FileGrant {
     pub(super) fn open_editor(&self, path: &str) -> FileResult {
         let path = self.path(path, Access::Read, false)?;
         let (_file, expected) = self.read(&path)?;
+        index::accessed(&path);
         let failure = || {
             ApiError::new(400, "open-failed", "that file could not be opened")
                 .extra("path", json!(path))
@@ -36,145 +37,72 @@ impl FileGrant {
     }
 
     pub(super) fn suggest(&self, query: &str, limit: usize, now_ms: u64) -> Value {
-        self.suggest_with(query, limit, now_ms, global_excludes().as_deref())
+        let settings = index::settings(&self.scope.workspace);
+        self.suggest_with(query, limit, now_ms, &settings)
     }
 
-    /// `global` is the global Git excludes file. The file index skips each
-    /// path that Git ignores, as the search tools do.
+    /// Fuzzy file names from the warm index of the workspace. The index skips
+    /// each path that Git ignores, as the search tools do, and ranks the files
+    /// that were opened or attached higher.
     pub(super) fn suggest_with(
         &self,
         query: &str,
         limit: usize,
         now_ms: u64,
-        global: Option<&Path>,
+        settings: &index::Settings,
     ) -> Value {
         let root = &self.scope.workspace;
-        let Ok(dir) = directory(root) else {
+        let Ok(index) = index::index(root, settings) else {
             return json!([]);
         };
-        let mut rows = Vec::new();
-        let mut budget = 32_768;
-        let query = query.to_lowercase();
-        let mut ignores = Ignores::new(global, root, root, &|path| self.rules(path));
-        self.scan(&dir, root, &query, &mut rows, &mut budget, 0, &mut ignores);
-        rows.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)).then(a.2.cmp(&b.2)));
+        if !index.ready(READY) {
+            return json!([]);
+        }
+        let found = index.fuzzy(query, "", limit.saturating_mul(4).saturating_add(64));
         Value::Array(
-            rows.into_iter()
+            found
+                .into_iter()
+                .filter(|file| !file.relative.split('/').any(|part| part.starts_with('.')))
+                .filter(|file| {
+                    self.authorize(&root.join(&file.relative), Access::Read, None)
+                        .is_ok()
+                })
                 .take(limit)
-                .map(|(_, mtime, name, size)| {
-                    let age = now_ms.saturating_sub(mtime) / 60_000;
+                .map(|file| {
+                    let age = now_ms.saturating_sub(file.modified.saturating_mul(1000)) / 60_000;
                     let age = match age {
                         0 => "now".into(),
                         1..60 => format!("{age}m"),
                         60..1440 => format!("{}h", age / 60),
                         _ => format!("{}d", age / 1440),
                     };
-                    let size = if size < 1024 {
-                        format!("{size}B")
-                    } else {
-                        let (div, label) = if size < 1024 * 1024 {
-                            (1024, "KB")
-                        } else if size < 1024 * 1024 * 1024 {
-                            (1024 * 1024, "MB")
-                        } else {
-                            (1024 * 1024 * 1024, "GB")
-                        };
-                        let amount = size as f64 / div as f64;
-                        if amount < 10.0 {
-                            format!("{amount:.1}{label}")
-                        } else {
-                            format!("{amount:.0}{label}")
-                        }
-                    };
-                    json!({"name":name,"size":size,"age":age,"status":"clean"})
+                    json!({"name":file.relative,"size":size(file.size),"age":age,"status":"clean"})
                 })
                 .collect(),
         )
     }
-
-    fn rules(&self, path: &Path) -> Option<Vec<u8>> {
-        let (file, _) = self.read(path).ok()?;
-        bounded(file, 1024 * 1024).ok()
-    }
-
-    #[expect(clippy::too_many_arguments, reason = "one recursive walk")]
-    fn scan(
-        &self,
-        fd: &OwnedFd,
-        path: &Path,
-        query: &str,
-        rows: &mut Vec<(usize, u64, String, u64)>,
-        budget: &mut usize,
-        depth: u8,
-        ignores: &mut Ignores,
-    ) {
-        if depth > 24
-            || !fs::fstat(fd).is_ok_and(|s| self.authorize(path, Access::Read, Some(&s)).is_ok())
-        {
-            return;
-        }
-        let Ok(mut dir) = Dir::read_from(fd) else {
-            return;
-        };
-        let mark = ignores.push(path, &|rule| self.rules(rule));
-        while *budget > 0 {
-            let Some(Ok(entry)) = dir.read() else {
-                break;
-            };
-            *budget -= 1;
-            let name = entry_name(&entry);
-            if name.to_string_lossy().starts_with('.') {
-                continue;
-            }
-            let name = name.as_os_str();
-            let next = path.join(name);
-            let Ok(stat) = fs::statat(fd, name, AtFlags::SYMLINK_NOFOLLOW) else {
-                continue;
-            };
-            let folder = kind(&stat) == FileType::Directory;
-            if ignores.is_ignored(&next, folder) {
-                continue;
-            }
-            match kind(&stat) {
-                FileType::Directory => {
-                    if let Ok(child) = dir_at(fd, name) {
-                        self.scan(&child, &next, query, rows, budget, depth + 1, ignores);
-                    }
-                }
-                FileType::RegularFile
-                    if self.authorize(&next, Access::Read, Some(&stat)).is_ok() =>
-                {
-                    // The scan starts at the workspace, so each entry is under it.
-                    let Ok(name) = next.strip_prefix(&self.scope.workspace) else {
-                        continue;
-                    };
-                    let name = name.to_string_lossy();
-                    if let Some(rank) = score(&name, query) {
-                        rows.push((
-                            rank,
-                            (stat.st_mtime.max(0) as u64).saturating_mul(1000),
-                            name.into_owned(),
-                            stat.st_size.max(0) as u64,
-                        ));
-                    }
-                }
-                _ => {}
-            }
-        }
-        ignores.truncate(mark);
-    }
 }
 
-fn score(name: &str, query: &str) -> Option<usize> {
-    let name = name.to_lowercase();
-    if let Some(at) = name.find(query) {
-        return Some(at);
+/// How long a picker request waits for the first scan of a cold index.
+const READY: std::time::Duration = std::time::Duration::from_secs(5);
+
+fn size(size: u64) -> String {
+    if size < 1024 {
+        return format!("{size}B");
     }
-    let mut tail = name.as_str();
-    for c in query.chars() {
-        tail = tail.get(tail.find(c)? + c.len_utf8()..)?;
+    let (div, label) = if size < 1024 * 1024 {
+        (1024, "KB")
+    } else if size < 1024 * 1024 * 1024 {
+        (1024 * 1024, "MB")
+    } else {
+        (1024 * 1024 * 1024, "GB")
+    };
+    let amount = size as f64 / div as f64;
+    if amount < 10.0 {
+        format!("{amount:.1}{label}")
+    } else {
+        format!("{amount:.0}{label}")
     }
-    Some(name.len() - tail.len() + 1024)
 }
 
 #[cfg(all(test, unix))]
@@ -214,7 +142,11 @@ mod tests {
             },
             live: Arc::new(Open),
         };
-        let rows = grant.suggest_with("", 100, 0, Some(&fixture.global));
+        let settings = index::Settings {
+            global: index::Global::File(fixture.global.clone()),
+            ..index::Settings::default()
+        };
+        let rows = grant.suggest_with("", 100, 0, &settings);
         let mut names: Vec<_> = rows
             .as_array()
             .unwrap()

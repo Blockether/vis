@@ -1,0 +1,582 @@
+//! Warm file indexes from the Blockether fork of FFF.
+//!
+//! The process keeps one index for each workspace root and set of search
+//! settings. All sessions of the root share it. A background scan builds the
+//! index and a file watcher keeps it current. A tool that writes a file
+//! refreshes that path at once, so the next search sees the write.
+//!
+//! The ignore rules follow Git: the global `core.excludesFile`, the
+//! `info/exclude` file of the repository, and the `.gitignore`, `.ignore` and
+//! `.rgignore` files of each folder. A `!` rule includes a path again. The
+//! index never holds the `.git` folder. The rules apply only to walks: a path
+//! that the user gives by name is not filtered.
+
+use fff_search::{
+    Casing, ContentCacheBudget, FFFMode, FFFQuery, FilePicker, FilePickerOptions, FuzzyQuery,
+    FuzzySearchOptions, GrepMode, GrepSearchOptions, PaginationArgs, QueryParser, SharedFilePicker,
+    SharedFrecency,
+    frecency::FrecencyTracker,
+    ignore::{GlobalExcludes, IgnoreOverlay},
+};
+use serde_json::Value;
+use std::{
+    collections::{HashMap, HashSet},
+    fmt,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
+    time::{Duration, Instant},
+};
+
+/// The largest file that a search reads.
+pub const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
+const IDLE: Duration = Duration::from_secs(10 * 60);
+const SLOTS: usize = 24;
+const REFRESH: Duration = Duration::from_secs(2);
+
+/// Folders that a walk skips when `grep.always_exclude` is not set.
+pub const DEFAULT_EXCLUDE: &[&str] = &[
+    ".git/",
+    "node_modules/",
+    "target/",
+    "build/",
+    "dist/",
+    "__pycache__/",
+    ".venv/",
+    ".gradle/",
+    "vendor/",
+    ".next/",
+    "out/",
+];
+
+/// The source of the global Git excludes rules.
+#[derive(Clone, Debug, Default, Eq, Hash, PartialEq)]
+pub enum Global {
+    /// Read `core.excludesFile` from the Git configuration.
+    #[default]
+    Git,
+    /// Read this file.
+    File(PathBuf),
+    /// Read no global file.
+    Off,
+}
+
+/// The search settings of one workspace: the `grep` configuration keys.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct Settings {
+    /// `.gitignore` patterns that stay in the index when Git ignores them
+    /// (`grep.include_gitignored_paths`).
+    pub include: Vec<String>,
+    /// `.gitignore` patterns that are never in the index (`grep.always_exclude`).
+    pub exclude: Vec<String>,
+    pub global: Global,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            include: Vec::new(),
+            exclude: DEFAULT_EXCLUDE.iter().map(|s| (*s).to_owned()).collect(),
+            global: Global::Git,
+        }
+    }
+}
+
+impl Settings {
+    /// Read the `grep` keys of a merged configuration. A missing
+    /// `always_exclude` keeps [`DEFAULT_EXCLUDE`].
+    pub fn from_config(raw: &Value) -> Self {
+        let list = |key: &str| {
+            raw.get("grep")
+                .and_then(|grep| grep.get(key))
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .filter(|s| !s.trim().is_empty())
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>()
+                })
+        };
+        let defaults = Self::default();
+        Self {
+            include: list("include_gitignored_paths").unwrap_or(defaults.include),
+            exclude: list("always_exclude").unwrap_or(defaults.exclude),
+            global: Global::Git,
+        }
+    }
+
+    /// The FFF rules for a walk of `root`. A folder outside a Git
+    /// repository still reads its `.gitignore` files.
+    pub(super) fn overlay(&self, root: &Path) -> IgnoreOverlay {
+        IgnoreOverlay {
+            custom_ignore_filenames: vec![".rgignore".into()],
+            exclude_globs: self.exclude.clone(),
+            unignore_globs: self.include.clone(),
+            include_hidden: true,
+            ignore_outside_git: !root.ancestors().any(|path| path.join(".git").exists()),
+            global_excludes: match &self.global {
+                Global::Git => GlobalExcludes::Git,
+                Global::File(path) => GlobalExcludes::File(path.clone()),
+                Global::Off => GlobalExcludes::Off,
+            },
+        }
+    }
+}
+
+/// One indexed file. `relative` uses `/` and starts at the index root.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct File {
+    pub relative: String,
+    pub size: u64,
+    /// Seconds since the Unix epoch.
+    pub modified: u64,
+}
+
+/// The files of a content search that can hold a match.
+#[derive(Debug)]
+pub struct Matched {
+    pub files: HashSet<String>,
+    /// False when the time budget stopped the search.
+    pub complete: bool,
+}
+
+/// One FFF file index.
+pub struct Index {
+    root: PathBuf,
+    picker: SharedFilePicker,
+}
+
+impl fmt::Debug for Index {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.debug_struct("Index")
+            .field("root", &self.root)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Drop for Index {
+    fn drop(&mut self) {
+        self.picker.cancel();
+        self.picker.shutdown_watches();
+        let taken = self.picker.write().ok().and_then(|mut guard| guard.take());
+        drop(taken);
+    }
+}
+
+/// How an index walks its root.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Kind {
+    /// Watched, with a content index, in the pool.
+    Pooled,
+    /// One walk with the ignore rules, for one search.
+    Snapshot,
+    /// One walk without ignore rules, for one search.
+    Everything,
+}
+
+impl Index {
+    /// Start an index. The scan runs in the background.
+    pub fn open(root: &Path, settings: &Settings, kind: Kind) -> Result<Self, String> {
+        let base_path = root
+            .to_str()
+            .ok_or_else(|| "The path is not UTF-8.".to_owned())?
+            .to_owned();
+        let picker = SharedFilePicker::default();
+        let pooled = kind == Kind::Pooled;
+        let budget = ContentCacheBudget {
+            max_file_size: MAX_FILE_BYTES,
+            ..ContentCacheBudget::unlimited()
+        };
+        FilePicker::new_with_shared_state(
+            picker.clone(),
+            frecency().clone(),
+            FilePickerOptions {
+                base_path,
+                enable_content_indexing: pooled,
+                mode: FFFMode::Ai,
+                cache_budget: Some(budget),
+                watch: pooled,
+                respect_ignore_files: kind != Kind::Everything,
+                ignore_overlay: if kind == Kind::Everything {
+                    IgnoreOverlay {
+                        include_hidden: true,
+                        ..IgnoreOverlay::default()
+                    }
+                } else {
+                    settings.overlay(root)
+                },
+                enable_fs_root_scanning: !pooled,
+                enable_home_dir_scanning: !pooled,
+                ..FilePickerOptions::default()
+            },
+        )
+        .map_err(|error| error.to_string())?;
+        Ok(Self {
+            root: root.to_owned(),
+            picker,
+        })
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// Wait for the first scan. False when the time ran out.
+    pub fn ready(&self, timeout: Duration) -> bool {
+        self.picker.wait_for_scan(timeout)
+    }
+
+    /// True when the index holds a file or a folder below `prefix`.
+    pub fn holds(&self, prefix: &str) -> bool {
+        let Ok(guard) = self.picker.read() else {
+            return false;
+        };
+        let Some(picker) = guard.as_ref() else {
+            return false;
+        };
+        prefix.is_empty() || picker.contains_directory(prefix)
+    }
+
+    /// The files below `prefix`, a relative folder that ends in `/`, or all
+    /// files for an empty prefix.
+    pub fn files(&self, prefix: &str) -> Vec<File> {
+        let Ok(guard) = self.picker.read() else {
+            return Vec::new();
+        };
+        let Some(picker) = guard.as_ref() else {
+            return Vec::new();
+        };
+        picker
+            .get_files()
+            .iter()
+            .filter(|item| !item.is_deleted())
+            .filter_map(|item| {
+                let relative = item.relative_path(picker);
+                relative.starts_with(prefix).then_some(File {
+                    relative,
+                    size: item.size,
+                    modified: item.modified,
+                })
+            })
+            .collect()
+    }
+
+    /// Fuzzy file names, best first. The ranking uses the frecency of each file.
+    pub fn fuzzy(&self, query: &str, prefix: &str, limit: usize) -> Vec<File> {
+        let Ok(guard) = self.picker.read() else {
+            return Vec::new();
+        };
+        let Some(picker) = guard.as_ref() else {
+            return Vec::new();
+        };
+        let parsed = QueryParser::default().parse(query);
+        let found = picker.fuzzy_search_in_directory(
+            &parsed,
+            None,
+            FuzzySearchOptions {
+                pagination: PaginationArgs { offset: 0, limit },
+                ..FuzzySearchOptions::default()
+            },
+            prefix,
+        );
+        found
+            .items
+            .iter()
+            .map(|item| File {
+                relative: item.relative_path(picker),
+                size: item.size,
+                modified: item.modified,
+            })
+            .collect()
+    }
+
+    /// The files below `prefix` that can hold a line that matches one of
+    /// `terms`. The result is a superset: the caller tests each line again.
+    /// `None` when the terms need the caller's own scan.
+    pub fn grep(
+        &self,
+        terms: &[String],
+        regex: bool,
+        prefix: &str,
+        budget: Duration,
+    ) -> Option<Matched> {
+        if terms.is_empty() || !prefilters(terms, regex) {
+            return None;
+        }
+        let guard = self.picker.read().ok()?;
+        let picker = guard.as_ref()?;
+        let options = GrepSearchOptions {
+            max_file_size: MAX_FILE_BYTES,
+            max_matches_per_file: 1,
+            casing: Some(Casing::Insensitive),
+            page_limit: usize::MAX,
+            mode: if regex {
+                GrepMode::Regex
+            } else {
+                GrepMode::PlainText
+            },
+            time_budget_ms: u64::try_from(budget.as_millis()).unwrap_or(u64::MAX).max(1),
+            enforce_time_budget: true,
+            ..GrepSearchOptions::default()
+        };
+        let found = if regex || terms.len() == 1 {
+            let text = if regex {
+                terms
+                    .iter()
+                    .map(|term| format!("(?:{term})"))
+                    .collect::<Vec<_>>()
+                    .join("|")
+            } else {
+                terms.first()?.clone()
+            };
+            let query = FFFQuery {
+                raw_query: &text,
+                constraints: Vec::new(),
+                fuzzy_query: FuzzyQuery::Text(&text),
+                location: None,
+            };
+            let found = picker.grep_in_directory(&query, &options, prefix);
+            if found.regex_fallback_error.is_some() || found.literal_fallback {
+                return None;
+            }
+            Self::matched(picker, &found, "")
+        } else {
+            let patterns: Vec<&str> = terms.iter().map(String::as_str).collect();
+            let found = picker.multi_grep(&patterns, &[], &options);
+            Self::matched(picker, &found, prefix)
+        };
+        Some(found)
+    }
+
+    fn matched(picker: &FilePicker, found: &fff_search::GrepResult<'_>, prefix: &str) -> Matched {
+        Matched {
+            files: found
+                .files
+                .iter()
+                .map(|item| item.relative_path(picker))
+                .filter(|relative| relative.starts_with(prefix))
+                .collect(),
+            complete: found.next_file_offset == 0,
+        }
+    }
+
+    fn refresh(&self, paths: &[PathBuf]) {
+        let _ = self.picker.refresh_paths(frecency(), paths, REFRESH);
+    }
+
+    fn track(&self, path: &Path, tracker: &FrecencyTracker) {
+        if let Ok(mut guard) = self.picker.write()
+            && let Some(picker) = guard.as_mut()
+        {
+            let _ = picker.update_single_file_frecency(path, tracker);
+        }
+    }
+}
+
+/// True when the FFF search finds every file that the caller's matcher finds.
+/// A literal search folds only ASCII letters, and FFF reads `\n` in a term as
+/// a line break.
+fn prefilters(terms: &[String], regex: bool) -> bool {
+    terms.iter().all(|term| {
+        if regex {
+            !term.contains("\\n")
+        } else {
+            term.is_ascii() && !term.contains('\\')
+        }
+    })
+}
+
+#[derive(Default)]
+struct Pool {
+    slots: HashMap<(PathBuf, Settings), (Arc<Index>, Instant)>,
+    settings: HashMap<PathBuf, Settings>,
+}
+
+fn pool() -> MutexGuard<'static, Pool> {
+    static POOL: OnceLock<Mutex<Pool>> = OnceLock::new();
+    POOL.get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+fn frecency() -> &'static SharedFrecency {
+    static FRECENCY: OnceLock<SharedFrecency> = OnceLock::new();
+    FRECENCY.get_or_init(SharedFrecency::default)
+}
+
+/// Keep the frecency history in `directory`. Only the first call has an effect.
+pub fn open_frecency(directory: &Path) {
+    static OPENED: OnceLock<()> = OnceLock::new();
+    OPENED.get_or_init(|| {
+        if std::fs::create_dir_all(directory).is_ok()
+            && let Ok(tracker) = FrecencyTracker::open(directory)
+        {
+            let _ = frecency().init(tracker);
+        }
+    });
+}
+
+/// Set the search settings of a workspace root. An index with other settings
+/// for the root closes.
+pub fn configure(root: &Path, settings: Settings) {
+    let stale = {
+        let mut pool = pool();
+        if pool.settings.get(root) == Some(&settings) {
+            return;
+        }
+        let keys: Vec<_> = pool
+            .slots
+            .keys()
+            .filter(|(path, other)| path == root && *other != settings)
+            .cloned()
+            .collect();
+        pool.settings.insert(root.to_owned(), settings);
+        keys.into_iter()
+            .filter_map(|key| pool.slots.remove(&key))
+            .collect::<Vec<_>>()
+    };
+    drop(stale);
+}
+
+/// The settings of a workspace root, or the defaults.
+pub fn settings(root: &Path) -> Settings {
+    pool().settings.get(root).cloned().unwrap_or_default()
+}
+
+/// The pooled index of `root`. The first call starts the scan.
+pub fn index(root: &Path, settings: &Settings) -> Result<Arc<Index>, String> {
+    let now = Instant::now();
+    let key = (root.to_owned(), settings.clone());
+    let mut retired = Vec::new();
+    let found = {
+        let mut pool = pool();
+        if let Some((index, used)) = pool.slots.get_mut(&key) {
+            *used = now;
+            Some(Arc::clone(index))
+        } else {
+            None
+        }
+    };
+    if let Some(index) = found {
+        return Ok(index);
+    }
+    let fresh = Arc::new(Index::open(root, settings, Kind::Pooled)?);
+    let index = {
+        let mut pool = pool();
+        let index = Arc::clone(
+            &pool
+                .slots
+                .entry(key)
+                .or_insert_with(|| (Arc::clone(&fresh), now))
+                .0,
+        );
+        let idle: Vec<_> = pool
+            .slots
+            .iter()
+            .filter(|(_, (index, used))| {
+                Arc::strong_count(index) == 1 && now.saturating_duration_since(*used) > IDLE
+            })
+            .map(|(key, _)| key.clone())
+            .collect();
+        retired.extend(idle.into_iter().filter_map(|key| pool.slots.remove(&key)));
+        while pool.slots.len() > SLOTS {
+            let Some(oldest) = pool
+                .slots
+                .iter()
+                .filter(|(_, (index, _))| Arc::strong_count(index) == 1)
+                .min_by_key(|(_, (_, used))| *used)
+                .map(|(key, _)| key.clone())
+            else {
+                break;
+            };
+            retired.extend(pool.slots.remove(&oldest));
+        }
+        index
+    };
+    drop(fresh);
+    drop(retired);
+    Ok(index)
+}
+
+/// Start the pooled index of a workspace root in the background.
+pub fn prewarm(root: PathBuf) {
+    let _ = std::thread::Builder::new()
+        .name("vis-search-prewarm".into())
+        .spawn(move || {
+            let settings = settings(&root);
+            let _ = index(&root, &settings);
+        });
+}
+
+fn covering(path: &Path) -> Vec<Arc<Index>> {
+    pool()
+        .slots
+        .values()
+        .filter(|(index, _)| path.starts_with(&index.root))
+        .map(|(index, _)| Arc::clone(index))
+        .collect()
+}
+
+/// A person or the model opened or attached this file. Rank it higher.
+pub fn accessed(path: &Path) {
+    let path = path.to_owned();
+    let _ = std::thread::Builder::new()
+        .name("vis-search-frecency".into())
+        .spawn(move || {
+            let Ok(guard) = frecency().read() else {
+                return;
+            };
+            let Some(tracker) = guard.as_ref() else {
+                return;
+            };
+            if tracker.track_access(&path).is_err() {
+                return;
+            }
+            for index in covering(&path) {
+                index.track(&path, tracker);
+            }
+        });
+}
+
+/// A tool changed these files. The next search sees the change.
+pub fn changed(paths: &[PathBuf]) {
+    for path in paths {
+        for index in covering(path) {
+            index.refresh(std::slice::from_ref(path));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn settings_read_the_grep_keys() {
+        let settings = Settings::from_config(&json!({"grep":{
+            "include_gitignored_paths":["repositories/", " "],
+            "always_exclude":["logs/"]
+        }}));
+        assert_eq!(settings.include, ["repositories/"]);
+        assert_eq!(settings.exclude, ["logs/"]);
+        let defaults = Settings::from_config(&json!({}));
+        assert_eq!(defaults, Settings::default());
+        assert!(defaults.exclude.iter().any(|s| s == "node_modules/"));
+        let overlay = settings.overlay(Path::new("/"));
+        assert_eq!(overlay.unignore_globs, ["repositories/"]);
+        assert_eq!(overlay.exclude_globs, ["logs/"]);
+        assert!(overlay.include_hidden);
+    }
+
+    #[test]
+    fn only_safe_terms_use_the_index_prefilter() {
+        let terms = |items: &[&str]| items.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert!(prefilters(&terms(&["needle", "Other"]), false));
+        assert!(!prefilters(&terms(&["ünïcode"]), false));
+        assert!(!prefilters(&terms(&["a\\nb"]), false));
+        assert!(prefilters(&terms(&["\\bword\\b", "ü+"]), true));
+        assert!(!prefilters(&terms(&["one\\ntwo"]), true));
+    }
+}
