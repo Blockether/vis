@@ -2,7 +2,7 @@ name: Docs
 
 on:
   push:
-    branches: [main]
+    branches: [main, vis1]
     paths: &docs_paths
       - 'apps/vis-docs/**'
       - 'apps/vis-companion/index.html'

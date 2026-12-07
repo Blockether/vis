@@ -1,7 +1,7 @@
 name: ci
 on:
   push:
-    branches: [main]
+    branches: [main, vis1]
   pull_request:
   workflow_dispatch:
   schedule:

@@ -7,9 +7,9 @@ name: Test drops
 # older run, and then no run checks the commits of the older push.
 on:
   push:
-    branches: [main]
+    branches: [main, vis1]
   pull_request:
-    branches: [main]
+    branches: [main, vis1]
 
 permissions:
   contents: read
