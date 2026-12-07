@@ -75,10 +75,25 @@ impl Spawner for NativeSpawner {
     }
 }
 
+thread_local! {
+    /// The detached host tasks of this thread. Shutdown stops them, so that no task keeps the
+    /// store open after the gateway stops.
+    static DETACHED: RefCell<JoinSet<()>> = RefCell::new(JoinSet::new());
+}
+
 // Keep one task allocation and scheduling path for these host services.
 #[inline(never)]
 pub(crate) fn spawn_local(work: LocalBoxFuture<'static, ()>) {
-    tokio::task::spawn_local(work);
+    DETACHED.with_borrow_mut(|tasks| {
+        while tasks.try_join_next().is_some() {}
+        tasks.spawn_local(work);
+    });
+}
+
+/// Stop each detached host task of this thread and wait until it is dropped.
+pub(crate) async fn stop_detached() {
+    let mut tasks = DETACHED.take();
+    tasks.shutdown().await;
 }
 
 #[cfg(feature = "inference")]
@@ -932,6 +947,9 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
     }
     event_tasks.shutdown().await;
     let shutdown = gateway.services().turns.shutdown().await;
+    // A detached task, such as an early worker start, can hold the store. The store worker
+    // stops only after the last holder drops it.
+    stop_detached().await;
     drop(startup_store);
     drop(events);
     drop(registry);
@@ -1152,5 +1170,32 @@ impl HttpBody for WireBody {
             Body::Bytes(bytes) => SizeHint::with_exact(bytes.len() as u64),
             Body::Stream(_) => SizeHint::default(),
         }
+    }
+}
+
+#[cfg(test)]
+mod detached_tests {
+    use super::*;
+
+    #[test]
+    fn shutdown_drops_a_detached_task_that_holds_a_value() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        tokio::task::LocalSet::new().block_on(&runtime, async {
+            let held = Rc::new(());
+            let task = held.clone();
+            spawn_local(Box::pin(async move {
+                pending::<()>().await;
+                drop(task);
+            }));
+            tokio::task::yield_now().await;
+            assert_eq!(Rc::strong_count(&held), 2);
+            tokio::time::timeout(Duration::from_secs(1), stop_detached())
+                .await
+                .expect("the detached task stops within 1 s");
+            assert_eq!(Rc::strong_count(&held), 1);
+        });
     }
 }

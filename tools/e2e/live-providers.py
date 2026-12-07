@@ -468,8 +468,12 @@ def restart(args, case, workspace, port, resume):
         later = host.send(path + "/turns", {"request": QUEUED, "idempotency_key": "later"})
         assert later["status"] == "queued", later
         if args.graceful:
+            # Stop at once, while the session worker can still be starting.
+            stopping = time.monotonic()
             host.process.terminate()
             assert host.process.wait(timeout=8) == 0
+            took = time.monotonic() - stopping
+            assert took < 1, f"the gateway took {took:.2f} s to stop"
         else:
             host.process.kill()
             assert host.process.wait(timeout=5) == -signal.SIGKILL
