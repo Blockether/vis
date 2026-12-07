@@ -207,6 +207,12 @@ struct Walk<'a, 'b> {
 }
 
 impl Walk<'_, '_> {
+    fn skips(&self, name: &str, path: &Path, directory: bool, rules: &Ignores) -> bool {
+        is_git_folder(name.as_ref())
+            || !self.hidden && name.starts_with('.')
+            || !self.ignored && rules.is_ignored(path, directory)
+    }
+
     fn walk(
         &mut self,
         root: &Path,
@@ -243,10 +249,7 @@ impl Walk<'_, '_> {
             let Some(name) = path.file_name().and_then(OsStr::to_str) else {
                 continue;
             };
-            if !self.hidden && name.starts_with('.') || is_git_folder(name.as_ref()) {
-                continue;
-            }
-            if !self.ignored && rules.is_ignored(&path, directory) {
+            if self.skips(name, &path, directory, rules) {
                 continue;
             }
             let Some(raw) = path.to_str() else {
