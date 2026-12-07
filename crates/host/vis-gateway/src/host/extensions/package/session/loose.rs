@@ -157,6 +157,7 @@ fn staged(source: scan::Source, workspace: Option<&Path>) -> io::Result<Snapshot
         source_dir: Some(source.directory),
         loose_review: None,
         state_directory: None,
+        vis_home: None,
     })
 }
 

@@ -51,31 +51,84 @@ fn invalid() -> io::Error {
     )
 }
 
+/// Check the grants that a worker bound. A grant that the package declared
+/// repeats a reviewed row. With `host_paths`, an installed and approved package
+/// can also grant a host path that depends on the host, such as a toolchain or
+/// a cache, as the manual says. A workspace grant must always be declared.
+/// Returns the undeclared host grants.
 pub(super) fn check_bound(
     declaration: &Value,
     requests: &[vis_guest::runtime::Object],
-) -> io::Result<()> {
+    host_paths: bool,
+) -> io::Result<Vec<Value>> {
     if requests.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let declared = rows(declaration)?;
+    let mut host = Vec::new();
     for request in requests {
         let reason = request.get("reason").and_then(Value::as_str);
         let path = request.get("path");
         let mode = request.get("mode");
-        if request.len() != 3
-            || reason.is_none_or(|value| value.trim().is_empty())
-            || !declared.iter().any(|row| {
-                row.get("path") == path
-                    && row.get("mode") == mode
-                    && (path.and_then(Value::as_str) != Some("${workspace}")
-                        || row["reason"].as_str() == reason)
-            })
-        {
-            return Err(bad("Declare every runtime filesystem grant before review."));
+        if request.len() != 3 || reason.is_none_or(|value| value.trim().is_empty()) {
+            return Err(undeclared());
+        }
+        let repeated = declared.iter().any(|row| {
+            row.get("path") == path
+                && row.get("mode") == mode
+                && (path.and_then(Value::as_str) != Some("${workspace}")
+                    || row["reason"].as_str() == reason)
+        });
+        if repeated {
+            continue;
+        }
+        let row = Value::Object(request.clone());
+        let rooted = path
+            .and_then(Value::as_str)
+            .is_some_and(|path| !path.starts_with("${workspace}"));
+        if !host_paths || !rooted || rows(&serde_json::json!({ "grants": [&row] })).is_err() {
+            return Err(undeclared());
+        }
+        host.push(row);
+    }
+    Ok(host)
+}
+
+fn undeclared() -> io::Error {
+    bad("Declare every runtime filesystem grant before review.")
+}
+
+/// Resolve the host grants of an approved package for its jailed children.
+/// A path that does not exist yet resolves through its parent. A grant cannot
+/// cover the root, the user home or gateway state.
+pub(super) fn host_roots(
+    rows: &[Value],
+    user: &Path,
+    home: &Path,
+) -> io::Result<(Vec<String>, Vec<String>)> {
+    let (mut read, mut read_write) = (Vec::new(), Vec::new());
+    for row in rows {
+        let requested = expand(Path::new(row["path"].as_str().ok_or_else(invalid)?), user);
+        let resolved = match requested.canonical() {
+            Ok(path) => path,
+            Err(_) => match (requested.parent(), requested.file_name()) {
+                (Some(parent), Some(name)) => parent.canonical()?.join(name),
+                _ => return Err(invalid()),
+            },
+        };
+        if !extension_grant_permitted(&resolved, user, home) || resolved.starts_with(home) {
+            return Err(bad(
+                "A filesystem grant cannot cover the root, the user home or gateway state.",
+            ));
+        }
+        let path = resolved.to_string_lossy().into_owned();
+        if row["mode"] == "read" {
+            read.push(path);
+        } else {
+            read_write.push(path);
         }
     }
-    Ok(())
+    Ok((read, read_write))
 }
 
 pub(super) fn policy(
@@ -141,12 +194,68 @@ mod tests {
         let mut request = json!({"path":"${workspace}/note.txt","mode":"read","reason":"Read a note for the report."})
             .as_object().unwrap().clone();
         assert_schema("extension", "grant", &Value::Object(request.clone()));
-        assert!(check_bound(&decl, std::slice::from_ref(&request)).is_ok());
+        assert!(check_bound(&decl, std::slice::from_ref(&request), true).is_ok());
         request.insert("mode".into(), json!("read_write"));
-        assert!(check_bound(&decl, std::slice::from_ref(&request)).is_err());
+        assert!(check_bound(&decl, std::slice::from_ref(&request), true).is_err());
         request.insert("mode".into(), json!("read"));
         request.insert("path".into(), json!("${workspace}/new.txt"));
-        assert!(check_bound(&decl, &[request]).is_err());
+        assert!(check_bound(&decl, &[request], true).is_err());
+    }
+
+    #[test]
+    fn an_approved_package_can_grant_a_host_toolchain_path() {
+        let decl =
+            json!({"grants":[{"path":"${workspace}","mode":"read_write","reason":"Fix files."}]});
+        let tool = json!({"path":"/opt/homebrew/bin/uv","mode":"read","reason":"Run uv."})
+            .as_object()
+            .unwrap()
+            .clone();
+        let cache = json!({"path":"~/.cache/uv","mode":"read_write","reason":"Share the cache."})
+            .as_object()
+            .unwrap()
+            .clone();
+        let host = check_bound(&decl, &[tool.clone(), cache.clone()], true).unwrap();
+        assert_eq!(host, [Value::Object(tool.clone()), Value::Object(cache)]);
+        // A worker that nobody approved cannot add a path.
+        assert!(check_bound(&decl, std::slice::from_ref(&tool), false).is_err());
+        let relative = json!({"path":"bin/uv","mode":"read","reason":"Run uv."})
+            .as_object()
+            .unwrap()
+            .clone();
+        assert!(check_bound(&decl, &[relative], true).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn host_grants_resolve_outside_the_home_and_state() {
+        let base =
+            std::env::temp_dir().join(format!("vis-host-grant-{}", NativeRandom.uuid().unwrap()));
+        let user = base.join("user");
+        let home = user.join("state");
+        let tools = base.join("tools");
+        for path in [&home, &tools, &user.join("cache")] {
+            std::fs::create_dir_all(path).unwrap();
+        }
+        let _scratch = super::super::super::Scratch(base);
+        let (user, home) = (user.canonical().unwrap(), home.canonical().unwrap());
+        let grant = |path: String, mode| json!({"path":path,"mode":mode,"reason":"Run the tool."});
+        let (read, read_write) = host_roots(
+            &[
+                grant(tools.to_string_lossy().into_owned(), "read"),
+                grant("~/cache/uv".into(), "read_write"),
+            ],
+            &user,
+            &home,
+        )
+        .unwrap();
+        assert_eq!(read, [tools.canonical().unwrap().to_string_lossy()]);
+        assert_eq!(read_write, [user.join("cache/uv").to_string_lossy()]);
+        for path in ["~", "~/state/x", "/"] {
+            assert!(
+                host_roots(&[grant(path.into(), "read")], &user, &home).is_err(),
+                "{path}"
+            );
+        }
     }
 
     #[cfg(unix)]

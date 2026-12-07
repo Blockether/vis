@@ -6,7 +6,7 @@ use serde_json::Value;
 use std::{
     rc::{Rc, Weak},
     sync::{
-        Arc,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -38,7 +38,7 @@ struct Binding {
     name: String,
     peer: String,
     session: Option<String>,
-    shell: ExtensionShell,
+    shell: Arc<Mutex<ExtensionShell>>,
 }
 
 struct Request {
@@ -62,6 +62,7 @@ pub(in super::super) struct Bus {
     peer_closed: Arc<AtomicBool>,
     gateway_stream: Arc<AtomicBool>,
     installed_services: bool,
+    shell: Arc<Mutex<ExtensionShell>>,
 }
 
 impl Bus {
@@ -75,12 +76,14 @@ impl Bus {
     ) -> Self {
         // The worker pump admits no more than eight callbacks per active call.
         let (send, mut recv) = mpsc::unbounded_channel::<Event>();
+        let shell = Arc::new(Mutex::new(shell));
+        let shared = shell.clone();
         crate::server::spawn_local(Box::pin(async move {
             let binding = Rc::new(Binding {
                 name,
                 peer,
                 session,
-                shell,
+                shell: shared,
             });
             let streams = gateway_stream::Streams::default();
             while let Some(event) = recv.recv().await {
@@ -163,10 +166,14 @@ impl Bus {
                                 Door::SdkRequest if bash_route(&request.payload) => {
                                     let sid = scope.ok_or_else(denied)?;
                                     let call = bash_call(&request.payload, sid)?;
+                                    let caller = shell
+                                        .lock()
+                                        .unwrap_or_else(PoisonError::into_inner)
+                                        .clone();
                                     gateway
                                         .services()
                                         .bash
-                                        .extension_bash(sid.to_owned(), shell.clone(), call)
+                                        .extension_bash(sid.to_owned(), caller, call)
                                         .await
                                         .map(|row| (200, row))
                                 }
@@ -232,7 +239,15 @@ impl Bus {
             peer_closed: Arc::new(AtomicBool::new(false)),
             gateway_stream: Arc::new(AtomicBool::new(false)),
             installed_services,
+            shell,
         }
+    }
+
+    /// Add the host grants of an approved package to its SDK Bash processes.
+    pub(in super::super) fn grant(&self, read: Vec<String>, read_write: Vec<String>) {
+        let mut shell = self.shell.lock().unwrap_or_else(PoisonError::into_inner);
+        shell.read.extend(read);
+        shell.read_write.extend(read_write);
     }
 
     pub(in super::super) fn set_call_owned(&self, owned: bool) {

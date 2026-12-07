@@ -828,6 +828,7 @@ def proof() -> str:
             source_dir: None,
             loose_review: None,
             state_directory: None,
+            vis_home: None,
         }, &host, StartOptions { specs: vec![], sources: ConfigSources::default(), nested: None, automation_input: None, activity: None, worker_settings: Object::new() }).await.unwrap();
         let extensions = Extensions::with_worker(worker, bound, &declaration);
         let value = extensions

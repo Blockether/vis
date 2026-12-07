@@ -56,6 +56,9 @@ struct Snapshot {
     source_dir: Option<PathBuf>,
     loose_review: Option<(PathBuf, loose_review::Identity)>,
     state_directory: Option<state_directory::Directory>,
+    /// The Vis home of an installed and approved package. Only such a package
+    /// can add host grants when it binds.
+    vis_home: Option<PathBuf>,
 }
 
 impl Snapshot {
@@ -236,8 +239,20 @@ fn check_bind(decl: &Value, bound: &Bound) -> io::Result<()> {
     {
         return Err(bad("The runtime prompt exceeds 16 KiB."));
     }
-    grants::check_bound(decl, bound.grants.as_deref().unwrap_or_default())?;
+    grants::check_bound(decl, bound.grants.as_deref().unwrap_or_default(), false)?;
     Ok(())
+}
+
+/// Check the bind of an installed and approved package. Return the host
+/// grants that it added for its jailed children.
+fn check_installed_bind(decl: &Value, bound: &Bound) -> io::Result<Vec<Value>> {
+    let requests = bound.grants.as_deref().unwrap_or_default();
+    let unchecked = Bound {
+        grants: None,
+        ..bound.clone()
+    };
+    check_bind(decl, &unchecked)?;
+    grants::check_bound(decl, requests, true)
 }
 
 pub(in crate::host) fn directories(
@@ -375,6 +390,7 @@ fn pick(
                         &directory,
                         &name,
                     )?),
+                    vis_home: Some(home.to_owned()),
                 })
             })();
             match loaded {
@@ -589,6 +605,7 @@ fn start<'a>(
             source_dir,
             loose_review,
             state_directory,
+            vis_home,
             ..
         } = snapshot;
         let discovered = source_dir.is_some();
@@ -697,7 +714,7 @@ fn start<'a>(
                 runtime,
                 home,
                 identity,
-                user,
+                user: user.clone(),
                 workspace: relay_root.clone(),
                 sources,
                 jail: loose::load_jail(resources, &run)?,
@@ -720,7 +737,13 @@ fn start<'a>(
             profile
                 .read_write
                 .extend(state_directory.map(PathBuf::from));
-            let jail = loose::launcher(Jail::load(resources, &run)?, user, &run, boot, profile);
+            let jail = loose::launcher(
+                Jail::load(resources, &run)?,
+                user.clone(),
+                &run,
+                boot,
+                profile,
+            );
             let launcher = Arc::new(jail);
             let descriptor = runtime.descriptor().clone();
             let peer =
@@ -751,7 +774,15 @@ fn start<'a>(
                 .await
                 .map_err(|error| io::Error::other(error.message))?
         };
-        check_bind(&declaration, &bound)?;
+        if let Some(vis_home) = vis_home.filter(|_| !discovered) {
+            let host = check_installed_bind(&declaration, &bound)?;
+            let (read, read_write) = grants::host_roots(&host, &user, &vis_home)?;
+            if let Some(bus) = &bus {
+                bus.grant(read, read_write);
+            }
+        } else {
+            check_bind(&declaration, &bound)?;
+        }
         if let Some(binding) = &view_binding {
             binding.bind(&(peer.clone() as Rc<dyn RuntimeWorker>), &bound);
         }
