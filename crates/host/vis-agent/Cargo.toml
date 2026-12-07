@@ -24,6 +24,9 @@ ring = { version = "0.17", default-features = false, features = ["alloc"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt", "time"] }
 
+[dev-dependencies]
+ring = { version = "0.17", default-features = false, features = ["alloc"] }
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 

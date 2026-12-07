@@ -11,6 +11,9 @@ unsafe_code = "deny"
 
 [lints.clippy]
 all = { level = "warn", priority = -1 }
+# A workspace build adds the `preserve_order` and `arbitrary_precision` features of serde_json
+# from the gateway crates. Then `Value` is larger, and message enums cross the size limit.
+large_enum_variant = "allow"
 
 [dependencies]
 anyhow.workspace = true

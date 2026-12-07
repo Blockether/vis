@@ -1,0 +1,8 @@
+# The terminal client crates use this file, not the root clippy.toml. The size limits of the
+# root file are for the gateway lint ratchet, and the ratchet does not count these crates.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-dbg-in-tests = true
+allow-print-in-tests = true

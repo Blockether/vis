@@ -132,7 +132,7 @@ impl Key {
                     object.remove("workspace");
                 }
             }
-            if let Ok(data) = serde_json::to_vec(&object) {
+            if let Ok(data) = serde_json::to_vec(&canonical(serde_json::Value::Object(object))) {
                 self.body = data.into();
             }
         }
@@ -148,7 +148,7 @@ impl Key {
         query.sort_by(|a, b| a.0.cmp(&b.0));
         let body = serde_json::from_slice::<serde_json::Value>(body)
             .ok()
-            .and_then(|value| serde_json::to_vec(&value).ok())
+            .and_then(|value| serde_json::to_vec(&canonical(value)).ok())
             .unwrap_or_else(|| body.to_vec())
             .into();
         let mut validators = headers
@@ -812,6 +812,26 @@ pub fn replay(port: u16, path: &Path, timing: bool) -> Result<()> {
             Ok((reply, reader))
         })
     })
+}
+
+/// The value with the keys of each object in sorted order. A build with the `preserve_order`
+/// feature of serde_json keeps the input order, so two equal bodies can give other bytes.
+fn canonical(value: serde_json::Value) -> serde_json::Value {
+    match value {
+        serde_json::Value::Object(object) => {
+            let mut rows: Vec<_> = object.into_iter().collect();
+            rows.sort_by(|a, b| a.0.cmp(&b.0));
+            serde_json::Value::Object(
+                rows.into_iter()
+                    .map(|(key, value)| (key, canonical(value)))
+                    .collect(),
+            )
+        }
+        serde_json::Value::Array(items) => {
+            serde_json::Value::Array(items.into_iter().map(canonical).collect())
+        }
+        other => other,
+    }
 }
 
 #[cfg(test)]

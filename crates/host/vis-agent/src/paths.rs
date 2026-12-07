@@ -263,13 +263,20 @@ mod tests {
 
     #[test]
     fn vis_home_wins_and_expands_tilde() {
-        let env = Env::fixed(&[("HOME", "/home/u"), ("VIS_HOME", "~/state")]);
+        // An absolute home on each platform: Windows paths start with a drive.
+        let home = std::env::temp_dir().join("u");
+        let text = home.to_string_lossy();
+        let env = Env::fixed(&[
+            ("HOME", &text),
+            ("USERPROFILE", &text),
+            ("VIS_HOME", "~/state"),
+        ]);
         let layout = Layout::new(&env).unwrap();
-        assert_eq!(layout.home, PathBuf::from("/home/u/state"));
-        assert_eq!(layout.install, PathBuf::from("/home/u/state/install"));
+        assert_eq!(layout.home, home.join("state"));
+        assert_eq!(layout.install, home.join("state").join("install"));
         assert_eq!(
             layout.bundle("a"),
-            PathBuf::from("/home/u/state/install/bundles/a")
+            home.join("state").join("install").join("bundles").join("a")
         );
     }
 

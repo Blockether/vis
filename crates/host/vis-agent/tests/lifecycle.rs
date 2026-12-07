@@ -34,27 +34,12 @@ fn exe(name: &str) -> String {
 }
 
 fn sha256(path: &Path) -> String {
-    let out = if cfg!(windows) {
-        Command::new("certutil")
-            .args(["-hashfile"])
-            .arg(path)
-            .arg("SHA256")
-            .output()
-            .unwrap()
-    } else if Command::new("sha256sum").arg("--version").output().is_ok() {
-        Command::new("sha256sum").arg(path).output().unwrap()
-    } else {
-        Command::new("shasum")
-            .args(["-a", "256"])
-            .arg(path)
-            .output()
-            .unwrap()
-    };
-    let text = String::from_utf8_lossy(&out.stdout);
-    text.split_whitespace()
-        .find(|word| word.len() == 64 && word.bytes().all(|b| b.is_ascii_hexdigit()))
-        .unwrap()
-        .to_ascii_lowercase()
+    let digest = ring::digest::digest(&ring::digest::SHA256, &fs::read(path).unwrap());
+    digest
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 struct World {
@@ -111,7 +96,9 @@ impl World {
             .env_remove("VIS_GATEWAY_URL")
             .env_remove("VIS_DB_PATH")
             .env_remove("VIS_REPO_SLUG")
-            .env_remove("ZDOTDIR");
+            .env_remove("ZDOTDIR")
+            // Windows PowerShell must not load the PowerShell 7 modules of the CI shell.
+            .env_remove("PSModulePath");
         let output = command.output().unwrap();
         eprintln!(
             "$ {} {}\n{}{}",

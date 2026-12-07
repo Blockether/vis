@@ -50,7 +50,10 @@ try {
         if ($parts.Count -eq 2 -and $parts[1].TrimStart('*') -eq $asset) { $want = $parts[0].ToLowerInvariant() }
     }
     if (-not $want) { throw "install.ps1: SHA256SUMS has no line for $asset" }
-    $got = (Get-FileHash -Algorithm SHA256 $exe).Hash.ToLowerInvariant()
+    # Get-FileHash is missing when Windows PowerShell inherits the module path of PowerShell 7.
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $stream = [System.IO.File]::OpenRead($exe)
+    try { $got = (-join ($sha.ComputeHash($stream) | ForEach-Object { $_.ToString('x2') })) } finally { $stream.Dispose(); $sha.Dispose() }
     if ($got -ne $want) { throw "install.ps1: checksum mismatch for ${asset}: expected $want, got $got" }
     & $exe install @args
     if ($LASTEXITCODE -ne 0) { throw "install.ps1: vis-agent install failed ($LASTEXITCODE)" }
