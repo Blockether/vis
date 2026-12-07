@@ -8,7 +8,7 @@ coverage/
 .wrangler/
 .cache/
 
-# Python tools and tests
+# Tool caches and test caches
 .venv/
 .venv-*/
 __pycache__/
