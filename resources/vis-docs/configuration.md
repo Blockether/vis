@@ -331,7 +331,7 @@ providers:
       - name: qwen3-coder-30b
         context: 262144          # input window
         output_limit: 32768      # max output tokens
-        is_tool_calls_supported: true
+        is_tools_supported: true
   - id: my-responses-gateway
     compatibility: openai-responses
     base_url: https://gateway.example.com/v1
@@ -345,13 +345,23 @@ providers:
 | Level | Keys |
 | --- | --- |
 | Provider | `compatibility`, `base_url`, `api_key`, `api_key_command`, `responses_path`, `api_style`, `llm_headers`, `extra_body`, `is_stateless`, `is_vision_supported` |
-| Model | `context`, `input_limit`, `output_limit`, `is_tool_calls_supported`, `is_vision_supported`, `api_style` |
+| Model | `context`, `input_limit`, `output_limit`, `is_tools_supported`, `is_reasoning_supported`, `is_vision_supported`, `is_parallel_tool_calls_supported`, `api_style` |
 
 Omit `api_key` for managed sign-in, such as Copilot or a coding plan. Set model limits for accurate
 context checks and an accurate output cap.
 
-Vis still reads `is_tool_call` and `is_image_input`. The new keys take priority, and Vis writes only
-the new keys.
+Renamed keys:
+
+| Older key | New key |
+| --- | --- |
+| `tool_call`, `is_tool_call`, `is_tool_calls_supported` | `is_tools_supported` |
+| `reasoning`, `is_reasoning` | `is_reasoning_supported` |
+| `vision`, `is_image_input` | `is_vision_supported` |
+| `parallel_tools`, `is_parallel_tool_calls` | `is_parallel_tool_calls_supported` |
+
+Vis reads an older key as the new key and gives a warning that names the file. If a model also
+sets the new key, the new key wins and the warning tells you to remove the older key. Vis writes
+only the new keys.
 
 The model picker lists your configured models in order, then the models the provider reports. Vis
 does not offer or save image, video, speech, or embedding models.

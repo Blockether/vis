@@ -132,7 +132,7 @@ class Case:
     api_key: loopback-fixture
     models:
       - name: {MODEL}
-        tool_call: true
+        is_tools_supported: true
 """)
         self.gateway = Gateway(self.port, self.state)
 

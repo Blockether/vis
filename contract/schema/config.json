@@ -158,22 +158,7 @@
           "type": "integer",
           "minimum": 1
         },
-        "is_tool_calls_supported": {
-          "type": "boolean"
-        },
-        "is_tool_call": {
-          "type": "boolean"
-        },
-        "tool_call": {
-          "type": "boolean"
-        },
-        "reasoning": {
-          "type": "boolean"
-        },
-        "parallel_tools": {
-          "type": "boolean"
-        },
-        "vision": {
+        "is_tools_supported": {
           "type": "boolean"
         },
         "label": {
@@ -186,13 +171,10 @@
         "is_vision_supported": {
           "type": "boolean"
         },
-        "is_image_input": {
+        "is_reasoning_supported": {
           "type": "boolean"
         },
-        "is_reasoning": {
-          "type": "boolean"
-        },
-        "is_parallel_tool_calls": {
+        "is_parallel_tool_calls_supported": {
           "type": "boolean"
         },
         "api_style": {
@@ -281,9 +263,6 @@
           "type": "boolean"
         },
         "is_vision_supported": {
-          "type": "boolean"
-        },
-        "is_image_input": {
           "type": "boolean"
         },
         "reasoning_level": {

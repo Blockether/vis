@@ -234,6 +234,10 @@ impl Config {
 
 /// A key that moved. Vis still reads it from the old place.
 fn renamed_notices(written: &Value, path: &str, out: &mut Vec<Notice>) {
+    for renamed in crate::legacy::migrate_models(&mut written.clone()) {
+        let message = renamed.message();
+        out.push(notice(Severity::Warning, path, &renamed.path, &message));
+    }
     if written.pointer(crate::legacy::OLD_ROOTS).is_none() {
         return;
     }

@@ -51,7 +51,7 @@ def check(args):
     api_key: {api_key}
     models:
       - name: {MODEL}
-        is_tool_calls_supported: true
+        is_tools_supported: true
 """
             with gateway(args, state, user, **launch) as host:
                 host.send("/v1/router", {"provider": provider, "model": MODEL}, method="PATCH")

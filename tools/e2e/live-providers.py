@@ -502,7 +502,7 @@ def check_presets(args, ids):
     base_url: {base}
     models:
       - name: {MODEL}
-        is_tool_calls_supported: true
+        is_tools_supported: true
 """
             if pid in OAUTH:
                 key = "sk-ant-oat-fixture" if pid == "anthropic-coding-plan" else "loopback-fixture"
@@ -623,7 +623,7 @@ def live_acceptance(args, ids):
             print(f"| {pid} | skip | {reason} |", flush=True)
             continue
         model, child_env, auth = setup
-        args.config = f"providers:\n  - id: {pid}\n    models:\n      - name: {json.dumps(model)}\n        is_tool_calls_supported: true\n"
+        args.config = f"providers:\n  - id: {pid}\n    models:\n      - name: {json.dumps(model)}\n        is_tools_supported: true\n"
         prompts = (
             ("text", "Reply with the word ready. Do not call a tool.", "ready"),
             ("tool", "Use py3 to print the result of 19 times 23. Then give that result.", "437"),
@@ -727,7 +727,7 @@ def main():
     api_key: loopback-fixture
     models:
       - name: script-chat
-        tool_call: true
+        is_tools_supported: true
         pricing:
           input: 5
           output: 15

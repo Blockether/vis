@@ -66,7 +66,7 @@ def check(args):
     api_key: loopback-fixture
     models:
       - name: script-chat
-        tool_call: true
+        is_tools_supported: true
 """
         with LIVE["gateway"](args, state, user) as host:
             parent = host.send("/v1/sessions", {"channel": "tui", "root": str(workspace),

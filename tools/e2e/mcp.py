@@ -150,7 +150,7 @@ def main():
     api_key: loopback-fixture
     models:
       - name: script-chat
-        tool_call: true
+        is_tools_supported: true
 """
         root = Path(temp)
         state = root / "state"

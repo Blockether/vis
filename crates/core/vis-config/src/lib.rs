@@ -13,6 +13,7 @@ pub use files::{
     Config, ConfigError, ConfigFiles, ConfigFuture, ConfigPaths, ConfigSources, FileEdit, FileSet,
     MemoryConfigFiles, SESSION_SOURCES, Tier, mcp_json_spec,
 };
+pub use legacy::model_key;
 pub use notices::{Notice, Severity, report, root_alias_valid};
 pub use providers::{Command, ConfiguredModel, ConfiguredProvider, ProviderConfig};
 pub use schema::{Problem, distribution_runtime, validate, validate_setting_value};

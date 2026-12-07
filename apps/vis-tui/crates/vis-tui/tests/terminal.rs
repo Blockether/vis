@@ -226,11 +226,7 @@ fn terminal_restores_modes_after_quit_and_signals() {
 
 /// Forward one connection to `backend`. Give each chunk from the client to `seen`
 /// before it goes on.
-fn forward(
-    client: std::net::TcpStream,
-    backend: &str,
-    seen: impl Fn(&[u8]) + Send + 'static,
-) {
+fn forward(client: std::net::TcpStream, backend: &str, seen: impl Fn(&[u8]) + Send + 'static) {
     let Ok(server) = std::net::TcpStream::connect(backend) else {
         return;
     };
@@ -382,7 +378,10 @@ fn text_typed_before_the_session_opens_goes_to_that_session() {
     };
     const OPEN: &[u8] = b"GET /v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51?include=resume ";
     const TURN: &[u8] = b"POST /v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/turns";
-    let (opened, turned) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+    let (opened, turned) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(false)),
+    );
     let (open_seen, turn_seen) = (Arc::clone(&opened), Arc::clone(&turned));
     let Some(gateway) = gateway(move |chunk: &[u8]| {
         if contains(chunk, TURN) {

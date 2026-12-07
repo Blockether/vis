@@ -401,7 +401,7 @@ stream_max_retries = 0
     models:
       - name: {MODEL}
         context: 1000000
-        is_tool_call: true
+        is_tools_supported: true
 ''')
         token = str(uuid.uuid4())
         token_file = state / "gateway.token"

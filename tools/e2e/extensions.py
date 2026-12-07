@@ -98,7 +98,7 @@ providers:
     api_key: loopback-fixture
     models:
       - name: script-chat
-        tool_call: true
+        is_tools_supported: true
 """
         root = Path(temp).resolve()
         state, user, workspace = (root / name for name in ("state", "user", "workspace"))

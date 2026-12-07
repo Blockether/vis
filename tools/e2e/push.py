@@ -217,7 +217,7 @@ def fixture(args, root, apns_calls, http_calls):
     api_key: loopback-fixture
     models:
       - name: script-chat
-        tool_call: true
+        is_tools_supported: true
 """
         apple_key = root / "AuthKey_FIXTURE.p8"
         key(apple_key, "EC", "ec_paramgen_curve:prime256v1")

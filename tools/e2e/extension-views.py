@@ -111,7 +111,7 @@ providers:
     api_key: loopback-fixture
     models:
       - name: script-chat
-        tool_call: true
+        is_tools_supported: true
 """
         with gateway(args, state, user, reuse=True, private=True,
                      extra_env={"VIS_GATEWAY_RESOURCES": str(args.resources),

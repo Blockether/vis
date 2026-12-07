@@ -131,9 +131,13 @@ fn definition(row: &Value, enrich: Option<&Value>) -> Option<Definition> {
                 continue;
             };
             let mut options = model["extra"].as_object().cloned().unwrap_or_default();
-            for field in ["is_tool_calls_supported", "is_vision_supported"] {
+            // The extension record field and the configuration key.
+            for (field, key) in [
+                ("is_tool_calls_supported", "is_tools_supported"),
+                ("is_vision_supported", "is_vision_supported"),
+            ] {
                 if model[field].is_boolean() {
-                    options.insert(field.into(), model[field].clone());
+                    options.insert(key.into(), model[field].clone());
                 }
             }
             let model = ConfiguredModel {

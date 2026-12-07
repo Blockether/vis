@@ -405,7 +405,7 @@ def launch(product, root, provider_port, token, segment, report):
     api_key: loopback-fixture
     models:
       - name: {bench.provider.MODEL}
-        is_tool_call: true
+        is_tools_supported: true
 """)
     db = state / watch.DB_DIR
     env = {"HOME": str(user), "VIS_HOME": str(state), "TMPDIR": str(temp), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",

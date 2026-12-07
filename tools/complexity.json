@@ -16,8 +16,8 @@
   },
   "vis-config": {
     "files": 9,
-    "loc": 2507,
-    "branches": 552
+    "loc": 2587,
+    "branches": 563
   },
   "vis-contract": {
     "files": 4,
@@ -46,7 +46,7 @@
   },
   "vis-gateway": {
     "files": 150,
-    "loc": 47584,
+    "loc": 47587,
     "branches": 9161
   },
   "vis-guest": {

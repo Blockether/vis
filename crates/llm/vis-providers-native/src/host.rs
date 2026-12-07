@@ -378,11 +378,7 @@ impl ConfiguredProvider {
 
 impl ConfiguredModel {
     fn model(&self) -> Model {
-        let flag = |names: &[&str]| {
-            names
-                .iter()
-                .find_map(|name| self.options.get(*name).and_then(Value::as_bool))
-        };
+        let flag = |name: &str| self.options.get(name).and_then(Value::as_bool);
         let text = |name: &str| {
             self.options
                 .get(name)
@@ -401,10 +397,10 @@ impl ConfiguredModel {
             context: self.context,
             input_limit: self.input_limit,
             output_limit: self.output_limit,
-            reasoning: flag(&["is_reasoning", "reasoning"]),
-            tool_call: flag(&["is_tool_calls_supported", "is_tool_call", "tool_call"]),
-            parallel_tools: flag(&["is_parallel_tool_calls", "parallel_tools"]),
-            vision: flag(&["is_vision_supported", "is_image_input", "vision"]),
+            reasoning: flag("is_reasoning_supported"),
+            tool_call: flag("is_tools_supported"),
+            parallel_tools: flag("is_parallel_tool_calls_supported"),
+            vision: flag("is_vision_supported"),
             tokenizer: text("tokenizer"),
             pricing: pricing.cloned(),
             pricing_source: pricing.map(|_| "provider"),
@@ -437,10 +433,10 @@ mod tests {
         let config = ConfiguredModel {
             name: "example".into(),
             options: BTreeMap::from([
-                ("is_reasoning".into(), true.into()),
-                ("is_tool_calls_supported".into(), true.into()),
-                ("is_image_input".into(), true.into()),
-                ("is_parallel_tool_calls".into(), false.into()),
+                ("is_reasoning_supported".into(), true.into()),
+                ("is_tools_supported".into(), true.into()),
+                ("is_vision_supported".into(), true.into()),
+                ("is_parallel_tool_calls_supported".into(), false.into()),
             ]),
             ..ConfiguredModel::default()
         };

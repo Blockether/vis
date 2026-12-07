@@ -109,7 +109,7 @@ pub(crate) fn prepare(home: &Path, setup: &Setup) -> io::Result<String> {
     fs::write(
         state.join("config.yml"),
         format!(
-            "providers:\n  - id: bench\n    base_url: http://{}/v1\n    api_style: openai-compatible-chat\n    api_key: loopback-fixture\n    models:\n      - name: {MODEL}\n        context: 1000000\n        is_tool_call: true\n",
+            "providers:\n  - id: bench\n    base_url: http://{}/v1\n    api_style: openai-compatible-chat\n    api_key: loopback-fixture\n    models:\n      - name: {MODEL}\n        context: 1000000\n        is_tools_supported: true\n",
             setup.provider
         ),
     )?;

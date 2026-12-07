@@ -88,7 +88,7 @@ impl Script {
             api_key: Some("example-key".into()),
             models: vec![ConfiguredModel {
                 name: "script-chat".into(),
-                options: [("tool_call".into(), json!(true))].into(),
+                options: [("is_tools_supported".into(), json!(true))].into(),
                 ..ConfiguredModel::default()
             }],
             options: [("cloud_project".into(), json!("scripted-project"))].into(),
@@ -290,7 +290,7 @@ async fn anthropic_thread_miss_replays_full_history_after_a_tool() {
                 api_key: Some("fixture-key".into()),
                 models: vec![ConfiguredModel {
                     name: "script-chat".into(),
-                    options: [("is_tool_calls_supported".into(), json!(true))].into(),
+                    options: [("is_tools_supported".into(), json!(true))].into(),
                     ..ConfiguredModel::default()
                 }],
                 ..ConfiguredProvider::default()
@@ -527,7 +527,7 @@ async fn rejected_refresh_emits_recorded_iteration_error() {
                 id: id.into(),
                 models: vec![ConfiguredModel {
                     name: model.into(),
-                    options: [("tool_call".into(), json!(true))].into(),
+                    options: [("is_tools_supported".into(), json!(true))].into(),
                     ..ConfiguredModel::default()
                 }],
                 ..ConfiguredProvider::default()

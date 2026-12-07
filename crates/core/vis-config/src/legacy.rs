@@ -12,6 +12,7 @@ pub(crate) const OLD_ROOTS: &str = "/workspace/filesystem";
 /// New keys take precedence over the same legacy keys.
 pub(crate) fn migrate(config: &mut Value) {
     migrate_filesystem_roots(config);
+    migrate_models(config);
     let spec = crate::schema::legacy_runtime_settings();
     let Some(group) = spec["group"].as_str() else {
         return;
@@ -73,4 +74,91 @@ fn migrate_filesystem_roots(config: &mut Value) {
     if let Some(filesystem) = map_slot(owner, "filesystem") {
         filesystem.entry("roots").or_insert(roots);
     }
+}
+
+/// Older model and provider keys and the key that replaces each one.
+const MODEL_KEYS: [(&str, &str); 9] = [
+    ("tool_call", "is_tools_supported"),
+    ("is_tool_call", "is_tools_supported"),
+    ("is_tool_calls_supported", "is_tools_supported"),
+    ("reasoning", "is_reasoning_supported"),
+    ("is_reasoning", "is_reasoning_supported"),
+    ("vision", "is_vision_supported"),
+    ("is_image_input", "is_vision_supported"),
+    ("parallel_tools", "is_parallel_tool_calls_supported"),
+    ("is_parallel_tool_calls", "is_parallel_tool_calls_supported"),
+];
+
+/// The key that replaces an older model key.
+pub fn model_key(old: &str) -> Option<&'static str> {
+    MODEL_KEYS
+        .iter()
+        .find(|(from, _)| *from == old)
+        .map(|(_, to)| *to)
+}
+
+/// A renamed key: the dotted path of the older key, the new key, and whether
+/// the map also had the new key, which then wins.
+pub(crate) struct Renamed {
+    pub path: String,
+    pub key: &'static str,
+    pub conflict: bool,
+}
+
+impl Renamed {
+    pub(crate) fn message(&self) -> String {
+        if self.conflict {
+            format!(
+                "Older key. The map also sets {}, so Vis ignores this key. Remove it.",
+                self.key
+            )
+        } else {
+            format!("Older key. Vis reads it as {}. Rename it.", self.key)
+        }
+    }
+}
+
+/// Rename the older keys of each provider and model, per file and before the
+/// merge. The new key wins when a map has both.
+pub(crate) fn migrate_models(config: &mut Value) -> Vec<Renamed> {
+    let mut out = Vec::new();
+    let Some(providers) = config.get_mut("providers").and_then(Value::as_array_mut) else {
+        return out;
+    };
+    for (i, provider) in providers.iter_mut().enumerate() {
+        let Some(provider) = provider.as_object_mut() else {
+            continue;
+        };
+        let at = format!("providers[{i}]");
+        rename(provider, &at, "is_image_input", &mut out);
+        let Some(models) = provider.get_mut("models").and_then(Value::as_array_mut) else {
+            continue;
+        };
+        for (j, model) in models.iter_mut().enumerate() {
+            rename_all(model, &format!("{at}.models[{j}]"), &mut out);
+        }
+    }
+    out
+}
+
+fn rename_all(model: &mut Value, at: &str, out: &mut Vec<Renamed>) {
+    let Some(model) = model.as_object_mut() else {
+        return;
+    };
+    for (old, _) in MODEL_KEYS {
+        rename(model, at, old, out);
+    }
+}
+
+fn rename(map: &mut Map<String, Value>, at: &str, old: &str, out: &mut Vec<Renamed>) {
+    let (Some(key), Some(value)) = (model_key(old), map.shift_remove(old)) else {
+        return;
+    };
+    let conflict = map.contains_key(key);
+    map.entry(key).or_insert(value);
+    out.push(Renamed {
+        path: format!("{at}.{old}"),
+        key,
+        conflict,
+    });
 }

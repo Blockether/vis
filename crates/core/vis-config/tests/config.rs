@@ -451,15 +451,70 @@ fn the_repository_configuration_has_no_notices() {
     assert_eq!(config.notices(), []);
 }
 
-#[test]
-fn older_model_keys_that_the_provider_reader_takes_have_no_notices() {
-    let text = concat!(
-        "providers:\n  - id: script\n    models:\n      - name: chat\n",
-        "        tool_call: true\n        is_tool_call: true\n        reasoning: true\n",
-        "        parallel_tools: true\n        vision: false\n        is_image_input: false\n",
-        "        label: Chat\n        pricing: {input: 1.0, output: 2.0}\n",
-    );
+fn model_notices(text: &str) -> (serde_json::Value, Vec<vis_config::Notice>) {
     let (host, paths) = setup(&[("/home/.vis/config.yml", text)]);
     let config = now(Config::read(host, paths, ConfigSources::default())).unwrap();
-    assert_eq!(config.notices(), []);
+    (config.raw(), config.notices())
+}
+
+#[test]
+fn each_older_model_key_becomes_the_new_key_with_a_warning_that_names_the_file() {
+    let renames = [
+        ("tool_call", "is_tools_supported"),
+        ("is_tool_call", "is_tools_supported"),
+        ("is_tool_calls_supported", "is_tools_supported"),
+        ("reasoning", "is_reasoning_supported"),
+        ("is_reasoning", "is_reasoning_supported"),
+        ("vision", "is_vision_supported"),
+        ("is_image_input", "is_vision_supported"),
+        ("parallel_tools", "is_parallel_tool_calls_supported"),
+        ("is_parallel_tool_calls", "is_parallel_tool_calls_supported"),
+    ];
+    for (old, new) in renames {
+        let text =
+            format!("providers:\n  - id: p\n    models:\n      - name: m\n        {old}: true\n");
+        let (raw, notices) = model_notices(&text);
+        assert_eq!(
+            raw["providers"][0]["models"][0],
+            json!({"name":"m", new: true}),
+            "{old}"
+        );
+        assert_eq!(notices.len(), 1, "{old}: {notices:?}");
+        let n = &notices[0];
+        assert_eq!(n.severity, vis_config::Severity::Warning);
+        assert_eq!(n.file, "/home/.vis/config.yml");
+        assert_eq!(n.key, format!("providers[0].models[0].{old}"));
+        assert!(n.message.contains(new), "{n:?}");
+        assert_eq!(vis_config::model_key(old), Some(new));
+    }
+    let (raw, notices) =
+        model_notices("providers:\n  - id: p\n    is_image_input: false\n    models: []\n");
+    assert_eq!(raw["providers"][0]["is_vision_supported"], false);
+    assert_eq!(notices[0].key, "providers[0].is_image_input");
+}
+
+#[test]
+fn the_new_model_key_wins_over_an_older_key_and_a_notice_names_the_conflict() {
+    let (raw, notices) = model_notices(concat!(
+        "providers:\n  - id: p\n    models:\n      - name: m\n",
+        "        tool_call: false\n        is_tools_supported: true\n",
+    ));
+    assert_eq!(raw["providers"][0]["models"][0]["is_tools_supported"], true);
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert_eq!(notices[0].key, "providers[0].models[0].tool_call");
+    assert!(
+        notices[0].message.contains("also sets is_tools_supported"),
+        "{notices:?}"
+    );
+}
+
+#[test]
+fn a_config_with_only_the_new_model_keys_has_no_notices() {
+    let (_, notices) = model_notices(concat!(
+        "providers:\n  - id: p\n    is_vision_supported: true\n    models:\n      - name: m\n",
+        "        is_tools_supported: true\n        is_reasoning_supported: true\n",
+        "        is_vision_supported: false\n        is_parallel_tool_calls_supported: false\n",
+        "        label: Chat\n        pricing: {input: 1.0, output: 2.0}\n",
+    ));
+    assert_eq!(notices, []);
 }

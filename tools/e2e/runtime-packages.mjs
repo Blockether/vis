@@ -236,7 +236,7 @@ providers:
     api_key: loopback-fixture
     models:
       - name: ${model}
-        tool_call: true
+        is_tools_supported: true
 `);
   await start();
   const catalog = await call("/v1/runtimes");

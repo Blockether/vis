@@ -79,7 +79,7 @@ def main():
     api_key: loopback-fixture
     models:
       - name: {MODEL}
-        is_tool_calls_supported: true
+        is_tools_supported: true
 """
         thread = Thread(target=server.serve_forever)
         thread.start()

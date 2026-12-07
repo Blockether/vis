@@ -76,7 +76,7 @@ providers:
     api_key: loopback-fixture
     models:
       - name: fixture-chat
-        tool_call: true
+        is_tools_supported: true
 """
     gateway = runpy.run_path(str(Path(__file__).with_name("live-providers.py")))["gateway"]
     resources = {"VIS_GATEWAY_RESOURCES": str(args.resources)}

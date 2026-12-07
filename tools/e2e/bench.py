@@ -299,7 +299,7 @@ def benchmark(product, usage, turns, reads, idle_seconds):
     api_key: loopback-fixture
     models:
       - name: {provider.MODEL}
-        is_tool_call: true
+        is_tools_supported: true
 """)
         db = state / "vis.mdb"
         token_path = state / "gateway.token"

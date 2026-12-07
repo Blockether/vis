@@ -72,7 +72,7 @@ def check(args):
     api_style: openai-compatible-responses
     models:
       - name: {MODEL}
-        tool_call: true
+        is_tools_supported: true
 """
             def session(host):
                 return host.send("/v1/sessions", {"channel": "tui", "root": str(workspace), "runtime_id": runtime["id"]}, timeout=90)["id"]
