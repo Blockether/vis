@@ -288,7 +288,11 @@
                              "rules" [{"host" "repo.maven.apache.org" "methods" ["GET" "HEAD"]}]}]
                 (with-redefs [config/load-config-raw (constantly {"jail" {"enabled" true "network" network}})]
                   (binding [runtime/*adapters* (atom {(runtime-fixture/pinned-id) adapter})]
-                    (let [snapshot (get (install/install! (request source target (runtime-fixture/pinned-id))) "path")]
+                    ;; The runtime puts the resolver error in the ex-data. Show it when CI fails.
+                    (let [snapshot (try (get (install/install! (request source target (runtime-fixture/pinned-id))) "path")
+                                        (catch clojure.lang.ExceptionInfo e
+                                          (throw (ex-info (str (ex-message e) " " (pr-str (ex-data e)))
+                                                          {} e))))]
                       (expect (some (fn [^File file]
                                       (when (str/ends-with? (.getName file) ".jar")
                                         (with-open [jar (JarFile. file)]
