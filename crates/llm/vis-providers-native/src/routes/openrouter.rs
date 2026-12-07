@@ -26,6 +26,13 @@ pub(super) struct Cache {
     refresh: Arc<Mutex<()>>,
 }
 
+/// A flag of a cached row, by its new key or else by its older key.
+fn flag(row: &Value, key: &str, older: &str) -> Option<bool> {
+    row.get(key)
+        .or_else(|| row.get(older))
+        .and_then(Value::as_bool)
+}
+
 impl Cache {
     pub(super) fn new(home: &Path) -> Self {
         Self {
@@ -72,8 +79,10 @@ impl Cache {
                     label: row["label"].as_str().map(str::to_owned),
                     context: row["context"].as_u64().filter(|n| *n > 0),
                     output_limit: row["output_limit"].as_u64().filter(|n| *n > 0),
-                    tool_call: row["is_tool_call"].as_bool(),
-                    reasoning: row["is_reasoning"].as_bool(),
+                    // A cache from before the rename has the older keys. The
+                    // next save writes the new keys.
+                    tool_call: flag(row, "is_tools_supported", "is_tool_call"),
+                    reasoning: flag(row, "is_reasoning_supported", "is_reasoning"),
                     input_modalities: strings("input_modalities"),
                     output_modalities: strings("output_modalities"),
                     pricing: pricing.cloned(),
@@ -94,8 +103,8 @@ impl Cache {
                 for (key, value) in [
                     ("context", json!(m.context)),
                     ("output_limit", json!(m.output_limit)),
-                    ("is_tool_call", json!(m.tool_call)),
-                    ("is_reasoning", json!(m.reasoning)),
+                    ("is_tools_supported", json!(m.tool_call)),
+                    ("is_reasoning_supported", json!(m.reasoning)),
                     ("label", json!(m.label)),
                     ("pricing", json!(m.pricing)),
                     ("input_modalities", json!(m.input_modalities)),
@@ -449,6 +458,30 @@ mod tests {
             );
         }
         assert!(script.0.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_cache_with_the_older_keys_loads_and_saves_the_new_keys() {
+        let home = tempfile::tempdir().unwrap();
+        let cache = Cache::new(home.path());
+        write_at(
+            &cache.path,
+            br#"{"test/old":{"is_tool_call":true,"is_reasoning":false}}"#,
+        )
+        .unwrap();
+        let models = cache.load(0).unwrap().0;
+        assert_eq!(
+            (models[0].tool_call, models[0].reasoning),
+            (Some(true), Some(false))
+        );
+        cache.save(&models);
+        let saved: Value = serde_json::from_slice(&fs::read(&cache.path).unwrap()).unwrap();
+        assert_eq!(
+            saved["test/old"],
+            json!({"is_tools_supported":true,"is_reasoning_supported":false,
+                   "input_modalities":[],"output_modalities":[]})
+        );
+        assert_eq!(cache.load(0).unwrap().0[0].tool_call, Some(true));
     }
 
     #[tokio::test]

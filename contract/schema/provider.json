@@ -431,7 +431,7 @@
             }
           ]
         },
-        "is_reasoning": {
+        "is_reasoning_supported": {
           "type": "boolean"
         },
         "reasoning_options": {
@@ -440,10 +440,10 @@
             "$ref": "common.json#/$defs/non_blank_string"
           }
         },
-        "is_tool_call": {
+        "is_tools_supported": {
           "type": "boolean"
         },
-        "is_image_input": {
+        "is_vision_supported": {
           "type": "boolean"
         },
         "modalities": {
@@ -504,10 +504,10 @@
         "label",
         "pricing",
         "billing",
-        "is_reasoning",
+        "is_reasoning_supported",
         "reasoning_options",
-        "is_tool_call",
-        "is_image_input",
+        "is_tools_supported",
+        "is_vision_supported",
         "modalities",
         "is_available",
         "is_default",

@@ -38,7 +38,7 @@ def limits():
 
 
 def models(provider, router_opts):
-    return [ProviderModel(name="scoped-model", context=8192, is_tool_calls_supported=True)]
+    return [ProviderModel(name="scoped-model", context=8192, is_tools_supported=True)]
 
 
 @extension.provider(

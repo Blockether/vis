@@ -2172,11 +2172,7 @@
                       {
                         "properties":
                         {
-                          "is_reasoning":
-                          {
-                            "type": "boolean"
-                          },
-                          "is_tool_call":
+                          "is_reasoning_supported":
                           {
                             "type": "boolean"
                           },
@@ -2185,7 +2181,7 @@
                             "minLength": 1,
                             "type": "string"
                           },
-                          "is_tool_calls_supported":
+                          "is_tools_supported":
                           {
                             "type": "boolean"
                           },
@@ -2208,11 +2204,7 @@
                             "minimum": 1,
                             "type": "integer"
                           },
-                          "is_parallel_tool_calls":
-                          {
-                            "type": "boolean"
-                          },
-                          "is_image_input":
+                          "is_parallel_tool_calls_supported":
                           {
                             "type": "boolean"
                           },
@@ -2930,10 +2922,6 @@
                             "enum": ["quick","balanced","deep"]
                           },
                           "is_stateless":
-                          {
-                            "type": "boolean"
-                          },
-                          "is_image_input":
                           {
                             "type": "boolean"
                           },
@@ -22858,3 +22846,17 @@
                       },
                       "notice":
                       {
+                        "type": "string"
+                      },
+                      "is_imported":
+                      {
+                        "type": "boolean"
+                      },
+                      "language":
+                      {
+                        "type": "string"
+                      }
+                    },
+                    "required": ["id","label"],
+                    "type": "object"
+                  },

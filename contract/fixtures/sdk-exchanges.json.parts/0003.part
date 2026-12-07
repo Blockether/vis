@@ -1,17 +1,3 @@
-                        "type": "string"
-                      },
-                      "is_imported":
-                      {
-                        "type": "boolean"
-                      },
-                      "language":
-                      {
-                        "type": "string"
-                      }
-                    },
-                    "required": ["id","label"],
-                    "type": "object"
-                  },
                   "session_archive_request":
                   {
                     "properties":
@@ -2985,11 +2971,11 @@
                             },
                             "type": "array"
                           },
-                          "is_reasoning":
+                          "is_reasoning_supported":
                           {
                             "type": "boolean"
                           },
-                          "is_tool_call":
+                          "is_tools_supported":
                           {
                             "type": "boolean"
                           },
@@ -3051,7 +3037,7 @@
                                 "type": "integer"
                               }]
                           },
-                          "is_image_input":
+                          "is_vision_supported":
                           {
                             "type": "boolean"
                           },
@@ -3120,7 +3106,7 @@
                               }]
                           }
                         },
-                        "required": ["provider","name","label","pricing","billing","is_reasoning","reasoning_options","is_tool_call","is_image_input","modalities","is_available","is_default","limits"],
+                        "required": ["provider","name","label","pricing","billing","is_reasoning_supported","reasoning_options","is_tools_supported","is_vision_supported","modalities","is_available","is_default","limits"],
                         "type": "object",
                         "additionalProperties": true,
                         "description": "One model that the pickers show, with price, billing, capabilities and the limits report of its provider."
@@ -9783,8 +9769,8 @@
                   "is_default": true,
                   "pricing_source": "catalog",
                   "reasoning_options": ["low","high","max"],
-                  "is_reasoning": true,
-                  "is_tool_call": true,
+                  "is_reasoning_supported": true,
+                  "is_tools_supported": true,
                   "label": "GLM-5.3-Flash",
                   "billing": "metered",
                   "knowledge_cutoff": null,
@@ -9793,7 +9779,7 @@
                   "name": "glm-5.3-flash",
                   "context": 1000000,
                   "input_limit": null,
-                  "is_image_input": true,
+                  "is_vision_supported": true,
                   "family": "glm-flash",
                   "modalities":
                   {
@@ -9833,8 +9819,8 @@
                   "is_default": false,
                   "pricing_source": "catalog",
                   "reasoning_options": ["low","high","max"],
-                  "is_reasoning": true,
-                  "is_tool_call": false,
+                  "is_reasoning_supported": true,
+                  "is_tools_supported": false,
                   "label": "glm-5.4",
                   "billing": "metered",
                   "knowledge_cutoff": null,
@@ -9843,7 +9829,7 @@
                   "name": "glm-5.4",
                   "context": 1000000,
                   "input_limit": null,
-                  "is_image_input": false,
+                  "is_vision_supported": false,
                   "family": null,
                   "modalities":
                   {
@@ -9882,8 +9868,8 @@
                   "is_default": false,
                   "pricing_source": "catalog",
                   "reasoning_options": ["low","high","max"],
-                  "is_reasoning": true,
-                  "is_tool_call": true,
+                  "is_reasoning_supported": true,
+                  "is_tools_supported": true,
                   "label": "GLM-5.3",
                   "billing": "metered",
                   "knowledge_cutoff": null,
@@ -9892,7 +9878,7 @@
                   "name": "glm-5.3",
                   "context": 1000000,
                   "input_limit": null,
-                  "is_image_input": false,
+                  "is_vision_supported": false,
                   "family": "glm",
                   "modalities":
                   {
@@ -9932,8 +9918,8 @@
                   "is_default": false,
                   "pricing_source": "catalog",
                   "reasoning_options": ["low","high","max"],
-                  "is_reasoning": true,
-                  "is_tool_call": true,
+                  "is_reasoning_supported": true,
+                  "is_tools_supported": true,
                   "label": "GLM-5.3-FlashX",
                   "billing": "metered",
                   "knowledge_cutoff": null,
@@ -9942,7 +9928,7 @@
                   "name": "glm-5.3-flashx",
                   "context": 1000000,
                   "input_limit": null,
-                  "is_image_input": true,
+                  "is_vision_supported": true,
                   "family": "glm-flash",
                   "modalities":
                   {
@@ -9982,8 +9968,8 @@
                   "is_default": false,
                   "pricing_source": "catalog",
                   "reasoning_options": [],
-                  "is_reasoning": true,
-                  "is_tool_call": true,
+                  "is_reasoning_supported": true,
+                  "is_tools_supported": true,
                   "label": "GLM-5-Turbo",
                   "billing": "metered",
                   "knowledge_cutoff": null,
@@ -9992,7 +9978,7 @@
                   "name": "glm-5-turbo",
                   "context": 200000,
                   "input_limit": null,
-                  "is_image_input": false,
+                  "is_vision_supported": false,
                   "family": "glm",
                   "modalities":
                   {
@@ -10032,8 +10018,8 @@
                   "is_default": false,
                   "pricing_source": "catalog",
                   "reasoning_options": [],
-                  "is_reasoning": true,
-                  "is_tool_call": true,
+                  "is_reasoning_supported": true,
+                  "is_tools_supported": true,
                   "label": "GLM-5V-Turbo",
                   "billing": "metered",
                   "knowledge_cutoff": null,
@@ -10042,7 +10028,7 @@
                   "name": "glm-5v-turbo",
                   "context": 200000,
                   "input_limit": null,
-                  "is_image_input": true,
+                  "is_vision_supported": true,
                   "family": "glm",
                   "modalities":
                   {
@@ -10082,8 +10068,8 @@
                   "is_default": false,
                   "pricing_source": "catalog",
                   "reasoning_options": ["low","high","max"],
-                  "is_reasoning": true,
-                  "is_tool_call": true,
+                  "is_reasoning_supported": true,
+                  "is_tools_supported": true,
                   "label": "GLM-5.3",
                   "billing": "metered",
                   "knowledge_cutoff": null,
@@ -10092,7 +10078,7 @@
                   "name": "z-ai/glm-5.3",
                   "context": 1048576,
                   "input_limit": null,
-                  "is_image_input": false,
+                  "is_vision_supported": false,
                   "family": "glm",
                   "modalities":
                   {
@@ -10134,8 +10120,8 @@
                   "is_default": false,
                   "pricing_source": "catalog",
                   "reasoning_options": ["none","high","xhigh"],
-                  "is_reasoning": true,
-                  "is_tool_call": true,
+                  "is_reasoning_supported": true,
+                  "is_tools_supported": true,
                   "label": "DeepSeek V4 Pro",
                   "billing": "metered",
                   "knowledge_cutoff": "2025-05",
@@ -10144,7 +10130,7 @@
                   "name": "deepseek/deepseek-v4-pro",
                   "context": 1048576,
                   "input_limit": null,
-                  "is_image_input": false,
+                  "is_vision_supported": false,
                   "family": "deepseek-thinking",
                   "modalities":
                   {
@@ -10186,8 +10172,8 @@
                   "is_default": false,
                   "pricing_source": "catalog",
                   "reasoning_options": ["none","low","medium","high","xhigh","max"],
-                  "is_reasoning": true,
-                  "is_tool_call": true,
+                  "is_reasoning_supported": true,
+                  "is_tools_supported": true,
                   "label": "Claude Sonnet 5",
                   "billing": "metered",
                   "knowledge_cutoff": "2026-01-31",
@@ -10196,7 +10182,7 @@
                   "name": "anthropic/claude-sonnet-5",
                   "context": 1000000,
                   "input_limit": null,
-                  "is_image_input": true,
+                  "is_vision_supported": true,
                   "family": "claude-sonnet",
                   "modalities":
                   {
@@ -10239,8 +10225,8 @@
                   "is_default": false,
                   "pricing_source": "catalog",
                   "reasoning_options": ["low","medium","high","xhigh","max"],
-                  "is_reasoning": true,
-                  "is_tool_call": true,
+                  "is_reasoning_supported": true,
+                  "is_tools_supported": true,
                   "label": "GPT-6 Astra",
                   "billing": "metered",
                   "knowledge_cutoff": "2026-04-30",
@@ -10249,7 +10235,7 @@
                   "name": "openai/gpt-6-astra",
                   "context": 1050000,
                   "input_limit": 922000,
-                  "is_image_input": true,
+                  "is_vision_supported": true,
                   "family": "gpt-astra",
                   "modalities":
                   {
@@ -10292,8 +10278,8 @@
                   "is_default": false,
                   "pricing_source": "catalog",
                   "reasoning_options": ["low","medium","high"],
-                  "is_reasoning": true,
-                  "is_tool_call": true,
+                  "is_reasoning_supported": true,
+                  "is_tools_supported": true,
                   "label": "Gemini 3.8 Flash",
                   "billing": "metered",
                   "knowledge_cutoff": null,
@@ -10302,7 +10288,7 @@
                   "name": "google/gemini-3.8-flash",
                   "context": 1048576,
                   "input_limit": null,
-                  "is_image_input": true,
+                  "is_vision_supported": true,
                   "family": "gemini-flash",
                   "modalities":
                   {

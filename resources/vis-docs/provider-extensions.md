@@ -72,7 +72,7 @@ def credential() -> ProviderCredential | None:
 | `ProviderPreset` | `base_url`, `api_style`, `default_models`, `responses_path`, `llm_headers`, `extra_body`, `is_hidden`, JSON-only `extra` |
 | `ProviderCredential` | `token`, optional `api_url`, `api_style`, `responses_path`, `llm_headers`, `source` |
 | `ProviderStatus` | `is_authenticated`, `source`, display-only `extra` |
-| `ProviderModel` | `name`, `context`, `is_tool_calls_supported`, `is_vision_supported`, JSON-only `extra` |
+| `ProviderModel` | `name`, `context`, `is_tools_supported`, `is_vision_supported`, JSON-only `extra` |
 | `ProviderLimits` | `limits` (list of `ProviderLimit`), `rpm`, `tpm`, `note`, `error` |
 
 Configuration overrides the credential, which overrides the preset. Vis uses the header map
@@ -92,8 +92,8 @@ a warning, discards the whole `enrich_models_fn` list, and keeps the configured 
 | `False` | Text descriptions of the pictures. |
 | `None` | What the model catalog specifies. |
 
-Vis still reads `is_tool_call` and `is_image_input`. Use `is_tool_calls_supported` and
-`is_vision_supported` in new code.
+`ProviderModel` does not accept the older names `is_tool_calls_supported`, `is_tool_call` and
+`is_image_input`. Use `is_tools_supported` and `is_vision_supported`.
 
 A record's `repr` omits tokens and headers. Do not log credentials or add them to status metadata.
 Return `None` when a credential is missing, not a record with an empty token.
@@ -108,7 +108,7 @@ from blockether.vis.providers import ProviderModel
 ProviderModel(
     name="claude-haiku-5-5",
     context=1000000,
-    is_tool_calls_supported=True,
+    is_tools_supported=True,
     extra={"pricing": {"input": 0.11, "output": 0.55,
                        "input_over_100k": 0.55, "output_over_100k": 2.75}},
 )
