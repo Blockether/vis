@@ -101,7 +101,7 @@ impl Runtime {
         if self.team.popover.open {
             self.team
                 .popover
-                .reconcile(&self.background, now, self.dialogs.area.width);
+                .reconcile(&self.background, self.dialogs.area.width);
         }
     }
 
@@ -196,7 +196,7 @@ impl Runtime {
         agent_team::update(&mut self.team, AgentTeamMsg::ShowBackground { confirm });
         self.team
             .popover
-            .reconcile(&self.background, 0, self.dialogs.area.width);
+            .reconcile(&self.background, self.dialogs.area.width);
         Input {
             repaint: true,
             ..Input::default()

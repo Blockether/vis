@@ -196,7 +196,6 @@ fn render_scenario(scenario: Scenario, area: Rect, buffer: &mut Buffer, palette:
                     &mut state,
                     Msg::BackgroundChanged {
                         dock: &dock,
-                        now,
                         cols: area.width,
                     },
                 );
@@ -216,7 +215,6 @@ fn render_scenario(scenario: Scenario, area: Rect, buffer: &mut Buffer, palette:
                     &mut state,
                     Msg::BackgroundChanged {
                         dock: &dock,
-                        now,
                         cols: area.width,
                     },
                 );
@@ -411,7 +409,7 @@ fn task(n: usize) -> background::Task {
 }
 
 #[test]
-fn background_holds_ended_rows_and_dispatches_only_stoppable_tasks() {
+fn background_drops_ended_rows_and_opens_clicked_row() {
     let mut dock = Background {
         sid: SID.into(),
         rows: vec![task(1), task(2)],
@@ -420,33 +418,27 @@ fn background_holds_ended_rows_and_dispatches_only_stoppable_tasks() {
     let mut popup = background::Popover::default();
     let chords = Chords::default();
     popup.show(false);
-    popup.reconcile(&dock, 10_000, 110);
+    popup.reconcile(&dock, 110);
     let geometry = popup.measure(110, 28).unwrap();
     popup.input(Input::Down, &dock, Some(geometry), &chords);
     assert_eq!(popup.selected.as_deref(), Some("t1"));
     dock.rows = vec![task(2), task(3)];
-    popup.reconcile(&dock, 11_000, 110);
+    popup.reconcile(&dock, 110);
     assert_eq!(
-        popup
-            .held
-            .iter()
-            .map(|h| h.row.id.as_str())
-            .collect::<Vec<_>>(),
-        ["t3", "t2", "t1"]
+        popup.held.iter().map(|h| h.id.as_str()).collect::<Vec<_>>(),
+        ["t3", "t2"]
     );
-    assert_eq!(popup.held[2].ended_at, Some(11_000));
-    assert_eq!(popup.selected.as_deref(), Some("t1"));
-    let geometry = popup.measure(110, 28);
-    assert!(
-        popup
-            .input(Input::Stop, &dock, geometry, &chords)
-            .is_empty()
-    );
+    assert_eq!(popup.selected.as_deref(), Some("t3"));
+    let g = popup.measure(110, 28).unwrap();
+    let press = Input::Press {
+        x: g.left + 10,
+        y: g.top + 4,
+    };
     assert_eq!(
-        popup.input(Input::Open, &dock, geometry, &chords),
+        popup.input(press, &dock, Some(g), &chords),
         [Effect::OpenTaskLog {
             sid: SID.into(),
-            row: Box::new(task(1))
+            row: Box::new(task(2))
         }]
     );
     assert!(!popup.open);
@@ -463,7 +455,7 @@ fn background_confirms_stop_all_and_keeps_right_bottom_and_selection() {
     let mut popup = background::Popover::default();
     let chords = Chords::default();
     popup.show(false);
-    popup.reconcile(&dock, 100_000, 110);
+    popup.reconcile(&dock, 110);
     let geometry = popup.measure(110, 28).unwrap();
     assert_eq!(geometry.right, 108);
     assert_eq!(geometry.top + geometry.height - 1, 27);
@@ -489,9 +481,8 @@ fn background_confirms_stop_all_and_keeps_right_bottom_and_selection() {
         [Effect::StopAll { sid: SID.into() }]
     );
     dock.rows.clear();
-    popup.reconcile(&dock, 100_500, 110);
-    assert!(popup.measure(110, 28).unwrap().stop_all);
-    assert!(popup.measure(39, 28).is_none());
+    popup.reconcile(&dock, 110);
+    assert!(popup.measure(110, 28).is_none());
 }
 
 #[test]
@@ -506,7 +497,7 @@ fn background_opens_live_view_or_task_output_and_selects_on_pointer() {
     let mut popup = background::Popover::default();
     let chords = Chords::default();
     popup.show(false);
-    popup.reconcile(&dock, 10000, 110);
+    popup.reconcile(&dock, 110);
     let g = popup.measure(110, 28).unwrap();
     assert_eq!(
         popup.input(
