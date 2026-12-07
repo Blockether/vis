@@ -790,7 +790,7 @@ fn package_tool(desc: &Descriptor) -> Option<(ToolDefinition, String, String, pr
 }
 
 pub(super) fn bundle_resources(bundle: &Path) -> io::Result<PathBuf> {
-    env::var_os("VIS_GATEWAY_RESOURCES")
+    let path = env::var_os("VIS_GATEWAY_RESOURCES")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
             if bundle.join("vis-jail").is_dir() {
@@ -798,8 +798,16 @@ pub(super) fn bundle_resources(bundle: &Path) -> io::Result<PathBuf> {
             } else {
                 bundle.join("resources")
             }
-        })
-        .canonicalize()
+        });
+    path.canonicalize().map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!(
+                "Cannot find the gateway resources {}: {error}. Set VIS_GATEWAY_RESOURCES.",
+                path.display()
+            ),
+        )
+    })
 }
 
 /// Copy each version of the runtime `id` that the gateway bundle carries to

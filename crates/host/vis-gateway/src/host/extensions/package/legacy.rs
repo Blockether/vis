@@ -484,7 +484,9 @@ impl Scope<'_> {
                         ) {
                             error.to_string()
                         } else {
-                            "Could not verify the package. Review the source and receipt.".into()
+                            format!(
+                                "Could not verify the package ({error}). Review the source and receipt."
+                            )
                         };
                         Row {
                             name,

@@ -1,7 +1,10 @@
 //! Reconcile persisted package declarations. Preview does not fetch or prepare packages.
 
 use super::*;
-use std::{collections::BTreeMap, fmt::Write as _};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write as _,
+};
 use vis_config::Tier;
 
 type Declarations = BTreeMap<String, Value>;
@@ -152,7 +155,7 @@ impl Sync<'_> {
         destination: &Path,
         root: Option<&Path>,
         specs: &Declarations,
-    ) -> std::collections::BTreeSet<String> {
+    ) -> BTreeSet<String> {
         let entries = self
             .host
             .runtime
@@ -172,12 +175,19 @@ impl Sync<'_> {
         };
         let pending = legacy.pending();
         let rows = legacy.migrate_all(specs, &*self);
+        let active: BTreeSet<String> = installed(&self.store(destination))
+            .map(|rows| rows.into_iter().map(|(name, _)| name).collect())
+            .unwrap_or_default();
         for row in rows {
             let spec = specs.get(&row.name).filter(|spec| !is_glob(spec));
             if let (Some(spec), Some(reason)) =
                 (spec.filter(|_| row.status == "legacy"), &row.error)
             {
                 self.replace(scope, destination, &row.name, spec, reason);
+                continue;
+            }
+            if row.status == "legacy" && spec.is_none() && active.contains(&row.name) {
+                self.supersede(scope, destination, &row.name);
                 continue;
             }
             self.row(
@@ -189,6 +199,28 @@ impl Sync<'_> {
             );
         }
         pending
+    }
+
+    /// Move aside an old package that cannot migrate when the runtime store
+    /// already has a package of that name. The old folder is out of date.
+    fn supersede(&mut self, scope: &str, destination: &Path, name: &str) {
+        if self.dry {
+            self.row(scope, name, "would-retire-legacy", None, None);
+            return;
+        }
+        match legacy::retire(destination, name) {
+            Ok(path) => {
+                let note = format!(
+                    "The installed package replaces it. Moved the legacy extension to {}.",
+                    path.display()
+                );
+                self.row(scope, name, "retired-legacy", None, Some(&note));
+            }
+            Err(error) => {
+                let text = format!("Kept the legacy extension. Cannot move it: {error}");
+                self.row(scope, name, "legacy", None, Some(&text));
+            }
+        }
     }
 
     /// Replace an old package that cannot migrate with its declared package. The
@@ -244,7 +276,10 @@ impl Sync<'_> {
         version: Option<&str>,
         error: Option<&str>,
     ) {
-        self.count += usize::from(!matches!(status, "pruned" | "would-prune" | "legacy"));
+        self.count += usize::from(!matches!(
+            status,
+            "pruned" | "would-prune" | "legacy" | "retired-legacy" | "would-retire-legacy"
+        ));
         self.failed += usize::from(status == "failed");
         let _ = write!(self.out, "{scope}  {name}  {status}");
         if let Some(version) = version {

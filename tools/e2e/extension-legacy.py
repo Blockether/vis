@@ -3,7 +3,8 @@
 An old Vis release kept a package as `<extensions>/<name>/current`. When the project
 declares another source or pin, `extension sync` cannot migrate the old package. It must
 move the old folder to a hidden `.old-product` name, keep its files and install the
-declared package. The session then loads the declared package.
+declared package. The session then loads the declared package. An old folder that no
+declaration names moves aside when the runtime store has a package of its name.
 """
 
 import argparse
@@ -58,6 +59,15 @@ def check(host, args, workspace):
     assert (store / "current").readlink() == Path("1.1.0"), out
     again = sync("--trust")
     assert f"project  {NAME}  current  1.1.0" in again, again
+    # An old folder that no declaration names gives way to the installed package.
+    container.mkdir()
+    (container / "1.0.0").symlink_to(old)
+    (container / "current").symlink_to("1.0.0")
+    (workspace / "vis.yml").write_text("extensions: {}\n")
+    stale = sync("--trust")
+    assert f"project  {NAME}  retired-legacy" in stale, stale
+    assert (extensions / f".{NAME}.old-product-2" / "current").is_symlink(), stale
+    assert not container.exists(), stale
     sid = host.send("/v1/sessions", {"root": str(workspace), "runtime_id": runtime_id}, timeout=60)["id"]
     report = host.send("/v1/extensions/reload", {"scope": "session", "target_id": sid}, timeout=60)
     assert report["loaded"] == 1 and report["failed"] == 0, report
