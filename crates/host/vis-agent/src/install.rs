@@ -862,7 +862,7 @@ mod tests {
     #[test]
     fn replace_executable_waits_for_a_held_command() {
         use std::os::windows::fs::OpenOptionsExt;
-        let root = std::env::temp_dir().join(format!("vis-agent-replace-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("vis-agent-held-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         let (new, command) = (root.join("new.exe"), root.join("vis-agent.exe"));
