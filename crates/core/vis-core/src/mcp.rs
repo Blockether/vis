@@ -932,67 +932,38 @@ pub fn unknown() -> ApiError {
     fault(404, "mcp/not-found", "Unknown MCP server")
 }
 
-/// The saved `env` and `headers` names that a write keeps: `keep_env` and `keep_headers`.
-/// A client never gets the values, so an edit names the values that stay.
-pub fn kept_names(body: &Value) -> Result<[(&'static str, Vec<String>); 2], ApiError> {
-    let read = |key: &str| -> Result<Vec<String>, ApiError> {
-        let invalid = || {
-            fault(
-                400,
-                "mcp/invalid-server",
-                format!("{key} must be a list of names"),
-            )
-        };
-        let Some(value) = body.get(key).filter(|v| !v.is_null()) else {
-            return Ok(Vec::new());
-        };
-        value
-            .as_array()
-            .ok_or_else(invalid)?
-            .iter()
-            .map(|n| n.as_str().map(str::to_owned))
-            .collect::<Option<_>>()
-            .ok_or_else(invalid)
-    };
-    Ok([
-        ("env", read("keep_env")?),
-        ("headers", read("keep_headers")?),
-    ])
-}
-
-/// Copy the kept values of the saved server into the written server. A kept name that the
-/// saved server does not have is an error, so a write never stores an empty secret.
+/// Copy the saved values that `keep_env` and `keep_headers` name into the written server.
+/// A name that the saved server does not have is an error, so a write never stores an
+/// empty secret.
 pub fn keep_values(
     mut raw: Value,
+    body: &Value,
     previous: Option<&Value>,
-    keep: &[(&'static str, Vec<String>); 2],
 ) -> Result<Value, ApiError> {
-    for (key, names) in keep {
-        if names.is_empty() {
-            continue;
-        }
-        let saved = previous
-            .and_then(|p| p.get(*key))
-            .and_then(Value::as_object);
-        let object = raw
-            .as_object_mut()
-            .ok_or_else(|| fault(400, "mcp/invalid-server", "MCP server must be an object"))?;
-        let entry = object.entry(*key).or_insert_with(|| json!({}));
-        if !entry.is_object() {
-            *entry = json!({});
-        }
-        let Some(target) = entry.as_object_mut() else {
+    for (keep, key) in [("keep_env", "env"), ("keep_headers", "headers")] {
+        let Some(names) = body.get(keep).filter(|v| !v.is_null()) else {
             continue;
         };
-        for name in names {
-            let value = saved.and_then(|m| m.get(name)).ok_or_else(|| {
-                fault(
-                    400,
-                    "mcp/invalid-server",
-                    format!("The saved server has no {key} value named {name}"),
-                )
-            })?;
-            target.insert(name.clone(), value.clone());
+        let invalid = |m: String| fault(400, "mcp/invalid-server", m);
+        let saved = previous.and_then(|p| p.get(key));
+        let map = raw
+            .as_object_mut()
+            .ok_or_else(|| invalid("MCP server must be an object".into()))?;
+        let entry = map.entry(key).or_insert_with(|| json!({}));
+        let target = entry
+            .as_object_mut()
+            .ok_or_else(|| invalid(format!("{key} must be an object")))?;
+        for name in names
+            .as_array()
+            .ok_or_else(|| invalid(format!("{keep} must be a list of names")))?
+        {
+            let (name, value) = name
+                .as_str()
+                .and_then(|n| Some((n, saved?.get(n)?)))
+                .ok_or_else(|| {
+                    invalid(format!("The saved server has no {key} value named {name}"))
+                })?;
+            target.insert(name.to_owned(), value.clone());
         }
     }
     Ok(raw)
