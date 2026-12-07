@@ -331,7 +331,7 @@
       "vis-golden": 1,
       "vis-guest-native": 2,
       "vis-inference-ffi": 3,
-      "xtask": 3
+      "xtask": 4
     },
     "clippy::print_stdout": {
       "vis-gateway": 2,
