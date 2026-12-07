@@ -689,6 +689,58 @@ fn a_fleet_title_does_not_hide_the_next_session_frames() {
 }
 
 #[test]
+fn a_late_saved_reply_keeps_its_place_before_newer_turns() {
+    let mut app = open();
+    push(
+        &mut app,
+        json!({"type":"turn.started", "turn_id":"t1", "position":1}),
+        10,
+    );
+    let update = push(
+        &mut app,
+        json!({"type":"turn.completed", "turn_id":"t1", "position":1,
+               "content":[{"type":"prose", "markdown":"First"}]}),
+        12,
+    );
+    // The queue drains at once: the next turn starts and ends before the saved read of t1.
+    push(
+        &mut app,
+        json!({"type":"turn.started", "turn_id":"t2", "position":2}),
+        13,
+    );
+    let order = |app: &App| -> Vec<String> {
+        session(app)
+            .transcript_turns()
+            .iter()
+            .filter_map(|t| t.id.clone())
+            .collect()
+    };
+    assert_eq!(order(&app), ["t1", "t2"]);
+    let second = push(
+        &mut app,
+        json!({"type":"turn.completed", "turn_id":"t2", "position":2,
+               "content":[{"type":"prose", "markdown":"Second"}]}),
+        14,
+    );
+    reply(
+        &mut app,
+        request(&second),
+        Ok(json!({"turn_id":"t2", "position":2, "status":"completed",
+                  "content":[{"type":"prose", "markdown":"Second"}]})),
+        15,
+    );
+    assert_eq!(order(&app), ["t1", "t2"]);
+    reply(
+        &mut app,
+        request(&update),
+        Ok(json!({"turn_id":"t1", "position":1, "status":"completed",
+                  "content":[{"type":"prose", "markdown":"First"}]})),
+        16,
+    );
+    assert_eq!(order(&app), ["t1", "t2"]);
+}
+
+#[test]
 fn terminal_uses_exact_correlation_and_does_not_clear_new_editor_text() {
     let mut app = open();
     draft(&mut app, "local request");
