@@ -304,7 +304,8 @@ impl Installed {
             && (input.client_extensions.is_some()
                 || package.descriptor().discovery.is_some()
                     && input.model.is_none()
-                    && input.model_pref.is_none())
+                    && input.model_pref.is_none()
+                    && default_needs_extensions(config.providers().default_provider.as_deref()))
         {
             let (installed, extensions, _) = super::extensions::Installed::load_report(
                 self.home.clone(),
@@ -1771,6 +1772,13 @@ pub(super) fn host_roots(state: &Path) -> io::Result<(PathBuf, PathBuf)> {
     Ok((state, home))
 }
 
+/// Whether a new session must start its extension workers to find its default model.
+/// Each worker start costs about one second. A built-in default provider never comes
+/// from an extension, so the session keeps the router default without them.
+fn default_needs_extensions(default_provider: Option<&str>) -> bool {
+    default_provider.is_none_or(|id| vis_providers::presets::preset(id).is_none())
+}
+
 pub(super) fn filesystem_policy(
     state: &Path,
     home: &Path,
@@ -1999,6 +2007,16 @@ impl vis_tools_native::Environment for ShellEnv {
 #[cfg(test)]
 mod file_gate_tests {
     use super::*;
+
+    #[test]
+    fn session_create_starts_extension_workers_only_for_an_extension_default() {
+        // A built-in default provider: the workers cannot change the default model.
+        assert!(!default_needs_extensions(Some("anthropic-coding-plan")));
+        assert!(!default_needs_extensions(Some("openai-codex")));
+        // No default, or a provider that only an extension can declare.
+        assert!(default_needs_extensions(None));
+        assert!(default_needs_extensions(Some("restore-proof")));
+    }
 
     #[test]
     fn prompt_sections_require_bounded_text_fields() {
