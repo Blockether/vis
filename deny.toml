@@ -39,6 +39,29 @@ allow = [
 ]
 confidence-threshold = 0.9
 
+# The terminal client (vis-tui) decodes recorded audio with symphonia. MPL-2.0 is a
+# file-level license: the crates come unmodified from crates.io, and the gateway
+# binaries do not link them.
+[[licenses.exceptions]]
+allow = ["MPL-2.0"]
+crate = "symphonia"
+
+[[licenses.exceptions]]
+allow = ["MPL-2.0"]
+crate = "symphonia-core"
+
+[[licenses.exceptions]]
+allow = ["MPL-2.0"]
+crate = "symphonia-codec-pcm"
+
+[[licenses.exceptions]]
+allow = ["MPL-2.0"]
+crate = "symphonia-format-riff"
+
+[[licenses.exceptions]]
+allow = ["MPL-2.0"]
+crate = "symphonia-metadata"
+
 [licenses.private]
 ignore = true
 

@@ -46,8 +46,31 @@ pub(crate) const LINTS: &[&str] = &[
 ];
 
 /// Each run is one feature set. The diagnostics of all runs are merged.
+/// The terminal client crates have their own lint set (`apps/vis-tui/AGENTS.md`).
 const RUNS: &[&[&str]] = &[
-    &["--workspace", "--lib", "--bins"],
+    &[
+        "--workspace",
+        "--exclude",
+        "vis-tui",
+        "--exclude",
+        "tuidiff",
+        "--exclude",
+        "vis-tui-wire",
+        "--exclude",
+        "vis-tui-grid",
+        "--exclude",
+        "vis-tui-text",
+        "--exclude",
+        "vis-tui-width",
+        "--exclude",
+        "vis-tui-syntax",
+        "--exclude",
+        "vis-tui-mermaid",
+        "--exclude",
+        "vis-tui-theme",
+        "--lib",
+        "--bins",
+    ],
     &["-p", "vis-gateway", "--lib", "--bins", "--features", "full"],
 ];
 

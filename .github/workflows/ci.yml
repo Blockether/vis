@@ -90,10 +90,8 @@ jobs:
       - name: Isolate terminal state
         run: |
           vis_home="$(mktemp -d "$RUNNER_TEMP/vis-tui.XXXXXX")"
-          {
-            echo "VIS_HOME=$vis_home"
-            echo "TUIDIFF_WORKSPACE=$vis_home/project"
-          } >> "$GITHUB_ENV"
+          # The recorded worlds name /tmp/tuidiff-slice/project as the workspace.
+          echo "VIS_HOME=$vis_home" >> "$GITHUB_ENV"
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev cmake

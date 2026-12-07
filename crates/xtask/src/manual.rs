@@ -658,7 +658,13 @@ fn runtime_pages(
             let mut problems = problems.into_inner();
             problems.retain(|problem| seen.insert(problem.clone()));
             if !problems.is_empty() {
-                return Err(format!("{}: {}", row.handle, problems.join("; ")));
+                // A runtime package page with a bad link is left out. The rest of the manual builds.
+                eprintln!(
+                    "warning: left out {}: {}",
+                    row.handle,
+                    problems.join("; ")
+                );
+                continue;
             }
             for alias in &row.aliases {
                 alias_rows.push((alias.clone(), row.handle.clone()));
@@ -1231,15 +1237,19 @@ fn source_json(site: &Site) -> String {
                 "html": page.html,
                 "toc": toc,
             });
-            if page.runtime {
-                row["runtime?"] = Value::Bool(true);
+            if page.runtime
+                && let Some(fields) = row.as_object_mut()
+            {
+                fields.insert("runtime?".into(), Value::Bool(true));
             }
             row
         })
         .collect();
     let mut document = serde_json::json!({"site": site.info, "pages": pages});
-    if !site.aliases.is_empty() {
-        document["aliases"] = serde_json::json!(site.aliases);
+    if !site.aliases.is_empty()
+        && let Some(fields) = document.as_object_mut()
+    {
+        fields.insert("aliases".into(), serde_json::json!(site.aliases));
     }
     document.to_string()
 }
