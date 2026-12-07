@@ -818,6 +818,54 @@ fn wait_reply_step(root: &Path, step: u32) -> Result<()> {
     Ok(())
 }
 
+/// The answer of `GET /v1/sessions/:sid/vc` for a world that did not record the route. It
+/// takes the git facts of the recorded workspace. A workspace without git gives `kind: none`.
+fn recorded_vc(workspace: &serde_json::Value) -> serde_json::Value {
+    let git = &workspace["git"];
+    let mut vc =
+        serde_json::json!({"kind": "none", "computed_at": 1, "stale": false, "computing": false});
+    if git["is_workspace"] == true {
+        vc["kind"] = "git".into();
+        for key in [
+            "repo",
+            "branch",
+            "modified",
+            "created",
+            "deleted",
+            "is_upstream",
+            "ahead",
+            "behind",
+        ] {
+            if !git[key].is_null() {
+                vc[key] = git[key].clone();
+            }
+        }
+    }
+    vc
+}
+
+/// The vc answer for a world that did not record `GET /v1/sessions/:sid/vc`. Older worlds
+/// recorded no such route, and a session without a recorded workspace has no git.
+fn vc_answer(key: &Key, workspaces: &HashMap<String, serde_json::Value>) -> Option<Captured> {
+    let session = key
+        .path
+        .strip_suffix("/vc")
+        .filter(|session| key.method == "GET" && session.starts_with("/v1/sessions/"))?;
+    let vc = recorded_vc(workspaces.get(session).unwrap_or(&serde_json::Value::Null));
+    Some(Captured {
+        reply: Reply {
+            status: 200,
+            headers: vec![("content-type".into(), "application/json".into())],
+            body: Body::Http {
+                data: vc.to_string().into_bytes().into(),
+            },
+        },
+        trigger: None,
+        after_step: None,
+        retry_key: None,
+    })
+}
+
 pub fn replay(port: u16, path: &Path, timing: bool, workspace: Option<&str>) -> Result<()> {
     let World { exchanges, .. } = fs::read_to_string(path)
         .map_err(anyhow::Error::from)
@@ -886,6 +934,7 @@ pub fn replay(port: u16, path: &Path, timing: bool, workspace: Option<&str>) -> 
                 .map_err(|_| anyhow::anyhow!("replay lock failed"))?
                 .get_mut(&key)
                 .and_then(|item| item.next(&key.method, gates.as_deref()))
+                .or_else(|| vc_answer(&key, &workspaces))
                 .with_context(|| format!("not recorded: {} {}", key.method, key.path))?;
             if let Some(step) = after_step {
                 wait_reply_step(gates.as_deref().context("missing TUIDIFF_GATE_DIR")?, step)?;
@@ -939,6 +988,51 @@ fn canonical(value: serde_json::Value) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_world_without_vc_answers_from_the_recorded_workspace_or_with_no_git() {
+        let fixtures: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../../contract/fixtures/gateway-answers.json"
+        ))
+        .unwrap();
+        let fixture = fixtures
+            .as_object()
+            .unwrap()
+            .values()
+            .find_map(|answers| answers.get("GET /v1/sessions/:sid/vc"))
+            .expect("contract vc fixture")
+            .clone();
+        let mut git = fixture.clone();
+        git["is_workspace"] = true.into();
+        let mut expected = fixture.clone();
+        expected["computed_at"] = 1.into();
+        assert_eq!(recorded_vc(&serde_json::json!({"git": git})), expected);
+
+        let none = recorded_vc(&serde_json::json!({"git": {"is_workspace": false}}));
+        for key in none.as_object().unwrap().keys() {
+            assert!(fixture.get(key).is_some(), "{key} is not in the contract");
+        }
+        assert_eq!(none["kind"], "none");
+
+        let key = |path: &str| Key {
+            method: "GET".into(),
+            path: path.into(),
+            query: Vec::new(),
+            body: Bytes::Empty,
+            validators: Vec::new(),
+        };
+        let workspaces =
+            HashMap::from([("/v1/sessions/a".to_owned(), serde_json::json!({"git": git}))]);
+        let answer = |path: &str| {
+            let Body::Http { data } = vc_answer(&key(path), &workspaces)?.reply.body else {
+                return None;
+            };
+            serde_json::from_slice::<serde_json::Value>(data.as_slice()).ok()
+        };
+        assert_eq!(answer("/v1/sessions/a/vc"), Some(expected));
+        assert_eq!(answer("/v1/sessions/b/vc"), Some(none));
+        assert_eq!(answer("/v1/sessions/b/vc/branches"), None);
+    }
 
     #[test]
     fn replay_uses_the_live_workspace_for_the_recorded_project_root() {
