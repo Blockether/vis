@@ -615,6 +615,42 @@ mod tests {
         );
     }
 
+    // iTerm2 3.6 "Save to Temp File and Paste Path" writes the clipboard image to
+    // `$TMPDIR/<id>/pasted-image-<yyyyMMdd-HHmmss>-<uuid>.png` and pastes that path,
+    // shell-escaped or quoted. The pasted path must attach the image.
+    #[tokio::test]
+    async fn iterm_temp_file_image_paste_attaches_the_image() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("8C1F3A2B 4D5E-0000");
+        std::fs::create_dir(&folder).unwrap();
+        let file =
+            folder.join("pasted-image-20261207-231407-9E5C2D1A-77B4-4C3E-9F00-1A2B3C4D5E6F.png");
+        image::DynamicImage::new_rgba8(4, 3)
+            .save_with_format(&file, image::ImageFormat::Png)
+            .unwrap();
+        let path = file.display().to_string();
+        let mut paste = PasteIntake {
+            capabilities: Capability::from_wire(
+                &json!({"max_files":1,"max_file_bytes":1024,"media_types":["image/png"]}),
+            ),
+        };
+        for text in [
+            path.replace(' ', "\\ "),
+            format!("'{path}'"),
+            format!("\"{path}\""),
+        ] {
+            let admission = paste.admit(None, &text, &[]).await.unwrap();
+            assert!(
+                admission.rejected.is_empty(),
+                "{text}: {:?}",
+                admission.rejected
+            );
+            assert_eq!(admission.added[0].media_type, "image/png", "{text}");
+            assert_eq!(admission.added[0].dimensions, Some((4, 3)), "{text}");
+            assert!(admission.added[0].inline_payload().unwrap()["base64"].is_string());
+        }
+    }
+
     #[test]
     fn text_paste_and_submit_flow_through_the_active_session() {
         let mut prompt = Prompt {
