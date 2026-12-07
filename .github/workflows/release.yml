@@ -64,8 +64,9 @@ jobs:
           } >> "$GITHUB_ENV"
           echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
       # The glibc 2.35 container has python3 from apt. The setup-python build needs glibc 2.38.
+      # The local Mac has its own python3, and setup-python cannot write /Users/runner there.
       - uses: actions/setup-python@v6
-        if: matrix.image == null
+        if: matrix.image == null && runner.environment != 'self-hosted'
         with:
           python-version: '3.12'
       # On the local Mac, CARGO_HOME is the shared home of the user. Its registry
