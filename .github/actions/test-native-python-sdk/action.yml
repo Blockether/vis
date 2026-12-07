@@ -12,6 +12,12 @@ runs:
       run: |
         uv venv --clear --python 3.12 "$RUNNER_TEMP/vis-native-sdk-venv"
         uv pip install --python "$RUNNER_TEMP/vis-native-sdk-venv/bin/python" pytest "$(bin/sdk-source)"
+    # The earlier native suite can leave processes that slow these tests. Record them.
+    - name: Record the load before the SDK tests
+      shell: bash
+      run: |
+        uptime
+        ps -eo pid,ppid,etimes,pcpu,rss,args --sort=-pcpu | head -25 | cut -c1-240
     - name: Exercise native HTTP and stdio outside the checkout
       shell: bash
       run: |
@@ -26,6 +32,19 @@ runs:
                'VIS_TEST_LOCAL_COMMAND': shlex.join([str(binary)])}
         env.pop('VIS_PYTHON_NATIVE_PATH', None)  # exercise the bundled worker, not an override
         subprocess.run([sys.executable, '-m', 'pytest', str(sdk / 'tests/test_engine.py'),
-                        str(sdk / 'tests/test_local.py'), '-q'],
+                        str(sdk / 'tests/test_local.py'), '-q', '--durations=15',
+                        '--basetemp', os.path.join(os.environ['RUNNER_TEMP'], 'vis-native-sdk-tmp')],
                        cwd=os.environ['RUNNER_TEMP'], env=env, check=True)
         PY
+    # Keep the engine logs of a failed test. The basetemp holds each test home.
+    - name: Upload the SDK test engine logs
+      if: failure()
+      uses: actions/upload-artifact@v7
+      continue-on-error: true
+      with:
+        name: native-sdk-test-logs-${{ runner.os }}-${{ runner.arch }}
+        path: |
+          ${{ runner.temp }}/vis-native-sdk-tmp/**/*.log
+          ${{ runner.temp }}/vis-native-sdk-tmp/**/*.jsonl
+        if-no-files-found: ignore
+        retention-days: 14
