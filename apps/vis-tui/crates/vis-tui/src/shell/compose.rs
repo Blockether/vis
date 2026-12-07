@@ -32,6 +32,8 @@ impl PasteIntake {
         }
         let source = if text.is_empty() {
             Source::Image(crate::media::clipboard_png().await?)
+        } else if let Some(bytes) = attachments::pasted_png(text) {
+            Source::Image(bytes)
         } else {
             let text = text.to_owned();
             Source::Files(
@@ -578,6 +580,39 @@ mod tests {
         assert!(item.path.is_none());
         assert_eq!(item.dimensions, Some((4, 3)));
         assert!(item.inline_payload().unwrap()["base64"].is_string());
+    }
+
+    // iTerm2 3.6 asks how to paste a clipboard image. Its Base64 choice must attach the
+    // image, not put the encoded text in the prompt.
+    #[tokio::test]
+    async fn iterm_base64_image_paste_attaches_the_image() {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgba8(4, 3)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let encoded = STANDARD.encode(png.get_ref());
+        let mut paste = PasteIntake {
+            capabilities: Capability::from_wire(
+                &json!({"max_files":1,"max_file_bytes":1024,"media_types":["image/png"]}),
+            ),
+        };
+        for text in [
+            encoded.clone(),
+            format!("{}\n{}\n", &encoded[..20], &encoded[20..]),
+            format!("data:image/png;base64,{encoded}"),
+        ] {
+            let admission = paste.admit(None, &text, &[]).await.unwrap();
+            assert!(admission.rejected.is_empty(), "{:?}", admission.rejected);
+            assert_eq!(admission.added[0].media_type, "image/png");
+            assert_eq!(admission.added[0].dimensions, Some((4, 3)));
+        }
+        assert!(
+            paste
+                .admit(None, "iVBORw0KGgo is a word", &[])
+                .await
+                .is_none()
+        );
     }
 
     #[test]

@@ -556,6 +556,22 @@ pub fn dropped_files(text: &str, workspace: &Path, home: &Path) -> Option<Vec<Pa
         .collect()
 }
 
+/// A PNG pasted as Base64 text. iTerm2 3.6 asks how to paste a clipboard image, and its
+/// "Paste Base64-Encoded Contents" choice sends the image this way.
+pub fn pasted_png(text: &str) -> Option<Vec<u8>> {
+    let text = text.trim();
+    let text = text.strip_prefix("data:image/png;base64,").unwrap_or(text);
+    // The Base64 of the PNG signature. Other text does not start with it.
+    if !text.starts_with("iVBORw0KGgo") {
+        return None;
+    }
+    let compact: String = text.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+    STANDARD
+        .decode(compact)
+        .ok()
+        .filter(|bytes| bytes.starts_with(b"\x89PNG\r\n\x1a\n"))
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PickerItem {
     pub id: PathBuf,
