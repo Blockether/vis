@@ -20,5 +20,5 @@ snap queue-mark
 keys Up Down 1
 sleep 250
 keys Esc
-wait-text "edit (C-x q e)" 5000
+wait-text "C-x q e edit" 5000
 snap queue-blur
