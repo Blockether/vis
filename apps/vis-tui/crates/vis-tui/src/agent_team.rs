@@ -93,7 +93,6 @@ pub enum AgentTeamMsg<'a> {
     },
     BackgroundChanged {
         dock: &'a Background,
-        now: i64,
         cols: u16,
     },
     BackgroundInput {
@@ -149,9 +148,7 @@ pub fn update(state: &mut AgentTeamState, msg: AgentTeamMsg<'_>) -> Vec<Effect> 
             dock::Action::Scroll => (),
         },
         AgentTeamMsg::ShowBackground { confirm } => state.popover.show(confirm),
-        AgentTeamMsg::BackgroundChanged { dock, now, cols } => {
-            state.popover.reconcile(dock, now, cols)
-        }
+        AgentTeamMsg::BackgroundChanged { dock, cols } => state.popover.reconcile(dock, cols),
         AgentTeamMsg::BackgroundInput {
             key,
             dock,

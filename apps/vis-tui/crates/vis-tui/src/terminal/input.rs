@@ -853,7 +853,8 @@ impl Input {
             Some(InputEvent::Terminal(Event::Key(_) | Event::Paste(_)))
         )
     }
-    pub fn prepend(&mut self, queued: VecDeque<InputEvent>) {
+    pub fn prepend(&mut self, mut queued: VecDeque<InputEvent>) {
+        queued.append(&mut self.1);
         self.1 = queued;
     }
     pub async fn next(&mut self) -> io::Result<Option<InputEvent>> {

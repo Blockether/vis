@@ -145,6 +145,8 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
     let (reply_out, mut feature_replies) = mpsc::channel(16);
     let explicit_or_recent = opts.session_id.is_some() || opts.continue_recent;
     let mut resume_picker = !explicit_or_recent && opts.resume;
+    // Text typed before the requested session opens goes to that session.
+    let mut startup_input = terminal::StartupInput::new(explicit_or_recent);
     let auto_create = !explicit_or_recent;
     let force_create = resume_picker || opts.launch.requires_fresh_session();
     let (stop, shutdown) = oneshot::channel();
@@ -185,6 +187,9 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
             let mut inputs = Vec::new();
             let mut repaint = false;
             let mut sync_theme = false;
+            if startup_input.holding() {
+                startup_input.release(app.active_session().is_some() || app.startup_failed(), &mut input);
+            }
             let sid = app.active_session().map(|session| session.id.as_str());
             let scrolling = sid.and_then(|id| runtime.transcript.get(id)).is_some_and(|state| state.scroll.animating(state.bottom()));
             let now = clock_ms();
@@ -318,7 +323,14 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                 },
                 event = input.next() => {
                     runtime.sample_clock(clock_ms());
-                    match event?.map(|event| match event {
+                    let event = match event? {
+                        Some(terminal::InputEvent::Terminal(event)) => match startup_input.hold(event) {
+                            Some(event) => Some(terminal::InputEvent::Terminal(event)),
+                            None => continue,
+                        },
+                        event => event,
+                    };
+                    match event.map(|event| match event {
                     terminal::InputEvent::Terminal(event) if !runtime.dialogs.top().is_some_and(|modal| modal.id == vis_tui::navigator::modal::BROWSER_ID) => (terminal::InputEvent::Terminal(terminal::normalize_abort(event)), 1),
                     terminal::InputEvent::Wheel(mouse, count) => (terminal::InputEvent::Terminal(Event::Mouse(mouse)), count),
                     event => (event, 1),

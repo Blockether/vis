@@ -341,6 +341,59 @@ pub async fn probe_theme(
     Ok(report)
 }
 
+/// Keys and pastes that arrive before the requested session opens.
+///
+/// With `--session-id` or `--continue`, the first screen has no composer until the
+/// gateway opens the session. Text typed in that time belongs to that session, so
+/// it waits here. Ctrl+C and Escape still work at once, so a slow or failed
+/// gateway can always be left.
+#[derive(Default)]
+pub struct StartupInput(Option<std::collections::VecDeque<InputEvent>>);
+
+impl StartupInput {
+    const LIMIT: usize = 4096;
+
+    /// Hold input only when the startup opens one known session.
+    pub fn new(opens_session: bool) -> Self {
+        Self(opens_session.then(std::collections::VecDeque::new))
+    }
+
+    /// Keep `event` for later and return `None`, or give it back to use now.
+    pub fn hold(&mut self, event: crossterm::event::Event) -> Option<crossterm::event::Event> {
+        use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
+        let Some(held) = self.0.as_mut() else {
+            return Some(event);
+        };
+        let keep = match &event {
+            Event::Paste(_) => true,
+            Event::Key(key) => {
+                key.kind != KeyEventKind::Release
+                    && key.code != KeyCode::Esc
+                    && !(key.modifiers.contains(KeyModifiers::CONTROL)
+                        && matches!(key.code, KeyCode::Char('c' | 'C')))
+            }
+            _ => false,
+        };
+        if !keep || held.len() >= Self::LIMIT {
+            return Some(event);
+        }
+        held.push_back(InputEvent::Terminal(event));
+        None
+    }
+
+    /// Stop holding when the session opened or the startup failed. Then give the
+    /// held input to `input` in the order it was typed.
+    pub fn release(&mut self, ready: bool, input: &mut Input) {
+        if ready && let Some(held) = self.0.take() {
+            input.prepend(held);
+        }
+    }
+
+    pub fn holding(&self) -> bool {
+        self.0.is_some()
+    }
+}
+
 pub fn set_report_mode(terminal: &mut Tui, auto: bool) -> io::Result<()> {
     let bytes = if auto {
         system::ENABLE_REPORTS
@@ -395,6 +448,31 @@ mod tests {
                 height: 20
             })
         );
+    }
+
+    #[test]
+    fn startup_input_holds_text_until_the_session_opens() {
+        let key = |code, modifiers| Event::Key(KeyEvent::new(code, modifiers));
+        let mut startup = StartupInput::new(true);
+        assert!(
+            startup
+                .hold(key(KeyCode::Char('h'), KeyModifiers::NONE))
+                .is_none()
+        );
+        assert!(startup.hold(Event::Paste("i".into())).is_none());
+        assert!(
+            startup
+                .hold(key(KeyCode::Enter, KeyModifiers::NONE))
+                .is_none()
+        );
+        let stop = key(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert_eq!(startup.hold(stop.clone()), Some(stop));
+        let escape = key(KeyCode::Esc, KeyModifiers::NONE);
+        assert_eq!(startup.hold(escape.clone()), Some(escape));
+        assert!(startup.holding());
+        let mut open = StartupInput::new(false);
+        let typed = key(KeyCode::Char('x'), KeyModifiers::NONE);
+        assert_eq!(open.hold(typed.clone()), Some(typed));
     }
 
     #[test]

@@ -105,39 +105,19 @@ impl Background {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Held {
-    pub row: Task,
-    pub ended_at: Option<i64>,
-}
-
-pub fn hold(held: &[Held], running: &[Task], now: i64) -> Vec<Held> {
-    let known: HashSet<_> = held.iter().map(|h| &h.row.id).collect();
-    let mut added: Vec<_> = running
+/// Keep the shown order of running tasks, put new tasks first and drop ended tasks.
+pub fn hold(held: &[Task], running: &[Task]) -> Vec<Task> {
+    let known: HashSet<_> = held.iter().map(|h| &h.id).collect();
+    let mut out: Vec<_> = running
         .iter()
         .filter(|row| !known.contains(&row.id))
+        .cloned()
         .collect();
-    added.sort_by_key(|row| std::cmp::Reverse(row.started_at.unwrap_or(i64::MAX)));
-    let mut out: Vec<_> = added
-        .into_iter()
-        .map(|row| Held {
-            row: row.clone(),
-            ended_at: None,
-        })
-        .collect();
-    out.extend(held.iter().map(|h| {
-        if let Some(row) = running.iter().find(|row| row.id == h.row.id) {
-            Held {
-                row: row.clone(),
-                ended_at: None,
-            }
-        } else {
-            Held {
-                row: h.row.clone(),
-                ended_at: h.ended_at.or(Some(now)),
-            }
-        }
-    }));
+    out.sort_by_key(|row| std::cmp::Reverse(row.started_at.unwrap_or(i64::MAX)));
+    out.extend(
+        held.iter()
+            .filter_map(|h| running.iter().find(|row| row.id == h.id).cloned()),
+    );
     out
 }
 
@@ -156,7 +136,7 @@ pub enum Input {
 
 #[derive(Clone, Debug, Default)]
 pub struct Popover {
-    pub held: Vec<Held>,
+    pub held: Vec<Task>,
     pub selected: Option<String>,
     pub confirm: bool,
     pub open: bool,
@@ -208,19 +188,19 @@ impl Popover {
         };
     }
 
-    pub fn reconcile(&mut self, dock: &Background, now: i64, cols: u16) {
+    pub fn reconcile(&mut self, dock: &Background, cols: u16) {
         if !self.open || cols < 40 {
             return;
         }
         self.owner.clone_from(&dock.sid);
-        self.held = hold(&self.held, &dock.rows, now);
+        self.held = hold(&self.held, &dock.rows);
         self.stop_all |= self.confirm || dock.rows.len() > 1;
         if !self
             .held
             .iter()
-            .any(|h| self.selected.as_ref() == Some(&h.row.id))
+            .any(|h| self.selected.as_ref() == Some(&h.id))
         {
-            self.selected = self.held.first().map(|h| h.row.id.clone());
+            self.selected = self.held.first().map(|h| h.id.clone());
         }
     }
 
@@ -255,7 +235,7 @@ impl Popover {
         let index = self
             .held
             .iter()
-            .position(|h| self.selected.as_ref() == Some(&h.row.id))
+            .position(|h| self.selected.as_ref() == Some(&h.id))
             .unwrap_or(0);
         let first = index.saturating_sub(count - 1).min(total - count);
         let right = cols - 2;
@@ -305,10 +285,12 @@ impl Popover {
                     {
                         self.confirm = !dock.idle();
                     } else if let Some(i) = (g.first..g.first + g.count).find(|&i| g.row(i) == y) {
-                        self.selected = Some(self.held[i].row.id.clone());
-                        if (g.stop_x()..=g.stop_x() + 4).contains(&x) {
-                            return self.stop(i, dock);
-                        }
+                        self.selected = Some(self.held[i].id.clone());
+                        return if (g.stop_x()..=g.stop_x() + 4).contains(&x) {
+                            self.stop(i, dock)
+                        } else {
+                            self.open(i, dock)
+                        };
                     }
                 }
             }
@@ -324,38 +306,39 @@ impl Popover {
             Input::Up | Input::Down => {
                 let size = self.held.len();
                 let i = (g.index + if key == Input::Up { size - 1 } else { 1 }) % size;
-                self.selected = Some(self.held[i].row.id.clone());
+                self.selected = Some(self.held[i].id.clone());
             }
             Input::Stop => return self.stop(g.index, dock),
-            Input::Open => {
-                let held = &self.held[g.index];
-                let view = held
-                    .row
-                    .view_ids
-                    .iter()
-                    .find(|id| held.ended_at.is_none() && dock.live_view_ids.contains(*id));
-                let effect = view.map_or_else(
-                    || Effect::OpenTaskLog {
-                        sid: self.owner.clone(),
-                        row: Box::new(held.row.clone()),
-                    },
-                    |id| Effect::OpenView { id: id.clone() },
-                );
-                self.close();
-                return vec![effect];
-            }
+            Input::Open => return self.open(g.index, dock),
         }
         Vec::new()
     }
 
+    fn open(&mut self, i: usize, dock: &Background) -> Vec<Effect> {
+        let row = &self.held[i];
+        let view = row
+            .view_ids
+            .iter()
+            .find(|id| dock.live_view_ids.contains(*id));
+        let effect = view.map_or_else(
+            || Effect::OpenTaskLog {
+                sid: self.owner.clone(),
+                row: Box::new(row.clone()),
+            },
+            |id| Effect::OpenView { id: id.clone() },
+        );
+        self.close();
+        vec![effect]
+    }
+
     fn stop(&self, i: usize, dock: &Background) -> Vec<Effect> {
         let row = &self.held[i];
-        if row.ended_at.is_some() || dock.cancelling(&row.row) {
+        if dock.cancelling(row) {
             return Vec::new();
         }
         vec![Effect::CancelTask {
             sid: self.owner.clone(),
-            id: row.row.id.clone(),
+            id: row.id.clone(),
         }]
     }
 }
@@ -431,13 +414,13 @@ pub fn render(
         } else {
             bg
         };
-        let row = ink(if h.ended_at.is_some() { hint } else { fg }, bg);
+        let row = ink(fg, bg);
         p.fill(g.left + 1, y, inner, 1, row);
-        p.text(g.left + 2, y, &h.row.kind.to_uppercase(), ink(hint, bg));
+        p.text(g.left + 2, y, &h.kind.to_uppercase(), ink(hint, bg));
         for x in g.rules() {
             p.text(x, y, "│", ink(border, bg));
         }
-        let text = ellipsize(h.row.label(), (g.right - g.left - 33).max(1) as usize);
+        let text = ellipsize(h.label(), (g.right - g.left - 33).max(1) as usize);
         p.text(
             g.left + 9,
             y,
@@ -451,12 +434,10 @@ pub fn render(
         p.text(
             g.right - 20,
             y,
-            &pad_left(&h.row.elapsed(h.ended_at.unwrap_or(now)), 7),
+            &pad_left(&h.elapsed(now), 7),
             ink(hint, bg),
         );
-        let stop = if h.ended_at.is_some() {
-            "ended"
-        } else if dock.cancelling(&h.row) {
+        let stop = if dock.cancelling(h) {
             "stopping…"
         } else {
             "stop"
@@ -492,12 +473,10 @@ pub fn render(
         p.text(g.left, after_rows + 2, &separator, edge);
     }
     let held = &state.held[g.index];
-    let opens_view = held.ended_at.is_none()
-        && held
-            .row
-            .view_ids
-            .iter()
-            .any(|id| dock.live_view_ids.contains(id));
+    let opens_view = held
+        .view_ids
+        .iter()
+        .any(|id| dock.live_view_ids.contains(id));
     let hints: &[(&str, &str)] = if state.confirm {
         &[("Enter", "yes"), ("Esc", "no")]
     } else {

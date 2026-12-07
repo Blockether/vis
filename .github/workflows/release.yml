@@ -245,12 +245,13 @@ jobs:
           if ($version -ne "vis-agent $($env:VIS_TAG.Substring(1))") { throw "unexpected version: $version" }
           & $vis switch list
       # A gateway on its own port, a session, a text turn and a jailed runtime tool
-      # turn against the loopback golden provider, then the terminal client.
+      # turn against the loopback golden provider, then a prompt typed in the
+      # terminal client. On Windows, pywinpty gives the client a ConPTY.
       - name: Use the installation
         shell: bash
         run: |
-          case "$RUNNER_OS" in Windows) home="$RUNNER_TEMP/local/Vis" ;; *) home="$RUNNER_TEMP/home/.vis" ;; esac
-          uv run --no-project tools/e2e/release-smoke.py --home "$home"
+          case "$RUNNER_OS" in Windows) home="$RUNNER_TEMP/local/Vis"; with=(--with pywinpty==3.1.2) ;; *) home="$RUNNER_TEMP/home/.vis"; with=() ;; esac
+          uv run --no-project "${with[@]}" tools/e2e/release-smoke.py --home "$home"
       - name: Update and uninstall with install.sh
         if: runner.os != 'Windows'
         shell: bash

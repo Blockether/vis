@@ -2,16 +2,21 @@
 
 Start the selected engine as a gateway on its own port with the installed
 VIS_HOME, make a session, run a text turn and a jailed runtime tool turn, check
-the turn trace, and run the installed terminal client. The provider is the
-golden script on 127.0.0.1, so no request leaves the computer.
+the turn trace, and run the installed terminal client. Then open the session in
+the terminal client through the installed command, type a prompt at once, and
+check that the prompt becomes a turn of that session. The provider is the golden
+script on 127.0.0.1, so no request leaves the computer.
 """
 import argparse
+import json
 import os
 from pathlib import Path
 import runpy
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 
 LIVE = runpy.run_path(str(Path(__file__).with_name("live-providers.py")))
 
@@ -22,6 +27,109 @@ def selected_bundle(home):
     if len(names) != 1:
         raise RuntimeError(f"No selected bundle in {home / 'install' / 'selected'}")
     return home / "install" / "bundles" / names[0]
+
+
+class Terminal:
+    """The installed command in a pseudo terminal: a Unix pty or a Windows ConPTY."""
+
+    def __init__(self, argv, env, cwd):
+        self.screen = bytearray()
+        self.lock = threading.Lock()
+        if os.name == "nt":
+            # pywinpty gives a ConPTY. The workflow adds it with `uv run --with pywinpty`.
+            import winpty
+
+            self.process = winpty.PtyProcess.spawn(argv, cwd=str(cwd), env=env, dimensions=(34, 120))
+            self.write = self.process.write
+            read = lambda: self.process.read(65536).encode("utf-8", "replace")
+        else:
+            import fcntl
+            import pty
+            import struct
+            import termios
+
+            pid, fd = pty.fork()
+            if pid == 0:
+                try:
+                    os.chdir(cwd)
+                    os.execve(argv[0], argv, env)
+                finally:
+                    os._exit(127)
+            fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("4H", 34, 120, 0, 0))
+            self.pid, self.fd = pid, fd
+            self.write = lambda text: os.write(fd, text.encode())
+            read = lambda: os.read(fd, 65536)
+        threading.Thread(target=self.pump, args=(read,), daemon=True).start()
+
+    def pump(self, read):
+        while True:
+            try:
+                data = read()
+            except (OSError, EOFError):
+                return
+            if not data:
+                return
+            with self.lock:
+                self.screen.extend(data)
+
+    def shows(self, text):
+        with self.lock:
+            return text in self.screen
+
+    def tail(self):
+        with self.lock:
+            return bytes(self.screen[-2048:])
+
+    def close(self):
+        if os.name == "nt":
+            if self.process.isalive():
+                self.process.terminate(force=True)
+            return
+        import signal
+
+        try:
+            os.kill(self.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        os.waitpid(self.pid, 0)
+        os.close(self.fd)
+
+
+def attach(host, home, workspace):
+    """Open a session in the installed terminal client and type a prompt at once."""
+    command = json.loads((home / "install" / "install.json").read_text())["command"]
+    state = host.send("/v1/sessions", {
+        "channel": "tui", "root": str(workspace), "runtime_id": host.runtime_id,
+        "idempotency_key": "tui:release-smoke", "provider": "golden", "model": LIVE["MODEL"],
+    })
+    path = f"/v1/sessions/{state['id']}/turns"
+    token = (home / "gateway.token").read_text().strip()
+    env = {**host.env, "TERM": "xterm-256color", "VIS_GATEWAY_URL": host.url, "VIS_GATEWAY_TOKEN": token}
+    leases = host.send("/v1/admin/status")["client_leases"]
+    terminal = Terminal([command, "tui", "--session-id", state["id"]], env, workspace)
+    try:
+        deadline = time.monotonic() + 60
+        while host.send("/v1/admin/status")["client_leases"] <= leases:
+            if time.monotonic() > deadline:
+                raise RuntimeError("The terminal client did not register with the gateway.")
+            time.sleep(0.05)
+        # Type at once. The session can still be opening; the text must wait for it.
+        terminal.write(LIVE["TEXT"] + "\r")
+        deadline = time.monotonic() + 60
+        while True:
+            turns = host.send(path)["turns"]
+            if turns and turns[-1]["status"] == "completed" and terminal.shows(b"Hello"):
+                break
+            if time.monotonic() > deadline:
+                raise RuntimeError(f"The typed prompt did not become a turn of the session; {len(turns)} turns saved.")
+            time.sleep(0.2)
+        assert len(turns) == 1, turns
+        assert "Hello from the scripted provider." in json.dumps(turns[0]["content"]), turns[0]
+    except BaseException:
+        print(repr(terminal.tail().replace(token.encode(), b"[token]")), file=sys.stderr)
+        raise
+    finally:
+        terminal.close()
 
 
 def main():
@@ -52,6 +160,8 @@ def main():
         with LIVE["gateway"](args, home, Path(temp) / "user", reuse=True) as host:
             LIVE["check"](host, workspace.resolve(), "chat")
             print("release smoke: gateway, session, text turn and jailed tool turn passed", flush=True)
+            attach(host, home, workspace.resolve())
+            print("release smoke: a prompt typed in the terminal client became a turn", flush=True)
     version = subprocess.run([str(tui), "--version"], check=True, capture_output=True, text=True)
     if not version.stdout.strip() or version.stdout.strip() == "dev":
         raise RuntimeError(f"vis-tui has no release version: {version.stdout!r}")

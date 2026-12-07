@@ -274,7 +274,10 @@ local release folder and runs `install.sh` or `install.ps1` on each operating
 system, Windows x64 and arm64 included. `tools/e2e/release-smoke.py` then uses
 the installation: it starts the installed engine as a gateway on its own port,
 makes a session, and runs a text turn and a jailed runtime tool turn against the
-loopback golden provider. Then the job updates and uninstalls. The `ready` job
+loopback golden provider. Then it opens a session with the installed command in
+a pseudo terminal (a pty, or a ConPTY from `pywinpty` on Windows). It types a
+prompt at once, before the session opens, and checks that the prompt becomes a
+turn of that session. Then the job updates and uninstalls. The `ready` job
 needs all of these jobs. On a `v*` tag, the `publish` job needs `ready`. It
 attaches the archives, `install.sh`, `install.ps1` and one `SHA256SUMS` to the
 draft release of the tag. It refuses a release that is not a draft, because a
