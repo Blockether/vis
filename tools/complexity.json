@@ -46,7 +46,7 @@
   },
   "vis-gateway": {
     "files": 150,
-    "loc": 47456,
+    "loc": 47509,
     "branches": 9162
   },
   "vis-guest": {
@@ -81,8 +81,8 @@
   },
   "vis-jail-native": {
     "files": 13,
-    "loc": 3526,
-    "branches": 677
+    "loc": 3564,
+    "branches": 680
   },
   "vis-mcp-native": {
     "files": 7,
@@ -126,13 +126,13 @@
   },
   "vis-tools": {
     "files": 21,
-    "loc": 6541,
-    "branches": 1361
+    "loc": 6584,
+    "branches": 1373
   },
   "vis-tools-native": {
     "files": 11,
-    "loc": 3376,
-    "branches": 655
+    "loc": 3447,
+    "branches": 666
   },
   "xtask": {
     "files": 13,
