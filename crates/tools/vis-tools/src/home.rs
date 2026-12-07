@@ -35,16 +35,39 @@ pub fn tilde_result(result: &mut crate::HostResult, home: &Path) {
     match result {
         crate::HostResult::Error { error, .. } => *error = tilde(error, home),
         crate::HostResult::Value { value } => {
-            for pointer in ["/__vis_file_error__/message", "/out", "/error"] {
-                let bash = pointer != "/__vis_file_error__/message";
-                if bash && value.get("op").and_then(Value::as_str) != Some("bash") {
-                    continue;
-                }
-                if let Some(Value::String(text)) = value.pointer_mut(pointer) {
-                    *text = tilde(text, home);
+            if let Some(Value::String(text)) = value.pointer_mut("/__vis_file_error__/message") {
+                *text = tilde(text, home);
+            }
+            tilde_bash(value, home);
+        }
+    }
+}
+
+/// A Bash row has `command` and `out`. A task reply nests it.
+fn tilde_bash(value: &mut Value, home: &Path) {
+    match value {
+        Value::Object(row) => {
+            let bash = row.contains_key("command") && row.get("out").is_some_and(Value::is_string);
+            for (key, child) in row.iter_mut() {
+                match (key.as_str(), child) {
+                    ("out" | "note" | "error", Value::String(text)) if bash => {
+                        *text = tilde(text, home);
+                    }
+                    ("value" | "snapshot" | "result" | "results", child) => tilde_bash(child, home),
+                    (
+                        _,
+                        Value::Null
+                        | Value::Bool(_)
+                        | Value::Number(_)
+                        | Value::String(_)
+                        | Value::Array(_)
+                        | Value::Object(_),
+                    ) => {}
                 }
             }
         }
+        Value::Array(rows) => rows.iter_mut().for_each(|row| tilde_bash(row, home)),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
     }
 }
 
@@ -75,7 +98,7 @@ mod tests {
             matches!(error, crate::HostResult::Error { ref error, .. } if error == "~/secret: denied")
         );
         let mut bash = crate::HostResult::Value {
-            value: json!({"op":"bash","out":"/Users/ann/a\n"}),
+            value: json!({"state":"done","value":{"command":"ls","out":"/Users/ann/a\n"}}),
         };
         tilde_result(&mut bash, home);
         let mut shown = crate::HostResult::Value {
@@ -84,7 +107,8 @@ mod tests {
         tilde_result(&mut shown, home);
         assert_eq!(
             [bash, shown].map(|r| match r {
-                crate::HostResult::Value { value } => value["out"].clone(),
+                crate::HostResult::Value { value } =>
+                    value.pointer("/value/out").unwrap_or(&value["out"]).clone(),
                 _ => Value::Null,
             }),
             [json!("~/a\n"), json!("/Users/ann/a")]
