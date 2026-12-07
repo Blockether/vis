@@ -61,6 +61,24 @@ pub(super) fn accepts(package: &Package, pin: &str) -> bool {
             })
 }
 
+/// True when `newer` is another version of the runtime of `pinned` and reads
+/// the state that `pinned` saved: the same stored state format and version.
+pub(super) fn same_state(newer: &Package, pinned: &Package) -> bool {
+    let format = |package: &Package| match package.descriptor().session.as_ref()?.state {
+        package::State::Stored {
+            ref format_id,
+            ref format_version,
+            ..
+        } => Some((format_id.clone(), *format_version)),
+        _ => None,
+    };
+    let (new, old) = (newer.descriptor(), pinned.descriptor());
+    can_run(newer)
+        && new.id == old.id
+        && new.version != old.version
+        && format(newer).is_some_and(|state| Some(state) == format(pinned))
+}
+
 pub(super) async fn verify_archive(home: &Path, id: &str, pin: &str) -> Result<(), ApiError> {
     let error = || unavailable(id, pin);
     let digest = runtime::Sha256::try_from(pin.to_owned()).map_err(|_| error())?;
@@ -137,6 +155,40 @@ mod tests {
         fs::remove_file(&file).unwrap();
         std::os::unix::fs::symlink(dir.join("missing"), file).unwrap();
         assert!(archive(&dir, &digest).is_err());
+    }
+
+    fn package(root: &Path, id: &str, version: &str, state: Value) -> Package {
+        let fixtures: Value = serde_json::from_str(include_str!(
+            "../../../../../../contract/fixtures/runtime-package.json"
+        ))
+        .unwrap();
+        let mut descriptor = fixtures["valid"]["Session role only"]["value"].clone();
+        descriptor["id"] = json!(id);
+        descriptor["version"] = json!(version);
+        descriptor["session"]["state"] = state;
+        let dir = root.join(id).join(version);
+        fs::create_dir_all(dir.join("bin")).unwrap();
+        fs::write(dir.join("bin/toy"), b"").unwrap();
+        fs::write(dir.join("vis-runtime.json"), descriptor.to_string()).unwrap();
+        Package::read_at(&dir, Target::host().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_newer_package_with_the_same_state_format_takes_an_old_pin() {
+        let (_, dir) = super::super::turn_scratch().unwrap();
+        let _dir = Remove(dir.clone());
+        let stored = |version: u64| json!({"format_id": "toy-state", "format_version": version});
+        let old = package(&dir, "toy", "1.0.0", stored(1));
+        assert!(same_state(&package(&dir, "toy", "1.1.0", stored(1)), &old));
+        // Another state format, the same version, another runtime or no saved state: keep the pin.
+        assert!(!same_state(&package(&dir, "toy", "2.0.0", stored(2)), &old));
+        assert!(!same_state(&old, &old));
+        assert!(!same_state(
+            &package(&dir, "other", "1.1.0", stored(1)),
+            &old
+        ));
+        let ephemeral = json!({"ephemeral": "This runtime does not save state."});
+        assert!(!same_state(&package(&dir, "toy", "3.0.0", ephemeral), &old));
     }
 
     struct Remove(PathBuf);

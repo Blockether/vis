@@ -546,7 +546,31 @@ impl Installed {
             };
             return Ok((package, Some(migration)));
         }
-        Ok((self.pinned(id, pin).await?, None))
+        let old = self.pinned(id, pin).await?;
+        // A session pin is set at creation, not chosen. When the newest
+        // installed package of the runtime keeps the same state format, the
+        // session moves to it and keeps its saved state.
+        // A package that does not pass review leaves the session on its pin.
+        if let Some(package) = self
+            .package(id)
+            .filter(|package| migration::same_state(package, &old))
+        {
+            let path = self.home.join("runtimes");
+            let candidate = Arc::clone(&package);
+            let Some(digest) = crate::host::spawn_blocking(move || candidate.review(&path))
+                .await
+                .ok()
+                .and_then(Result::ok)
+            else {
+                return Ok((old, None));
+            };
+            let migration = migration::Pin {
+                old: pin.to_owned(),
+                new: format!("{}/{}", package.descriptor().version, digest),
+            };
+            return Ok((package, Some(migration)));
+        }
+        Ok((old, None))
     }
 
     pub(crate) async fn prepare_fork(
