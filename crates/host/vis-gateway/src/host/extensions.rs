@@ -5,7 +5,7 @@
         any(target_os = "macos", target_os = "linux"),
         any(target_arch = "aarch64", target_arch = "x86_64")
     ),
-    all(windows, target_arch = "x86_64")
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
 mod approval;
 #[cfg(any(
@@ -13,7 +13,7 @@ mod approval;
         any(target_os = "macos", target_os = "linux"),
         any(target_arch = "aarch64", target_arch = "x86_64")
     ),
-    all(windows, target_arch = "x86_64")
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
 mod loose_review;
 #[cfg(any(
@@ -21,7 +21,7 @@ mod loose_review;
         any(target_os = "macos", target_os = "linux"),
         any(target_arch = "aarch64", target_arch = "x86_64")
     ),
-    all(windows, target_arch = "x86_64")
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
 mod package;
 #[cfg(any(
@@ -29,7 +29,7 @@ mod package;
         any(target_os = "macos", target_os = "linux"),
         any(target_arch = "aarch64", target_arch = "x86_64")
     ),
-    all(windows, target_arch = "x86_64")
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
 pub(crate) use package::command;
 
@@ -38,7 +38,7 @@ pub(crate) use package::command;
         any(target_os = "macos", target_os = "linux"),
         any(target_arch = "aarch64", target_arch = "x86_64")
     ),
-    all(windows, target_arch = "x86_64")
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
 pub(super) use package::session::{
     AutomationCall, Extensions as Installed, HostContext as InstalledContext, LoadFailure,
@@ -61,7 +61,7 @@ pub(super) struct NativeExtensions {
             any(target_os = "macos", target_os = "linux"),
             any(target_arch = "aarch64", target_arch = "x86_64")
         ),
-        all(windows, target_arch = "x86_64")
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
     pub runtime: std::rc::Rc<super::runtime::Installed>,
 }
@@ -72,7 +72,7 @@ impl extensions::Host for NativeExtensions {
             any(target_os = "macos", target_os = "linux"),
             any(target_arch = "aarch64", target_arch = "x86_64")
         ),
-        all(windows, target_arch = "x86_64")
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
     fn automation_runner(&self) -> Option<&dyn vis_core::automation::AutomationRunner> {
         Some(self.runtime.as_ref())
@@ -83,7 +83,7 @@ impl extensions::Host for NativeExtensions {
             any(target_os = "macos", target_os = "linux"),
             any(target_arch = "aarch64", target_arch = "x86_64")
         ),
-        all(windows, target_arch = "x86_64")
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
     fn reload(&self, workspace: Option<String>) -> ApiFuture<'_, extensions::Reload> {
         Box::pin(self.runtime.reload_extensions(workspace))
@@ -97,7 +97,7 @@ impl extensions::Host for NativeExtensions {
                     any(target_os = "macos", target_os = "linux"),
                     any(target_arch = "aarch64", target_arch = "x86_64")
                 ),
-                all(windows, target_arch = "x86_64")
+                all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
             ))]
             self.runtime
                 .session_extension_names(facts, &mut names)
@@ -107,7 +107,7 @@ impl extensions::Host for NativeExtensions {
                     any(target_os = "macos", target_os = "linux"),
                     any(target_arch = "aarch64", target_arch = "x86_64")
                 ),
-                all(windows, target_arch = "x86_64")
+                all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
             )))]
             let _ = (&facts, &mut names);
             Ok(names)
@@ -115,13 +115,13 @@ impl extensions::Host for NativeExtensions {
     }
 }
 
-// Windows arm64 builds without the native tool crate. The verb stays the same.
+// Other targets build without the native tool crate. The verb stays the same.
 #[cfg(any(
     all(
         any(target_os = "macos", target_os = "linux"),
         any(target_arch = "aarch64", target_arch = "x86_64")
     ),
-    all(windows, target_arch = "x86_64")
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
 const SHELL_VERB: &str = vis_tools::powershell::VERB;
 #[cfg(not(any(
@@ -129,7 +129,7 @@ const SHELL_VERB: &str = vis_tools::powershell::VERB;
         any(target_os = "macos", target_os = "linux"),
         any(target_arch = "aarch64", target_arch = "x86_64")
     ),
-    all(windows, target_arch = "x86_64")
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 )))]
 const SHELL_VERB: &str = if cfg!(windows) { "powershell" } else { "bash" };
 
@@ -149,7 +149,7 @@ pub(super) fn builtin_names() -> Names {
         any(target_os = "macos", target_os = "linux"),
         any(target_arch = "aarch64", target_arch = "x86_64")
     ),
-    all(windows, target_arch = "x86_64")
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
 pub(super) async fn call(
     gw: &vis_core::Gateway,

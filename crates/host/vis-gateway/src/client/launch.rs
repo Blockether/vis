@@ -248,7 +248,7 @@ pub(super) fn doctor(globals: &Globals, args: &Arguments) -> io::Result<Output> 
             any(target_os = "macos", target_os = "linux"),
             any(target_arch = "aarch64", target_arch = "x86_64")
         ),
-        all(windows, target_arch = "x86_64")
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
     {
         use crate::host::runtime::doctor;
@@ -295,7 +295,7 @@ pub(super) fn doctor(globals: &Globals, args: &Arguments) -> io::Result<Output> 
             any(target_os = "macos", target_os = "linux"),
             any(target_arch = "aarch64", target_arch = "x86_64")
         ),
-        all(windows, target_arch = "x86_64")
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     )))]
     {
         let _ = (days, opt);

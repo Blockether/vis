@@ -1,5 +1,8 @@
 //! Join a neutral session worker to native host tools.
-#![cfg(any(unix, all(windows, target_arch = "x86_64")))]
+#![cfg(any(
+    unix,
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
 
 mod authority;
 mod files;

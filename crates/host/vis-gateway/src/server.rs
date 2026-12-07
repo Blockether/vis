@@ -95,7 +95,7 @@ pub(crate) struct NativeSessionHost {
             any(target_os = "macos", target_os = "linux"),
             any(target_arch = "aarch64", target_arch = "x86_64")
         ),
-        all(windows, target_arch = "x86_64")
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
     pub(crate) runtime: Option<Rc<crate::host::runtime::Installed>>,
 }
@@ -105,7 +105,7 @@ impl SessionHost for NativeSessionHost {
             any(target_os = "macos", target_os = "linux"),
             any(target_arch = "aarch64", target_arch = "x86_64")
         ),
-        all(windows, target_arch = "x86_64")
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
     fn prepare_fork(&self, id: String, through: Option<String>) -> ApiFuture<'_, ()> {
         Box::pin(async move {
@@ -121,7 +121,7 @@ impl SessionHost for NativeSessionHost {
             any(target_os = "macos", target_os = "linux"),
             any(target_arch = "aarch64", target_arch = "x86_64")
         ),
-        all(windows, target_arch = "x86_64")
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
     fn prompt(
         &self,
@@ -150,7 +150,7 @@ impl SessionHost for NativeSessionHost {
                     any(target_os = "macos", target_os = "linux"),
                     any(target_arch = "aarch64", target_arch = "x86_64")
                 ),
-                all(windows, target_arch = "x86_64")
+                all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
             ))]
             if let Some(runtime) = &self.runtime {
                 runtime.release_session(&id);
@@ -164,7 +164,7 @@ impl SessionHost for NativeSessionHost {
             any(target_os = "macos", target_os = "linux"),
             any(target_arch = "aarch64", target_arch = "x86_64")
         ),
-        all(windows, target_arch = "x86_64")
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
     fn release_leases(&self, ids: Vec<String>) -> LocalBoxFuture<'_, ()> {
         Box::pin(async move {
@@ -179,7 +179,7 @@ impl SessionHost for NativeSessionHost {
             any(target_os = "macos", target_os = "linux"),
             any(target_arch = "aarch64", target_arch = "x86_64")
         ),
-        all(windows, target_arch = "x86_64")
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
     fn runtimes(&self) -> ApiFuture<'_, Vec<Value>> {
         Box::pin(async {
@@ -195,7 +195,7 @@ impl SessionHost for NativeSessionHost {
             any(target_os = "macos", target_os = "linux"),
             any(target_arch = "aarch64", target_arch = "x86_64")
         ),
-        all(windows, target_arch = "x86_64")
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
     fn prepare(
         &self,
@@ -215,7 +215,7 @@ impl SessionHost for NativeSessionHost {
             any(target_os = "macos", target_os = "linux"),
             any(target_arch = "aarch64", target_arch = "x86_64")
         ),
-        all(windows, target_arch = "x86_64")
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
     fn run_block(
         &self,

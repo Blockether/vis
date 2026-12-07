@@ -1,8 +1,8 @@
 //! Windows process observation and the pinned copy-in jail.
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 mod copy_in;
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 pub use copy_in::{Preparing, Sealed, WindowsJail, WindowsProcess, WindowsStdio, WindowsStream};
 
 #[cfg(test)]

@@ -140,7 +140,7 @@ impl NativeStore {
             any(target_os = "macos", target_os = "linux"),
             any(target_arch = "aarch64", target_arch = "x86_64")
         ),
-        all(windows, target_arch = "x86_64")
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
     pub(crate) fn fold_session(
         &self,
@@ -160,7 +160,7 @@ impl NativeStore {
             any(target_os = "macos", target_os = "linux"),
             any(target_arch = "aarch64", target_arch = "x86_64")
         ),
-        all(windows, target_arch = "x86_64")
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     )
 ))]
 fn fold_session(

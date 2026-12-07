@@ -5,7 +5,7 @@
     any(target_arch = "aarch64", target_arch = "x86_64")
 ))]
 mod process;
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
 #[path = "mcp/process_windows.rs"]
 mod process;
 
@@ -14,7 +14,7 @@ mod process;
         any(target_os = "macos", target_os = "linux"),
         any(target_arch = "aarch64", target_arch = "x86_64")
     ),
-    all(windows, target_arch = "x86_64")
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
 mod catalogs;
 #[cfg(any(
@@ -22,7 +22,7 @@ mod catalogs;
         any(target_os = "macos", target_os = "linux"),
         any(target_arch = "aarch64", target_arch = "x86_64")
     ),
-    all(windows, target_arch = "x86_64")
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
 pub(super) use catalogs::read as catalogs;
 
@@ -31,7 +31,7 @@ pub(super) use catalogs::read as catalogs;
         any(target_os = "macos", target_os = "linux"),
         any(target_arch = "aarch64", target_arch = "x86_64")
     ),
-    all(windows, target_arch = "x86_64")
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
 mod form;
 #[cfg(any(
@@ -39,7 +39,7 @@ mod form;
         any(target_os = "macos", target_os = "linux"),
         any(target_arch = "aarch64", target_arch = "x86_64")
     ),
-    all(windows, target_arch = "x86_64")
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
 mod sampling;
 #[cfg(any(
@@ -47,7 +47,7 @@ mod sampling;
         any(target_os = "macos", target_os = "linux"),
         any(target_arch = "aarch64", target_arch = "x86_64")
     ),
-    all(windows, target_arch = "x86_64")
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
 pub(super) use {
     form::{FormContext, session_roots},
@@ -78,7 +78,7 @@ struct Host {
             any(target_os = "macos", target_os = "linux"),
             any(target_arch = "aarch64", target_arch = "x86_64")
         ),
-        all(windows, target_arch = "x86_64")
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
     clock: Rc<dyn Clock>,
 }
@@ -102,7 +102,7 @@ pub(super) fn registry(
                 any(target_os = "macos", target_os = "linux"),
                 any(target_arch = "aarch64", target_arch = "x86_64")
             ),
-            all(windows, target_arch = "x86_64")
+            all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
         ))]
         clock,
     }))
@@ -366,7 +366,7 @@ impl mcp::Host for Host {
                     any(target_os = "macos", target_os = "linux"),
                     any(target_arch = "aarch64", target_arch = "x86_64")
                 ),
-                all(windows, target_arch = "x86_64")
+                all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
             ))]
             {
                 let mut paths = self.configuration.paths.clone();
@@ -406,7 +406,7 @@ impl mcp::Host for Host {
                     any(target_os = "macos", target_os = "linux"),
                     any(target_arch = "aarch64", target_arch = "x86_64")
                 ),
-                all(windows, target_arch = "x86_64")
+                all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
             )))]
             Err(mcp::fault(
                 503,
@@ -495,7 +495,7 @@ impl mcp::Host for Host {
         any(target_os = "macos", target_os = "linux"),
         any(target_arch = "aarch64", target_arch = "x86_64")
     ),
-    all(windows, target_arch = "x86_64")
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
 pub(super) fn owners(facts: &vis_core::store::SessionFacts) -> Vec<SettingOwner> {
     crate::turns::mcp_owners(facts)
@@ -506,7 +506,7 @@ pub(super) fn owners(facts: &vis_core::store::SessionFacts) -> Vec<SettingOwner>
         any(target_os = "macos", target_os = "linux"),
         any(target_arch = "aarch64", target_arch = "x86_64")
     ),
-    all(windows, target_arch = "x86_64")
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
 pub(super) async fn guest_call(
     registry: &Registry,
@@ -624,7 +624,7 @@ pub(super) async fn guest_call(
         any(target_os = "macos", target_os = "linux"),
         any(target_arch = "aarch64", target_arch = "x86_64")
     ),
-    all(windows, target_arch = "x86_64")
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
 fn method_result(server: &str, method: &str, mut body: Value) -> Result<Value, ApiError> {
     if !body.is_object() {
@@ -645,7 +645,7 @@ fn method_result(server: &str, method: &str, mut body: Value) -> Result<Value, A
         any(target_os = "macos", target_os = "linux"),
         any(target_arch = "aarch64", target_arch = "x86_64")
     ),
-    all(windows, target_arch = "x86_64")
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
 fn invalid_args() -> ApiError {
     mcp::fault(
@@ -660,7 +660,7 @@ fn invalid_args() -> ApiError {
         any(target_os = "macos", target_os = "linux"),
         any(target_arch = "aarch64", target_arch = "x86_64")
     ),
-    all(windows, target_arch = "x86_64")
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
 pub(super) fn package_args(
     mut call: vis_guest::HostArguments,

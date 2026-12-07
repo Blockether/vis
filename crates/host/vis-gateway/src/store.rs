@@ -27,7 +27,7 @@ pub(crate) mod folds;
         any(target_os = "macos", target_os = "linux"),
         any(target_arch = "aarch64", target_arch = "x86_64")
     ),
-    all(windows, target_arch = "x86_64")
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
 pub(crate) mod guest_files;
 pub(crate) mod restart;
@@ -65,7 +65,7 @@ fn remove_checkpoints(home: &Path, id: &str) -> io::Result<()> {
         any(target_os = "macos", target_os = "linux"),
         any(target_arch = "aarch64", target_arch = "x86_64")
     ),
-    all(windows, target_arch = "x86_64")
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
 fn finish_fork(
     w: &Worker,
@@ -94,7 +94,7 @@ fn finish_fork(
         any(target_os = "macos", target_os = "linux"),
         any(target_arch = "aarch64", target_arch = "x86_64")
     ),
-    all(windows, target_arch = "x86_64")
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 )))]
 fn finish_fork(
     w: &Worker,
@@ -113,7 +113,7 @@ fn finish_fork(
         any(target_os = "macos", target_os = "linux"),
         any(target_arch = "aarch64", target_arch = "x86_64")
     ),
-    all(windows, target_arch = "x86_64")
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 )))]
 fn check_fork_state(home: &std::path::Path, id: &str) -> db::Result<()> {
     let legacy = home.join("sandbox").join(id);
@@ -144,7 +144,7 @@ struct Worker {
             any(target_os = "macos", target_os = "linux"),
             any(target_arch = "aarch64", target_arch = "x86_64")
         ),
-        all(windows, target_arch = "x86_64")
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
     guest_attachments: Vec<guest_files::Pending>,
 }
@@ -205,7 +205,7 @@ impl NativeStore {
                                 any(target_os = "macos", target_os = "linux"),
                                 any(target_arch = "aarch64", target_arch = "x86_64")
                             ),
-                            all(windows, target_arch = "x86_64")
+                            all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
                         ))]
                         guest_attachments: Vec::new(),
                     },
@@ -230,7 +230,7 @@ impl NativeStore {
             any(target_os = "macos", target_os = "linux"),
             any(target_arch = "aarch64", target_arch = "x86_64")
         ),
-        all(windows, target_arch = "x86_64")
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
     pub(crate) fn compare_runtime_pin(
         &self,
@@ -259,7 +259,7 @@ impl NativeStore {
             any(target_os = "macos", target_os = "linux"),
             any(target_arch = "aarch64", target_arch = "x86_64")
         ),
-        all(windows, target_arch = "x86_64")
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
     pub(crate) fn publish_checkpoint(
         &self,
@@ -281,7 +281,7 @@ impl NativeStore {
             any(target_os = "macos", target_os = "linux"),
             any(target_arch = "aarch64", target_arch = "x86_64")
         ),
-        all(windows, target_arch = "x86_64")
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
     pub(crate) fn fork_facts(
         &self,
@@ -318,7 +318,7 @@ impl NativeStore {
             any(target_os = "macos", target_os = "linux"),
             any(target_arch = "aarch64", target_arch = "x86_64")
         ),
-        all(windows, target_arch = "x86_64")
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
     pub(crate) fn shell_task_number(&self) -> Box<vis_tools::TaskNumber> {
         let store = self.clone();
@@ -336,7 +336,7 @@ impl NativeStore {
             any(target_os = "macos", target_os = "linux"),
             any(target_arch = "aarch64", target_arch = "x86_64")
         ),
-        all(windows, target_arch = "x86_64")
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
     fn call_blocking<T: Send + 'static>(
         &self,

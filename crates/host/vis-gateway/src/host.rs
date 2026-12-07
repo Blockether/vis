@@ -5,7 +5,7 @@
         any(target_os = "macos", target_os = "linux"),
         any(target_arch = "aarch64", target_arch = "x86_64")
     ),
-    all(windows, target_arch = "x86_64")
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
 mod callbacks;
 pub(crate) mod extensions;
@@ -14,7 +14,7 @@ pub(crate) mod extensions;
         any(target_os = "macos", target_os = "linux"),
         any(target_arch = "aarch64", target_arch = "x86_64")
     ),
-    all(windows, target_arch = "x86_64")
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
 mod files;
 #[cfg(any(
@@ -22,7 +22,7 @@ mod files;
         any(target_os = "macos", target_os = "linux"),
         any(target_arch = "aarch64", target_arch = "x86_64")
     ),
-    all(windows, target_arch = "x86_64")
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
 mod input;
 mod mcp;
@@ -32,7 +32,7 @@ mod providers;
         any(target_os = "macos", target_os = "linux"),
         any(target_arch = "aarch64", target_arch = "x86_64")
     ),
-    all(windows, target_arch = "x86_64")
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
 pub(crate) mod runtime;
 #[path = "host/runtime/tokenizer.rs"]
@@ -127,7 +127,7 @@ pub(crate) async fn join(
             any(target_os = "macos", target_os = "linux"),
             any(target_arch = "aarch64", target_arch = "x86_64")
         ),
-        all(windows, target_arch = "x86_64")
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
     let runtime = Rc::new(
         runtime::Installed::discover(home.clone(), configuration.clone(), store.as_ref().clone())
@@ -138,7 +138,7 @@ pub(crate) async fn join(
             any(target_os = "macos", target_os = "linux"),
             any(target_arch = "aarch64", target_arch = "x86_64")
         ),
-        all(windows, target_arch = "x86_64")
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
     settings.extensions.replace(Rc::downgrade(&runtime));
     let providers = providers::start(
@@ -152,7 +152,7 @@ pub(crate) async fn join(
                 any(target_os = "macos", target_os = "linux"),
                 any(target_arch = "aarch64", target_arch = "x86_64")
             ),
-            all(windows, target_arch = "x86_64")
+            all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
         ))]
         runtime.clone(),
     )
@@ -166,7 +166,7 @@ pub(crate) async fn join(
                 any(target_os = "macos", target_os = "linux"),
                 any(target_arch = "aarch64", target_arch = "x86_64")
             ),
-            all(windows, target_arch = "x86_64")
+            all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
         ))]
         runtime: runtime.clone(),
     };
@@ -186,7 +186,7 @@ pub(crate) async fn join(
                 any(target_os = "macos", target_os = "linux"),
                 any(target_arch = "aarch64", target_arch = "x86_64")
             ),
-            all(windows, target_arch = "x86_64")
+            all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
         ))]
         runtime: Some(runtime.clone()),
         ..Default::default()
@@ -196,7 +196,7 @@ pub(crate) async fn join(
             any(target_os = "macos", target_os = "linux"),
             any(target_arch = "aarch64", target_arch = "x86_64")
         ),
-        all(windows, target_arch = "x86_64")
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
     let files = Rc::new(files::SessionFiles {
         configuration: configuration.clone(),
@@ -208,7 +208,7 @@ pub(crate) async fn join(
                 any(target_os = "macos", target_os = "linux"),
                 any(target_arch = "aarch64", target_arch = "x86_64")
             ),
-            all(windows, target_arch = "x86_64")
+            all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
         ))]
         council: files.clone(),
         #[cfg(any(
@@ -216,7 +216,7 @@ pub(crate) async fn join(
                 any(target_os = "macos", target_os = "linux"),
                 any(target_arch = "aarch64", target_arch = "x86_64")
             ),
-            all(windows, target_arch = "x86_64")
+            all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
         ))]
         bash: runtime.clone(),
         #[cfg(any(
@@ -224,7 +224,7 @@ pub(crate) async fn join(
                 any(target_os = "macos", target_os = "linux"),
                 any(target_arch = "aarch64", target_arch = "x86_64")
             ),
-            all(windows, target_arch = "x86_64")
+            all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
         ))]
         files,
         sessions: Rc::new(sessions),
@@ -237,7 +237,7 @@ pub(crate) async fn join(
                 any(target_os = "macos", target_os = "linux"),
                 any(target_arch = "aarch64", target_arch = "x86_64")
             ),
-            all(windows, target_arch = "x86_64")
+            all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
         ))]
         views: runtime.clone(),
         extensions: Rc::new(extensions::NativeExtensions {
@@ -246,7 +246,7 @@ pub(crate) async fn join(
                     any(target_os = "macos", target_os = "linux"),
                     any(target_arch = "aarch64", target_arch = "x86_64")
                 ),
-                all(windows, target_arch = "x86_64")
+                all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
             ))]
             runtime,
         }),
@@ -269,7 +269,7 @@ struct NativeExecution {
             any(target_os = "macos", target_os = "linux"),
             any(target_arch = "aarch64", target_arch = "x86_64")
         ),
-        all(windows, target_arch = "x86_64")
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
     runtime: Rc<runtime::Installed>,
 }
@@ -310,7 +310,7 @@ impl Factories for NativeExecution {
                 any(target_os = "macos", target_os = "linux"),
                 any(target_arch = "aarch64", target_arch = "x86_64")
             ),
-            all(windows, target_arch = "x86_64")
+            all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
         ))]
         self.runtime.attach(gateway);
     }
@@ -356,7 +356,7 @@ impl Factories for NativeExecution {
                     any(target_os = "macos", target_os = "linux"),
                     any(target_arch = "aarch64", target_arch = "x86_64")
                 ),
-                all(windows, target_arch = "x86_64")
+                all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
             ))]
             let provider =
                 if let Some(lease) = self.runtime.provider_scope(&facts.session.id).await? {
@@ -382,7 +382,7 @@ impl Factories for NativeExecution {
                     any(target_os = "macos", target_os = "linux"),
                     any(target_arch = "aarch64", target_arch = "x86_64")
                 ),
-                all(windows, target_arch = "x86_64")
+                all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
             ))]
             let tool = {
                 // A sampling request of an MCP server gets its answer from the
@@ -406,7 +406,7 @@ impl Factories for NativeExecution {
                     any(target_os = "macos", target_os = "linux"),
                     any(target_arch = "aarch64", target_arch = "x86_64")
                 ),
-                all(windows, target_arch = "x86_64")
+                all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
             )))]
             let (tools, definitions, source_key, language, runtime_prompt) = {
                 let _ = turn;
@@ -423,7 +423,7 @@ impl Factories for NativeExecution {
                     any(target_os = "macos", target_os = "linux"),
                     any(target_arch = "aarch64", target_arch = "x86_64")
                 ),
-                all(windows, target_arch = "x86_64")
+                all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
             ))]
             let (tools, definitions, source_key, language, runtime_prompt) = tool.map_or_else(
                 || {

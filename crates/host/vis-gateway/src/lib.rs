@@ -1,8 +1,8 @@
 //! Native host for the Vis gateway.
-// Windows arm64 builds without the native session host. Some shared items
-// are only used by that host.
+// Windows on other architectures builds without the native session host. Some
+// shared items are only used by that host.
 #![cfg_attr(
-    all(windows, not(target_arch = "x86_64")),
+    all(windows, not(any(target_arch = "x86_64", target_arch = "aarch64"))),
     allow(dead_code, unused_imports)
 )]
 
@@ -231,7 +231,7 @@ impl vis_cli::Local for NativeLocal {
                 any(target_os = "macos", target_os = "linux"),
                 any(target_arch = "aarch64", target_arch = "x86_64")
             ),
-            all(windows, target_arch = "x86_64")
+            all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
         ))]
         if command == vis_cli::LocalCommand::Domain(&["runtime"]) {
             return Options::new(globals, &args)
@@ -243,7 +243,7 @@ impl vis_cli::Local for NativeLocal {
                 any(target_os = "macos", target_os = "linux"),
                 any(target_arch = "aarch64", target_arch = "x86_64")
             ),
-            all(windows, target_arch = "x86_64")
+            all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
         ))]
         if let vis_cli::LocalCommand::Domain([name]) = command
             && crate::host::runtime::cli_alias_available(name)
@@ -261,7 +261,7 @@ impl vis_cli::Local for NativeLocal {
                 any(target_os = "macos", target_os = "linux"),
                 any(target_arch = "aarch64", target_arch = "x86_64")
             ),
-            all(windows, target_arch = "x86_64")
+            all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
         ))]
         if command == vis_cli::LocalCommand::Domain(&["extension", "bash", "attach"]) {
             use vis_tools::native::bridge;
@@ -287,7 +287,7 @@ impl vis_cli::Local for NativeLocal {
                 any(target_os = "macos", target_os = "linux"),
                 any(target_arch = "aarch64", target_arch = "x86_64")
             ),
-            all(windows, target_arch = "x86_64")
+            all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
         ))]
         if let vis_cli::LocalCommand::Domain(["extension", op]) = command {
             return host::extensions::command(globals, op, &args);

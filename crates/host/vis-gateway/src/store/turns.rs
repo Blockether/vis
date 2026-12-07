@@ -243,7 +243,7 @@ impl NativeStore {
             any(target_os = "macos", target_os = "linux"),
             any(target_arch = "aarch64", target_arch = "x86_64")
         ),
-        all(windows, target_arch = "x86_64")
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
     pub(crate) fn guest_council_replies(
         &self,
@@ -715,7 +715,7 @@ impl NativeStore {
                         any(target_os = "macos", target_os = "linux"),
                         any(target_arch = "aarch64", target_arch = "x86_64")
                     ),
-                    all(windows, target_arch = "x86_64")
+                    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
                 ))]
                 let mut attachments = w.take_attachments(&run, step.position);
                 #[cfg(not(any(
@@ -723,7 +723,7 @@ impl NativeStore {
                         any(target_os = "macos", target_os = "linux"),
                         any(target_arch = "aarch64", target_arch = "x86_64")
                     ),
-                    all(windows, target_arch = "x86_64")
+                    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
                 )))]
                 let mut attachments = Vec::new();
                 attachments.extend(core::mem::take(&mut step.generated_images).into_iter().map(
@@ -783,7 +783,7 @@ impl NativeStore {
                         any(target_os = "macos", target_os = "linux"),
                         any(target_arch = "aarch64", target_arch = "x86_64")
                     ),
-                    all(windows, target_arch = "x86_64")
+                    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
                 ))]
                 w.discard_attachments(&run);
                 w.council_publications
@@ -847,7 +847,7 @@ impl NativeStore {
                         any(target_os = "macos", target_os = "linux"),
                         any(target_arch = "aarch64", target_arch = "x86_64")
                     ),
-                    all(windows, target_arch = "x86_64")
+                    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
                 ))]
                 w.discard_attachments(&run);
                 w.council_publications
@@ -872,7 +872,7 @@ impl NativeStore {
             any(target_os = "macos", target_os = "linux"),
             any(target_arch = "aarch64", target_arch = "x86_64")
         ),
-        all(windows, target_arch = "x86_64")
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
     pub(crate) fn extension_caller(
         &self,
@@ -897,7 +897,7 @@ impl NativeStore {
             any(target_os = "macos", target_os = "linux"),
             any(target_arch = "aarch64", target_arch = "x86_64")
         ),
-        all(windows, target_arch = "x86_64")
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
     pub(crate) fn extension_state(
         &self,

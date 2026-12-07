@@ -375,38 +375,54 @@ jobs:
             python tools/e2e/extensions.py --sdk-bash --binary "target/release/$edition" \
               --runtime "$package" --resources "$jail"
           done
+
+  # The Windows host on x86-64 and natively on Arm. The arm64 bundle is vis-micro
+  # only: no inference library for Windows arm64 is pinned yet.
   windows-portable:
-    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: windows-2025, target: x86_64-pc-windows-msvc, check: --workspace --all-targets --all-features, full: true}
+          - {runner: windows-11-arm, target: aarch64-pc-windows-msvc, check: -p vis-gateway --no-default-features --all-targets, full: false}
+    name: windows-portable (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     env:
       VIS_BUILD_JOBS: 2
+      TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@v6
       - uses: Swatinem/rust-cache@v2
-      - run: rustup target add x86_64-pc-windows-msvc
-      - run: cargo check --locked -j2 --target x86_64-pc-windows-msvc --workspace --all-targets --all-features
-      - run: cargo test --locked -j2 --target x86_64-pc-windows-msvc -p vis-guest-native -p vis-jail-native -p vis-guest -p vis-policy -p vis-events-native
+        with:
+          key: ${{ matrix.target }}
+      - run: rustup target add ${{ matrix.target }}
+      - run: cargo check --locked -j2 --target ${{ matrix.target }} ${{ matrix.check }}
+      - run: cargo test --locked -j2 --target ${{ matrix.target }} -p vis-guest-native -p vis-jail-native -p vis-guest -p vis-policy -p vis-events-native
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - name: Test the pinned Windows copy-in provider
         shell: pwsh
         run: |
-          py -3.12 -c "from pathlib import Path; import runpy; runpy.run_path('bin/release')['stage_jail']('x86_64-pc-windows-msvc', Path('target/windows-jail').resolve())"
+          py -3.12 -c "from pathlib import Path; import os, runpy; runpy.run_path('bin/release')['stage_jail'](os.environ['TARGET'], Path('target/windows-jail').resolve())"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:VIS_WINDOWS_JAIL_TEST_RESOURCES = (Resolve-Path target/windows-jail).Path
-          cargo test --locked -j2 --target x86_64-pc-windows-msvc -p vis-jail-native --lib native_windows_copy_in_pipes_conpty_and_job_cleanup -- --ignored
-      - run: cargo test --locked -j2 --target x86_64-pc-windows-msvc -p vis-gateway --lib discovery::tests
-      - run: cargo test --locked -j2 --target x86_64-pc-windows-msvc -p vis-gateway --lib windows_cli_rejects_host_directory_and_network_grants
-      - run: cargo test --locked -j2 --target x86_64-pc-windows-msvc -p vis-golden --bin vis-golden
+          cargo test --locked -j2 --target $env:TARGET -p vis-jail-native --lib native_windows_copy_in_pipes_conpty_and_job_cleanup -- --ignored
+      - run: cargo test --locked -j2 --target ${{ matrix.target }} -p vis-gateway --no-default-features --lib discovery::tests
+      - if: matrix.full
+        run: cargo test --locked -j2 --target ${{ matrix.target }} -p vis-gateway --lib windows_cli_rejects_host_directory_and_network_grants
+      - if: matrix.full
+        run: cargo test --locked -j2 --target ${{ matrix.target }} -p vis-golden --bin vis-golden
       - name: Build vis-micro
         id: windows-build
         shell: bash
-        run: bin/build --release -p vis-gateway --no-default-features --bin vis-micro --target x86_64-pc-windows-msvc
+        run: bin/build --release -p vis-gateway --no-default-features --bin vis-micro --target "$TARGET"
       - name: Run a loopback text turn without a jail
-        run: python tools/e2e/live-providers.py --text-only --style chat --binary target/x86_64-pc-windows-msvc/release/vis-micro.exe
+        shell: bash
+        run: python tools/e2e/live-providers.py --text-only --style chat --binary "target/$TARGET/release/vis-micro.exe"
       - name: Report the executable size
         if: ${{ !cancelled() && steps.windows-build.outcome == 'success' }}
         shell: bash
         run: |
-          echo "Windows x86-64 vis-micro: $(wc -c < target/x86_64-pc-windows-msvc/release/vis-micro.exe) bytes"
+          echo "Windows $TARGET vis-micro: $(wc -c < "target/$TARGET/release/vis-micro.exe") bytes"

@@ -47,7 +47,7 @@ pub const PATH_LAUNCH_UNSUPPORTED: &str =
 mod windows;
 #[cfg(windows)]
 pub use windows::pid_alive;
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
 pub use windows::{Preparing, Sealed, WindowsJail, WindowsProcess, WindowsStdio, WindowsStream};
 
 jail! { not

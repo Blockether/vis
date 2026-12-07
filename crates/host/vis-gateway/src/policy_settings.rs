@@ -24,7 +24,7 @@ pub(crate) struct NativeSettingHost {
             any(target_os = "macos", target_os = "linux"),
             any(target_arch = "aarch64", target_arch = "x86_64")
         ),
-        all(windows, target_arch = "x86_64")
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
     pub(crate) extensions: std::cell::RefCell<std::rc::Weak<crate::host::runtime::Installed>>,
 }
@@ -38,7 +38,7 @@ impl NativeSettingHost {
                     any(target_os = "macos", target_os = "linux"),
                     any(target_arch = "aarch64", target_arch = "x86_64")
                 ),
-                all(windows, target_arch = "x86_64")
+                all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
             ))]
             extensions: Default::default(),
             user_home: env::var_os("HOME")
@@ -70,7 +70,7 @@ impl SettingHost for NativeSettingHost {
             any(target_os = "macos", target_os = "linux"),
             any(target_arch = "aarch64", target_arch = "x86_64")
         ),
-        all(windows, target_arch = "x86_64")
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
     fn catalog<'a>(
         &'a self,
@@ -90,7 +90,7 @@ impl SettingHost for NativeSettingHost {
             any(target_os = "macos", target_os = "linux"),
             any(target_arch = "aarch64", target_arch = "x86_64")
         ),
-        all(windows, target_arch = "x86_64")
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
     fn write_external<'a>(
         &'a self,
@@ -144,7 +144,7 @@ impl SettingHost for NativeSettingHost {
             any(target_os = "macos", target_os = "linux"),
             any(target_arch = "aarch64", target_arch = "x86_64")
         ),
-        all(windows, target_arch = "x86_64")
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
     fn changed<'a>(
         &'a self,

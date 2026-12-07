@@ -67,7 +67,7 @@ vis-tools-native = { path = "../../tools/vis-tools-native" }
 vis-jail-native = { path = "../../guest/vis-jail-native" }
 vis-policy = { path = "../../core/vis-policy" }
 
-[target.'cfg(all(windows, target_arch = "x86_64"))'.dependencies]
+[target.'cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))'.dependencies]
 vis-guest = { path = "../../guest/vis-guest" }
 vis-guest-native = { path = "../../guest/vis-guest-native" }
 vis-tools = { path = "../../tools/vis-tools" }

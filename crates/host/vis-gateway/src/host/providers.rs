@@ -23,7 +23,7 @@ use vis_providers_native::{
         any(target_os = "macos", target_os = "linux"),
         any(target_arch = "aarch64", target_arch = "x86_64")
     ),
-    all(windows, target_arch = "x86_64")
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
 pub(super) mod project;
 
@@ -38,7 +38,7 @@ pub(super) async fn start(
             any(target_os = "macos", target_os = "linux"),
             any(target_arch = "aarch64", target_arch = "x86_64")
         ),
-        all(windows, target_arch = "x86_64")
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
     runtime: Rc<super::runtime::Installed>,
 ) -> io::Result<NativeProviders> {
@@ -53,7 +53,7 @@ pub(super) async fn start(
                 any(target_os = "macos", target_os = "linux"),
                 any(target_arch = "aarch64", target_arch = "x86_64")
             ),
-            all(windows, target_arch = "x86_64")
+            all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
         ))]
         runtime,
     });
@@ -114,7 +114,7 @@ pub(super) async fn start(
             any(target_os = "macos", target_os = "linux"),
             any(target_arch = "aarch64", target_arch = "x86_64")
         ),
-        all(windows, target_arch = "x86_64")
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
     {
         options.tokenizer = hooks.runtime.tokenizer_loader();
@@ -127,7 +127,7 @@ pub(super) async fn start(
             any(target_os = "macos", target_os = "linux"),
             any(target_arch = "aarch64", target_arch = "x86_64")
         ),
-        all(windows, target_arch = "x86_64")
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     )))]
     if let Some(resources) = std::env::var_os("VIS_GATEWAY_RESOURCES") {
         options.tokenizer = Some(super::tokenizer::loader(
@@ -250,7 +250,7 @@ struct Hooks {
             any(target_os = "macos", target_os = "linux"),
             any(target_arch = "aarch64", target_arch = "x86_64")
         ),
-        all(windows, target_arch = "x86_64")
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
     runtime: Rc<super::runtime::Installed>,
 }
@@ -369,7 +369,7 @@ impl HostHooks for Hooks {
             any(target_os = "macos", target_os = "linux"),
             any(target_arch = "aarch64", target_arch = "x86_64")
         ),
-        all(windows, target_arch = "x86_64")
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
     fn project_bindings<'a>(
         &'a self,
@@ -389,7 +389,7 @@ impl HostHooks for Hooks {
             any(target_os = "macos", target_os = "linux"),
             any(target_arch = "aarch64", target_arch = "x86_64")
         ),
-        all(windows, target_arch = "x86_64")
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
     fn project_fleet<'a>(
         &'a self,
