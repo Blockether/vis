@@ -169,23 +169,52 @@ jobs:
           if-no-files-found: error
   # Install the archives as a local release folder, as a user would: install.sh
   # or install.ps1, then an update, the terminal client and uninstall.
+  # Each leg waits for all builds, but it needs only the bundle and the terminal
+  # client of its own target. So a failed target does not stop the proof of the
+  # other targets. The `ready` job still needs every build and every leg.
   install:
     needs: [build, tui]
+    if: ${{ !cancelled() }}
+    permissions:
+      contents: read
+      actions: read
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {name: macos-arm64, runner: [self-hosted, macOS, ARM64, vis-macos-arm64], edition: vis}
-          - {name: macos-15-intel, runner: macos-15-intel, edition: vis-micro}
-          - {name: ubuntu-24.04, runner: ubuntu-24.04, edition: vis}
-          - {name: ubuntu-24.04-arm, runner: ubuntu-24.04-arm, edition: vis}
-          - {name: windows-2025, runner: windows-2025, edition: vis}
+          - {name: macos-arm64, runner: [self-hosted, macOS, ARM64, vis-macos-arm64], edition: vis, target: aarch64-apple-darwin, tui: true}
+          - {name: macos-15-intel, runner: macos-15-intel, edition: vis-micro, target: x86_64-apple-darwin, tui: true}
+          - {name: ubuntu-24.04, runner: ubuntu-24.04, edition: vis, target: x86_64-unknown-linux-gnu, tui: true}
+          - {name: ubuntu-24.04-arm, runner: ubuntu-24.04-arm, edition: vis, target: aarch64-unknown-linux-gnu, tui: true}
+          - {name: windows-2025, runner: windows-2025, edition: vis, target: x86_64-pc-windows-msvc, tui: true}
           # The native arm64 bundle is vis-micro only. install.ps1 selects it on Windows on Arm.
-          - {name: windows-11-arm, runner: windows-11-arm, edition: vis-micro}
+          # It has its own terminal client, and the tui job has no Windows arm64 leg.
+          - {name: windows-11-arm, runner: windows-11-arm, edition: vis-micro, target: aarch64-pc-windows-msvc, tui: false}
     name: Install and use on ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     steps:
+      # The job runs when a build of another target failed. So it must stop when
+      # a build of its own target did not succeed.
+      - name: Require the builds of this target
+        uses: actions/github-script@v8
+        env:
+          TARGET: ${{ matrix.target }}
+          TUI: ${{ matrix.tui }}
+        with:
+          script: |
+            const target = process.env.TARGET;
+            const want = [`Bundle ${target}`];
+            if (process.env.TUI === 'true') want.push(`Terminal client ${target}`);
+            const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
+              ...context.repo, run_id: context.runId, filter: 'latest', per_page: 100
+            });
+            for (const name of want) {
+              const job = jobs.find((j) => j.name === name);
+              const conclusion = job ? job.conclusion : 'missing';
+              if (conclusion !== 'success') core.setFailed(`${name}: ${conclusion}`);
+              else core.info(`${name}: success`);
+            }
       - uses: actions/checkout@v6
       - name: Give the job its own home on the local Mac
         if: runner.environment == 'self-hosted'
@@ -198,10 +227,16 @@ jobs:
             echo "HOME=$home"
           } >> "$GITHUB_ENV"
           echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
+      # A name, not a pattern: the step fails when the archive of the target is missing.
       - uses: actions/download-artifact@v4
         with:
-          path: artifacts
-          pattern: release-*
+          name: release-${{ matrix.target }}
+          path: artifacts/release-${{ matrix.target }}
+      - uses: actions/download-artifact@v4
+        if: matrix.tui
+        with:
+          name: release-tui-${{ matrix.target }}
+          path: artifacts/release-tui-${{ matrix.target }}
       - name: Make a local release folder
         shell: bash
         env:
@@ -326,8 +361,9 @@ jobs:
 
   # The gate of a release: each archive is built and verified, and each operating
   # system installs, uses, updates and removes it. A publish job must need this job.
+  # It has no `if`, so one failed or skipped job in `needs` skips it.
   ready:
-    needs: [build, install]
+    needs: [build, tui, install]
     runs-on: ubuntu-24.04
     steps:
       - run: echo "All release archives passed."
