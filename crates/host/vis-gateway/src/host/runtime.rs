@@ -1486,6 +1486,8 @@ impl LazyWorker {
                 }
                 let (jail, scope, mut authority, scratch) =
                     prepare(&home, workspace, sid, &resources, &global, &raw)?;
+                super::files::search_settings(&home, &scope.workspace, &raw);
+                vis_tools::native::index::prewarm(scope.workspace.clone());
                 if !files.is_null() {
                     let grants = super::files::grants(&files, &scope.workspace, &scope.home)?;
                     authority.policy = authority.policy.restrict(grants, &scope.workspace);

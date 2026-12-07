@@ -6,12 +6,14 @@ use std::{io, path::PathBuf, rc::Rc, sync::Arc};
 use vis_config::{Config, ConfigSources};
 use vis_core::{
     ApiError, Request, Response,
+    ports::LocalBoxFuture,
     services::{ApiFuture, Configuration, FileCall, FileContent, FileHost},
     store::Store,
 };
 use vis_guest::Namespace;
 use vis_jail_native::files::resolve_rule;
 use vis_policy::{Access, Grants, Policy, Rule};
+use vis_tools::native::index;
 use vis_tools_native::{FileGrant, Scope};
 
 pub(super) struct SessionFiles {
@@ -78,6 +80,7 @@ pub(super) async fn grant(
         if crate::server::canonical(&workspace)? != workspace {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
+        search_settings(&state, &workspace, &raw);
         let mut policy = runtime::filesystem_policy(&state, &home, &workspace, &global, &raw)?;
         if let Some(files) = &files {
             policy = policy.restrict(grants(files, &workspace, &home)?, &workspace);
@@ -90,6 +93,13 @@ pub(super) async fn grant(
         io::ErrorKind::NotFound => unavailable(),
         _ => denied(),
     })
+}
+
+/// Give the file index of `workspace` its `grep` settings and keep the
+/// frecency history in the state folder.
+pub(super) fn search_settings(state: &std::path::Path, workspace: &std::path::Path, raw: &Value) {
+    index::open_frecency(&state.join("search").join("frecency"));
+    index::configure(workspace, index::Settings::from_config(raw));
 }
 
 #[inline(never)]
@@ -241,6 +251,14 @@ impl FileHost for SessionFiles {
                 .content(req, call)
                 .await
                 .map_err(file_error)
+        })
+    }
+
+    fn prewarm(&self, sid: String) -> LocalBoxFuture<'_, ()> {
+        Box::pin(async move {
+            if let Ok(grant) = self.grant(sid).await {
+                index::prewarm(grant.scope.workspace);
+            }
         })
     }
 

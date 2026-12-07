@@ -156,6 +156,19 @@ pub(super) fn soul(g: &Gateway, facts: &SessionFacts, include: Option<&str>) -> 
     payload
 }
 
+/// Start the file index of a new session root. The work runs in the
+/// background, so the reply does not wait for it.
+fn prewarm(g: &Gateway, s: &SessionFacts) {
+    if s.root.is_none() {
+        return;
+    }
+    let files = g.services().files.clone();
+    let session = s.session.id.clone();
+    g.ports().spawner.spawn(Box::pin(async move {
+        files.prewarm(session).await;
+    }));
+}
+
 fn runtimes<'a>(g: &'a Gateway, _: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         answer(
@@ -435,6 +448,7 @@ fn create<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
                     .attach_new(s.session.id.clone(), owner, manifest);
             }
             g.services().events.created(&s);
+            prewarm(g, &s);
         }
         if let Some(pin) = pin {
             g.services()
