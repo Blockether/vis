@@ -198,38 +198,34 @@ class ReleaseTest(unittest.TestCase):
             _, id, version = prepare(self.work.resolve(), "url", "revision", "macos-arm64")
         self.assertEqual((id, version), ("example", "1"))
 
-    def test_windows_accounts_for_the_locked_unavailable_package(self):
-        pins = [pin for pin in RELEASE["runtime_pins"]() if pin[2] in RELEASE["WINDOWS_UNAVAILABLE"]]
-        self.assertEqual(len(pins), 1)
+    def test_windows_builds_each_available_package(self):
+        # Dry run 47818142020: no Windows bundle had a session runtime. Each
+        # Windows platform must build the packages that the lock has for it.
         stage = RELEASE["bundle_runtimes"]
-        with patch.dict(stage.__globals__, {"runtime_pins": lambda: pins}), \
-             patch.dict(stage.__globals__, {"prepare_runtime": lambda *_: self.fail("unexpected build")}):
-            installed, unavailable = stage("x86_64-pc-windows-msvc", self.work)
-        self.assertEqual(installed, [])
-        self.assertEqual([(entry["repository"], entry["revision"]) for entry in unavailable],
-                         [(url, revision) for _, url, revision in pins])
+        for target, tag in (("x86_64-pc-windows-msvc", "windows-x64"),
+                            ("aarch64-pc-windows-msvc", "windows-arm64")):
+            with self.subTest(tag=tag):
+                pins = list(RELEASE["runtime_pins"]())
+                missing = RELEASE["UNAVAILABLE_RUNTIMES"][tag]
+                built = []
 
-    def test_windows_arm64_builds_each_available_package(self):
-        pins = list(RELEASE["runtime_pins"]())
-        missing = RELEASE["UNAVAILABLE_RUNTIMES"]["windows-arm64"]
-        stage = RELEASE["bundle_runtimes"]
-        built = []
+                def prepare(work, _url, revision, platform):
+                    self.assertEqual(platform, tag)
+                    built.append(revision)
+                    package = work / "package"
+                    package.mkdir()
+                    return package, f"runtime{len(built)}", "1"
 
-        def prepare(work, _url, revision, tag):
-            self.assertEqual(tag, "windows-arm64")
-            built.append(revision)
-            package = work / "package"
-            package.mkdir()
-            return package, f"runtime{len(built)}", "1"
-
-        with patch.dict(stage.__globals__, {"prepare_runtime": prepare}):
-            installed, unavailable = stage("aarch64-pc-windows-msvc", self.work)
-        self.assertEqual(built, [revision for _, _, revision in pins if revision not in missing])
-        self.assertTrue(built, "The default runtime has a windows-arm64 package.")
-        self.assertEqual([entry["revision"] for entry in installed], built)
-        self.assertEqual([entry["revision"] for entry in unavailable],
-                         [revision for _, _, revision in pins if revision in missing])
-        self.assertTrue(all("windows-arm64" in entry["reason"] for entry in unavailable))
+                work = self.work / tag
+                work.mkdir()
+                with patch.dict(stage.__globals__, {"prepare_runtime": prepare}):
+                    installed, unavailable = stage(target, work)
+                self.assertEqual(built, [revision for _, _, revision in pins if revision not in missing])
+                self.assertTrue(built, f"No locked runtime has a {tag} package.")
+                self.assertEqual([entry["revision"] for entry in installed], built)
+                self.assertEqual([entry["revision"] for entry in unavailable],
+                                 [revision for _, _, revision in pins if revision in missing])
+                self.assertTrue(all(tag in entry["reason"] for entry in unavailable))
 
     def test_inference_manifest_checks_libraries_licenses_and_digest(self):
         target = "aarch64-apple-darwin"
