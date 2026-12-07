@@ -606,7 +606,10 @@ jobs:
         with:
           version: "0.9.2"
           enable-cache: false
+      # This builder is self-hosted: CARGO_HOME is the shared home of the user. Its
+      # registry is already on disk, and a saved copy is many GB.
       - uses: actions/cache@v6
+        if: runner.environment != 'self-hosted'
         with:
           path: |
             ${{ env.CARGO_HOME }}/registry
