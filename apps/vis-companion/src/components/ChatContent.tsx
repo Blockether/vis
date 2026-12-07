@@ -2138,6 +2138,8 @@ export function observeBox(box: Element, measure: () => (() => void) | void): ()
 const RAIL_SPINE = 'ml-0';
 // Unstroked media begins just inside the two-pixel rail.
 const RAIL_SPINE_PAPER = 'ml-0.5';
+// The human's words keep the role bar, but no surface and no justified edge.
+const USER_PROSE = 'hyphens-auto [hyphenate-limit-chars:6_3_3] text-pretty';
 
 export const ThinkingBand = memo(function ThinkingBand({
   children,
@@ -3279,7 +3281,7 @@ function DeliveredMessage({
   );
   return (
     <div
-      className={`min-w-0 whitespace-pre-wrap break-words ${PROSE} ${index > 0 ? 'mt-2 border-t border-edge pt-2' : ''}`}
+      className={`min-w-0 whitespace-pre-wrap break-words ${USER_PROSE} ${index > 0 ? 'mt-2 border-t border-edge pt-2' : ''}`}
     >
       <UserMessageParts parts={parseUserMessage(deliveredText(message))} />
       {pictures.length > 0 && (
@@ -3342,7 +3344,7 @@ function DeliveredUserInputBand({
         <span className="font-normal text-dialog-hint"> · sent now · iter {step}</span>
       </div>
       <div
-        className={`${RAIL_SPINE} border-l border-you-role bg-code px-3 py-2 text-ui text-you-message-foreground mouse:text-title`}
+        className={`${RAIL_SPINE} border-l border-you-role pl-3 text-left text-ui text-you-message-foreground mouse:text-title`}
       >
         {messages.map((message, index) => (
           <DeliveredMessage
@@ -5272,9 +5274,8 @@ function CouncilRequestBody({ children }: { children: string }) {
 }
 
 function UserRequestText({ text, openPath }: { text: string; openPath: OpenPath | null }) {
-  // Keep authored breaks and literal spacing. Native justification keeps ordinary lines
-  // aligned without collapsing their spaces.
-  // Indentation, tabs and fences mark literal lines, which stay left-aligned.
+  // Keep authored breaks and literal spacing. The human's lines stay left-aligned, as in
+  // the terminal client. Fenced lines get no links.
   let fence = '';
   return text.split(/\r?\n/).map((line, index) => {
     const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line);
@@ -5290,17 +5291,8 @@ function UserRequestText({ text, openPath }: { text: string; openPath: OpenPath 
         fence = '';
       }
     }
-    const ordinarySpacing = !/[ \t]{2}|\t|\r/.test(line.replace(/([.!?…]["')\]]?) {2,}/gu, '$1 '));
-    const prose = line && !literal && line.trim() === line && !/[\t\r]/.test(line);
-    return prose && ordinarySpacing ? (
-      <JustifiedProse key={index} className={`${PROSE} whitespace-normal break-words`}>
-        {linkedText(line, openPath)}
-      </JustifiedProse>
-    ) : (
-      <p
-        key={index}
-        className={`min-h-[1lh] whitespace-pre-wrap break-words ${prose ? PROSE : 'text-left'}`}
-      >
+    return (
+      <p key={index} className="min-h-[1lh] whitespace-pre-wrap break-words text-left">
         {literal ? line : linkedText(line, openPath)}
       </p>
     );
@@ -5332,15 +5324,14 @@ function UserMessageParts({ parts }: { parts: UserMessagePart[] }) {
             {part.summary}
           </span>
         ) : (
-          // Full-bleed to the bubble's own `px-3`: the rules then read as the
-          // bubble's dividers instead of a stray box hairline-close to the
-          // sentence above and below it. Vertical margin is the paste's ONLY
-          // separation from that prose, so it stays wider than the block's own
+          // The paste starts at the role bar (`-ml-3` undoes the text inset), so the
+          // rules read as dividers of the message. Vertical margin is the paste's
+          // ONLY separation from the prose, so it stays wider than the block's own
           // padding.
           <details
             key={part.key}
             data-paste
-            className="group -mx-3 my-3 block max-w-none border-y border-edge-strong bg-code text-code-foreground first:mt-0 last:mb-0"
+            className="group -ml-3 my-3 block max-w-none border-y border-edge-strong bg-code text-code-foreground first:mt-0 last:mb-0"
           >
             <summary className="cursor-pointer list-none px-3 py-2 font-mono text-meta font-semibold text-accent-ink marker:hidden [&::-webkit-details-marker]:hidden">
               <ChevronIcon className="mr-1.5 inline-block text-dialog-hint group-open:rotate-90" />
@@ -5625,7 +5616,7 @@ export const UserMessage = memo(function UserMessage({
           The rail carries on down the attachment blocks below. */}
       {isCouncil || hasBody ? (
         <div
-          className={`${RAIL_SPINE} block whitespace-pre-wrap break-words border-l border-you-role bg-code px-3 py-2 text-ui mouse:text-title text-you-message-foreground ${PROSE}`}
+          className={`${RAIL_SPINE} block whitespace-pre-wrap break-words border-l border-you-role pl-3 text-left text-ui mouse:text-title text-you-message-foreground ${USER_PROSE}`}
         >
           {isCouncil ? (
             <UserCouncilMessageBody

@@ -409,7 +409,7 @@ fn golden_bubble_grids() {
             let actual = Grid::from_buffer(buffer, &theme.name);
             let diff = compare(&expected, &actual);
             tally.1 += 1;
-            if diff.is_empty() {
+            if diff.is_empty() || vis_tui_grid::update_requested() {
                 tally.0 += 1;
                 assert_grid(buffer, &file);
             } else if tally.2.len() < 7
@@ -563,7 +563,7 @@ fn sync_projects_retained_turns_and_never_rereads_before_a_page_finishes() {
     session.turns.insert(
         0,
         Turn::from_wire(
-            &json!({"turn_id":"t2", "position":2, "request":"Earlier"}),
+            &json!({"turn_id":"t2", "position":2, "request":"Earlier\n\nand\n\nlonger"}),
             TurnStatus::Completed,
         ),
     );
@@ -800,17 +800,23 @@ fn image_fences_paint_file_cards_in_text_terminals() {
 }
 
 #[test]
-fn text_picture_card_does_not_expand_user_padding() {
+fn user_message_keeps_the_bar_and_has_no_surface() {
     let source = "Keep this picture and make a note\n\n````vis-image\n[Image #1: saved.png]\n/tmp/saved.png\nimage/png\n3x2\n72B\n````";
     let bubble = Bubble::user("user", source);
     let rows = bubble::layout(&bubble, 60, &Disclosure::default(), false, false);
+    assert!(
+        rows[1]
+            .text()
+            .starts_with("│ Keep this picture and make a note")
+    );
     let top = rows.iter().find(|row| row.text().contains('┌')).unwrap();
+    assert!(top.text().starts_with("│ ┌"));
     assert!(matches!(top.fill, Some((2, 60, _))));
-    assert_eq!(rows[1].fill.map(|(_, width, _)| width), Some(38));
-
-    let bubble = Bubble::user("user", source.replace(" and make a note", ""));
-    let rows = bubble::layout(&bubble, 60, &Disclosure::default(), false, false);
-    assert_eq!(rows[1].fill.map(|(_, width, _)| width), Some(31));
+    let surface = |style: &vis_tui_text::Style| style.bg == "user-bubble-bg";
+    assert!(rows.iter().all(|row| {
+        row.fill.is_none_or(|(_, _, style)| !surface(&style))
+            && row.runs.iter().all(|(_, run)| !surface(&run.style))
+    }));
 }
 
 #[test]

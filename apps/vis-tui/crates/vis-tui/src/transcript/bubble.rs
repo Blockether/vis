@@ -150,7 +150,7 @@ pub(super) fn layout(
 
 fn council_body(bubble: &Bubble, cols: usize, folds: &Disclosure) -> Vec<Row> {
     if let Some(note) = bubble.council["note"].as_str() {
-        let style = Style::new("user-bubble-fg", "user-bubble-bg");
+        let style = vis_tui_text::ANSWER;
         let mut row = Row::band(cols, style);
         row.push(2, ellipsize(note, cols.saturating_sub(4)), style);
         return vec![row];
@@ -213,47 +213,13 @@ fn user_body(
             prose::rows_with_images(&bubble.text, cols, 2, LayoutKind::User, native)
         })
     };
-    let surface = Style::new("user-bubble-fg", "user-bubble-bg");
-    let fill = (body
-        .iter()
-        .map(|r| {
-            if let Some(width) = r.source_width {
-                return usize::from(width.get());
-            }
-            // The monochrome code gutter is paint, not part of the bubble's width.
-            let gutter = r.fill.is_some_and(|(x, _, style)| x == 1 && style == CODE);
-            width(&r.text()).saturating_sub(2 * usize::from(gutter))
-        })
-        .max()
-        .unwrap_or_default()
-        + 3)
-    .max(4)
-    .min(cols);
-    let mut pad = if queued {
-        Row::new()
-    } else {
-        Row::band(fill, ink(surface, role))
-    };
-    rows.push(pad.clone());
-    for row in &mut body {
-        if !queued {
-            if row.source_width.is_some() {
-                row.push(1, " ", ink(surface, role));
-            }
-            if let Some((x, w, style)) = row.fill.as_mut()
-                && style.bg == surface.bg
-            {
-                *w = cols.saturating_sub(*x);
-            }
-            row.push(0, "│", ink(surface, role));
+    // The role bar marks the message. The message has no surface of its own.
+    if !queued {
+        for row in &mut body {
+            row.push(0, "│", ink(PAPER, role));
         }
     }
-    if body.is_empty() {
-        body.push(pad.clone());
-    }
     rows.extend(body);
-    pad.hits.clear();
-    rows.push(pad);
 }
 
 /// Render top-level paste fences as disclosures, keeping other Markdown intact.
@@ -268,7 +234,7 @@ fn user_pastes(bubble: &Bubble, cols: usize, folds: &Disclosure) -> Option<Vec<R
     let mut start = 0;
     let mut depth = 0;
     let mut count = 0;
-    let gap = || Row::band(cols, Style::new("answer-fg", "user-bubble-bg"));
+    let gap = || Row::band(cols, vis_tui_text::ANSWER);
     while let Some((event, range)) = events.next() {
         match event {
             Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info)))

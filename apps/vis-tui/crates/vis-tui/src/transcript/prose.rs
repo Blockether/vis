@@ -107,7 +107,6 @@ fn plain_rows(text: &str, cols: usize, inset: usize, kind: LayoutKind, room: usi
         diagram: Some(&Mermaid),
         opaque_fences: &["vis-image", "vis-table"],
         code_spacing: kind != LayoutKind::Activity,
-        full_justify: user,
         ..Options::default()
     };
     let source = if kind == LayoutKind::Council {
@@ -174,11 +173,11 @@ fn plain_rows(text: &str, cols: usize, inset: usize, kind: LayoutKind, room: usi
         } else {
             let mut paint = markdown::paint_answer(&line);
             let target = match kind {
-                LayoutKind::Answer | LayoutKind::TracedAnswer => None,
+                LayoutKind::Answer
+                | LayoutKind::TracedAnswer
+                | LayoutKind::User
+                | LayoutKind::Council => None,
                 LayoutKind::Error => Some(Style::new("footer-error-fg", "warning-bg")),
-                LayoutKind::User | LayoutKind::Council => {
-                    Some(Style::new("answer-fg", "user-bubble-bg"))
-                }
                 LayoutKind::Activity => Some(CODE),
                 LayoutKind::Thinking => Some(Style {
                     italic: true,
