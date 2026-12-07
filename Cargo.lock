@@ -5170,6 +5170,7 @@ dependencies = [
 name = "xtask"
 version = "1.0.0-dev"
 dependencies = [
+ "libc",
  "proc-macro2",
  "pulldown-cmark",
  "serde_json",

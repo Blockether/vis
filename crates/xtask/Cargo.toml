@@ -15,5 +15,8 @@ syn = { version = "2", features = ["full", "visit"] }
 vis-core = { path = "../core/vis-core" }
 zstd = { version = "0.13", default-features = false }
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [lints]
 workspace = true

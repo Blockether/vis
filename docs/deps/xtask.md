@@ -10,3 +10,4 @@
 | `zstd` | Compress the native OpenAPI asset during generation | Build tool only; no release dependency |
 | `pulldown-cmark` | Parse the manual Markdown; no default features | Build tool only; already in the lock |
 | `syn` | Parse the code for `complexity`: branches and test items | Build tool only |
+| `libc` (Unix only) | Open a pseudo-terminal for the terminal client timing of `bench` | No | Build tool only; already in the lock |

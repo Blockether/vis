@@ -1,0 +1,17 @@
+{
+  "about": "Upper limits for the p50 in milliseconds of `xtask bench run --quick`. Each limit is 10 to 50 times the measured value, so that only a large regression fails on a shared runner.",
+  "p50_ms": {
+    "cold.ready": 3000,
+    "session.create": 60,
+    "turn.text.ttft": 300,
+    "turn.text.total": 500,
+    "turn.tool.total": 1500,
+    "queue.add": 100,
+    "queue.list": 100,
+    "queue.delete": 100,
+    "read.healthz": 50,
+    "read.settings": 100,
+    "read.capabilities": 50,
+    "read.session": 50
+  }
+}

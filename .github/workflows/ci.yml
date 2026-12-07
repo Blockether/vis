@@ -294,6 +294,19 @@ jobs:
             python tools/e2e/extensions.py --sdk-bash --binary "target/release/$edition" \
               --runtime "$package" --resources "$jail"
           done
+      - name: Time the gateway against the regression limits
+        run: |
+          jail="$RUNNER_TEMP/vis-linux-jail"
+          cargo run -j2 --locked -p xtask -- bench run --quick --only cold,session,turn,queue,reads \
+            --vis target/release/vis-micro --runtimes "$jail/runtimes" --resources "$jail" \
+            --check tools/bench/thresholds.json --json target/bench.json
+      - name: Keep the timing report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-${{ matrix.runner }}
+          path: target/bench.json
+          if-no-files-found: ignore
 
   # The Windows host on x86-64 and natively on Arm. The arm64 bundle is vis-micro
   # only: no inference library for Windows arm64 is pinned yet.
