@@ -438,6 +438,22 @@ class ReleaseTest(unittest.TestCase):
                 done = subprocess.run([signer, *args], env=env, check=True, capture_output=True, text=True)
                 self.assertIn("VIS_MACOS_SIGNING_IDENTITY is not set", done.stdout)
 
+    def test_release_version_comes_from_the_tag(self):
+        version = RELEASE["release_version"]
+        tag = {"GITHUB_ACTIONS": "true", "GITHUB_REF_TYPE": "tag", "GITHUB_REF_NAME": "v0.10.0"}
+        self.assertEqual(version(None, tag), "0.10.0")
+        self.assertEqual(version("0.10.0", tag), "0.10.0")
+        with self.assertRaisesRegex(ValueError, "does not match the tag"):
+            version("0.10.1", tag)
+        with self.assertRaisesRegex(ValueError, "start with v"):
+            version(None, dict(tag, GITHUB_REF_NAME="0.10.0"))
+        branch = {"GITHUB_ACTIONS": "true", "GITHUB_REF_TYPE": "branch", "GITHUB_REF_NAME": "main"}
+        self.assertEqual(version("0.10.0-dry.1", branch), "0.10.0-dry.1")
+        with self.assertRaisesRegex(ValueError, "VIS_RELEASE_VERSION"):
+            version(None, branch)
+        # Only a local build takes the placeholder version of Cargo.toml.
+        self.assertRegex(version(None, {}), r"^[0-9]+\.[0-9]+\.[0-9]+")
+
     def test_workflow_rejects_local_stub(self):
         import argparse
 

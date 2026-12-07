@@ -316,6 +316,23 @@ def finish_release(assets, out, *, native, stub, web=()):
         asset.replace(out / asset.name)
 
 
+def release_version(given, environ):
+    """The version of the archives and binaries. A tag build takes it from the tag, so
+    a release cannot ship the placeholder version of Cargo.toml."""
+    if environ.get("GITHUB_REF_TYPE") == "tag":
+        tag = environ.get("GITHUB_REF_NAME", "")
+        if not tag.startswith("v"):
+            raise ValueError(f"Release tags start with v: {tag}")
+        if given and given != tag[1:]:
+            raise ValueError(f"The version {given} does not match the tag {tag}.")
+        return tag[1:]
+    if given:
+        return given
+    if environ.get("GITHUB_ACTIONS") == "true":
+        raise ValueError("Set VIS_RELEASE_VERSION or build from a release tag.")
+    return re.search(r'^version = "([^"]+)"', (ROOT / "Cargo.toml").read_text(), re.M)[1]
+
+
 def release(args):
     target = args.target
     web_only = getattr(args, "web_only", False)
@@ -329,7 +346,7 @@ def release(args):
     editions = ("vis-micro",) if args.micro_only else ("vis-micro", "vis")
     if "vis" in editions and not web_only and not args.inference_stub and not (ROOT / "bin/stage-inference").is_file():
         raise ValueError("Missing bin/stage-inference. Use --inference-stub only for a local test.")
-    version = args.version or re.search(r'^version = "([^"]+)"', (ROOT / "Cargo.toml").read_text(), re.M)[1]
+    version = release_version(args.version, os.environ)
     if not VERSION.fullmatch(version):
         raise ValueError("Use a numeric Vis release version, with an optional pre-release suffix.")
     toolchain = re.search(r'^channel = "([^"]+)"', (ROOT / "rust-toolchain.toml").read_text(), re.M)[1]
@@ -427,6 +444,7 @@ WINDOWS_UNAVAILABLE = {
     "80581e8a231e17f119458072c9b145c9e56cfd36",
     "be8e61a401e1a87328a4e2f62e946ba91dadcd94",
     "a614f98d5887e043ff3a93e7665cd504ce96e46f",
+    "d5a52c23d97f57e6bf973d5fd924c85abcf5fd82",
 }
 ID = re.compile(r"[a-z][a-z0-9-]{0,39}\Z")
 RUNTIME_VERSION = re.compile(r"[^/\\:\x00-\x1f\x7f]{1,80}\Z")

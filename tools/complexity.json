@@ -1,8 +1,8 @@
 {
   "vis-agent": {
-    "files": 19,
-    "loc": 5040,
-    "branches": 1081
+    "files": 20,
+    "loc": 5254,
+    "branches": 1123
   },
   "vis-cli": {
     "files": 3,
@@ -26,8 +26,8 @@
   },
   "vis-core": {
     "files": 101,
-    "loc": 31051,
-    "branches": 6219
+    "loc": 31068,
+    "branches": 6226
   },
   "vis-engine": {
     "files": 20,
@@ -46,8 +46,8 @@
   },
   "vis-gateway": {
     "files": 146,
-    "loc": 45679,
-    "branches": 8853
+    "loc": 45808,
+    "branches": 8864
   },
   "vis-golden": {
     "files": 7,
@@ -60,9 +60,9 @@
     "branches": 267
   },
   "vis-guest-native": {
-    "files": 17,
-    "loc": 3638,
-    "branches": 805
+    "files": 18,
+    "loc": 3827,
+    "branches": 820
   },
   "vis-inference-catalog": {
     "files": 1,
@@ -121,8 +121,8 @@
   },
   "vis-store-sqlite": {
     "files": 26,
-    "loc": 7689,
-    "branches": 1794
+    "loc": 7726,
+    "branches": 1800
   },
   "vis-testkit": {
     "files": 1,

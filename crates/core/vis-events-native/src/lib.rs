@@ -521,10 +521,10 @@ impl Appenders {
         Some(result)
     }
 
+    /// Only Unix keeps files. Drop any entry and open the file again.
     #[cfg(not(unix))]
-    fn append(&mut self, _: &str, _: &[u8]) -> Option<io::Result<()>> {
-        // `keep` stores no appender on this platform.
-        debug_assert!(self.0.is_empty());
+    fn append(&mut self, sid: &str, _: &[u8]) -> Option<io::Result<()>> {
+        self.0.remove(sid);
         None
     }
 

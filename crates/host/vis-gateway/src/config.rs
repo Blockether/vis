@@ -103,13 +103,13 @@ impl ConfigFiles for NativeConfigFiles {
 }
 
 fn read(paths: &ConfigPaths) -> FileSet {
-    let overlay_alias = paths.overlay_dir().is_some_and(|overlay| {
-        overlay == paths.home
-            || fs::canonicalize(overlay)
-                .ok()
-                .zip(fs::canonicalize(&paths.home).ok())
-                .is_some_and(|(a, b)| a == b)
-    });
+    read_cached(paths, read_files)
+}
+
+fn read_files(paths: &ConfigPaths) -> FileSet {
+    let overlay_alias = paths
+        .overlay_dir()
+        .is_some_and(|overlay| overlay == paths.home || same_directory(&overlay, &paths.home));
     let text = paths
         .all()
         .into_iter()
@@ -125,6 +125,140 @@ fn read(paths: &ConfigPaths) -> FileSet {
         overlay_alias,
         ..FileSet::default()
     }
+}
+
+/// Two paths name one directory when they resolve to the same file.
+fn same_directory(a: &str, b: &str) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        fs::metadata(a)
+            .ok()
+            .zip(fs::metadata(b).ok())
+            .is_some_and(|(a, b)| a.dev() == b.dev() && a.ino() == b.ino())
+    }
+    #[cfg(not(unix))]
+    {
+        fs::canonicalize(a)
+            .ok()
+            .zip(fs::canonicalize(b).ok())
+            .is_some_and(|(a, b)| a == b)
+    }
+}
+
+/// Recent reads. A read is used again only while the file stamps stay the same.
+#[cfg(unix)]
+const READ_ENTRIES: usize = 8;
+
+/// The identity, size and change times of one path. Each write changes the
+/// change time (`ctime`), also when the write keeps the modification time.
+#[cfg(unix)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    dev: u64,
+    ino: u64,
+    len: u64,
+    mode: u32,
+    mtime: (i64, i64),
+    ctime: (i64, i64),
+}
+
+#[cfg(unix)]
+fn stamp(paths: &ConfigPaths) -> Vec<Option<FileStamp>> {
+    use std::os::unix::fs::MetadataExt;
+    let dirs = std::iter::once(paths.home.clone()).chain(paths.overlay_dir());
+    dirs.chain(paths.all())
+        .map(|path| {
+            fs::metadata(path).ok().map(|m| FileStamp {
+                dev: m.dev(),
+                ino: m.ino(),
+                len: m.len(),
+                mode: m.mode(),
+                mtime: (m.mtime(), m.mtime_nsec()),
+                ctime: (m.ctime(), m.ctime_nsec()),
+            })
+        })
+        .collect()
+}
+
+#[cfg(unix)]
+type ReadCache = Mutex<VecDeque<(ConfigPaths, Vec<Option<FileStamp>>, FileSet)>>;
+
+/// A file that changed less than this time ago can change again with the same
+/// stamp: Linux and some file systems keep coarse file times. Such a read is
+/// not kept (the racy-git rule).
+#[cfg(unix)]
+const SETTLE: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// True if each stamp time is older than `settle` before `now`.
+#[cfg(unix)]
+fn settled(
+    stamps: &[Option<FileStamp>],
+    now: std::time::SystemTime,
+    settle: std::time::Duration,
+) -> bool {
+    use std::time::{Duration, UNIX_EPOCH};
+    let Some(limit) = now
+        .checked_sub(settle)
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+    else {
+        return false;
+    };
+    let old = |(secs, nanos): (i64, i64)| {
+        u64::try_from(secs)
+            .ok()
+            .zip(u64::try_from(nanos).ok())
+            .and_then(|(secs, nanos)| {
+                Duration::from_secs(secs).checked_add(Duration::from_nanos(nanos))
+            })
+            .is_some_and(|time| time < limit)
+    };
+    stamps
+        .iter()
+        .flatten()
+        .all(|s| old(s.mtime) && old(s.ctime))
+}
+
+#[cfg(unix)]
+fn read_cached(paths: &ConfigPaths, read: impl FnOnce(&ConfigPaths) -> FileSet) -> FileSet {
+    read_cached_after(paths, read, SETTLE)
+}
+
+#[cfg(unix)]
+fn read_cached_after(
+    paths: &ConfigPaths,
+    read: impl FnOnce(&ConfigPaths) -> FileSet,
+    settle: std::time::Duration,
+) -> FileSet {
+    static READS: ReadCache = Mutex::new(VecDeque::new());
+    let before = stamp(paths);
+    if let Ok(mut reads) = READS.lock()
+        && let Some(position) = reads
+            .iter()
+            .position(|(p, s, _)| p == paths && *s == before)
+        && let Some(entry) = reads.remove(position)
+    {
+        let files = entry.2.clone();
+        reads.push_front(entry);
+        return files;
+    }
+    let files = read(paths);
+    // A change during the read can be in the text but not in the first stamp.
+    if stamp(paths) == before
+        && settled(&before, std::time::SystemTime::now(), settle)
+        && let Ok(mut reads) = READS.lock()
+    {
+        reads.retain(|(p, _, _)| p != paths);
+        reads.push_front((paths.clone(), before, files.clone()));
+        reads.truncate(READ_ENTRIES);
+    }
+    files
+}
+
+/// Windows has no change time that each write sets, so each read uses the files.
+#[cfg(not(unix))]
+fn read_cached(paths: &ConfigPaths, read: impl FnOnce(&ConfigPaths) -> FileSet) -> FileSet {
+    read(paths)
 }
 
 fn private_directory(path: &Path) -> io::Result<()> {
@@ -157,7 +291,7 @@ fn write(paths: &ConfigPaths, expected: FileSet, edit: FileEdit) -> Result<(), C
     static WRITER: Mutex<()> = Mutex::new(());
     let _writer = WRITER.lock().map_err(|_| ConfigError::Io)?;
     let _lock = lock(&home.join("state.yml.lock")).map_err(|_| ConfigError::Io)?;
-    let now = read(paths);
+    let now = read_files(paths);
     if path != state && now.overlay_alias {
         return Err(ConfigError::Alias);
     }
@@ -178,6 +312,69 @@ fn write(paths: &ConfigPaths, expected: FileSet, edit: FileEdit) -> Result<(), C
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_kept_read_sees_an_edit_that_keeps_size_and_modification_time() {
+        let home = env::temp_dir().join(format!("vis-config-read-{}", std::process::id()));
+        fs::create_dir_all(&home).unwrap();
+        let path = home.join("config.yml");
+        fs::write(&path, "model: small").unwrap();
+        let paths = ConfigPaths {
+            home: home.to_string_lossy().into_owned(),
+            root: None,
+        };
+        let key = path.to_string_lossy().into_owned();
+        assert_eq!(read(&paths).text[&key], "model: small");
+        let reads = std::cell::Cell::new(0);
+        let counted = |paths: &ConfigPaths| {
+            reads.set(reads.get() + 1);
+            read_files(paths)
+        };
+        let settled = std::time::Duration::ZERO;
+        assert_eq!(
+            read_cached_after(&paths, read_files, settled).text[&key],
+            "model: small"
+        );
+        assert_eq!(
+            read_cached_after(&paths, counted, settled).text[&key],
+            "model: small"
+        );
+        assert_eq!(reads.get(), 0, "an unchanged set is read again");
+        let modified = fs::metadata(&path).unwrap().modified().unwrap();
+        let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+        std::io::Write::write_all(&mut &file, b"model: large").unwrap();
+        file.set_modified(modified).unwrap();
+        drop(file);
+        assert_eq!(
+            read_cached_after(&paths, read_files, settled).text[&key],
+            "model: large"
+        );
+        fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_read_right_after_a_write_is_not_kept() {
+        let home = env::temp_dir().join(format!("vis-config-racy-{}", std::process::id()));
+        fs::create_dir_all(&home).unwrap();
+        let path = home.join("config.yml");
+        let paths = ConfigPaths {
+            home: home.to_string_lossy().into_owned(),
+            root: None,
+        };
+        let key = path.to_string_lossy().into_owned();
+        // Linux can give both writes the same file times and size.
+        fs::write(&path, "model: small").unwrap();
+        assert_eq!(read(&paths).text[&key], "model: small");
+        fs::write(&path, "model: large").unwrap();
+        assert_eq!(read(&paths).text[&key], "model: large");
+        let now = std::time::SystemTime::now();
+        let fresh = stamp(&paths);
+        assert!(!settled(&fresh, now, SETTLE));
+        assert!(settled(&fresh, now + SETTLE + SETTLE, SETTLE));
+        fs::remove_dir_all(&home).unwrap();
+    }
 
     #[test]
     fn reuses_exact_yaml_bytes_but_reads_changes() {

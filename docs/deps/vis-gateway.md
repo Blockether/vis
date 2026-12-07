@@ -2,6 +2,7 @@
 
 | Dependency | Use | WASM | Size cost |
 | --- | --- | --- | --- |
+| `jiff` | Time zone rules for automation cron triggers, given to `vis-core` as its zone rules | Native only | Native Unix reads `/usr/share/zoneinfo`; Windows links the bundled database. The browser build carries no database |
 | `vis-cli` | Parse engine commands and render pinned help | Native only | Includes CLI text and validation; no other dependencies |
 | `vis-codec` | Discovery record JSON and key digest | Yes | Shared with `vis-core` |
 | `vis-store-sqlite` | Open the native database on the store thread | Native only | Includes bundled SQLite |

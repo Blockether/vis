@@ -1,9 +1,14 @@
 //! Statements shared by the native SQLite store and the browser host.
 
 /// The generation of the vendored `schema.sql`. The browser store uses it as it is.
-pub(crate) const GENERATION: i64 = 27;
+pub(crate) const GENERATION: i64 = 28;
+/// The one older generation that both stores upgrade in place, like Vis.
+pub(crate) const UPGRADES_FROM: i64 = 27;
 #[cfg(target_arch = "wasm32")]
 pub const SCHEMA: &str = include_str!("../../../../contract/engine/resources/db/sqlite/schema.sql");
+/// The browser store applies the same generation 27 to 28 upgrade as the native store.
+#[cfg(target_arch = "wasm32")]
+pub const UPGRADE: &str = include_str!("turn_stats_28.sql");
 pub const CHAIN: &str = "WITH RECURSIVE chain(id,parent_state_id,depth) AS (
     SELECT id,parent_state_id,0 FROM session_state WHERE id=(SELECT id FROM session_state WHERE session_soul_id=?1 ORDER BY version DESC LIMIT 1)
     UNION ALL SELECT s.id,s.parent_state_id,c.depth+1 FROM chain c JOIN session_state s ON s.id=c.parent_state_id)";

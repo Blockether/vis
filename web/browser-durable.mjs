@@ -1,12 +1,13 @@
 // Use the production Service Worker and the official OPFS worker.
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openBrowser } from "./chromium.mjs";
 import { createServer } from "node:http";
 import { createHash } from "node:crypto";
 import { gunzipSync, zstdCompressSync, zstdDecompressSync } from "node:zlib";
+import { DatabaseSync } from "node:sqlite";
 import { serveDemo, listen } from "./serve.mjs";
 
 const token = "browser-durable-fixture-token";
@@ -18,7 +19,25 @@ const bootWorkspace = "00000000-0000-4000-8000-000000000063";
 const openapiCalls = [];
 const yamlCalls = [];
 const routeCalls = [];
+// The generation-27 store that the native upgrade test also uses.
+const gen27 = zstdDecompressSync(await readFile(new URL(
+  "../crates/store/vis-store-sqlite/tests/fixtures/generation-27.db.zst", import.meta.url)));
+const statsSql = `SELECT session_soul_id,turn_count,answer_count,last_status,latest_turn_at
+  FROM session_turn_stats ORDER BY session_soul_id`;
 const server = createServer((req, res) => {
+  if (req.url === "/store-gen27.db") {
+    return res.writeHead(200, {"Content-Type": "application/octet-stream"}).end(gen27);
+  }
+  if (req.url === "/seed-gen27.js") {
+    return res.writeHead(200, {"Content-Type": "text/javascript"}).end(`
+      import sqliteInit from './sqlite/index.mjs';
+      const sqlite = await sqliteInit();
+      const pool = await sqlite.installOpfsSAHPoolVfs({name: 'vis-opfs', directory: '.vis-store'});
+      await pool.importDb('/store.db', await (await fetch('/store-gen27.db')).arrayBuffer());
+      pool.pauseVfs();
+      self.postMessage(true);
+    `);
+  }
   if (req.url?.startsWith("/openapi.json.gz?")) openapiCalls.push(req.url);
   if (req.url?.startsWith("/pkg/browser_yaml")) yamlCalls.push(req.url);
   if (req.url?.startsWith("/pkg/routes-")) routeCalls.push(req.url);
@@ -175,9 +194,49 @@ async function persisted(expected) {
   assert.equal(row.workspace_root, "/workspace");
 }
 
+// Like Vis and the native store, the browser store upgrades a generation 27 store in place.
+async function checkUpgrade() {
+  const fixtureDir = await mkdtemp(join(tmpdir(), "vis-browser-gen27-"));
+  const upgradeHome = await mkdtemp(join(tmpdir(), "vis-browser-upgrade-"));
+  try {
+    const file = join(fixtureDir, "store.db");
+    await writeFile(file, gen27);
+    const old = new DatabaseSync(file, {readOnly: true});
+    const before = {
+      generation: old.prepare("SELECT generation FROM vis_schema WHERE id=1").get().generation,
+      stats: old.prepare(statsSql).all().map(row => ({...row})),
+    };
+    old.close();
+    assert.equal(before.generation, 27);
+    assert.equal(before.stats.length, 2);
+    browser = await openBrowser(upgradeHome, `${origin}/`);
+    await browser.evaluate(`(async () => {
+      const worker = new Worker('/seed-gen27.js', {type: 'module'});
+      try {
+        await new Promise((resolve, reject) => {
+          worker.onmessage = resolve;
+          worker.onerror = event => reject(new Error(event.message));
+        });
+      } finally { worker.terminate(); }
+    })()`);
+    assert.deepEqual(await storage("sql", "SELECT generation FROM vis_schema WHERE id=1", []),
+      {ok: [[{generation: 28}]]});
+    assert.deepEqual(await storage("sql", statsSql, []), {ok: [before.stats]});
+    assert.deepEqual(await storage("sql",
+      "SELECT name FROM sqlite_schema WHERE name='idx_session_turn_state_running'", []),
+      {ok: [[{name: "idx_session_turn_state_running"}]]});
+  } finally {
+    await browser?.close();
+    browser = undefined;
+    await rm(upgradeHome, {recursive: true, force: true});
+    await rm(fixtureDir, {recursive: true, force: true});
+  }
+}
+
 try {
+  await checkUpgrade();
   browser = await openBrowser(home, `${origin}/`);
-  assert.deepEqual(await seed(), {ok: [[{generation: 27}], ...Array.from({length: 10}, () => [])]});
+  assert.deepEqual(await seed(), {ok: [[{generation: 28}], ...Array.from({length: 10}, () => [])]});
   await start();
   assert.deepEqual(openapiCalls, [], "The boot path does not fetch OpenAPI.");
   // The initial timer settles the saved turn before a route can load the second module.
@@ -576,7 +635,7 @@ try {
   assert.equal(removeProject, 200, JSON.stringify(removed));
   assert.deepEqual(removed.deleted_session_ids,[two,one]);
   assert.equal((await gateway(`/v1/sessions/${sid}`))[0], 200);
-  console.log(`${browser.version}: generation 27 OPFS, settings, automation restart, session fork, scoped artifacts, Activity, transcript and SSE replay`);
+  console.log(`${browser.version}: generation 27 to 28 OPFS upgrade, settings, automation restart, session fork, scoped artifacts, Activity, transcript and SSE replay`);
 } finally {
   await browser?.close();
   server.close();

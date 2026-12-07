@@ -42,7 +42,8 @@ const send = (target, options) => answer(gateway, new Request(`${origin}${target
 // The worker module keeps the same VISJ1 and schema APIs off the boot path.
 const storage = await import("../target/web/pkg/browser_storage.js");
 await storage.default({ module_or_path: await readFile(new URL("../target/web/pkg/browser_storage_bg.wasm", import.meta.url)) });
-assert.equal(JSON.parse(storage.sqlite_schema()).generation, 27);
+assert.equal(JSON.parse(storage.sqlite_schema()).generation, 28);
+assert.equal(JSON.parse(storage.sqlite_schema()).upgrade_from, 27);
 const document = encoding.encode('{"value":"Żółć","version":1}');
 // A content-sized Zstandard frame with one raw block.
 const visj1 = Uint8Array.of(...encoding.encode("VISJ1"), 0x28, 0xb5, 0x2f, 0xfd,

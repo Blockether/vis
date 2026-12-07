@@ -218,7 +218,7 @@ impl ViewRegistry {
                 entry.record.borrow_mut().view["is_stale"] = json!(true);
                 entry.clear_validations();
                 self.notify_watches(&entry);
-                let _ = publish(gw, &entry, Kind::ViewOpen, json!({"view":entry.picture()})).await;
+                let _ = publish_opened(gw, &entry, entry.picture()).await;
             } else {
                 let _ = self
                     .close(

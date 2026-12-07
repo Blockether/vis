@@ -248,6 +248,12 @@ fn normalized_state(v: &S) -> Result<S> {
     })
 }
 
+/// The statement and values that delete the aggregates of a filter.
+pub(crate) fn delete_sql(f: &AggregateFilter) -> Result<(String, Vec<Sql>)> {
+    let (w, p) = selection(f)?;
+    Ok((format!("DELETE FROM extension_aggregate{w}"), p))
+}
+
 fn selection(f: &AggregateFilter) -> Result<(String, Vec<Sql>)> {
     let mut clauses = Vec::new();
     let mut values = Vec::new();
@@ -332,13 +338,8 @@ impl SqliteStore {
         self.read(|db|rows(db,&format!("SELECT * FROM extension_aggregate{w} ORDER BY updated_at DESC,created_at DESC LIMIT ? OFFSET ?"),params_from_iter(p),row))
     }
     pub fn extension_aggregate_delete(&self, f: &AggregateFilter) -> Result<usize> {
-        let (w, p) = selection(f)?;
-        self.write(|db| {
-            Ok(db.execute(
-                &format!("DELETE FROM extension_aggregate{w}"),
-                params_from_iter(&p),
-            )?)
-        })
+        let (sql, p) = delete_sql(f)?;
+        self.write(|db| Ok(db.execute(&sql, params_from_iter(&p))?))
     }
     /// A retry can call the edit again. Do not perform external effects here.
     pub fn extension_aggregate_swap(

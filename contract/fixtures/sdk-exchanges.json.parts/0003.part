@@ -1,5 +1,90 @@
                       {
                         "type": "string"
+                      },
+                      "id":
+                      {
+                        "type": "string"
+                      },
+                      "notice":
+                      {
+                        "type": "string"
+                      },
+                      "is_imported":
+                      {
+                        "type": "boolean"
+                      },
+                      "language":
+                      {
+                        "type": "string"
+                      }
+                    },
+                    "required": ["id","label"],
+                    "type": "object"
+                  },
+                  "session_archive_request":
+                  {
+                    "properties":
+                    {
+                      "root":
+                      {
+                        "type": "string"
+                      },
+                      "ids":
+                      {
+                        "items":
+                        {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "dry_run":
+                      {
+                        "type": "boolean"
+                      },
+                      "project_id":
+                      {
+                        "type": "string"
+                      },
+                      "loose":
+                      {
+                        "type": "boolean"
+                      }
+                    },
+                    "anyOf": [
+                      {
+                        "required": ["root"]
+                      },
+                      {
+                        "required": ["project_id"]
+                      },
+                      {
+                        "required": ["ids"]
+                      }],
+                    "type": "object"
+                  },
+                  "task_log":
+                  {
+                    "$ref": "#/components/schemas/schema.task/$defs/log"
+                  },
+                  "project_create":
+                  {
+                    "properties":
+                    {
+                      "root":
+                      {
+                        "type": "string"
+                      },
+                      "owner_id":
+                      {
+                        "type": "string"
+                      },
+                      "name":
+                      {
+                        "type": "string"
+                      },
+                      "color":
+                      {
+                        "type": "string"
                       }
                     },
                     "required": ["name"],

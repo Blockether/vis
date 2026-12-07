@@ -1,3 +1,61 @@
+                            "$ref": "#/components/schemas/schema.automations/$defs/timestamp"
+                          },
+                          "prompt":
+                          {
+                            "$ref": "#/components/schemas/schema.automations/$defs/prompt"
+                          },
+                          "triggers":
+                          {
+                            "maxItems": 8,
+                            "minItems": 1,
+                            "items":
+                            {
+                              "$ref": "#/components/schemas/schema.automations/$defs/trigger"
+                            },
+                            "type": "array"
+                          },
+                          "target":
+                          {
+                            "$ref": "#/components/schemas/schema.automations/$defs/target"
+                          },
+                          "created_at":
+                          {
+                            "$ref": "#/components/schemas/schema.automations/$defs/timestamp"
+                          },
+                          "webhook":
+                          {
+                            "anyOf": [
+                              {
+                                "$ref": "#/components/schemas/schema.automations/$defs/webhook_endpoint"
+                              },
+                              {
+                                "type": "null"
+                              }]
+                          },
+                          "secrets":
+                          {
+                            "$ref": "#/components/schemas/schema.automations/$defs/secrets_state"
+                          }
+                        },
+                        "required": ["id","name","enabled","triggers","prompt","target","delivery","model","deliver_only","created_at","updated_at","next_run_at","webhook","secrets","owner","last_run"],
+                        "type": "object",
+                        "additionalProperties": false
+                      },
+                      "run_list":
+                      {
+                        "properties":
+                        {
+                          "runs":
+                          {
+                            "items":
+                            {
+                              "$ref": "#/components/schemas/schema.automations/$defs/run"
+                            },
+                            "type": "array"
+                          }
+                        },
+                        "required": ["runs"],
+                        "type": "object",
                         "additionalProperties": false
                       },
                       "webhook_trigger":
@@ -22800,88 +22858,3 @@
                         "type": "string"
                       },
                       "clip_text":
-                      {
-                        "type": "string"
-                      },
-                      "id":
-                      {
-                        "type": "string"
-                      },
-                      "notice":
-                      {
-                        "type": "string"
-                      },
-                      "is_imported":
-                      {
-                        "type": "boolean"
-                      },
-                      "language":
-                      {
-                        "type": "string"
-                      }
-                    },
-                    "required": ["id","label"],
-                    "type": "object"
-                  },
-                  "session_archive_request":
-                  {
-                    "properties":
-                    {
-                      "root":
-                      {
-                        "type": "string"
-                      },
-                      "ids":
-                      {
-                        "items":
-                        {
-                          "type": "string"
-                        },
-                        "type": "array"
-                      },
-                      "dry_run":
-                      {
-                        "type": "boolean"
-                      },
-                      "project_id":
-                      {
-                        "type": "string"
-                      },
-                      "loose":
-                      {
-                        "type": "boolean"
-                      }
-                    },
-                    "anyOf": [
-                      {
-                        "required": ["root"]
-                      },
-                      {
-                        "required": ["project_id"]
-                      },
-                      {
-                        "required": ["ids"]
-                      }],
-                    "type": "object"
-                  },
-                  "task_log":
-                  {
-                    "$ref": "#/components/schemas/schema.task/$defs/log"
-                  },
-                  "project_create":
-                  {
-                    "properties":
-                    {
-                      "root":
-                      {
-                        "type": "string"
-                      },
-                      "owner_id":
-                      {
-                        "type": "string"
-                      },
-                      "name":
-                      {
-                        "type": "string"
-                      },
-                      "color":

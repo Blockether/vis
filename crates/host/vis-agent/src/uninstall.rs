@@ -253,10 +253,11 @@ fn alive(_pid: u32) -> bool {
 }
 
 /// Remove a file or folder. On Windows the running command cannot be removed;
-/// it moves to the temporary folder instead.
+/// it moves aside in its folder, and a helper deletes it later.
 fn remove(ctx: &Ctx, path: &Path) -> bool {
+    // A process that just stopped, or a scanner, can keep a file open for a moment.
     let result = if path.is_dir() && !path.is_symlink() {
-        fs::remove_dir_all(path)
+        install::retry_denied(|| fs::remove_dir_all(path))
     } else {
         fs::remove_file(path)
     };
@@ -264,23 +265,48 @@ fn remove(ctx: &Ctx, path: &Path) -> bool {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(_) if cfg!(windows) && path.is_file() => {
-            let aside = std::env::temp_dir().join(format!(
-                "vis-agent-removed-{}.exe",
-                install::random_suffix()
-            ));
+            // The temporary folder can be on another volume, so the file moves
+            // aside in its own folder, and a helper deletes it after this process ends.
+            let mut name = path.file_name().unwrap_or_default().to_os_string();
+            name.push(format!(".old-{}", install::random_suffix()));
+            let aside = path.with_file_name(name);
             if fs::rename(path, &aside).is_err() {
                 ctx.warn(&format!("uninstall: could not remove {}", path.display()));
                 return false;
             }
+            delete_after_exit(&aside);
         }
-        Err(_) => {
-            ctx.warn(&format!("uninstall: could not remove {}", path.display()));
+        Err(error) => {
+            ctx.warn(&format!(
+                "uninstall: could not remove {}: {error}",
+                path.display()
+            ));
             return false;
         }
     }
     ctx.say(&format!("removed {}", path.display()));
     true
 }
+
+/// Delete a file after this process ends: a hidden `cmd` waits two seconds, then deletes it.
+#[cfg(windows)]
+fn delete_after_exit(path: &Path) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let _ = std::process::Command::new("cmd.exe")
+        .raw_arg(format!(
+            "/d /c ping -n 3 127.0.0.1 >nul & del /f /q \"{}\"",
+            path.display()
+        ))
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+}
+
+#[cfg(not(windows))]
+fn delete_after_exit(_path: &Path) {}
 
 /// Refuse a `VIS_HOME` that is the root or the home folder: removing it would remove too much.
 fn check_home(ctx: &Ctx) -> io::Result<()> {

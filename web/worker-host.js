@@ -2,6 +2,7 @@
 import { answer, readBody } from "./transport.js";
 import { connectStore } from "./storage.js";
 import { receiveBody } from "./route.js";
+import { setPagePort } from "./page-fetch.js";
 
 const worker = self;
 // Both editions use the same request and store boundary.
@@ -60,6 +61,10 @@ export function registerGateway(openGateway, bodyLimit) {
   } else worker.addEventListener("message", event => receive(event, worker));
 
   function receive(event, peer) {
+    if (event.data?.type === "vis-fetch" && event.ports[0]) {
+      setPagePort(event.ports[0]);
+      return;
+    }
     if (event.data?.type === "vis-close") {
       // Only the page that started this gateway can stop a shared instance.
       if (token === undefined || event.data.token === token) worker.close();

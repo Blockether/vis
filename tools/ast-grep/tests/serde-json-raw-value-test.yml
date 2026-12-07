@@ -1,0 +1,7 @@
+id: serde-json-raw-value
+valid:
+  - "fn f(v: &serde_json::Value) -> String { v.to_string() }"
+invalid:
+  - "use serde_json::value::RawValue;"
+  - "fn f(v: Box<serde_json::value::RawValue>) {}"
+  - "fn f(v: &Value) { let _ = serde_json::value::to_raw_value(v); }"

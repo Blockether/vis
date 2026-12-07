@@ -1,0 +1,19 @@
+id: serde-json-raw-value
+language: rust
+severity: error
+message: Do not use serde_json RawValue outside tests.
+note: |
+  RawValue input bypassed the JSON check and the depth limit of serde_json
+  (RUSTSEC-2026-0649, RUSTSEC-2026-0650). As a defence, product code does not
+  use RawValue, and deny.toml bans the raw_value feature.
+rule:
+  any:
+    - { kind: type_identifier, regex: '^RawValue$' }
+    - { kind: identifier, regex: '^RawValue$' }
+    - { kind: identifier, regex: '^to_raw_value$' }
+files:
+  - crates/**/*.rs
+ignores:
+  - crates/**/tests/**
+  - crates/**/*_tests.rs
+  - crates/**/tests.rs

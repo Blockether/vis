@@ -8,7 +8,6 @@
 | `vis-codec` | Gateway wire JSON, identity, and SSE | Yes | JSON writer, SHA-256, and SSE framing |
 | `miniz_oxide` | Bound gzip inflate and compress eligible answers | Yes | DEFLATE, with allocation only |
 | `futures-core` | Poll local response streams without an executor dependency | Yes | Trait only |
-| `jiff` | Named time zones and daylight saving time of automation cron triggers, with the IANA time zone rules | Yes; wasm and Windows get the bundled tz database | Native Unix reads `/usr/share/zoneinfo`; elsewhere the bundled database is linked |
 | `jsonschema` | Validate route answers against the contract | Tests only | No release cost |
 | `vis-events` | Replay state and session/fleet stream | Yes | Used only by the event route and producers |
 | `vis-testkit` | Check event, provider and inference replies against the contract | Tests only | No release cost |

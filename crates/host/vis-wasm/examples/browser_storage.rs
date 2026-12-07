@@ -15,6 +15,7 @@ pub fn sqlite_schema() -> String {
         "generation": sql::GENERATION, "ddl": sql::SCHEMA, "empty": sql::EMPTY,
         "version_table": sql::GENERATION_TABLE, "read_version": sql::GENERATION_READ,
         "write_version": sql::GENERATION_WRITE,
+        "upgrade_from": sql::UPGRADES_FROM, "upgrade": sql::UPGRADE,
     })
     .to_string()
 }

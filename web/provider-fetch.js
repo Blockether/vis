@@ -1,3 +1,5 @@
+import { pageFetch } from "./page-fetch.js";
+
 /** @typedef {{origins: string[]} | {broker: string, upstream: string, paths: string[]}} Targets */
 
 // The host supplies these targets. Do not expose this port to the guest.
@@ -49,7 +51,7 @@ export function fetchLease(targets) {
         reader = undefined;
       }
     }
-    const response = fetch(broker ?? url, {
+    const response = pageFetch(broker ?? url, {
       method, headers, body: bytes.length ? bytes : undefined,
       mode: "cors", cache: "no-store", redirect: "error", credentials: broker ? "same-origin" : "omit",
       signal: controller.signal,

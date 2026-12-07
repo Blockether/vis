@@ -82,7 +82,8 @@ await withHost(async ({ browser, address, origin, token, calls, waiting, start, 
   assert.equal((await read())[1].title, "Recovery session");
 
   const [{generation}] = (await sql("SELECT generation FROM vis_schema WHERE id=1")).ok[0];
-  await sql("UPDATE vis_schema SET generation=?1 WHERE id=1", [generation - 1]);
+  // Generation 27 upgrades in place, so an older generation is the unsupported case.
+  await sql("UPDATE vis_schema SET generation=?1 WHERE id=1", [generation - 2]);
   await browser.restartWorker();
   await browser.call("Page.navigate", {url: address + "?older"});
   assert.equal(await start(), "store-generation-unsupported");

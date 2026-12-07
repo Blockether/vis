@@ -24,7 +24,6 @@ Stripped release builds on macOS arm64; the browser number is the gzip total of 
 | 2026-12-04 | `d10880c` | 6,808,336 | 801,342 | full route join with native schema, SQLite and store worker cuts; stable Rust |
 | 2026-12-05 | `296c3824` | 7,626,016 | 511,586 | base for the Extensions and MCP changes |
 | 2026-12-05 | `244db5f` | 7,642,752 | 511,732 | reviewed package releases, attachment type hints, stateless stdio and tasks, and scoped MCP sign-in |
-| 2026-12-07 | `466448c` | not measured | 525,887 | gateway `f6460ad4`: automation time zones (the bundled time zone database adds about 59,000 gzip bytes of raw WASM), MCP grants and sampling, view faults and surfaces, and the shared browser worker; the budget goes from 413,956 to 526,400 |
 
 For these Extensions and MCP changes, the full executable increased from
 8,772,880 to 8,789,616 bytes. Both executables increased by 16,736 bytes.

@@ -1636,6 +1636,7 @@ checksum = "379ed44bd4e16d3926160e2b3a78b79ca0952ef5c037f124f554842ba272ef92"
 dependencies = [
  "jiff-core",
  "jiff-static",
+ "jiff-tzdb",
  "jiff-tzdb-platform",
  "log",
  "portable-atomic",
@@ -4336,6 +4337,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "jiff",
  "libc",
  "md5",
  "qrcode",
@@ -4397,6 +4399,7 @@ dependencies = [
  "vis-codec",
  "vis-guest",
  "vis-testkit",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

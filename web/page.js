@@ -1,11 +1,14 @@
 import { closeStorage, storagePort } from "./storage.js";
 import { remoteResponse } from "./route.js";
+import { servePageFetch } from "./page-fetch.js";
 
 const workers = navigator.serviceWorker;
 let engine, alive, release, pulse, owner, pending = 0;
 // Event streams that the owner page can read without the HTTP router.
 const streams = ["/v1/events", "/v1/attach"];
 const engineKey = "vis-gateway-engine";
+// True when the browser can keep the gateway after this document unloads.
+let outlives = false;
 
 workers?.addEventListener("message", ({source, data, ports:[port]}) => {
   if (!port || source !== workers.controller || data?.type !== "vis-route") return;
@@ -87,7 +90,9 @@ function connectEngine(script) {
     name = sessionStorage.getItem(engineKey) ?? crypto.randomUUID();
     sessionStorage.setItem(engineKey, name);
   } catch { name = crypto.randomUUID(); }
-  return new SharedWorker(script, {type:"module", name, extendedLifetime:true}).port;
+  // A browser reads only the options that it knows.
+  return new SharedWorker(script, {type:"module", name,
+    get extendedLifetime() { outlives = true; return true; }}).port;
 }
 
 function forgetEngine() {
@@ -180,5 +185,12 @@ async function launch(token, durable, provider, runtimePort, update) {
   const ports = durable ? [storagePort()] : [];
   if (runtimePort) ports.push(runtimePort);
   owner = token;
+  // A gateway that stops with this page sends provider requests from the page.
+  // A gateway that outlives the page keeps them, so they survive a reload.
+  if (!outlives) {
+    const fetcher = new MessageChannel();
+    servePageFetch(fetcher.port1);
+    engine.postMessage({type:"vis-fetch"}, [fetcher.port2]);
+  }
   await send(engine, { type: "vis-start", token, provider }, ports);
 }

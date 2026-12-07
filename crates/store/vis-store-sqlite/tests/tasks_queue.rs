@@ -210,3 +210,60 @@ fn a_run_claim_and_checkpoint_fail_together_and_owner_transfer_is_fenced() {
         .unwrap()
     );
 }
+
+#[test]
+fn a_finished_run_clears_its_checkpoint_and_replay_rows() {
+    let db = SqliteStore::memory().unwrap();
+    let sid = session(&db);
+    let turn = NewTurn {
+        id: Some("done".into()),
+        session_id: sid.clone(),
+        ..Default::default()
+    };
+    let queue = QueueUpdate {
+        owner: PendingOwner {
+            owner_pid: Some(1),
+            owner_started_at: Some(2),
+        },
+        ..Default::default()
+    };
+    let checkpoint = PendingTurnInput {
+        turn_id: "done".into(),
+        payload: StoredValue::Bool(false),
+    };
+    let run = db
+        .claim_recoverable_turn(&turn, &queue, None, Some(&checkpoint))
+        .unwrap();
+    let replay = AggregateFilter {
+        extension_id: Some("replay".into()),
+        scope: AggregateScope {
+            session_soul_id: Some(sid.clone()),
+            session_turn_state_id: Some(run.state_id.clone()),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    db.extension_aggregate_create(&NewAggregate {
+        extension_id: "replay".into(),
+        aggregate_key: StoredValue::String("step".into()),
+        kind: StoredValue::String("step".into()),
+        index_data: None,
+        content: None,
+        scope: replay.scope.clone(),
+    })
+    .unwrap();
+    let end = FinishTurn {
+        status: Some(TurnStatus::Done),
+        ..Default::default()
+    };
+    let (written, forgot) = db
+        .turn_finish_run_and_forget("done", &run.state_id, &end, &replay)
+        .unwrap();
+    assert!(written && forgot.is_none());
+    assert!(db.parked_run("done").unwrap().is_none());
+    assert!(db.extension_aggregate_list(&replay).unwrap().is_empty());
+    let (again, _) = db
+        .turn_finish_run_and_forget("done", &run.state_id, &end, &replay)
+        .unwrap();
+    assert!(!again, "a finished run is finished again");
+}

@@ -3,6 +3,11 @@
 name: Release artifacts
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: Version without v, for a build that is not on a tag (for example 0.10.0). A tag build takes the tag.
+        required: false
+        default: ''
   push:
     tags: ['v*']
 
@@ -63,6 +68,7 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
           MICRO_ONLY: ${{ matrix.micro_only || false }}
+          VIS_RELEASE_VERSION: ${{ inputs.version }}
         run: |
           # In the container, root does not own the checkout, and Git refuses it without this.
           git config --global --add safe.directory "$PWD"
@@ -152,8 +158,11 @@ jobs:
           pattern: release-*
       - name: Make a local release folder
         shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
         run: |
-          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          version="$VERSION"
+          if [ -z "$version" ]; then version="${GITHUB_REF_NAME#v}"; fi
           tag="v$version"
           release="$RUNNER_TEMP/releases/$tag"
           mkdir -p "$release"
@@ -203,3 +212,9 @@ jobs:
           $tui | ForEach-Object { & $_.FullName --version }
           & $vis uninstall --yes
           if (Test-Path (Join-Path $env:LOCALAPPDATA 'Vis')) { throw 'uninstall left the Vis folder' }
+      - name: Show what stayed after a failed Windows install test
+        if: failure() && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Get-ChildItem -Recurse -Force (Join-Path $env:RUNNER_TEMP 'local') -ErrorAction SilentlyContinue | Select-Object -First 50 FullName
+          Get-Process | Where-Object { $_.Path -like "$env:RUNNER_TEMP*" } | Select-Object Id, Path

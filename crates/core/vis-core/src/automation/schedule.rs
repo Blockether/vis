@@ -146,60 +146,91 @@ impl Cron {
     }
 }
 
-/// The time zone of a cron trigger: a fixed offset, or a named zone with its rules.
+/// The time zone rules of the host. vis-core carries no time zone database: the
+/// native gateway fills these rules from its database, and a host without
+/// rules (the browser) accepts only fixed offsets.
+#[derive(Clone, Copy, Debug)]
+pub struct ZoneRules {
+    /// The UTC offset of zone `name` at instant `ms`, in milliseconds, or
+    /// `None` when the zone is not known.
+    pub offset_ms: fn(name: &str, ms: i64) -> Option<i64>,
+    /// The name of the zone of the system.
+    pub system: fn() -> Option<String>,
+}
+
+static RULES: std::sync::OnceLock<ZoneRules> = std::sync::OnceLock::new();
+
+/// Install the time zone rules of the host once.
+pub fn install_zone_rules(rules: ZoneRules) {
+    let _ = RULES.set(rules);
+}
+
+const DAY_MS: i64 = 86_400_000;
+
+/// The time zone of a cron trigger: a fixed offset, or a named zone of the host rules.
 #[derive(Clone, Debug)]
 pub enum Zone {
     Fixed(i64),
-    Named(jiff::tz::TimeZone),
+    Named(ZoneRules, String),
 }
 
 impl Zone {
     /// The zone for `name`. As in Vis, a blank name is the zone of the system.
     pub fn parse(name: &str) -> Result<Self, String> {
+        let rules = RULES.get().copied();
         if name.trim().is_empty() {
-            return Ok(Self::Named(jiff::tz::TimeZone::system()));
+            return Ok(rules
+                .and_then(|r| Some(Self::Named(r, (r.system)()?)))
+                .unwrap_or(Self::Fixed(0)));
         }
         offset(name).map(Self::Fixed).or_else(|error| {
-            jiff::tz::TimeZone::get(name.trim())
-                .map(Self::Named)
-                .map_err(|_| error)
+            let name = name.trim();
+            rules
+                .filter(|r| (r.offset_ms)(name, 0).is_some())
+                .map(|r| Self::Named(r, name.to_owned()))
+                .ok_or(error)
         })
+    }
+
+    fn offset_at(&self, ms: i64) -> Option<i64> {
+        match self {
+            Self::Fixed(offset) => Some(*offset),
+            Self::Named(rules, name) => (rules.offset_ms)(name, ms),
+        }
     }
 
     /// The local wall time of instant `ms`, in milliseconds from the Unix epoch.
     fn local(&self, ms: i64) -> Option<i64> {
-        match self {
-            Self::Fixed(offset) => ms.checked_add(*offset),
-            Self::Named(tz) => {
-                let at = jiff::Timestamp::from_millisecond(ms).ok()?;
-                let seconds = i64::from(tz.to_offset(at).seconds());
-                ms.checked_add(seconds.checked_mul(1000)?)
-            }
-        }
+        ms.checked_add(self.offset_at(ms)?)
     }
 
     /// The instant of local wall time `wall`. A gap gives the instant of its
     /// transition; a repeated time gives its earlier instant.
     fn instant(&self, wall: i64) -> Option<i64> {
-        use jiff::tz::AmbiguousOffset;
-        let tz = match self {
-            Self::Fixed(offset) => return wall.checked_sub(*offset),
-            Self::Named(tz) => tz,
+        let before = self.offset_at(wall.checked_sub(DAY_MS)?)?;
+        let after = self.offset_at(wall.checked_add(DAY_MS)?)?;
+        let fits = |offset: i64| {
+            let at = wall.checked_sub(offset)?;
+            (self.offset_at(at)? == offset).then_some(at)
         };
-        let civil =
-            jiff::tz::Offset::UTC.to_datetime(jiff::Timestamp::from_millisecond(wall).ok()?);
-        let at = |offset: jiff::tz::Offset| {
-            wall.checked_sub(i64::from(offset.seconds()).checked_mul(1000)?)
-        };
-        match tz.to_ambiguous_timestamp(civil).offset() {
-            AmbiguousOffset::Unambiguous { offset } => at(offset),
-            AmbiguousOffset::Fold { before, .. } => at(before),
-            AmbiguousOffset::Gap { before, .. } => {
-                let inside = jiff::Timestamp::from_millisecond(at(before)?).ok()?;
-                let transition = tz.preceding(inside).next()?;
-                Some(transition.timestamp().as_millisecond())
+        // In a repeated time both fit; the offset before the change gives the earlier instant.
+        if let Some(at) = fits(before).or_else(|| fits(after)) {
+            return Some(at);
+        }
+        // A gap: find the first instant with the later offset.
+        let (mut low, mut high) = (wall.checked_sub(after)?, wall.checked_sub(before)?);
+        if low > high {
+            return None;
+        }
+        while low < high {
+            let middle = low.checked_add(high.checked_sub(low)? / 2)?;
+            if self.offset_at(middle)? == after {
+                high = middle;
+            } else {
+                low = middle.checked_add(1)?;
             }
         }
+        Some(low)
     }
 }
 
@@ -332,8 +363,18 @@ mod tests {
         text.parse::<jiff::Timestamp>().unwrap().as_millisecond()
     }
 
+    fn jiff_offset(name: &str, ms: i64) -> Option<i64> {
+        let zone = jiff::tz::TimeZone::get(name).ok()?;
+        let at = jiff::Timestamp::from_millisecond(ms).ok()?;
+        Some(i64::from(zone.to_offset(at).seconds()) * 1000)
+    }
+
     #[test]
     fn a_stored_warsaw_automation_fires_at_local_time_across_daylight_saving() {
+        install_zone_rules(ZoneRules {
+            offset_ms: jiff_offset,
+            system: || None,
+        });
         let warsaw = json!({"kind":"cron","expression":"30 2 * * *","timezone":"Europe/Warsaw"});
         let next = |from: &str| next_fire(&warsaw, 0, at(from)).unwrap();
         // Winter (+01:00) and summer (+02:00) local 02:30.

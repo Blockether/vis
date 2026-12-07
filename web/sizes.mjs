@@ -9,7 +9,7 @@ const base = process.env.VIS_WEB_PACKAGE_OUT ? pathToFileURL(resolve(process.env
 const { boot, routes } = await import(new URL("pkg/boot-assets.js", base));
 
 const files = [`pkg/${boot}`, "pkg/boot-assets.js", "pkg/vis_wasm.js", "boot.js", "index.html", "demo.js",
-  "page.js", "router.js", "route.js", "worker.js", "worker-host.js", "config.js", "transport.js", "storage.js"];
+  "page.js", "page-fetch.js", "router.js", "route.js", "worker.js", "worker-host.js", "config.js", "transport.js", "storage.js"];
 if (full) files.push("inference-host.js");
 const lazy = ["storage-worker.js", "pkg/browser_storage.js", "pkg/browser_storage_bg.wasm",
   "sqlite/index.mjs", "sqlite/sqlite3.wasm", "pkg/browser_yaml.js", "pkg/browser_yaml_bg.wasm"];

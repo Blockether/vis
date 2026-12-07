@@ -559,6 +559,7 @@ pub(crate) async fn build_gateway(
     owned_stdio: bool,
     #[cfg(feature = "inference")] voice: Option<Rc<voice::Registry>>,
 ) -> io::Result<(Rc<Gateway>, Rc<NativeEvents>, Rc<NativeStore>)> {
+    crate::zones::install();
     let home = &options.home;
     let store = Rc::new(store);
     let producer = NativeRandom

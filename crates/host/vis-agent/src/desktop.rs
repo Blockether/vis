@@ -325,7 +325,7 @@ fn install_staged(
         // Only a damaged copy can be here: a complete one is reused.
         fs::rename(&destination, staging.join("previous"))?;
     }
-    fs::rename(&app, &destination)?;
+    crate::install::rename_dir(&app, &destination)?;
     select(dir, version)
 }
 

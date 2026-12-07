@@ -70,6 +70,12 @@ multiple-versions = "warn"
 wildcards = "deny"
 allow-wildcard-paths = true
 
+# RawValue input bypassed JSON checks (RUSTSEC-2026-0649, RUSTSEC-2026-0650).
+# Keep the feature out as a defence; ast-grep rule serde-json-raw-value refuses RawValue.
+[[bans.features]]
+crate = "serde_json"
+deny = ["raw_value"]
+
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"

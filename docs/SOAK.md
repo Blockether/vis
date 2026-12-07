@@ -450,12 +450,13 @@ Both micro runs ended at 2,818,048 bytes of Wasm memory and both full runs
 at 2,883,584. In each run the memory grew by one page in batch
 2 and stayed flat in batch 3.
 
-In Firefox, an aborted provider Fetch rejects, but its HTTP/1.1 connection
-stays open. After six cancelled turns the soak had no free connection to
-the provider fixture, and the next turn stayed in `streaming`. The soak
-now closes a held fixture reply after the cancel. This is also the result
-on `bee60d51`, before the shared worker. A small page that aborts the same
-Fetch from a Worker does close the connection, so the cause is not known.
+In Firefox, a Worker Fetch that the Service Worker sees but does not
+answer keeps its connection after an abort. After six cancelled turns the
+soak had no free HTTP/1.1 connection to the provider, and the next turn
+stayed in `streaming`. Where the gateway stops with its page, it now
+sends provider requests from the page (`page-fetch.js`), where an abort
+closes the connection.
+`browser-provider-cancel.mjs` cancels eight turns and then runs one.
 
 The same census on `ff7c906e`, before `049fb7ab`, kept 215,062 bytes and
 7,784 blocks in the first batch. The largest classes were 1,960 blocks of

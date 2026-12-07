@@ -49,6 +49,7 @@ node web/browser-update.mjs
 node web/browser-soak.mjs
 node web/browser-durable.mjs
 node web/browser-provider.mjs
+node web/browser-provider-cancel.mjs
 node web/browser-turns.mjs
 node web/browser-runtime-package.mjs
 if [ -n "${VIS_BROWSER_SESSION_PACKAGE:-}" ]; then

@@ -19,7 +19,7 @@ const files = new Set(["index.html", "demo.js", "page.js", "page-update.js", "wo
   "pkg/browser_storage.js", "pkg/browser_storage_bg.wasm",
   "pkg/browser_yaml.js", "pkg/browser_yaml_bg.wasm", "turns/vis_wasm.js", "turns/vis_wasm_bg.wasm",
   "worker-host.js", "turn-worker.js", "runtime-socket.js", "local-runtime.js", "runtime-package.js", "chat.js", "credentials.js",
-  "sqlite/index.mjs", "sqlite/sqlite3.wasm", "provider-fetch.js", "openapi.json.gz",
+  "sqlite/index.mjs", "sqlite/sqlite3.wasm", "provider-fetch.js", "page-fetch.js", "openapi.json.gz",
   "tokenizer/o200k_base.tiktoken", "tokenizer/categories.txt"]);
 
 const inferenceFiles = new Set(["inference-worker.js", "inference-host.js", "inference-page.js", "speech-catalog.js",

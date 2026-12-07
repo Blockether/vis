@@ -101,7 +101,7 @@ pub(super) fn replay_step(run: &Run, step: &Step) -> db::Result<db::NewAggregate
     })
 }
 
-fn replay_filter(sid: &str, state: &str) -> db::AggregateFilter {
+pub(super) fn replay_filter(sid: &str, state: &str) -> db::AggregateFilter {
     db::AggregateFilter {
         extension_id: Some(OWNER.into()),
         kind: Some(S::String(ITERATION.into())),

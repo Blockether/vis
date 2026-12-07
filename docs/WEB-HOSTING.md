@@ -156,6 +156,12 @@ method on OPTIONS, and list the requested headers (such as `Authorization`,
 `Content-Type` and vendor headers) in `Access-Control-Allow-Headers`. It must
 also allow the origin on the actual response and expose response headers
 that the client uses. Direct Fetch omits cookies and rejects redirects.
+Where the gateway stops with its page, provider requests leave from the
+page, not from the gateway worker. In Firefox, an aborted Fetch from a
+worker that the Service Worker sees keeps its connection open. With an
+HTTP/1.1 provider such as a local Ollama, six cancelled turns then block
+the next turn. Where the shared worker outlives the page (Chromium), the
+worker sends them, so they continue across a reload.
 Do not configure `Access-Control-Allow-Credentials` for direct access. Do not
 disable CORS or place a direct key in a public asset. The tests use loopback
 endpoints; they do not prove vendor CORS or login.

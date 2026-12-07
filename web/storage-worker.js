@@ -96,11 +96,16 @@ async function open() {
     if (db.selectValue(schema.empty)) {
       db.exec(schema.ddl);
       db.exec({ sql: schema.write_version, bind: [schema.generation, Date.now()] });
-    } else if (!db.selectValue(schema.version_table) || db.selectValue(schema.read_version) !== schema.generation) {
+    } else if (!db.selectValue(schema.version_table)) {
+      throw generation;
+    } else if (db.selectValue(schema.read_version) === schema.upgrade_from) {
+      // Like Vis and the native store: upgrade a generation 27 store in place.
+      db.exec(schema.upgrade);
+    } else if (db.selectValue(schema.read_version) !== schema.generation) {
       throw generation;
     }
   });
-  // Browser-only metadata is kept out of the generation 27 database.
+  // Browser-only metadata is kept out of the generation 28 database.
   const sidecar = new pool.OpfsSAHPoolDb("/browser.db");
   sidecar.exec(`PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL;
     CREATE TABLE IF NOT EXISTS gateway_setting (owner TEXT PRIMARY KEY, settings TEXT NOT NULL);

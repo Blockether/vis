@@ -368,6 +368,19 @@ fn install_update_switch_rollback_uninstall() {
     assert!(!world.command().exists());
     assert!(!world.vis_home().exists());
     assert!(world.home().join("keep.txt").exists());
+    // On Windows the running command moved aside; a helper deletes it soon after.
+    let leftovers = || {
+        fs::read_dir(world.command().parent().unwrap())
+            .map(|entries| entries.flatten().count())
+            .unwrap_or(0)
+    };
+    for _ in 0..40 {
+        if leftovers() == 0 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    assert_eq!(leftovers(), 0, "the command folder must be empty");
     if cfg!(unix) {
         assert_eq!(fs::read_to_string(&profile).unwrap(), "export EDITOR=vi\n");
     }

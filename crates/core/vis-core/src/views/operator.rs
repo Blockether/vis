@@ -2,7 +2,7 @@ use super::{
     Entry, EntryRef, Owner, SECRET_PREFIX, ViewGuestAction, ViewRecord, ViewRegistry, id, invalid,
     invalid_patch,
     materialize::{matches, node, nonblank},
-    publish, publish_at, status,
+    publish, publish_at, publish_opened, status,
 };
 use crate::{ApiError, Gateway, services::ApiFuture};
 use serde_json::{Value, json};
@@ -299,7 +299,7 @@ impl ViewRegistry {
                     .is_some_and(|at| now.saturating_sub(at) <= 300_000)
         });
         self.entries.borrow_mut().insert(id.clone(), entry.clone());
-        if let Err(error) = publish(gw, &entry, Kind::ViewOpen, json!({"view":view})).await {
+        if let Err(error) = publish_opened(gw, &entry, view).await {
             self.entries.borrow_mut().remove(&id);
             return Err(error);
         }

@@ -50,7 +50,7 @@ pub struct Package {
     target: Target,
     pub(crate) manifest_sha256: String,
     pub(crate) sha256: PackageSha256,
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     pub(crate) verified: std::sync::Arc<crate::review::Cache>,
 }
 
@@ -153,7 +153,7 @@ impl Package {
             target,
             manifest_sha256: vis_codec::etag::sha256_hex(&bytes),
             sha256: portable_sha256,
-            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             verified: Default::default(),
         };
         for argv in command_lists(&package.commands).into_iter().flatten() {
@@ -166,7 +166,7 @@ impl Package {
     /// Use the host's SHA-256 backend without changing the bytes under review.
     pub fn with_sha256(mut self, sha256: PackageSha256) -> Self {
         self.sha256 = sha256;
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         {
             self.verified = Default::default();
         }

@@ -830,11 +830,13 @@ impl NativeStore {
                     error: outcome.error.map(|m| json!({"message":m})),
                     ..Default::default()
                 };
-                let written = w.db.turn_finish_run(&run.turn_id, &run.run_id, &finish)?;
-                if written
-                    && let Err(error) =
-                        restart::forget(&w.db, &run.session_id, &run.turn_id, &run.run_id)
-                {
+                let (written, forgot) = w.db.turn_finish_run_and_forget(
+                    &run.turn_id,
+                    &run.run_id,
+                    &finish,
+                    &restart::replay_filter(&run.session_id, &run.run_id),
+                )?;
+                if let Some(error) = forgot {
                     eprintln!("Cannot clear the finished turn checkpoint: {error}");
                 }
                 Ok((written, written.then_some(finish)))

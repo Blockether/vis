@@ -646,10 +646,33 @@ pub(crate) fn publish(
         return Err(fail1(format!("invalid bundle name {name}")));
     }
     fs::create_dir_all(layout.bundles())?;
-    fs::rename(bundle, layout.bundle(&name))?;
+    rename_dir(bundle, &layout.bundle(&name))?;
     let previous = state::selection(layout).map(|selection| selection.bundle);
     select(layout, &name, stamp, previous)?;
     Ok(name)
+}
+
+/// Rename a folder. On Windows a virus scanner can keep a new program in the
+/// folder open for a short time after the smoke run, and the rename is then
+/// denied. Try again for up to five seconds.
+pub(crate) fn rename_dir(from: &Path, to: &Path) -> io::Result<()> {
+    retry_denied(|| fs::rename(from, to))
+}
+
+/// Run a file operation again while Windows denies it, for up to five seconds.
+pub(crate) fn retry_denied(mut operation: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+    let tries = if cfg!(windows) { 20 } else { 1 };
+    let mut result = operation();
+    for _ in 1..tries {
+        match &result {
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                result = operation();
+            }
+            _ => break,
+        }
+    }
+    result
 }
 
 pub(crate) fn select(
@@ -788,6 +811,45 @@ pub(crate) fn rollback(ctx: &Ctx) -> io::Result<Stamp> {
 
 #[cfg(test)]
 mod tests {
+    /// A file that another process holds open blocks the folder rename only for a while.
+    #[cfg(windows)]
+    #[test]
+    fn rename_dir_waits_for_a_held_file() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let root = std::env::temp_dir().join(format!("vis-agent-rename-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("from")).unwrap();
+        fs::write(root.join("from/engine.exe"), "x").unwrap();
+        // Share mode 0: like a scanner, nobody can delete or rename the file while it is open.
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(root.join("from/engine.exe"))
+            .unwrap();
+        assert!(fs::rename(root.join("from"), root.join("to")).is_err());
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(600));
+            drop(held);
+        });
+        rename_dir(&root.join("from"), &root.join("to")).unwrap();
+        release.join().unwrap();
+        // The same wait applies to a folder removal, as uninstall does it.
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(root.join("to/engine.exe"))
+            .unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(600));
+            drop(held);
+        });
+        retry_denied(|| fs::remove_dir_all(root.join("to"))).unwrap();
+        release.join().unwrap();
+        assert!(!root.join("to").exists());
+        assert!(root.join("to/engine.exe").is_file());
+        fs::remove_dir_all(root).unwrap();
+    }
+
     use super::*;
     use crate::archive::write::{Entry, gzip, tar};
 

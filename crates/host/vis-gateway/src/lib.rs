@@ -26,6 +26,7 @@ mod sound_settings;
 mod stdio;
 mod store;
 mod view_store;
+mod zones;
 
 use std::{env, io, path::PathBuf};
 use vis_core::{DEFAULT_HOST, DEFAULT_PORT};

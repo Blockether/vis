@@ -407,7 +407,46 @@ impl SqliteStore {
         self.finish_turn(id, Some(state), finish)
     }
 
+    /// Finish a turn run and, in the same transaction, remove its pending row
+    /// and its replay aggregates. A failed removal does not undo the finish; it
+    /// is returned as the second value.
+    pub fn turn_finish_run_and_forget(
+        &self,
+        id: &str,
+        state: &str,
+        finish: &FinishTurn,
+        replay: &crate::AggregateFilter,
+    ) -> Result<(bool, Option<Error>)> {
+        let (delete, values) = crate::aggregates::delete_sql(replay)?;
+        let mut forgot = None;
+        let written = self.finish_turn_with(id, Some(state), finish, &mut |db| {
+            db.execute_batch("SAVEPOINT forget")?;
+            let removed = db
+                .execute("DELETE FROM gateway_pending_turn WHERE turn_id=?1", [id])
+                .and_then(|_| db.execute(&delete, rusqlite::params_from_iter(&values)));
+            match removed {
+                Ok(_) => db.execute_batch("RELEASE forget")?,
+                Err(error) => {
+                    db.execute_batch("ROLLBACK TO forget; RELEASE forget")?;
+                    forgot = Some(error.into());
+                }
+            }
+            Ok(())
+        })?;
+        Ok((written, forgot))
+    }
+
     fn finish_turn(&self, id: &str, expected: Option<&str>, finish: &FinishTurn) -> Result<bool> {
+        self.finish_turn_with(id, expected, finish, &mut |_| Ok(()))
+    }
+
+    fn finish_turn_with(
+        &self,
+        id: &str,
+        expected: Option<&str>,
+        finish: &FinishTurn,
+        after: &mut dyn FnMut(&Connection) -> Result<()>,
+    ) -> Result<bool> {
         let content = finish
             .content
             .as_ref()
@@ -427,13 +466,17 @@ impl SqliteStore {
                 let merged=preserve_fold(current.as_ref(),value);
                 payload::pack_string_keys(&merged)
             }).transpose()?;
-            Ok(crate::execute_cached(db, "UPDATE session_turn_state SET status=?2,iteration_count=coalesce(?3,iteration_count),duration_ms=coalesce(?4,duration_ms),
+            let updated=crate::execute_cached(db, "UPDATE session_turn_state SET status=?2,iteration_count=coalesce(?3,iteration_count),duration_ms=coalesce(?4,duration_ms),
                 input_tokens=CASE WHEN ?5 THEN ?6 ELSE input_tokens END,input_regular_tokens=CASE WHEN ?5 THEN ?7 ELSE input_regular_tokens END,
                 input_cache_write_tokens=CASE WHEN ?5 THEN ?8 ELSE input_cache_write_tokens END,input_cache_read_tokens=CASE WHEN ?5 THEN ?9 ELSE input_cache_read_tokens END,
                 output_tokens=CASE WHEN ?5 THEN ?10 ELSE output_tokens END,output_reasoning_tokens=CASE WHEN ?5 THEN ?11 ELSE output_reasoning_tokens END,
                 total_cost_usd=coalesce(?12,total_cost_usd),llm_root_provider=coalesce(?13,llm_root_provider),llm_root_model=coalesce(?14,llm_root_model),
                 content_json=coalesce(?15,content_json),error=coalesce(?16,error),ctx=coalesce(?17,ctx),prior_outcome=coalesce(?18,prior_outcome)
-                WHERE id=?1 AND status='running'",params![state,finish.status.unwrap_or_default().as_str(),finish.iteration_count,finish.duration_ms,finish.tokens.is_some(),t.input.unwrap_or_default(),t.regular(),t.cache_created.unwrap_or_default(),t.cached.unwrap_or_default(),t.output.unwrap_or_default(),t.reasoning.unwrap_or_default(),cost.map(|c|c.total_cost.unwrap_or_default()),cost.and_then(|c|c.provider.as_ref()),cost.and_then(|c|c.model.as_ref()),content,error,ctx,finish.prior_outcome])?!=0)
+                WHERE id=?1 AND status='running'",params![state,finish.status.unwrap_or_default().as_str(),finish.iteration_count,finish.duration_ms,finish.tokens.is_some(),t.input.unwrap_or_default(),t.regular(),t.cache_created.unwrap_or_default(),t.cached.unwrap_or_default(),t.output.unwrap_or_default(),t.reasoning.unwrap_or_default(),cost.map(|c|c.total_cost.unwrap_or_default()),cost.and_then(|c|c.provider.as_ref()),cost.and_then(|c|c.model.as_ref()),content,error,ctx,finish.prior_outcome])?!=0;
+            if updated {
+                after(db)?;
+            }
+            Ok(updated)
         })
     }
 

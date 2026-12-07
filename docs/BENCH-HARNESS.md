@@ -249,13 +249,70 @@ end build gave these CPU times:
 | All four changes | Tool | 9.13 | 11.53 | +0.089 | 5.8–7.3 |
 
 The tool CPU is below the 15 ms target. The text CPU is near the 5 ms target
-but not always below it. There is no Full measurement of these changes.
+but not always below it. These runs used the older runtime staging `ceba5595`.
+The next section has Full results and the pinned runtime.
 
 A kqueue vnode watch on each package entry replaces the metadata walk on
-macOS. Linux uses inotify. Windows still walks the metadata. A file event
+macOS. Linux uses inotify. Windows uses one `ReadDirectoryChangesW` request on
+the package root and also checks the root identity. A file event
 stream is not used on macOS: in a test with 80 in-place writes that kept the
 modification time, the stream missed 79 and the vnode watch missed none.
 The watch on 2,057 entries took 55.8 ms to start; a check took 0.1 ms.
+
+### Main with generation 28, formatting and settings reuse
+
+These runs use the same arm64 Mac with macOS 27.2.0. CPU is main process time.
+Overhead is wall time less provider time. Each value is the median of the 100
+turns that end at the stated turn.
+
+Before `6d7f2a5b`, each tool turn started a second runtime worker to format the
+tool source. The kept session worker now formats it. In 220 tool turns, three
+interleaved runs, load 7.6–33.7, main CPU went from 32.85 to 8.28 ms, worker CPU
+from 506.95 to 1.73 ms, and overhead from 580.93 to 9.73 ms.
+
+The next table adds one change in each row. Each value is the median of three
+interleaved 1,080-turn Micro runs, at turn 1,000, with runtime staging
+`2c57a370` (runtime 0.5.63). The load was 5.1–13.0.
+
+| Build | Text CPU (ms) | Tool CPU (ms) | Tool overhead (ms) |
+| --- | ---: | ---: | ---: |
+| `6d7f2a5b` | 4.25 | 10.66 | 12.96 |
+| Reuse a settings read until a file changes | 4.47 | 8.29 | 9.59 |
+| Finish a turn in one transaction | 3.91 | 8.03 | 9.35 |
+| WAL checkpoint on a background thread | 3.94 | 8.04 | Not measured |
+| Keep the rotated journal file open | 4.01 | 8.31 | Not measured |
+
+The last two rows are not on main: they did not lower CPU. Three continuous
+5,080-turn runs of each of the first and third builds gave a median tool slope
+of +0.091 and +0.086 ms per 100 turns. The changes do not change the slope.
+
+A settings read is kept only when each file time is more than 2 s old. Linux
+keeps coarse file times, so two writes in one clock tick can have the same
+stamp (`44a05890`).
+
+The last table uses main at `44a05890` with the pinned runtime 0.5.64
+(staging `855aebec`). The 1,000-turn values are the median of three
+interleaved runs per edition, at load 3.7–6.0. The 5,000-turn values are
+from one continuous 5,080-turn run per edition, at load 4.1–5.2. The slope is
+the main CPU slope after turn 20.
+
+| Edition | Workload | CPU at 1,000 (ms) | Overhead at 1,000 (ms) | CPU at 1,000 → 5,000 in one run (ms) | Slope per 100 turns |
+| --- | --- | ---: | ---: | --- | ---: |
+| Micro | Text | 3.64 | 3.54 | 3.55 → 4.07 | +0.016 |
+| Micro | Tool | 7.06 | 8.24 | 6.88 → 9.72 | +0.070 |
+| Full | Text | 3.68 | 3.53 | 3.57 → 4.08 | +0.018 |
+| Full | Tool | 7.29 | 8.53 | 7.40 → 11.28 | +0.113 |
+
+Both editions are below the 5 ms text and 15 ms tool targets at 1,000 and
+5,000 turns. The tool CPU still grows. Each tool turn sends two provider
+requests, and each request has the full history: 0.76 MB at turn 1,000 and
+3.79 MB at turn 5,000. A Time Profiler comparison of turns near 1,000 and near
+4,000 puts the growth in this request path. The parts are the body write to the
+socket, a copy of the base request with all history messages for each
+iteration, a scan of all message parts for media, the request build and the
+request drop. The copy, the scan and the drop are about one third of the
+growth. Startup and shutdown also run one SQL update for each turn receipt in
+the store. That cost is not in the turn time.
 
 ### Settings and runtime package checks
 

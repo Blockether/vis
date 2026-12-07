@@ -261,7 +261,17 @@ is selected. A failed desktop step only gives a warning.
 files, `$VIS_HOME` (or only `$VIS_HOME/install` with `--keep-data`), the
 desktop app copies with a Vis bundle ID, and the desktop app data. It removes
 the `PATH` line or the user `Path` value only if `install` added it. On
-Windows the running command cannot be deleted. It moves to `%TEMP%`.
+Windows the running command cannot be deleted. It moves to
+`vis-agent.exe.old-<id>`, and a hidden helper deletes it after the command ends.
+
+The release workflow is a dry run: it builds, verifies and installs the
+archives, and uploads them as workflow artifacts. It never publishes. A build
+on a tag `vX.Y.Z` takes the version `X.Y.Z` from the tag. Another build needs
+the `version` input (`VIS_RELEASE_VERSION`). In GitHub Actions, `bin/release`
+refuses to build without one of the two, so an archive cannot get the
+placeholder version of `Cargo.toml`. The `install` job puts the archives in a
+local release folder and runs `install.sh` or `install.ps1`, an update, the
+terminal client and uninstall on each operating system.
 
 The release workflow builds `vis-tui` from `apps/vis-tui` and adds it to each
 native archive (`--tui` or `VIS_RELEASE_TUI`).

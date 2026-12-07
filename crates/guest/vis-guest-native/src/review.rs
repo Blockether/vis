@@ -7,6 +7,10 @@ use vis_guest::runtime::package::MAX_DESCRIPTOR_BYTES;
 mod cache;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) use cache::Cache;
+#[cfg(windows)]
+mod cache_windows;
+#[cfg(windows)]
+pub(crate) use cache_windows::Cache;
 use std::{
     fs::{self, File, Metadata, OpenOptions},
     io::{self, Read, Write},
@@ -68,9 +72,9 @@ impl Package {
 
     /// Recheck a pin during admission. A new or changed package needs a full digest.
     pub fn verify_admission(&self, store: &Path, digest: &str) -> io::Result<()> {
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         return self.verified.verify(self, store, digest);
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
         self.verify(store, digest)
     }
 

@@ -606,13 +606,15 @@ pub(crate) fn id(gw: &Gateway) -> Result<String, ApiError> {
         .ok_or_else(|| ApiError::new(500, "internal-error", "Cannot generate a View ID."))
 }
 
-async fn publish(gw: &Gateway, entry: &Entry, kind: Kind, mut body: Value) -> Result<(), ApiError> {
-    // An opened app carries the surfaces that the settings of the person give it.
-    if kind == Kind::ViewOpen
-        && let Some(view) = body.get_mut("view")
-    {
-        *view = gw.views().shown_one(gw, view.take()).await;
-    }
+/// Publish `view.open`. An opened app carries the surfaces that the settings of
+/// the person give it. A separate function keeps the settings read out of the
+/// browser boot module, which publishes other View events.
+async fn publish_opened(gw: &Gateway, entry: &Entry, view: Value) -> Result<(), ApiError> {
+    let view = gw.views().shown_one(gw, view).await;
+    publish(gw, entry, Kind::ViewOpen, json!({"view":view})).await
+}
+
+async fn publish(gw: &Gateway, entry: &Entry, kind: Kind, body: Value) -> Result<(), ApiError> {
     publish_at(
         &*gw.services().events,
         entry,
@@ -1040,7 +1042,7 @@ impl ViewRegistry {
             }
             let view = entry.picture();
             if publish_open {
-                publish(gw, &entry, Kind::ViewOpen, json!({"view":view})).await?;
+                publish_opened(gw, &entry, view.clone()).await?;
             }
             Ok((
                 json!({"view_id":view_id,"is_open":true,"events_cursor":entry.public_cursor.get(),"view":view}),

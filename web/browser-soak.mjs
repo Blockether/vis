@@ -108,9 +108,6 @@ await withHost(async ({ browser, start, session, turn, end, gateway, calls, wait
       assert.equal((await gateway(`/v1/sessions/${sid}/turns/${tid}/cancel`, "POST"))[0], 202);
     }
     await end(sid, tid, cancel ? "cancelled" : "completed");
-    // Firefox rejects the aborted provider Fetch but keeps its HTTP/1.1
-    // connection. After six cancels no connection is free, so close it here.
-    if (cancel) waiting.get(prompt)?.();
     latencies.push(performance.now() - started);
     if (cancel) cancelled++; else completed++;
   }
