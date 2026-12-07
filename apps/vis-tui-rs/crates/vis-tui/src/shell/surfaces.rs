@@ -177,7 +177,11 @@ impl Runtime {
                         input.requests.push(Feature::CreateSession);
                     }
                 }
-                settings::Effect::OpenEditor(editor) => self.settings_editor(*editor),
+                settings::Effect::OpenEditor(editor)
+                    if !matches!(*editor, settings::Editor::Provider { .. }) =>
+                {
+                    self.settings_editor(*editor)
+                }
                 effect => input
                     .requests
                     .push(Feature::Settings(effect, self.settings.session.clone())),

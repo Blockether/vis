@@ -119,7 +119,7 @@ fn settings_grid_walks() {
     }
     assert_eq!(checked, 240);
     assert_eq!(settings::hints(29).len(), 3);
-    assert_eq!(settings::hints(90).len(), 6);
+    assert_eq!(settings::hints(90).len(), 5);
     println!("{checked}/{} settings list grids match", paths.len());
 }
 

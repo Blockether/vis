@@ -450,24 +450,17 @@ impl Runtime {
             }
             return input;
         }
-        if self
-            .dialogs
-            .top()
-            .is_some_and(|m| m.id == crate::settings::dialog::SETTINGS_ID)
+        if let Event::Paste(text) = &event
+            && self
+                .dialogs
+                .top()
+                .is_some_and(|m| m.id == crate::settings::dialog::SETTINGS_ID)
         {
-            match event {
-                Event::Key(key) if key.code == KeyCode::F(1) => {
-                    return self.settings_input(crate::settings::SettingsMsg::Details);
-                }
-                Event::Paste(text) => {
-                    let mut input = Input::default();
-                    for ch in text.chars().filter(|ch| !ch.is_control()) {
-                        input.merge(self.settings_input(crate::settings::SettingsMsg::Search(ch)));
-                    }
-                    return input;
-                }
-                _ => {}
+            let mut input = Input::default();
+            for ch in text.chars().filter(|ch| !ch.is_control()) {
+                input.merge(self.settings_input(crate::settings::SettingsMsg::Search(ch)));
             }
+            return input;
         }
         if self
             .dialogs

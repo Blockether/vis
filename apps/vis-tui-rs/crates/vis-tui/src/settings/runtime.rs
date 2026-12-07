@@ -3,9 +3,10 @@
 use super::{Editor, Effect, SettingsMsg, Target, config, extensions, provider};
 use serde_json::Value;
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 use vis_tui_wire::{
     Client, Error,
-    settings::{Scope, SettingWrite},
+    settings::{ProviderRead, Scope, SettingWrite},
 };
 
 pub enum Reply {
@@ -94,7 +95,27 @@ pub async fn run(
             }
             Ok(load(client, target, session).await)
         }
-        Effect::OpenEditor(editor) => Ok(Reply::Editor(editor)),
+        Effect::OpenEditor(editor) => match *editor {
+            Editor::Provider { row } => {
+                let read = |kind| client.provider_info(&row.id, session.as_deref(), kind);
+                let (status, limits) =
+                    tokio::join!(read(ProviderRead::Status), read(ProviderRead::Limits));
+                let now = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |d| d.as_millis() as u64);
+                let lines = provider::report(
+                    &row.data,
+                    status.map_err(|e| e.to_string()),
+                    limits.map_err(|e| e.to_string()),
+                    now,
+                );
+                Ok(Reply::Editor(Box::new(Editor::Message {
+                    title: row.label,
+                    body: lines.join("\n"),
+                })))
+            }
+            editor => Ok(Reply::Editor(Box::new(editor))),
+        },
         Effect::Close => Ok(Reply::Close),
     }
 }
