@@ -211,7 +211,7 @@ impl Access {
             .ok_or_else(|| "The reviewed executable is not available.".into())
     }
 
-    pub fn approved_programs(&self) -> &BTreeMap<String, PathBuf> {
+    pub(in crate::host::extensions) fn approved_programs(&self) -> &BTreeMap<String, PathBuf> {
         &self.programs
     }
 }
@@ -260,7 +260,7 @@ pub(in crate::host::extensions) struct Homes {
 impl Launch {
     /// Link the reviewed `programs` into a `bin` directory in `scratch` and let the
     /// jailed worker read them. An empty `PATH` when there are none.
-    pub fn path(
+    pub(in crate::host::extensions) fn path(
         programs: &BTreeMap<String, PathBuf>,
         scratch: &Path,
         policy: &mut Policy,

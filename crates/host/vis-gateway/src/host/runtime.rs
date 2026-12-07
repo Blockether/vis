@@ -1112,15 +1112,7 @@ impl LazyWorker {
             self.fold_count.set(0);
             let mut result = worker.run(call).await;
             if let Some(payload) = &mut hook {
-                payload.insert(
-                    "result".into(),
-                    if result.fatal {
-                        Value::Null
-                    } else {
-                        json!({"output": result.stdout, "error": result.error})
-                    },
-                );
-                payload.insert("ended_at".into(), json!(epoch_seconds()));
+                hook_result(payload, &result);
             }
             result.fold_count = self.fold_count.replace(0);
             self.extensions.clear_activity();
@@ -1164,6 +1156,17 @@ fn epoch_seconds() -> f64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0.0, |elapsed| elapsed.as_secs_f64())
+}
+
+/// Add the result of the operation to the `after` hook payload.
+fn hook_result(payload: &mut Object, result: &ToolResult) {
+    let value = if result.fatal {
+        Value::Null
+    } else {
+        json!({"output": result.stdout, "error": result.error})
+    };
+    payload.insert("result".into(), value);
+    payload.insert("ended_at".into(), json!(epoch_seconds()));
 }
 
 /// The `before` payload of an operation hook: the operation, its arguments and

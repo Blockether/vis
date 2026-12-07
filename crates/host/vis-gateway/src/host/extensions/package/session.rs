@@ -137,8 +137,8 @@ impl OpHook {
     }
 }
 
-/// A package has no approval for the selected runtime build: it was installed with
-/// another runtime version. Tell the person how to prepare it again.
+/// A package has no approval for the selected runtime: its files changed after the
+/// review, or it was installed for another runtime. Tell the person what to do.
 fn approval_gap(error: io::Error, runtime: &str) -> io::Error {
     if error.kind() != ErrorKind::NotFound {
         return error;
@@ -146,8 +146,9 @@ fn approval_gap(error: io::Error, runtime: &str) -> io::Error {
     io::Error::new(
         ErrorKind::NotFound,
         format!(
-            "The package was installed with another {runtime} runtime version. \
-             Run `vis-agent extension sync --trust` to prepare it again."
+            "The package has no approval for the {runtime} runtime: its files changed \
+             after the review, or it was installed for another runtime. Review it and run \
+             `vis-agent extension sync --trust`, or install it again with --trust."
         ),
     )
 }
@@ -185,10 +186,25 @@ fn hook_refusal(reply: &Value) -> Option<String> {
     let reason = reply["reason"]
         .as_str()
         .unwrap_or("An extension hook refused the call.");
-    Some(match reply["hint"].as_str() {
-        Some(hint) => format!("{reason}\n{hint}"),
-        None => reason.to_owned(),
-    })
+    Some(
+        reply["hint"]
+            .as_str()
+            .map_or_else(|| reason.to_owned(), |hint| format!("{reason}\n{hint}")),
+    )
+}
+
+/// Run an `is_async` hook in the background.
+fn detach(call: impl Future<Output = Option<Value>> + 'static) {
+    crate::server::spawn_local(Box::pin(async move {
+        call.await;
+    }));
+}
+
+/// Write a hook failure to the gateway log. The operation goes on.
+#[expect(clippy::print_stderr, reason = "the gateway log is standard error")]
+fn hook_failed(owner: &str, target: &str, message: &str) -> Option<Value> {
+    eprintln!("{owner}: {target} failed: {message}");
+    None
 }
 
 /// Seconds that one hook can take before the operation goes on without it.
@@ -716,14 +732,20 @@ struct StartOptions {
     worker_settings: Object,
 }
 
-/// The network rules of this scope when `jail.enabled` is true, else `None`. A
-/// configuration that does not read keeps the jail on without network.
-async fn jail_network(
-    home: &Path,
-    root: Option<&Path>,
-    sources: ConfigSources,
-) -> Option<Option<vis_policy::Network>> {
-    let jailed = Some(Some(vis_policy::Network::default()));
+/// How the worker of a package without loose review runs.
+enum JailMode {
+    /// An installed package with the jail off: it runs as the user.
+    Off,
+    /// An installed package with the jail on, with the session network rules.
+    On(vis_policy::Network),
+    /// A package that nobody installed: jailed, without network.
+    Bare,
+}
+
+/// The jail mode of an installed package in this scope. A configuration that
+/// does not read keeps the jail on without network.
+async fn jail_mode(home: &Path, root: Option<&Path>, sources: ConfigSources) -> JailMode {
+    let jailed = JailMode::On(vis_policy::Network::default());
     let (Some(home), Ok(root)) = (home.to_str(), root.map(text).transpose()) else {
         return jailed;
     };
@@ -736,7 +758,11 @@ async fn jail_network(
         return jailed;
     };
     let raw = config.raw();
-    Some((raw["jail"]["enabled"] == true).then(|| crate::policy_settings::network(&raw)))
+    if raw.pointer("/jail/enabled") == Some(&Value::Bool(true)) {
+        JailMode::On(crate::policy_settings::network(&raw))
+    } else {
+        JailMode::Off
+    }
 }
 
 /// The session `jail.network` rules for the proxy of an installed package.
@@ -779,11 +805,19 @@ struct InstalledLaunch<'a> {
     policy: Policy,
     state_directory: Option<PathBuf>,
     programs: BTreeMap<String, PathBuf>,
-    /// `Some(None)`: the jail is off. `Some(Some(rules))`: the jail is on with
-    /// these network rules. `None`: a worker that nobody installed, jailed
-    /// without network.
-    jail: Option<Option<vis_policy::Network>>,
+    mode: JailMode,
+    /// The Vis home of an installed package.
     home: Option<PathBuf>,
+}
+
+/// The egress of a jailed worker: through its proxy, or none.
+#[cfg(unix)]
+fn proxy_egress(proxy: Option<&crate::host::extensions::Proxy>) -> Egress {
+    proxy.map_or_else(Egress::default, |proxy| Egress::Proxy {
+        port: proxy.port,
+        loopback: false,
+        loopback_deny: Vec::new(),
+    })
 }
 
 /// The launch of a package worker without loose review. It shares
@@ -791,23 +825,21 @@ struct InstalledLaunch<'a> {
 /// installed package runs as the user with the user's `PATH`.
 #[cfg(unix)]
 async fn installed_launch(launch: InstalledLaunch<'_>) -> io::Result<loose_review::worker::Launch> {
+    let loaded = Jail::load(launch.resources, launch.run)?;
     let InstalledLaunch {
-        resources,
         run,
         user,
-        boot,
         mut policy,
         state_directory,
         programs,
-        jail,
+        mode,
         home,
+        ..
     } = launch;
-    let loaded = Jail::load(resources, run)?;
-    let installed = home.is_some();
-    match jail {
-        Some(None) if installed => {
+    let (path, proxy) = match (mode, home) {
+        (JailMode::Off, Some(_)) => {
             return Ok(loose_review::worker::Launch {
-                jail: vis_jail_native::Launcher::unconfined(loaded, user.clone(), run.to_owned()),
+                jail: Launcher::unconfined(loaded, user.clone(), run.to_owned()),
                 access: None,
                 programs,
                 proxy: None,
@@ -818,46 +850,33 @@ async fn installed_launch(launch: InstalledLaunch<'_>) -> io::Result<loose_revie
                 },
             });
         }
-        _ => (),
-    }
-    let network = jail.flatten().filter(|_| installed);
-    let path = if installed {
-        Some(loose_review::worker::Launch::path(
-            &programs,
-            run,
-            &mut policy,
-        )?)
-    } else {
-        None
+        (JailMode::On(network), Some(home)) => (
+            Some(loose_review::worker::Launch::path(
+                &programs,
+                run,
+                &mut policy,
+            )?),
+            Some(Arc::new(
+                crate::host::extensions::Proxy::session(Arc::new(Rules { network, home })).await?,
+            )),
+        ),
+        _ => (None, None),
     };
-    let proxy = match (network, home) {
-        (Some(network), Some(home)) => Some(Arc::new(
-            crate::host::extensions::Proxy::session(Arc::new(Rules { network, home })).await?,
-        )),
-        _ => None,
-    };
-    let egress = proxy
-        .as_ref()
-        .map_or_else(Egress::default, |proxy| Egress::Proxy {
-            port: proxy.port,
-            loopback: false,
-            loopback_deny: Vec::new(),
-        });
     let mut profile = policy
-        .profile(&[], None, egress)
+        .profile(&[], None, proxy_egress(proxy.as_deref()))
         .ok_or_else(|| bad("The OS jail is required."))?;
     profile.exec_files.extend(programs.values().cloned());
     profile.read_write.extend(state_directory.clone());
     Ok(loose_review::worker::Launch {
-        jail: loose::launcher(loaded, user, run, boot, profile),
+        jail: loose::launcher(loaded, user, run, launch.boot, profile),
         access: None,
         programs,
-        proxy,
-        path,
         homes: loose_review::worker::Homes {
             user: None,
-            state: state_directory.filter(|_| installed),
+            state: state_directory.filter(|_| path.is_some()),
         },
+        proxy,
+        path,
     })
 }
 
@@ -1051,9 +1070,9 @@ fn start<'a>(
                 policy,
                 state_directory: state_directory.map(PathBuf::from),
                 programs,
-                jail: match &vis_home {
-                    Some(home) => jail_network(home, relay_root.as_deref(), sources).await,
-                    None => Some(None),
+                mode: match &vis_home {
+                    Some(home) => jail_mode(home, relay_root.as_deref(), sources).await,
+                    None => JailMode::Bare,
                 },
                 home: vis_home.clone(),
             })
@@ -1400,52 +1419,38 @@ impl Extensions {
     /// so the result does not wait for it.
     pub(in crate::host) async fn after_op(&self, op: &str, payload: &Object) {
         for hook in self.hooks.iter().filter(|h| !h.is_before && h.covers(op)) {
+            let call = self.call_hook(hook, payload.clone());
             if hook.is_async {
-                let Some(worker) = self.workers.get(hook.worker).cloned() else {
-                    continue;
-                };
-                let call = views::callback(
-                    hook.target.clone(),
-                    self.session.as_deref().unwrap_or_default(),
-                    payload.clone(),
-                );
-                crate::server::spawn_local(Box::pin(async move {
-                    if let Some(call) = call {
-                        let request = worker.peer.request(Frame::Call(call));
-                        let _ =
-                            tokio::time::timeout(Duration::from_secs(HOOK_SECONDS), request).await;
-                    }
-                }));
+                detach(call);
             } else {
-                self.call_hook(hook, payload.clone()).await;
+                call.await;
             }
         }
     }
 
-    async fn call_hook(&self, hook: &OpHook, payload: Object) -> Option<Value> {
-        let worker = self.workers.get(hook.worker)?;
+    fn call_hook(
+        &self,
+        hook: &OpHook,
+        payload: Object,
+    ) -> impl Future<Output = Option<Value>> + 'static {
+        let worker = self.workers.get(hook.worker).cloned();
+        let target = hook.target.clone();
         let call = views::callback(
-            hook.target.clone(),
+            target.clone(),
             self.session.as_deref().unwrap_or_default(),
             payload,
-        )?;
-        let reply = tokio::time::timeout(
-            Duration::from_secs(HOOK_SECONDS),
-            worker.peer.request(Frame::Call(call)),
-        )
-        .await;
-        match reply {
-            Ok(Ok(value)) => Some(value),
-            Ok(Err(fault)) => {
-                eprintln!(
-                    "{}: hook {} failed: {}",
-                    worker.owner, hook.target, fault.message
-                );
-                None
-            }
-            Err(_) => {
-                eprintln!("{}: hook {} timed out", worker.owner, hook.target);
-                None
+        );
+        async move {
+            let (worker, call) = (worker?, call?);
+            let reply = tokio::time::timeout(
+                Duration::from_secs(HOOK_SECONDS),
+                worker.peer.request(Frame::Call(call)),
+            )
+            .await;
+            match reply {
+                Ok(Ok(value)) => Some(value),
+                Ok(Err(fault)) => hook_failed(&worker.owner, &target, &fault.message),
+                Err(_) => hook_failed(&worker.owner, &target, "The hook timed out."),
             }
         }
     }

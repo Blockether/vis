@@ -167,10 +167,7 @@ pub(super) fn policy(
             // jailed worker does not get the workspace, and without the jail it
             // runs as the user.
             if workspace_grant {
-                eprintln!(
-                    "Skipped the workspace grant {}: it covers the root, the user home or gateway state.",
-                    resolved.display()
-                );
+                skipped_workspace(&resolved);
                 continue;
             }
             return Err(bad(
@@ -187,6 +184,15 @@ pub(super) fn policy(
         }
     }
     Ok(policy)
+}
+
+/// Tell the gateway log that a workspace grant was skipped.
+#[expect(clippy::print_stderr, reason = "the gateway log is standard error")]
+fn skipped_workspace(path: &Path) {
+    eprintln!(
+        "Skipped the workspace grant {}: it covers the root, the user home or gateway state.",
+        path.display()
+    );
 }
 
 #[cfg(test)]

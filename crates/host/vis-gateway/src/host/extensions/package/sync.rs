@@ -76,7 +76,12 @@ impl Sync<'_> {
         let root = container.join(version);
         let identity = approval::identity(&root, &runtime.id, &runtime.version, digest)?;
         approval::check_current(&root)?;
-        approval::verify(self.host.catalog, &identity, &root)?;
+        let row = approval::verify(self.host.catalog, &identity, &root)?;
+        // Keep an approval that a runtime update carried under the new runtime version.
+        let path = approval::receipt_path(self.host.catalog, &identity);
+        if !self.dry && path.symlink_metadata().is_err() {
+            write(&path, &row)?;
+        }
         Ok(())
     }
 
@@ -166,7 +171,15 @@ impl Sync<'_> {
             dry: self.dry,
         };
         let pending = legacy.pending();
-        for row in legacy.migrate_all(specs, &*self) {
+        let rows = legacy.migrate_all(specs, &*self);
+        for row in rows {
+            let spec = specs.get(&row.name).filter(|spec| !is_glob(spec));
+            if let (Some(spec), Some(reason)) =
+                (spec.filter(|_| row.status == "legacy"), &row.error)
+            {
+                self.replace(scope, destination, &row.name, spec, reason);
+                continue;
+            }
             self.row(
                 scope,
                 &row.name,
@@ -176,6 +189,51 @@ impl Sync<'_> {
             );
         }
         pending
+    }
+
+    /// Replace an old package that cannot migrate with its declared package. The
+    /// old folder moves to a `.old-product` name. It moves back when the declared
+    /// package does not install.
+    fn replace(&mut self, scope: &str, destination: &Path, name: &str, spec: &Value, kept: &str) {
+        if self.dry {
+            self.row(scope, name, "would-replace-legacy", None, None);
+            return;
+        }
+        let retired = match legacy::retire(destination, name) {
+            Ok(path) => path,
+            Err(error) => {
+                self.row(
+                    scope,
+                    name,
+                    "legacy",
+                    None,
+                    Some(&format!("{kept} {error}")),
+                );
+                return;
+            }
+        };
+        let store = self.store(destination);
+        let result = installed(&store).and_then(|rows| {
+            let before = rows
+                .into_iter()
+                .find(|(row, _)| row == name)
+                .map(|(_, v)| v);
+            self.package(&store, name, spec, before.as_deref())
+        });
+        match result {
+            Ok((status, version)) => {
+                let note = format!("Moved the legacy extension to {}.", retired.display());
+                self.row(scope, name, status, version.as_deref(), Some(&note));
+            }
+            Err(error) => {
+                let restored = legacy::restore(destination, name, &retired);
+                let mut text = format!("{kept} The declared package did not install: {error}");
+                if let Err(error) = restored {
+                    let _ = write!(text, " Cannot move {} back: {error}", retired.display());
+                }
+                self.row(scope, name, "legacy", None, Some(&text));
+            }
+        }
     }
 
     fn row(

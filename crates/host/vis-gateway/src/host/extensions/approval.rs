@@ -43,11 +43,25 @@ pub(super) fn open_regular(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
+/// Name `path` in an error of the operating system, such as "No such file or
+/// directory". The kind stays, so a caller can still test it.
+pub(super) fn at(path: &Path) -> impl FnOnce(io::Error) -> io::Error + '_ {
+    move |error| {
+        if error.raw_os_error().is_some() {
+            io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+        } else {
+            error
+        }
+    }
+}
+
 pub(super) fn document(path: &Path, limit: u64) -> io::Result<Value> {
     let mut bytes = Vec::new();
-    open_regular(path)?
+    open_regular(path)
+        .map_err(at(path))?
         .take(limit + 1)
-        .read_to_end(&mut bytes)?;
+        .read_to_end(&mut bytes)
+        .map_err(at(path))?;
     if bytes.len() as u64 > limit {
         return Err(invalid());
     }
@@ -55,7 +69,9 @@ pub(super) fn document(path: &Path, limit: u64) -> io::Result<Value> {
 }
 
 pub(super) fn real_dir(path: &Path) -> io::Result<()> {
-    if !fs::symlink_metadata(path)?.is_dir() || path.canonical()? != path {
+    if !fs::symlink_metadata(path).map_err(at(path))?.is_dir()
+        || path.canonical().map_err(at(path))? != path
+    {
         return Err(invalid());
     }
     Ok(())
@@ -197,8 +213,63 @@ pub(super) fn check_current(snapshot: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// The approval of `identity`. When the selected runtime version has none, an
+/// approval of the same package files for another version of the same runtime
+/// stays valid: the reviewed files, grants and programs did not change. The
+/// returned row then names `identity`.
 pub(super) fn review_row(dir: &Path, identity: &Value) -> io::Result<Value> {
-    checked_row(dir, &receipt_path(dir, identity), identity)
+    match checked_row(dir, &receipt_path(dir, identity), identity) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            carried_row(dir, identity)?.ok_or(error)
+        }
+        result => result,
+    }
+}
+
+/// An approval of the package at `identity.path` for another runtime version,
+/// with the same snapshot digest.
+fn carried_row(dir: &Path, identity: &Value) -> io::Result<Option<Value>> {
+    let fields = identity.as_object().ok_or_else(invalid)?;
+    let snapshot = Path::new(identity["path"].as_str().ok_or_else(invalid)?);
+    let mut digest = None;
+    for entry in fs::read_dir(dir).map_err(at(dir))? {
+        let path = entry.map_err(at(dir))?.path();
+        if path.extension().is_none_or(|ext| ext != "json") {
+            continue;
+        }
+        let Ok(row) = document(&path, 256 * 1024) else {
+            continue;
+        };
+        if row.get("path") != fields.get("path")
+            || row.get("runtime_id") != fields.get("runtime_id")
+        {
+            continue;
+        }
+        let mut old = identity.clone();
+        for key in ["runtime_version", "runtime_digest"] {
+            if let (Some(slot), Some(value)) = (old.get_mut(key), row.get(key)) {
+                value.clone_into(slot);
+            }
+        }
+        if path != receipt_path(dir, &old) || checked_row(dir, &path, &old).is_err() {
+            continue;
+        }
+        let digest = match &digest {
+            Some(digest) => digest,
+            None => digest.insert(tree_digest(snapshot)?),
+        };
+        if row.get("snapshot_digest").and_then(Value::as_str) != Some(digest.as_str()) {
+            continue;
+        }
+        let mut row = row;
+        if let Some(target) = row.as_object_mut() {
+            for (key, value) in fields {
+                target.insert(key.clone(), value.clone());
+            }
+        }
+        return Ok(Some(row));
+    }
+    Ok(None)
 }
 
 pub(super) fn retired_row(dir: &Path, identity: &Value, snapshot: &Path) -> io::Result<Value> {
@@ -399,6 +470,55 @@ pub(super) fn retire(dir: &Path, runtime: &str, snapshot: &Path) -> io::Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_file_error_names_the_path() {
+        // User report: sync said only "No such file or directory (os error 2)".
+        let path = env::temp_dir().join("vis-no-such-approval.json");
+        let error = document(&path, 1024).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        assert!(
+            error.to_string().starts_with(&path.display().to_string()),
+            "{error}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_approval_stays_valid_for_a_new_runtime_version() {
+        // User report: each installed package stopped loading after the runtime pin moved
+        // from 0.5.71 to 0.5.73.
+        use crate::server::NativeRandom;
+        use vis_core::ports::Random;
+        let base = env::temp_dir()
+            .canonical()
+            .unwrap()
+            .join(format!("vis-carry-{}", NativeRandom.uuid().unwrap()));
+        let snapshot = base.join("store/hello/1.0.0");
+        let catalog = base.join("approvals");
+        fs::create_dir_all(&snapshot).unwrap();
+        fs::create_dir_all(&catalog).unwrap();
+        fs::write(snapshot.join("extension.py"), "x = 1\n").unwrap();
+        let old = identity(&snapshot, "python", "0.5.71", "old").unwrap();
+        let mut row = old.clone();
+        row["trust"] = json!(true);
+        row["bind_grants"] = json!("reviewed_code");
+        row["approved_by"] = json!("user");
+        row["snapshot_digest"] = json!(tree_digest(&snapshot).unwrap());
+        fs::write(receipt_path(&catalog, &old), row.to_string()).unwrap();
+        let new = identity(&snapshot, "python", "0.5.73", "new").unwrap();
+        let carried = review_row(&catalog, &new).unwrap();
+        assert_eq!(carried["runtime_version"], "0.5.73");
+        assert_eq!(carried["snapshot_digest"], row["snapshot_digest"]);
+        // Another runtime or changed files need a new review.
+        let other = identity(&snapshot, "babashka", "0.5.73", "new").unwrap();
+        let other = review_row(&catalog, &other).unwrap_err().kind();
+        fs::write(snapshot.join("extension.py"), "x = 2\n").unwrap();
+        let changed = review_row(&catalog, &new).unwrap_err().kind();
+        fs::remove_dir_all(&base).unwrap();
+        assert_eq!(other, io::ErrorKind::NotFound);
+        assert_eq!(changed, io::ErrorKind::NotFound);
+    }
 
     #[test]
     fn writes_modified_utf_code_units() {

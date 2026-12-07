@@ -627,6 +627,39 @@ impl Scope<'_> {
     }
 }
 
+/// Move the old package folder `<directory>/<name>` to the hidden name
+/// `.<name>.old-product`, so that a declared package can replace it. The files
+/// stay. Loose discovery and migration do not read a hidden name.
+pub(super) fn retire(directory: &Path, name: &str) -> io::Result<PathBuf> {
+    if !name_ok(name) || link(directory, name).is_none() {
+        return Err(bad("The legacy active link or receipt is not valid."));
+    }
+    let _lock = claim(directory)?;
+    let source = directory.join(name);
+    let target = (1..=100)
+        .map(|index| {
+            directory.join(if index == 1 {
+                format!(".{name}.old-product")
+            } else {
+                format!(".{name}.old-product-{index}")
+            })
+        })
+        .find(|path| path.symlink_metadata().is_err())
+        .ok_or_else(|| bad("Remove old .old-product folders first."))?;
+    fs::rename(&source, &target)?;
+    Ok(target)
+}
+
+/// Put a retired old package folder back, when its replacement did not install.
+pub(super) fn restore(directory: &Path, name: &str, retired: &Path) -> io::Result<()> {
+    let _lock = claim(directory)?;
+    let source = directory.join(name);
+    if source.symlink_metadata().is_ok() {
+        return Err(bad("A folder with the legacy name exists again."));
+    }
+    fs::rename(retired, source)
+}
+
 /// Refuse an install that would replace or reuse a package of the old name.
 pub(super) fn check_conflict(
     cutover: Option<&Cutover<'_>>,

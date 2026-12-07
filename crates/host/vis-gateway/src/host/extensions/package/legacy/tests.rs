@@ -488,3 +488,28 @@ fn a_project_entry_records_its_nearest_project() {
     );
     assert_eq!(project_path(&f.source.join("extension.py"), &root), None);
 }
+
+#[test]
+fn a_retired_old_package_keeps_its_files_under_a_hidden_name() {
+    // User report: sync kept old vis-spel 0.2.0 after the pin moved to 0.3.0.
+    let f = fixture();
+    f.link_source();
+    let retired = retire(&f.directory, "hello").unwrap();
+    assert_eq!(retired, f.directory.join(".hello.old-product"));
+    assert!(retired.join("current").read_link().is_ok());
+    assert!(f.scope(false).pending().is_empty());
+    assert!(link(&f.directory, "hello").is_none());
+    restore(&f.directory, "hello", &retired).unwrap();
+    assert_eq!(
+        f.scope(false).pending(),
+        BTreeSet::from(["hello".to_owned()])
+    );
+    // A second retirement does not replace the first folder.
+    let first = retire(&f.directory, "hello").unwrap();
+    f.link_source();
+    let second = retire(&f.directory, "hello").unwrap();
+    assert_eq!(second, f.directory.join(".hello.old-product-2"));
+    assert!(first.is_dir() && second.is_dir());
+    assert!(retire(&f.directory, "hello").is_err());
+    drop(f.base);
+}
