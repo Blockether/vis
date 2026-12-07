@@ -57,7 +57,7 @@ VIS_RELEASE_STD=small bin/build "$@" || status=$?
 test "$status" -eq 2
 test ! -s "$TRACE"
 step='release std selection for each target'
-for target in aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu; do
+for target in aarch64-apple-darwin aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu; do
     test "$(bin/build --release-std "$target")" = small
     test "$(VIS_RELEASE_STD=stable bin/build --release-std "$target")" = stable
 done
@@ -83,13 +83,4 @@ for edition in vis-micro vis; do
     diff -u "$TMP/expected" "$TRACE"
     : > "$TRACE"
 done
-step='x86_64-apple-darwin small std command'
-set -- --release --target x86_64-apple-darwin -p vis-gateway --bin vis-micro --no-default-features
-intel_flags=$(printf '%s\037%s\037%s' -Zlocation-detail=file \
-    -Cllvm-args=-machine-outliner-reruns=4 -Cllvm-args=-enable-machine-outliner=always)
-TRACE_STD=1 bin/build "$@"
-printf '%s\n' cargo "+$NIGHTLY" build -j2 -Zbuild-std=std,panic_abort \
-    -Zbuild-std-features=optimize_for_size --locked "$@" \
-    1 abort "$intel_flags" > "$TMP/expected"
-diff -u "$TMP/expected" "$TRACE"
 printf '%s\n' 'Build command check passed.'

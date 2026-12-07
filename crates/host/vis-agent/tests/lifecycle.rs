@@ -16,8 +16,6 @@ const COMMIT_BETA: &str = "abcdef0123456789abcdef0123456789abcdef01";
 fn target() -> &'static str {
     if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
         "aarch64-apple-darwin"
-    } else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
-        "x86_64-apple-darwin"
     } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
         "aarch64-unknown-linux-gnu"
     } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
@@ -464,6 +462,57 @@ fn keep_data_uninstall_and_a_fresh_path_entry() {
     if cfg!(unix) {
         assert_eq!(fs::read_to_string(&profile).unwrap(), "");
     }
+}
+
+/// Run install.sh as if on a Mac with an x86_64 `uname -m`. `arm64` is what
+/// `sysctl -n hw.optional.arm64` prints: 1 under Rosetta, 0 on an Intel Mac.
+#[cfg(unix)]
+fn install_sh_on_x86_64_mac(world: &World, arm64: &str) -> Output {
+    use std::os::unix::fs::PermissionsExt;
+    let fake = world.root.join("fake-bin");
+    fs::create_dir_all(&fake).unwrap();
+    let tools = [
+        (
+            "uname",
+            "case \"$1\" in -s) echo Darwin ;; -m) echo x86_64 ;; esac\n".to_owned(),
+        ),
+        ("sysctl", format!("echo {arm64}\n")),
+    ];
+    for (name, body) in tools {
+        let file = fake.join(name);
+        fs::write(&file, format!("#!/bin/sh\n{body}")).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path = format!(
+        "{}:{}",
+        fake.display(),
+        env::var("PATH").unwrap_or_default()
+    );
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../install.sh");
+    Command::new("sh")
+        .arg(script)
+        .env("PATH", path)
+        .env("VIS_AGENT_RELEASES", &world.releases)
+        .output()
+        .unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn install_sh_refuses_an_intel_mac() {
+    let world = World::new("intel");
+    let output = install_sh_on_x86_64_mac(&world, "0");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("Intel Macs are not supported; Vis needs Apple Silicon"),
+        "{stderr}"
+    );
+    // Under Rosetta, the Mac is Apple silicon: the script goes on to the release.
+    let output = install_sh_on_x86_64_mac(&world, "1");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stderr.contains("Intel Macs"), "{stderr}");
+    assert!(stderr.contains("no latest release"), "{stderr}");
 }
 
 /// The dev track builds `main` with Cargo. A local Git repository with a small

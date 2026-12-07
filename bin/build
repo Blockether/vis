@@ -20,7 +20,7 @@ release_std() {
     case "${VIS_RELEASE_STD:-auto}" in
         auto)
             case "$1" in
-                aarch64-apple-darwin|x86_64-apple-darwin|aarch64-unknown-linux-gnu|x86_64-unknown-linux-gnu)
+                aarch64-apple-darwin|aarch64-unknown-linux-gnu|x86_64-unknown-linux-gnu)
                     echo small ;;
                 *) echo stable ;;
             esac ;;
@@ -131,11 +131,6 @@ case "$std" in
                     "$CARGO_ENCODED_RUSTFLAGS" "$mac_outline" \
                     -Zunstable-options -Clinker-features=+lld \
                     -Clink-self-contained=+linker -Clink-arg=-Wl,--icf=safe)
-            elif [ "$target" = x86_64-apple-darwin ]; then
-                # Share repeated short instruction runs without changing the linker.
-                CARGO_ENCODED_RUSTFLAGS=$(printf '%s\037%s\037%s' \
-                    "$CARGO_ENCODED_RUSTFLAGS" "$mac_outline" \
-                    -Cllvm-args=-enable-machine-outliner=always)
             elif [ "$target" = aarch64-unknown-linux-gnu ] ||
                 [ "$target" = x86_64-unknown-linux-gnu ]; then
                 linux_release_flags "$sysroot" "$target"

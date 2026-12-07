@@ -18,7 +18,13 @@ die() {
 
 case "$(uname -s)/$(uname -m)" in
     Darwin/arm64) target=aarch64-apple-darwin ;;
-    Darwin/x86_64) target=x86_64-apple-darwin ;;
+    # A shell under Rosetta shows x86_64 on Apple silicon too.
+    Darwin/x86_64)
+        if [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then
+            target=aarch64-apple-darwin
+        else
+            die "Intel Macs are not supported; Vis needs Apple Silicon"
+        fi ;;
     Linux/x86_64) target=x86_64-unknown-linux-gnu ;;
     Linux/aarch64 | Linux/arm64) target=aarch64-unknown-linux-gnu ;;
     *) die "no Vis release for $(uname -s) $(uname -m)" ;;

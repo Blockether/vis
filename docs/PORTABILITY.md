@@ -6,7 +6,7 @@ The table describes the code, not release availability.
 On Windows, `vis-golden replay` needs an explicit `--shadow-home`. The
 Unix-only shadow gateway tests do not run there; the capture checks still build.
 
-| Area | Windows x64 | Linux arm64 | macOS x64 |
+| Area | Windows x64 | Linux arm64 | macOS arm64 |
 | --- | --- | --- | --- |
 | Core and gateway | MSVC target. CI builds `vis-micro`, runs portable tests, and checks a loopback text turn without a jail. | Native GNU target. | Native Darwin target. |
 | Path policy | Refuses with `Process denied: use WindowsJail on Windows; JailPolicy is not supported`. | Embedded bubblewrap from the pinned `libvisjail`. Applies read-only, writable, and denied path mounts. | Seatbelt from the pinned `libvisjail`. |
@@ -15,7 +15,7 @@ Unix-only shadow gateway tests do not run there; the capture checks still build.
 | Network | Copy-in launches deny direct and proxy network access. | Off uses a new network namespace; open uses host networking; proxy and the first inbound port use the native bridge. | Seatbelt network rules. |
 | Private files and discovery | Inherited filesystem ACL when there is no POSIX mode, as a fallback. No owner-only DACL adapter. Registry observes live PIDs with Win32 and uses a file lock. | Owner-only Unix mode on new secret files, POSIX record lock and live PID check. | Same Unix mode, lock and PID check. |
 | Paths | Registry uses native Windows paths. Unix file tools and Unix control socket driver are not available. | Unix paths and local Unix control socket. | Unix paths and local Unix control socket. |
-| `vis-runtime/1` package | Select `windows-x64` overrides. Descriptor and command resolution work without starting a worker. | Select `linux-arm64` overrides. | Select `darwin-x64` overrides. |
+| `vis-runtime/1` package | Select `windows-x64` overrides. Descriptor and command resolution work without starting a worker. | Select `linux-arm64` overrides. | Select `darwin-arm64` overrides. |
 
 ## Windows journal
 

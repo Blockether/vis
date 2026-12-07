@@ -13,8 +13,8 @@ project lives. You can give Vis a task from a terminal, desktop app, or phone.
 
 ### Install Vis where your work runs
 
-Install Vis on the computer that holds your project. Native packages support macOS, Linux on x64
-or ARM64, and Windows x64. To choose between the `vis-micro` and `vis` editions, see
+Install Vis on the computer that holds your project. Native packages support macOS on Apple
+silicon, Linux on x64 or ARM64, and Windows x64. Vis does not support Intel Macs. To choose between the `vis-micro` and `vis` editions, see
 [Runtime distributions](distributions.md).
 
 The installer needs `curl` or PowerShell, not Git. It writes to `~/.local/bin`.

@@ -14,14 +14,7 @@ downloading; it does not install an application-wide copy of ORT.
 
 ## Release files
 
-Run `bin/stage-inference <target-triple>`. It writes `target/inference/<target-triple>/inference/manifest.json` and the files it lists. Each `file` is relative to that directory, with `bytes` and `sha256` for the staged bytes. Copy the full directory. The staged set has one ONNX Runtime and one Sherpa C API, plus notices and the Windows provider support DLL. The stage script checks source hashes before extraction; ELF preparation matches the pinned Sherpa import to the one staged ONNX Runtime. macOS x64 has no pinned ORT 1.30.0 artifact yet. Sherpa publishes an x64
-archive. The checked ORT 1.30.0 PyPI wheels, npm bundle and NuGet bundle
-provide arm64 but not x64 for macOS. Intel Mac releases ship `vis-micro`
-only, with zero inference-sidecar bytes. The arm64 sidecars are about 33 MB;
-there is no verified Intel size. Building ORT from source would add a new
-compiler and dependency supply chain to release CI. An older Intel ORT could
-reject the pinned API or different graph operators. Do not offer Intel `vis`
-until a pinned sidecar passes the loader and real model checks.
+Run `bin/stage-inference <target-triple>`. It writes `target/inference/<target-triple>/inference/manifest.json` and the files it lists. Each `file` is relative to that directory, with `bytes` and `sha256` for the staged bytes. Copy the full directory. The staged set has one ONNX Runtime and one Sherpa C API, plus notices and the Windows provider support DLL. The stage script checks source hashes before extraction; ELF preparation matches the pinned Sherpa import to the one staged ONNX Runtime. Vis has no Intel Mac release. The arm64 sidecars are about 33 MB.
 
 ## Check with real models
 

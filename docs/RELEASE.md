@@ -105,10 +105,12 @@ loads from this adjacent directory.
 | Target | Runner | Archive |
 | --- | --- | --- |
 | `aarch64-apple-darwin` | macOS arm64 | `tar.gz` |
-| `x86_64-apple-darwin` | macOS x86-64 | `tar.gz` |
 | `aarch64-unknown-linux-gnu` | Linux arm64 | `tar.gz` |
 | `x86_64-unknown-linux-gnu` | Linux x86-64 | `tar.gz` |
 | `x86_64-pc-windows-msvc` | Windows x86-64 | `zip` |
+| `aarch64-pc-windows-msvc` | Windows arm64 | `zip` |
+
+Vis does not support Intel Macs. On an Intel Mac, `install.sh` stops with an error.
 
 Each filename starts with `vis-micro-<version>-` or `vis-<version>-`. Linux
 uses glibc: the pinned jail and native packages load glibc shared libraries.
@@ -118,9 +120,9 @@ GNU bundles. The Ubuntu 24.04 CI smoke test does not
 check the release ABI. See [SIZE.md](SIZE.md) for budgets.
 
 The release workflow runs on manual dispatch and on a `v*` tag. It uploads
-Actions artifacts for all six targets. It uses the same standard library selector as
-`bin/release`. The Intel macOS job uses `--micro-only`: the pinned ONNX Runtime
-1.30.0 package has no `osx-x64` library. This option writes only the micro archive
+Actions artifacts for all five targets. It uses the same standard library selector as
+`bin/release`. The Windows arm64 job uses `--micro-only`, because no inference library
+for Windows arm64 is pinned. This option writes only the micro archive
 and its checksum. Use a separate output directory if the full archive exists.
 The workflow does not create tags or drafts. The full
 check, Linux jail tests, and Windows smoke test run each

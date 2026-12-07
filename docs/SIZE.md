@@ -2628,7 +2628,6 @@ archive sizes. The tests use base `cd1174d6` plus the small release change.
 | Target | `vis-micro` | `vis` | Check |
 | --- | ---: | ---: | --- |
 | `aarch64-apple-darwin` | 6,811,520 | 7,891,792 | Native golden replay and loopback turns for micro |
-| `x86_64-apple-darwin` | 8,703,152 | 10,031,800 | Both version commands under Rosetta |
 | `aarch64-unknown-linux-gnu` | 8,540,960 | 9,952,776 | Cross-link with glibc 2.35 sysroot |
 | `x86_64-unknown-linux-gnu` | 10,530,144 | 12,191,064 | Cross-link with glibc 2.35 sysroot |
 | `aarch64-unknown-linux-musl` | 8,256,136 | 9,506,360 | Static cross-link, build only |
@@ -2642,9 +2641,9 @@ musl links use the Rust target's self-contained CRT and libc with Clang
 and the pinned Rust linker. The musl builds do not verify dynamic loading
 for full inference. No Linux executable or non-arm64 archive was run.
 
-Enable small builds by default for both macOS and Linux GNU releases.
-The Intel macOS and arm64 GNU small micro limits are 8,790,184 and
-8,626,370 bytes (measured +1%, rounded up). Keep the existing tighter
+Enable small builds by default for macOS arm64 and Linux GNU releases.
+The arm64 GNU small micro limit is 8,626,370 bytes (measured +1%, rounded up).
+Vis has no Intel Mac release. Keep the existing tighter
 10,601,370-byte limit on x86-64 GNU. Keep stable for Windows, browser
 boot, and build-only musl targets. Musl stays outside the release packer.
 

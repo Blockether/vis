@@ -27,7 +27,6 @@ JAIL_TAG = JAIL_PIN["tag"]
 JAIL_COMMIT = JAIL_PIN["commit"]
 TARGET_TAGS = {
     "aarch64-apple-darwin": "darwin-arm64",
-    "x86_64-apple-darwin": "darwin-x64",
     "aarch64-unknown-linux-gnu": "linux-arm64",
     "x86_64-unknown-linux-gnu": "linux-x64",
     "x86_64-pc-windows-msvc": "windows-x64",

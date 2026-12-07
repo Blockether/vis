@@ -392,7 +392,7 @@ class ReleaseTest(unittest.TestCase):
         stop.assert_called_once_with(100, harness["signal"].SIGKILL)
 
     def test_micro_only_release_does_not_stage_inference(self):
-        target = "x86_64-apple-darwin"
+        target = "aarch64-unknown-linux-gnu"
         output = self.work / "assets"
         binary = self.work / "vis-micro"
         binary.write_bytes(b"fixture")

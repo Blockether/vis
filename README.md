@@ -24,8 +24,8 @@ Cargo feature. Each edition also builds for the browser (`wasm32-unknown-unknown
 
 ## Install
 
-Each release has one archive for each edition and each platform: macOS (arm64 and x64),
-Linux (arm64 and x64) and Windows (x64). The terminal client has its own archive.
+Each release has one archive for each edition and each platform: macOS on Apple silicon,
+Linux (arm64 and x64) and Windows (x64 and arm64). Vis does not support Intel Macs. The terminal client has its own archive.
 
 `vis-agent` installs, starts and updates Vis. The install scripts download the `vis-agent` binary,
 check it against the `SHA256SUMS` of the release, and run `vis-agent install`.
