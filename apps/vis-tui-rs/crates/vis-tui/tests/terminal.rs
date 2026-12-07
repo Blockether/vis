@@ -223,3 +223,165 @@ fn terminal_restores_modes_after_quit_and_signals() {
     }
     boot_and_exit(None, 0, false, true);
 }
+
+/// Forward one connection to `upstream`. Hold the first read of the session and
+/// record a new turn for it.
+fn forward(
+    client: std::net::TcpStream,
+    upstream: &str,
+    open: &'static [u8],
+    turn: &'static [u8],
+    seen: &std::sync::Arc<(std::sync::atomic::AtomicBool, std::sync::atomic::AtomicBool)>,
+) {
+    use std::sync::atomic::Ordering;
+    let Ok(server) = std::net::TcpStream::connect(upstream) else {
+        return;
+    };
+    let (mut from_server, mut to_client) =
+        (server.try_clone().unwrap(), client.try_clone().unwrap());
+    thread::spawn(move || {
+        let _ = std::io::copy(&mut from_server, &mut to_client);
+        let _ = to_client.shutdown(std::net::Shutdown::Both);
+    });
+    let (mut client, mut server) = (client, server);
+    let mut buf = [0; 65536];
+    while let Ok(count) = client.read(&mut buf) {
+        if count == 0 {
+            break;
+        }
+        let chunk = &buf[..count];
+        if contains(chunk, turn) {
+            seen.1.store(true, Ordering::SeqCst);
+        }
+        if contains(chunk, open) && !seen.0.swap(true, Ordering::SeqCst) {
+            // The session opens late, as on a slow gateway.
+            thread::sleep(Duration::from_millis(1500));
+        }
+        if server.write_all(chunk).is_err() {
+            break;
+        }
+    }
+    let _ = server.shutdown(std::net::Shutdown::Both);
+}
+
+#[test]
+fn text_typed_before_the_session_opens_goes_to_that_session() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    const OPEN: &[u8] = b"GET /v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51?include=resume ";
+    const TURN: &[u8] = b"POST /v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/turns";
+    let tui = std::path::PathBuf::from(env!("CARGO_BIN_EXE_vis-tui"));
+    let tuidiff = tui.with_file_name("tuidiff");
+    if !tuidiff.is_file() {
+        // `cargo test --workspace` builds tuidiff for its own tests.
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "build tuidiff first: {}",
+            tuidiff.display()
+        );
+        eprintln!("skip: build tuidiff to replay a gateway");
+        return;
+    }
+    let scratch = tempfile::tempdir().unwrap();
+    let workspace = scratch.path().join("project");
+    let gates = scratch.path().join("gates");
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::create_dir_all(&gates).unwrap();
+    let workspace = workspace.canonicalize().unwrap();
+    let world =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../e2e/worlds/turn-stream.json");
+    let mut replay = Command::new(&tuidiff)
+        .args(["gateway", "replay"])
+        .arg(&world)
+        .args(["--port", "0", "--workspace"])
+        .arg(&workspace)
+        .env("TUIDIFF_GATE_DIR", &gates)
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    struct Replay<'a>(&'a mut std::process::Child);
+    impl Drop for Replay<'_> {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let mut lines = std::io::BufReader::new(replay.stderr.take().unwrap());
+    let _replay = Replay(&mut replay);
+    let mut line = String::new();
+    std::io::BufRead::read_line(&mut lines, &mut line).unwrap();
+    let upstream = line
+        .trim()
+        .strip_prefix("Gateway: http://")
+        .unwrap_or_else(|| panic!("replay did not start: {line:?}"))
+        .to_owned();
+    thread::spawn(move || std::io::copy(&mut lines, &mut std::io::sink()));
+
+    let seen = Arc::new((AtomicBool::new(false), AtomicBool::new(false)));
+    let proxy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = proxy.local_addr().unwrap().to_string();
+    let accepted = Arc::clone(&seen);
+    thread::spawn(move || {
+        for client in proxy.incoming().flatten() {
+            let (upstream, seen) = (upstream.clone(), Arc::clone(&accepted));
+            thread::spawn(move || forward(client, &upstream, OPEN, TURN, &seen));
+        }
+    });
+
+    let pair = native_pty_system()
+        .openpty(PtySize {
+            rows: 40,
+            cols: 120,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .unwrap();
+    let mut command = CommandBuilder::new(&tui);
+    command.args([
+        "--gateway",
+        &address,
+        "--gateway-token",
+        "fixture",
+        "--session-id",
+        "c55b6250-1526-4b99-88a5-45eb99d89f51",
+    ]);
+    command.cwd(&workspace);
+    for key in [
+        "VIS_RUNTIME",
+        "VIS_GATEWAY_URL",
+        "VIS_GATEWAY_TOKEN",
+        "TMUX",
+        "WT_SESSION",
+    ] {
+        command.env_remove(key);
+    }
+    command.env("VIS_TUI_LOCAL_GATEWAY", "");
+    command.env("VIS_HOME", scratch.path().join("home"));
+    command.env("TERM", "xterm-256color");
+    let _child = ChildGuard(pair.slave.spawn_command(command).unwrap());
+    drop(pair.slave);
+    let mut reader = pair.master.try_clone_reader().unwrap();
+    thread::spawn(move || std::io::copy(&mut reader, &mut std::io::sink()));
+    let mut input = pair.master.take_writer().unwrap();
+
+    let wait = |flag: &AtomicBool, limit: Duration| {
+        let deadline = Instant::now() + limit;
+        while !flag.load(Ordering::SeqCst) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        flag.load(Ordering::SeqCst)
+    };
+    assert!(
+        wait(&seen.0, Duration::from_secs(30)),
+        "the client did not open the session"
+    );
+    // The gateway holds the session, so this text comes before the composer exists.
+    input.write_all(b"Show the sample result\r").unwrap();
+    input.flush().unwrap();
+    assert!(
+        wait(&seen.1, Duration::from_secs(30)),
+        "text typed before the session opened did not become a turn of that session"
+    );
+}
