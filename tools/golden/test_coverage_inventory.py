@@ -26,10 +26,10 @@ class CoverageTest(unittest.TestCase):
             self.assertEqual("recorded", verified_capture(path, "recorded", {})["engine"]["commit"])
             for pin, manifest in (("another", rule), ("pinned", {**rule, "recorded_at": "wrong"}),
                                   ("pinned", {**rule, "sha256": {}})):
-                with self.assertRaisesRegex(ValueError, "does not name the pinned"):
+                with self.assertRaisesRegex(ValueError, "does not name the recording pin"):
                     verified_capture(path, pin, manifest)
             path.write_bytes(raw + b" ")
-            with self.assertRaisesRegex(ValueError, "does not name the pinned"):
+            with self.assertRaisesRegex(ValueError, "does not name the recording pin"):
                 verified_capture(path, "pinned", rule)
 
     def test_literal_path_and_docs_catch_all(self):
