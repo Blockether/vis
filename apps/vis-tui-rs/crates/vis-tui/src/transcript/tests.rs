@@ -842,3 +842,44 @@ fn only_an_admitted_picture_path_uses_the_picture_opener() {
         vec![Effect::OpenPath(other.into())],
     );
 }
+
+// User report: each step between two notes painted its own RAW EXECUTION or
+// observation digest. The steps after a note are one run with one digest.
+#[test]
+fn steps_between_two_notes_share_one_digest() {
+    use serde_json::json;
+    let observe = |n: u64| {
+        json!({"code": format!("read({n})"), "duration_ms": 10,
+               "activity": {"rows": [{"signal": "observation", "state": "succeeded"}]}})
+    };
+    let raw = |n: u64| json!({"code": format!("x = {n}"), "duration_ms": 5});
+    let mut bubble = Bubble::assistant("runs", "Done.");
+    bubble.iterations = vec![
+        json!({"assistant_prose": "First note.", "forms": [observe(1)]}),
+        json!({"forms": [raw(2)]}),
+        json!({"forms": [observe(3), observe(4)]}),
+        json!({"assistant_prose": "Second note.", "forms": [raw(5)]}),
+        json!({"forms": [raw(6)]}),
+    ];
+    let lines: Vec<String> = bubble::layout(&bubble, 80, &Disclosure::default(), false, false)
+        .iter()
+        .map(Row::text)
+        .collect();
+    let digests: Vec<_> = lines
+        .iter()
+        .filter(|line| line.trim_start().starts_with('▸'))
+        .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect();
+    assert_eq!(digests, ["▸ 3 observations 35ms", "▸ RAW EXECUTION 10ms"]);
+
+    let mut folds = Disclosure::default();
+    folds.set("runs:1:digest".to_owned(), true);
+    let open = bubble::layout(&bubble, 80, &folds, false, false)
+        .iter()
+        .map(Row::text)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let (first, second) = open.split_once("Second note.").unwrap();
+    assert_eq!(first.matches("CODE").count(), 4);
+    assert_eq!(second.matches("CODE").count(), 0);
+}

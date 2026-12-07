@@ -487,8 +487,12 @@ fn assistant_body(
     }
 }
 
+/// The steps between two notes are one run with one digest. A note, a message sent into the
+/// turn, or a partial step opens a run; the other steps join the open run. An isolated error
+/// closes it. Mirrors Companion (`buildSegments`) and `transcript-export/step-segments`.
 fn trace_rows(rows: &mut Vec<Row>, bubble: &Bubble, cols: usize, folds: &Disclosure) {
     if bubble.show_iterations {
+        let mut run: Vec<(usize, &Value)> = Vec::new();
         let mut steps = bubble.iterations.iter().enumerate().peekable();
         while let Some((index, step)) = steps.next() {
             if let Some(error) = isolated_error(step) {
@@ -501,12 +505,26 @@ fn trace_rows(rows: &mut Vec<Row>, bubble: &Bubble, cols: usize, folds: &Disclos
                     steps.next();
                     count += 1;
                 }
+                iteration(rows, bubble, &run, cols, folds);
+                run.clear();
                 trace_error(rows, error, count, cols);
             } else {
-                iteration(rows, bubble, step, index, cols, folds);
+                if opens_run(step) && !run.is_empty() {
+                    iteration(rows, bubble, &run, cols, folds);
+                    run.clear();
+                }
+                run.push((index, step));
             }
         }
+        iteration(rows, bubble, &run, cols, folds);
     }
+}
+
+/// Whether a step starts a new run: it has a note, a message sent into the turn, or no full data.
+fn opens_run(step: &Value) -> bool {
+    nonblank(text(step, "assistant_prose")).is_some()
+        || !list(step, "user_input").is_empty()
+        || step["partial"].as_bool() == Some(true)
 }
 
 pub(super) fn copy_trace(bubble: &Bubble, cols: usize) -> String {
@@ -665,34 +683,41 @@ fn append_trace_error_rows(rows: &mut Vec<Row>, lines: Vec<String>, cols: usize,
 fn iteration(
     rows: &mut Vec<Row>,
     bubble: &Bubble,
-    step: &Value,
-    index: usize,
+    run: &[(usize, &Value)],
     cols: usize,
     folds: &Disclosure,
 ) {
-    let forms = list(step, "forms");
-    let prose_text = text(step, "assistant_prose");
+    let Some(&(head, first)) = run.first() else {
+        return;
+    };
+    let forms: Vec<&Value> = run.iter().flat_map(|(_, s)| list(s, "forms")).collect();
+    let errors: Vec<&Value> = run.iter().flat_map(|(_, s)| list(s, "errors")).collect();
+    let prose_text = text(first, "assistant_prose");
     if !prose_text.trim().is_empty() {
         rows.push(Row::new());
         rows.extend(prose::rows(prose_text, cols, 0, LayoutKind::Answer));
     }
+    // A run reads the reasoning of all its steps as one band.
     let thinking = if bubble.show_thinking {
-        text(step, "thinking")
+        run.iter()
+            .filter_map(|(_, s)| nonblank(text(s, "thinking")))
+            .collect::<Vec<_>>()
+            .join("\n\n")
     } else {
-        ""
+        String::new()
     };
     let digest_thinking = (bubble.progress.is_some() || bubble.status == "cancelled")
-        && nonblank(text(step, "thinking")).is_some();
-    if forms.is_empty()
-        && thinking.is_empty()
-        && !digest_thinking
-        && list(step, "errors").is_empty()
-    {
-        artifact::recorded_rows(rows, step, cols);
-        artifact::files(rows, bubble, step, index, cols, folds);
+        && run
+            .iter()
+            .any(|(_, s)| nonblank(text(s, "thinking")).is_some());
+    if forms.is_empty() && thinking.is_empty() && !digest_thinking && errors.is_empty() {
+        for &(index, step) in run {
+            artifact::recorded_rows(rows, step, cols);
+            artifact::files(rows, bubble, step, index, cols, folds);
+        }
         return;
     }
-    let id = format!("{}:{}:digest", bubble.id, index + 1);
+    let id = format!("{}:{}:digest", bubble.id, head + 1);
     let open = folds.open(&id, false);
     let receipts: Vec<_> = forms
         .iter()
@@ -700,8 +725,8 @@ fn iteration(
         .cloned()
         .collect();
     let mut states = activity::counts(&receipts);
-    states[1] += list(step, "errors").len();
-    for f in forms {
+    states[1] += errors.len();
+    for f in &forms {
         if (!f["error"].is_null() || f["is_success"].as_bool() == Some(false))
             && !list(&f["activity"], "rows")
                 .iter()
@@ -741,8 +766,10 @@ fn iteration(
     } else {
         String::new()
     };
-    let (latest, count) =
-        artifact::recordings(step).fold((None, 0), |(_, count), value| (Some(value), count + 1));
+    let (latest, count) = run
+        .iter()
+        .flat_map(|(_, s)| artifact::recordings(s))
+        .fold((None, 0), |(_, count), value| (Some(value), count + 1));
     let live_label = if count <= 1 {
         "live".to_owned()
     } else {
@@ -781,16 +808,40 @@ fn iteration(
     }
     rows.push(digest);
     if !open {
-        artifact::files(rows, bubble, step, index, cols, folds);
+        for &(index, step) in run {
+            artifact::files(rows, bubble, step, index, cols, folds);
+        }
         return;
     }
     if !thinking.is_empty() {
-        rows.extend(prose::rows(thinking, cols, 2, LayoutKind::Thinking));
+        rows.extend(prose::rows(&thinking, cols, 2, LayoutKind::Thinking));
     }
     if !forms.is_empty() {
         rows.push(Row::new());
     }
-    if forms.len() > 1 && receipts.is_empty() && forms.iter().all(|f| f["error"].is_null()) {
+    for &(index, step) in run {
+        step_rows(rows, bubble, step, index, cols, folds);
+    }
+}
+
+/// The code, errors and files of one step inside an open digest.
+fn step_rows(
+    rows: &mut Vec<Row>,
+    bubble: &Bubble,
+    step: &Value,
+    index: usize,
+    cols: usize,
+    folds: &Disclosure,
+) {
+    let forms = list(step, "forms");
+    let receipts = forms
+        .iter()
+        .any(|f| !list(&f["activity"], "rows").is_empty());
+    let stamp = forms
+        .iter()
+        .filter_map(|f| f["duration_ms"].as_u64())
+        .fold(0, u64::saturating_add);
+    if forms.len() > 1 && !receipts && forms.iter().all(|f| f["error"].is_null()) {
         let code = forms
             .iter()
             .map(source)
