@@ -19,8 +19,8 @@ use std::{
 };
 use vis_guest_native::blocked_env;
 
-pub const RELEASE_TAG: &str = "v0.2.0";
-pub const RELEASE_COMMIT: &str = "4124813eb71e9976ad014c2c9e7756fc6b75afea";
+pub const RELEASE_TAG: &str = "v0.2.1";
+pub const RELEASE_COMMIT: &str = "fb843386ab5478679a5374c7932f44506a507a40";
 #[cfg(target_os = "macos")]
 const LIBRARY: &str = "libvisjail.dylib";
 #[cfg(target_os = "linux")]

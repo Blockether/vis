@@ -31,6 +31,7 @@ TARGET_TAGS = {
     "aarch64-unknown-linux-gnu": "linux-arm64",
     "x86_64-unknown-linux-gnu": "linux-x64",
     "x86_64-pc-windows-msvc": "windows-x64",
+    "aarch64-pc-windows-msvc": "windows-arm64",
 }
 TARGETS = {target: (tag, JAIL_PIN["sha256"][tag]) for target, tag in TARGET_TAGS.items()}
 TOKENIZER_NAME = "o200k_base.tiktoken"
@@ -435,6 +436,8 @@ def release(args):
 
 RUNTIME_LOCK = ROOT / "contract/engine/runtimes.lock"
 # These exact runtime revisions have no checked Windows package.
+# Platforms that no pinned runtime repository builds a package for yet.
+NO_RUNTIME_PACKAGES = {"windows-arm64"}
 WINDOWS_UNAVAILABLE = {
     "c4431a442e0b96e485644aa5db7761a5179db90c",
     "1cf47bc14364ba152c96e1d1e90f28532798386e",
@@ -542,6 +545,9 @@ def bundle_runtimes(target, work):
         pin = {"repository": url, "revision": revision}
         if tag == "windows-x64" and revision in WINDOWS_UNAVAILABLE:
             unavailable.append(dict(pin, reason="No Windows package at the runtime pin."))
+            continue
+        if tag in NO_RUNTIME_PACKAGES:
+            unavailable.append(dict(pin, reason=f"No {tag} package at the runtime pin."))
             continue
         with tempfile.TemporaryDirectory(prefix="runtime-", dir=work) as tmp:
             package, runtime, version = prepare_runtime(Path(tmp).resolve(), url, revision, tag)

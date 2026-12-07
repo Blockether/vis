@@ -26,6 +26,7 @@
         "darwin-x64",
         "linux-arm64",
         "linux-x64",
+        "windows-arm64",
         "windows-x64"
       ],
       "properties": {
@@ -39,6 +40,9 @@
           "$ref": "#/$defs/sha256"
         },
         "linux-x64": {
+          "$ref": "#/$defs/sha256"
+        },
+        "windows-arm64": {
           "$ref": "#/$defs/sha256"
         },
         "windows-x64": {

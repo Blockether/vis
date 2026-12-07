@@ -161,6 +161,7 @@
         },
         "platforms": {
           "windows-x64": {"commands": {"session": ["bin/example.exe", "${control_socket}"]}},
+          "windows-arm64": {"commands": {"session": ["bin/example.exe", "${control_socket}"]}},
           "darwin-arm64": {"commands": {}, "unavailable": ["tool"]},
           "darwin-x64": {"unavailable": ["session", "extension"]}
         },

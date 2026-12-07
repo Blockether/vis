@@ -258,7 +258,11 @@ impl Jail {
         let dll = resources
             .join("vis-jail")
             .join("prebuilds")
-            .join("windows-x64")
+            .join(if cfg!(target_arch = "aarch64") {
+                "windows-arm64"
+            } else {
+                "windows-x64"
+            })
             .join("visjail.dll");
         if !dll.is_file() {
             return Err(io::Error::new(

@@ -86,8 +86,8 @@
   },
   "vis-jail-native": {
     "files": 12,
-    "loc": 3339,
-    "branches": 651
+    "loc": 3354,
+    "branches": 653
   },
   "vis-mcp-native": {
     "files": 7,
@@ -136,8 +136,8 @@
   },
   "vis-tools-native": {
     "files": 11,
-    "loc": 3369,
-    "branches": 653
+    "loc": 3373,
+    "branches": 655
   },
   "vis-wasm": {
     "files": 48,

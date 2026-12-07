@@ -1058,3 +1058,43 @@ fn a_query_search_shows_no_page_label_above_the_kept_rows() {
     browser::update(&mut state, browser::BrowserMsg::Key(key("backspace")));
     assert!(border(&state).contains("Loading more sessions…"));
 }
+
+// User report: a project without groups painted an empty Groups row only to hold
+// "New group". The project's own menu holds the group verbs instead.
+#[test]
+fn a_project_without_groups_has_no_groups_row_and_its_menu_creates_one() {
+    let mut state = at_rail();
+    state.expanded.insert("a".into());
+    state.pages = Some(BTreeMap::from([(
+        "a".into(),
+        ProjectPage {
+            sessions: vec![serde_json::json!({"id":"saved", "title":"Saved session"})],
+            ..ProjectPage::default()
+        },
+    )]));
+    let groups_row = |state: &NavigatorState| {
+        entries(state)
+            .into_iter()
+            .any(|row| matches!(row.kind, RowKind::Section(Section::Groups)))
+    };
+    assert!(!groups_row(&state));
+    let project = entries(&state)
+        .into_iter()
+        .find(|row| row.project == "a" && matches!(row.kind, RowKind::Project))
+        .unwrap();
+    let verbs: Vec<_> = menu::row_menu_items(&state, &project)
+        .into_iter()
+        .filter_map(|item| item.command.map(|cmd| cmd.verb))
+        .collect();
+    assert!(verbs.contains(&menu::Verb::NewGroup));
+    assert!(verbs.contains(&menu::Verb::ShowArchivedGroups));
+
+    state.groups.insert(
+        "a".into(),
+        vec![serde_json::json!({"id":"g", "name":"Wallet work"})],
+    );
+    assert!(groups_row(&state));
+    state.groups.clear();
+    state.archived_groups.insert("a".into());
+    assert!(groups_row(&state));
+}

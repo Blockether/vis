@@ -6,7 +6,7 @@ loads the checked bytes from a private host directory. The host must give it a
 scratch parent that guest processes cannot change. Do not load a jail library
 from `PATH` or let a package select the library.
 
-Vis pins `vis-jail` v0.2.0 at `4124813eb71e9976ad014c2c9e7756fc6b75afea`.
+Vis pins `vis-jail` v0.2.1 at `fb843386ab5478679a5374c7932f44506a507a40`.
 Use the Vis build resources if available. To prepare a local test on arm64,
 get the `vis-jail-darwin-arm64.tar.gz` release asset from `Blockether/vis-jail`.
 Before extraction, compare its SHA-256 digest with
@@ -92,7 +92,8 @@ The tests named here are evidence for the stated parts, not for untested rules.
 
 ## Windows x64: copy-in and project grants
 
-The gateway uses [vis-jail v0.2.0][windows-jail] on Windows. The Windows provider requires Windows 11 or Server 2022.
+The gateway uses [vis-jail v0.2.1][windows-jail] on Windows x64 and arm64. The Unix pin
+is unchanged. The Windows provider requires Windows 11 or Server 2022.
 It does not install a service or driver.
 
 | Area | Pinned Windows policy |
@@ -170,4 +171,4 @@ Windows, the checked sidecar, and a supported runtime for each worker role.
 Wine can test the refusal and the non-jail paths; it cannot prove the LPAC
 policy.
 
-[windows-jail]: https://github.com/Blockether/vis-jail/blob/4124813eb71e9976ad014c2c9e7756fc6b75afea/visjail_windows.c
+[windows-jail]: https://github.com/Blockether/vis-jail/blob/fb843386ab5478679a5374c7932f44506a507a40/visjail_windows.c

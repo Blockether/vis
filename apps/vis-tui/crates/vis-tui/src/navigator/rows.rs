@@ -361,34 +361,38 @@ fn append_saved(
     }
     let group_archive = state.archived_groups.contains(pid);
     let group_fold = state.groups_folded.contains(pid);
-    out.push(row_section(
-        pid,
-        Section::Groups,
-        if group_archive {
-            "Archived groups"
-        } else {
-            "Groups"
-        },
-        group_archive,
-        Some(group_fold),
-    ));
-    if !group_fold {
-        group_rows(state, pid, page, groups, &pinned, out);
-        if group_archive {
-            if page.group_offset > 0 {
-                out.push(row_page(
-                    pid,
-                    PageKind::Groups,
-                    false,
-                    None,
-                    "Previous groups",
-                ));
-            }
-            if page.group_offset + groups.len() < page.group_total {
-                out.push(row_page(pid, PageKind::Groups, true, None, "More groups"));
-            }
-            if !page.loading && page.error.is_none() && page.group_total == 0 {
-                out.push(Row::new(pid, RowKind::Notice, "No archived groups"));
+    // A project without groups has no Groups row; its own menu creates the first group.
+    let has_group_set = group_archive || !groups.is_empty();
+    if has_group_set {
+        out.push(row_section(
+            pid,
+            Section::Groups,
+            if group_archive {
+                "Archived groups"
+            } else {
+                "Groups"
+            },
+            group_archive,
+            Some(group_fold),
+        ));
+        if !group_fold {
+            group_rows(state, pid, page, groups, &pinned, out);
+            if group_archive {
+                if page.group_offset > 0 {
+                    out.push(row_page(
+                        pid,
+                        PageKind::Groups,
+                        false,
+                        None,
+                        "Previous groups",
+                    ));
+                }
+                if page.group_offset + groups.len() < page.group_total {
+                    out.push(row_page(pid, PageKind::Groups, true, None, "More groups"));
+                }
+                if !page.loading && page.error.is_none() && page.group_total == 0 {
+                    out.push(Row::new(pid, RowKind::Notice, "No archived groups"));
+                }
             }
         }
     }

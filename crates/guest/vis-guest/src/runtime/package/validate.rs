@@ -44,7 +44,12 @@ pub(super) fn descriptor(d: &Descriptor) -> bool {
             platforms.iter().any(|(tag, p)| {
                 !matches!(
                     tag.as_str(),
-                    "darwin-arm64" | "darwin-x64" | "linux-arm64" | "linux-x64" | "windows-x64"
+                    "darwin-arm64"
+                        | "darwin-x64"
+                        | "linux-arm64"
+                        | "linux-x64"
+                        | "windows-arm64"
+                        | "windows-x64"
                 ) || !platform(p, session, extension, d.cli.is_some())
             })
         })
