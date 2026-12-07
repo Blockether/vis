@@ -23,6 +23,8 @@ commit them with a project.
   settings](#project-group-and-session-settings).
 - **A provider hits rate limits or fails, or a task must stay within a budget.** Set a [fallback
   model](#default-and-fallback) and the limits under [Router](#router).
+- **The model sends the same failing tool call again and again, or one turn uses too many
+  tokens.** Set the [turn limits](#turn-limits).
 - **New sessions think too much or too little on one provider.** Set its [default thinking
   level](#default-thinking-level).
 - **Commands that Vis runs need the environment variables of your project.** Read
@@ -618,6 +620,32 @@ router:
     max_tokens: 1000000
     max_cost: 5.0
 ```
+
+## Turn limits
+
+Set `turn_limits` to stop one turn before it uses too many model calls or tokens. Omit the block to
+use the defaults:
+
+```yaml
+turn_limits:
+  max_iterations: 200          # model calls in one turn
+  max_tokens: 20000000         # provider input and output tokens in one turn
+  max_repeated_failures: 3     # identical failures of one tool call
+```
+
+A tool call is identical when the tool and its arguments are the same. Vis ignores the order of
+keys and the white space at the start and end of each string. When an identical call fails again
+with the same error, the model gets a short result. That result tells the model to change its
+approach or stop.
+
+When one call fails `max_repeated_failures` times with the same error, the turn stops. The
+terminal and the Companion app show the reason as the turn error. A call that succeeds resets its
+count. A call with other arguments has its own count.
+
+When a turn reaches `max_iterations` or `max_tokens`, it stops with an error that names the key.
+Set a key to `0` to turn its limit off. `max_repeated_failures` is `0` or at least `2`. A
+[goal](project-instructions.md#iteration-budget) has its own budget of model calls, so these two
+limits do not apply to it. The `router.budget` limits count all the turns of the gateway process.
 
 ## Jail, filesystem and network
 

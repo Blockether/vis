@@ -118,6 +118,7 @@ impl Factories for Fixture {
                 source_key: "code".into(),
                 language: Some("python".into()),
                 runtime_prompt: None,
+                limits: vis_engine::limits::TurnLimits::default(),
                 request: CanonicalRequest {
                     model: route.model,
                     tools: vec![ToolDefinition {

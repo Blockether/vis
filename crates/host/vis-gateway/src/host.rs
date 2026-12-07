@@ -158,6 +158,7 @@ pub(crate) async fn join(
     )
     .await?;
     let execution = NativeExecution {
+        configuration: configuration.clone(),
         callbacks: callbacks.clone(),
         provider: Rc::new(providers.driver),
         routes: providers.routes.clone(),
@@ -261,6 +262,7 @@ pub(crate) async fn join(
 }
 
 struct NativeExecution {
+    configuration: Configuration,
     callbacks: Rc<crate::push::NativeCallbacks>,
     provider: Rc<vis_model::ModelDriver>,
     routes: Rc<dyn ProviderRoutes>,
@@ -300,6 +302,29 @@ fn pricing(fleet: Vec<vis_providers::router::Provider>, route: &Route) -> serde_
         || serde_json::json!({"input":5.0,"output":15.0}),
         |(_, rate)| rate,
     )
+}
+
+/// The `turn_limits` of the session's workspace configuration. A configuration
+/// that cannot be read keeps the default limits.
+async fn turn_limits(
+    configuration: &Configuration,
+    facts: &SessionFacts,
+) -> vis_engine::limits::TurnLimits {
+    let mut paths = configuration.paths.clone();
+    if let Some(workspace) = &facts.workspace {
+        paths.root = Some(workspace.root.clone());
+    }
+    vis_config::Config::read(
+        configuration.files.clone(),
+        paths,
+        vis_config::ConfigSources::default(),
+    )
+    .await
+    .map(|config| {
+        let block = config.expanded().get("turn_limits").cloned();
+        vis_engine::limits::TurnLimits::from_config(&block.unwrap_or_default())
+    })
+    .unwrap_or_default()
 }
 
 impl Factories for NativeExecution {
@@ -452,7 +477,9 @@ impl Factories for NativeExecution {
                     )
                 },
             );
+            let limits = turn_limits(&self.configuration, facts).await;
             Ok(Execution {
+                limits,
                 provider: Rc::new(provider.warming(warmer, crate::server::spawn_local)),
                 tools,
                 request: CanonicalRequest {

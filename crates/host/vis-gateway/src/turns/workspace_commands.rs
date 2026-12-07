@@ -21,6 +21,7 @@ pub(super) fn execution() -> Execution {
         source_key: String::new(),
         language: None,
         runtime_prompt: None,
+        limits: vis_engine::limits::TurnLimits::default(),
     }
 }
 

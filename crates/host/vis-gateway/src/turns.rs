@@ -88,6 +88,8 @@ pub(crate) struct Execution {
     pub source_key: String,
     pub language: Option<String>,
     pub runtime_prompt: Option<RuntimePrompt>,
+    /// The `turn_limits` of the configuration.
+    pub limits: vis_engine::limits::TurnLimits,
 }
 
 struct Session {
@@ -580,7 +582,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                     standing_context: standing,
                     no_output_text: None,
                     attachment_descriptors,
-                    max_iterations: None,
+                    limits: execution.limits,
                     resumed: replay.is_some(),
                     was_queued: false,
                     steps: replay.unwrap_or_default(),

@@ -30,9 +30,9 @@
     "branches": 6227
   },
   "vis-engine": {
-    "files": 22,
-    "loc": 8120,
-    "branches": 1362
+    "files": 23,
+    "loc": 8292,
+    "branches": 1386
   },
   "vis-events": {
     "files": 13,
@@ -46,8 +46,8 @@
   },
   "vis-gateway": {
     "files": 148,
-    "loc": 46272,
-    "branches": 9023
+    "loc": 46299,
+    "branches": 9024
   },
   "vis-golden": {
     "files": 7,

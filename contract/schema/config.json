@@ -395,6 +395,38 @@
       },
       "additionalProperties": false
     },
+    "turnLimits": {
+      "type": "object",
+      "description": "Limits of one turn. The value 0 turns a limit off. A goal turn uses its own budget of model calls and has no call or token limit here.",
+      "properties": {
+        "max_iterations": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 200,
+          "description": "Maximum model calls in one turn."
+        },
+        "max_tokens": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 20000000,
+          "description": "Maximum provider tokens, input and output, in one turn."
+        },
+        "max_repeated_failures": {
+          "anyOf": [
+            {
+              "const": 0
+            },
+            {
+              "type": "integer",
+              "minimum": 2
+            }
+          ],
+          "default": 3,
+          "description": "The turn ends when the same tool call with the same arguments fails this many times with the same error."
+        }
+      },
+      "additionalProperties": false
+    },
     "router": {
       "type": "object",
       "properties": {
@@ -1482,6 +1514,9 @@
         },
         "router": {
           "$ref": "#/$defs/router"
+        },
+        "turn_limits": {
+          "$ref": "#/$defs/turnLimits"
         },
         "system_prompt": {
           "$ref": "#/$defs/prompt"

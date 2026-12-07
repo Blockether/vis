@@ -299,7 +299,8 @@ pub struct TurnPlan {
     pub no_output_text: Option<String>,
     pub display_language: Option<String>,
     pub attachment_descriptors: Vec<Value>,
-    pub max_iterations: Option<u64>,
+    /// Limits of model calls, tokens and repeated failing tool calls.
+    pub limits: crate::limits::TurnLimits,
     /// Set on restart even when there are no settled steps.
     pub resumed: bool,
     pub was_queued: bool,
@@ -392,6 +393,7 @@ pub async fn run_turn<P: Policy>(
         run_id: plan.run_id.clone(),
     };
     let saved_steps = plan.steps.len() as u64;
+    let repeat = crate::limits::RepeatGuard::new(plan.limits.repeated_failures, &plan.steps);
     let mut driver = Driver {
         run,
         ports,
@@ -401,6 +403,8 @@ pub async fn run_turn<P: Policy>(
             plan.steps.last().map_or(0, |step| step.position),
         ),
         plan,
+        repeat,
+        repeat_stop: None,
         last_tool_request: None,
         prepared_cache: None,
         output_recovery: None,
@@ -440,6 +444,9 @@ struct Driver<'a, P> {
     prepared_cache: Option<Box<crate::cache::Checkpoint>>,
     output_recovery: Option<Option<u64>>,
     saved_steps: u64,
+    repeat: crate::limits::RepeatGuard,
+    /// Set when a tool call failed too often with the same error.
+    repeat_stop: Option<String>,
 }
 
 impl<P: Policy> Driver<'_, P> {
@@ -544,15 +551,15 @@ impl<P: Policy> Driver<'_, P> {
             if self.ports.policy.park_requested() {
                 return self.park(true).await;
             }
-            if self
-                .plan
-                .max_iterations
-                .is_some_and(|max| self.state.iteration() >= max)
+            // A goal has its own budget of model calls.
+            if !self.ports.policy.active_goal()
+                && let Some(reason) = self
+                    .plan
+                    .limits
+                    .iterations_reached(self.state.iteration())
+                    .or_else(|| self.plan.limits.tokens_reached(&self.plan.steps))
             {
-                return Ok(RunResult::Terminal(self.state.stop_with_latest(
-                    Status::Failed,
-                    "The turn reached its iteration limit.".into(),
-                )));
+                return Ok(RunResult::Terminal(self.state.fail(reason)));
             }
             let claim = self.cancel.race(self.ports.policy.claim_iteration()).await;
             if claim.is_none() {
@@ -1097,10 +1104,9 @@ impl<P: Policy> Driver<'_, P> {
             }
             return Ok(Settled::Stop(self.state.cancel()));
         }
-        let result = if candidate.is_none()
-            && step.forms.is_empty()
-            && self.state.empty_limit_next()
-        {
+        let result = if let Some(reason) = self.repeat_stop.take() {
+            Settled::Stop(self.state.fail(reason))
+        } else if candidate.is_none() && step.forms.is_empty() && self.state.empty_limit_next() {
             match self.cancel.race(self.ports.policy.goal_halt()).await {
                 None => Settled::Stop(self.state.cancel()),
                 Some(Some(halt)) => {
@@ -1283,13 +1289,25 @@ impl<P: Policy> Driver<'_, P> {
                 }
             }
             let fatal = result.fatal;
-            let form = Form {
+            let mut form = Form {
                 call: identity,
                 code: source,
                 display_language: language.map(str::to_owned),
                 started_at_ms,
                 finished_at_ms: self.ports.clock.wall_ms(),
                 result,
+            };
+            let stop = match self.repeat.observe(&form) {
+                crate::limits::Verdict::Keep => false,
+                crate::limits::Verdict::Repeat(text) => {
+                    form.result.model_text = Some(text);
+                    false
+                }
+                crate::limits::Verdict::Stop { result, reason } => {
+                    form.result.model_text = Some(result);
+                    self.repeat_stop = Some(reason);
+                    true
+                }
             };
             if let Some(activity) = &form.result.activity {
                 self.state_event(
@@ -1304,7 +1322,7 @@ impl<P: Policy> Driver<'_, P> {
             }
             self.emit(output).await?;
             step.forms.push(form);
-            if fatal {
+            if fatal || stop {
                 break;
             }
         }

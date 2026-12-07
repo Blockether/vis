@@ -247,7 +247,7 @@ fn plan() -> TurnPlan {
         source_key: "src".into(),
         display_language: Some("example".into()),
         attachment_descriptors: Vec::new(),
-        max_iterations: None,
+        limits: vis_engine::limits::TurnLimits::default(),
         resumed: false,
         was_queued: false,
         steps: Vec::new(),
@@ -776,7 +776,7 @@ fn empty_reply_and_iteration_budget_have_distinct_terminals() {
         "The model returned empty replies repeatedly, so the turn was stopped."
     );
     let mut capped = plan();
-    capped.max_iterations = Some(1);
+    capped.limits.max_iterations = Some(1);
     let host = Scripted::new(vec![reply("")]);
     let result =
         terminal(run_ready(run_turn(host.ports(&Ordinary), capped, &Cancel::default())).unwrap());
@@ -1464,4 +1464,154 @@ fn overflow_after_reasoning_does_not_replace_the_request() {
         terminal(run_ready(run_turn(host.ports(&Overflow), plan(), &Cancel::default())).unwrap());
     assert_eq!(result.content[0]["code"], "provider_context_overflow");
     assert_eq!(host.requests.borrow().len(), 1);
+}
+
+fn tool_reply(id: &str, src: &str) -> Script {
+    Script::Frames(vec![finish(
+        vec![call(id, "do", json!({"src":src}))],
+        FinishReason::ToolCalls,
+    )])
+}
+
+fn failing(error: &str) -> ToolResult {
+    ToolResult {
+        stdout: Some("Traceback (most recent call last): ...".into()),
+        error: Some(error.into()),
+        ..ToolResult::default()
+    }
+}
+
+fn last_tool_text(request: &CallRequest) -> String {
+    let last = request.request.messages.last().expect("a message");
+    last.parts
+        .iter()
+        .filter_map(|p| match &p.content {
+            Content::ToolResult { text, .. } | Content::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+const UID_MAP: &str = "PermissionError: [Errno 13] Permission denied: '/proc/self/uid_map'";
+
+#[test]
+fn a_call_that_fails_again_with_the_same_error_gets_a_guard_and_then_ends_the_turn() {
+    let src = "open('/proc/self/uid_map').read()";
+    let host = Scripted::new(vec![
+        tool_reply("a", src),
+        tool_reply("b", src),
+        tool_reply("c", src),
+        reply("never asked"),
+    ]);
+    host.results
+        .borrow_mut()
+        .extend([failing(UID_MAP), failing(UID_MAP), failing(UID_MAP)]);
+    let result =
+        terminal(run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap());
+    assert_eq!(host.invocations.borrow().len(), 3);
+    let requests = host.requests.borrow();
+    assert_eq!(requests.len(), 3);
+    // The first failure reaches the model as it is.
+    let first = last_tool_text(&requests[1]);
+    assert!(first.contains(UID_MAP) && first.contains("Traceback"));
+    // The second identical failure is a short guard result.
+    let second = last_tool_text(&requests[2]);
+    assert!(second.contains("This exact do call already failed in this turn"));
+    assert!(second.contains("Change your approach, or stop"));
+    assert!(!second.contains("Traceback"));
+    // The third identical failure ends the turn with a reason that clients show.
+    assert_eq!(result.status, Status::Failed);
+    assert_eq!(result.content[0]["type"], "error");
+    assert_eq!(result.content[0]["code"], "turn_failed");
+    let message = result.content[0]["message"].as_str().unwrap();
+    assert!(message.contains("same do call 3 times"));
+    assert!(message.contains(UID_MAP));
+    let events = host.events.borrow();
+    let last = events.last().unwrap();
+    assert_eq!(last.kind, "turn.failed");
+    assert!(
+        last.payload["error"]
+            .as_str()
+            .unwrap()
+            .contains("same do call 3 times")
+    );
+}
+
+#[test]
+fn changed_arguments_or_a_success_keep_the_turn_going() {
+    let host = Scripted::new(vec![
+        tool_reply("a", "open('/proc/self/uid_map')"),
+        tool_reply("b", "open('/proc/self/gid_map')"),
+        tool_reply("c", "open('/proc/self/uid_map')"),
+        tool_reply("d", "print(1)"),
+        tool_reply("e", "print(1)"),
+        tool_reply("f", "print(1)"),
+        reply("done"),
+    ]);
+    let ok = || ToolResult {
+        stdout: Some("1".into()),
+        ..ToolResult::default()
+    };
+    host.results.borrow_mut().extend([
+        failing(UID_MAP),
+        failing("PermissionError: gid_map"),
+        failing("FileNotFoundError: uid_map"),
+        ok(),
+        ok(),
+        ok(),
+    ]);
+    let result =
+        terminal(run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap());
+    assert_eq!(result.status, Status::Completed);
+    assert_eq!(result.content[0]["markdown"], "done");
+    let requests = host.requests.borrow();
+    assert_eq!(requests.len(), 7);
+    for request in &requests[1..] {
+        assert!(!last_tool_text(request).contains("already failed"));
+    }
+}
+
+#[test]
+fn turn_limits_stop_at_the_call_and_token_limits() {
+    let mut capped = plan();
+    capped.limits.max_tokens = Some(200);
+    let host = Scripted::new(vec![
+        tool_reply("a", "print(1)"),
+        tool_reply("b", "print(2)"),
+        reply("never asked"),
+    ]);
+    host.results
+        .borrow_mut()
+        .extend([ToolResult::default(), ToolResult::default()]);
+    let result =
+        terminal(run_ready(run_turn(host.ports(&Ordinary), capped, &Cancel::default())).unwrap());
+    // Each scripted reply uses 105 tokens, so the third call is not sent.
+    assert_eq!(host.requests.borrow().len(), 2);
+    assert_eq!(result.status, Status::Failed);
+    assert!(
+        result.content[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("turn_limits.max_tokens")
+    );
+    let mut capped = plan();
+    capped.limits.max_iterations = Some(2);
+    let host = Scripted::new(vec![
+        tool_reply("a", "print(1)"),
+        tool_reply("b", "print(2)"),
+        reply("never asked"),
+    ]);
+    host.results
+        .borrow_mut()
+        .extend([ToolResult::default(), ToolResult::default()]);
+    let result =
+        terminal(run_ready(run_turn(host.ports(&Ordinary), capped, &Cancel::default())).unwrap());
+    assert_eq!(host.requests.borrow().len(), 2);
+    assert!(
+        result.content[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("limit of 2 model calls")
+    );
 }
