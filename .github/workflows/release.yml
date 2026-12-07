@@ -245,15 +245,27 @@ jobs:
           $version = & $vis --version
           if ($version -ne "vis-agent $($env:VIS_TAG.Substring(1))") { throw "unexpected version: $version" }
           & $vis switch list
-      - name: Enable the user namespace for the jail
+      # Ubuntu 24.04 restricts user namespaces under AppArmor. The doctor must report
+      # it, and `vis-agent apparmor` must fix it for the installed engine only. The
+      # smoke below then needs the profile, as the sysctl stays on.
+      - name: Report and fix the AppArmor refusal
         if: runner.os == 'Linux'
+        shell: bash
         run: |
-          # Ubuntu 24.04 restricts unprivileged user namespaces under AppArmor.
-          # Without them the session worker cannot start in the jail.
-          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
-            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          export HOME="$RUNNER_TEMP/home"
+          vis="$HOME/bin/vis-agent"
+          if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" != 1 ]; then
+            echo "AppArmor does not restrict user namespaces on this runner."
+            exit 0
           fi
-          unshare --user --map-root-user --mount true
+          "$vis" doctor > "$RUNNER_TEMP/doctor.txt" 2>&1 || true
+          grep -q apparmor_restrict_unprivileged_userns "$RUNNER_TEMP/doctor.txt" || {
+            cat "$RUNNER_TEMP/doctor.txt"; echo "The doctor did not report the refusal." >&2; exit 1; }
+          "$vis" apparmor
+          "$vis" doctor > "$RUNNER_TEMP/doctor.txt" 2>&1 || true
+          if grep -q apparmor_restrict_unprivileged_userns "$RUNNER_TEMP/doctor.txt"; then
+            cat "$RUNNER_TEMP/doctor.txt"; echo "The profile did not fix the refusal." >&2; exit 1
+          fi
       # A gateway on its own port, a session, a text turn and a jailed runtime tool
       # turn against the loopback golden provider, then a prompt typed in the
       # terminal client. On Windows, pywinpty gives the client a ConPTY.

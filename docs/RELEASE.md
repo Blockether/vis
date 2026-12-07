@@ -271,7 +271,9 @@ the `version` input (`VIS_RELEASE_VERSION`). In GitHub Actions, `bin/release`
 refuses to build without one of the two, so an archive cannot get the
 placeholder version of `Cargo.toml`. The `install` job puts the archives in a
 local release folder and runs `install.sh` or `install.ps1` on each operating
-system, Windows x64 and arm64 included. `tools/e2e/release-smoke.py` then uses
+system, Windows x64 and arm64 included. On Linux, where AppArmor restricts user
+namespaces, `vis-agent doctor` must report it, and `vis-agent apparmor` must fix
+it with a profile for the installed engine. `tools/e2e/release-smoke.py` then uses
 the installation: it starts the installed engine as a gateway on its own port,
 makes a session, and runs a text turn and a jailed runtime tool turn against the
 loopback golden provider. The tool turn needs a runtime with the `py3` tool. A

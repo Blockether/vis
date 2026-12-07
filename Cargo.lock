@@ -4243,6 +4243,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "vis-gateway",
+ "vis-jail-native",
  "vis-providers",
  "vis-providers-native",
  "windows-sys 0.61.2",

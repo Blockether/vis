@@ -1,5 +1,6 @@
 //! The commands that this binary owns.
 use crate::{
+    apparmor,
     cli::{self, Parsed},
     desktop, dev,
     install::{self, Choice},
@@ -28,6 +29,7 @@ pub(crate) fn launcher(ctx: &Ctx, args: &[String]) -> Option<io::Result<ExitCode
         "update" | "upgrade" => ("update", cli::UPDATE, cli::UPDATE_HELP, update_command),
         "switch" => ("switch", cli::SWITCH, cli::SWITCH_HELP, switch),
         "rollback" => ("rollback", cli::NONE, cli::ROLLBACK_HELP, rollback),
+        "apparmor" => ("apparmor", cli::NONE, cli::APPARMOR_HELP, apparmor_command),
         "uninstall" => (
             "uninstall",
             cli::UNINSTALL,
@@ -295,7 +297,25 @@ fn install(ctx: &Ctx, parsed: &Parsed) -> io::Result<()> {
     }
     ctx.say(&format!("installed {}", command.display()));
     next_steps(ctx, &choice, pinned);
+    let consent = match (parsed.flag("apparmor"), parsed.flag("no-apparmor")) {
+        (true, true) => {
+            return Err(fail(&[
+                "use --apparmor or --no-apparmor, not both".to_owned()
+            ]));
+        }
+        (true, false) => apparmor::Consent::Yes,
+        (false, true) => apparmor::Consent::No,
+        (false, false) => apparmor::Consent::Ask,
+    };
+    // The release is installed. A profile that does not load is a warning only.
+    if let Err(error) = apparmor::after_install(ctx, consent) {
+        ctx.warn(&format!("cannot add the AppArmor profile: {error}"));
+    }
     Ok(())
+}
+
+fn apparmor_command(ctx: &Ctx, _: &Parsed) -> io::Result<()> {
+    apparmor::command(ctx)
 }
 
 fn restore(layout: &Layout, previous: Option<&Record>) {

@@ -2,6 +2,7 @@
 
 #[cfg(any(unix, windows))]
 pub mod files;
+pub mod userns;
 
 /// Items for the OS process jail: macOS or Linux on x86-64 or arm64.
 macro_rules! jail {

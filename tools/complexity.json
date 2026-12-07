@@ -1,8 +1,8 @@
 {
   "vis-agent": {
-    "files": 19,
-    "loc": 5104,
-    "branches": 1091
+    "files": 20,
+    "loc": 5244,
+    "branches": 1119
   },
   "vis-cli": {
     "files": 3,
@@ -46,8 +46,8 @@
   },
   "vis-gateway": {
     "files": 147,
-    "loc": 45810,
-    "branches": 8864
+    "loc": 45856,
+    "branches": 8874
   },
   "vis-golden": {
     "files": 7,
@@ -85,9 +85,9 @@
     "branches": 1049
   },
   "vis-jail-native": {
-    "files": 12,
-    "loc": 3354,
-    "branches": 653
+    "files": 13,
+    "loc": 3516,
+    "branches": 675
   },
   "vis-mcp-native": {
     "files": 7,

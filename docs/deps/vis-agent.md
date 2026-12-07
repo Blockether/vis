@@ -3,6 +3,7 @@
 | Dependency | Use | WASM | Size cost |
 | --- | --- | --- | --- |
 | `vis-gateway` | Run the engine in the same binary | Native only | The engine; the installer adds about 300 KB |
+| `vis-jail-native` | The AppArmor profile text and the user namespace test of the Linux jail | Native only | Shared with `vis-gateway` |
 | `vis-providers`, `vis-providers-native` | Send HTTPS requests to GitHub with the trust store and proxy of the gateway | Native only | Shared with `vis-gateway` |
 | `miniz_oxide` | Inflate the gzip and ZIP release archives | Native only | Already in the dependency graph |
 | `ring` | SHA-256 of downloads, random names of staging folders | Native only | Shared with `rustls` |

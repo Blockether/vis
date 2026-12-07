@@ -7,6 +7,7 @@ Usage: vis-agent install [--install-dir DIR] [--track release|beta|dev]
                          [--version vX.Y.Z|beta-<commit>] [--edition vis-micro|vis]
                          [--components LIST] [--runtimes LIST]
                          [--keep-gateway] [--no-modify-path]
+                         [--apparmor|--no-apparmor]
 
 Install the vis-agent command and the newest complete release of its track.
   --install-dir DIR  folder of the command. The default is VIS_INSTALL_DIR,
@@ -20,6 +21,9 @@ Install the vis-agent command and the newest complete release of its track.
                      The default is tui,web, or the earlier selection.
   --runtimes LIST    all bundled runtime packages (default), none, or IDs.
   --no-modify-path   do not add the folder to PATH.
+  --apparmor         on Linux, when AppArmor refuses user namespaces, add a
+                     profile for the Vis engine with sudo, without a question.
+  --no-apparmor      do not add it. The default asks on a terminal.
 Each archive must match the SHA256SUMS of its release before it is unpacked.
 State and bundles live in $VIS_HOME/install (default ~/.vis/install,
 %LOCALAPPDATA%\\Vis\\install on Windows).
@@ -72,6 +76,14 @@ Usage: vis-agent rollback
   Select the preceding build again. A running gateway keeps its build until it stops.
 ";
 
+pub(crate) const APPARMOR_HELP: &str = "\
+Usage: vis-agent apparmor
+  On Linux, add or refresh the AppArmor profile that lets the Vis jail make
+  user namespaces. Ubuntu 23.10 and later need it when
+  kernel.apparmor_restrict_unprivileged_userns is 1. It runs sudo tee and
+  sudo apparmor_parser. vis-agent doctor tells when the profile is needed.
+";
+
 pub(crate) const UNINSTALL_HELP: &str = "\
 Usage: vis-agent uninstall [--yes] [--keep-data] [--dry-run]
   Remove Vis from this computer. It stops the gateway, then removes the
@@ -92,6 +104,7 @@ INSTALLATION
   switch           Select a release, a beta or the dev track (switch list)
   rollback         Select the preceding build again
   uninstall        Remove Vis from this computer
+  apparmor         Let the Linux jail make user namespaces under AppArmor
   tui              Open the terminal client with a local gateway
   desktop          Open the Companion desktop app (desktop --help)
 ";
@@ -187,7 +200,7 @@ pub(crate) const INSTALL: Spec = Spec {
         "components",
         "runtimes",
     ],
-    flags: &["keep-gateway", "no-modify-path"],
+    flags: &["keep-gateway", "no-modify-path", "apparmor", "no-apparmor"],
     positional: 0,
 };
 

@@ -89,6 +89,11 @@ async fn run_async(inputs: &Inputs<'_>) -> Vec<Message> {
         .map(PathBuf::from)
         .unwrap_or_else(|| inputs.home.to_owned());
     let mut out = checks::system(inputs.db);
+    if cfg!(target_os = "linux")
+        && let Ok(exe) = std::env::current_exe()
+    {
+        out.extend(checks::jail(&vis_jail_native::userns::probe(), &exe));
+    }
     if let Some(config) = &config {
         out.extend(checks::mounts(&config.raw(), inputs.root, &user));
         out.extend(checks::providers(&config.raw(), inputs.gateway));

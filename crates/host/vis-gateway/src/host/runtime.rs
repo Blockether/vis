@@ -937,7 +937,13 @@ impl LazyWorker {
                         if let Some(refusal) = checkpoint::Unimported::from_io(&error) {
                             return Err(refusal);
                         }
-                        return Ok(failed_start(&error));
+                        let namespaces = if cfg!(target_os = "linux") {
+                            vis_jail_native::userns::probe()
+                        } else {
+                            vis_jail_native::userns::Namespaces::Available
+                        };
+                        let exe = env::current_exe().unwrap_or_default();
+                        return Ok(start_failure(&error, &namespaces, &exe));
                     }
                 }
             }
@@ -1114,6 +1120,25 @@ fn failed_start(error: &io::Error) -> ToolResult {
         };
     }
     failed("Cannot start the confined session worker.".into())
+}
+
+/// When Linux refuses the user namespace of the jail, no worker of this session can
+/// start. End the turn with the cause and the fix, so the model cannot hide it.
+fn start_failure(
+    error: &io::Error,
+    namespaces: &vis_jail_native::userns::Namespaces,
+    exe: &Path,
+) -> ToolResult {
+    match vis_jail_native::userns::diagnose(namespaces, exe) {
+        Some(found) => ToolResult {
+            fatal: true,
+            ..failed(format!(
+                "Cannot start the confined session worker. {}\n{}",
+                found.problem, found.fix
+            ))
+        },
+        None => failed_start(error),
+    }
 }
 
 impl LazyWorker {
@@ -2274,5 +2299,33 @@ mod display_tests {
             "a kept worker must format the display source"
         );
         assert_eq!(display_with(None, None, "x=1").await, None);
+    }
+}
+
+#[cfg(test)]
+mod start_failure_tests {
+    use super::*;
+    use vis_jail_native::userns::Namespaces;
+
+    #[test]
+    fn a_refused_user_namespace_ends_the_turn_with_the_fix() {
+        let error = io::Error::other("bwrap: setting up uid map: Permission denied");
+        let exe = Path::new("/home/ann/.vis/install/bundles/v1.vis.2/vis-agent-native");
+        let result = start_failure(&error, &Namespaces::AppArmor, exe);
+        assert!(result.fatal, "the model must not drop the tool and go on");
+        let text = result.error.unwrap();
+        assert!(
+            text.contains("apparmor_restrict_unprivileged_userns"),
+            "{text}"
+        );
+        assert!(text.contains("vis-agent apparmor"), "{text}");
+        assert!(text.contains("sysctl -w"), "{text}");
+
+        let other = start_failure(&error, &Namespaces::Available, exe);
+        assert!(!other.fatal);
+        assert_eq!(
+            other.error.as_deref(),
+            Some("Cannot start the confined session worker.")
+        );
     }
 }

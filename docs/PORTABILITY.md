@@ -45,6 +45,19 @@ live rules. Linux only binds Unix socket paths through file grants; it does not
 apply Seatbelt's separate socket connect filter. Linux includes a private PID
 namespace for tree cleanup.
 
+Ubuntu 23.10 and later can refuse user namespaces to a program that no
+AppArmor profile allows (`kernel.apparmor_restrict_unprivileged_userns = 1`).
+Then no confined worker can start. `vis_jail_native::userns::probe` makes a
+user and mount namespace in a child, as the jail does, to find this state.
+The gateway runs it at start and prints the problem and the fix. `vis-agent
+doctor` reports it as an error. A worker that cannot start for this reason
+ends the turn with the same text, so the model cannot hide it. The preferred
+fix is an AppArmor profile that allows user namespaces only for the installed
+engines (`/etc/apparmor.d/vis-agent`): `vis-agent apparmor` writes and loads
+it with sudo, and `vis-agent install` offers it on a terminal (`--apparmor`,
+`--no-apparmor`). The other fix is the sysctl, for all programs. The jail
+library runs in the engine process, so the profile names the engine.
+
 On Ubuntu 24.04 x64 and arm64 runners, the `linux-jail` job permits
 unprivileged user namespaces in the runner's AppArmor setting, if present.
 It then asserts that an unprivileged namespace and a confined child both

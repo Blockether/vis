@@ -87,6 +87,15 @@ pub(super) fn system(db: &str) -> Vec<Message> {
     ]
 }
 
+/// The Linux jail needs a user namespace. Report a refusal with its fix.
+pub(super) fn jail(
+    namespaces: &vis_jail_native::userns::Namespaces,
+    exe: &Path,
+) -> Option<Message> {
+    let found = vis_jail_native::userns::diagnose(namespaces, exe)?;
+    Some(vis(Level::Error, "jail", found.problem).fix(found.fix))
+}
+
 fn host_os() -> &'static str {
     match std::env::consts::OS {
         "macos" => "macos",
@@ -514,6 +523,22 @@ pub(super) fn image_render() -> Message {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refused_jail_namespace_is_an_error_with_its_fix() {
+        use vis_jail_native::userns::Namespaces;
+        let exe = Path::new("/home/ann/.vis/install/bundles/v1.vis.2/vis-agent-native");
+        let message = jail(&Namespaces::AppArmor, exe).unwrap();
+        assert_eq!(message.level, Level::Error);
+        assert_eq!(message.check, Some("jail"));
+        assert!(
+            message
+                .message
+                .contains("apparmor_restrict_unprivileged_userns")
+        );
+        assert!(message.remediation.unwrap().contains("apparmor_parser -r"));
+        assert_eq!(jail(&Namespaces::Available, exe), None);
+    }
     use serde_json::json;
 
     #[test]

@@ -729,6 +729,19 @@ pub(crate) async fn serve(options: Options) -> io::Result<()> {
         let mut out = io::stdout().lock();
         let _ = out.write_all(banner.as_bytes()).and_then(|()| out.flush());
     }
+    // Linux can refuse the user namespace of the jail. Tell it at start, not at the first tool call.
+    if cfg!(target_os = "linux")
+        && let Ok(exe) = std::env::current_exe()
+        && let Some(found) =
+            vis_jail_native::userns::diagnose(&vis_jail_native::userns::probe(), &exe)
+    {
+        let _ = writeln!(
+            io::stderr().lock(),
+            "vis-agent: warning: {}\n{}",
+            found.problem,
+            found.fix
+        );
+    }
     let mut tasks = JoinSet::new();
     let (stop, _) = watch::channel(false);
     let mut event_tasks = JoinSet::new();
