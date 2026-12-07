@@ -41,6 +41,12 @@ const HELPER: (&str, &str) = (
     "visjail-ui.exe",
     "557a99c2d3159cff497ef6164375b70f8b416a486754e1b11e956be5fd5b3d14",
 );
+/// The release folder of the jail for this architecture.
+const PLATFORM: &str = if cfg!(target_arch = "aarch64") {
+    "windows-arm64"
+} else {
+    "windows-x64"
+};
 const MAX_LIBRARY: u64 = 8 * 1024 * 1024;
 const ERROR_CAP: usize = 4096;
 const REPARSE_POINT: u32 = 0x400;
@@ -125,13 +131,7 @@ impl WindowsJail<Preparing> {
     pub fn load(resources: &Path, parent: &Path) -> io::Result<Self> {
         let available = || -> io::Result<Library> {
             // A verbatim path does not convert `/`, so join each part.
-            let resources = resources.join("vis-jail").join("prebuilds").join(
-                if cfg!(target_arch = "aarch64") {
-                    "windows-arm64"
-                } else {
-                    "windows-x64"
-                },
-            );
+            let resources = resources.join("vis-jail").join("prebuilds").join(PLATFORM);
             let dll = verified(&resources, DLL)?;
             let helper = verified(&resources, HELPER)?;
             // Wine can export LPAC calls as aborting stubs. It is not a Windows

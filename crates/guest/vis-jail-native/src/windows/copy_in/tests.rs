@@ -77,7 +77,7 @@ fn blobs_preserve_empty_and_unicode_arguments_and_only_explicit_environment() {
 fn refuses_missing_or_modified_release_members_before_creating_a_workspace() {
     let parent = LibraryDir(private_directory(&std::env::temp_dir(), "visjail-test").unwrap());
     let resources = parent.0.join("resources");
-    let folder = resources.join("vis-jail/prebuilds/windows-x64");
+    let folder = resources.join("vis-jail/prebuilds").join(PLATFORM);
     fs::create_dir_all(&folder).unwrap();
     for bad in [None, Some(b"not a DLL".as_slice())] {
         if let Some(bad) = bad {
@@ -94,10 +94,7 @@ fn refuses_missing_or_modified_release_members_before_creating_a_workspace() {
 fn finds_release_members_below_a_verbatim_resources_path() {
     let parent = LibraryDir(private_directory(&std::env::temp_dir(), "visjail-test").unwrap());
     let resources = parent.0.join("resources");
-    let folder = resources
-        .join("vis-jail")
-        .join("prebuilds")
-        .join("windows-x64");
+    let folder = resources.join("vis-jail").join("prebuilds").join(PLATFORM);
     fs::create_dir_all(&folder).unwrap();
     fs::write(folder.join(DLL.0), b"not a DLL").unwrap();
     fs::write(folder.join("visjail.dll.sha256"), DLL.1).unwrap();
