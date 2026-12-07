@@ -3,34 +3,34 @@
 use serde_json::Value;
 use vis_codec::etag::Sha256Hex;
 
-pub fn speech() -> Vec<Value> {
+pub(crate) fn speech() -> Vec<Value> {
     serde_json::from_str(include_str!("../speech-manifest.json")).expect("pinned speech manifest")
 }
 
-pub fn decisions() -> Vec<Value> {
+pub(crate) fn decisions() -> Vec<Value> {
     serde_json::from_str(include_str!("../decisions-manifest.json"))
         .expect("pinned decision manifest")
 }
 
 /// Count and hash model bytes before the host makes them available to an engine.
 #[derive(Debug, Default)]
-pub struct Digest {
+pub(crate) struct Digest {
     hash: Sha256Hex,
     bytes: u64,
 }
 
 impl Digest {
-    pub fn update(&mut self, data: &[u8]) {
+    pub(crate) fn update(&mut self, data: &[u8]) {
         self.hash.update(data);
         self.bytes = self.bytes.saturating_add(data.len() as u64);
     }
 
-    pub fn sha256(self) -> String {
+    pub(crate) fn sha256(self) -> String {
         self.hash.finish()
     }
 
     /// Some pins give only a digest. If they give a size, check both facts.
-    pub fn matches(self, bytes: Option<u64>, sha256: &str) -> bool {
+    pub(crate) fn matches(self, bytes: Option<u64>, sha256: &str) -> bool {
         bytes.is_none_or(|bytes| bytes == self.bytes) && self.sha256() == sha256
     }
 }

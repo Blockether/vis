@@ -59,25 +59,15 @@
     "loc": 3905,
     "branches": 837
   },
-  "vis-inference-catalog": {
-    "files": 1,
-    "loc": 26,
-    "branches": 1
-  },
   "vis-inference-ffi": {
     "files": 7,
     "loc": 1947,
     "branches": 307
   },
-  "vis-inference-laya": {
-    "files": 2,
-    "loc": 548,
-    "branches": 107
-  },
   "vis-inference-native": {
-    "files": 17,
-    "loc": 5067,
-    "branches": 1092
+    "files": 20,
+    "loc": 5557,
+    "branches": 1186
   },
   "vis-jail-native": {
     "files": 13,

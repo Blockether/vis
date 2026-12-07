@@ -73,9 +73,9 @@ different states in the contract.
 The shared layer owns route admission, capability answers, PCM framing,
 control parsing, one-use ticket admission and the public state at open and
 close.
-`vis-inference-catalog` owns the pinned model data and digest rules.
-`vis-inference-laya` prepares model inputs and reads the graph outputs with
-the same tokenizer and answer rules. Micro does not link either crate. The host gives the ticket admission layer an
+`vis-inference-native` owns the pinned model data and digest rules
+(`catalog`) and prepares model inputs and reads the graph outputs with the
+same tokenizer and answer rules (`laya`). Micro does not link it. The host gives the ticket admission layer an
 expiry check and a keyed tag verifier. The rest of the media state machine
 still runs in the native host.
 Use `vis-core::ports::Inference` as the engine boundary; it already carries

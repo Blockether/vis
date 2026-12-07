@@ -4856,28 +4856,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "vis-inference-catalog"
-version = "1.0.0-dev"
-dependencies = [
- "serde_json",
- "vis-codec",
-]
-
-[[package]]
 name = "vis-inference-ffi"
 version = "1.0.0-dev"
 dependencies = [
  "libloading",
  "ort",
-]
-
-[[package]]
-name = "vis-inference-laya"
-version = "1.0.0-dev"
-dependencies = [
- "serde_json",
- "tokenizers",
- "vis-core",
 ]
 
 [[package]]
@@ -4890,10 +4873,9 @@ dependencies = [
  "serde_json",
  "tokenizers",
  "tokio",
+ "vis-codec",
  "vis-core",
- "vis-inference-catalog",
  "vis-inference-ffi",
- "vis-inference-laya",
 ]
 
 [[package]]

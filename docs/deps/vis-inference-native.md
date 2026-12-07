@@ -3,9 +3,8 @@
 | Dependency | Use | Size cost |
 | --- | --- | --- |
 | `vis-core` | Implement the inference port and its typed refusals | Shared with micro; no inference edge in core |
-| `vis-inference-catalog` | Read model pins and verify downloaded bytes | Full hosts only; moves the existing catalog data |
+| `vis-codec` | Verify chunks of a model against its pin | Uses the same SHA-256 code as the gateway core |
 | `vis-inference-ffi` | Narrow Sherpa and ONNX Runtime interface | Full only; see its dependency record |
-| `vis-inference-laya` | Prepare graph inputs and read Laya graph replies | Moves native full behavior |
 | `serde_json` | Read model records and write route values | Shared with micro |
 | `futures-util` | Readable speech job updates | Already in the gateway closure |
 | `getrandom` | Private work IDs | Shared with micro |

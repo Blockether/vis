@@ -1,98 +1,8 @@
 //! Shared prompt rows and output checks for the pinned GLiNER decision graph.
 
-use crate::{Prepared, Row, answer, choices, kind};
-use serde_json::{Value, json};
+use super::{Row, kind};
 use tokenizers::Tokenizer;
-use vis_core::ports::{DecisionQuestion, DecisionRefusal as Error, LocalDecision};
-
-#[derive(Debug)]
-pub struct Encoder {
-    tokenizer: Tokenizer,
-    maximum: usize,
-}
-
-impl Encoder {
-    pub fn new(encoder_config: &[u8], tokenizer: &[u8]) -> Result<Self, Error> {
-        let config: Value =
-            serde_json::from_slice(encoder_config).map_err(|_| Error::InvalidBundle)?;
-        let maximum = config["max_position_embeddings"]
-            .as_u64()
-            .filter(|&n| n >= 128)
-            .ok_or(Error::InvalidBundle)?
-            .min(2048) as usize;
-        let mut tokenizer = Tokenizer::from_bytes(tokenizer).map_err(|_| Error::InvalidBundle)?;
-        tokenizer.with_padding(None);
-        tokenizer
-            .with_truncation(None)
-            .map_err(|_| Error::InvalidBundle)?;
-        if ["[PAD]", "[P]", "[L]", "[SEP_STRUCT]", "[SEP_TEXT]"]
-            .into_iter()
-            .any(|tag| tokenizer.token_to_id(tag).is_none())
-        {
-            return Err(Error::InvalidBundle);
-        }
-        Ok(Self { tokenizer, maximum })
-    }
-
-    pub fn prepare(&self, work: LocalDecision) -> Result<(Prepared, Vec<Row>), Error> {
-        let mut rows = Vec::new();
-        let mut options = Vec::new();
-        if !work.input.questions.is_empty() {
-            let state = encode_state(&self.tokenizer, &work.input.state_text)?;
-            for question in &work.input.questions {
-                let selected = choices(question);
-                if selected.is_empty() {
-                    return Err(Error::InvalidRequest);
-                }
-                rows.push(row(
-                    &self.tokenizer,
-                    self.maximum,
-                    &state,
-                    question,
-                    &selected,
-                )?);
-                options.push(selected);
-            }
-        }
-        let input_tokens = rows.iter().map(|row| row.ids.len()).sum();
-        Ok((
-            Prepared {
-                work,
-                options,
-                input_tokens,
-            },
-            rows,
-        ))
-    }
-
-    pub fn finish(prepared: Prepared, heads: Vec<Vec<f32>>) -> Result<Value, Error> {
-        let Prepared {
-            work,
-            options,
-            input_tokens,
-        } = prepared;
-        if options.len() != heads.len() {
-            return Err(Error::InvalidBundle);
-        }
-        let mut answers = serde_json::Map::new();
-        for ((question, selected), mut logits) in
-            work.input.questions.iter().zip(options).zip(heads)
-        {
-            if logits.len() != selected.len() + 2 {
-                return Err(Error::InvalidBundle);
-            }
-            let actions = logits.split_off(selected.len());
-            answers.insert(
-                question.id.clone(),
-                answer(&Value::Null, question, &selected, &logits, &actions)?,
-            );
-        }
-        Ok(
-            json!({"model":work.model_id,"routing":{"model":work.input.model,"model_ref":work.model_ref,"revision":work.revision},
-            "answers":answers,"usage":{"input_tokens":input_tokens,"output_tokens":0}}),
-        )
-    }
-}
+use vis_core::ports::{DecisionQuestion, DecisionRefusal as Error};
 
 fn encode(tokenizer: &Tokenizer, text: &str) -> Result<Vec<i64>, Error> {
     tokenizer
@@ -101,7 +11,7 @@ fn encode(tokenizer: &Tokenizer, text: &str) -> Result<Vec<i64>, Error> {
         .map_err(|_| Error::InvalidBundle)
 }
 
-pub fn encode_state(tokenizer: &Tokenizer, state: &str) -> Result<Vec<i64>, Error> {
+pub(crate) fn encode_state(tokenizer: &Tokenizer, state: &str) -> Result<Vec<i64>, Error> {
     let mut ids = Vec::new();
     let mut state = state.to_owned();
     if !state.ends_with(['.', '!', '?']) {
@@ -113,7 +23,7 @@ pub fn encode_state(tokenizer: &Tokenizer, state: &str) -> Result<Vec<i64>, Erro
     Ok(ids)
 }
 
-pub fn row(
+pub(crate) fn row(
     tokenizer: &Tokenizer,
     maximum: usize,
     state: &[i64],

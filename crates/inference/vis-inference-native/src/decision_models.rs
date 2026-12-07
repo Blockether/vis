@@ -1,6 +1,7 @@
 //! Pinned GLiNER, Decision 2.0 and D3 prompt and score contracts.
 
 use crate::laya;
+use crate::laya::{Row, gliner};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 use tokenizers::Tokenizer;
@@ -8,7 +9,6 @@ use vis_core::ports::{
     DecisionQuestion as Question, DecisionRefusal as Error, LocalDecision, Precision, QuestionKind,
 };
 use vis_inference_ffi::{DecisionRow, DecisionSession};
-use vis_inference_laya::gliner;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Family {
@@ -275,7 +275,7 @@ impl Model {
                 Family::Gliner => {
                     let options = laya::choices(q);
                     let n = options.len();
-                    let vis_inference_laya::Row { ids, markers, kind } =
+                    let Row { ids, markers, kind } =
                         gliner::row(&self.tokenizer, self.maximum, &state_ids, q, &options)?;
                     let row = DecisionRow { ids, markers, kind };
                     let logits = self.graph.gliner(&row).map_err(Error::Unavailable)?;

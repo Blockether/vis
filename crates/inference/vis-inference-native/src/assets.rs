@@ -1,3 +1,4 @@
+use crate::catalog::Digest;
 use crate::{env_path, nonce};
 use serde_json::{Value, json};
 use std::{
@@ -9,7 +10,6 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use vis_inference_catalog::Digest;
 
 pub(crate) const PARAKEET: &str = "parakeet-tdt-0.6b-v3-int8";
 pub(crate) const POCKET: &str = "pocket-tts-int8";
@@ -26,7 +26,7 @@ impl Assets {
     pub(crate) fn new(home: &Path) -> Self {
         Self {
             root: env_path("VIS_SPEECH_MODELS_DIR").unwrap_or_else(|| home.join("models")),
-            manifest: vis_inference_catalog::speech(),
+            manifest: crate::catalog::speech(),
             downloads: Mutex::default(),
         }
     }

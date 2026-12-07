@@ -2,6 +2,7 @@
 
 mod asr;
 mod assets;
+mod catalog;
 mod decision;
 mod decision_models;
 mod decision_registry;
@@ -151,7 +152,7 @@ pub fn speech_licenses(markdown: bool) -> String {
     if markdown {
         return include_str!("../THIRD_PARTY_MODELS.md").into();
     }
-    let rows = vis_inference_catalog::speech();
+    let rows = catalog::speech();
     let mut out = String::new();
     for row in rows {
         let id = assets::field(&row, "id");

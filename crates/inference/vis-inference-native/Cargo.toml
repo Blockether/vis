@@ -8,9 +8,8 @@ publish.workspace = true
 
 [dependencies]
 vis-core = { path = "../../core/vis-core" }
-vis-inference-catalog = { path = "../vis-inference-catalog" }
+vis-codec = { path = "../../core/vis-codec" }
 vis-inference-ffi = { path = "../vis-inference-ffi" }
-vis-inference-laya = { path = "../vis-inference-laya" }
 serde_json = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 getrandom = "0.3"

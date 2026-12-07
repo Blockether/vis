@@ -2,9 +2,10 @@ use serde_json::Value;
 use std::{fs, path::Path};
 use vis_core::ports::{DecisionRefusal as Error, LocalDecision};
 use vis_inference_ffi::{DecisionRow, DecisionSession};
-use vis_inference_laya::Encoder;
+mod encode;
 
-pub(crate) use vis_inference_laya::{answer, choices, kind};
+use encode::Encoder;
+pub(crate) use encode::{Row, answer, choices, gliner, kind};
 
 #[derive(Debug)]
 pub(crate) struct Model {

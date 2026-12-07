@@ -1,6 +1,6 @@
-//! Decision model data before and after the engine call.
+//! Decision model input before the engine call and answers after it.
 
-pub mod gliner;
+pub(crate) mod gliner;
 
 use serde_json::{Value, json};
 use tokenizers::Tokenizer;
@@ -9,7 +9,7 @@ use vis_core::ports::{
 };
 
 #[derive(Debug)]
-pub struct Encoder {
+pub(crate) struct Encoder {
     tokenizer: Tokenizer,
     config: Value,
     special: [i64; 4],
@@ -19,21 +19,21 @@ pub struct Encoder {
 
 /// One row of the graph input, before the engine pads the batch.
 #[derive(Debug)]
-pub struct Row {
-    pub ids: Vec<i64>,
-    pub markers: Vec<i64>,
-    pub kind: i64,
+pub(crate) struct Row {
+    pub(crate) ids: Vec<i64>,
+    pub(crate) markers: Vec<i64>,
+    pub(crate) kind: i64,
 }
 
 #[derive(Debug)]
-pub struct Prepared {
+pub(crate) struct Prepared {
     work: LocalDecision,
     options: Vec<Vec<(String, String)>>,
     input_tokens: usize,
 }
 
 impl Encoder {
-    pub fn new(config: &[u8], tokenizer: &[u8]) -> Result<Self, Error> {
+    pub(crate) fn new(config: &[u8], tokenizer: &[u8]) -> Result<Self, Error> {
         let config: Value = serde_json::from_slice(config).map_err(|_| Error::InvalidBundle)?;
         let max = config["max_len"]
             .as_u64()
@@ -64,7 +64,7 @@ impl Encoder {
         })
     }
 
-    pub fn pad_id(&self) -> i64 {
+    pub(crate) fn pad_id(&self) -> i64 {
         self.special[0]
     }
 
@@ -129,7 +129,7 @@ impl Encoder {
         })
     }
 
-    pub fn prepare(&self, work: LocalDecision) -> Result<(Prepared, Vec<Row>), Error> {
+    pub(crate) fn prepare(&self, work: LocalDecision) -> Result<(Prepared, Vec<Row>), Error> {
         let state = self.encode(&work.input.state_text)?;
         let mut options = Vec::new();
         let mut rows = Vec::new();
@@ -152,7 +152,7 @@ impl Encoder {
         ))
     }
 
-    pub fn finish(
+    pub(crate) fn finish(
         &self,
         prepared: Prepared,
         heads: impl ExactSizeIterator<Item = (Vec<f32>, Vec<f32>)>,
@@ -185,7 +185,7 @@ impl Encoder {
     }
 }
 
-pub fn kind(kind: QuestionKind) -> (&'static str, usize) {
+pub(crate) fn kind(kind: QuestionKind) -> (&'static str, usize) {
     match kind {
         QuestionKind::Choice => ("choice", 0),
         QuestionKind::Score => ("score", 1),
@@ -199,7 +199,7 @@ fn text(value: &Value) -> String {
         .map_or_else(|| value.to_string(), str::to_owned)
 }
 
-pub fn choices(question: &DecisionQuestion) -> Vec<(String, String)> {
+pub(crate) fn choices(question: &DecisionQuestion) -> Vec<(String, String)> {
     let criteria = &question.criteria;
     match question.kind {
         QuestionKind::Choice => {
@@ -272,7 +272,7 @@ fn round(value: f64) -> f64 {
     (value * 10_000.0).round() / 10_000.0
 }
 
-pub fn answer(
+pub(crate) fn answer(
     config: &Value,
     question: &DecisionQuestion,
     choices: &[(String, String)],

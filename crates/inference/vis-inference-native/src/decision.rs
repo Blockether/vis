@@ -17,7 +17,7 @@ use vis_core::ports::{DecisionRefusal, LocalDecision, Precision, Residency, Resi
 
 pub(crate) fn catalog() -> &'static [Value] {
     static MODELS: OnceLock<Vec<Value>> = OnceLock::new();
-    MODELS.get_or_init(vis_inference_catalog::decisions)
+    MODELS.get_or_init(crate::catalog::decisions)
 }
 
 #[derive(Debug)]

@@ -7,7 +7,7 @@ import runpy
 
 ROOT = Path(__file__).resolve().parents[2]
 CACHE = ROOT / "target/cover-assets"
-MANIFESTS = ROOT / "crates/inference/vis-inference-catalog"
+MANIFESTS = ROOT / "crates/inference/vis-inference-native"
 SPEECH_PACKS = {
     "batch": ("parakeet-tdt-0.6b-v3-int8", "piper-en_US-kristin-medium"),
     "live": ("vibevoice-asr-streaming-1.5b-int8", "pocket-tts-int8", "pocket-voice-clips"),
