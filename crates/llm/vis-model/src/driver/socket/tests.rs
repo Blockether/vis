@@ -722,6 +722,14 @@ fn routed(
     replies: Vec<(u16, &'static [u8])>,
     policy: RetryPolicy,
 ) -> (ModelDriver, Rc<ScriptedHttp>) {
+    routed_to(&["p1", "p2"], replies, policy)
+}
+
+fn routed_to(
+    ids: &[&str],
+    replies: Vec<(u16, &'static [u8])>,
+    policy: RetryPolicy,
+) -> (ModelDriver, Rc<ScriptedHttp>) {
     let json = || Headers::from([("content-type".into(), "application/json".into())]);
     let transport = Rc::new(ScriptedHttp {
         replies: RefCell::new(
@@ -740,7 +748,11 @@ fn routed(
         ..Definition::default()
     };
     let config = Configured {
-        providers: vec![define("p1", "m1"), define("p2", "m2")],
+        providers: ids
+            .iter()
+            .enumerate()
+            .map(|(i, id)| define(id, &format!("m{}", i + 1)))
+            .collect(),
         ..Configured::default()
     };
     let time = Rc::new(Time::default());
@@ -813,4 +825,32 @@ fn router_transient_status_codes_decide_the_fallback() {
     let (driver, transport) = routed(vec![(503, error), (200, ROUTED_OK)], policy);
     assert!(scripted_frames(&driver, call(vec![text_message(Role::User, "hi")])).is_err());
     assert_eq!(routed_ids(&transport), ["p1"]);
+}
+
+#[test]
+fn one_failing_call_does_not_cool_the_provider_for_later_calls() {
+    let busy: &[u8] = br#"{"error":{"message":"upstream closed"}}"#;
+    let policy = RetryPolicy {
+        delays_ms: vec![0, 0, 0, 0],
+        budget_ms: u64::MAX,
+        ..RetryPolicy::default()
+    };
+    let mut replies = vec![(503, busy); 5];
+    replies.push((200, ROUTED_OK));
+    let (driver, transport) = routed_to(&["p1"], replies, policy);
+    let one = |text: &str| {
+        let mut request = call(vec![text_message(Role::User, text)]);
+        request.route = Some(vis_providers::canonical::Route {
+            provider: "p1".into(),
+            model: "m1".into(),
+        });
+        request
+    };
+    // The first call retries and then fails with the provider's own status.
+    let failed = scripted_frames(&driver, one("first")).unwrap_err();
+    assert!(!failed.contains("cooldown"), "{failed}");
+    assert_eq!(transport.calls.borrow().len(), 5);
+    // As in Vis, a later call still reaches the provider.
+    assert!(scripted_frames(&driver, one("second")).is_ok());
+    assert_eq!(transport.calls.borrow().len(), 6);
 }

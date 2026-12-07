@@ -86,7 +86,7 @@
   },
   "vis-jail-native": {
     "files": 13,
-    "loc": 3516,
+    "loc": 3515,
     "branches": 675
   },
   "vis-mcp-native": {
@@ -96,7 +96,7 @@
   },
   "vis-model": {
     "files": 11,
-    "loc": 3459,
+    "loc": 3469,
     "branches": 512
   },
   "vis-policy": {
@@ -106,8 +106,8 @@
   },
   "vis-providers": {
     "files": 21,
-    "loc": 8330,
-    "branches": 1480
+    "loc": 8342,
+    "branches": 1483
   },
   "vis-providers-native": {
     "files": 16,

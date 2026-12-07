@@ -995,7 +995,12 @@ impl ModelDriver {
                     if class.category != Category::ModelUnavailable {
                         tried.insert(pick.provider.clone());
                     }
-                    if failed.failure.code.as_deref() != Some("rate-limited") {
+                    // A route that sent nothing keeps the evidence of a real failure.
+                    let sent = !matches!(
+                        failed.failure.code.as_deref(),
+                        Some("rate-limited" | "provider-unavailable")
+                    );
+                    if sent {
                         pending = Some((pick, self.now().saturating_sub(start)));
                         last = Some(failed);
                     } else if last.is_none() {
@@ -1374,22 +1379,30 @@ impl ModelDriver {
                 self.0.health.borrow_mut().auth_failure(id, now);
                 return Err(failed);
             }
-            if category == Category::RateLimited {
+            let rate_limit = category == Category::RateLimited;
+            if rate_limit {
                 self.0.health.borrow_mut().rate_limited(
                     id,
                     now,
                     failed.class.retry_after_ms.unwrap_or(1000),
                 );
-            } else if self.0.retry.transient(&failed.class) {
-                self.0.health.borrow_mut().transient_failure(id, now);
             }
+            // Only the last failure of this route counts toward the circuit.
+            let counts = rate_limit || self.0.retry.transient(&failed.class);
+            let give_up = |failed: Failed| {
+                self.0
+                    .health
+                    .borrow_mut()
+                    .routed_failure_if(counts, id, now, rate_limit);
+                Err(failed)
+            };
             let retryable = self
                 .0
                 .retry
                 .configured_transient(&failed.class)
                 .unwrap_or(failed.class.retryable);
             if !retryable || call.attempt > 0 {
-                return Err(failed);
+                return give_up(failed);
             }
             let code = failed.failure.code.as_deref();
             let watchdog = vis_providers::error::watchdog_reason(code);
@@ -1411,7 +1424,7 @@ impl ModelDriver {
                     .retry
                     .delay(ladder, retried, now.saturating_sub(start), retry_after)
             else {
-                return Err(failed);
+                return give_up(failed);
             };
             retried += 1;
             self.0.observer.retry(
@@ -1437,14 +1450,15 @@ impl ModelDriver {
         }
     }
 
+    /// As in Vis (svar `:svar.llm/provider-unavailable`): the router sent nothing,
+    /// so the failure carries no HTTP status of its own.
     fn cooling(&self) -> Failed {
         self.failed(
             Evidence {
-                status: Some(429),
-                message: "The provider is in cooldown.",
+                message: "Provider unavailable",
                 ..Evidence::default()
             },
-            "rate-limited",
+            "provider-unavailable",
         )
     }
 

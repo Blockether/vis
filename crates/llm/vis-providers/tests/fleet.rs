@@ -473,8 +473,12 @@ fn router_options_set_the_circuit_breaker_as_in_vis() {
     h.transient_failure("p", 250);
     assert_eq!(h.admission("p", 251, true), Admission::WaitUntil(1250));
     let mut h = Health::new(breaker);
+    // A rate limit waits only for its own delay; a routed failure counts.
     h.rate_limited("p", 0, 10);
     h.rate_limited("p", 1, 10);
-    assert_eq!(h.admission("p", 2, true), Admission::WaitUntil(5001));
+    assert_eq!(h.admission("p", 2, true), Admission::WaitUntil(11));
+    h.routed_failure("p", 20, true);
+    h.routed_failure("p", 21, true);
+    assert_eq!(h.admission("p", 22, true), Admission::WaitUntil(5021));
     assert_eq!(Breaker::default().overlay(&json!({})), Breaker::default());
 }

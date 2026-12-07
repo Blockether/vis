@@ -379,13 +379,29 @@ impl Health {
     }
 
     pub fn transient_failure(&mut self, provider: &str, now: u64) {
-        self.failure(provider, now, self.breaker.recovery_ms);
+        self.routed_failure(provider, now, false);
     }
 
-    /// A rate limit waits for its delay and, as in Vis, counts toward the circuit
-    /// with the cooldown time.
+    /// As in Vis (`cb-record-failure!`): one failed route of a call, after its
+    /// retries, counts once toward the circuit. A rate limit opens it for the
+    /// cooldown time, another failure for the recovery time.
+    pub fn routed_failure_if(&mut self, counts: bool, provider: &str, now: u64, rate_limit: bool) {
+        if counts {
+            self.routed_failure(provider, now, rate_limit);
+        }
+    }
+
+    pub fn routed_failure(&mut self, provider: &str, now: u64, rate_limit: bool) {
+        let open_ms = if rate_limit {
+            self.breaker.cooldown_ms
+        } else {
+            self.breaker.recovery_ms
+        };
+        self.failure(provider, now, open_ms);
+    }
+
+    /// The provider asked to wait `delay` ms (a real 429 or Retry-After).
     pub fn rate_limited(&mut self, provider: &str, now: u64, delay: u64) {
-        self.failure(provider, now, self.breaker.cooldown_ms);
         let p = self.entry(provider);
         p.limited_until = p.limited_until.max(now.saturating_add(delay));
         p.trial = false;
