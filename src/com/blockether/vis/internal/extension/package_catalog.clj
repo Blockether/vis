@@ -135,25 +135,32 @@
         packages
         (merge rows (installed-packages tier ids))
 
+        ;; Each package starts its own worker. Start them at once, then keep the order.
+        results
+        (worker/in-parallel (fn [[name opts]]
+                              (try {:bound [name opts (:spec (host-entry! root opts))]}
+                                   (catch Exception t {:name name :opts opts :error t})))
+                            (seq packages))
+
         {:keys [bound failed package-failed]}
-        (reduce-kv (fn [acc name opts]
-                     (try (update acc :bound conj [name opts (:spec (host-entry! root opts))])
-                          (catch Exception t
-                            (let [source
-                                  (get-in opts [:source :path])
+        (reduce (fn [acc {:keys [name opts error] :as result}]
+                  (if-not error
+                    (update acc :bound conj (:bound result))
+                    (let [source
+                          (get-in opts [:source :path])
 
-                                  failure
-                                  {:file (or source (:package-root opts))
-                                   :extension name
-                                   :project-root root
-                                   :error (ex-message t)}]
+                          failure
+                          {:file (or source (:package-root opts))
+                           :extension name
+                           :project-root root
+                           :error (ex-message error)}]
 
-                              (if source
-                                (update acc :failed conj failure)
-                                (do (tel/log! {:level :warn :id ::package-failed :data failure})
-                                    (update acc :package-failed conj failure)))))))
-                   {:bound [] :failed failures :package-failed []}
-                   packages)]
+                      (if source
+                        (update acc :failed conj failure)
+                        (do (tel/log! {:level :warn :id ::package-failed :data failure})
+                            (update acc :package-failed conj failure))))))
+                {:bound [] :failed failures :package-failed []}
+                results)]
 
     (when tier
       (loose/publish-status! root
@@ -260,9 +267,11 @@
          packages
          (merge rows (installed-packages nil [runtime-id]))
 
+         ;; Each package starts its own worker. Start them at once, then keep the order.
          specs
          (into []
-               (keep
+               (keep identity)
+               (worker/in-parallel
                  (fn [[name opts]]
                    (when-let [spec (try (:spec (worker/register! pool
                                                                  (assoc opts
@@ -278,8 +287,8 @@
                                           (let [prior (get @pool [scope name])]
                                             (when (and (not (:source opts)) (not (:origin prior)))
                                               (:spec prior)))))]
-                     (assoc spec ::package true))))
-               packages)]
+                     (assoc spec ::package true)))
+                 (seq packages)))]
 
      (doseq [failure failures]
        (tel/log! {:level :warn :id ::package-failed :data failure}))

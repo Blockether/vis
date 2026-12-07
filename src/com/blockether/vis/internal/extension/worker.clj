@@ -807,6 +807,33 @@
             (when-not (map? value) (throw (ex-info "Expected prepared package data." {})))
             value))))))
 
+(defn in-parallel
+  "Call `f` on each item of `items` at the same time. Return the results in item order.
+   Each package worker start waits for a process, so a serial loop adds the waits."
+  [f items]
+  (let [calls (mapv #(future (f %)) items)]
+    (mapv (fn [call]
+            (try @call
+                 (catch java.util.concurrent.ExecutionException e
+                   (throw (or (.getCause e) e)))))
+          calls)))
+
+(defn- publish!
+  "Publish a bound `entry` under `key` and return the entry that the pool keeps.
+   Another call can publish the same install while this one binds: keep that entry."
+  [pool key install entry]
+  (let [[kept stopped]
+        (locking pool
+          (when (nil? @pool)
+            (throw (ex-info "The extension pool is closed." {:type ::closed})))
+          (let [current (get @pool key)]
+            (if (= install (:install current))
+              [current entry]
+              (do (swap! pool assoc key entry)
+                  [entry current]))))]
+    (when stopped (stop-entry! stopped))
+    kept))
+
 (defn register!
   "Bind a package before publishing it. Keep the existing worker if binding fails."
   [pool
@@ -864,89 +891,89 @@
     (when-not (and scope (string? implementation) (some #{"extension"} (get descriptor "roles")))
       (throw (ex-info "Choose a registered implementation for this package."
                       {:runtime-id runtime-id})))
-    (locking pool
-      (when (nil? @pool) (throw (ex-info "The extension pool is closed." {:type ::closed})))
-      (let [prior (get @pool key)]
-        (if (= install (:install prior))
-          prior
-          (let [tools (into {}
-                            (map (fn [[group tool]]
-                                   [(declaration/tool-id group (get tool "id"))
-                                    (compile-tool (get contract "$defs") tool)]))
-                            (declaration/tools contract))
-                root (if source (loose/snapshot! source) root)
-                entry {:contract contract
-                       :declaration contract
-                       :install install
-                       :descriptor descriptor
-                       :implementation implementation
-                       :root root
-                       :prepared prepared
-                       :setting-home-root home
-                       :origin (when source :discovered)
-                       :loose-identity loose-identity
-                       :source-dir (:source-dir source)
-                       :workspace-mode workspace-mode
-                       :workspace-env workspace-env
-                       :state-dir (or state-dir
-                                      (state-directory runtime-id (or state-scope scope)
-                                                       (if source (util/sha256-hex name) name)))
-                       :worker (atom nil)
-                       :binding (volatile! nil)
-                       :callback-spec (volatile! nil)
-                       :closed? (atom false)
-                       :calls (ReentrantLock.)
-                       :hook-worker (callbacks/hook-worker name (constantly nil))
-                       :shell-origin (str "extension:" (UUID/randomUUID))
-                       :shells (atom {})
-                       :startup-timeout-ms startup-timeout-ms
-                       :timeout-ms timeout-ms
-                       :tools tools}]
+    ;; Start the worker outside the pool lock, so packages start in parallel. The pool
+    ;; lock only reads the current entry and publishes the new one.
+    (let [prior (locking pool
+                  (when (nil? @pool) (throw (ex-info "The extension pool is closed." {:type ::closed})))
+                  (get @pool key))]
+      (if (= install (:install prior))
+        prior
+        (let [tools (into {}
+                          (map (fn [[group tool]]
+                                 [(declaration/tool-id group (get tool "id"))
+                                  (compile-tool (get contract "$defs") tool)]))
+                          (declaration/tools contract))
+              root (if source (loose/snapshot! source) root)
+              entry {:contract contract
+                     :declaration contract
+                     :install install
+                     :descriptor descriptor
+                     :implementation implementation
+                     :root root
+                     :prepared prepared
+                     :setting-home-root home
+                     :origin (when source :discovered)
+                     :loose-identity loose-identity
+                     :source-dir (:source-dir source)
+                     :workspace-mode workspace-mode
+                     :workspace-env workspace-env
+                     :state-dir (or state-dir
+                                    (state-directory runtime-id (or state-scope scope)
+                                                     (if source (util/sha256-hex name) name)))
+                     :worker (atom nil)
+                     :binding (volatile! nil)
+                     :callback-spec (volatile! nil)
+                     :closed? (atom false)
+                     :calls (ReentrantLock.)
+                     :hook-worker (callbacks/hook-worker name (constantly nil))
+                     :shell-origin (str "extension:" (UUID/randomUUID))
+                     :shells (atom {})
+                     :startup-timeout-ms startup-timeout-ms
+                     :timeout-ms timeout-ms
+                     :tools tools}]
 
-            (try (ensure-worker! entry)
-                 (let [reply @(:binding entry)
-                       prompt (get reply "prompt")
-                       bound (registration/checked-bound! contract reply)
-                       declared (cond-> (registration/bound-contract contract bound true)
-                                  source
-                                  loose/confined-contract
+          (try (ensure-worker! entry)
+               (let [reply @(:binding entry)
+                     prompt (get reply "prompt")
+                     bound (registration/checked-bound! contract reply)
+                     declared (cond-> (registration/bound-contract contract bound true)
+                                source
+                                loose/confined-contract
 
-                                  (not source)
-                                  (registration/with-bind-grants! reply approved-install?))
-                       _ (when source
-                           (access/seed! loose-identity
-                                         (update contract "grants" into (get reply "grants"))))
-                       _ (implementation/check-callback-coverage! contract
-                                                                  root
-                                                                  approved-install?
-                                                                  runtime-id
-                                                                  bound)
-                       spec (registry-spec (assoc entry
-                                             :contract declared
-                                             :network-ids (registration/bound-network-ids contract
-                                                                                          bound)))
-                       prompt-key (extension/prompt-key (or (get contract "prompt_audience")
-                                                            (get-in contract
-                                                                    ["prompt" "audience"])))
-                       entry (assoc entry
-                               :contract declared
-                               :spec (extension/build-extension (registration/with-bind-prompt
-                                                                  (cond-> spec
-                                                                    (seq project-path)
-                                                                    (assoc :ext/project-path
-                                                                      project-path)
+                                (not source)
+                                (registration/with-bind-grants! reply approved-install?))
+                     _ (when source
+                         (access/seed! loose-identity
+                                       (update contract "grants" into (get reply "grants"))))
+                     _ (implementation/check-callback-coverage! contract
+                                                                root
+                                                                approved-install?
+                                                                runtime-id
+                                                                bound)
+                     spec (registry-spec (assoc entry
+                                           :contract declared
+                                           :network-ids (registration/bound-network-ids contract
+                                                                                        bound)))
+                     prompt-key (extension/prompt-key (or (get contract "prompt_audience")
+                                                          (get-in contract
+                                                                  ["prompt" "audience"])))
+                     entry (assoc entry
+                             :contract declared
+                             :spec (extension/build-extension (registration/with-bind-prompt
+                                                                (cond-> spec
+                                                                  (seq project-path)
+                                                                  (assoc :ext/project-path
+                                                                    project-path)
 
-                                                                    source
-                                                                    (assoc :ext/origin :discovered))
-                                                                  prompt-key
-                                                                  runtime-id
-                                                                  prompt)))]
+                                                                  source
+                                                                  (assoc :ext/origin :discovered))
+                                                                prompt-key
+                                                                runtime-id
+                                                                prompt)))]
 
-                   (vreset! (:callback-spec entry) (:spec entry))
-                   (swap! pool assoc key entry)
-                   (when prior (stop-entry! prior))
-                   entry)
-                 (catch Throwable t (stop-entry! entry) (throw t)))))))))
+                 (vreset! (:callback-spec entry) (:spec entry))
+                 (publish! pool key install entry))
+               (catch Throwable t (stop-entry! entry) (throw t))))))))
 
 (defn prune-scope!
   "Stop and forget the workers in `scope` whose package names are not in `keep-names`."

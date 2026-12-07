@@ -194,8 +194,9 @@
 (defn resolve-rows
   "Return the winning loose rows before the manifest catalog is applied."
   [records epoch]
-  (reduce (fn [out {:keys [source descriptor project-root state-scope file error] :as record}]
-            (let [{:keys [declaration error]} (if error {:error error} (declaration record epoch))]
+  ;; Each discovery waits for a worker. Discover at once, then pick winners in order.
+  (reduce (fn [out [{:keys [source descriptor project-root state-scope file]} found]]
+            (let [{:keys [declaration error]} found]
               (if error
                 (update out :failures conj {:file file :project-root project-root :error error})
                 (assoc-in out
@@ -208,7 +209,11 @@
                    :project-path (when project-root
                                    (paths/entry-project-path file project-root))}))))
           {:rows (sorted-map) :failures []}
-          records))
+          (map vector
+               records
+               (worker/in-parallel (fn [{:keys [error] :as record}]
+                                     (if error {:error error} (declaration record epoch)))
+                                   records))))
 
 (defn publish-status!
   "Record per-file discovery results for the current host scope."

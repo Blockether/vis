@@ -7,6 +7,8 @@
             [com.blockether.vis.internal.channel.slash :as slash]
             [com.blockether.vis.internal.extension.package-catalog :as package-catalog]
             [com.blockether.vis.internal.extension.install :as install]
+            [com.blockether.vis.internal.extension.loose-catalog :as loose]
+            [com.blockether.vis.internal.extension.worker :as worker]
             [com.blockether.vis.internal.extension.registry :as registry]
             [com.blockether.vis.internal.loop.environment :as environment]
             [com.blockether.vis.internal.python.extensions :as python-extensions]
@@ -20,6 +22,7 @@
             [com.blockether.vis.runtime-fixture :as runtime-fixture]
             [lazytest.core :refer [defdescribe expect it]])
   (:import [java.io File]
+           [java.util.concurrent CountDownLatch TimeUnit]
            [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
 
@@ -98,6 +101,47 @@
                (expect (true? (evict! :idle-timeout)))
                (expect (= [:session-limit :idle-timeout] @stopped))))
            (finally (swap! environment/cache dissoc sid))))))
+
+;; Each call waits until all `n` calls run. A serial caller times out on its first call.
+(defn- all-at-once
+  [n f]
+  (let [arrived (CountDownLatch. n)]
+    (fn [& args]
+      (.countDown arrived)
+      (if (.await arrived 10 TimeUnit/SECONDS)
+        (apply f args)
+        (throw (ex-info "The calls did not run at the same time." {}))))))
+
+(defdescribe
+  parallel-package-workers-test
+  (it "starts the workers of a session's packages at the same time and keeps their order"
+      (let [names ["alpha" "beta" "delta" "gamma"]
+            rows (into (sorted-map) (map (fn [n] [n {:runtime-id "fixture" :source {:path n}}])) names)
+            register! (all-at-once (count names)
+                                   (fn [_ opts] {:spec {:ext/name (get-in opts [:source :path])}}))]
+        (with-redefs [loose/resolve-rows (fn [_ _] {:rows rows :failures []})
+                      package-catalog/installed-packages (fn [_ _] {})
+                      worker/register! register!
+                      worker/prune-scope! (fn [_ _ _] nil)]
+          (let [specs (deref (future (package-catalog/session-extensions
+                                       {:runtime-id "fixture" :extension/package-scope [:s :current]}
+                                       nil))
+                             20000 ::timeout)]
+            (expect (not= ::timeout specs))
+            (expect (= names (mapv :ext/name specs)))))))
+  (it "discovers the loose extensions at the same time and keeps the last winner"
+      (let [records [{:file "a.py" :source {:entry "a"} :descriptor {"id" "fixture"}}
+                     {:file "b.py" :source {:entry "b"} :descriptor {"id" "fixture"}}
+                     {:file "c.py" :source {:entry "c"} :descriptor {"id" "fixture"}}]
+            discover! (all-at-once (count records)
+                                   (fn [_ source] {"name" (if (= "c" (:entry source)) "a" (:entry source))}))]
+        (with-redefs [worker/discover! discover!]
+          (let [{:keys [rows failures]} (deref (future (loose/resolve-rows records (Object.)))
+                                               20000 ::timeout)]
+            (expect (empty? failures))
+            (expect (= ["a" "b"] (keys rows)))
+            ;; The later file wins the name, as in the serial loop.
+            (expect (= "c" (get-in rows ["a" :source :entry]))))))))
 
 (defn- install-package!
   [dir package]
