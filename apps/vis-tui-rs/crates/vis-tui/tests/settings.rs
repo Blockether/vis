@@ -425,3 +425,57 @@ fn full_settings_dialog_grid_walks() {
         paths.len()
     );
 }
+
+// User report: on a slow gateway Settings opened as an empty list, and a search said
+// "No matching settings" before the catalog had arrived.
+#[test]
+fn settings_say_loading_until_the_catalog_arrives() {
+    let theme = Theme::by_id("vis-dark").unwrap();
+    let paint = |state: &SettingsState| {
+        let mut terminal = Terminal::new(TestBackend::new(90, 20)).unwrap();
+        terminal
+            .draw(|frame| settings::render(frame.area(), frame.buffer_mut(), state, theme))
+            .unwrap();
+        let buffer = terminal.backend().buffer().clone();
+        (0..20)
+            .map(|y| {
+                (0..90)
+                    .map(|x| buffer[(x, y)].symbol().to_owned())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let mut state = SettingsState::default();
+    let target = Target::default();
+    update(
+        &mut state,
+        SettingsMsg::Open {
+            target: target.clone(),
+            session: None,
+            focus: None,
+        },
+    );
+    update(
+        &mut state,
+        SettingsMsg::Resize {
+            width: 90,
+            height: 20,
+            indent: 2,
+        },
+    );
+    assert!(paint(&state).contains("Loading settings…"));
+    update(&mut state, SettingsMsg::Search('t'));
+    let searching = paint(&state);
+    assert!(searching.contains("Loading settings…"), "{searching}");
+    assert!(!searching.contains("No matching settings"), "{searching}");
+    update(
+        &mut state,
+        SettingsMsg::Inventory {
+            target,
+            session: None,
+            inventory: sample(),
+        },
+    );
+    assert!(!paint(&state).contains("Loading settings…"));
+}

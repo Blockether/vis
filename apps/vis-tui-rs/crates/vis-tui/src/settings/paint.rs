@@ -262,7 +262,14 @@ pub fn render(area: Rect, buffer: &mut Buffer, state: &SettingsState, palette: &
     let border = p.ink("dialog-border");
     let synthetic;
     let mut rows = state.shown();
-    if rows.is_empty() && !state.query.trim().is_empty() {
+    if rows.is_empty() && state.loading {
+        synthetic = Row::new(Kind::Info, "", "Loading settings…");
+        rows.push(Shown {
+            row: &synthetic,
+            fold: Fold::None,
+            hidden: 0,
+        });
+    } else if rows.is_empty() && !state.query.trim().is_empty() {
         synthetic = {
             let mut r = Row::new(Kind::Info, "", "No matching settings");
             r.description = "Try another search.".into();
