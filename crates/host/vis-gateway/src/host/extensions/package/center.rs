@@ -32,7 +32,9 @@ impl Repository {
         let part = parts.next().unwrap_or_default();
         let suffix = parts.next().unwrap_or_default();
         let repo = part.strip_suffix(".git").unwrap_or(part);
-        if !explicit && !suffix.is_empty() {
+        // A catalog ID `owner/repository/folder` is a GitHub source. A
+        // relative path that exists on this computer stays a local source.
+        if !explicit && !suffix.is_empty() && Path::new(input).exists() {
             return Ok(None);
         }
         if owner.is_empty()
@@ -442,6 +444,25 @@ mod tests {
                 .unwrap()
                 .is_some()
         );
+    }
+
+    #[test]
+    fn a_catalog_id_with_a_folder_is_a_github_source() {
+        let parsed = Repository::from_source("Blockether/spel/extensions/vis-spel", None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(parsed.url, "https://github.com/blockether/spel");
+        assert_eq!(parsed.folder, "extensions/vis-spel");
+        assert!(
+            Repository::from_source("Blockether/spel/extensions/vis-spel", Some("other")).is_err()
+        );
+        // The test runs in the crate folder, so this relative path exists.
+        let local = format!("vis-center-{}", std::process::id());
+        let nested = format!("{local}/tool/sub");
+        fs::create_dir_all(&nested).unwrap();
+        let found = Repository::from_source(&nested, None);
+        fs::remove_dir_all(&local).unwrap();
+        assert!(found.unwrap().is_none());
     }
 
     #[test]
