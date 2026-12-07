@@ -145,16 +145,24 @@ pub(super) fn policy(
         let requested = Path::new(row["path"].as_str().ok_or_else(invalid)?);
         let workspace_grant = requested.starts_with("${workspace}");
         let resolved = if let Ok(tail) = requested.strip_prefix("${workspace}") {
+            // A scope without a workspace, such as the global scope of a reload,
+            // has nothing to grant. The package still loads.
+            let Some(workspace) = workspace else {
+                continue;
+            };
             let workspace = workspace
-                .ok_or_else(|| bad("A workspace grant requires a session workspace."))?
-                .canonical()?;
+                .canonical()
+                .map_err(crate::host::extensions::approval::at(workspace))?;
             if tail
                 .components()
                 .any(|part| !matches!(part, Component::Normal(_)))
             {
                 return Err(invalid());
             }
-            let path = workspace.join(tail).canonical()?;
+            let path = workspace.join(tail);
+            let path = path
+                .canonical()
+                .map_err(crate::host::extensions::approval::at(&path))?;
             if !path.starts_with(&workspace) {
                 return Err(bad("A workspace grant cannot leave the workspace."));
             }
@@ -261,6 +269,9 @@ mod tests {
         assert!(policy.read_write.is_empty());
         let policy = policy_of(&rows, &project, &user, &home);
         assert_eq!(policy.read_write, [project.canonical().unwrap()]);
+        // User report: vis-graphify did not load in the global scope of a reload.
+        let policy = super::policy(&rows, None, &user, &home).unwrap();
+        assert!(policy.read_write.is_empty());
         // An explicit host path that covers the user home is still an error.
         let home_grant = [json!({"path":"~","mode":"read","reason":"Read all."})];
         assert!(super::policy(&home_grant, Some(&project), &user, &home).is_err());
@@ -363,7 +374,10 @@ mod tests {
                 "{path}"
             );
         }
-        assert!(policy(checked, None, &user, &home).is_err());
+        // Without a workspace, only the host grant applies.
+        let bare = policy(checked, None, &user, &home).unwrap();
+        assert_eq!(bare.read_write.len(), 1);
+        assert!(bare.read_only.is_empty());
         assert!(rows(&json!({"grants":[{"path":"/tmp","mode":"read","reason":""}]})).is_err());
     }
 }
