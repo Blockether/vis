@@ -412,7 +412,7 @@ other exchanges show distinct causes:
 | Read | Remaining difference |
 | --- | --- |
 | `/context` | The replay runs in the native jail. The recording says `is_jailed: false`. The native digest counts the actual admitted extensions and their visible aliases, The recording counts a registry of 18 extensions. A workspace under the home folder shows as `~/`, as in the recording. |
-| `/prompt` | The first message (2,106 characters) and the sandbox part (332) match. Foundation has 1,388 characters, against 2,141, and the standing context 444, against 615. The recording uses an earlier dialect of the default runtime. The replay has 4,352 characters, against 5,276 in the recording. See [DIVERGENCE.md](DIVERGENCE.md#native-prompt-replay-with-the-bound-attachment-shim). |
+| `/prompt` | The first message (2,106 characters) and the sandbox part (332) match. Foundation has 1,388 characters, against 2,141, and the standing context 444, against 615. The recording uses an earlier dialect of the default runtime. The replay has 4,352 characters, against 5,276 in the recording. |
 | `/usage` | Native usage has one Foundation breakdown row and keeps the measured 30 input tokens. It now reports root guidance and its estimate and keeps the prompt cache out of the health row. It uses a byte estimate. The recording uses a tokenizer estimate. |
 
 The 16 other Micro differences match in Full. Micro has no local inference

@@ -38,7 +38,7 @@ fixture checks this path with an opted-in package.
 In native replay, the first three parts match the recorded bytes: 12, 1,246
 and 848. The sandbox part matches its 332 bytes. The Foundation part has
 1,388 bytes and the normalized standing part 444 bytes from the real jailed
-session. See [the field table](DIVERGENCE.md#native-prompt-replay-with-the-bound-attachment-shim).
+session.
 
 The prompt also labels `User requests` on conversation messages. The
 request estimate attributes parts in order, groups by label and optional path,
