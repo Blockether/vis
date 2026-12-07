@@ -567,9 +567,9 @@ DESCRIPTION
   Run cross-extension diagnostics, and reclaim stale session journals.
 
 FLAGS
-  --purge             Delete the stale session journals and sandbox snapshots the report lists.
+  --purge             Delete the stale session journals, sandbox snapshots, and old logs the report lists.
   --dry-run           With --purge, list exactly what would be deleted and delete nothing.
-  --days N            Staleness cutoff in days (default 14).
+  --days N            Staleness cutoff in days, also for logs (default 14).
 
 EXAMPLES
   $ vis-agent doctor

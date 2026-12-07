@@ -335,7 +335,7 @@ pub(super) const SPECS: &[Spec] = &[
         args: &[
             Arg {
                 name: "purge",
-                doc: "Delete the stale session journals and sandbox snapshots the report lists.",
+                doc: "Delete the stale session journals, sandbox snapshots, and old logs the report lists.",
                 kind: Kind::Bool,
                 flag: true,
                 required: false,
@@ -351,7 +351,7 @@ pub(super) const SPECS: &[Spec] = &[
             },
             Arg {
                 name: "days",
-                doc: "Staleness cutoff in days (default 14).",
+                doc: "Staleness cutoff in days, also for logs (default 14).",
                 kind: Kind::Int,
                 flag: true,
                 required: false,

@@ -161,7 +161,11 @@ pub(crate) fn purge(
         } else {
             housekeeping::purge(&report)
         };
-        Ok(housekeeping::purge_text(&report, &done, dry_run))
+        let logs = housekeeping::sweep_logs(home, days, dry_run);
+        Ok(format!(
+            "{}\n{logs}",
+            housekeeping::purge_text(&report, &done, dry_run)
+        ))
     })
 }
 

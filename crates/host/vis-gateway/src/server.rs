@@ -812,6 +812,18 @@ pub(crate) async fn serve(options: Options) -> io::Result<()> {
                             }
                         });
                         events.recover().await;
+                        // Log maintenance: delete old logs by age and total size.
+                        let logs = options.home.join("logs");
+                        event_tasks.spawn_local(async move {
+                            let policy = crate::log_retention::Policy::from_env();
+                            loop {
+                                let root = logs.clone();
+                                let _ = tokio::task::spawn_blocking(move || {
+                                    crate::log_retention::sweep(&root, policy, crate::log_retention::now_ms(), false)
+                                }).await;
+                                tokio::time::sleep(Duration::from_millis(crate::log_retention::PERIOD_MS)).await;
+                            }
+                        });
                         let tail = events.clone();
                         event_tasks.spawn_local(async move { tail.tails_loop().await });
                         let fleet = events.clone();

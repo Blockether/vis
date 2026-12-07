@@ -14,6 +14,7 @@ pub mod config;
 mod discovery;
 mod events;
 mod host;
+mod log_retention;
 #[cfg(any(vis_small_std, test))]
 mod panic_log;
 #[cfg(any(unix, windows))]

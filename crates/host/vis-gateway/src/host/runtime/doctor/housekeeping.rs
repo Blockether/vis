@@ -402,6 +402,61 @@ pub(crate) fn purge_text(report: &Report, done: &[(Item, bool)], dry_run: bool) 
     )
 }
 
+/// The log rules of `doctor`: the environment, with `--days` for the age.
+pub(crate) fn log_policy(days: Option<u64>) -> crate::log_retention::Policy {
+    let mut policy = crate::log_retention::Policy::from_env();
+    if let Some(days) = days {
+        policy.days = days;
+    }
+    policy
+}
+
+/// Run the log rules on `<home>/logs`, or list what they remove with `dry_run`.
+pub(crate) fn sweep_logs(home: &Path, days: Option<u64>, dry_run: bool) -> String {
+    let policy = log_policy(days);
+    let sweep = crate::log_retention::sweep(
+        &home.join("logs"),
+        policy,
+        crate::log_retention::now_ms(),
+        dry_run,
+    );
+    logs_text(&sweep, policy, dry_run)
+}
+
+fn limit(value: u64, text: String) -> String {
+    if value == 0 { "no limit".into() } else { text }
+}
+
+/// One line about a log sweep.
+pub(crate) fn logs_text(
+    sweep: &crate::log_retention::Sweep,
+    policy: crate::log_retention::Policy,
+    dry_run: bool,
+) -> String {
+    let rules = format!(
+        "age limit {}, size limit {}",
+        limit(policy.days, format!("{} days", policy.days)),
+        limit(policy.max_bytes, format_bytes(policy.max_bytes))
+    );
+    if sweep.removed.is_empty() {
+        return format!(
+            "Logs: nothing to remove ({rules}, {} kept).",
+            format_bytes(sweep.kept_bytes)
+        );
+    }
+    format!(
+        "Logs: {} {} {}, {} ({rules}).",
+        if dry_run { "would remove" } else { "removed" },
+        sweep.removed.len(),
+        if sweep.removed.len() == 1 {
+            "file"
+        } else {
+            "files"
+        },
+        format_bytes(sweep.freed())
+    )
+}
+
 /// The `housekeeping` line: present only when some state is older than the cutoff.
 pub(super) async fn messages(home: &Path, db: &str, days: Option<u64>) -> Vec<Message> {
     let store = if Path::new(db).is_file() {
@@ -411,11 +466,30 @@ pub(super) async fn messages(home: &Path, db: &str, days: Option<u64>) -> Vec<Me
     };
     let report = scan(home, store.as_ref(), days).await;
     let n = report.journals.len() + report.sandbox.len();
+    let policy = log_policy(days);
+    let logs = crate::log_retention::sweep(
+        &home.join("logs"),
+        policy,
+        crate::log_retention::now_ms(),
+        true,
+    );
+    let mut out = Vec::new();
+    if !logs.removed.is_empty() {
+        out.push(
+            Message::new(
+                Level::Info,
+                "foundation-core",
+                Some("logs"),
+                logs_text(&logs, policy, true),
+            )
+            .fix("The gateway removes them in its next log maintenance, or run `vis-agent doctor --purge`."),
+        );
+    }
     if n == 0 {
-        return vec![];
+        return out;
     }
     let bytes: u64 = report.items().map(|item| item.bytes).sum();
-    vec![
+    out.push(
         Message::new(
             Level::Info,
             "foundation-core",
@@ -430,7 +504,8 @@ pub(super) async fn messages(home: &Path, db: &str, days: Option<u64>) -> Vec<Me
             ),
         )
         .fix("Review with `vis-agent doctor --purge --dry-run`, then reclaim with `vis-agent doctor --purge` (add `--days N` to change the 14-day cutoff)."),
-    ]
+    );
+    out
 }
 
 #[cfg(test)]
@@ -533,6 +608,42 @@ mod tests {
         assert_eq!(
             tidy,
             "Nothing untouched for over 14 days — session journals and sandbox snapshots are already tidy."
+        );
+    }
+
+    #[tokio::test]
+    async fn doctor_reports_and_purges_old_logs() {
+        let home = std::env::temp_dir().canonicalize().unwrap().join(format!(
+            "vis-house-logs-{}",
+            crate::server::NativeRandom.uuid().unwrap()
+        ));
+        let old = home.join("logs/2025-01-01/shell/s1/1.log");
+        fs::create_dir_all(old.parent().unwrap()).unwrap();
+        fs::write(&old, vec![b'x'; 10]).unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&old)
+            .unwrap()
+            .set_modified(SystemTime::now() - std::time::Duration::from_secs(30 * 86_400))
+            .unwrap();
+        let rows = messages(&home, "/no/such/db", None).await;
+        let dry = sweep_logs(&home, None, true);
+        let kept = old.exists();
+        let done = sweep_logs(&home, None, false);
+        let gone = !old.exists() && !home.join("logs/2025-01-01").exists();
+        let tidy = sweep_logs(&home, Some(100), false);
+        let _ = fs::remove_dir_all(&home);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].check, Some("logs"));
+        assert!(
+            dry.starts_with("Logs: would remove 1 file, 10 B (age limit 14 days, size limit "),
+            "{dry}"
+        );
+        assert!(kept && gone);
+        assert!(done.starts_with("Logs: removed 1 file, 10 B"), "{done}");
+        assert!(
+            tidy.starts_with("Logs: nothing to remove (age limit 100 days"),
+            "{tidy}"
         );
     }
 }

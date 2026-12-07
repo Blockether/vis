@@ -66,9 +66,26 @@ to redact.
 
 ## Rotation and retention
 
-Vis does not rotate or delete files in the log tree. Deleting a session does not remove its Bash
-logs. To free space, remove old dated folders under `~/.vis/logs/` while no gateway uses them.
-To keep a file, copy it out of the log tree.
+Vis writes logs only to files under `~/.vis/logs/`, never to the session database. Each process,
+Bash command, and session routing log has its own file. A new dated folder starts each UTC day.
+
+The gateway runs log maintenance when its database opens and every 6 hours after that:
+
+1. It deletes each log file that did not change for longer than the age limit.
+2. It deletes the oldest log files until the log tree is under the size limit.
+3. It removes the folders that are then empty.
+
+A file that changed in the last 10 minutes stays, because a process can still write to it. Set
+these variables before the gateway starts. A value of `0` turns the limit off.
+
+| Variable | Default | Purpose |
+| --- | ---: | --- |
+| `VIS_LOG_RETENTION_DAYS` | `14` | Age limit in days |
+| `VIS_LOG_MAX_MB` | `1024` | Size limit of the whole log tree in MB |
+
+`vis-agent doctor` lists the log files that maintenance will delete. `vis-agent doctor --purge`
+deletes them at once, and `--days N` sets the age limit for that run. Deleting a session does not
+remove its logs. To keep a file, copy it out of the log tree.
 
 ## Review before sharing
 
