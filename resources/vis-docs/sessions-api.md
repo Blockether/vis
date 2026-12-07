@@ -781,7 +781,7 @@ The result matches `Session.inspect` in an extension.
 |---|---|
 | `view` | `index`, `blocks`, `diagnosis`, `usage`, `council`, `events`, `full`, or `logs`. The default is `index` |
 | `turn`, `iteration`, `block` | Select one turn, one iteration of the turn, and one block of the iteration. Positions start at 1 |
-| `log` | With `view="logs"`, the `log` name of one file from the list |
+| `log` | With `view="logs"`, the `log` name of one file from the list. Pass it in the `query` of `client.routes.get_session_inspect()` |
 | `offset`, `limit` | Select the next part of a long answer, of block output, or of a list. With `log`, they count bytes |
 | `search` | Words to find in the views `index` and `blocks`. The answer then has `matches` |
 
