@@ -58,7 +58,7 @@ def check_sdk(args, fixture, runtime, *, bash=False):
     done = "The SDK extension returned the greeting."
     expect = "Hello, Rust!"
     code = args.sdk_code or """
-reply = greetings_greet('Rust', suffix=['!'])
+reply = greetings.greet('Rust', suffix=['!'])
 assert reply == {'text': 'Hello, Rust!', 'length': 12}, reply
 print(reply['text'])
 """
@@ -114,7 +114,7 @@ providers:
             (source / "vis-extension.json").write_text(json.dumps(data, indent=2) + "\n")
             fixture = source
             code = f"""
-reply = shell_run({str(grant)!r})
+reply = shell.run({str(grant)!r})
 assert 'granted' in reply['text'], reply
 assert 'PermissionDenied' in reply['refused'] or 'permission' in reply['refused'], reply
 print('SDK Bash passed')

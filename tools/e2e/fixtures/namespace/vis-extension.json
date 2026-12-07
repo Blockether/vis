@@ -1,0 +1,32 @@
+{
+  "contract_version": 2,
+  "name": "package-namespace",
+  "version": "1.0.0",
+  "description": "Give two tools in one namespace.",
+  "category": "tools",
+  "alias": "py",
+  "implementations": {"fixture-runtime": "extension.py"},
+  "tools": [],
+  "groups": [
+    {
+      "namespace": "py",
+      "methods": [
+        {
+          "id": "shout_text",
+          "doc": "Return the text in capital letters.\n\nThe second line is for doc only.",
+          "parameters": [
+            {"name": "text", "type": "string", "required": true},
+            {"name": "mark", "type": "string", "required": false, "default": "!"}
+          ],
+          "result": {"type": "string"}
+        },
+        {
+          "id": "count_words",
+          "doc": "Count the words of a text.",
+          "parameters": [{"name": "text", "type": "string", "required": true}],
+          "result": {"type": "integer"}
+        }
+      ]
+    }
+  ]
+}
