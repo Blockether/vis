@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [v0.10.2] - 2026-12-07
+
+### Changed
+
+- TUI: Vis ships the new native terminal client. It opens sessions through the attach stream and recovers a session after a lost frame, a reconnect or a cancelled queue row.
+- Store: Vis keeps turn statistics by delta and indexes running turn attempts, so a long session does not make each turn slower.
+
+### Fixed
+
+- Council: Vis closes a child request when the reply is stored, so a waiting child gets the answer and a later read shows no open request.
+- Contract: session create declares its launch options.
+- Extensions: a session starts the workers of its project extensions at the same time. With seven extensions the first session opens in about 2.5 s, not 12 s.
+- SDK: threads that share a local stdio engine take turns in order. A thread that waits for an input answer no longer keeps the pipe from a second thread.
+
 ## [v0.10.1] - 2026-12-07
 
 ### Added
