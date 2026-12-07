@@ -590,6 +590,9 @@ impl Store for NativeStore {
     fn agent_list(&self, leader: String) -> StoreFuture<'_, Vec<Value>> {
         agents::list(self, leader)
     }
+    fn team_clocks(&self, leader: String) -> StoreFuture<'_, Vec<Value>> {
+        agents::clocks(self, leader)
+    }
     fn agent_create(&self, input: vis_core::agents::NewAgent) -> StoreFuture<'_, Value> {
         agents::create(self, input)
     }

@@ -325,6 +325,8 @@ fn install(conn: &mut Connection) -> Result<()> {
             } else if stored != GENERATION {
                 return Err(SchemaError::mismatch(Some(stored)));
             }
+            // Release 1.0.0 saved child turns as leader turns of a finished task.
+            crate::agents::repair_child_turn_ids(tx)?;
         }
         Ok(())
     })

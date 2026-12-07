@@ -31,7 +31,11 @@ pub(super) fn load(
         },
     )?;
     let mut by_turn = BTreeMap::<String, Vec<Value>>::new();
-    for agent in db.agent_list(Some(sid))? {
+    for mut agent in db.agent_list(Some(sid))? {
+        // A row without `turn_ids` worked only in the turn that started it.
+        if agent.turn_ids.is_empty() {
+            agent.turn_ids.push(agent.team_id.clone());
+        }
         let agent_ids = agent.turn_ids.clone();
         let mut row = serde_json::to_value(agent)?;
         if let Some(fields) = row.as_object_mut() {

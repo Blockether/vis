@@ -21,6 +21,22 @@ pub(super) fn list(store: &NativeStore, leader: String) -> StoreFuture<'_, Vec<V
     })
 }
 
+/// The stored clock of each team of `leader`, in the `team_clock` wire shape.
+pub(super) fn clocks(store: &NativeStore, leader: String) -> StoreFuture<'_, Vec<Value>> {
+    store.call(move |w| {
+        w.db.team_clocks(&leader)?
+            .into_iter()
+            .map(|(turn, clock)| {
+                let mut row = serde_json::to_value(clock)?;
+                if let Some(fields) = row.as_object_mut() {
+                    fields.insert("turn_id".into(), Value::String(turn));
+                }
+                Ok(row)
+            })
+            .collect()
+    })
+}
+
 pub(super) fn create(store: &NativeStore, input: NewAgent) -> StoreFuture<'_, Value> {
     store.call(move |w| {
         let input = db::AgentCreate {

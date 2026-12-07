@@ -692,7 +692,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                     Landing::Completed => "completed",
                     _ => "failed",
                 };
-                if let Err(error) = agents::finish(&gw, &sid, &id, &row, status).await {
+                if let Err(error) = agents::finish(&gw, &sid, &row, status).await {
                     eprintln!("Subagent {sid} finish failed: {error:?}");
                 }
             }

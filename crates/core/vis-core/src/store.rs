@@ -343,6 +343,7 @@ pub trait Store {
         agent_task_number(id: String) -> i64;
         agent_get(id: String) -> Option<Value>;
         agent_list(leader: String) -> Vec<Value>;
+        team_clocks(leader: String) -> Vec<Value>;
         agent_create(input: crate::agents::NewAgent) -> Value;
         agent_extend(id: String, iterations: i64) -> Option<Value>;
         agent_patch(id: String, patch: Value) -> Option<Value>;

@@ -315,6 +315,36 @@ impl SqliteStore {
     }
 }
 
+/// The child turns that a finished task wrote into `turn_ids` before the fix:
+/// that list names leader turns only.
+const CHILD_TURN_IDS: &str = "SELECT a.session_id,a.leader_id FROM session_agent a
+    WHERE a.turn_ids IS NOT NULL AND EXISTS(SELECT 1 FROM json_each(a.turn_ids) j
+    JOIN session_turn_soul t ON t.id=j.value JOIN session_state s ON s.id=t.session_state_id
+    WHERE s.session_soul_id=a.session_id)";
+
+/// Remove the child's own turns from `turn_ids` and rebuild the clocks of each
+/// changed team. A row without a leader turn then works in `team_id` only.
+pub(crate) fn repair_child_turn_ids(db: &Connection) -> Result<()> {
+    let changed = rows(db, CHILD_TURN_IDS, [], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+    })?;
+    let mut leaders = std::collections::BTreeSet::new();
+    for (sid, leader) in changed {
+        db.execute(
+            "UPDATE session_agent SET turn_ids=(SELECT CASE WHEN count(*)=0 THEN NULL ELSE json_group_array(j.value) END
+                FROM json_each(session_agent.turn_ids) j WHERE NOT EXISTS(SELECT 1 FROM session_turn_soul t
+                JOIN session_state s ON s.id=t.session_state_id WHERE t.id=j.value AND s.session_soul_id=?1))
+             WHERE session_id=?1",
+            [&sid],
+        )?;
+        leaders.insert(leader);
+    }
+    for leader in leaders {
+        refresh_teams(db, &leader)?;
+    }
+    Ok(())
+}
+
 fn as_nonempty_json<T: Serialize>(v: &[T]) -> Result<Option<String>> {
     Ok((!v.is_empty())
         .then(|| serde_json::to_string(v))
@@ -545,6 +575,54 @@ mod tests {
             lead_turn
         );
         assert_eq!(db.latest_child_turn(&child).unwrap().total, 0);
+    }
+
+    #[test]
+    fn repair_keeps_leader_turns_and_moves_the_clock_to_the_team() {
+        let (db, leader, child, _) = sessions();
+        let own = db
+            .turn_create(&crate::NewTurn {
+                session_id: child.clone(),
+                ..Default::default()
+            })
+            .unwrap();
+        let lead_turn = db
+            .turn_create(&crate::NewTurn {
+                session_id: leader.clone(),
+                ..Default::default()
+            })
+            .unwrap();
+        // A finished task saved its own turn id, as the gateway did before the fix.
+        let patch = AgentPatch {
+            status: Some("completed".into()),
+            started_at: Some(Some(10)),
+            finished_at: Some(Some(40)),
+            turn_ids: Some(vec![own.clone()]),
+            ..Default::default()
+        };
+        db.agent_update(&child, &patch).unwrap();
+        assert_eq!(
+            db.agent_info(&child).unwrap().unwrap().turn_ids,
+            [own.as_str()]
+        );
+        assert!(db.team_clocks(&leader).unwrap().contains_key(&own));
+        db.write(repair_child_turn_ids).unwrap();
+        let row = db.agent_info(&child).unwrap().unwrap();
+        assert!(row.turn_ids.is_empty(), "{:?}", row.turn_ids);
+        let clocks = db.team_clocks(&leader).unwrap();
+        assert_eq!(clocks.keys().collect::<Vec<_>>(), ["team"]);
+        assert_eq!(clocks["team"].worked_ms, 30);
+        // A follow-up turn of the leader stays.
+        let patch = AgentPatch {
+            turn_ids: Some(vec!["team".into(), lead_turn.clone(), own]),
+            ..Default::default()
+        };
+        db.agent_update(&child, &patch).unwrap();
+        db.write(repair_child_turn_ids).unwrap();
+        assert_eq!(
+            db.agent_info(&child).unwrap().unwrap().turn_ids,
+            ["team", lead_turn.as_str()]
+        );
     }
 
     #[test]

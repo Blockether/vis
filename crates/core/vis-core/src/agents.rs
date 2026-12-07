@@ -846,11 +846,74 @@ async fn changed_row(gw: &Gateway, row: &Value) -> Result<(), ApiError> {
         .await
 }
 
+/// The leader turns in which the agent worked: `turn_ids`, else the turn that started it.
+fn leader_turns(row: &Value) -> Value {
+    row.get("turn_ids")
+        .and_then(Value::as_array)
+        .filter(|ids| !ids.is_empty())
+        .map_or_else(
+            || json!([row.get("team_id").cloned().unwrap_or_default()]),
+            |ids| Value::Array(ids.clone()),
+        )
+}
+
+/// The team rows and stored clocks of `sid` for the `session.detail` frame of an attach.
+/// A leader gets each child that it started. A subagent gets each member of its team.
+pub async fn team_frame(gw: &Gateway, sid: &str) -> Result<(Vec<Value>, Vec<Value>), ApiError> {
+    let store = &gw.services().store;
+    let (leader, rows) = match store.agent_get(sid.into()).await? {
+        Some(own) => {
+            let leader = needed(&own, "leader_id")?.to_owned();
+            let rows = store.agent_list(leader.clone()).await?;
+            let team = own.get("team_id").cloned();
+            let rows = rows
+                .into_iter()
+                .filter(|row| row.get("team_id").cloned() == team);
+            (leader, rows.collect::<Vec<_>>())
+        }
+        None => (sid.to_owned(), store.agent_list(sid.into()).await?),
+    };
+    if rows.is_empty() {
+        return Ok((vec![], vec![]));
+    }
+    let mut agents = Vec::with_capacity(rows.len());
+    let mut turns = BTreeSet::new();
+    for row in &rows {
+        let view = agent_view(gw, row).await?;
+        for id in view
+            .get("turn_ids")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(id) = id.as_str() {
+                turns.insert(id.to_owned());
+            }
+        }
+        agents.push(view);
+    }
+    // A store without team clocks still gives the rows.
+    let clocks = store
+        .team_clocks(leader)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|clock| {
+            clock
+                .get("turn_id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| turns.contains(id))
+        })
+        .collect();
+    Ok((agents, clocks))
+}
+
 async fn agent_view(gw: &Gateway, row: &Value) -> Result<Value, ApiError> {
     let mut out = row.as_object().cloned().unwrap_or_default();
     for key in ["spawn_key", "spawn_fingerprint", "started_at"] {
         out.remove(key);
     }
+    out.insert("turn_ids".into(), leader_turns(row));
     let id = needed(row, "session_id")?;
     if let Some(facts) = gw.services().store.session_get(id.into()).await? {
         out.insert("routing_locked".into(), facts.is_routing_locked.into());
@@ -1455,7 +1518,6 @@ pub fn role_guide(child: bool) -> &'static str {
 pub async fn finish(
     gw: &Gateway,
     sid: &str,
-    turn: &str,
     previous: &Value,
     status: &str,
 ) -> Result<(), ApiError> {
@@ -1471,12 +1533,8 @@ pub async fn finish(
         }
         _ => status,
     };
-    let mut turns = row["turn_ids"].as_array().cloned().unwrap_or_default();
-    if !turns.iter().any(|id| id == turn) {
-        turns.push(turn.into());
-    }
-    let mut change =
-        json!({"status":status,"turn_ids":turns,"finished_at":gw.ports().clock.wall_ms()});
+    // `turn_ids` names leader turns only, never a turn of the child.
+    let mut change = json!({"status":status,"finished_at":gw.ports().clock.wall_ms()});
     if row["result"].is_null() {
         let after = previous["resumed_turns"].as_i64().unwrap_or_default();
         if let Some(answer) = store
@@ -2345,6 +2403,127 @@ mod tests {
             pair
         );
         assert!(ready(validate_pair(&gw, "unrelated", pair)).is_err());
+    }
+
+    fn team_gateway(store: Rc<dyn crate::store::Store>) -> Gateway {
+        use crate::{
+            Config, Ports,
+            ports::Readiness,
+            services::Services,
+            testing::{CountedIds, InlineSpawner, ManualClock},
+        };
+        Gateway::with_services(
+            Config::default(),
+            Ports {
+                clock: Rc::new(ManualClock::default()),
+                random: Rc::new(CountedIds::default()),
+                spawner: Rc::new(InlineSpawner),
+            },
+            Readiness::Ready,
+            Services {
+                store,
+                ..Services::default()
+            },
+        )
+    }
+
+    struct Rows(RefCell<Vec<Value>>);
+    impl crate::store::Store for Rows {
+        fn session_get(
+            &self,
+            _: String,
+        ) -> crate::store::StoreFuture<'_, Option<crate::store::SessionFacts>> {
+            Box::pin(async { Ok(None) })
+        }
+        fn agent_get(&self, id: String) -> crate::store::StoreFuture<'_, Option<Value>> {
+            let row = self
+                .0
+                .borrow()
+                .iter()
+                .find(|r| r["session_id"] == id)
+                .cloned();
+            Box::pin(async move { Ok(row) })
+        }
+        fn agent_list(&self, leader: String) -> crate::store::StoreFuture<'_, Vec<Value>> {
+            let rows = self
+                .0
+                .borrow()
+                .iter()
+                .filter(|r| r["leader_id"] == leader)
+                .cloned()
+                .collect();
+            Box::pin(async move { Ok(rows) })
+        }
+        fn team_clocks(&self, _: String) -> crate::store::StoreFuture<'_, Vec<Value>> {
+            Box::pin(async {
+                Ok(vec![
+                    json!({"turn_id":"t1","worked_ms":30}),
+                    json!({"turn_id":"t2","worked_ms":5,"busy_since":9}),
+                    json!({"turn_id":"gone","worked_ms":1}),
+                ])
+            })
+        }
+        fn agent_answer(&self, _: String, _: i64) -> crate::store::StoreFuture<'_, Option<Value>> {
+            Box::pin(async { Ok(None) })
+        }
+        fn agent_patch(
+            &self,
+            id: String,
+            patch: Value,
+        ) -> crate::store::StoreFuture<'_, Option<Value>> {
+            self.0
+                .borrow_mut()
+                .push(json!({"patched":id,"patch":patch}));
+            Box::pin(async { Ok(None) })
+        }
+    }
+
+    #[test]
+    fn attach_team_frame_gives_each_agent_with_its_leader_turns_and_clocks() {
+        use crate::testing::ready;
+        let row = |id: &str, team: &str, turns: Value| {
+            json!({"session_id":id,"parent_id":"leader","leader_id":"leader","team_id":team,
+                "task":"check","status":"completed","iteration_budget":4,"iterations_used":1,
+                "spawn_key":"k","spawn_fingerprint":"f","turn_ids":turns})
+        };
+        let store = Rc::new(Rows(RefCell::new(vec![
+            row("a", "t1", Value::Null),
+            row("b", "t1", json!(["t1", "t3"])),
+            row("c", "t2", Value::Null),
+        ])));
+        let gw = team_gateway(store);
+        let (agents, clocks) = ready(team_frame(&gw, "leader")).unwrap();
+        let turns: Vec<_> = agents.iter().map(|a| a["turn_ids"].clone()).collect();
+        assert_eq!(turns, [json!(["t1"]), json!(["t1", "t3"]), json!(["t2"])]);
+        assert!(agents.iter().all(|a| a.get("spawn_key").is_none()));
+        assert_eq!(
+            clocks,
+            [
+                json!({"turn_id":"t1","worked_ms":30}),
+                json!({"turn_id":"t2","worked_ms":5,"busy_since":9}),
+            ]
+        );
+        // A subagent sees the members of its own team.
+        let (agents, _) = ready(team_frame(&gw, "a")).unwrap();
+        let ids: Vec<_> = agents.iter().map(|a| a["session_id"].clone()).collect();
+        assert_eq!(ids, [json!("a"), json!("b")]);
+        // A session without a team gives empty lists.
+        assert_eq!(ready(team_frame(&gw, "other")).unwrap(), (vec![], vec![]));
+    }
+
+    #[test]
+    fn finish_keeps_the_leader_turns_of_the_agent() {
+        use crate::testing::ready;
+        let store = Rc::new(Rows(RefCell::new(vec![json!({
+            "session_id":"a","leader_id":"leader","team_id":"t1","status":"running",
+            "turn_ids":["t1","t3"],"result":null
+        })])));
+        let gw = team_gateway(store.clone());
+        ready(finish(&gw, "a", &json!({}), "completed")).unwrap();
+        let rows = store.0.borrow();
+        let patch = &rows.last().unwrap()["patch"];
+        assert_eq!(patch["status"], "completed");
+        assert!(patch.get("turn_ids").is_none(), "{patch}");
     }
 
     #[test]

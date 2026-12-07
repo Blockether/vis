@@ -755,15 +755,18 @@ impl Events for NativeEvents {
                 .await
                 .map_err(|_| ApiError::new(500, "internal-error", "Event journal unavailable"))?;
             let gateway = self.push.borrow().upgrade();
-            let tasks = match gateway {
-                Some(gateway) => {
+            let (tasks, (agents, team_clocks)) = match gateway {
+                Some(gateway) => (
                     gateway
                         .services()
                         .bash
                         .work(sid.to_owned(), WorkCall::Tasks)
-                        .await?
-                }
-                None => Value::Null,
+                        .await?,
+                    // The attach detail gives the whole team, so a client that
+                    // comes back from the background sees it again.
+                    vis_core::agents::team_frame(&gateway, sid).await?,
+                ),
+                None => (Value::Null, Default::default()),
             };
             // Install the Task snapshot at the publication head, not at the
             // reconnect cursor. The empty snapshot can track the current head.
@@ -778,7 +781,8 @@ impl Events for NativeEvents {
                     goal: facts.session.goal.unwrap_or(Value::Null),
                     agent_name: Some("Vis".into()),
                     tasks,
-                    ..ReadyMetadata::default()
+                    agents,
+                    team_clocks,
                 },
             );
             Ok(true)
