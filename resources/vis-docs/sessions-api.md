@@ -240,7 +240,7 @@ print(session.model())
 | Field | Value |
 |---|---|
 | `provider`, `name`, `label` | The identity of the model |
-| `is_reasoning`, `is_tool_call`, `is_image_input` | Examples of the capabilities |
+| `is_reasoning_supported`, `is_tools_supported`, `is_vision_supported` | Examples of the capabilities |
 | `context`, `input_limit`, `output_limit` | The token limits |
 | `billing` | `metered`, `subscription`, or `local` |
 | `pricing` | US dollars for each million tokens: `input`, `output`, `cache_read`, and `cache_write`. `None` in Python and `null` in JSON when Vis has no price for the model |

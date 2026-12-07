@@ -125,9 +125,9 @@ public struct VisModel: Equatable {
   public let billing: String
   public let isAvailable: Bool
   public let isDefault: Bool
-  public let isReasoning: Bool
-  public let isToolCall: Bool
-  public let isImageInput: Bool
+  public let isReasoningSupported: Bool
+  public let isToolsSupported: Bool
+  public let isVisionSupported: Bool
   public let family: String?
   public let context: Int?
 
@@ -140,9 +140,9 @@ public struct VisModel: Equatable {
     self.billing = row["billing"]?.stringValue ?? ""
     self.isAvailable = row["is_available"]?.boolValue ?? false
     self.isDefault = row["is_default"]?.boolValue ?? false
-    self.isReasoning = row["is_reasoning"]?.boolValue ?? false
-    self.isToolCall = row["is_tool_call"]?.boolValue ?? false
-    self.isImageInput = row["is_image_input"]?.boolValue ?? false
+    self.isReasoningSupported = row["is_reasoning_supported"]?.boolValue ?? false
+    self.isToolsSupported = row["is_tools_supported"]?.boolValue ?? false
+    self.isVisionSupported = row["is_vision_supported"]?.boolValue ?? false
     self.family = row["family"]?.stringValue
     self.context = row["context"]?.doubleValue.map { Int($0) }
   }

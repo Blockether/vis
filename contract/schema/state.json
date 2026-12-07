@@ -361,10 +361,10 @@
           "output_limit": {
             "type": "integer"
           },
-          "is_tool_call": {
+          "is_tools_supported": {
             "type": "boolean"
           },
-          "is_reasoning": {
+          "is_reasoning_supported": {
             "type": "boolean"
           }
         },
