@@ -1220,10 +1220,6 @@ impl Runtime {
                         );
                     } else {
                         self.fold_labels = Some(labels);
-                        self.global_info_notice(
-                            "Jump to fold: press a highlighted letter · Esc / C-g to cancel",
-                            4000,
-                        );
                     }
                 }
                 None
