@@ -674,6 +674,13 @@ pub(crate) async fn build_gateway(
 }
 
 pub(crate) async fn serve(options: Options) -> io::Result<()> {
+    let notices =
+        crate::config::read_notices(&options.home, None, vis_config::ConfigSources::default())
+            .await;
+    if !notices.is_empty() {
+        let report = vis_config::report(&notices);
+        let _ = io::stderr().write_all(report.as_bytes());
+    }
     let (listeners, token) = (
         open(&options.host, options.port).await?,
         discovery::token(&options.token_file)?,

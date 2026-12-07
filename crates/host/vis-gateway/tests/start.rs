@@ -1679,3 +1679,66 @@ fn unanswered_gateway_is_an_error() {
     }
     let _ = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn invalid_configuration_stops_print_and_tui_with_status_2_and_doctor_names_it() {
+    let root = std::env::temp_dir().join(format!(
+        "vis-config-refusal-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let home = TestHome {
+        root: root.clone(),
+        daemon: None,
+    };
+    fs::create_dir_all(home.root.join("project/.vis")).unwrap();
+    let project = home.root.join("project").canonicalize().unwrap();
+    fs::create_dir_all(home.root.join("vis-home")).unwrap();
+    fs::write(
+        project.join("vis.yml"),
+        "jail:\n  filesytem:\n    allow: [npm]\n",
+    )
+    .unwrap();
+    let project_file = project.join("vis.yml");
+    let expected = format!(
+        "Invalid Vis configuration in {}:\n\n  - jail.filesytem: Unknown field. Did you mean filesystem?\n\n",
+        project_file.display()
+    );
+    for args in [
+        &["-p", "hello"][..],
+        &["gateway", "tui", "--", "/usr/bin/true"],
+    ] {
+        let result = cli(&home.root)
+            .current_dir(&project)
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(2), "{args:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&result.stderr),
+            expected,
+            "{args:?}"
+        );
+    }
+    assert!(
+        !home.root.join("vis-home/gateway.json").exists(),
+        "A refused command must not start a gateway."
+    );
+    let result = cli(&home.root)
+        .current_dir(&project)
+        .arg("doctor")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    assert!(
+        stdout.contains(&format!(
+            "config: {}: jail.filesytem: Unknown field. Did you mean filesystem?",
+            project_file.display()
+        )),
+        "{stdout}"
+    );
+    assert_ne!(result.status.code(), Some(0));
+}

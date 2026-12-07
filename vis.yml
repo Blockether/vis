@@ -1,25 +1,7 @@
 # vis.yml — project config for the Vis checkout, snapshotted when an environment
 # is created. Every knob and its default lives in resources/vis-docs/configuration.md
-# (confinement: resources/vis-docs/jail.md). No `jail:` block here, so children
-# run unconfined: full filesystem, open network.
-
-# ── Workspace filesystem catalog ─────────────────────────────────────────────
-# Every filesystem root Vis knows about. Per entry: `id` (the handle a
-# jail.filesystem.allow list would reference), `path`, `description` (shown in
-# the session access view), `access` (read-write by default), `search` (true by
-# default; false keeps the root out of the default sweep, explicit paths still
-# reach it) and `when`/`optional` for roots that only exist on some hosts.
-workspace:
-  filesystem:
-    # (`~/.vis` — Vis' own session folder — is granted implicitly by the engine.)
-    # The Node/Vite cache for the companion build, granted so a jailed build
-    # resolves what it already downloaded, but kept OUT of the default search
-    # sweep.
-    - id: npm
-      path: ~/.npm
-      description: Node cache of the Companion build.
-      optional: true
-      search: false
+# (confinement: resources/vis-docs/jail.md). No `jail:` block here. The jail
+# grants the built-in tool caches, such as ~/.npm, so no entry is needed for them.
 
 # ── Feature toggles ──────────────────────────────────────────────────────────
 toggles:

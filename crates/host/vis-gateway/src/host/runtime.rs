@@ -1483,23 +1483,29 @@ impl LazyWorker {
         }
         let cold_package = self.package.clone();
         let pin_on_miss = pinned.filter(|_| warm).map(str::to_owned);
-        let (jail, scope, authority, scratch) = crate::host::spawn_blocking(move || {
-            if let Some(pin) = pin_on_miss {
-                let (_, expected) = pin
-                    .rsplit_once('/')
-                    .ok_or_else(|| io::Error::other("Invalid package pin."))?;
-                cold_package.verify(&home.join("runtimes"), expected)?;
-            }
-            let (jail, scope, mut authority, scratch) =
-                prepare(&home, workspace, sid, &resources, &global, &raw)?;
-            if !files.is_null() {
-                let grants = super::files::grants(&files, &scope.workspace, &scope.home)?;
-                authority.policy = authority.policy.restrict(grants, &scope.workspace);
-            }
-            Ok::<_, io::Error>((jail, scope, authority, scratch))
-        })
-        .await
-        .map_err(io::Error::other)??;
+        let runtime_id = self.facts.session.runtime_id.clone();
+        let (jail, scope, authority, scratch, named_roots) =
+            crate::host::spawn_blocking(move || {
+                if let Some(pin) = pin_on_miss {
+                    let (_, expected) = pin
+                        .rsplit_once('/')
+                        .ok_or_else(|| io::Error::other("Invalid package pin."))?;
+                    cold_package.verify(&home.join("runtimes"), expected)?;
+                }
+                let (jail, scope, mut authority, scratch) =
+                    prepare(&home, workspace, sid, &resources, &global, &raw)?;
+                if !files.is_null() {
+                    let grants = super::files::grants(&files, &scope.workspace, &scope.home)?;
+                    authority.policy = authority.policy.restrict(grants, &scope.workspace);
+                }
+                let named_roots = (
+                    named_roots(&raw, &scope, &authority.policy, &runtime_id)?,
+                    policy_settings::builtin_roots(&authority.policy, &scope.home),
+                );
+                Ok::<_, io::Error>((jail, scope, authority, scratch, named_roots))
+            })
+            .await
+            .map_err(io::Error::other)??;
         let package = self.package.clone();
         let authority = Arc::new(authority);
         let launcher = Arc::new(launcher(
@@ -1621,10 +1627,11 @@ impl LazyWorker {
         if can_write && !write.contains(&workspace) {
             write.push(workspace.clone());
         }
-        limits.insert(
-                "filesystem".into(),
-                json!({"read":can_read.then_some(&workspace).into_iter().collect::<Vec<_>>(), "write":write}),
-        );
+        let mut read: Vec<PathBuf> = can_read.then(|| workspace.clone()).into_iter().collect();
+        if can_read {
+            read.extend(policy.read_only.iter().cloned());
+        }
+        limits.insert("filesystem".into(), json!({"read":read, "write":write}));
         let cap = session
             .worker()
             .hello(runtime::Hello {
@@ -1636,9 +1643,11 @@ impl LazyWorker {
             .map_err(|fault| start_fault("Worker hello", fault))?;
         if cap.supports(runtime::SESSION_CONTEXT) {
             let filesystem_roots = if can_read {
-                vec![
-                    json!({"name":"workspace","path":workspace,"mode":if can_write { "read-write" } else { "read-only" }}),
-                ]
+                let mut rows = vec![
+                    json!({"name":"project_root_path","path":workspace,"mode":if can_write { "read-write" } else { "read-only" }}),
+                ];
+                rows.extend(named_roots.0);
+                rows
             } else {
                 vec![]
             };
@@ -1647,7 +1656,7 @@ impl LazyWorker {
             self.session_context
                 .replace(json!({"session":{"id":sid,"runtime_id":id,
                     "workspace":{"root":workspace,"filesystem_roots":filesystem_roots},
-                    "access":{"is_jailed":authority_enabled}},
+                    "access":{"is_jailed":authority_enabled,"builtin_roots":named_roots.1}},
                     "filesystem_roots":filesystem_roots}));
         }
         let mut add = declarations;
@@ -1760,6 +1769,44 @@ fn turn_scratch() -> io::Result<(Namespace, PathBuf)> {
     let scratch = canonicalize(env::temp_dir())?.join(format!("vis-turn-{id}"));
     fs::DirBuilder::new().mode(0o700).create(&scratch)?;
     Ok((Namespace(id), scratch))
+}
+
+/// The `Path` bindings of the declared roots that the worker policy grants.
+/// A root with search off has a name only from its `root_alias`.
+fn named_roots(
+    raw: &Value,
+    scope: &Scope,
+    policy: &Policy,
+    runtime: &str,
+) -> io::Result<Vec<Value>> {
+    let mut names = vec!["project_root_path".to_owned()];
+    let mut rows = Vec::new();
+    for declared in policy_settings::declared_roots(raw, &scope.workspace, &scope.home, true)? {
+        let mode = if policy.read_write.contains(&declared.path) {
+            "read-write"
+        } else if policy.read_only.contains(&declared.path) {
+            "read-only"
+        } else {
+            continue;
+        };
+        let Some(name) = policy_settings::root_name(&declared, runtime) else {
+            continue;
+        };
+        if names.contains(&name) {
+            continue;
+        }
+        names.push(name.clone());
+        let mut row = Object::from_iter([
+            ("name".into(), name.into()),
+            ("path".into(), json!(declared.path)),
+            ("mode".into(), mode.into()),
+        ]);
+        if let Some(description) = declared.description {
+            row.insert("description".into(), description.into());
+        }
+        rows.push(Value::Object(row));
+    }
+    Ok(rows)
 }
 
 pub(super) fn host_roots(state: &Path) -> io::Result<(PathBuf, PathBuf)> {
@@ -2345,5 +2392,69 @@ mod start_failure_tests {
             other.error.as_deref(),
             Some("Cannot start the confined session worker.")
         );
+    }
+}
+
+#[cfg(all(test, unix))]
+mod named_roots_tests {
+    use super::*;
+
+    #[test]
+    fn the_runtime_gets_a_named_path_for_each_granted_searchable_or_aliased_root() {
+        let dir = env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("vis-named-roots-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let (home, work) = (dir.join("home"), dir.join("work"));
+        for sub in ["library", "reference", "npm", "hidden"] {
+            fs::create_dir_all(home.join(sub)).unwrap();
+        }
+        fs::create_dir_all(&work).unwrap();
+        let raw = json!({
+            "workspace":{"filesystem":[
+                {"id":"lib","path":"~/library","description":"Shared code."},
+                {"id":"ref","path":"~/reference","access":"read-only",
+                 "runtime_settings":{"demo":{"root_alias":"reference_path"}}},
+                {"id":"npm","path":"~/npm","search":false},
+                {"id":"hidden","path":"~/hidden","search":false,
+                 "runtime_settings":{"demo":{"root_alias":"hidden_path"}}},
+                {"id":"unlisted","path":"~/library"}
+            ]},
+            "jail":{"filesystem":{"allow":["lib","ref","npm","hidden"]}}
+        });
+        let policy = Policy {
+            enabled: true,
+            read_write: vec![home.join("library"), home.join("npm"), home.join("hidden")],
+            read_only: vec![home.join("reference")],
+            ..Policy::default()
+        };
+        let scope = Scope {
+            session: "s".into(),
+            namespace: Namespace("s".into()),
+            workspace: work,
+            scratch: None,
+            home: home.clone(),
+        };
+        let rows = named_roots(&raw, &scope, &policy, "demo").unwrap();
+        assert_eq!(
+            rows,
+            [
+                json!({"name":"library_path","path":home.join("library"),"mode":"read-write","description":"Shared code."}),
+                json!({"name":"reference_path","path":home.join("reference"),"mode":"read-only"}),
+                json!({"name":"hidden_path","path":home.join("hidden"),"mode":"read-write"}),
+            ]
+        );
+        let narrowed = Policy {
+            read_write: vec![home.join("npm")],
+            ..policy
+        };
+        let rows = named_roots(&raw, &scope, &narrowed, "demo").unwrap();
+        assert_eq!(
+            rows.len(),
+            1,
+            "a root the policy does not grant has no name: {rows:?}"
+        );
+        fs::remove_dir_all(dir).unwrap();
     }
 }

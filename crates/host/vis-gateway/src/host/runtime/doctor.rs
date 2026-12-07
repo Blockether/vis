@@ -95,6 +95,7 @@ async fn run_async(inputs: &Inputs<'_>) -> Vec<Message> {
         out.extend(checks::jail(&vis_jail_native::userns::probe(), &exe));
     }
     if let Some(config) = &config {
+        out.extend(checks::config(&crate::config::host_notices(config)));
         out.extend(checks::mounts(&config.raw(), inputs.root, &user));
         out.extend(checks::providers(&config.raw(), inputs.gateway));
     }

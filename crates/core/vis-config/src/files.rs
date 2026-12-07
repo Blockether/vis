@@ -4,15 +4,15 @@ use std::{
     cell::RefCell, collections::BTreeMap, fmt, future::Future, path::Path, pin::Pin, rc::Rc,
 };
 
-const ROUTER_KEYS: [&str; 4] = [
+pub(crate) const ROUTER_KEYS: [&str; 4] = [
     "default_provider",
     "default_model",
     "fallback_provider",
     "fallback_model",
 ];
-const GLOBAL_FILES: [&str; 4] = ["config.yml", "config.yaml", "vis.yml", "vis.yaml"];
-const PROJECT_FILES: [&str; 2] = ["vis.yml", "vis.yaml"];
-const OVERLAY_FILES: [&str; 2] = ["config.yml", "config.yaml"];
+pub(crate) const GLOBAL_FILES: [&str; 4] = ["config.yml", "config.yaml", "vis.yml", "vis.yaml"];
+pub(crate) const PROJECT_FILES: [&str; 2] = ["vis.yml", "vis.yaml"];
+pub(crate) const OVERLAY_FILES: [&str; 2] = ["config.yml", "config.yaml"];
 
 pub type ConfigFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, ConfigError>> + 'a>>;
 
@@ -92,7 +92,7 @@ impl Default for ConfigSources {
     }
 }
 
-fn join(dir: &str, leaf: &str) -> String {
+pub(crate) fn join(dir: &str, leaf: &str) -> String {
     Path::new(dir).join(leaf).to_string_lossy().into_owned()
 }
 
@@ -204,10 +204,10 @@ impl ConfigFiles for MemoryConfigFiles {
 /// One unexpanded view of the files. References and comments in authored files stay there.
 #[derive(Clone)]
 pub struct Config {
-    paths: ConfigPaths,
-    files: FileSet,
-    host: Rc<dyn ConfigFiles>,
-    sources: ConfigSources,
+    pub(crate) paths: ConfigPaths,
+    pub(crate) files: FileSet,
+    pub(crate) host: Rc<dyn ConfigFiles>,
+    pub(crate) sources: ConfigSources,
     layers: [Value; 4],
 }
 impl fmt::Debug for Config {
@@ -222,7 +222,7 @@ impl fmt::Debug for Config {
 fn object() -> Value {
     Value::Object(Map::new())
 }
-fn read_map(host: &dyn ConfigFiles, files: &FileSet, path: &str) -> Option<Value> {
+pub(crate) fn read_map(host: &dyn ConfigFiles, files: &FileSet, path: &str) -> Option<Value> {
     let text = files.text.get(path)?;
     let mut value = files
         .decoded
@@ -239,7 +239,7 @@ fn first_map(host: &dyn ConfigFiles, files: &FileSet, dir: &str, names: &[&str])
         .unwrap_or_else(object)
 }
 
-fn drop_retired(raw: &mut Value) {
+pub(crate) fn drop_retired(raw: &mut Value) {
     if let Some(entries) = raw
         .pointer_mut("/workspace/filesystem")
         .and_then(|v| v.as_array_mut())
@@ -249,7 +249,7 @@ fn drop_retired(raw: &mut Value) {
         }
     }
 }
-fn prune_machine(raw: &mut Value) {
+pub(crate) fn prune_machine(raw: &mut Value) {
     drop_retired(raw);
     let Some(state) = raw.as_object_mut() else {
         return;

@@ -28,3 +28,14 @@
 
 `vis-core/tests/settings_defaults.rs` checks the default settings. The batch tests check stale-revision refusal and no writes when
 validation fails.
+
+## Configuration notices
+
+`Config::notices` lists each value that Vis rejects or ignores, with the file and the
+key. `vis-agent -p` and `vis-agent tui` stop with status 2 on an error. `vis-agent
+doctor` and the gateway log show every notice. The native host adds warnings for jail
+keys that it does not apply to session commands. The session worker and its `bash`
+children always run in the OS jail, so `jail.enabled: false` stops a session from
+starting. The children have no network, no inbound port and no keychain, so
+`jail.network` and `jail.keychain` apply only to `/net-probe` and extension proxies.
+The worker cannot write the Vis state directory, and its file tools cannot read it.

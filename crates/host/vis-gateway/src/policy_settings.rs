@@ -16,6 +16,8 @@ use vis_core::{
 use vis_jail_native::files::{real_or_missing, resolve_rule};
 use vis_policy::{HostPolicy, Network, Policy, Rule};
 
+mod tool_caches;
+
 pub(crate) struct NativeSettingHost {
     state_home: PathBuf,
     user_home: Option<PathBuf>,
@@ -304,39 +306,208 @@ pub(crate) fn policy(raw: &Value, root: &Path, home: &Path, state: &Path) -> io:
     };
     let entries = &raw["workspace"]["filesystem"];
     if policy.enabled
-        && strings(&filesystem["allow"]).any(|id| !items(entries).any(|e| e["id"] == id))
+        && let Some(id) =
+            strings(&filesystem["allow"]).find(|id| !items(entries).any(|e| e["id"] == *id))
     {
-        return Err(io::ErrorKind::InvalidInput.into());
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "jail.filesystem.allow names {id}, but no workspace.filesystem entry has this ID."
+            ),
+        ));
     }
+    let state = real_or_missing(state)?;
+    for declared in declared_roots(raw, root, home, policy.enabled)? {
+        if !declared.search {
+            policy.no_search.push(declared.path.clone());
+        }
+        if declared.read_only {
+            policy.read_only.push(declared.path);
+        } else {
+            policy.read_write.push(declared.path);
+        }
+    }
+    if filesystem["tool_caches"] != false {
+        grant_tool_caches(&mut policy, home, &state, &|name| env::var_os(name));
+    }
+    if !policy.read_only.contains(&state) && !policy.read_write.contains(&state) {
+        policy.read_write.push(state.clone());
+    }
+    if !policy.no_search.contains(&state) {
+        policy.no_search.push(state);
+    }
+    Ok(policy)
+}
+
+/// One `workspace.filesystem` entry that applies on this host.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Declared {
+    pub id: String,
+    pub path: PathBuf,
+    pub read_only: bool,
+    pub search: bool,
+    pub description: Option<String>,
+    pub runtime_settings: Value,
+}
+
+/// The declared roots that mount on this host. With the jail on, only the
+/// roots that `jail.filesystem.allow` names apply.
+pub(crate) fn declared_roots(
+    raw: &Value,
+    root: &Path,
+    home: &Path,
+    jailed: bool,
+) -> io::Result<Vec<Declared>> {
+    let at = |pointer| raw.pointer(pointer).unwrap_or(&Value::Null);
+    let allow = at("/jail/filesystem/allow");
     let wsl = cfg!(target_os = "linux")
         && fs::read_to_string("/proc/version")
             .is_ok_and(|s| s.to_ascii_lowercase().contains("microsoft"));
-    let state = real_or_missing(state)?;
-    for entry in items(entries) {
+    let mut out = Vec::new();
+    for entry in items(at("/workspace/filesystem")) {
+        let id = entry.get("id").unwrap_or(&Value::Null);
         if !mounted(entry, root, home, wsl)
-            || policy.enabled && !strings(&filesystem["allow"]).any(|id| entry["id"] == id)
+            || jailed && !strings(allow).any(|allowed| id == allowed)
         {
             continue;
         }
-        let path = entry["path"].as_str().ok_or(io::ErrorKind::InvalidInput)?;
-        let path = real_or_missing(&expanded(path, root, home))?;
-        let access = entry["access"]
+        let field = |key| entry.get(key).unwrap_or(&Value::Null);
+        let path = field("path").as_str().ok_or(io::ErrorKind::InvalidInput)?;
+        let access = field("access")
             .as_str()
             .unwrap_or_default()
             .to_ascii_lowercase();
-        if entry["search"] == false {
-            policy.no_search.push(path.clone());
+        out.push(Declared {
+            id: id.as_str().unwrap_or_default().trim().to_owned(),
+            path: real_or_missing(&expanded(path, root, home))?,
+            read_only: matches!(access.as_str(), "read-only" | "readonly" | "ro"),
+            search: field("search") != false,
+            description: field("description")
+                .as_str()
+                .map(str::trim)
+                .filter(|d| !d.is_empty())
+                .map(str::to_owned),
+            runtime_settings: field("runtime_settings").clone(),
+        });
+    }
+    Ok(out)
+}
+
+/// The `Path` name of a declared root in a runtime: its `root_alias`, or
+/// `<directory>_path`. A root with search off has a name only from an alias.
+pub(crate) fn root_name(declared: &Declared, runtime: &str) -> Option<String> {
+    if let Some(alias) = declared
+        .runtime_settings
+        .get(runtime)
+        .and_then(|settings| settings.get("root_alias"))
+        .and_then(Value::as_str)
+    {
+        return vis_config::root_alias_valid(alias).then(|| alias.to_owned());
+    }
+    if !declared.search {
+        return None;
+    }
+    let stem = declared
+        .path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| declared.id.clone());
+    let chars: Vec<char> = stem.chars().collect();
+    let before = std::iter::once(None).chain(chars.iter().copied().map(Some));
+    let after = chars
+        .iter()
+        .copied()
+        .skip(1)
+        .map(Some)
+        .chain(std::iter::once(None));
+    let mut snake = String::new();
+    for ((c, before), after) in chars.iter().copied().zip(before).zip(after) {
+        // `fooBar` and `HTTPServer` split before the capital that starts a word.
+        if c.is_ascii_uppercase()
+            && (before.is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+                || before.is_some_and(|b| b.is_ascii_uppercase())
+                    && after.is_some_and(|a| a.is_ascii_lowercase()))
+        {
+            snake.push('_');
         }
-        if matches!(access.as_str(), "read-only" | "readonly" | "ro") {
+        snake.push(if c.is_ascii_alphanumeric() {
+            c.to_ascii_lowercase()
+        } else {
+            '_'
+        });
+    }
+    let words: Vec<&str> = snake.split('_').filter(|w| !w.is_empty()).collect();
+    if words.is_empty() {
+        return None;
+    }
+    let joined = words.join("_");
+    let prefix = if joined.starts_with(|c: char| c.is_ascii_digit()) {
+        "project_"
+    } else {
+        ""
+    };
+    let name = format!("{prefix}{joined}_path");
+    (name != "project_root_path").then_some(name)
+}
+
+/// The built-in cache roots that `policy` grants, for the session access view.
+pub(crate) fn builtin_roots(policy: &Policy, home: &Path) -> Vec<Value> {
+    tool_caches::candidates(home, tool_caches::Os::HOST, &|name| env::var_os(name))
+        .into_iter()
+        .filter_map(|cache| {
+            let path = real_or_missing(&cache.path).ok()?;
+            let mode = if policy.read_write.contains(&path) {
+                "read-write"
+            } else if policy.read_only.contains(&path) {
+                "read-only"
+            } else {
+                return None;
+            };
+            Some(serde_json::json!({"path":path,"mode":mode,"source":"built-in"}))
+        })
+        .collect()
+}
+
+/// Add each built-in cache root that exists. A declared root keeps its own
+/// access, and a deny rule that covers a cache removes its grant.
+fn grant_tool_caches(
+    policy: &mut Policy,
+    home: &Path,
+    state: &Path,
+    env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+) {
+    let Ok(home) = real_or_missing(home) else {
+        return;
+    };
+    for cache in tool_caches::candidates(&home, tool_caches::Os::HOST, env) {
+        let Ok(path) = real_or_missing(&cache.path) else {
+            continue;
+        };
+        let declared = policy
+            .read_write
+            .iter()
+            .chain(&policy.read_only)
+            .any(|root| path.starts_with(root));
+        let denied = policy
+            .deny_read
+            .iter()
+            .chain(&policy.deny_write)
+            .any(|rule| rule.covers(&path));
+        if declared
+            || denied
+            || !path.is_dir()
+            || !vis_policy::extension_grant_permitted(&path, &home, state)
+        {
+            continue;
+        }
+        policy.no_search.push(path.clone());
+        if cache.read_only {
             policy.read_only.push(path);
         } else {
             policy.read_write.push(path);
         }
     }
-    if !policy.read_only.contains(&state) && !policy.read_write.contains(&state) {
-        policy.read_write.push(state);
-    }
-    Ok(policy)
 }
 
 #[cfg(all(test, unix))]
@@ -351,7 +522,283 @@ mod tests {
             {"id":"notes","path":"/vis-notes"}
         ]}});
         let policy = policy(&raw, &root, &root, &root.join("vis-state")).unwrap();
-        assert_eq!(policy.no_search, [PathBuf::from("/vis-books")]);
+        assert_eq!(policy.no_search[0], PathBuf::from("/vis-books"));
         assert_eq!(policy.read_write[0], PathBuf::from("/vis-notes"));
+    }
+
+    fn temp_home(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("vis-policy-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("home")).unwrap();
+        fs::create_dir_all(dir.join("state")).unwrap();
+        fs::create_dir_all(dir.join("work")).unwrap();
+        dir
+    }
+
+    #[test]
+    fn the_state_directory_is_granted_and_skipped_by_default_search() {
+        let dir = temp_home("state");
+        let raw = serde_json::json!({"jail":{"enabled":true}});
+        let policy = policy(
+            &raw,
+            &dir.join("work"),
+            &dir.join("home"),
+            &dir.join("state"),
+        )
+        .unwrap();
+        assert!(policy.read_write.contains(&dir.join("state")));
+        assert!(!policy.default_search(&dir.join("state/sessions")));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_unknown_allow_id_names_the_id() {
+        let dir = temp_home("allow");
+        let raw = serde_json::json!({"jail":{"enabled":true,"filesystem":{"allow":["nope"]}}});
+        let error = policy(
+            &raw,
+            &dir.join("work"),
+            &dir.join("home"),
+            &dir.join("state"),
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("nope"), "{error}");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn tool_caches_are_granted_only_when_they_exist_and_are_not_denied() {
+        let dir = temp_home("caches");
+        let (home, state, work) = (dir.join("home"), dir.join("state"), dir.join("work"));
+        fs::create_dir_all(home.join(".npm")).unwrap();
+        fs::create_dir_all(home.join(".rustup")).unwrap();
+        fs::create_dir_all(dir.join("uv-cache")).unwrap();
+        let env_uv = dir.join("uv-cache");
+        let env = |name: &str| (name == "UV_CACHE_DIR").then(|| env_uv.clone().into_os_string());
+        let granted = |raw: serde_json::Value| {
+            let mut p = Policy {
+                deny_read: strings(&raw["deny_read"])
+                    .map(|t| resolve_rule(t, &work, &home).unwrap())
+                    .collect(),
+                deny_write: strings(&raw["deny_write"])
+                    .map(|t| resolve_rule(t, &work, &home).unwrap())
+                    .collect(),
+                ..Policy::default()
+            };
+            grant_tool_caches(&mut p, &home, &state, &env);
+            p
+        };
+        let p = granted(serde_json::json!({}));
+        assert!(p.read_write.contains(&home.join(".npm")));
+        assert!(
+            p.read_write.contains(&env_uv),
+            "UV_CACHE_DIR is a cache root"
+        );
+        assert!(p.read_only.contains(&home.join(".rustup")));
+        assert!(
+            !p.read_write.contains(&home.join(".cargo/registry")),
+            "absent root"
+        );
+        assert!(
+            !p.read_write.contains(&home.join(".cache/uv")),
+            "the override replaces it"
+        );
+        for root in [home.join(".npm"), env_uv.clone(), home.join(".rustup")] {
+            assert!(p.no_search.contains(&root));
+        }
+        let p = granted(serde_json::json!({"deny_read":["~/.npm"],"deny_write":["~/.rustup"]}));
+        assert!(!p.read_write.contains(&home.join(".npm")));
+        assert!(!p.read_only.contains(&home.join(".rustup")));
+        assert!(p.read_write.contains(&env_uv));
+
+        let raw = serde_json::json!({"jail":{"enabled":true}});
+        let on = policy(&raw, &work, &home, &state).unwrap();
+        assert!(on.read_write.contains(&home.join(".npm")));
+        assert!(builtin_roots(&on, &home).contains(
+            &serde_json::json!({"path":home.join(".npm"),"mode":"read-write","source":"built-in"})
+        ));
+        let raw = serde_json::json!({"jail":{"enabled":true,"filesystem":{"tool_caches":false}}});
+        let off = policy(&raw, &work, &home, &state).unwrap();
+        assert!(!off.read_write.contains(&home.join(".npm")));
+        assert!(!off.read_only.contains(&home.join(".rustup")));
+        let raw = serde_json::json!({
+            "workspace":{"filesystem":[{"id":"npm","path":"~/.npm","access":"read-only"}]},
+            "jail":{"enabled":true,"filesystem":{"allow":["npm"]}}});
+        let declared = policy(&raw, &work, &home, &state).unwrap();
+        assert!(declared.read_only.contains(&home.join(".npm")));
+        assert!(
+            !declared.read_write.contains(&home.join(".npm")),
+            "the declared access wins"
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn declared_roots_follow_when_optional_allow_and_name_rules() {
+        let dir = temp_home("declared");
+        let (home, work) = (dir.join("home"), dir.join("work"));
+        for sub in ["MyLibrary", "reference", "npm-cache", "2024-data", "marker"] {
+            fs::create_dir_all(home.join(sub)).unwrap();
+        }
+        let other_os = if cfg!(target_os = "macos") {
+            "linux"
+        } else {
+            "macos"
+        };
+        let this_os = if cfg!(target_os = "macos") {
+            "macos"
+        } else {
+            std::env::consts::OS
+        };
+        let raw = serde_json::json!({
+            "workspace":{"filesystem":[
+                {"id":"lib","path":"~/MyLibrary","description":"Shared code."},
+                {"id":"ref","path":"~/reference","access":"read-only",
+                 "runtime_settings":{"demo":{"root_alias":"reference_path"}}},
+                {"id":"npm","path":"~/npm-cache","search":false},
+                {"id":"data","path":"~/2024-data"},
+                {"id":"gated","path":"~/reference","when":{"exists":"~/no-marker"}},
+                {"id":"here","path":"~/marker","when":{"exists":"~/marker","os":[this_os]}},
+                {"id":"other","path":"~/marker","when":{"os":other_os}},
+                {"id":"maybe","path":"~/absent","optional":true},
+                {"id":"needed","path":"~/absent-too"},
+                {"id":"unlisted","path":"~/reference"}
+            ]},
+            "jail":{"filesystem":{"allow":["lib","ref","npm","data","gated","here","other","maybe","needed"]}}
+        });
+        let roots = declared_roots(&raw, &work, &home, true).unwrap();
+        let ids: Vec<_> = roots.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, ["lib", "ref", "npm", "data", "here", "needed"]);
+        let names: Vec<_> = roots.iter().map(|r| root_name(r, "demo")).collect();
+        assert_eq!(
+            names,
+            [
+                Some("my_library_path".into()),
+                Some("reference_path".into()),
+                None,
+                Some("project_2024_data_path".into()),
+                Some("marker_path".into()),
+                Some("absent_too_path".into()),
+            ]
+        );
+        assert_eq!(
+            root_name(&roots[1], "other-runtime"),
+            Some("reference_path".into())
+        );
+        assert!(roots[1].read_only && !roots[0].read_only);
+        assert_eq!(roots[0].description.as_deref(), Some("Shared code."));
+        let unjailed = declared_roots(&raw, &work, &home, false).unwrap();
+        assert!(unjailed.iter().any(|r| r.id == "unlisted"));
+        let mut alias_on_hidden = roots[2].clone();
+        alias_on_hidden.runtime_settings = serde_json::json!({"demo":{"root_alias":"npm_path"}});
+        assert_eq!(root_name(&alias_on_hidden, "demo"), Some("npm_path".into()));
+        alias_on_hidden.runtime_settings = serde_json::json!({"demo":{"root_alias":"Bad"}});
+        assert_eq!(root_name(&alias_on_hidden, "demo"), None);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Run `script` under the Seatbelt profile of `raw` and return its output.
+    #[cfg(target_os = "macos")]
+    fn jailed(raw: &serde_json::Value, dir: &Path, script: &str) -> String {
+        use std::io::Read as _;
+        let resources = std::env::var_os("VIS_JAIL_TEST_RESOURCES")
+            .map(PathBuf::from)
+            .expect("Set VIS_JAIL_TEST_RESOURCES to the pinned release resources.");
+        let (home, work, state) = (dir.join("home"), dir.join("work"), dir.join("state"));
+        let policy = policy(raw, &work, &home, &state).unwrap();
+        let profile = policy
+            .profile(std::slice::from_ref(&work), None, vis_policy::Egress::Off)
+            .unwrap();
+        let scratch = dir.join("jail");
+        fs::create_dir_all(&scratch).unwrap();
+        let jail = vis_jail_native::Jail::load(&resources, &scratch).unwrap();
+        let launcher = vis_jail_native::Launcher::new(
+            jail,
+            {
+                let profile = profile.clone();
+                move |_: &vis_guest_native::LaunchPurpose| Ok(profile.clone())
+            },
+            dir.to_owned(),
+            dir.to_owned(),
+        );
+        let mut command = std::process::Command::new("/bin/sh");
+        command
+            .current_dir(&work)
+            .env("HOME", &home)
+            .args(["-c", script]);
+        let mut pipe = launcher.spawn_pipe(command, &profile).unwrap();
+        pipe.child.wait().unwrap();
+        let mut out = Vec::new();
+        let mut chunk = [0; 4096];
+        loop {
+            match pipe.stdout.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => out.extend_from_slice(&chunk[..n]),
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(e) => panic!("{e}"),
+            }
+        }
+        String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    #[ignore = "needs the pinned macOS jail release resources"]
+    fn seatbelt_children_get_tool_caches_and_obey_access_and_deny_rules() {
+        let dir = temp_home("seatbelt");
+        let home = dir.join("home");
+        let work = dir.join("work");
+        fs::create_dir_all(home.join(".npm")).unwrap();
+        fs::create_dir_all(home.join("reference")).unwrap();
+        fs::write(home.join("reference/book.txt"), "book").unwrap();
+        fs::create_dir_all(work.join("deploy/production")).unwrap();
+        fs::write(work.join("deploy/production/app.cfg"), "cfg").unwrap();
+        fs::write(work.join(".env.local"), "SECRET=1").unwrap();
+        let script = r#"
+            try() { if ( eval "$1" ) >/dev/null 2>&1; then echo "$2=yes"; else echo "$2=no"; fi; }
+            try 'printf x > "$HOME/.npm/cache-file"' npm_write
+            try 'printf x > "$HOME/outside"' home_write
+            try 'cat "$HOME/reference/book.txt"' reference_read
+            try 'printf x > "$HOME/reference/new.txt"' reference_write
+            try 'cat .env.local' env_read
+            try 'cat deploy/production/app.cfg' production_read
+            try 'printf x > deploy/production/new.cfg' production_write
+            try 'printf x > ok.txt' workspace_write
+        "#;
+        let raw = serde_json::json!({
+            "workspace":{"filesystem":[
+                {"id":"reference","path":"~/reference","access":"read-only"}
+            ]},
+            "jail":{"enabled":true,"filesystem":{
+                "allow":["reference"],
+                "deny_read":["**/.env*"],
+                "deny_write":["deploy/production"]
+            }}
+        });
+        let out = jailed(&raw, &dir, script);
+        for line in [
+            "npm_write=yes",
+            "home_write=no",
+            "reference_read=yes",
+            "reference_write=no",
+            "env_read=no",
+            "production_read=yes",
+            "production_write=no",
+            "workspace_write=yes",
+        ] {
+            assert!(out.lines().any(|l| l == line), "{line}: {out}");
+        }
+        let mut off = raw.clone();
+        off["jail"]["filesystem"]["tool_caches"] = false.into();
+        let out = jailed(&off, &dir, script);
+        assert!(out.lines().any(|l| l == "npm_write=no"), "{out}");
+        let mut denied = raw.clone();
+        denied["jail"]["filesystem"]["deny_write"] = serde_json::json!(["~/.npm"]);
+        let out = jailed(&denied, &dir, script);
+        assert!(out.lines().any(|l| l == "npm_write=no"), "{out}");
+        fs::remove_dir_all(dir).unwrap();
     }
 }

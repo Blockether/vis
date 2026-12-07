@@ -57,7 +57,7 @@ Only that extension's jailed children get the paths. See [Toolchain grants](exte
 ## Filesystem access
 
 Jailed processes can write in the active workspace and temporary directories. To add a directory,
-such as a dependency cache, declare it in `workspace.filesystem` and add its ID to
+such as a sibling repository, declare it in `workspace.filesystem` and add its ID to
 `jail.filesystem.allow`:
 
 ```yaml
@@ -70,19 +70,20 @@ workspace:
     - id: reference
       path: ~/reference-data
       access: read-only
-    - id: m2
-      path: ~/.m2
+    - id: datasets
+      path: ~/datasets
       access: read-only
       search: false
 
 jail:
   enabled: true
   filesystem:
-    allow: [sibling, reference, m2]
+    allow: [sibling, reference, datasets]
 ```
 
 Use an absolute or home-relative path. An allowed root keeps its declared `access`. Jailed children
-cannot reach unlisted roots except for [runtime grants](#runtime-grants) and the Vis state directory.
+cannot reach unlisted roots except for [runtime grants](#runtime-grants), [tool caches](#tool-caches),
+and the Vis state directory.
 
 For a path that exists only on some hosts, use `when.os`, `when.exists`, or `optional: true`.
 You can leave its ID in `allow` when the entry does not apply. Unknown IDs are errors.
@@ -91,6 +92,34 @@ With `search: false`, `grep` skips the root by default but can still search it b
 Vis grants read and write access to its state directory and skips it in default searches.
 The directory is `~/.vis` unless you set `VIS_HOME`. With a separate `VIS_HOME`, Vis does not
 also grant access to `~/.vis`. Declare the state directory only to change its access.
+
+### Tool caches
+
+With the jail on, Vis grants the package and toolchain caches that exist on the host. A jailed
+build can then use the packages that it downloaded before. You do not declare these directories.
+
+| Tool | Directory | Override |
+| --- | --- | --- |
+| npm | `~/.npm`, or `%LOCALAPPDATA%\npm-cache` on Windows | `npm_config_cache` |
+| pnpm | `~/Library/pnpm/store`, `~/.local/share/pnpm/store`, or `%LOCALAPPDATA%\pnpm\store` | `npm_config_store_dir`, `PNPM_STORE_DIR` |
+| Yarn | The Yarn cache folder of the platform and `~/.yarn/berry/cache` | `YARN_CACHE_FOLDER` |
+| Bun | `~/.bun/install/cache` | `BUN_INSTALL_CACHE_DIR`, `BUN_INSTALL` |
+| Deno | `~/.deno` and the Deno cache folder of the platform | `DENO_DIR` |
+| uv | `~/.cache/uv`, or `%LOCALAPPDATA%\uv\cache` on Windows | `UV_CACHE_DIR` |
+| pip | The pip cache folder of the platform | `PIP_CACHE_DIR` |
+| Cargo | `~/.cargo/registry` and `~/.cargo/git` | `CARGO_HOME` |
+| rustup | `~/.rustup`, read-only | `RUSTUP_HOME` |
+| Go | `~/go/pkg/mod` | `GOMODCACHE`, `GOPATH` |
+| Maven | `~/.m2/repository` | |
+| Gradle | `~/.gradle/caches` | `GRADLE_USER_HOME` |
+
+The platform cache folder is `~/Library/Caches` on macOS, `XDG_CACHE_HOME` or `~/.cache` on
+Linux, and `%LOCALAPPDATA%` on Windows. Vis reads the overrides from the environment of the gateway.
+Each cache is read-write except `~/.rustup`, and default searches skip it.
+
+To remove one cache, cover it with `jail.filesystem.deny_read` or `jail.filesystem.deny_write`.
+To remove all of them, set `jail.filesystem.tool_caches: false`. A declared root keeps its own
+access when it contains a cache.
 
 ### Runtime grants
 

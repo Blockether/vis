@@ -15,9 +15,9 @@
     "branches": 462
   },
   "vis-config": {
-    "files": 8,
-    "loc": 2175,
-    "branches": 502
+    "files": 9,
+    "loc": 2458,
+    "branches": 543
   },
   "vis-contract": {
     "files": 4,
@@ -45,9 +45,9 @@
     "branches": 152
   },
   "vis-gateway": {
-    "files": 149,
-    "loc": 46982,
-    "branches": 9097
+    "files": 150,
+    "loc": 47456,
+    "branches": 9162
   },
   "vis-guest": {
     "files": 12,
@@ -81,8 +81,8 @@
   },
   "vis-jail-native": {
     "files": 13,
-    "loc": 3520,
-    "branches": 675
+    "loc": 3526,
+    "branches": 677
   },
   "vis-mcp-native": {
     "files": 7,
@@ -96,8 +96,8 @@
   },
   "vis-policy": {
     "files": 4,
-    "loc": 726,
-    "branches": 181
+    "loc": 732,
+    "branches": 183
   },
   "vis-providers": {
     "files": 21,

@@ -267,3 +267,126 @@ fn validates_open_runtime_settings_and_uses_the_distribution_default() {
         );
     }
 }
+
+#[test]
+fn notices_name_the_file_and_key_of_each_rejected_or_ignored_value() {
+    let (host, paths) = setup(&[
+        ("/home/.vis/config.yml", "jail: [broken\n"),
+        ("/home/.vis/config.yaml", "agent_name: Second\n"),
+        ("/home/.vis/vis.yml", "agent_name: Third\n"),
+        (
+            "/repo/vis.yml",
+            concat!(
+                "default_provider: team\n",
+                "bogus_top: 1\n",
+                "workspace:\n  filesystem:\n",
+                "    - {id: npm, path: ~/.npm, optionl: true}\n",
+                "    - {id: npm, path: /npm2}\n",
+                "    - {id: ref, path: /ref, runtime_settings: {demo: {root_alias: Reference}}}\n",
+                "jail:\n  filesytem: {allow: [npm]}\n  filesystem: {allow: [npm, missing]}\n",
+                "  network: {allowed_domain: [x.com], inbound_ports: [0]}\n",
+            ),
+        ),
+        (
+            "/repo/.vis/config.yml",
+            "grep:\n  include-gitignored-paths: true\n",
+        ),
+    ]);
+    let config = now(Config::read(host, paths, ConfigSources::default())).unwrap();
+    let notices = config.notices();
+    let has = |severity, file: &str, key: &str, part: &str| {
+        notices.iter().any(|n| {
+            n.severity == severity && n.file == file && n.key == key && n.message.contains(part)
+        })
+    };
+    use vis_config::Severity::{Error, Warning};
+    assert!(
+        has(Error, "/home/.vis/config.yml", "", "not valid YAML"),
+        "{notices:#?}"
+    );
+    assert!(has(
+        Warning,
+        "/home/.vis/vis.yml",
+        "",
+        "/home/.vis/config.yaml"
+    ));
+    assert!(has(Warning, "/repo/vis.yml", "default_provider", "ignores"));
+    assert!(has(Error, "/repo/vis.yml", "bogus_top", "Unknown field"));
+    assert!(has(
+        Error,
+        "/repo/vis.yml",
+        "workspace.filesystem[0].optionl",
+        "optional"
+    ));
+    assert!(has(Error, "/repo/vis.yml", "jail.filesytem", "filesystem"));
+    assert!(has(
+        Error,
+        "/repo/vis.yml",
+        "jail.network.allowed_domain",
+        "allowed_domains"
+    ));
+    assert!(has(
+        Error,
+        "/repo/vis.yml",
+        "jail.network.inbound_ports[0]",
+        "Minimum"
+    ));
+    assert!(has(
+        Error,
+        "/repo/vis.yml",
+        "workspace.filesystem[1].id",
+        "more than once"
+    ));
+    assert!(has(
+        Error,
+        "/repo/vis.yml",
+        "workspace.filesystem[2].runtime_settings.demo.root_alias",
+        "_path"
+    ));
+    assert!(has(
+        Error,
+        "/repo/vis.yml",
+        "jail.filesystem.allow[1]",
+        "missing"
+    ));
+    assert!(has(
+        Error,
+        "/repo/.vis/config.yml",
+        "grep.include-gitignored-paths",
+        "include_gitignored_paths"
+    ));
+    let text = vis_config::report(&notices);
+    assert!(text.starts_with("Invalid Vis configuration in /home/.vis/config.yml:\n\n  - "));
+    assert!(text.contains("Ignored Vis configuration in /home/.vis/vis.yml:"));
+    let (host, paths) = setup(&[(
+        "/repo/.vis/config.yml",
+        "workspace:\n  filesystem:\n    - {id: d, path: /d, draft: true}\n",
+    )]);
+    let config = now(Config::read(host, paths, ConfigSources::default())).unwrap();
+    assert_eq!(
+        config.notices(),
+        [vis_config::Notice {
+            severity: Warning,
+            file: "/repo/.vis/config.yml".into(),
+            key: "workspace.filesystem[0].draft".into(),
+            message: "Retired key. Vis ignores it.".into(),
+        }]
+    );
+}
+
+#[test]
+fn the_jail_keys_that_the_gateway_reads_are_in_the_schema() {
+    validate(&json!({"jail":{"mcp_stdio":true,"keychain":false,
+        "filesystem":{"tool_caches":false,"allow":[],"deny_read":[],"deny_write":[]}}}))
+    .unwrap();
+    assert!(validate(&json!({"jail":{"filesystem":{"tool_caches":"no"}}})).is_err());
+}
+
+#[test]
+fn the_repository_configuration_has_no_notices() {
+    let text =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../vis.yml")).unwrap();
+    let (host, paths) = setup(&[("/repo/vis.yml", &text)]);
+    let config = now(Config::read(host, paths, ConfigSources::default())).unwrap();
+    assert_eq!(config.notices(), []);
+}

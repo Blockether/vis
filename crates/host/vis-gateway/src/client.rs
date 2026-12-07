@@ -965,6 +965,14 @@ fn execute(
                 let health = endpoint.health()?;
                 (endpoint, health)
             } else {
+                let opt = Options::new(globals, args)?;
+                if let Some(refusal) = crate::config::refusal(
+                    &opt.home,
+                    Some(&env::current_dir()?),
+                    vis_config::ConfigSources::default(),
+                ) {
+                    return Ok(refusal);
+                }
                 Target::new(&Options::new(globals, args)?)?.start(globals)?
             };
             with_child(

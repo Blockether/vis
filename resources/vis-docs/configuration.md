@@ -174,8 +174,8 @@ The project is the directory where you start `vis-agent`. In `~/.vis`, use `conf
 `<project>/.vis`, use `config.yml` or `config.yaml`.
 
 Use `snake_case` keys. Most boolean keys start with `is_`, but `enabled` and `tls_strict` do not.
-Vis rejects unknown keys. If a file is invalid, Vis prints each invalid path and exits with status
-2:
+Vis rejects unknown keys. If a file is invalid, `vis-agent tui` and `vis-agent -p` print each
+invalid path and exit with status 2:
 
 ```text
 Invalid Vis configuration in /project/.vis/config.yml:
@@ -184,7 +184,9 @@ Invalid Vis configuration in /project/.vis/config.yml:
   - mcp.servers.docs.transport: value rejected by the transport contract
 ```
 
-Vis does not validate model names, so a wrong name fails at the provider.
+`vis-agent doctor` and the gateway log show the same lines. They also show each key that Vis
+ignores, such as a second global file or a router pair in a committed `vis.yml`. Vis does not
+validate model names, so a wrong name fails at the provider.
 
 For example, one `vis.yml` sets a prompt, a budget, and an environment variable:
 
@@ -654,8 +656,8 @@ on before running untrusted code. With `jail.enabled: true`, commands run under 
 bubblewrap on Linux and use the gateway's egress proxy. Vis returns an error on unsupported hosts.
 
 Declare directories in `workspace.filesystem` and allow them by ID in `jail.filesystem.allow`.
-The jail does not expose unlisted roots apart from [runtime grants](jail.md#runtime-grants) and
-the Vis state directory.
+The jail does not expose unlisted roots apart from [runtime grants](jail.md#runtime-grants),
+[tool caches](jail.md#tool-caches), and the Vis state directory.
 To exclude files from every grant, use `jail.filesystem.deny_read` or `jail.filesystem.deny_write`.
 Vis file tools honor these rules even with the jail off. Turn on the jail to apply them to child
 processes too. See [Deny specific files](jail.md#deny-specific-files).
@@ -689,9 +691,9 @@ workspace:
       runtime_settings:
         python:
           root_alias: reference_path
-    - id: npm
-      path: ~/.npm
-      description: Node build cache
+    - id: datasets
+      path: ~/datasets
+      description: Large test data
       search: false
     - id: cuda
       path: /usr/local/cuda
@@ -704,12 +706,13 @@ jail:
   enabled: true
   environment: declared          # or inherit
   filesystem:
-    allow: [sibling, reference, m2, cuda, scratch]
+    allow: [sibling, reference, datasets, cuda, scratch]
     deny_read:                   # patterns denied to every jailed reader
       - .env
       - "**/.env*"
     deny_write:
       - deploy/production
+    tool_caches: true            # default: grant ~/.npm, ~/.cargo/registry and other caches
   keychain: true                 # let gh/git credential helpers reach the OS keychain
   network:
     allowed_domains:

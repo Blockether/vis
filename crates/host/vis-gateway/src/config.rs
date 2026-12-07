@@ -98,6 +98,117 @@ impl ConfigFiles for NativeConfigFiles {
     }
 }
 
+/// The rejected and ignored values of the files that a session in `root` reads.
+pub(crate) async fn read_notices(
+    home: &Path,
+    root: Option<&Path>,
+    sources: vis_config::ConfigSources,
+) -> Vec<vis_config::Notice> {
+    let paths = ConfigPaths {
+        home: home.to_string_lossy().into_owned(),
+        root: root.map(|root| root.to_string_lossy().into_owned()),
+    };
+    vis_config::Config::read(
+        std::rc::Rc::new(NativeConfigFiles::default()),
+        paths,
+        sources,
+    )
+    .await
+    .map(|config| host_notices(&config))
+    .unwrap_or_default()
+}
+
+/// The session worker policy has no egress, inbound ports or keychain.
+const NO_NETWORK: &str = "Session commands on this gateway have no network, so this rule does not apply to them. /net-probe and extension proxies use it.";
+
+/// Keys that this gateway reads but does not apply to session commands.
+const UNAPPLIED: [(&str, Option<serde_json::Value>, &str); 8] = [
+    (
+        "/jail/enabled",
+        Some(serde_json::Value::Bool(false)),
+        "This gateway always runs the session worker and its commands in the OS jail. With false, a session cannot start. Remove the key.",
+    ),
+    ("/jail/network/allowed_domains", None, NO_NETWORK),
+    ("/jail/network/denied_domains", None, NO_NETWORK),
+    ("/jail/network/exclude_domains", None, NO_NETWORK),
+    ("/jail/network/allow_private", None, NO_NETWORK),
+    ("/jail/network/rules", None, NO_NETWORK),
+    (
+        "/jail/network/inbound_ports",
+        None,
+        "Session commands on this gateway cannot listen on an inbound port. Vis ignores this key.",
+    ),
+    (
+        "/jail/keychain",
+        Some(serde_json::Value::Bool(true)),
+        "Session commands on this gateway cannot reach the OS keychain. Vis ignores this key.",
+    ),
+];
+
+/// [`vis_config::Config::notices`] and the rules of this native host.
+pub(crate) fn host_notices(config: &vis_config::Config) -> Vec<vis_config::Notice> {
+    let mut out = config.notices();
+    let raw = config.raw();
+    for (pointer, only, message) in UNAPPLIED {
+        let Some(value) = raw.pointer(pointer).filter(|value| !value.is_null()) else {
+            continue;
+        };
+        if only.as_ref().is_some_and(|only| only != value) {
+            continue;
+        }
+        let keys: Vec<&str> = pointer.split('/').skip(1).collect();
+        out.push(vis_config::Notice {
+            severity: vis_config::Severity::Warning,
+            file: config
+                .provenance(&keys)
+                .and_then(|tier| config.source_file(tier))
+                .unwrap_or_default(),
+            key: keys.join("."),
+            message: message.into(),
+        });
+    }
+    out
+}
+
+/// [`read_notices`] for a command that has no async runtime.
+pub(crate) fn notices(
+    home: &Path,
+    root: Option<&Path>,
+    sources: vis_config::ConfigSources,
+) -> Vec<vis_config::Notice> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map(|rt| rt.block_on(read_notices(home, root, sources)))
+        .unwrap_or_default()
+}
+
+/// The documented refusal: exit status 2 and each invalid path. Warnings go
+/// to standard error, and the command continues.
+pub(crate) fn refusal(
+    home: &Path,
+    root: Option<&Path>,
+    sources: vis_config::ConfigSources,
+) -> Option<vis_cli::Output> {
+    let notices = notices(home, root, sources);
+    if notices.is_empty() {
+        return None;
+    }
+    let text = vis_config::report(&notices);
+    if notices
+        .iter()
+        .any(|n| n.severity == vis_config::Severity::Error)
+    {
+        return Some(vis_cli::Output {
+            code: 2,
+            stderr: text,
+            ..vis_cli::Output::default()
+        });
+    }
+    let _ = io::Write::write_all(&mut io::stderr(), text.as_bytes());
+    None
+}
+
 fn read(paths: &ConfigPaths) -> FileSet {
     read_cached(paths, read_files)
 }
@@ -307,6 +418,49 @@ fn write(paths: &ConfigPaths, expected: FileSet, edit: FileEdit) -> Result<(), C
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn host_notices_warn_about_jail_keys_that_this_gateway_does_not_apply() {
+        let files = std::rc::Rc::new(vis_config::MemoryConfigFiles::default());
+        files.values.borrow_mut().text.insert(
+            "/p/vis.yml".into(),
+            "jail:\n  enabled: false\n  keychain: true\n  network:\n    allowed_domains: [github.com]\n    allow_private: false\n    inbound_ports: [5273]\n".into(),
+        );
+        let config = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(vis_config::Config::read(
+                files,
+                ConfigPaths {
+                    home: "/h".into(),
+                    root: Some("/p".into()),
+                },
+                vis_config::ConfigSources::default(),
+            ))
+            .unwrap();
+        let rows: Vec<_> = host_notices(&config)
+            .into_iter()
+            .map(|n| (n.severity, n.file, n.key))
+            .collect();
+        let warning = |key: &str| {
+            (
+                vis_config::Severity::Warning,
+                "/p/vis.yml".to_owned(),
+                key.to_owned(),
+            )
+        };
+        assert_eq!(
+            rows,
+            [
+                warning("jail.enabled"),
+                warning("jail.network.allowed_domains"),
+                warning("jail.network.allow_private"),
+                warning("jail.network.inbound_ports"),
+                warning("jail.keychain"),
+            ]
+        );
+    }
+
     use super::*;
 
     #[cfg(unix)]

@@ -592,6 +592,10 @@
             "type": "string",
             "pattern": ".*\\S.*"
           }
+        },
+        "tool_caches": {
+          "type": "boolean",
+          "description": "Grant the built-in package and toolchain cache roots that exist on this host. Default true."
         }
       },
       "additionalProperties": false
@@ -764,6 +768,10 @@
         },
         "keychain": {
           "type": "boolean"
+        },
+        "mcp_stdio": {
+          "type": "boolean",
+          "description": "Only in the global configuration. true runs MCP stdio servers in the OS jail."
         }
       },
       "additionalProperties": false

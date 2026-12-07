@@ -46,6 +46,18 @@ pub(super) fn execute(globals: &Globals, args: &Arguments) -> io::Result<Output>
         schema,
         toggles: toggle_pairs(args.value("toggles"))?,
     };
+    if Endpoint::remote(globals)?.is_none()
+        && let Some(refusal) = crate::config::refusal(
+            &Options::new(globals, args)?.home,
+            Some(&env::current_dir()?),
+            vis_config::ConfigSources {
+                global: !args.flag("no-global"),
+                project: !args.flag("no-project"),
+            },
+        )
+    {
+        return Ok(refusal);
+    }
     let mut endpoint = attached(globals, args)?;
     let mut registration = json!({"kind":"cli-client"});
     if endpoint.local_pid.is_some() {

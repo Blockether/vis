@@ -177,6 +177,19 @@ fn text(value: &Value) -> String {
         .map_or_else(|| value.to_string(), str::to_owned)
 }
 
+/// One message for each configuration value that Vis rejects or ignores.
+pub(super) fn config(notices: &[vis_config::Notice]) -> Vec<Message> {
+    notices
+        .iter()
+        .map(|notice| match notice.severity {
+            vis_config::Severity::Error => vis(Level::Error, "config", notice.to_string())
+                .fix("Correct or remove the key. Vis does not apply an invalid value."),
+            vis_config::Severity::Warning => vis(Level::Warn, "config", notice.to_string())
+                .fix("Remove the key, or move it to a file where Vis reads it."),
+        })
+        .collect()
+}
+
 /// One message for each `workspace.filesystem` root that did not mount as written.
 pub(super) fn mounts(config: &Value, cwd: &Path, user: &Path) -> Vec<Message> {
     let os = host_os();
@@ -576,6 +589,43 @@ mod tests {
         assert_eq!(format_bytes(1229), "1.2 KB");
         assert_eq!(format_bytes(150 * 1024), "150 KB");
         assert_eq!(format_bytes(3 * 1024 * 1024 * 1024 / 2), "1.5 GB");
+    }
+
+    #[test]
+    fn config_notices_are_errors_or_warnings_that_name_file_and_key() {
+        let notices = [
+            vis_config::Notice {
+                severity: vis_config::Severity::Error,
+                file: "/p/vis.yml".into(),
+                key: "jail.filesytem".into(),
+                message: "Unknown field. Did you mean filesystem?".into(),
+            },
+            vis_config::Notice {
+                severity: vis_config::Severity::Warning,
+                file: "/p/vis.yml".into(),
+                key: "default_model".into(),
+                message: "Ignored.".into(),
+            },
+        ];
+        let rows: Vec<_> = config(&notices)
+            .into_iter()
+            .map(|m| (m.level, m.check, m.message))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (
+                    Level::Error,
+                    Some("config"),
+                    "/p/vis.yml: jail.filesytem: Unknown field. Did you mean filesystem?".into()
+                ),
+                (
+                    Level::Warn,
+                    Some("config"),
+                    "/p/vis.yml: default_model: Ignored.".into()
+                ),
+            ]
+        );
     }
 
     #[test]
