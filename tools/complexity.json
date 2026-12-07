@@ -1,8 +1,8 @@
 {
   "vis-agent": {
     "files": 21,
-    "loc": 5722,
-    "branches": 1201
+    "loc": 5762,
+    "branches": 1206
   },
   "vis-cli": {
     "files": 4,
@@ -46,7 +46,7 @@
   },
   "vis-gateway": {
     "files": 152,
-    "loc": 48275,
+    "loc": 48289,
     "branches": 9252
   },
   "vis-guest": {
