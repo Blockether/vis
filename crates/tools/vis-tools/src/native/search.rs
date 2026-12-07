@@ -1,8 +1,8 @@
+use super::ignores::{Ignores, global_excludes, is_git_folder};
 use crate::{
     Access, Caller, Candidate, Candidates, Clock, Entry, Error, Files, GrepSpec, Listing,
     PathGrant, Policy, Search, WalkOptions,
 };
-use ignore::gitignore::{Gitignore, GitignoreBuilder};
 #[cfg(unix)]
 use rustix::{
     fs::{self, AtFlags, Dir, FileType},
@@ -58,6 +58,7 @@ pub struct NativeSearch<'a> {
     policy: &'a dyn Policy,
     files: &'a dyn Files,
     clock: &'a dyn Clock,
+    global: Option<PathBuf>,
 }
 
 impl fmt::Debug for NativeSearch<'_> {
@@ -80,7 +81,14 @@ impl<'a> NativeSearch<'a> {
             policy,
             files,
             clock,
+            global: global_excludes(),
         }
+    }
+
+    /// Use this global excludes file in place of the one in the Git configuration.
+    pub fn with_global_excludes(mut self, path: Option<PathBuf>) -> Self {
+        self.global = path;
+        self
     }
 
     fn display(&self, path: &Path) -> String {
@@ -98,42 +106,21 @@ impl<'a> NativeSearch<'a> {
             .is_ok_and(|grant| grant.path == path)
     }
 
-    fn ignore_at(&self, caller: &Caller, directory: &Path, file: &str) -> Option<Gitignore> {
-        let requested = directory.join(file);
+    fn read_rules(&self, caller: &Caller, path: &Path) -> Option<Vec<u8>> {
         let grant = self
             .policy
-            .path(caller, Access::Read, requested.to_str()?)
+            .path(caller, Access::Read, path.to_str()?)
             .ok()?;
-        let bytes = self.files.read(caller, &grant, 1024 * 1024).ok()?;
-        if bytes.len() > 1024 * 1024 {
-            return None;
-        }
-        let text = std::str::from_utf8(&bytes).ok()?;
-        let mut builder = GitignoreBuilder::new(directory);
-        for row in text.lines() {
-            let _ = builder.add_line(None, row);
-        }
-        builder.build().ok()
+        self.files.read(caller, &grant, 1024 * 1024).ok()
     }
 
-    fn rules(&self, caller: &Caller, directory: &Path) -> Vec<Gitignore> {
-        [".git/info/exclude", ".gitignore", ".ignore", ".rgignore"]
-            .iter()
-            .filter_map(|file| self.ignore_at(caller, directory, file))
-            .collect()
-    }
-
-    fn ancestor_rules(&self, caller: &Caller, directory: &Path) -> Vec<Gitignore> {
-        let mut ancestors: Vec<_> = directory
-            .ancestors()
-            .skip(1)
-            .take_while(|path| path.starts_with(&self.workspace))
-            .collect();
-        ancestors.reverse();
-        ancestors
-            .into_iter()
-            .flat_map(|path| self.rules(caller, path))
-            .collect()
+    fn ignores(&self, caller: &Caller, directory: &Path) -> Ignores {
+        Ignores::new(
+            self.global.as_deref(),
+            &self.workspace,
+            directory,
+            &|path| self.read_rules(caller, path),
+        )
     }
 
     #[cfg(unix)]
@@ -224,7 +211,7 @@ impl Walk<'_, '_> {
         &mut self,
         root: &Path,
         depth: usize,
-        rules: &mut Vec<Gitignore>,
+        rules: &mut Ignores,
     ) -> Result<Vec<Entry>, WalkError> {
         let collect = self.deadline.is_some();
         if self
@@ -239,10 +226,12 @@ impl Walk<'_, '_> {
         if depth == 0 {
             return Ok(entries);
         }
-        let prior = rules.len();
-        if !self.ignored {
-            rules.extend(self.search.rules(self.caller, root));
-        }
+        let (search, caller) = (self.search, self.caller);
+        let mark = if self.ignored {
+            None
+        } else {
+            Some(rules.push(root, &|path| search.read_rules(caller, path)))
+        };
         for (path, directory, size) in items {
             if self
                 .deadline
@@ -254,17 +243,10 @@ impl Walk<'_, '_> {
             let Some(name) = path.file_name().and_then(OsStr::to_str) else {
                 continue;
             };
-            if !self.hidden && name.starts_with('.') {
+            if !self.hidden && name.starts_with('.') || is_git_folder(name.as_ref()) {
                 continue;
             }
-            if !self.ignored
-                && rules
-                    .iter()
-                    .rev()
-                    .map(|rule| rule.matched(&path, directory))
-                    .find(|m| !m.is_none())
-                    .is_some_and(|m| m.is_ignore())
-            {
+            if !self.ignored && rules.is_ignored(&path, directory) {
                 continue;
             }
             let Some(raw) = path.to_str() else {
@@ -319,7 +301,9 @@ impl Walk<'_, '_> {
                 break;
             }
         }
-        rules.truncate(prior);
+        if let Some(mark) = mark {
+            rules.truncate(mark);
+        }
         Ok(entries)
     }
 }
@@ -377,9 +361,9 @@ impl Search for NativeSearch<'_> {
             partial: false,
         };
         let mut rules = if options.ignored {
-            Vec::new()
+            Ignores::default()
         } else {
-            self.ancestor_rules(caller, path)
+            self.ignores(caller, path)
         };
         let entries = walk
             .walk(path, options.depth, &mut rules)
@@ -414,9 +398,9 @@ impl Search for NativeSearch<'_> {
             }
             let path = Path::new(&root.path);
             let mut rules = if opts.ignored {
-                Vec::new()
+                Ignores::default()
             } else {
-                self.ancestor_rules(caller, path)
+                self.ignores(caller, path)
             };
             match walk.walk(path, usize::MAX, &mut rules) {
                 Err(e)

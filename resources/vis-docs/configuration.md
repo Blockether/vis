@@ -1372,7 +1372,9 @@ migrate sessions from `vis.db`. It rejects `store.db` if the schema version is i
 
 ## Grep
 
-Search honors `.gitignore`. To include a path that Git ignores, such as a directory of vendored
+Search, `ls`, and the `@` file list skip each path that Git ignores. Vis reads `.gitignore`,
+`.ignore`, and `.rgignore` in each folder, `.git/info/exclude`, and the global `core.excludesFile`.
+A path that you give by name still works. To include a path that Git ignores, such as a directory of vendored
 repositories, add it to `include_gitignored_paths`:
 
 ```yaml

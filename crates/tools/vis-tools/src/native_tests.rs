@@ -282,3 +282,168 @@ fn native_shell_reaps_exits_and_enforces_deadlines_without_waiters() {
     assert_eq!(timer["snapshot"]["timeout_secs"], 1);
     tools.close();
 }
+
+fn walked(
+    search: &NativeSearch<'_>,
+    policy: &Scratch,
+    root: &Path,
+    hidden: bool,
+    ignored: bool,
+) -> Vec<String> {
+    let client = caller("native");
+    let grant = policy
+        .path(&client, Access::Search, root.to_str().unwrap())
+        .unwrap();
+    let spec = GrepSpec {
+        terms: vec!["needle".into()],
+        regex: false,
+        files_only: true,
+        hidden,
+        ignored,
+        limit: 100,
+        offset: 0,
+        before: 0,
+        after: 0,
+        deadline_ms: u64::MAX,
+    };
+    let mut found: Vec<_> = search
+        .candidates(&client, &[grant], &spec)
+        .unwrap()
+        .content
+        .into_iter()
+        .map(|c| c.display)
+        .collect();
+    found.sort();
+    found
+}
+
+fn listed(entries: &[Entry], out: &mut Vec<String>, base: &Path) {
+    for entry in entries {
+        if !entry.directory {
+            let path = Path::new(&entry.path);
+            out.push(
+                path.strip_prefix(base)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+        }
+        listed(entry.children.as_deref().unwrap_or_default(), out, base);
+    }
+}
+
+#[test]
+fn native_walks_follow_git_ignore_rules() {
+    let root = Scratch::new();
+    let fixture = vis_testkit::IgnoreFixture::write(&root.0).unwrap();
+    let repo = root.0.join("repo");
+    let id = Ids::default();
+    let clock = Time(Instant::now());
+    let files = NativeFiles::new(&root, &id);
+    let search = NativeSearch::new(repo.clone(), &root, &files, &clock)
+        .with_global_excludes(Some(fixture.global.clone()));
+    let visible: Vec<String> = vis_testkit::IgnoreFixture::VISIBLE
+        .iter()
+        .map(|s| (*s).into())
+        .collect();
+    assert_eq!(walked(&search, &root, &repo, false, false), visible);
+
+    // Hidden files show, but never the `.git` folder.
+    let hidden = walked(&search, &root, &repo, true, false);
+    let mut expected = visible.clone();
+    expected.extend([".gitignore".into(), "src/.gitignore".into()]);
+    expected.sort();
+    assert_eq!(hidden, expected);
+
+    // `is_ignored` includes each ignored file.
+    let all = walked(&search, &root, &repo, false, true);
+    for name in vis_testkit::IgnoreFixture::IGNORED {
+        assert!(all.iter().any(|p| p == name), "{name} in {all:?}");
+    }
+
+    // Without the global file, only its rule stops.
+    let local = NativeSearch::new(repo.clone(), &root, &files, &clock).with_global_excludes(None);
+    assert!(walked(&local, &root, &repo, false, false).contains(&"notes.bak".to_owned()));
+
+    // `ls` uses the same rules.
+    let client = caller("native");
+    let grant = root
+        .path(&client, Access::List, repo.to_str().unwrap())
+        .unwrap();
+    let options = WalkOptions {
+        depth: 10,
+        hidden: false,
+        ignored: false,
+    };
+    let listing = search.list(&client, &grant, &options).unwrap();
+    let mut names = Vec::new();
+    listed(&listing.entries, &mut names, &repo);
+    names.sort();
+    assert_eq!(names, visible);
+
+    // An explicit ignored folder or file still works.
+    let build = repo.join("build");
+    let grant = root
+        .path(&client, Access::List, build.to_str().unwrap())
+        .unwrap();
+    let listing = search.list(&client, &grant, &options).unwrap();
+    assert_eq!(listing.entries.len(), 1, "{listing:?}");
+    assert_eq!(
+        walked(&search, &root, &repo.join("app.log"), false, false),
+        ["app.log"]
+    );
+
+    // The rules of the repository apply when the walk starts in a subfolder.
+    assert_eq!(
+        walked(&search, &root, &repo.join("src"), false, false),
+        ["src/debug.log", "src/main.rs", "src/wanted.tmp"]
+    );
+
+    // The grep tool shows only matches in files that Git does not ignore.
+    let mut tools = Tools::new(&files, &root, &id).with_search(&search, &clock);
+    let value = call(
+        &mut tools,
+        &client,
+        "grep",
+        json!([{"query":["needle"],"paths":[repo.to_str().unwrap()]}]),
+        Value::Null,
+    );
+    let text = value["__vis_page__"]["text"].as_str().unwrap();
+    for name in vis_testkit::IgnoreFixture::VISIBLE {
+        assert!(text.contains(name), "{name}: {text}");
+    }
+    for name in [
+        "app.log",
+        "secret.txt",
+        "notes.bak",
+        "a.tmp",
+        "made.rs",
+        "out.rs",
+        "lib.rs",
+    ] {
+        assert!(!text.contains(name), "{name}: {text}");
+    }
+}
+
+#[test]
+fn ignore_rules_read_the_exclude_file_of_a_linked_worktree() {
+    let root = Scratch::new();
+    let common = root.0.join("main/.git");
+    fs::create_dir_all(common.join("info")).unwrap();
+    fs::create_dir_all(common.join("worktrees/tree")).unwrap();
+    fs::write(common.join("info/exclude"), "local.txt\n").unwrap();
+    fs::write(common.join("worktrees/tree/commondir"), "../..\n").unwrap();
+    let tree = root.0.join("tree");
+    fs::create_dir_all(&tree).unwrap();
+    fs::write(
+        tree.join(".git"),
+        format!("gitdir: {}\n", common.join("worktrees/tree").display()),
+    )
+    .unwrap();
+    let read = |path: &Path| fs::read(path).ok();
+    let mut rules = native::Ignores::new(None, &tree, &tree, &read);
+    rules.push(&tree, &read);
+    assert!(rules.is_ignored(&tree.join("local.txt"), false));
+    assert!(rules.is_ignored(&tree.join(".git"), false));
+    assert!(!rules.is_ignored(&tree.join("other.txt"), false));
+}

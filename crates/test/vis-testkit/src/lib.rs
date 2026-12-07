@@ -233,3 +233,52 @@ mod tests {
         );
     }
 }
+
+/// A Git repository with nested ignore files, `!` rules, folder rules, an
+/// `info/exclude` file and a global excludes file.
+#[derive(Debug)]
+pub struct IgnoreFixture {
+    /// The global excludes file, outside the repository.
+    pub global: std::path::PathBuf,
+}
+
+impl IgnoreFixture {
+    /// Files that a walk must show, relative to the repository root.
+    pub const VISIBLE: &[&str] = &["keep.log", "src/debug.log", "src/main.rs", "src/wanted.tmp"];
+    /// Files that a walk must skip, relative to the repository root.
+    pub const IGNORED: &[&str] = &[
+        "app.log",
+        "build/out.rs",
+        "notes.bak",
+        "secret.txt",
+        "src/a.tmp",
+        "src/gen/made.rs",
+        "vendor/lib.rs",
+        "vendor/keep.log",
+    ];
+
+    /// Write the repository at `root/repo` and the global file at `root/global-ignore`.
+    /// Each file holds the word `needle`.
+    pub fn write(root: &Path) -> std::io::Result<Self> {
+        let repo = root.join("repo");
+        let files: &[(&str, &str)] = &[
+            (".git/HEAD", "ref: refs/heads/main\n"),
+            (".git/info/exclude", "secret.txt\n"),
+            (".gitignore", "*.log\n!keep.log\n/build/\nvendor/\n"),
+            ("src/.gitignore", "gen/\n*.tmp\n!wanted.tmp\n!debug.log\n"),
+        ];
+        for (name, text) in files {
+            let path = repo.join(name);
+            fs::create_dir_all(path.parent().unwrap_or(&repo))?;
+            fs::write(path, text)?;
+        }
+        for name in Self::VISIBLE.iter().chain(Self::IGNORED) {
+            let path = repo.join(name);
+            fs::create_dir_all(path.parent().unwrap_or(&repo))?;
+            fs::write(path, "needle\n")?;
+        }
+        let global = root.join("global-ignore");
+        fs::write(&global, "*.bak\n")?;
+        Ok(Self { global })
+    }
+}
