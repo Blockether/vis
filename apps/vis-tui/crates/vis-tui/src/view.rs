@@ -634,7 +634,6 @@ pub fn draw(
         footer: Footer {
             provider,
             model: model_text("model"),
-            cycle: model_row.and_then(|row| serde_json::from_value(row["cycle"].clone()).ok()),
             reasoning: supports("reasoning", true).then(|| {
                 setting_text("reasoning_effort")
                     .or_else(|| setting_text("reasoning_level"))

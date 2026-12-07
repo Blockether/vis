@@ -1,10 +1,10 @@
 # Apply the scoped settings and check the footer after each reply.
 wait-text "Scratch pad" 120000
-wait-text "cycle 1/2 C-x m m" 15000
+wait-text "claude-opus-5 · fixture-claude" 15000
 wait-idle 500
 keys C-x m m
 release 1
-wait-text "cycle 2/2 C-x m m" 15000
+wait-text "claude-sonnet-5 · fixture-claude" 15000
 wait-idle 500
 keys C-x m r
 wait-text "reasoning: deep" 15000

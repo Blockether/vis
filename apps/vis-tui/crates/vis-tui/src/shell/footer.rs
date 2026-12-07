@@ -75,29 +75,55 @@ enum Lane {
 }
 const LANES: [Lane; 3] = [Lane::Left, Lane::Center, Lane::Right];
 
+/// Drop order when a row is too narrow. `fit` takes away the span with the
+/// highest rank first. A span with a `fallback` changes to the fallback
+/// instead. When all spans have the same rank, `fit` cuts the longest label
+/// with "…".
+///
+/// Model row, first to go:
+/// 1. `Extra`: verbosity, thinking summary.
+/// 2. `Detail`: the provider name in the model chip. The chip keeps the model.
+/// 3. `State`: the git state.
+/// 4. `Setting`: reasoning, Codex speed, background tasks.
+/// 5. `Name`: the model name. It is cut, not dropped.
+///
+/// Limits row, first to go: the `C-x m` hint (`Extra`), the cost (`State`),
+/// the token counts, the Apps marker and the second limit (`Setting`). The
+/// first limit and the goal (`Name`) stay.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Rank {
+    Name,
+    Setting,
+    State,
+    Detail,
+    Extra,
+}
+
 #[derive(Clone, Debug)]
 struct Span {
     label: String,
     fg: &'static str,
-    priority: u8,
+    rank: Rank,
     lane: Lane,
     action: Option<Action>,
     bold: bool,
     join_left: bool,
     join_right: bool,
+    fallback: Option<Box<Span>>,
 }
 
 impl Span {
-    fn new(label: impl Into<String>, lane: Lane, priority: u8) -> Self {
+    fn new(label: impl Into<String>, lane: Lane, rank: Rank) -> Self {
         Self {
             label: label.into(),
             fg: "footer-fg",
-            priority,
+            rank,
             lane,
             action: None,
             bold: false,
             join_left: false,
             join_right: false,
+            fallback: None,
         }
     }
     fn ink(mut self, fg: &'static str, bold: bool) -> Self {
@@ -113,91 +139,42 @@ impl Span {
         self.join_left = true;
         self
     }
+    fn or(mut self, fallback: Span) -> Self {
+        self.fallback = Some(Box::new(fallback));
+        self
+    }
+    /// A chip has one blank cell of padding on each side of its text.
+    fn is_chip(&self) -> bool {
+        self.action
+            .as_ref()
+            .is_some_and(|action| !matches!(action, Action::Background))
+    }
 }
 
-fn model(s: &Footer, chord: &impl Fn(&str) -> String) -> Option<Span> {
+fn model(s: &Footer) -> Option<Span> {
     let model = format::display_model_name(s.model.as_deref()?)?;
-    let display = match &s.provider {
-        Some(p) => format!("{p}/{model}"),
-        None => model,
-    };
-    let position = s
-        .cycle
-        .map(|[n, total]| format!("{n}/{total} "))
-        .unwrap_or_default();
-    Some(
-        Span::new(
-            format!(
-                " {display} ({}) (cycle {position}{}) ",
-                chord("pick-model"),
-                chord("cycle-model")
-            ),
-            Lane::Left,
-            2,
-        )
-        .chip(Action::Model),
-    )
+    let short = Span::new(format!(" {model} "), Lane::Left, Rank::Name).chip(Action::Model);
+    Some(match &s.provider {
+        Some(provider) => Span::new(format!(" {model} · {provider} "), Lane::Left, Rank::Detail)
+            .chip(Action::Model)
+            .or(short),
+        None => short,
+    })
 }
 
-fn model_row(s: &Footer, model_only: bool, keymap: &Keymap) -> Vec<Span> {
-    let chord = |verb: &str| keymap.chord(verb).unwrap_or_default();
-    let mut spans: Vec<_> = model(s, &chord).into_iter().collect();
+fn model_row(s: &Footer, model_only: bool) -> Vec<Span> {
+    let mut spans: Vec<_> = model(s).into_iter().collect();
     if model_only {
         return spans;
     }
-    if s.background_tasks > 0 {
-        spans.push(
-            Span::new(
-                format!(
-                    "■ {} background ({})",
-                    s.background_tasks,
-                    chord("background-tasks")
-                ),
-                Lane::Right,
-                2,
-            )
-            .ink("footer-fg-strong", true)
-            .chip(Action::Background),
-        );
-    }
-    spans.push(if s.git_pending {
-        Span::new(" git …", Lane::Right, 2).ink("footer-fg-muted", false)
-    } else {
-        git_span(s.git.as_ref())
-    });
     if let Some(reasoning) = &s.reasoning {
         spans.push(
             Span::new(
-                format!(" reasoning: {reasoning} ({}) ", chord("pick-reasoning")),
+                format!(" reasoning: {reasoning} "),
                 Lane::Left,
-                3,
+                Rank::Setting,
             )
             .chip(Action::Reasoning),
-        );
-    }
-    if let Some(verbosity) = &s.verbosity {
-        spans.push(
-            Span::new(format!("verbosity: {verbosity}"), Lane::Left, 3)
-                .ink("footer-fg-muted", false),
-        );
-        spans.push(
-            Span::new(format!("({})", chord("cycle-verbosity")), Lane::Left, 5)
-                .ink("footer-fg-muted", false)
-                .joined(),
-        );
-    }
-    if let Some(summary) = s.thinking_summary {
-        let summary = if summary { "summarized" } else { "omitted" };
-        spans.push(
-            Span::new(
-                format!(
-                    " thinking: {summary} ({}) ",
-                    chord("toggle-thinking-summary")
-                ),
-                Lane::Left,
-                3,
-            )
-            .chip(Action::ThinkingSummary),
         );
     }
     if let Some(speed) = s
@@ -207,22 +184,49 @@ fn model_row(s: &Footer, model_only: bool, keymap: &Keymap) -> Vec<Span> {
         && s.provider.as_deref() == Some("openai-codex")
     {
         spans.push(
-            Span::new(format!("speed: {speed}"), Lane::Left, 2).ink("footer-fg-strong", true),
-        );
-        spans.push(
-            Span::new(format!("({})", chord("cycle-codex-speed")), Lane::Left, 5)
-                .ink("footer-fg-muted", false)
-                .joined(),
+            Span::new(format!("speed: {speed}"), Lane::Left, Rank::Setting)
+                .ink("footer-fg-strong", true),
         );
     }
+    if let Some(verbosity) = &s.verbosity {
+        spans.push(
+            Span::new(format!("verbosity: {verbosity}"), Lane::Left, Rank::Extra)
+                .ink("footer-fg-muted", false),
+        );
+    }
+    if let Some(summary) = s.thinking_summary {
+        let summary = if summary { "summarized" } else { "omitted" };
+        spans.push(
+            Span::new(format!(" thinking: {summary} "), Lane::Left, Rank::Extra)
+                .chip(Action::ThinkingSummary),
+        );
+    }
+    if s.background_tasks > 0 {
+        spans.push(
+            Span::new(
+                format!("■ {} background", s.background_tasks),
+                Lane::Right,
+                Rank::Setting,
+            )
+            .ink("footer-fg-strong", true)
+            .chip(Action::Background),
+        );
+    }
+    spans.push(if s.git_pending {
+        Span::new("git …", Lane::Right, Rank::State).ink("footer-fg-muted", false)
+    } else {
+        git_span(s.git.as_ref())
+    });
     spans
 }
 
 fn git_span(git: Option<&Git>) -> Span {
     let Some(git) = git.filter(|g| g.is_workspace) else {
-        return Span::new("No git", Lane::Right, 2).ink("footer-error-fg", true);
+        return Span::new("No git", Lane::Right, Rank::State).ink("footer-error-fg", true);
     };
-    let mut bits = String::new();
+    let repo = git.repo.as_deref().unwrap_or("?");
+    let branch = git.branch.as_deref().unwrap_or("?");
+    let mut label = format!("~/{repo} {branch}");
     for (n, prefix) in [
         (git.modified, '~'),
         (git.created, '+'),
@@ -231,16 +235,13 @@ fn git_span(git: Option<&Git>) -> Span {
         (git.behind, '↓'),
     ] {
         if n > 0 {
-            bits.push_str(&format!(" {prefix}{n}"));
+            label.push_str(&format!(" {prefix}{n}"));
         }
     }
     if git.is_upstream == Some(false) {
-        bits.push_str(" —");
+        label.push_str(" —");
     }
-    let repo = git.repo.as_deref().unwrap_or("?");
-    let branch = git.branch.as_deref().unwrap_or("?");
-    Span::new(format!(" git ~/{repo} ({branch}{bits})"), Lane::Right, 2)
-        .ink("footer-fg-strong", true)
+    Span::new(label, Lane::Right, Rank::State).ink("footer-fg-strong", true)
 }
 
 static GOAL_STATUSES: LazyLock<Value> = LazyLock::new(|| {
@@ -354,7 +355,7 @@ fn reported_limits(s: &Footer, now: u64) -> Vec<Span> {
                 .filter_map(|row| legacy_quota(row).map(|quota| (row, quota)))
                 .collect();
             if !legacy.is_empty() {
-                let mut start = Span::new("Limits:", Lane::Left, 1);
+                let mut start = Span::new("Limits:", Lane::Left, Rank::Name);
                 start.join_right = true;
                 let mut spans = vec![start];
                 let has_quota = legacy.iter().any(|(_, (_, number))| *number);
@@ -369,9 +370,9 @@ fn reported_limits(s: &Footer, now: u64) -> Vec<Span> {
                         label,
                         Lane::Left,
                         if number || (!has_quota && i == 0) {
-                            1
+                            Rank::Name
                         } else {
-                            2
+                            Rank::Setting
                         },
                     ));
                 }
@@ -417,7 +418,7 @@ fn reported_limits(s: &Footer, now: u64) -> Vec<Span> {
                     None => format!("Limits: {label} "),
                 },
                 Lane::Left,
-                1,
+                Rank::Name,
             )];
         }
     }
@@ -430,16 +431,16 @@ fn reported_limits(s: &Footer, now: u64) -> Vec<Span> {
         Some(report) if report["status"] == "unauthenticated" => "Limits: sign in required ".into(),
         _ => "Limits ".into(),
     };
-    vec![Span::new(label, Lane::Left, 1)]
+    vec![Span::new(label, Lane::Left, Rank::Name)]
 }
 
-fn limits_row(s: &Footer, now: u64) -> Vec<Span> {
+fn limits_row(s: &Footer, now: u64, keymap: &Keymap) -> Vec<Span> {
     let mut spans = reported_limits(s, now);
     if let Some(apps) = &s.apps_marker {
-        spans.push(Span::new(apps, Lane::Right, 2).ink("footer-fg-muted", false));
+        spans.push(Span::new(apps, Lane::Right, Rank::Setting).ink("footer-fg-muted", false));
     }
     if let Some(label) = s.goal.as_ref().and_then(|g| goal_label(g, now)) {
-        spans.push(Span::new(label, Lane::Left, 1).joined());
+        spans.push(Span::new(label, Lane::Left, Rank::Name).joined());
     }
     let Usage {
         input,
@@ -457,17 +458,33 @@ fn limits_row(s: &Footer, now: u64) -> Vec<Span> {
         } else {
             tokens
         };
-        spans.push(Span::new(label, Lane::Right, 2).ink("footer-fg-muted", false));
+        spans.push(Span::new(label, Lane::Right, Rank::Setting).ink("footer-fg-muted", false));
     }
     if let Some(cost) = format::meta_cost(cost) {
-        spans.push(Span::new(cost, Lane::Right, 3).ink("footer-fg-muted", false));
+        spans.push(Span::new(cost, Lane::Right, Rank::State).ink("footer-fg-muted", false));
+    }
+    if let Some(chord) = keymap.group_chord("model") {
+        spans.push(
+            Span::new(format!("{chord}  model menu"), Lane::Right, Rank::Extra)
+                .ink("footer-fg-muted", false),
+        );
     }
     spans
 }
 
+/// A chip pads its own side of the separator, so the separator gives up one
+/// blank cell on that side.
 fn separator<'a>(previous: &Span, next: &Span, sep: &'a str) -> &'a str {
-    if next.join_left || previous.join_right {
-        " "
+    if next.join_left || previous.join_right || (previous.is_chip() && next.is_chip()) {
+        return " ";
+    }
+    let sep = if previous.is_chip() {
+        sep.strip_prefix(' ').unwrap_or(sep)
+    } else {
+        sep
+    };
+    if next.is_chip() {
+        sep.strip_suffix(' ').unwrap_or(sep)
     } else {
         sep
     }
@@ -483,10 +500,27 @@ fn span_width<'a>(items: impl Iterator<Item = &'a Span>, sep: &str) -> usize {
     total
 }
 
+/// The first and last cells of the row stay blank. A chip starts in the
+/// second cell, so its text lines up with the transcript in the third cell.
+/// Plain text also starts in the third cell. The right lane ends in the
+/// second to last cell, the column of the transcript scrollbar.
+fn left_start(items: &[&Span], left_aligned: bool) -> usize {
+    if !left_aligned && items.first().is_some_and(|span| span.is_chip()) {
+        1
+    } else {
+        2
+    }
+}
+
 fn total_width(items: &[Span], sep: &str) -> usize {
     let lanes = LANES.map(|lane| span_width(items.iter().filter(|span| span.lane == lane), sep));
     let gap_count = lanes.iter().filter(|w| **w > 0).count().saturating_sub(1);
-    2 + gap_count * 2 + lanes.iter().sum::<usize>()
+    let first: Vec<_> = items
+        .iter()
+        .filter(|s| s.lane == Lane::Left)
+        .take(1)
+        .collect();
+    left_start(&first, false) + 1 + gap_count * 2 + lanes.iter().sum::<usize>()
 }
 
 fn fit(spans: &mut Vec<Span>, cols: usize) -> &'static str {
@@ -495,31 +529,37 @@ fn fit(spans: &mut Vec<Span>, cols: usize) -> &'static str {
     if total_width(spans, normal) <= cols {
         return normal;
     }
-    while !spans.is_empty() {
+    while let Some(highest) = spans.iter().map(|s| s.rank).max() {
         let occupied = total_width(spans, narrow);
         if occupied <= cols {
             break;
         }
-        let minimum = spans.iter().map(|s| s.priority).min().expect("not empty");
-        let maximum = spans.iter().map(|s| s.priority).max().expect("not empty");
-        let first = spans
-            .iter()
-            .position(|s| s.priority == maximum)
-            .expect("priority present");
-        if minimum == maximum {
-            let item = spans
-                .iter_mut()
-                .max_by_key(|s| width(&s.label))
-                .expect("not empty");
+        let lowest = spans.iter().map(|s| s.rank).min().unwrap_or(highest);
+        if lowest == highest
+            && let Some(item) = spans.iter_mut().max_by_key(|s| width(&s.label))
+        {
             let current = width(&item.label);
             let budget = current.saturating_sub(1 + occupied - cols).max(1);
             let clipped = format!("{}…", truncate_columns(&item.label, budget).trim_end());
+            let clipped = if item.is_chip() {
+                format!("{} ", clipped)
+            } else {
+                clipped
+            };
             if width(&clipped) < current {
                 item.label = clipped;
                 continue;
             }
         }
-        spans.remove(first);
+        let Some(first) = spans.iter().position(|s| s.rank == highest) else {
+            break;
+        };
+        match spans[first].fallback.take() {
+            Some(fallback) => spans[first] = *fallback,
+            None => {
+                spans.remove(first);
+            }
+        }
     }
     narrow
 }
@@ -581,14 +621,15 @@ fn draw_row(
     let sep = fit(&mut spans, cols);
     let [l, c, r] = LANES.map(|lane| spans.iter().filter(|s| s.lane == lane).collect::<Vec<_>>());
     let [lw, cw, rw] = [&l, &c, &r].map(|v| span_width(v.iter().copied(), sep));
-    let left_end = 2 + lw;
-    let right = (left_end + 2).max(cols.saturating_sub(2 + rw));
+    let start = left_start(&l, left_aligned);
+    let left_end = start + lw;
+    let right = (left_end + 2).max(cols.saturating_sub(1 + rw));
     let center = if left_aligned {
-        2
+        start
     } else {
         (left_end + usize::from(lw > 0) * 2).max(((left_end + right) / 2).saturating_sub(cw / 2))
     };
-    for (x, lane) in [(2, l), (center, c), (right, r)] {
+    for (x, lane) in [(start, l), (center, c), (right, r)] {
         draw_lane(buf, area, x, &lane, sep, ctx);
     }
 }
@@ -602,15 +643,15 @@ pub fn render(
     ctx: &mut Chrome<'_>,
 ) {
     fill(buf, area, " ", ink(ctx.palette, "footer-fg"));
-    draw_row(
-        buf,
-        row(area, 0),
-        model_row(values, model_only, ctx.keymap),
-        false,
-        ctx,
-    );
+    draw_row(buf, row(area, 0), model_row(values, model_only), false, ctx);
     if !model_only {
-        draw_row(buf, row(area, 1), limits_row(values, now), false, ctx);
+        draw_row(
+            buf,
+            row(area, 1),
+            limits_row(values, now, ctx.keymap),
+            false,
+            ctx,
+        );
     }
 }
 
@@ -620,9 +661,135 @@ pub fn render_echo(buf: &mut Buffer, area: Rect, label: Option<&str>, ctx: &mut 
         draw_row(
             buf,
             area,
-            vec![Span::new(label, Lane::Center, 1).ink("footer-fg-muted", false)],
+            vec![Span::new(label, Lane::Center, Rank::Name).ink("footer-fg-muted", false)],
             true,
             ctx,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shell::hit::HitMap;
+    use serde_json::json;
+    use vis_tui_theme::{DEFAULT_ID, Theme};
+
+    /// The footer of the assessment screen: a long model, a provider and git.
+    fn assessed() -> Footer {
+        Footer {
+            provider: Some("anthropic-coding-plan".into()),
+            model: Some("claude-opus-5-5".into()),
+            reasoning: Some("balanced".into()),
+            git: Some(Git {
+                is_workspace: true,
+                repo: Some("vis".into()),
+                branch: Some("main".into()),
+                modified: 3,
+                behind: 1,
+                ..Git::default()
+            }),
+            limits: Some(json!({"dynamic": {"limits": [
+                {"label": "Claude 7d", "kind": "rate", "used": 20, "limit": 100}
+            ]}})),
+            ..Footer::default()
+        }
+    }
+
+    fn paint(footer: &Footer, cols: u16) -> [String; 2] {
+        let area = Rect::new(0, 0, cols, HEIGHT);
+        let mut buf = Buffer::empty(area);
+        let mut hits = HitMap::default();
+        render(
+            &mut buf,
+            area,
+            footer,
+            0,
+            false,
+            &mut Chrome {
+                palette: Theme::by_id(DEFAULT_ID).unwrap(),
+                keymap: &crate::composer::keymap::BUILTIN,
+                pointer: None,
+                hits: &mut hits,
+            },
+        );
+        [0, 1].map(|y| {
+            (0..cols)
+                .map(|x| buf[(x, y)].symbol().to_owned())
+                .collect::<String>()
+        })
+    }
+
+    #[test]
+    fn footer_text_sits_between_the_transcript_margin_and_the_scrollbar() {
+        let [model, limits] = paint(&assessed(), 120);
+        assert_eq!(
+            model.trim_end(),
+            "  claude-opus-5-5 · anthropic-coding-plan   reasoning: balanced                                        ~/vis main ~3 ↓1"
+        );
+        assert_eq!(
+            limits.trim_end(),
+            "  Limits: Claude 7d 20/100 used                                                                       C-x m  model menu"
+        );
+        for row in [&model, &limits] {
+            let cells: Vec<char> = row.chars().collect();
+            // Text starts in column 2, as the transcript does.
+            assert_eq!(cells.iter().position(|c| *c != ' '), Some(2));
+            // The last cell of text is column 118, the scrollbar column.
+            assert_eq!(cells.iter().rposition(|c| *c != ' '), Some(118));
+        }
+    }
+
+    #[test]
+    fn narrow_footers_drop_the_provider_then_git_then_reasoning() {
+        let footer = Footer {
+            verbosity: Some("low".into()),
+            ..assessed()
+        };
+        let rows: Vec<_> = [120, 100, 86, 80, 60, 44, 24]
+            .map(|cols| paint(&footer, cols)[0].trim_end().to_owned())
+            .into();
+        assert_eq!(
+            rows,
+            [
+                "  claude-opus-5-5 · anthropic-coding-plan   reasoning: balanced  /  verbosity: low                     ~/vis main ~3 ↓1",
+                // Narrow separators first.
+                "  claude-opus-5-5 · anthropic-coding-plan   reasoning: balanced / verbosity: low   ~/vis main ~3 ↓1",
+                // 1. Verbosity goes.
+                "  claude-opus-5-5 · anthropic-coding-plan   reasoning: balanced      ~/vis main ~3 ↓1",
+                // 2. The provider name goes.
+                "  claude-opus-5-5   reasoning: balanced                        ~/vis main ~3 ↓1",
+                "  claude-opus-5-5   reasoning: balanced    ~/vis main ~3 ↓1",
+                // 3. Git goes.
+                "  claude-opus-5-5   reasoning: balanced",
+                // 4. Reasoning goes. The model stays.
+                "  claude-opus-5-5",
+            ]
+        );
+    }
+
+    #[test]
+    fn narrow_limit_rows_drop_the_hint_first() {
+        let footer = Footer {
+            usage: Usage {
+                input: 12_000,
+                output: 3_000,
+                cached: 0,
+                cost: 0.42,
+            },
+            ..assessed()
+        };
+        let rows: Vec<_> = [120, 80, 50]
+            .map(|cols| paint(&footer, cols)[1].trim_end().to_owned())
+            .into();
+        assert_eq!(
+            rows,
+            [
+                "  Limits: Claude 7d 20/100 used                                               12k→3k  /  ~$0.4200  /  C-x m  model menu",
+                "  Limits: Claude 7d 20/100 used       12k→3k  /  ~$0.4200  /  C-x m  model menu",
+                // The hint goes first, then the cost.
+                "  Limits: Claude 7d 20/100 used            12k→3k",
+            ]
         );
     }
 }

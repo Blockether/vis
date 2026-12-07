@@ -4,9 +4,7 @@
   │                                    │
   ╰▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀─╯
   You                                               06/12/2026, 03:19:59 / T1
-
   │ Wait for a stop
-
 
   Vis                       06/12/2026, 03:19:59 / T1 /  Fork from this turn
 
@@ -17,8 +15,10 @@
 
 
 
+
+
 ────────────────────────────────────────────────────────────────────────────────
   Save this for later
 ────────────────────────────────────────────────────────────────────────────────
-   reasoning: balanced (C-x m r)                                        No git
-  Limits
+  reasoning: balanced                                                    No git
+  Limits                                                      C-x m  model menu

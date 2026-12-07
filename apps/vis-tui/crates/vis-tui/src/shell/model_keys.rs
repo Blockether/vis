@@ -73,11 +73,6 @@ fn project_route(route: &mut Value, fleet: &Value) {
     let Some((provider, model)) = pair(route) else {
         return;
     };
-    let entries = entries(fleet);
-    let cycle = entries
-        .iter()
-        .position(|&entry| entry == (provider, model))
-        .map(|index| json!([index + 1, entries.len()]));
     let Some(provider) = rows(fleet, "providers")
         .iter()
         .find(|row| row["id"] == provider)
@@ -92,9 +87,6 @@ fn project_route(route: &mut Value, fleet: &Value) {
             "thinking_summary": !detail["thinking_display_style"].is_null(),
         })
     });
-    if let Some(cycle) = cycle {
-        route["cycle"] = cycle;
-    }
     if let Some(controls) = controls {
         route["controls"] = controls;
     }

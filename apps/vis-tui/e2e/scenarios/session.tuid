@@ -1,7 +1,7 @@
 # Start in the saved scratch session. Open the finished turn from the navigator.
 wait-text "Scratch pad" 120000
 wait-at 2 2 "Scratch pad"
-wait-at -2 4 "reasoning: balanced"
+wait-at -2 3 "reasoning: balanced"
 wait-at -1 3 "Limits"
 snap startup-sessions
 keys C-x s s

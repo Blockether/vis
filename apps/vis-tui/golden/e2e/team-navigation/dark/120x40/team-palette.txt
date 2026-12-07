@@ -4,15 +4,15 @@
       ┌────────────────────────────────────────────────────────────────────────────────────────────────────┐
       │                                          Command Palette                                         ✕ │
   You ├────────────────────────────────────────────────────────────────────────────────────────────────────┤  14 / T1
-      │> Type to search commands…                                                                          │
-  │ Ch├────────────────────────────────────────────────────────────────────────────────────────────────────┤
-      │ Session ────────────────────────────────────────────────────────────────────────────────────────  █│
+  │ Ch│> Type to search commands…                                                                          │
+      ├────────────────────────────────────────────────────────────────────────────────────────────────────┤
+  Vis │ Session ────────────────────────────────────────────────────────────────────────────────────────  █│  s turn
       │ Switch Session              Open another session                                          C-x s s ││
-  Vis │ New Session                 Start an empty session                                        C-x s n ││  s turn
+  The │ New Session                 Start an empty session                                        C-x s n ││
       │ Rename Session…             Change the title of this session                              C-x s r ││
-  The │ Fork Session                Copy this session into a new one                              C-x s f ││
+      │ Fork Session                Copy this session into a new one                              C-x s f ││     1.2s
       │ Fork Session at Turn…       Copy this session up to a turn that you choose                C-x s t ││
-      │ Session Metrics             Show the token use and budgets of this session                C-x s u ││     1.2s
+      │ Session Metrics             Show the token use and budgets of this session                C-x s u ││
       │ Export Session…             Save this session as HTML, Markdown, ATIF or a snapshot       C-x s e ││
       │ Import Session…             Open a snapshot or ATIF file as a new session                 C-x s i ││
       │ Archive Session             Archive this session, or restore it                           C-x s a ││
@@ -36,5 +36,5 @@
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-   reasoning: balanced (C-x m r)                                                   ■ 2 background (C-x b b)  /  No git
-  Limits
+  reasoning: balanced                                                                         ■ 2 background  /  No git
+  Limits                                                                                              C-x m  model menu

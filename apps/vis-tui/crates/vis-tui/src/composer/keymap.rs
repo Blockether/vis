@@ -390,6 +390,16 @@ impl Keymap {
         Some(keys.join(" "))
     }
 
+    /// The keys that open a C-x group band, for example "C-x m".
+    pub fn group_chord(&self, group: &str) -> Option<String> {
+        let g = entries("group").find(|g| prop(g, "const") == group)?;
+        Some(format!(
+            "{} {}",
+            prop(&SCHEMA, "x-vis-prefix"),
+            char_prop(g, "x-vis-key")?
+        ))
+    }
+
     pub fn row_chord(&self, group: &str, number: usize) -> Option<String> {
         if !(1..=9).contains(&number) {
             return None;

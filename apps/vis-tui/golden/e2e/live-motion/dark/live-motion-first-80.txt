@@ -3,7 +3,7 @@
 ────────────────────────────────────────────────────────────────────────────────
 
                                 │ ▾ Sample progress
-                                │   ⠸     Checking the records
+  │ Open the board.             │   ⠸     Checking the records
                                 │
   Vis                       06/1│   ■■■■⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝  25%  ·  1/4 done
                                 │
@@ -20,5 +20,5 @@
 ────────────────────────────────────────────────────────────────────────────────
 
 ────────────────────────────────────────────────────────────────────────────────
-   reasoning: balanced (C-x m r)                                        No git
-  Limits
+  reasoning: balanced                                                    No git
+  Limits                                                      C-x m  model menu
