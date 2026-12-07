@@ -13,17 +13,24 @@ themes=("${@:-dark}")
 cd -- "$app"
 
 # name world scenario workspace
+# The worlds record /private/tmp workspaces. On Linux, CI makes /private/tmp.
 scenes=(
-  "mouse keys-mouse-queue keys-mouse-queue /tmp/tuidiff-keys-direct/queue"
-  "direct keys-queue-direct keys-queue-direct /tmp/tuidiff-keys-direct/queue"
-  "mutations keys-queue-mutations keys-queue-mutations /tmp/tuidiff-keys-direct/queue"
-  "send-all keys-shared-queue keys-shared-queue /tmp/tuidiff-turn/project"
-  "labels keys-shared-queue keys-shared-queue-labels /tmp/tuidiff-turn/project"
-  "keys turn-stop keys-queue /tmp/tuidiff-turn/project"
+  "mouse keys-mouse-queue keys-mouse-queue /private/tmp/tuidiff-keys-direct/queue"
+  "direct keys-queue-direct keys-queue-direct /private/tmp/tuidiff-keys-direct/queue"
+  "mutations keys-queue-mutations keys-queue-mutations /private/tmp/tuidiff-keys-direct/queue"
+  "send-all keys-shared-queue keys-shared-queue /private/tmp/tuidiff-turn/project"
+  "labels keys-shared-queue keys-shared-queue-labels /private/tmp/tuidiff-turn/project"
+  "keys turn-stop keys-queue /private/tmp/tuidiff-turn/project"
 )
 
 has() {
   grep -Fq -- "$2" "$1" || { printf '%s does not show: %s\n' "$1" "$2" >&2; exit 1; }
+}
+
+# Show the end of the replay log, so a request that the world did not record is visible.
+failed() {
+  tail -n 20 -- "$1"/replay-*.log >&2 || true
+  exit 1
 }
 
 for theme in "${themes[@]}"; do
@@ -33,11 +40,13 @@ for theme in "${themes[@]}"; do
     # A replay log from an earlier run names an old port.
     rm -rf -- "$dir"
     TUIDIFF_WORLD="e2e/worlds/$world.json" TUIDIFF_SCENARIO="e2e/scenarios/$scenario.tuid" \
-      TUIDIFF_WORKSPACE="$workspace" ./e2e/candidate.sh session "$theme" "$dir" >/dev/null
+      TUIDIFF_WORKSPACE="$workspace" ./e2e/candidate.sh session "$theme" "$dir" >/dev/null ||
+      failed "$dir"
   done
   for scene in turn-stop turn-ctrl-c turn-queued; do
     rm -rf -- "${out:?}/$theme/$scene"
-    ./e2e/turn.sh "$scene" "$theme" "$out/$theme/$scene" >/dev/null
+    TUIDIFF_WORKSPACE=/private/tmp/tuidiff-turn/project \
+      ./e2e/turn.sh "$scene" "$theme" "$out/$theme/$scene" >/dev/null || failed "$out/$theme/$scene"
   done
   has "$out/$theme/mouse/queue-edit-pointer.txt" "Space mark"
   has "$out/$theme/mouse/queue-send-pointer.txt" "next ▸  Second queued report"

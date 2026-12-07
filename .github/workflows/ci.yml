@@ -142,11 +142,12 @@ jobs:
       - name: Isolate terminal state
         run: |
           vis_home="$(mktemp -d "$RUNNER_TEMP/vis-tui.XXXXXX")"
-          # The recorded worlds name /private/tmp/tuidiff-slice/project as the workspace.
-          # On macOS /private/tmp is open to all users; Linux needs sudo to make /private.
+          # The recorded worlds name workspaces in /private/tmp.
+          # On macOS /private/tmp is open to all users; Linux needs sudo to make it so.
           if ! mkdir -p /private/tmp/tuidiff-slice/project 2>/dev/null; then
-            sudo mkdir -p /private/tmp/tuidiff-slice/project
-            sudo chown -R "$(id -u):$(id -g)" /private/tmp/tuidiff-slice
+            sudo mkdir -p /private/tmp
+            sudo chmod 1777 /private/tmp
+            mkdir -p /private/tmp/tuidiff-slice/project
           fi
           {
             echo "VIS_HOME=$vis_home"
@@ -226,6 +227,8 @@ jobs:
       - uses: actions/checkout@v6
       - name: Install the audio headers of the terminal client
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev
+      - name: Make /private/tmp for the recorded terminal worlds
+        run: sudo mkdir -p /private/tmp && sudo chmod 1777 /private/tmp
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
         with:
