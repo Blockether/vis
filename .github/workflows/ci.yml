@@ -297,6 +297,8 @@ jobs:
             python tools/e2e/sdk-bash.py --binary "target/release/$edition" --resources "$jail"
             python tools/e2e/builtins.py --binary "target/release/$edition" \
               --packages "$jail/runtimes" --resources "$jail" --manual target/e2e-manual
+            python tools/e2e/bash-latency.py --binary "target/release/$edition" \
+              --packages "$jail/runtimes" --resources "$jail"
             python tools/e2e/extensions.py --sdk-bash --binary "target/release/$edition" \
               --runtime "$package" --resources "$jail"
           done
