@@ -96,6 +96,7 @@ import type {
   McpAuthFlow,
   McpAuthStatus,
   McpServer,
+  McpKeep,
   McpServerInput,
   McpServersResponse,
   McpTestResult,
@@ -3320,9 +3321,14 @@ export class GatewayClient {
     return server;
   }
 
-  async saveMcpServer(name: string, server: McpServerInput, target?: SettingsTarget): Promise<McpServer> {
+  async saveMcpServer(
+    name: string,
+    server: McpServerInput,
+    target?: SettingsTarget,
+    keep?: McpKeep,
+  ): Promise<McpServer> {
     return this.rememberMcpServer(
-      await this.request<McpServer>('POST', '/v1/mcp/servers', { name, server, ...target }), target,
+      await this.request<McpServer>('POST', '/v1/mcp/servers', { name, server, ...keep, ...target }), target,
     );
   }
 
@@ -3410,10 +3416,16 @@ export class GatewayClient {
   }
 
   // The target lets an edit that leaves the credentials blank probe with the stored ones.
-  async testMcpServer(name: string, server: McpServerInput, target?: SettingsTarget): Promise<McpTestResult> {
+  async testMcpServer(
+    name: string,
+    server: McpServerInput,
+    target?: SettingsTarget,
+    keep?: McpKeep,
+  ): Promise<McpTestResult> {
     return this.request<McpTestResult>('POST', '/v1/mcp/servers/actions/test', {
       name,
       server,
+      ...keep,
       ...target,
     });
   }

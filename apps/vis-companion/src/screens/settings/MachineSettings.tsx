@@ -15,6 +15,7 @@ import type {
   GatewayConn,
   McpAuthFlow,
   McpServer,
+  McpKeep,
   McpServerInput,
   McpTestResult,
   McpTransport,
@@ -39,7 +40,6 @@ import {
 import {
   Banner,
   Button,
-  Checkbox,
   Chip,
   ConfirmRow,
   Fold,
@@ -960,6 +960,32 @@ export function MachineSettings({
 const MCP_SETTLE_POLL_MS = 1500;
 const MCP_SETTLE_WINDOW_MS = 30_000;
 
+/** The mask of a stored env or header value. The gateway never sends the value. */
+const SAVED = '•••';
+
+type McpServerWrite = { server: McpServerInput; keep: McpKeep };
+
+/**
+ * Read env or header rows. A header line is `Name: value` or `Name=value`; a name holds
+ * neither sign, so the first one splits. An environment line is always `NAME=value`.
+ * A stored row that keeps the mask goes to `keep`, and the gateway copies its value.
+ * `replaced` is a name, in lowercase, that a new value replaces.
+ */
+function storedRows(text: string, separator: RegExp, stored: string[] = [], replaced: string | null) {
+  const names = new Set(stored);
+  const keep: string[] = [];
+  const values: Record<string, string> = {};
+  for (const line of text.split('\n')) {
+    const index = line.search(separator);
+    const key = index < 0 ? '' : line.slice(0, index).trim();
+    const value = line.slice(index + 1).trim();
+    if (!key || key.toLowerCase() === replaced) continue;
+    if (value !== SAVED) values[key] = value;
+    else if (names.has(key)) keep.push(key);
+  }
+  return { keep, values };
+}
+
 export function McpServersPanel({
   client,
   target,
@@ -986,8 +1012,6 @@ export function McpServersPanel({
   const [headers, setHeaders] = useState('');
   // Write-only: sent as `Authorization: Bearer …`, never read back.
   const [bearer, setBearer] = useState('');
-  // An edit that drops the stored headers and environment instead of keeping them.
-  const [isClearingSecrets, setIsClearingSecrets] = useState(false);
   // Servers whose save-time probe met an OAuth challenge: they offer sign-in at
   // once, before any session has tried to connect them.
   const [challenged, setChallenged] = useState<Set<string>>(() => new Set());
@@ -1159,10 +1183,10 @@ export function McpServersPanel({
     setArgs((server?.args ?? []).join('\n'));
     setCwd(server?.cwd ?? '');
     setUrl(server?.url ?? '');
-    setEnv('');
-    setHeaders('');
+    // The gateway never sends stored values. Each stored name shows as one masked row.
+    setEnv((server?.env_names ?? []).map((key) => `${key}=${SAVED}`).join('\n'));
+    setHeaders((server?.header_names ?? []).map((key) => `${key}: ${SAVED}`).join('\n'));
     setBearer('');
-    setIsClearingSecrets(false);
     setShowForm(true);
   }
 
@@ -1177,40 +1201,27 @@ export function McpServersPanel({
     setEnv('');
     setHeaders('');
     setBearer('');
-    setIsClearingSecrets(false);
   }
 
-  const spec = (): McpServerInput => {
-    // A header line is `Name: value` or `Name=value`; a name holds neither sign,
-    // so the first one splits. An environment line is always `NAME=value`.
-    const keyValues = (text: string, separator: RegExp) =>
-      Object.fromEntries(
-        text
-          .split('\n')
-          .map((line) => line.trim())
-          .filter(Boolean)
-          .map((line) => {
-            const index = line.search(separator);
-            return index < 0 ? ['', ''] : [line.slice(0, index).trim(), line.slice(index + 1).trim()];
-          })
-          .filter(([key]) => key),
-      );
+  const spec = (): McpServerWrite => {
     const token = bearer.trim().replace(/^Bearer\s+/i, '');
+    const headerSplit = storedRows(headers, /[:=]/, editing?.header_names, token ? 'authorization' : null);
     const headerMap: Record<string, string> = {
-      ...keyValues(headers, /[:=]/),
+      ...headerSplit.values,
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     };
-    // The gateway keeps a stored token that an edit of the other headers omits;
-    // a blank value removes it, so clearing with new headers drops the token too.
-    if (isClearingSecrets && !token && Object.keys(headerMap).length) headerMap.Authorization = '';
-    const envMap = keyValues(env, /=/);
+    const envSplit = storedRows(env, /=/, editing?.env_names, null);
+    const envMap = envSplit.values;
+    // Send the map when names are stored, so a deleted row removes its value.
+    const hasEnv = Boolean(editing?.env_names?.length);
+    const hasHeaders = Boolean(editing?.header_names?.length);
     // An edit must not silently re-enable a disabled server or drop its timeout:
     // the row carries the whole non-secret spec, so both are carried back.
     const kept = {
       ...(editing ? { enabled: editing.enabled } : {}),
       ...(editing?.timeout_ms ? { timeout_ms: editing.timeout_ms } : {}),
     };
-    return transport === 'stdio'
+    const server: McpServerInput = transport === 'stdio'
       ? {
           ...kept,
           transport,
@@ -1220,22 +1231,28 @@ export function McpServersPanel({
             .map((arg) => arg.trim())
             .filter(Boolean),
           ...(cwd.trim() ? { cwd: cwd.trim() } : {}),
-          // An omitted key keeps what the gateway stores; `{}` clears it.
-          ...(Object.keys(envMap).length || isClearingSecrets ? { env: envMap } : {}),
+          ...(Object.keys(envMap).length || hasEnv ? { env: envMap } : {}),
         }
       : {
           ...kept,
           transport,
           url: url.trim(),
-          ...(Object.keys(headerMap).length || isClearingSecrets ? { headers: headerMap } : {}),
+          ...(Object.keys(headerMap).length || hasHeaders ? { headers: headerMap } : {}),
         };
+    const keep = transport === 'stdio' ? { keep_env: envSplit.keep } : { keep_headers: headerSplit.keep };
+    return { server, keep };
   };
 
   const valid = () => {
     if (!name.trim()) return 'Server name is required.';
     if (transport === 'stdio' && !command.trim()) return 'An executable is required.';
     if (transport !== 'stdio' && !url.trim()) return 'An MCP endpoint is required.';
-    if (transport !== 'stdio' && headers.trim() && !Object.keys(spec().headers ?? {}).length)
+    if (
+      transport !== 'stdio' &&
+      headers.trim() &&
+      !Object.keys(spec().server.headers ?? {}).length &&
+      !spec().keep.keep_headers?.length
+    )
       return 'Write each header as Name: value.';
     return null;
   };
@@ -1245,12 +1262,17 @@ export function McpServersPanel({
     if (message) return setError(message);
     // Keyed by the name the gateway already knows when editing.
     const serverName = editing ? editing.name : name.trim();
-    const candidate = spec();
+    const { server: candidate, keep } = spec();
+    // Only an edit that keeps stored values sends the keep lists.
+    const kept: [string, McpServerInput, typeof target, McpKeep?] =
+      keep.keep_env?.length || keep.keep_headers?.length
+        ? [serverName, candidate, target, keep]
+        : [serverName, candidate, target];
     setBusy('save');
     try {
-      const probe = await client.testMcpServer(serverName, candidate, target);
+      const probe = await client.testMcpServer(...kept);
       setTest(probe);
-      await client.saveMcpServer(serverName, candidate, target);
+      await client.saveMcpServer(...kept);
       if (probe.needs_auth) setChallenged((current) => new Set(current).add(serverName));
       closeForm();
       await load();
@@ -1437,7 +1459,7 @@ export function McpServersPanel({
             label="Environment variables (optional)"
             hint={
               editing?.env_names?.length
-                ? `Stored: ${editing.env_names.join(', ')}. Leave blank to keep them; an entry replaces them all.`
+                ? `One NAME=value per line. ${SAVED} keeps the stored value. Delete a line to remove it.`
                 : 'One NAME=value per line. Values are write-only after saving.'
             }
           >
@@ -1465,7 +1487,7 @@ export function McpServersPanel({
             label="Bearer token (optional)"
             hint={
               editing && hasStaticAuth(editing)
-                ? 'A token is stored. Leave blank to keep it.'
+                ? 'A token is stored. Leave blank to keep it. Delete the Authorization line to remove it.'
                 : 'Sent as Authorization: Bearer <token>. Leave blank for OAuth sign-in or a public server.'
             }
           >
@@ -1484,7 +1506,7 @@ export function McpServersPanel({
             label="Other headers (optional)"
             hint={
               editing?.header_names?.length
-                ? `Stored: ${editing.header_names.join(', ')}. Leave blank to keep them; an entry replaces all but the token.`
+                ? `One Name: value per line. ${SAVED} keeps the stored value. Delete a line to remove it.`
                 : 'One Name: value per line. Values are write-only after saving.'
             }
           >
@@ -1497,13 +1519,6 @@ export function McpServersPanel({
           </FormLabel>
         </>
       )}
-      {editing && (editing.header_names?.length || editing.env_names?.length) ? (
-        <Checkbox isOn={isClearingSecrets} onClick={() => setIsClearingSecrets((value) => !value)}>
-          {editing.transport === 'stdio'
-            ? 'Remove the stored environment variables'
-            : 'Remove the stored token and headers'}
-        </Checkbox>
-      ) : null}
       {test?.needs_auth && (
         <Banner kind="warn">{test.name} requires OAuth. Save it, then select Sign in.</Banner>
       )}

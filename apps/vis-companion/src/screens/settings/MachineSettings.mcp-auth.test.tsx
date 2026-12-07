@@ -79,22 +79,48 @@ it('saves a bearer token as the Authorization header of a project server', async
   expect(client.testMcpServer).toHaveBeenCalledExactlyOnceWith('api', spec, PROJECT);
 });
 
-// Regression: removing the stored token while entering new headers kept the token.
-it('removes a stored token when the other headers are replaced', async () => {
+// Regression: deleting the stored token row while entering new headers kept the token.
+it('removes a stored token when its row is deleted', async () => {
   const client = gateway({ ...SERVER, header_names: ['Authorization'], needs_auth: false });
   renderOpenBands(<McpServersPanel client={client as unknown as GatewayClient} target={PROJECT} />);
   await waitFor(() => expect(client.mcpServers).toHaveBeenCalledOnce());
   fireEvent.click(screen.getByRole('button', { name: 'Edit work', hidden: true }));
+  expect(screen.getByLabelText(/^Other headers/)).toHaveValue('Authorization: •••');
   fireEvent.change(screen.getByLabelText(/^Other headers/), { target: { value: 'X-Team: red' } });
-  fireEvent.click(screen.getByText('Remove the stored token and headers'));
   fireEvent.click(screen.getByRole('button', { name: 'Save here' }));
   await waitFor(() =>
     expect(client.saveMcpServer).toHaveBeenCalledWith(
       'work',
-      expect.objectContaining({ headers: { 'X-Team': 'red', Authorization: '' } }),
+      expect.objectContaining({ headers: { 'X-Team': 'red' } }),
       PROJECT,
     ),
   );
+});
+
+// Regression: a change to one stored value made the person enter all the others again.
+it('keeps the masked stored values by name and sends only the changed ones', async () => {
+  const stdio: McpServer = {
+    ...SERVER,
+    transport: 'stdio',
+    url: undefined,
+    command: 'npx',
+    args: ['server'],
+    env_names: ['API_KEY', 'REGION', 'OLD'],
+    needs_auth: false,
+  };
+  const client = gateway(stdio);
+  renderOpenBands(<McpServersPanel client={client as unknown as GatewayClient} target={PROJECT} />);
+  await waitFor(() => expect(client.mcpServers).toHaveBeenCalledOnce());
+  fireEvent.click(screen.getByRole('button', { name: 'Edit work', hidden: true }));
+  const env = screen.getByLabelText(/^Environment variables/);
+  expect(env).toHaveValue('API_KEY=•••\nREGION=•••\nOLD=•••');
+  expect(document.body.innerHTML).not.toContain('kb-');
+  fireEvent.change(env, { target: { value: 'API_KEY=•••\nREGION=eu-west-1' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save here' }));
+  const spec = { enabled: true, transport: 'stdio', command: 'npx', args: ['server'], env: { REGION: 'eu-west-1' } };
+  const keep = { keep_env: ['API_KEY'] };
+  await waitFor(() => expect(client.saveMcpServer).toHaveBeenCalledExactlyOnceWith('work', spec, PROJECT, keep));
+  expect(client.testMcpServer).toHaveBeenCalledExactlyOnceWith('work', spec, PROJECT, keep);
 });
 
 // Regression: a working server with its key in the URL said "Not signed in",

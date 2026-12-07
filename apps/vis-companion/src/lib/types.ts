@@ -726,6 +726,12 @@ export interface McpServerInput {
   timeout_ms?: number;
 }
 
+/** Stored env or header names whose values the gateway copies into an edit. */
+export interface McpKeep {
+  keep_env?: string[];
+  keep_headers?: string[];
+}
+
 export interface McpTestResult {
   name: string;
   is_connected: boolean;

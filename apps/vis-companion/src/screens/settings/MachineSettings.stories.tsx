@@ -220,3 +220,45 @@ export const HomePaths: Story = {
     await userEvent.click(row);
   },
 };
+
+/**
+ * An edit shows each stored env or header name as one masked row. The gateway never
+ * sends the values. A row that keeps the mask keeps its value; a deleted row removes it.
+ */
+export const EditStoredValues: Story = {
+  args: {
+    servers: [
+      {
+        name: 'search',
+        transport: 'stdio',
+        enabled: true,
+        is_connected: true,
+        is_managed: true,
+        is_killed: false,
+        tools: 6,
+        command: 'npx',
+        args: ['-y', '@example/search-mcp'],
+        env_names: ['API_KEY', 'REGION', 'OLD_FLAG'],
+      },
+      {
+        name: 'tickets',
+        transport: 'streamable_http',
+        enabled: true,
+        is_connected: true,
+        is_managed: true,
+        is_killed: false,
+        is_authorized: true,
+        tools: 9,
+        url: 'https://tickets.example.com/mcp',
+        header_names: ['Authorization', 'X-Team'],
+      },
+    ],
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(canvas.getByRole('button', { name: 'Edit search' }));
+    const env = canvas.getByLabelText(/^Environment variables/);
+    await expect(env).toHaveValue('API_KEY=•••\nREGION=•••\nOLD_FLAG=•••');
+    await expect(canvas.getByText(/••• keeps the stored value/)).toBeVisible();
+  },
+};
