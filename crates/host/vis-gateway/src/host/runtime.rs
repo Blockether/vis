@@ -507,6 +507,20 @@ impl Installed {
         Ok(package)
     }
 
+    /// The pin of a package that passes review, to move the session `pin` to.
+    async fn reviewed_pin(&self, package: &Arc<Package>, pin: &str) -> Option<migration::Pin> {
+        let path = self.home.join("runtimes");
+        let candidate = Arc::clone(package);
+        let digest = crate::host::spawn_blocking(move || candidate.review(&path))
+            .await
+            .ok()?
+            .ok()?;
+        Some(migration::Pin {
+            old: pin.to_owned(),
+            new: format!("{}/{}", package.descriptor().version, digest),
+        })
+    }
+
     async fn select_pin(
         &self,
         id: &str,
@@ -537,17 +551,10 @@ impl Installed {
         }
         if let Some(package) = self.package(id).filter(|p| migration::accepts(p, pin)) {
             migration::verify_archive(&self.home, id, pin).await?;
-            let path = self.home.join("runtimes");
-            let candidate = Arc::clone(&package);
-            let digest = crate::host::spawn_blocking(move || candidate.review(&path))
+            let migration = self
+                .reviewed_pin(&package, pin)
                 .await
-                .ok()
-                .and_then(Result::ok)
                 .ok_or_else(|| migration::unavailable(id, pin))?;
-            let migration = migration::Pin {
-                old: pin.to_owned(),
-                new: format!("{}/{}", package.descriptor().version, digest),
-            };
             return Ok((package, Some(migration)));
         }
         let old = self.pinned(id, pin).await?;
@@ -558,20 +565,8 @@ impl Installed {
         if let Some(package) = self
             .package(id)
             .filter(|package| migration::same_state(package, &old))
+            && let Some(migration) = self.reviewed_pin(&package, pin).await
         {
-            let path = self.home.join("runtimes");
-            let candidate = Arc::clone(&package);
-            let Some(digest) = crate::host::spawn_blocking(move || candidate.review(&path))
-                .await
-                .ok()
-                .and_then(Result::ok)
-            else {
-                return Ok((old, None));
-            };
-            let migration = migration::Pin {
-                old: pin.to_owned(),
-                new: format!("{}/{}", package.descriptor().version, digest),
-            };
             return Ok((package, Some(migration)));
         }
         Ok((old, None))

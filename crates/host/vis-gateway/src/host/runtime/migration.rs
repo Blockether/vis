@@ -70,7 +70,7 @@ pub(super) fn same_state(newer: &Package, pinned: &Package) -> bool {
             ref format_version,
             ..
         } => Some((format_id.clone(), *format_version)),
-        _ => None,
+        package::State::Ephemeral { .. } => None,
     };
     let (new, old) = (newer.descriptor(), pinned.descriptor());
     can_run(newer)
