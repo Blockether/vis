@@ -148,7 +148,6 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
     // Text typed before the requested session opens goes to that session.
     let mut startup_input = terminal::StartupInput::new(explicit_or_recent);
     let auto_create = !explicit_or_recent;
-    let force_create = resume_picker || opts.launch.requires_fresh_session();
     let (stop, shutdown) = oneshot::channel();
     let client = Arc::new(OnceLock::new());
     let worker = tokio::spawn(network::run(
@@ -314,7 +313,8 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
                         features.push(network::Feature::CreateSession);
                         None
                     }
-                    Some(Message::Sessions(ref sessions)) if auto_create && (force_create || sessions.is_empty()) && !runtime.attempted_startup => {
+                    // A launch without a saved session starts a new one at once, as the building tab shows.
+                    Some(Message::Sessions(_)) if auto_create && !runtime.attempted_startup => {
                         runtime.attempted_startup = true;
                         features.push(network::Feature::CreateSession);
                         message

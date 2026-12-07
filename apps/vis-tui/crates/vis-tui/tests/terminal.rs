@@ -224,16 +224,13 @@ fn terminal_restores_modes_after_quit_and_signals() {
     boot_and_exit(None, 0, false, true);
 }
 
-/// Forward one connection to `backend`. Hold the first read of the session and
-/// record a new turn for it.
+/// Forward one connection to `backend`. Give each chunk from the client to `seen`
+/// before it goes on.
 fn forward(
     client: std::net::TcpStream,
     backend: &str,
-    open: &'static [u8],
-    turn: &'static [u8],
-    seen: &std::sync::Arc<(std::sync::atomic::AtomicBool, std::sync::atomic::AtomicBool)>,
+    seen: impl Fn(&[u8]) + Send + 'static,
 ) {
-    use std::sync::atomic::Ordering;
     let Ok(server) = std::net::TcpStream::connect(backend) else {
         return;
     };
@@ -250,13 +247,7 @@ fn forward(
             break;
         }
         let chunk = &buf[..count];
-        if contains(chunk, turn) {
-            seen.1.store(true, Ordering::SeqCst);
-        }
-        if contains(chunk, open) && !seen.0.swap(true, Ordering::SeqCst) {
-            // The session opens late, as on a slow gateway.
-            thread::sleep(Duration::from_millis(1500));
-        }
+        seen(chunk);
         if server.write_all(chunk).is_err() {
             break;
         }
@@ -264,14 +255,27 @@ fn forward(
     let _ = server.shutdown(std::net::Shutdown::Both);
 }
 
-#[test]
-fn text_typed_before_the_session_opens_goes_to_that_session() {
-    use std::sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    };
-    const OPEN: &[u8] = b"GET /v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51?include=resume ";
-    const TURN: &[u8] = b"POST /v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/turns";
+/// A replayed gateway with saved sessions, behind a proxy that shows each request to `seen`.
+struct Gateway {
+    _scratch: tempfile::TempDir,
+    replay: std::process::Child,
+    workspace: std::path::PathBuf,
+    home: std::path::PathBuf,
+    address: String,
+}
+
+impl Drop for Gateway {
+    fn drop(&mut self) {
+        let _ = self.replay.kill();
+        let _ = self.replay.wait();
+    }
+}
+
+/// Start the `turn-stream` replay world. `None` when tuidiff is not built.
+fn gateway<F>(seen: F) -> Option<Gateway>
+where
+    F: Fn(&[u8]) + Clone + Send + 'static,
+{
     let tui = std::path::PathBuf::from(env!("CARGO_BIN_EXE_vis-tui"));
     let tuidiff = tui.with_file_name("tuidiff");
     if !tuidiff.is_file() {
@@ -282,7 +286,7 @@ fn text_typed_before_the_session_opens_goes_to_that_session() {
             tuidiff.display()
         );
         eprintln!("skip: build tuidiff to replay a gateway");
-        return;
+        return None;
     }
     let scratch = tempfile::tempdir().unwrap();
     let workspace = scratch.path().join("project");
@@ -301,35 +305,35 @@ fn text_typed_before_the_session_opens_goes_to_that_session() {
         .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
-    struct Replay<'a>(&'a mut std::process::Child);
-    impl Drop for Replay<'_> {
-        fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
     let mut lines = std::io::BufReader::new(replay.stderr.take().unwrap());
-    let _replay = Replay(&mut replay);
     let mut line = String::new();
     std::io::BufRead::read_line(&mut lines, &mut line).unwrap();
-    let backend = line
-        .trim()
-        .strip_prefix("Gateway: http://")
-        .unwrap_or_else(|| panic!("replay did not start: {line:?}"))
-        .to_owned();
+    let Some(backend) = line.trim().strip_prefix("Gateway: http://") else {
+        let _ = replay.kill();
+        panic!("replay did not start: {line:?}");
+    };
+    let backend = backend.to_owned();
     thread::spawn(move || std::io::copy(&mut lines, &mut std::io::sink()));
-
-    let seen = Arc::new((AtomicBool::new(false), AtomicBool::new(false)));
     let proxy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = proxy.local_addr().unwrap().to_string();
-    let accepted = Arc::clone(&seen);
     thread::spawn(move || {
         for client in proxy.incoming().flatten() {
-            let (backend, seen) = (backend.clone(), Arc::clone(&accepted));
-            thread::spawn(move || forward(client, &backend, OPEN, TURN, &seen));
+            let (backend, seen) = (backend.clone(), seen.clone());
+            thread::spawn(move || forward(client, &backend, seen));
         }
     });
+    let home = scratch.path().join("home");
+    Some(Gateway {
+        _scratch: scratch,
+        replay,
+        workspace,
+        home,
+        address,
+    })
+}
 
+/// Start the terminal client against `gateway` with `args`. Its output is dropped.
+fn client(gateway: &Gateway, args: &[&str]) -> (ChildGuard, Box<dyn Write + Send>) {
     let pair = native_pty_system()
         .openpty(PtySize {
             rows: 40,
@@ -338,16 +342,10 @@ fn text_typed_before_the_session_opens_goes_to_that_session() {
             pixel_height: 0,
         })
         .unwrap();
-    let mut command = CommandBuilder::new(&tui);
-    command.args([
-        "--gateway",
-        &address,
-        "--gateway-token",
-        "fixture",
-        "--session-id",
-        "c55b6250-1526-4b99-88a5-45eb99d89f51",
-    ]);
-    command.cwd(&workspace);
+    let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_vis-tui"));
+    command.args(["--gateway", &gateway.address, "--gateway-token", "fixture"]);
+    command.args(args);
+    command.cwd(&gateway.workspace);
     for key in [
         "VIS_RUNTIME",
         "VIS_GATEWAY_URL",
@@ -358,30 +356,82 @@ fn text_typed_before_the_session_opens_goes_to_that_session() {
         command.env_remove(key);
     }
     command.env("VIS_TUI_LOCAL_GATEWAY", "");
-    command.env("VIS_HOME", scratch.path().join("home"));
+    command.env("VIS_HOME", &gateway.home);
     command.env("TERM", "xterm-256color");
-    let _child = ChildGuard(pair.slave.spawn_command(command).unwrap());
+    let child = ChildGuard(pair.slave.spawn_command(command).unwrap());
     drop(pair.slave);
     let mut reader = pair.master.try_clone_reader().unwrap();
     thread::spawn(move || std::io::copy(&mut reader, &mut std::io::sink()));
-    let mut input = pair.master.take_writer().unwrap();
+    (child, pair.master.take_writer().unwrap())
+}
 
-    let wait = |flag: &AtomicBool, limit: Duration| {
-        let deadline = Instant::now() + limit;
-        while !flag.load(Ordering::SeqCst) && Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(10));
-        }
-        flag.load(Ordering::SeqCst)
+fn wait(flag: &std::sync::atomic::AtomicBool, limit: Duration) -> bool {
+    use std::sync::atomic::Ordering;
+    let deadline = Instant::now() + limit;
+    while !flag.load(Ordering::SeqCst) && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    flag.load(Ordering::SeqCst)
+}
+
+#[test]
+fn text_typed_before_the_session_opens_goes_to_that_session() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
     };
+    const OPEN: &[u8] = b"GET /v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51?include=resume ";
+    const TURN: &[u8] = b"POST /v1/sessions/c55b6250-1526-4b99-88a5-45eb99d89f51/turns";
+    let (opened, turned) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+    let (open_seen, turn_seen) = (Arc::clone(&opened), Arc::clone(&turned));
+    let Some(gateway) = gateway(move |chunk: &[u8]| {
+        if contains(chunk, TURN) {
+            turn_seen.store(true, Ordering::SeqCst);
+        }
+        if contains(chunk, OPEN) && !open_seen.swap(true, Ordering::SeqCst) {
+            // The session opens late, as on a slow gateway.
+            thread::sleep(Duration::from_millis(1500));
+        }
+    }) else {
+        return;
+    };
+    let (_child, mut input) = client(
+        &gateway,
+        &["--session-id", "c55b6250-1526-4b99-88a5-45eb99d89f51"],
+    );
     assert!(
-        wait(&seen.0, Duration::from_secs(30)),
+        wait(&opened, Duration::from_secs(30)),
         "the client did not open the session"
     );
     // The gateway holds the session, so this text comes before the composer exists.
     input.write_all(b"Show the sample result\r").unwrap();
     input.flush().unwrap();
     assert!(
-        wait(&seen.1, Duration::from_secs(30)),
+        wait(&turned, Duration::from_secs(30)),
         "text typed before the session opened did not become a turn of that session"
+    );
+}
+
+#[test]
+fn a_plain_launch_starts_a_session_without_a_key_when_sessions_exist() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    const CREATE: &[u8] = b"POST /v1/sessions?include=resume ";
+    let created = Arc::new(AtomicBool::new(false));
+    let seen = Arc::clone(&created);
+    let Some(gateway) = gateway(move |chunk: &[u8]| {
+        if contains(chunk, CREATE) {
+            seen.store(true, Ordering::SeqCst);
+        }
+    }) else {
+        return;
+    };
+    // The replay world has a saved session. No key is sent.
+    let (_child, _input) = client(&gateway, &[]);
+    assert!(
+        wait(&created, Duration::from_secs(30)),
+        "the client waited for a key before it started a session"
     );
 }
