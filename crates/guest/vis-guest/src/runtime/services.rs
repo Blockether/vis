@@ -80,6 +80,22 @@ pub fn input_binding() -> ToolBinding {
     )
 }
 
+/// The workspace text search. Its options are the keys of one search spec.
+pub const SESSION_GREP: &str = "session.grep";
+
+/// The search takes the open set of spec keys as named arguments.
+pub fn grep_binding() -> ToolBinding {
+    ToolBinding {
+        tool: SESSION_GREP.into(),
+        contract: Object::from_iter([(
+            "parameters".into(),
+            json!([{"name":"spec","kind":"var_keyword","required":false}]),
+        )]),
+        summary: "Search workspace text.".into(),
+        public_contract: None,
+    }
+}
+
 /// Bind only services backed by the local dispatcher.
 pub fn file_bindings() -> Vec<ToolBinding> {
     FILES
@@ -92,6 +108,7 @@ pub fn file_bindings() -> Vec<ToolBinding> {
                 "Use an admitted session file service.",
             )
         })
+        .chain([grep_binding()])
         .collect()
 }
 

@@ -1,7 +1,10 @@
 //! Map package service payloads to the existing host tool dispatcher.
 
 use serde_json::{Value, json};
-use vis_guest::runtime::{Object, services::FILES};
+use vis_guest::runtime::{
+    Object,
+    services::{FILES, SESSION_GREP},
+};
 
 pub use vis_guest::runtime::services::{SESSION_ASK_FORM, file_bindings};
 
@@ -9,6 +12,10 @@ pub(crate) fn arguments(
     service: &str,
     mut payload: Object,
 ) -> Option<(Option<&'static str>, Vec<Value>, Option<Object>)> {
+    if service == SESSION_GREP {
+        // The search handler reads the spec map as its one argument.
+        return Some((Some("grep"), vec![Value::Object(payload)], None));
+    }
     let Some((_, name, required, optional)) = FILES.iter().find(|row| row.0 == service) else {
         return Some((None, vec![], Some(payload)));
     };
@@ -110,6 +117,21 @@ mod tests {
         assert_eq!(door, Some("__vis_read_attachment__"));
         assert_eq!(args, vec![json!("a"), json!(-1), json!(true)]);
         assert_eq!(result(door, json!("eA==")), Some(json!("eA==")));
+    }
+
+    #[test]
+    fn grep_is_a_bound_session_service_with_its_spec_as_one_argument() {
+        let grep = file_bindings()
+            .into_iter()
+            .find(|b| b.tool == "session.grep")
+            .expect("A session binds the workspace search");
+        assert_eq!(grep.contract["parameters"][0]["kind"], "var_keyword");
+        let spec = json!({"query":["fn main"],"paths":["src"],"is_regex":false});
+        let (door, args, kwargs) =
+            arguments("session.grep", spec.as_object().unwrap().clone()).unwrap();
+        assert_eq!(door, Some("grep"));
+        assert_eq!(args, vec![spec]);
+        assert_eq!(kwargs, None);
     }
 
     #[test]
