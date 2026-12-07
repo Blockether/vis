@@ -333,7 +333,7 @@
     "apps/vis-companion/src/screens/SessionsScreen.interrupted.test.tsx": 1,
     "apps/vis-companion/src/screens/settings/MachineSettings.stories.tsx": 1,
     "apps/vis-companion/vite.config.ts": 1,
-    "apps/vis-docs/README.md": 21,
+    "apps/vis-docs/README.md": 20,
     "apps/vis-docs/build.mjs": 35,
     "apps/vis-docs/deploy.mjs": 4,
     "apps/vis-docs/deploy.test.js": 4,

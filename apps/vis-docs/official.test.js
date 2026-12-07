@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
 import { extensionContract } from './github.js';
 import { JSDOM } from 'jsdom';
-import { isOfficialExtension } from './web/discovery.js';
+import { firstPartyExtensions, isOfficialExtension } from './web/discovery.js';
 import { cardsHTML, detailHTML, filters, previewHTML } from './web/render.js';
 import fixtures from './web/catalog.fixture.json';
 
@@ -192,4 +192,25 @@ test('the Center checks package result references', () => {
   fixture.$defs.LookupResult = { allOf: [{ $ref: '#/$defs/UserName' }] };
   fixture.$defs.UserName = { $ref: '#/$defs/LookupResult' };
   expect(() => extensionContract(JSON.stringify(fixture))).toThrow(/cycle.*#\/\$defs\//);
+});
+
+test('the publish workflow and the catalog use the one first-party list', () => {
+  const workflow = readFileSync(
+    new URL('../../.github/workflows/extension-publish.yml', import.meta.url),
+    'utf8',
+  );
+  expect(workflow).toContain('import("./apps/vis-docs/web/discovery.js")');
+  for (const { repository } of firstPartyExtensions) {
+    expect(workflow.toLowerCase()).not.toContain(repository);
+  }
+  const official = firstPartyExtensions
+    .filter((item) => item.official !== false)
+    .map(({ repository, subdirectory, name }) => [repository, subdirectory, name]);
+  expect(official).toEqual(
+    officialSources.map(([repository, subdirectory, name]) => [
+      repository.toLowerCase(),
+      subdirectory,
+      name,
+    ]),
+  );
 });

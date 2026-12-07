@@ -11,11 +11,25 @@ export const extensionPath = (item) =>
     .split('/')
     .map(encodeURIComponent)
     .join('/');
-// Only catalog maintainers can change this list. Submitted flags and package authors grant no status.
-const officialExtensions = [
-  { repository: 'blockether/spel', subdirectory: 'extensions/vis-spel', name: 'vis-spel' },
+// The one list of first-party extensions. Only catalog maintainers can change it. The
+// publish workflow reads it, and the SDK checks its sibling gate against it.
+// `tagPrefix` selects the release tags of a repository with more than one product.
+// Submitted flags and package authors grant no official status.
+export const firstPartyExtensions = [
+  {
+    repository: 'blockether/spel',
+    subdirectory: 'extensions/vis-spel',
+    name: 'vis-spel',
+    tagPrefix: 'vis-spel/v',
+  },
   { repository: 'blockether/vis-decisions', subdirectory: '', name: 'vis-decisions' },
   { repository: 'blockether/vis-everystate', subdirectory: '', name: 'vis-everystate' },
+  {
+    repository: 'blockether/vis-graphify',
+    subdirectory: '',
+    name: 'vis-graphify',
+    official: false,
+  },
   {
     repository: 'blockether/vis-lang-clojure',
     subdirectory: 'extension',
@@ -33,6 +47,7 @@ const officialExtensions = [
   { repository: 'blockether/vis-podcaster', subdirectory: '', name: 'vis-podcaster' },
   { repository: 'blockether/vis-reel', subdirectory: '', name: 'vis-reel' },
 ];
+const officialExtensions = firstPartyExtensions.filter((item) => item.official !== false);
 /** Match the verified GitHub source and package, never author-controlled official flags. */
 export function isOfficialExtension(item) {
   return officialExtensions.some(

@@ -276,9 +276,9 @@ dispatch.
 
 The same workflow also runs every 15 minutes as a catch-up. GitHub starts scheduled runs of this
 repository some hours late, and it can drop a run. A scheduled run finds the newest GitHub release and
-each release of the last 7 days of each first-party repository it lists: `vis-lang-interface`,
-`vis-lang-python`, `vis-lang-javascript`, `vis-lang-clojure`, `vis-decisions`, `vis-optmem`,
-`vis-graphify`, `vis-music`, `vis-podcaster`, `vis-reel` and `vis-spel`. It publishes only the
+each release of the last 7 days of each repository in `firstPartyExtensions` of
+`web/discovery.js`. That list is the only list of first-party extensions. The catalog marks each of
+them as official, except an entry with `official: false`. It publishes only the
 releases that the public catalog does not list yet. When the catalog lists all of them, the run stops
 before the build.
 Thus a release that a newer release replaced in the same week also reaches the catalog. Publishing a
