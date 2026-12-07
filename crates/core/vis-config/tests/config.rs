@@ -390,3 +390,16 @@ fn the_repository_configuration_has_no_notices() {
     let config = now(Config::read(host, paths, ConfigSources::default())).unwrap();
     assert_eq!(config.notices(), []);
 }
+
+#[test]
+fn older_model_keys_that_the_provider_reader_takes_have_no_notices() {
+    let text = concat!(
+        "providers:\n  - id: script\n    models:\n      - name: chat\n",
+        "        tool_call: true\n        is_tool_call: true\n        reasoning: true\n",
+        "        parallel_tools: true\n        vision: false\n        is_image_input: false\n",
+        "        label: Chat\n        pricing: {input: 1.0, output: 2.0}\n",
+    );
+    let (host, paths) = setup(&[("/home/.vis/config.yml", text)]);
+    let config = now(Config::read(host, paths, ConfigSources::default())).unwrap();
+    assert_eq!(config.notices(), []);
+}

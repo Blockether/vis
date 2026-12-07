@@ -164,6 +164,25 @@
         "is_tool_call": {
           "type": "boolean"
         },
+        "tool_call": {
+          "type": "boolean"
+        },
+        "reasoning": {
+          "type": "boolean"
+        },
+        "parallel_tools": {
+          "type": "boolean"
+        },
+        "vision": {
+          "type": "boolean"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "pricing": {
+          "type": "object"
+        },
         "is_vision_supported": {
           "type": "boolean"
         },
