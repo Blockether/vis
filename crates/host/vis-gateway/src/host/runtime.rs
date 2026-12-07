@@ -1567,23 +1567,23 @@ impl LazyWorker {
         });
         let mut write = policy.read_write;
         #[cfg(target_os = "macos")]
-        let launcher: Box<dyn vis_tools::native::Launcher + Send> = if authority_enabled {
-            Box::new(vis_tools_native::JailedShell {
-                jail,
-                scope: scope.clone(),
-                authority: authority.clone(),
-                temp: scratch.clone(),
-                environment: Box::new(ShellEnv(scope.home.clone())),
-                unix_connect: vec![],
-                egress: Egress::Off,
-            })
-        } else {
-            Box::new(vis_tools_native::HostShell {
-                scope: scope.clone(),
-                authority: authority.clone(),
-                environment: Box::new(UserEnv),
-            })
-        };
+        let launcher: Box<dyn vis_tools::native::Launcher + Send> =
+            Box::new(vis_tools_native::PolicyShell {
+                jailed: vis_tools_native::JailedShell {
+                    jail,
+                    scope: scope.clone(),
+                    authority: authority.clone(),
+                    temp: scratch.clone(),
+                    environment: Box::new(ShellEnv(scope.home.clone())),
+                    unix_connect: vec![],
+                    egress: Egress::Off,
+                },
+                host: vis_tools_native::HostShell {
+                    scope: scope.clone(),
+                    authority: authority.clone(),
+                    environment: Box::new(UserEnv),
+                },
+            });
         #[cfg(target_os = "macos")]
         let shell = Some((launcher, scratch));
         #[cfg(windows)]
@@ -2002,9 +2002,9 @@ impl Clock for ToolClock {
 }
 
 /// An unconfined Bash gets the environment of the user, as in a terminal.
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 struct UserEnv;
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 impl vis_tools_native::Environment for UserEnv {
     fn base(
         &self,

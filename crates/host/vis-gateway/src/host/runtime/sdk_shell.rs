@@ -437,14 +437,21 @@ mod native {
             let scope = grant.scope;
             let authority = Arc::new(LivePolicy(RwLock::new(source)));
             #[cfg(unix)]
-            let shell = Box::new(JailedShell {
-                jail,
-                scope: scope.clone(),
-                authority: authority.clone(),
-                temp: scratch.clone(),
-                environment: Box::new(ShellEnv(scope.home.clone())),
-                unix_connect: vec![],
-                egress: Egress::Off,
+            let shell = Box::new(vis_tools_native::PolicyShell {
+                jailed: JailedShell {
+                    jail,
+                    scope: scope.clone(),
+                    authority: authority.clone(),
+                    temp: scratch.clone(),
+                    environment: Box::new(ShellEnv(scope.home.clone())),
+                    unix_connect: vec![],
+                    egress: Egress::Off,
+                },
+                host: vis_tools_native::HostShell {
+                    scope: scope.clone(),
+                    authority: authority.clone(),
+                    environment: Box::new(crate::host::runtime::UserEnv),
+                },
             });
             #[cfg(windows)]
             let shell = Box::new(JailedShell {

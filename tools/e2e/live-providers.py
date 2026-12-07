@@ -163,6 +163,26 @@ def stage_text_fixture(state):
     return manifest["id"]
 
 
+def jailed(config):
+    """These checks test the jail. The product default is off, so turn it on
+    unless the config sets jail.enabled itself."""
+    if config.strip() in ("", "{}"):
+        return "jail:\n  enabled: true\n"
+    lines = config.splitlines()
+    if "jail:" not in (line.rstrip() for line in lines):
+        return config.rstrip("\n") + "\njail:\n  enabled: true\n"
+    start = [line.rstrip() for line in lines].index("jail:")
+    block = []
+    for line in lines[start + 1:]:
+        if line and not line.startswith(" "):
+            break
+        block.append(line)
+    if any(line.startswith("  enabled:") for line in block):
+        return config
+    lines.insert(start + 1, "  enabled: true")
+    return "\n".join(lines) + "\n"
+
+
 @contextmanager
 def gateway(args, state, user, *, reuse=False, extra_env=None, private=False, auth=None):
     state.mkdir(mode=0o700, exist_ok=reuse)
@@ -173,7 +193,7 @@ def gateway(args, state, user, *, reuse=False, extra_env=None, private=False, au
             json.dump(data, f)
     temp = state.parent / "tmp"
     temp.mkdir(exist_ok=reuse)
-    (state / "config.yml").write_text(args.config)
+    (state / "config.yml").write_text(jailed(args.config))
     port = unused_port()
     env = {"HOME": str(user), "VIS_HOME": str(state), "TMPDIR": str(temp)}
     if os.name == "nt":

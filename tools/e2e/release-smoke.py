@@ -174,6 +174,12 @@ def main():
             host.runtime_id, tool = session_runtime(host)
             LIVE["check"](host, workspace.resolve(), "chat", text_only=not tool)
             if tool:
+                # The harness config turns the jail on. The tool turn must run in it.
+                listed = host.send("/v1/sessions")
+                rows = listed["sessions"] if isinstance(listed, dict) else listed
+                access = [host.send(f"/v1/sessions/{row['id']}/context").get("session_access")
+                          for row in rows]
+                assert {"is_jailed": True, "changes_require": "reload"} in access, access
                 print(f"release smoke: {host.runtime_id}: text turn and jailed tool turn passed", flush=True)
             else:
                 # The platform has no package of the scripted runtime at its pin.

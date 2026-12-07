@@ -68,6 +68,29 @@ impl Launcher for HostShell {
     }
 }
 
+/// Bash that follows the live policy at each launch: the jail when
+/// `jail.enabled` is on, else the host shell.
+#[expect(missing_debug_implementations, reason = "dyn fields")]
+pub struct PolicyShell {
+    pub jailed: crate::JailedShell,
+    pub host: HostShell,
+}
+
+impl Launcher for PolicyShell {
+    fn launch(
+        &self,
+        caller: &Caller,
+        request: &ShellRequest,
+        output: File,
+    ) -> Result<ShellChild, Error> {
+        if self.host.authority.policy().enabled {
+            self.jailed.launch(caller, request, output)
+        } else {
+            self.host.launch(caller, request, output)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -166,5 +189,78 @@ mod tests {
         );
         let _ = fs::remove_dir_all(&temp);
         assert!(refused.is_err());
+    }
+
+    #[test]
+    fn the_policy_shell_follows_jail_enabled_at_each_launch() {
+        let Some(resources) = std::env::var_os("VIS_JAIL_TEST_RESOURCES") else {
+            eprintln!("Skip: set VIS_JAIL_TEST_RESOURCES.");
+            return;
+        };
+        let temp = std::env::temp_dir().join(format!("vis-policy-shell-{}", std::process::id()));
+        let (workspace, outside) = (temp.join("project"), temp.join("outside"));
+        for dir in [&workspace, &outside] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        let (workspace, outside) = (
+            fs::canonicalize(workspace).unwrap(),
+            fs::canonicalize(outside).unwrap(),
+        );
+        let scope = Scope {
+            session: "s".into(),
+            namespace: Namespace("ns".into()),
+            workspace: workspace.clone(),
+            scratch: Some(workspace.clone()),
+            home: temp.clone(),
+        };
+        let run = |enabled: bool| {
+            let authority: Arc<dyn Authority + Send + Sync> = Arc::new(Live(vis_policy::Policy {
+                enabled,
+                ..vis_policy::Policy::default()
+            }));
+            let shell = PolicyShell {
+                jailed: crate::JailedShell {
+                    jail: vis_jail_native::Jail::load(Path::new(&resources), &workspace).unwrap(),
+                    scope: scope.clone(),
+                    authority: authority.clone(),
+                    temp: workspace.clone(),
+                    environment: Box::new(Env),
+                    unix_connect: vec![],
+                    egress: vis_policy::Egress::Off,
+                },
+                host: HostShell {
+                    scope: scope.clone(),
+                    authority,
+                    environment: Box::new(Env),
+                },
+            };
+            let caller = Caller {
+                session: "s".into(),
+                namespace: Namespace("ns".into()),
+                call: None,
+            };
+            let request = ShellRequest {
+                door: ShellDoor::Sandbox,
+                id: "1".into(),
+                command: format!("ls {}", outside.display()),
+                cwd: PathGrant {
+                    path: workspace.to_string_lossy().into_owned(),
+                    display: String::new(),
+                },
+                env: Map::new(),
+                jail_requests: Map::new(),
+                tty: false,
+                timeout_ms: None,
+                timeout_secs: None,
+            };
+            let log = workspace.join(format!("log-{enabled}"));
+            let mut child = shell
+                .launch(&caller, &request, File::create(&log).unwrap())
+                .unwrap();
+            child.child.wait().unwrap().success()
+        };
+        let modes = [run(false), run(true)];
+        let _ = fs::remove_dir_all(&temp);
+        assert_eq!(modes, [true, false]);
     }
 }
