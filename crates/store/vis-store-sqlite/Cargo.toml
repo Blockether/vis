@@ -17,3 +17,6 @@ vis-store = { path = "../vis-store" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+vis-store = { path = "../vis-store", features = ["conformance"] }

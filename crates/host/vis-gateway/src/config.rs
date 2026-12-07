@@ -104,6 +104,18 @@ pub(crate) async fn read_notices(
     root: Option<&Path>,
     sources: vis_config::ConfigSources,
 ) -> Vec<vis_config::Notice> {
+    read_config(home, root, sources)
+        .await
+        .map(|config| host_notices(&config))
+        .unwrap_or_default()
+}
+
+/// The merged configuration, or none when it cannot be read.
+pub(crate) async fn read_config(
+    home: &Path,
+    root: Option<&Path>,
+    sources: vis_config::ConfigSources,
+) -> Option<vis_config::Config> {
     let paths = ConfigPaths {
         home: home.to_string_lossy().into_owned(),
         root: root.map(|root| root.to_string_lossy().into_owned()),
@@ -114,8 +126,7 @@ pub(crate) async fn read_notices(
         sources,
     )
     .await
-    .map(|config| host_notices(&config))
-    .unwrap_or_default()
+    .ok()
 }
 
 /// A Windows session command has no network, inbound ports or keychain.

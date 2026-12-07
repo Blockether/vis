@@ -182,8 +182,17 @@ pub(crate) struct NativeStore {
 }
 
 impl NativeStore {
+    /// Open a SQLite store at `path`, or in memory for `:memory:`.
     pub(crate) fn start(
         path: String,
+        home: PathBuf,
+    ) -> io::Result<(Self, Opened, thread::JoinHandle<()>)> {
+        Self::open(backend::Backend::parse(path), home)
+    }
+
+    /// Open the store of `backend` on its own thread. The worker holds only a `dyn` store.
+    pub(crate) fn open(
+        backend: backend::Backend,
         home: PathBuf,
     ) -> io::Result<(Self, Opened, thread::JoinHandle<()>)> {
         let (jobs, mut inbox) = mpsc::channel::<Job>(64);
@@ -191,7 +200,7 @@ impl NativeStore {
         let worker = thread::Builder::new()
             .name("vis-store".into())
             .spawn(move || {
-                let mut worker = match backend::Backend::parse(&path).open(&home.join("logs")) {
+                let mut worker = match backend.open(&home.join("logs")) {
                     Ok(db) => Worker {
                         db,
                         creates: BTreeMap::new(),

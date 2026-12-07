@@ -38,6 +38,22 @@ proof of HTTP behavior.
   records use the generic aggregate store. This store adds no replacement
   tables or host adapters for these paths.
 
+## Add a backend
+
+1. Make a crate in `crates/store/` that implements each trait of
+   `vis_store::Store`. Return `vis_store::Error`: a write that loses a race
+   gives `Error::Conflict`, and a closed store gives `Error::Closed`.
+2. Run the conformance cases: add `vis-store` with the feature `conformance`
+   as a dev-dependency and run each entry of `vis_store::conformance::CASES`
+   on a new, empty store. `vis-store-sqlite/tests/conformance.rs` is the
+   example.
+3. Add the name to `NAMES` and a variant to `Backend` in
+   `crates/host/vis-gateway/src/store/backend.rs`. `db_spec.backend` selects
+   it at start. No other part of the gateway changes: the store worker holds
+   only `Box<dyn vis_store::Store>`.
+4. Add a row to `docs/deps/vis-gateway.md` and check the size of both release
+   binaries.
+
 ## Operation map
 
 | Operation | Store method or remaining work |

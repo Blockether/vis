@@ -1378,6 +1378,8 @@ db_spec:
   path: /somewhere/else/vis.mdb
 ```
 
+`backend` is `sqlite`, the only backend today. Vis does not start with another name.
+
 If you have an older `vis.db`, Vis leaves it alone and starts with an empty `store.db`. Vis does not
 migrate sessions from `vis.db`. It rejects `store.db` if the schema version is incompatible.
 

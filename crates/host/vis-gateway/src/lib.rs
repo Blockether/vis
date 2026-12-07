@@ -37,6 +37,8 @@ struct Options {
     host: String,
     port: u16,
     db: String,
+    /// True when neither `--db` nor `VIS_DB_PATH` names the database. `db_spec` can then name it.
+    db_default: bool,
     home: PathBuf,
     token_file: PathBuf,
     force_token: bool,
@@ -79,11 +81,12 @@ impl Options {
                 .ok_or_else(|| argument("Set HOME or VIS_HOME"))?
                 .join(".vis"),
         })?;
-        let db = args
+        let given = args
             .value("db")
             .map(str::to_owned)
-            .or_else(|| nonblank("VIS_DB_PATH"))
-            .unwrap_or_else(|| home.join("vis.mdb").to_string_lossy().into_owned());
+            .or_else(|| nonblank("VIS_DB_PATH"));
+        let db_default = given.is_none();
+        let db = given.unwrap_or_else(|| home.join("vis.mdb").to_string_lossy().into_owned());
         let db = expand(db.into())?.to_string_lossy().into_owned();
         let token_file = match args.value("token-file") {
             Some(path) => expand(path.into())?,
@@ -109,6 +112,7 @@ impl Options {
             host: host.into(),
             port,
             db,
+            db_default,
             home,
             token_file,
             force_token: args.flag("require-token") || pair,

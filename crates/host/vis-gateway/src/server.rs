@@ -701,10 +701,17 @@ pub(crate) async fn build_gateway(
     Ok((gateway, events, store))
 }
 
-pub(crate) async fn serve(options: Options) -> io::Result<()> {
-    let notices =
-        crate::config::read_notices(&options.home, None, vis_config::ConfigSources::default())
-            .await;
+pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
+    let settings =
+        crate::config::read_config(&options.home, None, vis_config::ConfigSources::default()).await;
+    let notices = settings
+        .as_ref()
+        .map(crate::config::host_notices)
+        .unwrap_or_default();
+    let spec = settings.and_then(|config| config.expanded().get("db_spec").cloned());
+    let backend =
+        crate::store::backend::Backend::configured(spec.as_ref(), &options.db, options.db_default)?;
+    options.db = backend.path().to_owned();
     if !notices.is_empty() {
         let report = vis_config::report(&notices);
         let _ = io::stderr().write_all(report.as_bytes());
@@ -737,8 +744,7 @@ pub(crate) async fn serve(options: Options) -> io::Result<()> {
     } else {
         None
     };
-    let (store, mut store_ready, worker) =
-        NativeStore::start(options.db.clone(), options.home.clone())?;
+    let (store, mut store_ready, worker) = NativeStore::open(backend, options.home.clone())?;
     let mut store_starting = true;
     let config = Config {
         host: options.host.clone(),

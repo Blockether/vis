@@ -1,24 +1,64 @@
-//! The gateway chooses its store backend once, at start.
+//! The gateway chooses its store backend once, at start. Each other part of the
+//! gateway sees only `dyn vis_store::Store`.
 
+use std::io;
 use std::path::Path;
 use vis_store as db;
 
+/// The backend names that `db_spec.backend` accepts.
+pub(crate) const NAMES: [&str; 1] = ["sqlite"];
+
 /// The backend of a database argument.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Backend<'a> {
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum Backend {
     /// SQLite files in this directory.
-    Sqlite(&'a str),
+    Sqlite(String),
     /// SQLite in memory. Tests use it.
     SqliteMemory,
 }
 
-impl<'a> Backend<'a> {
+impl Backend {
     /// `:memory`, `:memory:` and `memory` select a store in memory. Each other value is a directory.
-    pub(crate) fn parse(db: &'a str) -> Self {
-        if is_memory(db) {
+    pub(crate) fn parse(db: String) -> Self {
+        if is_memory(&db) {
             Self::SqliteMemory
         } else {
             Self::Sqlite(db)
+        }
+    }
+
+    /// The backend from `db_spec`. `--db` and `VIS_DB_PATH` win over `db_spec.path`.
+    /// An unknown backend name stops the start.
+    pub(crate) fn configured(
+        spec: Option<&serde_json::Value>,
+        db: &str,
+        db_default: bool,
+    ) -> io::Result<Self> {
+        let field = |key| spec.and_then(|spec| spec.get(key)?.as_str());
+        let name = field("backend").unwrap_or("sqlite");
+        if !NAMES.contains(&name) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "db_spec.backend `{name}` is not known. Use one of: {}.",
+                    NAMES.join(", ")
+                ),
+            ));
+        }
+        Ok(Self::parse(
+            match field("path") {
+                Some(path) if db_default => path,
+                _ => db,
+            }
+            .to_owned(),
+        ))
+    }
+
+    /// The database argument of this backend.
+    pub(crate) fn path(&self) -> &str {
+        match self {
+            Self::Sqlite(dir) => dir,
+            Self::SqliteMemory => ":memory:",
         }
     }
 
@@ -41,12 +81,38 @@ pub(crate) fn is_memory(db: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn each_documented_memory_name_opens_no_directory() {
         for name in [":memory", ":memory:", "memory"] {
-            assert_eq!(Backend::parse(name), Backend::SqliteMemory, "{name}");
+            assert_eq!(Backend::parse(name.into()), Backend::SqliteMemory, "{name}");
         }
-        assert_eq!(Backend::parse("/x/vis.mdb"), Backend::Sqlite("/x/vis.mdb"));
+        assert_eq!(
+            Backend::parse("/x/vis.mdb".into()),
+            Backend::Sqlite("/x/vis.mdb".into())
+        );
+    }
+
+    #[test]
+    fn db_spec_names_the_backend_and_a_path_only_when_no_argument_does() {
+        let spec = json!({"backend": "sqlite", "path": "/else/vis.mdb"});
+        let open = |db, default| Backend::configured(Some(&spec), db, default).unwrap();
+        assert_eq!(
+            open("/h/vis.mdb", true),
+            Backend::Sqlite("/else/vis.mdb".into())
+        );
+        assert_eq!(
+            open("/arg/vis.mdb", false),
+            Backend::Sqlite("/arg/vis.mdb".into())
+        );
+        assert_eq!(
+            Backend::configured(None, "/h/vis.mdb", true).unwrap(),
+            Backend::Sqlite("/h/vis.mdb".into())
+        );
+        let unknown = json!({"backend": "postgres"});
+        let error = Backend::configured(Some(&unknown), "/h/vis.mdb", true).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        assert!(error.to_string().contains("postgres"), "{error}");
     }
 }

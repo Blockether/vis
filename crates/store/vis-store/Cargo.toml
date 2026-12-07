@@ -6,6 +6,10 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# The cases that each store backend must pass. Only tests use it.
+conformance = []
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
