@@ -32,7 +32,9 @@ jobs:
   # Linux runs six shards, each in one JVM on its own runner.
   # macOS runs the full suite in one JVM. Windows is not supported.
   #
-  # Only main pushes use the local Mac; all pull requests stay on hosted runners.
+  # macOS jobs use the local Mac. Hosted macOS runners did not start in time for
+  # release checks. Only a pull request from a fork uses a hosted runner, because
+  # the local Mac must not run code from outside this repository.
   tests:
     name: tests / ${{ matrix.name }}
     # Wait for the cache, so parallel cold jobs do not all download from Maven Central.
@@ -50,7 +52,7 @@ jobs:
           - { name: linux core, host: ubuntu-latest, part: core }
           - { name: linux other, host: ubuntu-latest, part: other }
           - name: macos
-            host: ${{ github.event_name == 'push' && fromJSON('["self-hosted","macOS","ARM64","vis-macos-arm64"]') || 'macos-26' }}
+            host: ${{ github.event.pull_request.head.repo.full_name != github.repository && github.event_name == 'pull_request' && 'macos-26' || fromJSON('["self-hosted","macOS","ARM64","vis-macos-arm64"]') }}
     steps:
       # CI fixtures must never overwrite the self-hosted user's Vis state.
       # A self-hosted runner can keep empty directories of an earlier home. An empty
@@ -266,7 +268,7 @@ jobs:
         include:
           - { name: linux, host: ubuntu-latest }
           - name: macos
-            host: ${{ github.event_name == 'push' && fromJSON('["self-hosted","macOS","ARM64","vis-macos-arm64"]') || 'macos-26' }}
+            host: ${{ github.event.pull_request.head.repo.full_name != github.repository && github.event_name == 'pull_request' && 'macos-26' || fromJSON('["self-hosted","macOS","ARM64","vis-macos-arm64"]') }}
     env:
       CARGO_BUILD_JOBS: 4
     steps:

@@ -4790,7 +4790,9 @@
                [{"EVENT" "workflow_run" "INPUT_REF" sha} false false]
                [{"EVENT" "workflow_run" "INPUT_REF" sha "VERIFIED" "false"} false true]
                [{"EVENT" "workflow_dispatch"} false false] [{"INPUT_REF" sha} false false]
-               [{"EVENT" "pull_request" "REF" "refs/pull/1/merge"} false false]]]
+               [{"EVENT" "pull_request" "REF" "refs/pull/1/merge"} false false]
+               ;; A fork's code never runs on the local Mac.
+               [{"EVENT" "pull_request" "REF" "refs/pull/1/merge" "FORK" "true"} false false]]]
         (let [dir (.toFile (Files/createTempDirectory "vis-python-select-"
                                                       (make-array FileAttribute 0)))
               outputs (io/file dir "outputs")]
@@ -4811,7 +4813,12 @@
                  (expect (= (if reduced? [{"os" "ubuntu-latest" "python" "3.12"}] (legs []))
                             (legs (yaml/load (get selected "exclude"))))
                          (pr-str overrides))
-                 (expect (= (str record?) (get selected "record")) (pr-str overrides)))
+                 (expect (= (str record?) (get selected "record")) (pr-str overrides))
+                 (expect (= (if (= "true" (get overrides "FORK"))
+                              "macos-26"
+                              ["self-hosted" "macOS" "ARM64" "vis-macos-arm64"])
+                            (yaml/load (get selected "mac")))
+                         (pr-str overrides)))
                (finally (delete-tree! dir))))))))
 
 (defdescribe
