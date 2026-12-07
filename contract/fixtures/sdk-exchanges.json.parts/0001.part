@@ -1,3 +1,26 @@
+                    "operationId": "post_v1_sessions_sid_views_live_view_id_watch",
+                    "responses":
+                    {
+                      "426":
+                      {
+                        "$ref": "#/components/responses/incompatible_protocol"
+                      },
+                      "200":
+                      {
+                        "content":
+                        {
+                          "application/json":
+                          {
+                            "schema":
+                            {
+                              "$ref": "#/components/schemas/sdk_view_watch_reply"
+                            }
+                          }
+                        },
+                        "description": "A watch ID, or the readiness and any final result if the view is already ready."
+                      },
+                      "4XX":
+                      {
                         "$ref": "#/components/responses/error"
                       },
                       "5XX":
@@ -25442,26 +25465,3 @@
                         },
                         "required": ["runs"],
                         "type": "object",
-                        "additionalProperties": false
-                      },
-                      "webhook_trigger":
-                      {
-                        "properties":
-                        {
-                          "filters":
-                          {
-                            "maxItems": 16,
-                            "items":
-                            {
-                              "$ref": "#/components/schemas/schema.automations/$defs/webhook_filter"
-                            },
-                            "type": "array"
-                          },
-                          "signature":
-                          {
-                            "enum": ["github","standard","generic","token"]
-                          },
-                          "events":
-                          {
-                            "maxItems": 32,
-                            "items":

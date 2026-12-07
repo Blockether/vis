@@ -1,3 +1,26 @@
+                        "additionalProperties": false
+                      },
+                      "webhook_trigger":
+                      {
+                        "properties":
+                        {
+                          "filters":
+                          {
+                            "maxItems": 16,
+                            "items":
+                            {
+                              "$ref": "#/components/schemas/schema.automations/$defs/webhook_filter"
+                            },
+                            "type": "array"
+                          },
+                          "signature":
+                          {
+                            "enum": ["github","standard","generic","token"]
+                          },
+                          "events":
+                          {
+                            "maxItems": 32,
+                            "items":
                             {
                               "minLength": 1,
                               "maxLength": 128,
@@ -22862,32 +22885,3 @@
                         "type": "string"
                       },
                       "color":
-                      {
-                        "type": "string"
-                      }
-                    },
-                    "required": ["name"],
-                    "type": "object"
-                  },
-                  "provider_limits":
-                  {
-                    "properties":
-                    {
-                      "report":
-                      {
-                        "$ref": "#/components/schemas/schema.provider/$defs/report"
-                      }
-                    },
-                    "required": ["report"],
-                    "type": "object"
-                  },
-                  "push_event_type":
-                  {
-                    "enum": ["turn.end"]
-                  },
-                  "voice_playback_payload":
-                  {
-                    "properties":
-                    {
-                      "voice_session_id":
-                      {
