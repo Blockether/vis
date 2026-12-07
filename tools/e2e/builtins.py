@@ -25,6 +25,10 @@ check("grep_named", lambda: str(grep(pattern="beta")))
 check("apropos", lambda: repr(apropos("file")))
 check("doc", lambda: doc("show"))
 check("defs", lambda: str(defs()))
+check("skill", lambda: repr(apropos("e2e-review")))
+check("skill_doc", lambda: doc("e2e-review"))
+check("guide", lambda: repr(apropos("did not review")))
+check("guide_doc", lambda: doc("jail"))
 # A top-level shell call gives its result, not a task to wait for.
 task = bash("printf built-in")
 check("bash", lambda: task.out)
@@ -39,8 +43,11 @@ print(json.dumps(seen))
 '''
 
 
-def check(host, workspace):
+def check(host, workspace, manual):
     (workspace / "note.txt").write_text("alpha\n")
+    skill = workspace / ".agents/skills/e2e-review/SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("---\ndescription: Review a change before a merge.\n---\n# Review\n\nRead the diff.\n")
     sid = host.send("/v1/sessions", {"root": str(workspace), "runtime_id": host.runtime_id})["id"]
     reply = host.send(f"/v1/sessions/{sid}/run", {"code": CODE}, timeout=120)
     assert not reply.get("is_error"), reply
@@ -54,6 +61,11 @@ def check(host, workspace):
     assert (seen["bash_await"], seen["bash_nested"]) == ("awaited", "nested"), seen
     assert seen["bash_background"] == "running", seen
     assert (workspace / "note.txt").read_text() == "beta\n"
+    assert "skill e2e-review" in seen["skill"] and "Review a change" in seen["skill"], seen["skill"]
+    assert seen["skill_doc"].startswith("skill e2e-review (") and "Read the diff." in seen["skill_doc"], seen
+    if manual:
+        assert "guide jail" in seen["guide"], seen["guide"]
+        assert seen["guide_doc"].startswith("# "), seen["guide_doc"]
 
 
 def main():
@@ -61,6 +73,7 @@ def main():
     parser.add_argument("--binary", type=Path, default=LIVE["ROOT"] / "target/release/vis-micro")
     parser.add_argument("--packages", type=Path, help="A runtime store with the session package.")
     parser.add_argument("--resources", type=Path, help="The gateway jail resources.")
+    parser.add_argument("--manual", type=Path, help="A manual from `xtask manual`; check the guides.")
     args = parser.parse_args()
     args.binary = args.binary.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="vg-builtins-") as temp, LIVE["provider"]() as port:
@@ -76,8 +89,9 @@ def main():
         root = Path(temp).resolve()
         workspace = root / "workspace"
         workspace.mkdir()
-        with LIVE["gateway"](args, root / "state", root / "user") as host:
-            check(host, workspace)
+        extra = {"VIS_DOCS_DIR": str(args.manual.resolve(strict=True))} if args.manual else None
+        with LIVE["gateway"](args, root / "state", root / "user", extra_env=extra) as host:
+            check(host, workspace, args.manual)
     print("Each built-in verb answered through the session worker.")
 
 

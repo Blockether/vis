@@ -1,8 +1,8 @@
 {
   "vis-agent": {
     "files": 21,
-    "loc": 5696,
-    "branches": 1198
+    "loc": 5722,
+    "branches": 1201
   },
   "vis-cli": {
     "files": 4,
@@ -126,17 +126,17 @@
   },
   "vis-tools": {
     "files": 24,
-    "loc": 6948,
-    "branches": 1420
+    "loc": 7195,
+    "branches": 1457
   },
   "vis-tools-native": {
     "files": 12,
-    "loc": 3675,
-    "branches": 693
+    "loc": 3836,
+    "branches": 707
   },
   "xtask": {
     "files": 18,
-    "loc": 5161,
-    "branches": 1079
+    "loc": 5180,
+    "branches": 1080
   }
 }

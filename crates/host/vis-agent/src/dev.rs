@@ -178,6 +178,7 @@ pub(crate) fn install(ctx: &Ctx, choice: &Choice) -> io::Result<Stamp> {
     let bundle = staging.path().join("bundle");
     fs::create_dir_all(&bundle)?;
     copy_resources(ctx, &bundle)?;
+    render_manual(ctx, &source, &bundle);
     install::replace_executable(&built, &bundle.join(paths::engine_file()))?;
     if let Some(tui) = tui {
         install::replace_executable(&tui, &bundle.join(paths::tui_file()))?;
@@ -194,6 +195,35 @@ pub(crate) fn install(ctx: &Ctx, choice: &Choice) -> io::Result<Stamp> {
     let tag = format!("dev-{}", commit.get(..12).unwrap_or(&commit));
     install::finish(ctx, staging, &stamp, choice, &tag)?;
     Ok(stamp)
+}
+
+/// Render the manual of this source with the runtime manuals of the bundle.
+/// The gateway serves it, and `apropos` and `doc` read its guides. On a
+/// failure the bundle keeps the manual of the release bundle.
+fn render_manual(ctx: &Ctx, source: &Path, bundle: &Path) {
+    if !source.join("crates/xtask/Cargo.toml").is_file() {
+        return;
+    }
+    let staged = bundle.join("vis-docs.new");
+    let mut command = Command::new("cargo");
+    command.current_dir(source).args(["run", "--locked", "-q"]);
+    if let Some(jobs) = ctx.env.text("VIS_BUILD_JOBS") {
+        command.arg("-j").arg(jobs);
+    }
+    command
+        .args(["-p", "xtask", "--", "manual"])
+        .arg(&staged)
+        .arg("--packages")
+        .arg(bundle.join("runtimes"))
+        .env("CARGO_TARGET_DIR", source.join("target"));
+    let done = run(ctx, &mut command, "the manual").and_then(|()| {
+        let _ = fs::remove_dir_all(bundle.join("vis-docs"));
+        fs::rename(&staged, bundle.join("vis-docs"))
+    });
+    if let Err(error) = done {
+        let _ = fs::remove_dir_all(&staged);
+        ctx.warn(&format!("the dev build has no new manual: {error}"));
+    }
 }
 
 fn state_write(ctx: &Ctx, name: &str, value: &str) -> io::Result<()> {

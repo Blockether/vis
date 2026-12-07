@@ -31,6 +31,7 @@ class ReleaseTest(unittest.TestCase):
         (manual / "assets").mkdir(parents=True)
         (manual / "index.html").write_text("manual")
         (manual / "assets/search.json").write_text("[]")
+        (manual / "assets/guides.json").write_text("{}")
         (manual / "SOURCE").write_text("abc\n")
         stage = RELEASE["stage_manual"]
         bundle = self.work / "bundle"
@@ -243,6 +244,9 @@ class ReleaseTest(unittest.TestCase):
         root.mkdir()
         license_file = root / "LICENSE"
         license_file.write_text("original")
+        for name in ("index.html", "assets/guides.json", "SOURCE"):
+            (root / "vis-docs" / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / "vis-docs" / name).write_text("manual")
         archive = self.work / "vis-micro.tar.gz"
         runtimes = []
         for index, (_, url, sha) in enumerate(RELEASE["runtime_pins"]()):
@@ -382,8 +386,17 @@ class ReleaseTest(unittest.TestCase):
             (work / "runtimes").mkdir()
             return [], []
 
+        def manual(work, _):
+            folder = work / "manual"
+            (folder / "assets").mkdir(parents=True)
+            (folder / "index.html").write_text("manual")
+            (folder / "assets/search.json").write_text("{}")
+            (folder / "assets/guides.json").write_text("{}")
+            (folder / "SOURCE").write_text(RELEASE["manual_id"]() + "\n")
+            return folder
+
         with patch.dict(release.__globals__, {
-            "run": run, "build": build, "bundle_runtimes": runtimes,
+            "run": run, "build": build, "bundle_runtimes": runtimes, "build_manual": manual,
             "stage_jail": lambda _, work: (work / "vis-jail").mkdir(),
             "stage_tokenizer": lambda work: (work / "tokenizer").mkdir(),
             "stage_inference": lambda *_: self.fail("unexpected inference stage"),
@@ -497,6 +510,9 @@ def verify(archive, root):
         desc = json.loads(path.read_text())
         if any(desc[key] != entry[key] for key in ("id", "version")):
             raise ValueError("The runtime descriptor disagrees with the manifest.")
+    # The gateway serves the manual, and apropos and doc read its guides.
+    if not all((root / "vis-docs" / name).is_file() for name in ("index.html", "assets/guides.json", "SOURCE")):
+        raise ValueError("The archive has no manual.")
     edition = manifest["edition"]
     if edition == "vis":
         folder = root / "inference"

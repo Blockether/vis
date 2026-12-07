@@ -285,9 +285,15 @@ fn serve(scope: Scope, ports: ToolPorts, input: mpsc::Receiver<Command>) {
         .attachments
         .as_deref()
         .map(|store| AttachmentOutput(store, &reports));
+    let library = crate::NativeLibrary {
+        manual: crate::manual_dir(),
+        workspace: scope.workspace.clone(),
+        home: scope.home.clone(),
+    };
     let mut dispatcher = Tools::new(&files, &authority, random)
         .with_search(&search, clock)
-        .with_activity(&reports);
+        .with_activity(&reports)
+        .with_library(&library);
     if let Some(reserve) = ports.task_number.as_deref() {
         dispatcher = dispatcher.with_task_number(reserve);
     }

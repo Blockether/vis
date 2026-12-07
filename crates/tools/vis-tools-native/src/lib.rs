@@ -6,11 +6,13 @@
 
 mod authority;
 mod files;
+mod library;
 mod sdk;
 mod session;
 
 pub use authority::{FileAuthority, Scope};
 pub use files::{FileGrant, NativeFilesHost};
+pub use library::{NativeLibrary, manual_dir};
 pub use sdk::{ManagedBash, SdkBash, SdkSession};
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub use session::ShellActor;

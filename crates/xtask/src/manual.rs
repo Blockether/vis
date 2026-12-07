@@ -1102,6 +1102,24 @@ fn search_json(site: &Site, mode: Mode) -> String {
     out
 }
 
+/// The Markdown of each page for `apropos` and `doc` in a session. The name is
+/// the page slug, or `runtime.<id>.<slug>` for a runtime manual page.
+fn guides_json(site: &Site) -> String {
+    let pages: Vec<Value> = site
+        .pages
+        .iter()
+        .map(|page| {
+            serde_json::json!({
+                "name": page.slug,
+                "title": page.title,
+                "section": page.section.clone().unwrap_or_default(),
+                "md": page.md,
+            })
+        })
+        .collect();
+    serde_json::json!({ "pages": pages }).to_string()
+}
+
 // Output.
 
 fn write_file(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -1161,6 +1179,10 @@ fn write_site(out: &Path, docs: &Path, site: &Site, source: &str) -> Result<()> 
     write_file(
         &out.join("assets/search.json"),
         search_json(site, mode).as_bytes(),
+    )?;
+    write_file(
+        &out.join("assets/guides.json"),
+        guides_json(site).as_bytes(),
     )?;
     for page in &site.pages {
         write_file(
@@ -1294,6 +1316,23 @@ mod tests {
         assert_eq!(
             ids,
             [(2, "when-to-use", "When to use"), (3, "a-b-c", "A b & c")]
+        );
+    }
+
+    #[test]
+    fn guides_carry_the_markdown_of_each_page() {
+        let site = Site {
+            info: Value::Null,
+            title: "Vis".to_owned(),
+            repo: None,
+            pages: vec![page("tasks", "# Tasks\n\nLead.\n")],
+            aliases: BTreeMap::new(),
+        };
+        assert_eq!(
+            serde_json::from_str::<Value>(&guides_json(&site)).unwrap(),
+            serde_json::json!({"pages":[
+                {"name":"tasks","title":"Tasks","section":"Guides","md":"# Tasks\n\nLead.\n"}
+            ]})
         );
     }
 

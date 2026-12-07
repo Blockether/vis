@@ -285,6 +285,8 @@ jobs:
             python tools/e2e/live-providers.py --binary "target/release/$edition" \
               --packages "$jail/runtimes" --resources "$jail" "$@"
           }
+          # The manual that apropos and doc read, with the runtime manuals.
+          cargo run --locked -q -j2 -p xtask -- manual target/e2e-manual --packages "$jail/runtimes"
           for edition in vis-micro vis; do
             smoke
             smoke --restart
@@ -292,7 +294,7 @@ jobs:
             smoke --sdk-source "$VIS_SDK_SOURCE"
             python tools/e2e/sdk-bash.py --binary "target/release/$edition" --resources "$jail"
             python tools/e2e/builtins.py --binary "target/release/$edition" \
-              --packages "$jail/runtimes" --resources "$jail"
+              --packages "$jail/runtimes" --resources "$jail" --manual target/e2e-manual
             python tools/e2e/extensions.py --sdk-bash --binary "target/release/$edition" \
               --runtime "$package" --resources "$jail"
           done

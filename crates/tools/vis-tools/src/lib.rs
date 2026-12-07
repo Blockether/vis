@@ -5,6 +5,7 @@ mod discovery;
 mod file;
 mod glob;
 mod home;
+mod library;
 mod listing;
 mod matcher;
 mod page;
@@ -15,6 +16,7 @@ mod shell_log;
 #[cfg(any(unix, windows))]
 pub mod native;
 pub use home::{tilde, tilde_result};
+pub use library::{Guide, Library};
 
 pub use attachments::{ATTACHMENT_LIMIT, AttachmentData, AttachmentDraft, Attachments, MediaInfo};
 pub use file::{MAX_TEXT_BYTES, spelling};
@@ -202,6 +204,7 @@ pub struct Tools<'a> {
     processes: Option<&'a dyn Processes>,
     tasks: shell::Tasks,
     task_number: Option<&'a TaskNumber>,
+    library: Option<&'a dyn Library>,
     cancel: Option<Box<dyn Fn() -> bool>>,
 }
 
@@ -219,6 +222,7 @@ impl<'a> Tools<'a> {
             processes: None,
             tasks: shell::Tasks::default(),
             task_number: None,
+            library: None,
             cancel: None,
         }
     }
@@ -236,6 +240,12 @@ impl<'a> Tools<'a> {
 
     pub fn with_attachments(mut self, store: &'a dyn Attachments) -> Self {
         self.attachments = Some(store);
+        self
+    }
+
+    /// The guides and skills that `apropos` and `doc` read.
+    pub fn with_library(mut self, library: &'a dyn Library) -> Self {
+        self.library = Some(library);
         self
     }
 
@@ -434,6 +444,10 @@ impl<'a> Tools<'a> {
         }
     }
 
+    fn guides(&self) -> Vec<Guide> {
+        self.library.map(Library::guides).unwrap_or_default()
+    }
+
     fn invoke(&self, caller: &Caller, replay: &Replay) -> Result<Window, Error> {
         let name = replay.tool.as_str();
         self.policy.tool(
@@ -449,14 +463,17 @@ impl<'a> Tools<'a> {
             "ls" => listing::ls(self, caller, replay),
             "show" => file::show(self.files, self.policy, caller, replay),
             "edit" => file::edit(self.files, self.policy, caller, replay).map(Window::Value),
-            "apropos" => {
-                discovery::apropos(replay.arg(0), replay.arg(1).as_str().unwrap_or_default())
-                    .map(Window::Value)
-            }
+            "apropos" => discovery::apropos(
+                replay.arg(0),
+                replay.arg(1).as_str().unwrap_or_default(),
+                self.guides(),
+            )
+            .map(Window::Value),
             "doc" => Ok(Window::Value(discovery::doc(
                 replay.arg(0),
                 replay.arg(1).as_str().unwrap_or_default(),
                 replay.arg(2),
+                self.guides(),
             ))),
             _ if attachments::owns(&replay.tool) => attachments::invoke(self, caller, replay),
             _ if shell::owns(&replay.tool) => shell::invoke(self, caller, replay),

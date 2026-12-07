@@ -136,14 +136,26 @@ def bundle_files(root):
 
 
 def manual_id():
-    return run(ROOT / "bin/manual-id", capture_output=True).strip()
+    """The manual source ID of bin/manual-id, without a shell, so Windows can compute it."""
+    listing = sp.run(["git", "ls-files", "-s", "resources/vis-docs", "contract/engine/runtimes.lock"],
+                     cwd=ROOT, check=True, stdout=sp.PIPE).stdout
+    return sp.run(["git", "hash-object", "--stdin"], cwd=ROOT, check=True, input=listing,
+                  stdout=sp.PIPE).stdout.decode().strip()
+
+
+def build_manual(work, env):
+    """Render the manual with the runtime manuals of the bundled packages."""
+    out = work / "manual"
+    run("cargo", "run", "--locked", "-q", "-p", "xtask", "--", "manual", str(out),
+        "--packages", str(work / "runtimes"), "--source", manual_id(), env=env)
+    return out
 
 
 def stage_manual(source, root, pin):
     if source.is_symlink() or not source.is_dir():
         raise ValueError(f"Missing staged manual directory: {source}")
     files = {path.relative_to(source).as_posix(): path for path in bundle_files(source)}
-    if not {"index.html", "assets/search.json", "SOURCE"} <= files.keys():
+    if not {"index.html", "assets/search.json", "assets/guides.json", "SOURCE"} <= files.keys():
         raise ValueError("The staged manual is incomplete.")
     if files["SOURCE"].read_text().strip() != pin:
         raise ValueError("The staged manual must match the current manual SOURCE ID.")
@@ -323,6 +335,8 @@ def release(args):
         if not windows:
             stage_tokenizer(work)
         runtimes, unavailable = bundle_runtimes(target, work)
+        # The gateway serves the manual, and apropos and doc read its guides.
+        manual = args.manual_dir or build_manual(work, env)
         assets = []
         for edition in editions:
             root = work / edition
@@ -344,8 +358,7 @@ def release(args):
             if not windows:
                 shutil.copytree(work / "tokenizer", root / "tokenizer")
             shutil.copytree(work / "runtimes", root / "runtimes")
-            if args.manual_dir:
-                stage_manual(args.manual_dir, root, manual_id())
+            stage_manual(manual, root, manual_id())
             if edition == "vis":
                 stage_inference(target, root, args.inference_stub)
             write_manifest(root, target, edition, version, commit, runtimes, unavailable, args.inference_stub)
@@ -545,7 +558,7 @@ def main():
     parser.add_argument("--version", default=os.getenv("VIS_RELEASE_VERSION"))
     parser.add_argument("--output", type=Path, default=ROOT / "target/release-artifacts")
     parser.add_argument("--cross", action="store_true", help="Use an installed cross toolchain; verify the archive on a target host.")
-    parser.add_argument("--manual-dir", type=Path, help="staged manual directory with a SOURCE file")
+    parser.add_argument("--manual-dir", type=Path, help="staged manual directory with a SOURCE file; by default the release renders it")
     parser.add_argument("--tui", type=Path, default=os.getenv("VIS_RELEASE_TUI") or None,
                         help="vis-tui binary for this target; each native archive includes it")
     scope = parser.add_mutually_exclusive_group()

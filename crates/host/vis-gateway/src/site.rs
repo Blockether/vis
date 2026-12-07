@@ -16,14 +16,7 @@ pub(crate) struct NativeSite {
 
 impl NativeSite {
     pub(crate) fn new(home: &Path) -> Self {
-        let docs = std::env::var_os("VIS_DOCS_DIR")
-            .filter(|dir| !dir.is_empty())
-            .map(PathBuf::from)
-            .or_else(|| {
-                std::env::current_exe()
-                    .ok()
-                    .and_then(|exe| Some(exe.parent()?.join("vis-docs")))
-            });
+        let docs = vis_tools_native::manual_dir();
         Self {
             docs,
             brand: home.join("gateway/web-brand.json"),
