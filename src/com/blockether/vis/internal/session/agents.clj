@@ -1182,9 +1182,11 @@
     (cond-> (task/guest-task owner (:id row))
       (map? decision) (assoc :value decision))))
 
-(defn- install-request! [owner child request]
+(defn- install-request! [owner child request detach-reason]
   (let [ready (locking questions
                 (swap! questions assoc child (assoc request :recipient owner :sequence (vswap! request-sequence #(inc (long %)))))
+                ;; Detach before a reply can close the request and a new wait can start.
+                (task/detach-awaits! owner detach-reason)
                 (let [ready (into [] (keep (fn [[id [after complete]]]
                                              (when-let [batch (request-batch owner after)]
                                                [id complete batch])))
@@ -1278,9 +1280,10 @@
             (recur)))))))
 
 (defn council-inserted!
-  "A Council entry was stored: wake the questions that wait on its thread or on the entry that it
-   answers."
-  [{:keys [thread_id reply_to]}]
+  "Close the request that this stored reply answers. Wake waiters for the entry or its thread."
+  [{:keys [thread_id reply_to ping]}]
+  (when (and reply_to (seq ping))
+    (remove-request! (first ping) reply_to))
   (doseq [id (distinct (remove nil? [thread_id reply_to]))]
     (signal! [:thread (str id)])))
 
@@ -1856,9 +1859,8 @@
             entry-id
             (:entry_id entry)]
 
-        (install-request! parent sid (merge {:question question :entry_id entry-id} request))
-        (task/detach-awaits! parent (merge {:session-id sid :question question}
-                                           (select-keys me [:id :title])))
+        (install-request! parent sid (merge {:question question :entry_id entry-id} request)
+                          (merge {:session-id sid :question question} (select-keys me [:id :title])))
         ;; A reply in this process signals the thread, and a cancel of this child signals its team.
         ;; The tick covers a reply from another process and a stopped parent.
         (try (let [ks [[:thread (str entry-id)] [:team (str (or (:leader_id me) parent))]]]

@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [v0.10.1] - 2026-12-07
+
+### Added
+
+- Sessions: the gateway attaches a session with one bounded snapshot. The TUI and Companion open sessions through this attach stream, and they recover a session that lost a frame or an attach.
+- Runtime: when a block times out, Vis collects hang evidence (runtime stacks and worker logs) before it stops the worker.
+
+### Fixed
+
+- Runtime: Linux jailed package workers start again. The worker pid lookup below the jail launcher failed with a null pointer error.
+- Runtime: the hang report names the pid of the worker, not of the jail launcher or Bubblewrap.
+- Runtime: Vis tells the model when the runtime repaired a block, keeps block output up to the worker limit and reads worker frames in chunks.
+- Runtime: package workers keep their callable contracts, block accounting and display.
+- Extensions: loose extensions get tool and build metadata and show as loaded. Jailed children share the worker scratch. Release URLs compare without case, and extension releases pin their runtime manifests.
+- Doctor: Vis reports the load result of each extension package.
+- Updater: Vis accepts both terminal archive formats.
+
 ## [v0.10.0] - 2026-12-05
 
 ### Added

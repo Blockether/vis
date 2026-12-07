@@ -619,13 +619,15 @@
                     {:files
                      (if replace files (merge-with #(vec (distinct (concat %1 %2))) old files))})))
        :publish (fn [env opts]
-                  (let [id (inc (count @entries))]
-                    (swap! entries assoc id (assoc opts :author (str (:session-id env))))
-                    (when-let [to (:reply_to opts)]
+                  (let [id (inc (count @entries))
+                        to (:reply_to opts)
+                        entry (cond-> (assoc opts :author (str (:session-id env)))
+                                to (assoc :ping [(get-in @entries [to :author])]))]
+                    (swap! entries assoc id entry)
+                    (when to
                       (swap! entries update-in [to :replies] (fnil conj []) {:reply_entry_id id}))
-                    ;; The gateway store wakes the waiting question, as here. Without it the
-                    ;; question woke only on the 5 s tick, the bound of the test's deref (CI).
-                    (agents/council-inserted! opts)
+                    ;; Wake the question after the store records the reply.
+                    (agents/council-inserted! entry)
                     {:entry_id id :replies [{:state "delivered"}]}))})
     (try (f entries)
          (finally (agents/install-runtime! saved)
@@ -2644,6 +2646,32 @@
                    (expect (= :running (:state (task/state leader id))))
                    (finally (agents/finish! db child "cancelled")
                             (deref asked 2000 nil))))))))
+  (it "keeps a new await attached after the parent publishes the reply"
+      (let [db (h/store)
+            leader (str (h/store-session! db {:channel :api}))
+            env {:db-info db :session-id leader}
+            child (child! db leader {:status "running"})
+            id (:id (agents/register-task! env (agents/info db child) (fn [_]) nil))
+            delivering (promise)
+            release (promise)]
+        (with-fake-runtime db (atom #{leader})
+          (fn [entries]
+            (with-redefs [ps/db-council-get (fn [_ id] (get @entries id))
+                          ps/db-council-delivered! (fn [_ _ _]
+                                                     (deliver delivering true)
+                                                     (deref release 10000 nil))]
+              (let [watch (agents/watch-requests! db leader nil)
+                    asked (future (outcome #(agents/ask (assoc env :session-id child)
+                                                        "Which parser?" {:reply_timeout_s 20})))]
+                (try (let [entry-id (get-in (task/await! leader (:id watch) {:timeout-ms 3000})
+                                          [:value :requests 0 :entry_id])]
+                       (expect (some? entry-id))
+                       ((:publish @@#'agents/runtime) env
+                         {:content "Use the new parser." :reply_to entry-id})
+                       (expect (true? (deref delivering 3000 nil)))
+                       (expect (= :running (:state (task/await! leader id {:block "b" :token "wait"})))))
+                     (finally (deliver release true)
+                              (deref asked 3000 nil)))))))))
   (it "a question gets its reply at the signal of the reply"
       (let [db
             (h/store)
