@@ -275,7 +275,10 @@
                 (expect (not (.exists (io/file scope "1.1.0"))))
                 (expect (= "1.1.0" (get (install/install! (request source target (runtime-fixture/pinned-id))) "version")))
                 (expect (= "1.1.0" (str (Files/readSymbolicLink pointer))))))))))
-  (when-let [archive (runtime-fixture/pinned-archive)]
+  ;; This test reads Maven Central and GitHub. A release check must not depend on them,
+  ;; so it runs only when VIS_TEST_LIVE_NETWORK is set (main pushes in CI).
+  (when-let [archive (and (seq (System/getenv "VIS_TEST_LIVE_NETWORK"))
+                          (runtime-fixture/pinned-archive))]
     (it "prepares a cold Maven dependency through the install proxy"
         (with-test-directory
           (fn [directory]
@@ -288,10 +291,14 @@
                              "rules" [{"host" "repo.maven.apache.org" "methods" ["GET" "HEAD"]}]}]
                 (with-redefs [config/load-config-raw (constantly {"jail" {"enabled" true "network" network}})]
                   (binding [runtime/*adapters* (atom {(runtime-fixture/pinned-id) adapter})]
-                    ;; The runtime puts the resolver error in the ex-data. Show it when CI fails.
-                    (let [snapshot (try (get (install/install! (request source target (runtime-fixture/pinned-id))) "path")
+                    ;; Show the standard error of the package tool when the install fails.
+                    (let [stderr (atom [])
+                          snapshot (try (with-redefs-fn {#'packages/read-diagnostics!
+                                                         (fn [stream _ _ _] (swap! stderr conj (slurp stream)))}
+                                          #(get (install/install! (request source target (runtime-fixture/pinned-id)))
+                                                "path"))
                                         (catch clojure.lang.ExceptionInfo e
-                                          (throw (ex-info (str (ex-message e) " " (pr-str (ex-data e)))
+                                          (throw (ex-info (str (ex-message e) " stderr: " (str/join "\n" @stderr))
                                                           {} e))))]
                       (expect (some (fn [^File file]
                                       (when (str/ends-with? (.getName file) ".jar")

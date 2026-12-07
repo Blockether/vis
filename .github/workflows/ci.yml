@@ -41,6 +41,9 @@ jobs:
     needs: deps
     runs-on: ${{ matrix.host }}
     timeout-minutes: 90
+    # Tests that read Maven Central and GitHub run on main pushes, not in a release check.
+    env:
+      VIS_TEST_LIVE_NETWORK: ${{ github.ref == 'refs/heads/main' && '1' || '' }}
     strategy:
       fail-fast: false
       matrix:
