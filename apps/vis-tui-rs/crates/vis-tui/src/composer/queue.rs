@@ -75,9 +75,10 @@ pub struct Focus {
     pub marked: BTreeSet<String>,
     pub undo: bool,
 }
+/// The gateway hold of the queue (`queue_paused_marker`): held turns wait for a person.
 #[derive(Clone, Debug, Default)]
 pub struct Pause {
-    pub breaker_open: bool,
+    pub held: Option<u64>,
     pub reason: Option<String>,
 }
 #[derive(Clone, Copy, Debug, Default)]
@@ -100,6 +101,7 @@ pub enum QueueInput {
     Mark,
     Deliver(Delivery),
     Undo,
+    Resume,
     Blur,
 }
 
@@ -125,6 +127,7 @@ pub fn focus_event(key: KeyEvent) -> Option<QueueInput> {
             's' => Q::Deliver(Delivery::NextIteration),
             'l' => Q::Deliver(Delivery::TurnEnd),
             'u' => Q::Undo,
+            'c' => Q::Resume,
             '1'..='9' => Q::Select((c as u8 - b'1').into()),
             _ => return None,
         },
@@ -138,6 +141,9 @@ pub enum Control {
         session_id: String,
     },
     Edit,
+    Resume {
+        session_id: String,
+    },
     Send {
         session_id: String,
         turn_id: String,
@@ -247,13 +253,11 @@ impl TrayPaint<'_, '_> {
         let bold = mono.add_modifier(Modifier::BOLD);
         self.p.fill(2, y, self.inner + 2, mono);
         self.border(y, None);
-        let suffix = self.tray.pause.map_or("", |p| {
-            if p.breaker_open {
-                " · provider unhealthy"
-            } else {
-                " · paused"
-            }
-        });
+        let suffix = if self.tray.pause.is_some() {
+            " · paused"
+        } else {
+            ""
+        };
         let title = format!("QUEUED · {}{suffix}", self.tray.rows.len());
         self.p.put(3, y, &title, bold);
         let rule = (self.inner + 2).saturating_sub(BUTTON);
@@ -371,6 +375,45 @@ impl TrayPaint<'_, '_> {
             );
         }
     }
+    /// Mirror the Companion hold banner: the held count, the reason and Continue queue.
+    fn pause(&mut self, y: usize, pause: &Pause) {
+        let reason = pause
+            .reason
+            .as_deref()
+            .unwrap_or("turn_failed")
+            .replace('_', " ");
+        let held = pause.held.unwrap_or(self.tray.rows.len() as u64);
+        let cap = if self.tray.focus.is_some() {
+            " Continue queue (c) "
+        } else {
+            " Continue queue "
+        };
+        let room = self.inner.saturating_sub(width(cap) + 1);
+        self.border(y, None);
+        self.p.put(
+            3,
+            y,
+            &ellipsize(&format!("Queue paused · {held} held · {reason}"), room),
+            self.p.style("dialog-hint", "terminal-bg"),
+        );
+        if self.inner > width(cap) {
+            let x = self.inner + 4 - width(cap);
+            let style = self
+                .p
+                .style("code-block-fg", "terminal-bg")
+                .bg(self.secondary)
+                .add_modifier(Modifier::BOLD);
+            self.p.put(x, y, cap, style);
+            self.hit(
+                x,
+                y,
+                cap,
+                Control::Resume {
+                    session_id: self.tray.session_id.to_owned(),
+                },
+            );
+        }
+    }
     fn note(&mut self, y: usize, note: &str) {
         self.border(y, None);
         self.p.put(
@@ -423,17 +466,7 @@ pub fn render(
         y += 1;
     }
     if let Some(pause) = tray.pause {
-        let reason = pause
-            .reason
-            .as_deref()
-            .unwrap_or("provider unhealthy")
-            .replace('_', " ");
-        let advice = if pause.breaker_open {
-            "resumes automatically"
-        } else {
-            "send a message to continue"
-        };
-        ui.note(y, &format!("held — {reason} · {advice}"));
+        ui.pause(y, pause);
         y += 1;
     }
     if let Some(focus) = tray.focus {

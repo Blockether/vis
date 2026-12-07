@@ -92,6 +92,12 @@ pub(crate) fn register_queue(hits: &mut HitMap, bounds: Rect, session: &str, con
                 session: session_id,
             }),
         ),
+        Control::Resume { session_id } => (
+            Action::QueueResume {
+                session: session_id,
+            },
+            None,
+        ),
         Control::Edit => (
             Action::QueueEdit {
                 session: session.into(),

@@ -1323,6 +1323,9 @@ impl Runtime {
             Action::QueueSendAll { session } => {
                 return super::queue::action(&session, crate::state::QueueMsg::SendNow);
             }
+            Action::QueueResume { session } => {
+                return super::queue::action(&session, crate::state::QueueMsg::Resume);
+            }
             Action::QueueEdit { session } => {
                 return super::queue::action(&session, crate::state::QueueMsg::SelectNewest);
             }

@@ -38,6 +38,9 @@ pub enum Action {
     QueueSendAll {
         session: String,
     },
+    QueueResume {
+        session: String,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]

@@ -100,6 +100,7 @@ pub enum QueueMsg {
     DeliverSelected(Delivery),
     SetFocusedDelivery(Delivery),
     SendNow,
+    Resume,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -108,6 +109,7 @@ pub enum QueueCommand {
     Move { turn_id: String, position: usize },
     Deliver { turn_id: String, delivery: Delivery },
     SendNow,
+    Resume,
     Enqueue(Box<QueueRow>),
 }
 
@@ -612,6 +614,11 @@ impl QueueState {
                 self.selected.clear();
                 return commands;
             }
+            QueueMsg::Resume => {
+                if self.paused.is_some() {
+                    return vec![QueueCommand::Resume];
+                }
+            }
             QueueMsg::SendNow => {
                 if self
                     .rows
@@ -660,6 +667,21 @@ fn remember(items: &mut VecDeque<String>, id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn continue_queue_asks_the_gateway_only_for_a_paused_queue() {
+        let mut state = QueueState::default();
+        let mut draft = Draft::default();
+        state.upsert(&json!({"turn_id": "held", "request": "Held"}));
+        assert!(state.update(QueueMsg::Resume, &mut draft).is_empty());
+        state.paused = Some(json!({"reason": "turn_failed", "held": 1}));
+        assert_eq!(
+            state.update(QueueMsg::Resume, &mut draft),
+            vec![QueueCommand::Resume]
+        );
+        // The hold stays until the gateway sends `queue.resumed`.
+        assert!(state.paused.is_some());
+    }
 
     #[test]
     fn queue_focus_changes_only_accepted_order_and_replays_undo() {

@@ -160,7 +160,7 @@ fn reference_composer_grids() {
                         .map(|r| queue::Row::from_wire(&renamed(r)))
                         .collect::<Vec<_>>();
                     let pause = q["paused"].is_object().then(|| queue::Pause {
-                        breaker_open: q["paused"]["is-breaker-open"] == true,
+                        held: q["paused"]["held"].as_u64(),
                         reason: q["paused"]["reason"].as_str().map(str::to_owned),
                     });
                     let focus = q["focus"].is_object().then(|| queue::Focus {
@@ -563,7 +563,43 @@ fn queue_controls_use_only_markable_gateway_rows() {
         }),
         "drop.png LOOK AT THIS"
     );
+    // A held queue offers Continue queue at the row end, as Companion does.
+    let pause = queue::Pause {
+        held: Some(2),
+        reason: Some("turn_failed".into()),
+    };
+    let held = queue::render(
+        area,
+        &mut buf,
+        queue::Tray {
+            rows: &rows,
+            session_id: "s1",
+            pause: Some(&pause),
+            ..Default::default()
+        },
+        style,
+        &BUILTIN,
+        style.zebra_bg(style.zebra_bg(style.color("terminal-bg"))),
+    );
+    let resume = held
+        .iter()
+        .find(|h| {
+            h.action
+                == queue::Control::Resume {
+                    session_id: "s1".to_owned(),
+                }
+        })
+        .expect("Continue queue control");
+    assert_eq!(resume.bounds.right(), 128);
+    let line: String = (0..130)
+        .map(|x| buf[(x, resume.bounds.y)].symbol().to_owned())
+        .collect();
+    assert!(
+        line.contains("Queue paused · 2 held · turn failed"),
+        "{line}"
+    );
     let key = |k, m| queue::focus_event(KeyEvent::new(k, m));
+    assert_eq!(key(K::Char('c'), M::NONE), Some(queue::QueueInput::Resume));
     assert_eq!(key(K::Up, M::SHIFT), Some(queue::QueueInput::Reorder(-1)));
     assert_eq!(key(K::Char('u'), M::NONE), Some(queue::QueueInput::Undo));
     assert_eq!(

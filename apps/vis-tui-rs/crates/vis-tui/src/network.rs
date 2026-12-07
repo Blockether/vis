@@ -1293,6 +1293,7 @@ async fn read_or_write(
                     .await
             }
             QueueCommand::SendNow => client.state_queue_send_now(id).await,
+            QueueCommand::Resume => client.state_queue_resume(id).await,
             QueueCommand::Enqueue(row) => client.state_submit(id, &request_body(row)).await,
         },
         SessionRequest::Cancel { turn_id, .. } => {

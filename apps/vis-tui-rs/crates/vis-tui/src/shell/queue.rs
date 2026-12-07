@@ -71,6 +71,7 @@ impl Runtime {
                 now_ms: now,
                 client_id: self.prompt.client_id(now),
             },
+            QueueInput::Resume => QueueMsg::Resume,
             QueueInput::Blur => QueueMsg::Unfocus,
         };
         (Some(action(&session.id, msg)), None)
