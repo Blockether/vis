@@ -136,7 +136,7 @@
                 "heading": "Install Vis where your work runs",
                 "href": "/docs/quickstart#install-vis-where-your-work-runs",
                 "section": "Get started",
-                "text": "Install Vis where your work runs Install Vis on the computer that holds your project. Native packages support macOS, Linux on x64 or ARM64, and Windows x64. To choose between the vis-micro and vis editions, see Runtime distributions. The installer needs curl or PowerShell, not Git. It writes to ~/.local/bin. Read the installer before you run it. curl -fsSL https://raw.githubusercontent.com/Blockether/vis/main/install.sh | sh On Windows, run irm https://raw.githubusercontent.com/Blockether/vis/main/install.ps1 | iex in PowerShell. The desktop and phone apps connect to this engine without running it. For Python, run pip install vis-agent. The Python SDK downloads Vis on first use.",
+                "text": "Install Vis where your work runs Install Vis on the computer that holds your project. Native packages support macOS on Apple silicon, Linux on x64 or ARM64, and Windows x64. Vis does not support Intel Macs. To choose between the vis-micro and vis editions, see Runtime distributions. The installer needs curl or PowerShell, not Git. It writes to ~/.local/bin. Read the installer before you run it. curl -fsSL https://raw.githubusercontent.com/Blockether/vis/main/install.sh | sh On Windows, run irm https://raw.githubusercontent.com/Blockether/vis/main/install.ps1 | iex in PowerShell. The desktop and phone apps connect to this engine without running it. For Python, run pip install vis-agent. The Python SDK downloads Vis on first use.",
                 "title": "Quickstart"
               },
               {
