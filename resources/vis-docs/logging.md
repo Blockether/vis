@@ -34,7 +34,8 @@ Paths here are relative to `~/.vis/logs/YYYY-MM-DD/`. Angle brackets mark parts 
 | Hang evidence of a session worker | `runtime-<id>/hang.json` | JSON |
 | Stack sample of a session worker, when the worker sends one | `runtime-<id>/runtime-stacks.txt` | Text |
 
-Use the `log_path` in a Bash result to find its command log, even after midnight or a gateway
+The terminal client writes its own log to `~/.vis/logs/tui/tui-<time>-pid<PID>.log` on the client
+machine. Use the `log_path` in a Bash result to find its command log, even after midnight or a gateway
 restart. A hang warning gives the report path. A foreground gateway writes its own diagnostics to
 standard error. Redirect standard error to keep them.
 

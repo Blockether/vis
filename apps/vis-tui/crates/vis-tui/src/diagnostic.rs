@@ -14,7 +14,8 @@ pub struct Log {
 
 impl Log {
     pub fn open(verbose: bool) -> Self {
-        let dir = vis_home().join("logs");
+        // Each kind of log has its own folder in the log tree.
+        let dir = vis_home().join("logs").join("tui");
         let stamp = time::OffsetDateTime::now_utc()
             .format(time::macros::format_description!(
                 "[year][month][day]T[hour][minute][second]Z"
