@@ -2,7 +2,7 @@
 # check it against the SHA256SUMS of that release, then run `vis-agent install`
 # with the arguments of this script.
 #
-#   irm https://raw.githubusercontent.com/Blockether/vis/vis1/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/Blockether/vis/main/install.ps1 | iex
 #   & ([scriptblock]::Create((irm .../install.ps1))) --track beta
 #
 # VIS_AGENT_TAG selects a release (vX.Y.Z or beta-<commit>) for this binary.

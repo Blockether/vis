@@ -466,7 +466,7 @@ fn keep_data_uninstall_and_a_fresh_path_entry() {
     }
 }
 
-/// The dev track builds `vis1` with Cargo. A local Git repository with a small
+/// The dev track builds `main` with Cargo. A local Git repository with a small
 /// `vis-agent` package stands in for the gateway source.
 #[test]
 fn dev_track_builds_from_source() {
@@ -501,7 +501,7 @@ fn dev_track_builds_from_source() {
             .unwrap();
         assert!(status.success(), "git {args:?}");
     };
-    git(&["init", "-q", "-b", "vis1"]);
+    git(&["init", "-q", "-b", "main"]);
     assert!(
         Command::new("cargo")
             .arg("generate-lockfile")

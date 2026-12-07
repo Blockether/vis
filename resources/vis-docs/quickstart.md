@@ -18,13 +18,13 @@ or ARM64, and Windows x64. To choose between the `vis-micro` and `vis` editions,
 [Runtime distributions](distributions.md).
 
 The installer needs `curl` or PowerShell, not Git. It writes to `~/.local/bin`.
-[Read the installer](https://github.com/Blockether/vis/blob/vis1/install.sh) before you run it.
+[Read the installer](https://github.com/Blockether/vis/blob/main/install.sh) before you run it.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Blockether/vis/vis1/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Blockether/vis/main/install.sh | sh
 ```
 
-On Windows, run `irm https://raw.githubusercontent.com/Blockether/vis/vis1/install.ps1 | iex` in PowerShell.
+On Windows, run `irm https://raw.githubusercontent.com/Blockether/vis/main/install.ps1 | iex` in PowerShell.
 
 The desktop and phone apps connect to this engine without running it. For Python, run
 `pip install vis-agent`. The [Python SDK](python-sdk.md#install-the-sdk) downloads Vis on first use.

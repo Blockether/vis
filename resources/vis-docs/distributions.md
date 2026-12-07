@@ -37,13 +37,13 @@ To use models, read [Decision models](decision-models.md) and [Speech](speech.md
 On macOS or Linux, run the install script:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Blockether/vis/vis1/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Blockether/vis/main/install.sh | sh
 ```
 
 On Windows, run the script in PowerShell:
 
 ```powershell
-irm https://raw.githubusercontent.com/Blockether/vis/vis1/install.ps1 | iex
+irm https://raw.githubusercontent.com/Blockether/vis/main/install.ps1 | iex
 ```
 
 The script downloads the `vis-agent` binary of the newest release and checks it against the
@@ -54,7 +54,7 @@ or Ubuntu, install `libasound2` or its `libasound2t64` replacement before you ru
 To give options to the script, add them after `sh -s --`:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Blockether/vis/vis1/install.sh | sh -s -- --edition vis
+curl -fsSL https://raw.githubusercontent.com/Blockether/vis/main/install.sh | sh -s -- --edition vis
 ```
 
 | Option | Meaning |
@@ -76,7 +76,7 @@ curl -fsSL https://raw.githubusercontent.com/Blockether/vis/vis1/install.sh | sh
 Use `--version` to install the release that you tested:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Blockether/vis/vis1/install.sh | sh -s -- --version v1.2.3
+curl -fsSL https://raw.githubusercontent.com/Blockether/vis/main/install.sh | sh -s -- --version v1.2.3
 ```
 
 The installer stops if the release or the archive for your platform is missing.
@@ -112,7 +112,7 @@ vis-agent switch release   # newest stable release
 vis-agent switch v1.2.3    # one release
 ```
 
-The `dev` track builds the `vis1` branch with Cargo. It needs Git and Cargo.
+The `dev` track builds the `main` branch with Cargo. It needs Git and Cargo.
 
 ### Go back to the previous release
 

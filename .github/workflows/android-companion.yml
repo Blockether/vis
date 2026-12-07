@@ -15,7 +15,7 @@ on:
         type: boolean
         default: false
   push:
-    branches: [main, vis1]
+    branches: [main]
     paths:
       - "apps/vis-companion/**"
       - ".github/workflows/android-companion.yml"

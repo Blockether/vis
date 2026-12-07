@@ -27,7 +27,7 @@ Install a release on the computer that runs the agent. The Python SDK can downlo
 for a private client, but a service needs its own installation:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Blockether/vis/vis1/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Blockether/vis/main/install.sh | sh
 ```
 
 The installer puts the `vis-agent` command in `~/.local/bin` and the runtime in `~/.vis/install`. Add that directory to `PATH`

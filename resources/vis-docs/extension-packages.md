@@ -475,7 +475,7 @@ code.
 After reviewing the source and dependencies, Vis maintainers can run the
 [Publish reviewed extension workflow](https://github.com/Blockether/vis/actions/workflows/extension-publish.yml).
 They need access to the Vis repository and its `docs` environment. The
-[operator guide](https://github.com/Blockether/vis/blob/vis1/apps/vis-docs/README.md) lists inputs,
+[operator guide](https://github.com/Blockether/vis/blob/main/apps/vis-docs/README.md) lists inputs,
 authenticated moderation, and verification steps.
 
 Publishing or approval does not install or update packages. Opening a project and `/reload` apply

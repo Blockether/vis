@@ -3,7 +3,7 @@
 # release, check it against the SHA256SUMS of that release, then run
 # `vis-agent install` with the arguments of this script.
 #
-#   curl -fsSL https://raw.githubusercontent.com/Blockether/vis/vis1/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/Blockether/vis/main/install.sh | sh
 #   curl -fsSL .../install.sh | sh -s -- --track beta --components tui
 #
 # VIS_AGENT_TAG selects a release (vX.Y.Z or beta-<commit>) for this binary.

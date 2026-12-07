@@ -171,11 +171,11 @@ stable release with a short script. The script downloads
 `SHA256SUMS` of the release, and then runs `vis-agent install`:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Blockether/vis/vis1/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Blockether/vis/main/install.sh | sh
 ```
 
 ```powershell
-irm https://raw.githubusercontent.com/Blockether/vis/vis1/install.ps1 | iex
+irm https://raw.githubusercontent.com/Blockether/vis/main/install.ps1 | iex
 ```
 
 The scripts send their arguments to `vis-agent install`. `VIS_AGENT_TAG`
@@ -236,7 +236,7 @@ the running command first moves to `vis-agent.exe.old-<id>`. The next start
 removes that file. On Unix the command raises the open-file limit to 65536
 (or the hard limit, if it is lower).
 
-The `dev` track builds the `vis1` branch with Cargo: the gateway from
+The `dev` track builds the `main` branch with Cargo: the gateway from
 `VIS_GATEWAY_REPO_URL` and the terminal client from `VIS_REPO_URL`
 (`apps/vis-tui`). It needs Git and Cargo. It does not need a JDK. The dev
 bundle uses the resources of the release bundle that was selected before it.
