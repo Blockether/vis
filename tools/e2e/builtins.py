@@ -25,9 +25,16 @@ check("grep_named", lambda: str(grep(pattern="beta")))
 check("apropos", lambda: repr(apropos("file")))
 check("doc", lambda: doc("show"))
 check("defs", lambda: str(defs()))
+# A top-level shell call gives its result, not a task to wait for.
 task = bash("printf built-in")
-wait(task, timeout=30)
-check("bash", lambda: task.result()["out"])
+check("bash", lambda: task.out)
+awaited = await bash("printf awaited")
+check("bash_await", lambda: awaited.out)
+def nested():
+    return bash("printf nested").out
+check("bash_nested", nested)
+behind = bash("sleep 2", background=True)
+check("bash_background", lambda: behind.status)
 print(json.dumps(seen))
 '''
 
@@ -44,6 +51,8 @@ def check(host, workspace):
     assert seen["doc"].startswith("show(") and "Read a file" in seen["doc"], seen["doc"]
     assert "beta" in seen["grep"] and "beta" in seen["grep_named"], seen
     assert seen["bash"] == "built-in", seen
+    assert (seen["bash_await"], seen["bash_nested"]) == ("awaited", "nested"), seen
+    assert seen["bash_background"] == "running", seen
     assert (workspace / "note.txt").read_text() == "beta\n"
 
 
