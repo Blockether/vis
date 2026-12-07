@@ -49,7 +49,18 @@ impl Package {
     }
 
     /// Check the review marker or publish a marker for a new installed release.
+    ///
+    /// A package that the verified cache holds unchanged keeps its digest, so a
+    /// new session does not read the whole package again.
     pub fn review(&self, store: &Path) -> io::Result<String> {
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+        return self.verified.review(self, store);
+        #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+        self.full_review(store)
+    }
+
+    /// Read the whole package, then check or publish its review marker.
+    fn full_review(&self, store: &Path) -> io::Result<String> {
         let digest = self.digest()?;
         mark(store, &self.marker(store, ".sha256")?, &digest)?;
         Ok(digest)

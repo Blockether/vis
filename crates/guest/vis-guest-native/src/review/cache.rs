@@ -85,6 +85,36 @@ struct Entry {
 }
 
 impl Cache {
+    /// Review the package. Reuse the cached digest while the package is
+    /// unchanged. Otherwise read it all and keep the digest for the next review.
+    pub(super) fn review(&self, package: &Package, store: &Path) -> io::Result<String> {
+        let root = package.root();
+        let cached = self
+            .0
+            .lock()
+            .map_err(|_| io::Error::other("Runtime review failed."))?
+            .as_ref()
+            .filter(|verified| verified.stamp.manifest == package.manifest_sha256)
+            .map(|verified| verified.digest.clone());
+        if let Some(digest) = cached
+            && self.verify(package, store, &digest).is_ok()
+        {
+            return Ok(digest);
+        }
+        let before = fingerprint(root).filter(|v| v.manifest == package.manifest_sha256);
+        let digest = package.full_review(store)?;
+        if let Some(before) = before
+            && fingerprint(root).as_ref() == Some(&before)
+        {
+            let mut cached = self
+                .0
+                .lock()
+                .map_err(|_| io::Error::other("Runtime review failed."))?;
+            *cached = Some(Verified::new(digest.clone(), before));
+        }
+        Ok(digest)
+    }
+
     pub(super) fn verify(&self, package: &Package, store: &Path, digest: &str) -> io::Result<()> {
         let root = package.root();
         self.verify_with(
@@ -322,6 +352,46 @@ mod tests {
             darwin::unchanged(&before.directories, &before.entries),
             Some(false)
         );
+    }
+
+    #[test]
+    fn a_second_review_reuses_the_digest_until_the_package_changes() {
+        static HASHES: AtomicUsize = AtomicUsize::new(0);
+        fn count(input: PackageDigestInput<'_>) -> io::Result<String> {
+            HASHES.fetch_add(1, Ordering::Relaxed);
+            portable_sha256(input)
+        }
+        let home = PrivateDir::make(&std::env::temp_dir()).unwrap();
+        let store = home.path().canonicalize().unwrap().join("runtimes");
+        let root = store.join("example/1.0.0");
+        fs::create_dir_all(root.join("bin")).unwrap();
+        let data = root.join("bin/example");
+        fs::write(&data, b"original").unwrap();
+        let descriptor = &load_fixture("runtime-package")["valid"]["An extension role with terminal grants"]
+            ["value"];
+        fs::write(root.join(NAME), serde_json::to_vec(descriptor).unwrap()).unwrap();
+        // The stamp ignores entries that changed in the last second.
+        std::thread::sleep(Duration::from_millis(1100));
+        let package = Package::read_at(&root, Target::LinuxArm64)
+            .unwrap()
+            .with_sha256(count);
+        let digest = package.review_and_pin(&store).unwrap();
+        assert_eq!(HASHES.load(Ordering::Relaxed), 1);
+        for _ in 0..3 {
+            assert_eq!(package.review_and_pin(&store).unwrap(), digest);
+        }
+        assert_eq!(
+            HASHES.load(Ordering::Relaxed),
+            1,
+            "a new session reads no package bytes"
+        );
+
+        fs::write(&data, b"changed!").unwrap();
+        assert!(
+            package.review(&store).is_err(),
+            "changed bytes fail the review marker"
+        );
+        assert!(HASHES.load(Ordering::Relaxed) > 1);
     }
 
     #[test]
