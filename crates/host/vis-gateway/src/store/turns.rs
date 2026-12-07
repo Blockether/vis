@@ -1,7 +1,7 @@
 use super::{restart, *};
 use vis_engine::{
     driver::{Record, Run},
-    queue::{HoldReason, Status, Turn},
+    queue::{Hold, Status, Turn},
     transcript::Step,
 };
 
@@ -444,7 +444,7 @@ impl NativeStore {
         &self,
         sid: String,
         turns: Vec<Turn>,
-        paused: Option<HoldReason>,
+        paused: Option<Hold>,
         launch: Option<restart::Checkpoint>,
         sent: Vec<Turn>,
         owner: db::PendingOwner,
@@ -473,9 +473,9 @@ impl NativeStore {
                 sent_receipts,
                 owner,
                 hold: paused
-                    .map(|reason| {
+                    .map(|hold| {
                         vis_codec::storage::parse_document(
-                            json!({"version":1,"value":{"reason":reason}})
+                            json!({"version":1,"value":hold.store()})
                                 .to_string()
                                 .as_bytes(),
                         )
@@ -603,22 +603,12 @@ impl NativeStore {
         })
     }
 
-    pub(crate) fn load_queue(
-        &self,
-        sid: String,
-    ) -> StoreFuture<'_, (Vec<Turn>, Option<HoldReason>)> {
+    pub(crate) fn load_queue(&self, sid: String) -> StoreFuture<'_, (Vec<Turn>, Option<Hold>)> {
         self.call(move |w| {
             let rows = w.db.list_pending_turns()?;
-            use vis_codec::storage::StoredValue as S;
             let paused = rows.holds.get(&sid).map(|hold| {
-                if matches!(hold, S::Map(entries) if entries.iter().any(|(key, value)| {
-                    matches!(key, S::String(k) | S::Keyword(None, k) if k == "reason")
-                        && matches!(value, S::String(v) | S::Keyword(None, v) if v == "turn_interrupted")
-                })) {
-                    HoldReason::TurnInterrupted
-                } else {
-                    HoldReason::TurnFailed
-                }
+                let value = vis_codec::storage::to_json(hold.clone()).unwrap_or_default();
+                Hold::stored(&value)
             });
             let mut turns = Vec::new();
             for row in rows

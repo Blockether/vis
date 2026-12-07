@@ -1,0 +1,575 @@
+//! HTTP tests of the native turn owner with a scripted model.
+use super::*;
+use std::{
+    collections::VecDeque,
+    path::PathBuf,
+    pin::Pin,
+    task::{Context, Poll},
+    time::Duration,
+};
+use vis_core::{
+    Body, Config, Ports, Request,
+    ports::Readiness,
+    services::{Routing, Services},
+    store::ModelPin,
+    testing::{CountedIds, InlineSpawner},
+};
+use vis_engine::{
+    driver::{CallRequest, Invocation, Provider, ProviderFrame, ProviderStream, Tools},
+    transcript::ToolResult,
+};
+use vis_providers::canonical::{CanonicalRequest, Content, FinalResponse, Route, StreamFailure};
+
+/// A wall clock that a test sets. Sleeps use real time.
+#[derive(Default)]
+pub(super) struct TestClock(pub(super) Cell<u64>);
+impl WallClock for TestClock {
+    fn wall_ms(&self) -> u64 {
+        self.0.get()
+    }
+    fn monotonic_ms(&self) -> u64 {
+        self.0.get()
+    }
+    fn sleep(&self, ms: u64) -> vis_core::ports::LocalBoxFuture<'_, ()> {
+        Box::pin(tokio::time::sleep(Duration::from_millis(ms)))
+    }
+}
+
+/// One scripted answer. `hold` keeps the reply until the test releases it.
+pub(super) struct Step {
+    pub(super) text: String,
+    pub(super) hold: bool,
+    pub(super) fail: bool,
+}
+
+#[derive(Default)]
+pub(super) struct Script {
+    pub(super) steps: RefCell<VecDeque<Step>>,
+    pub(super) calls: RefCell<Vec<CallRequest>>,
+    pub(super) release: Notify,
+}
+
+impl Script {
+    pub(super) fn reply(&self, text: &str) {
+        self.steps.borrow_mut().push_back(Step {
+            text: text.into(),
+            hold: false,
+            fail: false,
+        });
+    }
+    pub(super) fn hold(&self, text: &str) {
+        self.steps.borrow_mut().push_back(Step {
+            text: text.into(),
+            hold: true,
+            fail: false,
+        });
+    }
+    /// Keep the call open until the test releases it, then fail it.
+    pub(super) fn hold_then_fail(&self) {
+        self.steps.borrow_mut().push_back(Step {
+            text: String::new(),
+            hold: true,
+            fail: true,
+        });
+    }
+}
+
+struct Once(Option<ProviderFrame>);
+impl ProviderStream for Once {
+    fn poll_frame(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Option<ProviderFrame>> {
+        Poll::Ready(self.0.take())
+    }
+}
+
+pub(super) struct Model(pub(super) Rc<Script>);
+impl Provider for Model {
+    fn request(
+        &self,
+        call: CallRequest,
+    ) -> LocalFuture<'_, Result<Pin<Box<dyn ProviderStream>>, StreamFailure>> {
+        self.0.calls.borrow_mut().push(call);
+        let step = self.0.steps.borrow_mut().pop_front();
+        Box::pin(async move {
+            let step = match step {
+                Some(step) if step.fail => {
+                    self.0.release.notified().await;
+                    None
+                }
+                step => step,
+            };
+            let Some(step) = step else {
+                return Err(StreamFailure {
+                    code: None,
+                    message: "No scripted reply.".into(),
+                    status: Some(500),
+                    reached_output: false,
+                });
+            };
+            if step.hold {
+                self.0.release.notified().await;
+            }
+            let reply = FinalResponse {
+                parts: vec![Content::Text { text: step.text }.into()],
+                finish: Some(canonical::FinishReason::Stop),
+                ..FinalResponse::default()
+            };
+            Ok(Box::pin(Once(Some(ProviderFrame::Reply(Box::new(reply)))))
+                as Pin<Box<dyn ProviderStream>>)
+        })
+    }
+}
+
+struct NoTools;
+impl Tools for NoTools {
+    fn run(&self, _: Invocation) -> LocalFuture<'_, ToolResult> {
+        Box::pin(async {
+            ToolResult {
+                error: Some("No tools in this test.".into()),
+                ..Default::default()
+            }
+        })
+    }
+}
+
+pub(super) struct Scripted {
+    pub(super) script: Rc<Script>,
+    pub(super) titles: bool,
+}
+impl Factories for Scripted {
+    fn build<'a>(
+        &'a self,
+        _: &'a SessionFacts,
+        _: &'a Turn,
+        _: CacheWarmer,
+    ) -> ApiFuture<'a, Execution> {
+        Box::pin(async move {
+            Ok(Execution {
+                provider: Rc::new(Model(self.script.clone())),
+                tools: Rc::new(NoTools),
+                request: CanonicalRequest {
+                    model: "test-model".into(),
+                    stream: true,
+                    ..Default::default()
+                },
+                route: Some(Route {
+                    provider: "test".into(),
+                    model: "test-model".into(),
+                }),
+                source_key: String::new(),
+                language: None,
+                runtime_prompt: None,
+            })
+        })
+    }
+    fn titler(&self) -> Option<Titler> {
+        self.titles.then(|| Titler {
+            provider: Rc::new(Model(self.script.clone())),
+            fleet: Vec::new(),
+        })
+    }
+}
+
+struct TestRouting;
+impl Routing for TestRouting {
+    fn default_model(&self) -> ApiFuture<'_, ModelPin> {
+        Box::pin(async {
+            Ok(ModelPin {
+                provider: "test".into(),
+                model: "test-model".into(),
+            })
+        })
+    }
+}
+
+pub(super) struct Home(pub(super) PathBuf);
+impl Home {
+    pub(super) fn new() -> Self {
+        let home = std::env::temp_dir().join(format!("vis-turns-{}", NativeRandom.uuid().unwrap()));
+        std::fs::create_dir(&home).unwrap();
+        Self(home)
+    }
+}
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+pub(super) struct Harness {
+    pub(super) gateway: Rc<Gateway>,
+    pub(super) turns: NativeTurns,
+    pub(super) store: Rc<NativeStore>,
+    pub(super) clock: Rc<TestClock>,
+    root: PathBuf,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Harness {
+    /// A gateway on the SQLite file `db` in `home`, with the merged config `config`.
+    pub(super) async fn start(home: &Home, db: &str, factories: Scripted, config: &str) -> Self {
+        let (store, opened, worker) = NativeStore::start(
+            home.0.join(db).to_string_lossy().into_owned(),
+            home.0.clone(),
+        )
+        .unwrap();
+        opened.await.unwrap().unwrap();
+        let store = Rc::new(store);
+        let clock = Rc::new(TestClock(Cell::new(1_000)));
+        let events = Rc::new(NativeEvents::new(
+            &home.0,
+            "local".into(),
+            store.clone(),
+            clock.clone(),
+        ));
+        let turns = NativeTurns::with_factories(
+            store.clone(),
+            events.clone(),
+            clock.clone(),
+            Rc::new(factories),
+        );
+        let files = vis_config::MemoryConfigFiles::default();
+        files
+            .values
+            .borrow_mut()
+            .text
+            .insert("/.vis/config.yml".into(), config.into());
+        let gateway = Rc::new(Gateway::with_services(
+            Config::default(),
+            Ports {
+                clock: clock.clone(),
+                random: Rc::new(CountedIds::default()),
+                spawner: Rc::new(InlineSpawner),
+            },
+            Readiness::Ready,
+            Services {
+                configuration: vis_core::services::Configuration {
+                    files: Rc::new(files),
+                    ..Default::default()
+                },
+                store: store.clone(),
+                events,
+                turns: Rc::new(turns.clone()),
+                routing: Rc::new(TestRouting),
+                ..Default::default()
+            },
+        ));
+        turns.attach(&gateway);
+        Self {
+            gateway,
+            turns,
+            store,
+            clock,
+            root: home.0.clone(),
+            worker: Some(worker),
+        }
+    }
+
+    pub(super) async fn call(&self, method: &str, path: &str, body: Value) -> (u16, Value) {
+        let mut request = Request::new(method, path).with_body(serde_json::to_vec(&body).unwrap());
+        request.headers.insert("x-vis-protocol", "24");
+        let response = self.gateway.handle(request).await;
+        let data = match response.body {
+            Body::Bytes(bytes) if bytes.is_empty() => Value::Null,
+            Body::Bytes(bytes) => serde_json::from_slice(&bytes).unwrap(),
+            _ => Value::Null,
+        };
+        (response.status, data)
+    }
+
+    pub(super) async fn session(&self, title: Option<&str>) -> String {
+        let mut body = json!({"root": self.root});
+        if let Some(title) = title {
+            body["title"] = json!(title);
+        }
+        let (status, created) = self.call("POST", "/v1/sessions", body).await;
+        assert_eq!(status, 201, "{created}");
+        created["id"].as_str().unwrap().to_owned()
+    }
+
+    pub(super) async fn submit(&self, sid: &str, body: Value) -> Value {
+        let (status, turn) = self
+            .call("POST", &format!("/v1/sessions/{sid}/turns"), body)
+            .await;
+        assert!(matches!(status, 200 | 202), "{status} {turn}");
+        turn
+    }
+
+    /// Wait until `check` holds. Each try lets the turn tasks run.
+    pub(super) async fn until<F: AsyncFnMut() -> bool>(&self, mut check: F) {
+        for _ in 0..500 {
+            if check().await {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("The condition did not hold in time.");
+    }
+
+    pub(super) async fn stop(mut self) {
+        self.turns.shutdown().await.unwrap();
+        drop(self.turns);
+        drop(self.gateway);
+        drop(self.store);
+        if let Some(worker) = self.worker.take() {
+            worker.join().unwrap();
+        }
+    }
+}
+
+pub(super) async fn status(h: &Harness, sid: &str, tid: &str) -> String {
+    let (_, turn) = h
+        .call(
+            "GET",
+            &format!("/v1/sessions/{sid}/turns/{tid}"),
+            Value::Null,
+        )
+        .await;
+    turn["status"].as_str().unwrap_or_default().to_owned()
+}
+
+pub(super) async fn title(h: &Harness, sid: &str) -> Value {
+    let (_, session) = h
+        .call("GET", &format!("/v1/sessions/{sid}"), Value::Null)
+        .await;
+    session["title"].clone()
+}
+
+pub(super) fn run<F: Future<Output = ()>>(test: F) {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(tokio::task::LocalSet::new().run_until(test));
+}
+
+#[test]
+fn first_request_titles_the_session_locally() {
+    run(async {
+        let home = Home::new();
+        let script = Rc::new(Script::default());
+        script.reply("Hi there.");
+        let h = Harness::start(
+            &home,
+            "vis.db",
+            Scripted {
+                script: script.clone(),
+                titles: false,
+            },
+            "{}",
+        )
+        .await;
+        let sid = h.session(None).await;
+        assert_eq!(title(&h, &sid).await, Value::Null);
+        let turn = h.submit(&sid, json!({"request":"hello"})).await;
+        let tid = turn["turn_id"].as_str().unwrap().to_owned();
+        h.until(async || status(&h, &sid, &tid).await == "completed")
+            .await;
+        assert_eq!(title(&h, &sid).await, "hello");
+        let (_, list) = h.call("GET", "/v1/sessions", Value::Null).await;
+        let row = list["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == sid.as_str())
+            .unwrap();
+        assert_eq!(row["title"], "hello");
+        h.stop().await;
+    });
+}
+
+#[test]
+fn a_model_title_replaces_the_local_title_once() {
+    run(async {
+        let home = Home::new();
+        let script = Rc::new(Script::default());
+        script.reply("Hi there.");
+        script.reply("```json\n{\"title\": \"Title: Friendly greeting.\"}\n```");
+        script.reply("Again.");
+        let h = Harness::start(
+            &home,
+            "vis.db",
+            Scripted {
+                script: script.clone(),
+                titles: true,
+            },
+            "{}",
+        )
+        .await;
+        let sid = h.session(None).await;
+        let turn = h
+            .submit(&sid, json!({"request":"hello. More text here"}))
+            .await;
+        let tid = turn["turn_id"].as_str().unwrap().to_owned();
+        h.until(async || title(&h, &sid).await == "Friendly greeting")
+            .await;
+        assert_eq!(status(&h, &sid, &tid).await, "completed");
+        {
+            let calls = script.calls.borrow();
+            assert_eq!(calls.len(), 2);
+            let ask = &calls[1];
+            assert_eq!(ask.reasoning_default, json!("off"));
+            assert!(ask.request.tools.is_empty());
+            let text = |m: usize, p: usize| match &ask.request.messages[m].parts[p].content {
+                Content::Text { text } => text.clone(),
+                _ => String::new(),
+            };
+            assert!(text(0, 0).starts_with("You generate short chat/session titles."));
+            assert!(text(0, 1).contains("title: string,"));
+            assert_eq!(
+                text(1, 0),
+                "Previous title: <none>\nLatest user request:\nhello. More text here"
+            );
+        }
+        // A model title is final: the next turn asks for no title.
+        let turn = h.submit(&sid, json!({"request":"next"})).await;
+        let tid = turn["turn_id"].as_str().unwrap().to_owned();
+        h.until(async || status(&h, &sid, &tid).await == "completed")
+            .await;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert_eq!(script.calls.borrow().len(), 3);
+        assert_eq!(title(&h, &sid).await, "Friendly greeting");
+        h.stop().await;
+    });
+}
+
+#[test]
+fn a_given_title_and_a_disabled_mode_keep_the_session_name() {
+    run(async {
+        let home = Home::new();
+        let script = Rc::new(Script::default());
+        script.reply("One.");
+        script.reply("Two.");
+        let h = Harness::start(
+            &home,
+            "vis.db",
+            Scripted {
+                script: script.clone(),
+                titles: true,
+            },
+            r#"{"titling":{"mode":"disabled"}}"#,
+        )
+        .await;
+        let named = h.session(Some("Mine")).await;
+        let tid = h.submit(&named, json!({"request":"hello"})).await["turn_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        h.until(async || status(&h, &named, &tid).await == "completed")
+            .await;
+        let open = h.session(None).await;
+        let tid = h.submit(&open, json!({"request":"hello"})).await["turn_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        h.until(async || status(&h, &open, &tid).await == "completed")
+            .await;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert_eq!(title(&h, &named).await, "Mine");
+        assert_eq!(title(&h, &open).await, Value::Null);
+        assert_eq!(script.calls.borrow().len(), 2);
+        h.stop().await;
+    });
+}
+
+#[test]
+fn a_queued_image_turn_lists_its_attachment_chips() {
+    run(async {
+        let home = Home::new();
+        let script = Rc::new(Script::default());
+        script.hold("First.");
+        script.reply("Second.");
+        let h = Harness::start(
+            &home,
+            "vis.db",
+            Scripted {
+                script: script.clone(),
+                titles: false,
+            },
+            "{}",
+        )
+        .await;
+        let sid = h.session(Some("Queue")).await;
+        let first = h.submit(&sid, json!({"request":"work"})).await;
+        let first = first["turn_id"].as_str().unwrap().to_owned();
+        h.until(async || script.calls.borrow().len() == 1).await;
+        let queued = h
+            .submit(
+                &sid,
+                json!({"request":"look at [IMAGE #1]",
+                       "attachments":[{"filename":"shot.png","media_type":"image/png",
+                                       "base64":"iVBORw0KGgo=","reference":"[IMAGE #1]"}]}),
+            )
+            .await;
+        let queued = queued["turn_id"].as_str().unwrap().to_owned();
+        let (status_code, list) = h
+            .call(
+                "GET",
+                &format!("/v1/sessions/{sid}/turns?status=queued"),
+                Value::Null,
+            )
+            .await;
+        assert_eq!(status_code, 200, "{list}");
+        let row = list["turns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["turn_id"] == queued.as_str())
+            .unwrap_or_else(|| panic!("{list}"));
+        assert_eq!(
+            row["attachment_previews"],
+            json!([{"filename":"shot.png","media_type":"image/png","size":9,
+                    "size_label":"9B","reference":"[IMAGE #1]"}])
+        );
+        script.release.notify_one();
+        h.until(async || status(&h, &sid, &first).await == "completed")
+            .await;
+        h.until(async || status(&h, &sid, &queued).await == "completed")
+            .await;
+        h.stop().await;
+    });
+}
+
+#[test]
+fn a_restart_keeps_the_queued_times_and_the_pause_marker() {
+    run(async {
+        let home = Home::new();
+        let script = Rc::new(Script::default());
+        script.hold_then_fail();
+        let config = r#"{"titling":{"mode":"disabled"}}"#;
+        let factories = |script: &Rc<Script>| Scripted {
+            script: script.clone(),
+            titles: false,
+        };
+        let h = Harness::start(&home, "vis.db", factories(&script), config).await;
+        let sid = h.session(Some("Queue")).await;
+        let first = h.submit(&sid, json!({"request":"work"})).await;
+        let first = first["turn_id"].as_str().unwrap().to_owned();
+        h.until(async || script.calls.borrow().len() == 1).await;
+        h.clock.0.set(2_000);
+        let queued = h.submit(&sid, json!({"request":"later"})).await;
+        let queued = queued["turn_id"].as_str().unwrap().to_owned();
+        h.clock.0.set(3_000);
+        script.release.notify_one();
+        h.until(async || status(&h, &sid, &first).await == "failed")
+            .await;
+        let path = format!("/v1/sessions/{sid}/turns?status=queued");
+        let (_, before) = h.call("GET", &path, Value::Null).await;
+        assert_eq!(
+            before["queue_paused"],
+            json!({"reason":"turn_failed","held":1,"gen":1,"at":3_000}),
+            "{before}"
+        );
+        assert_eq!(before["turns"][0]["created_at"], 2_000, "{before}");
+        h.stop().await;
+
+        let again = Rc::new(Script::default());
+        let h = Harness::start(&home, "vis.db", factories(&again), config).await;
+        h.clock.0.set(9_000);
+        Turns::restore(&h.turns).await.unwrap();
+        let (_, after) = h.call("GET", &path, Value::Null).await;
+        assert_eq!(after["turns"][0]["turn_id"], queued.as_str(), "{after}");
+        assert_eq!(after["turns"][0]["created_at"], 2_000, "{after}");
+        assert_eq!(after["queue_paused"], before["queue_paused"], "{after}");
+        h.stop().await;
+    });
+}

@@ -1,0 +1,163 @@
+use super::*;
+
+#[test]
+fn sanitize_keeps_the_first_real_line_as_vis_does() {
+    for (raw, want) in [
+        ("```text\nRust gateway port\n```", Some("Rust gateway port")),
+        ("Title: \"Fix the queue.\"", Some("Fix the queue")),
+        ("  new TITLE —  **Plan B**  ", Some("Plan B")),
+        ("\n\n```\n# Heading -- \n", Some("Heading")),
+        ("titles: many", Some("titles: many")),
+        ("Untitled Session", None),
+        ("  ...  ", None),
+        ("", None),
+    ] {
+        assert_eq!(sanitize(raw).as_deref(), want, "{raw:?}");
+    }
+    let long = format!("{}😀tail", "a".repeat(79));
+    assert_eq!(sanitize(&long), Some("a".repeat(79)));
+    assert_eq!(sanitize(&"b".repeat(90)), Some("b".repeat(80)));
+}
+
+#[test]
+fn local_titles_follow_the_mode() {
+    let mode = |m: &str| Settings {
+        mode: Some(m.into()),
+        ..Settings::default()
+    };
+    let request = "Fix 123e4567-e89b-12d3-a456-426614174000 now! Then the rest.\nMore";
+    assert_eq!(
+        local_title(&Settings::default(), request).as_deref(),
+        Some("Fix   now!")
+    );
+    assert_eq!(
+        local_title(
+            &mode("first_words"),
+            "one two-three it's 4 five six seven eight"
+        )
+        .as_deref(),
+        Some("one two-three it's 4 five six seven")
+    );
+    assert_eq!(
+        local_title(&Settings::default(), "?! ...").as_deref(),
+        Some("?!")
+    );
+    assert_eq!(local_title(&Settings::default(), " ... ").as_deref(), None);
+    assert_eq!(
+        local_title(
+            &Settings::default(),
+            "x123e4567-e89b-12d3-a456-426614174000"
+        )
+        .as_deref(),
+        Some("x123e4567-e89b-12d3-a456-426614174000")
+    );
+    assert_eq!(
+        local_title(&Settings::default(), "hello").as_deref(),
+        Some("hello")
+    );
+}
+
+#[test]
+fn the_source_drops_commands_fences_and_image_tokens() {
+    assert_eq!(title_source("/new-session  Plan the port"), "Plan the port");
+    assert_eq!(title_source("/new-session"), "/new-session");
+    assert_eq!(title_source("/usr/bin/foo is slow"), "/usr/bin/foo is slow");
+    assert_eq!(title_source("[IMAGE #1] [IMAGE #2]"), "Image attachment");
+    assert_eq!(
+        title_source("Look at [IMAGE #1] [IMAGE #0]"),
+        "Look at   [IMAGE #0]"
+    );
+    assert_eq!(
+        title_source("Check this\n```vis-image\n/tmp/clip-1.png\nimage/png\n```\nplease"),
+        "Check this\n\n\nplease"
+    );
+    let only = "```vis-image\n/tmp/clip-1.png\n```";
+    assert_eq!(title_source(only), only);
+    assert_eq!(
+        title_source("```vis-image\n/tmp/a.png\n````\nstill open"),
+        "```vis-image\n/tmp/a.png\n````\nstill open"
+    );
+}
+
+#[test]
+fn settings_and_routes_follow_the_titling_block() {
+    let settings = Settings::of(
+        &json!({"titling":{"mode":" LLM ","provider":" zai-coding-plan ","model":""}}),
+    );
+    assert_eq!(settings.mode(), "llm");
+    assert_eq!(settings.provider.as_deref(), Some("zai-coding-plan"));
+    assert_eq!(settings.model, None);
+    assert_eq!(Settings::of(&json!({"titling":"x"})).mode(), "llm");
+    let model = |name: &str, input: f64| vis_providers::catalog::Model {
+        name: name.into(),
+        pricing: Some(json!({"input":input,"output":0.0})),
+        ..Default::default()
+    };
+    let provider = |id: &str| vis_providers::router::Provider {
+        id: id.into(),
+        label: String::new(),
+        base_url: None,
+        models: vec![model("big", 5.0), model("small", 1.0)],
+        reachable: true,
+        available: true,
+        managed: false,
+        shared: None,
+        reasoning_level: None,
+        reasoning_effort: None,
+    };
+    struct Silent;
+    impl vis_engine::driver::Provider for Silent {
+        fn request(
+            &self,
+            _: CallRequest,
+        ) -> vis_providers::ports::LocalFuture<
+            '_,
+            Result<
+                std::pin::Pin<Box<dyn vis_engine::driver::ProviderStream>>,
+                vis_providers::canonical::StreamFailure,
+            >,
+        > {
+            unreachable!("Route choice sends nothing.")
+        }
+    }
+    let titler = Titler {
+        provider: Rc::new(Silent),
+        fleet: vec![
+            provider("openai"),
+            provider("github-copilot"),
+            provider("zai-coding-plan"),
+        ],
+    };
+    let route = |p: &str, m: &str| Route {
+        provider: p.into(),
+        model: m.into(),
+    };
+    assert_eq!(
+        title_route(&titler, &Settings::default()),
+        (Some(route("zai-coding-plan", "small")), true)
+    );
+    assert_eq!(
+        title_route(&titler, &settings),
+        (Some(route("zai-coding-plan", "small")), false)
+    );
+    let pinned = Settings::of(&json!({"titling":{"provider":"openai","model":"big"}}));
+    assert_eq!(
+        title_route(&titler, &pinned),
+        (Some(route("openai", "big")), false)
+    );
+    let plain = Titler {
+        provider: Rc::new(Silent),
+        fleet: vec![provider("openai")],
+    };
+    assert_eq!(title_route(&plain, &Settings::default()), (None, true));
+}
+
+#[test]
+fn the_title_is_the_json_field_of_the_answer() {
+    assert_eq!(
+        json_title("```json\n{\"title\": \"Queue repair\"}\n```").as_deref(),
+        Some("Queue repair")
+    );
+    assert_eq!(json_title("Queue repair"), None);
+    assert_eq!(json_title("{\"name\":\"x\"}"), None);
+}

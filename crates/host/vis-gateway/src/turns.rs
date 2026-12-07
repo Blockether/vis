@@ -4,7 +4,10 @@ use vis_model::pricing as cost;
 #[cfg(feature = "golden-test")]
 pub(crate) mod fixture;
 pub(crate) mod goals;
+#[cfg(test)]
+mod parity_tests;
 mod restart;
+mod title;
 pub(crate) mod usage;
 #[cfg(feature = "inference")]
 mod voice;
@@ -13,7 +16,7 @@ use crate::{events::NativeEvents, server::NativeRandom, store::NativeStore};
 use serde_json::{Value, json};
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     rc::{Rc, Weak},
 };
 use tokio::{
@@ -70,6 +73,14 @@ pub(crate) trait Factories {
         turn: &'a Turn,
         warmer: CacheWarmer,
     ) -> ApiFuture<'a, Execution>;
+    /// The model and the providers for the automatic session title.
+    fn titler(&self) -> Option<Titler> {
+        None
+    }
+}
+pub(crate) struct Titler {
+    pub provider: Rc<dyn driver::Provider>,
+    pub fleet: Vec<vis_providers::router::Provider>,
 }
 pub(crate) struct Execution {
     pub provider: Rc<dyn driver::Provider>,
@@ -178,6 +189,8 @@ struct Inner {
     force_park: Cell<bool>,
     owner: vis_store_sqlite::PendingOwner,
     waiting_for_owner: Cell<bool>,
+    /// Sessions whose title is a local title that a model title can replace.
+    provisional_titles: RefCell<HashSet<String>>,
 }
 #[derive(Clone)]
 pub(crate) struct NativeTurns(Rc<Inner>);
@@ -209,6 +222,7 @@ impl NativeTurns {
             reserving: Cell::new(0),
             force_park: Cell::new(false),
             waiting_for_owner: Cell::new(false),
+            provisional_titles: Default::default(),
         }))
     }
     pub(crate) fn attach(&self, gateway: &Rc<Gateway>) {
@@ -527,6 +541,11 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                 running["council"] = json!(row.council);
             }
             this.0.events.set_running_turn(&sid, running);
+            // A slash command, a Council turn and a resumed turn get no title.
+            let model_turn = turn.council_entry_id.is_none() && execution.route.is_some();
+            let request = turn.input.request.clone();
+            this.title_at_start(&sid, &request, model_turn && replay.is_none())
+                .await;
             let slots = &this.0.events.turn_slots;
             let permit = if cancel.stopped() {
                 None
@@ -663,6 +682,8 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
             }
             slot.finish_settlement();
             drop(slot);
+            // Only a successful turn earns the cosmetic model call.
+            this.title_after_turn(&sid, request, model_turn && landing == Landing::Completed);
             if let (Some(row), Some(gw)) = (child, this.gateway()) {
                 let status = match landing {
                     Landing::UserCancelled => "cancelled",
@@ -758,16 +779,9 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
         let claim = self
             .0
             .store
-            .save_queue(
-                sid.into(),
-                queued,
-                queue.hold_reason(),
-                launch,
-                sent,
-                self.0.owner,
-            )
+            .save_queue(sid.into(), queued, queue.hold(), launch, sent, self.0.owner)
             .await?;
-        self.0.events.set_queue(sid, rows, queue.hold_reason());
+        self.0.events.set_queue(sid, rows, queue.hold());
         Ok(claim)
     }
 }
@@ -1152,7 +1166,7 @@ impl NativeTurns {
             Operation::List if query.queued_only => {
                 return Ok(Response::json(
                     200,
-                    &json!({"turns":queue.queued().map(live).collect::<Vec<_>>(),"queue_paused":queue.hold_reason().map(|reason| json!({"reason":reason,"held":queue.queued().count()}))}),
+                    &json!({"turns":queue.queued().map(live).collect::<Vec<_>>(),"queue_paused":queue.hold().map(|hold| hold.marker(queue.queued().count()))}),
                 ));
             }
             Operation::List => {
@@ -1287,7 +1301,8 @@ impl NativeTurns {
                 let turn_id = NativeRandom.uuid().ok_or_else(|| {
                     ApiError::new(500, "internal-error", "Cannot generate a turn ID.")
                 })?;
-                let previews = queue::request_previews(&input.request);
+                let mut previews = queue::request_previews(&input.request);
+                previews.attachments = queue::attachment_previews(&input.attachments);
                 let accepted = queue
                     .submit(Admission {
                         turn_id,
@@ -1352,6 +1367,10 @@ impl NativeTurns {
                 })?;
                 if let Some((request, previews)) = &mut edit.request {
                     *previews = queue::request_previews(request);
+                    previews.attachments = queue
+                        .get(&tid)
+                        .map(|turn| queue::attachment_previews(&turn.input.attachments))
+                        .unwrap_or_default();
                 }
                 effects.events = queue.edit(&tid, edit).map_err(|e| e.api_error(&tid))?;
                 queue.get(&tid).map_or(Value::Null, live)

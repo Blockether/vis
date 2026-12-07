@@ -222,8 +222,9 @@ impl SqliteStore {
             let changed = db.execute("UPDATE session_turn_state SET status='interrupted',prior_outcome=NULL WHERE status='running' AND id=(SELECT id FROM session_turn_state WHERE session_turn_soul_id=?1 ORDER BY version DESC LIMIT 1) AND id=?2 AND NOT EXISTS(SELECT 1 FROM gateway_pending_turn WHERE turn_id=?1 AND kind='parked')",[tid,state])?;
             if changed == 0 {return Ok(false);}
             if one(db, "SELECT 1 FROM gateway_pending_turn WHERE session_id=?1 AND kind='queued' LIMIT 1", [sid], |r|r.get::<_,i64>(0))?.is_some() {
-                let hold = payload::pack(&serde_json::json!({"reason":"turn_interrupted"}))?;
-                db.execute("INSERT INTO gateway_queue_hold(session_id,payload,updated_at) VALUES(?1,?2,?3) ON CONFLICT(session_id) DO NOTHING",params![sid,hold,now_ms()])?;
+                let now = now_ms();
+                let hold = payload::pack(&serde_json::json!({"reason":"turn_interrupted","gen":1,"at":now}))?;
+                db.execute("INSERT INTO gateway_queue_hold(session_id,payload,updated_at) VALUES(?1,?2,?3) ON CONFLICT(session_id) DO NOTHING",params![sid,hold,now])?;
             }
             Ok(true)
         })

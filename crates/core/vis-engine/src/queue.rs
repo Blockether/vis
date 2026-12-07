@@ -9,7 +9,7 @@ use std::{
 use vis_core::ApiError;
 
 mod preview;
-pub use preview::request_previews;
+pub use preview::{attachment_previews, request_previews};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Event {
@@ -213,6 +213,40 @@ pub enum HoldReason {
     TurnInterrupted,
 }
 
+/// The pause marker of a held queue, as Vis keeps it: the reason, a counter
+/// that goes up for each pause, and the pause time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Hold {
+    pub reason: HoldReason,
+    pub generation: u64,
+    pub at: u64,
+}
+
+impl Hold {
+    /// A stored marker. A marker that an older gateway saved has only a
+    /// reason: it is the first pause.
+    pub fn stored(value: &Value) -> Self {
+        let number = |key: &str| value.get(key).and_then(Value::as_u64);
+        Self {
+            reason: if value.get("reason").and_then(Value::as_str) == Some("turn_interrupted") {
+                HoldReason::TurnInterrupted
+            } else {
+                HoldReason::TurnFailed
+            },
+            generation: number("gen").unwrap_or(1),
+            at: number("at").unwrap_or_default(),
+        }
+    }
+    /// The marker to store.
+    pub fn store(&self) -> Value {
+        json!({"reason":self.reason,"gen":self.generation,"at":self.at})
+    }
+    /// The wire marker, with the number of held turns.
+    pub fn marker(&self, held: usize) -> Value {
+        json!({"reason":self.reason,"held":held,"gen":self.generation,"at":self.at})
+    }
+}
+
 #[derive(Debug, Default, Clone, PartialEq)]
 struct Settled {
     turns: BTreeMap<String, Turn>,
@@ -228,7 +262,7 @@ pub struct SessionQueue {
     keys: BTreeMap<String, String>,
     running: Option<String>,
     draining: bool,
-    paused: Option<HoldReason>,
+    paused: Option<Hold>,
     epoch: u64,
     cancel_floor: Option<u64>,
 }
@@ -312,11 +346,13 @@ impl QueueError {
                 "not-owner",
                 "the running turn was submitted by another client",
             ),
+            // As in Vis: the turn stays queued.
             Self::NotSteerable => ApiError::new(
                 409,
                 "not-steerable",
-                "turn cannot be sent into a running turn",
-            ),
+                "a slash or bang command runs only as its own turn",
+            )
+            .extra("turn_status", "queued"),
             Self::InvalidEdit => ApiError::new(400, "invalid-request", "invalid queued turn edit"),
         }
         .extra("turn_id", tid)
@@ -374,7 +410,7 @@ impl SessionQueue {
         }
     }
     /// Rebuild the ordered queue and its submit keys after the host opens the store.
-    pub fn restore(&mut self, turns: Vec<Turn>, paused: Option<HoldReason>) {
+    pub fn restore(&mut self, turns: Vec<Turn>, paused: Option<Hold>) {
         self.paused = paused;
         for mut turn in turns {
             if turn.session_id != self.session_id
@@ -485,6 +521,9 @@ impl SessionQueue {
         self.paused.is_some()
     }
     pub fn hold_reason(&self) -> Option<HoldReason> {
+        self.paused.map(|hold| hold.reason)
+    }
+    pub fn hold(&self) -> Option<Hold> {
         self.paused
     }
     pub fn set_draining(&mut self, draining: bool) {
@@ -878,7 +917,14 @@ impl SessionQueue {
             Landing::Shutdown => return effects,
             Landing::UserCancelled => effects.events.extend(self.drop_before_floor()),
             Landing::Failed if !self.queue.is_empty() => {
-                self.paused = Some(HoldReason::TurnFailed);
+                self.paused = Some(Hold {
+                    reason: HoldReason::TurnFailed,
+                    generation: self
+                        .paused
+                        .map_or(0, |hold| hold.generation)
+                        .saturating_add(1),
+                    at: now,
+                });
                 effects.events.push(Event::new(
                     "queue.paused",
                     json!({"reason":"turn_failed","held":self.queue.len()}),
@@ -980,6 +1026,12 @@ mod staged_tests {
             ["type", "message", "turn_id", "turn_status"]
         );
         assert_eq!(not_queued["error"]["turn_status"], "running");
+        assert_eq!(
+            envelope(QueueError::NotSteerable),
+            json!({"error":{"type":"not-steerable",
+                "message":"a slash or bang command runs only as its own turn",
+                "turn_status":"queued","turn_id":"t1"}})
+        );
         for (error, status, kind) in [
             (QueueError::NotOwner, 409, "not-owner"),
             (QueueError::NotSteerable, 409, "not-steerable"),

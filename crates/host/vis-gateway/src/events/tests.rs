@@ -762,12 +762,16 @@ async fn session_queue_snapshot_is_scoped_and_replaced() {
     native.set_queue(
         sid,
         vec![json!({"turn_id":"one"}), json!({"turn_id":"two"})],
-        Some(vis_engine::queue::HoldReason::TurnFailed),
+        Some(vis_engine::queue::Hold {
+            reason: vis_engine::queue::HoldReason::TurnFailed,
+            generation: 1,
+            at: 7,
+        }),
     );
     assert_eq!(native.queued(sid)[1]["turn_id"], "two");
     assert_eq!(
         native.queue_paused(sid),
-        json!({"reason":"turn_failed","held":2})
+        json!({"reason":"turn_failed","held":2,"gen":1,"at":7})
     );
     assert_eq!(native.queued("other"), json!([]));
     native.set_queue(sid, vec![], None);

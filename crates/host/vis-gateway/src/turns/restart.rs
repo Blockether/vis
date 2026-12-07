@@ -103,7 +103,7 @@ impl NativeTurns {
                     self.0.events.set_queue(
                         &sid,
                         slot.queue.queued().map(live).collect(),
-                        slot.queue.hold_reason(),
+                        slot.queue.hold(),
                     );
                     slot.loaded = true;
                 }

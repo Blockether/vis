@@ -15,7 +15,7 @@ use vis_core::{
 };
 use vis_engine::{
     driver::{Record, Run},
-    queue::{HoldReason, SessionQueue, Status, Turn},
+    queue::{Hold, HoldReason, SessionQueue, Status, Turn},
 };
 
 pub(super) fn document(value: Value) -> String {
@@ -49,8 +49,8 @@ pub(super) async fn commit_queue(
             json!([sid]),
         ),
     ];
-    if let Some(reason) = queue.hold_reason() {
-        statements.push(statement("INSERT INTO gateway_queue_hold(session_id,payload,updated_at) VALUES(?1,vis_pack_doc(?2),?3)",json!([sid,document(json!({"reason":reason})),now])));
+    if let Some(hold) = queue.hold() {
+        statements.push(statement("INSERT INTO gateway_queue_hold(session_id,payload,updated_at) VALUES(?1,vis_pack_doc(?2),?3)",json!([sid,document(hold.store()),now])));
     }
     for (position, turn) in queue.queued().enumerate() {
         statements.push(statement("INSERT INTO gateway_pending_turn(turn_id,session_id,kind,position,payload,updated_at) VALUES (?1,?2,'queued',?3,vis_pack_doc(?4),?5)",json!([turn.turn_id,sid,position,document(json!({"turn":turn,"input":turn.input})),now])));
@@ -123,7 +123,7 @@ fn start(sid: &str, turn: &Turn) -> StoreResult<[Value; 2]> {
 pub(super) async fn load_queue(
     store: &SqliteStore,
     sid: &str,
-) -> StoreResult<(Vec<Turn>, Option<HoldReason>)> {
+) -> StoreResult<(Vec<Turn>, Option<Hold>)> {
     let rows = store.queries(&[
         statement("SELECT vis_doc(payload) doc FROM gateway_pending_turn WHERE session_id=?1 AND kind='queued' ORDER BY position",json!([sid])),
         statement("SELECT vis_doc(payload) doc FROM gateway_queue_hold WHERE session_id=?1",json!([sid])),
@@ -146,11 +146,7 @@ pub(super) async fn load_queue(
         .as_str()
         .map(|wire| {
             let doc: Value = serde_json::from_str(wire).map_err(|_| Failed)?;
-            Ok(if doc["value"]["reason"] == "turn_interrupted" {
-                HoldReason::TurnInterrupted
-            } else {
-                HoldReason::TurnFailed
-            })
+            Ok(Hold::stored(&doc["value"]))
         })
         .transpose()?;
     Ok((turns, reason))
@@ -182,7 +178,7 @@ pub(super) async fn recover(store: &SqliteStore, keep: &str) -> StoreResult<()> 
             JOIN session_turn_soul q ON q.session_state_id=s.id
             JOIN session_turn_state r ON r.session_turn_soul_id=q.id
             WHERE p.kind='queued' AND r.status='running' AND q.id NOT IN (SELECT value FROM json_each(?3))",
-            json!([document(json!({"reason":HoldReason::TurnInterrupted})),BrowserClock.wall_ms(),keep])),
+            json!([document(json!({"reason":HoldReason::TurnInterrupted,"gen":1,"at":BrowserClock.wall_ms()})),BrowserClock.wall_ms(),keep])),
         statement("UPDATE session_turn_state SET status='interrupted',prior_outcome='cancelled',
             content_json=vis_pack_text(json_array(json_object('id','block_'||vis_uuid(),'type','error','code','turn_interrupted','message',?2,'retryable',json('true')))) WHERE status='running'
           AND session_turn_soul_id NOT IN (SELECT value FROM json_each(?1))",json!([keep,message])),

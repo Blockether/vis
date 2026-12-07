@@ -56,7 +56,7 @@ struct TurnMetrics {
     per_session: HashMap<String, UsageTotals>,
 }
 
-type QueueSnapshot = (Vec<Value>, Option<vis_engine::queue::HoldReason>);
+type QueueSnapshot = (Vec<Value>, Option<vis_engine::queue::Hold>);
 
 pub(crate) struct TurnSlots {
     permits: Semaphore,
@@ -202,7 +202,7 @@ impl NativeEvents {
         &self,
         sid: &str,
         turns: Vec<Value>,
-        held: Option<vis_engine::queue::HoldReason>,
+        held: Option<vis_engine::queue::Hold>,
     ) {
         let mut queues = self.queues.borrow_mut();
         if turns.is_empty() && held.is_none() {
@@ -694,9 +694,7 @@ impl Events for NativeEvents {
         self.queues
             .borrow()
             .get(sid)
-            .and_then(|(turns, hold)| {
-                hold.map(|reason| json!({"reason":reason,"held":turns.len()}))
-            })
+            .and_then(|(turns, hold)| hold.map(|hold| hold.marker(turns.len())))
             .unwrap_or(Value::Null)
     }
 

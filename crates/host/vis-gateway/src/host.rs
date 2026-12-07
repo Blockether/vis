@@ -336,6 +336,13 @@ impl Factories for NativeExecution {
         Some(pricing(self.provider.fleet(), route))
     }
 
+    fn titler(&self) -> Option<crate::turns::Titler> {
+        Some(crate::turns::Titler {
+            provider: self.provider.clone(),
+            fleet: self.provider.fleet(),
+        })
+    }
+
     fn build<'a>(
         &'a self,
         facts: &'a SessionFacts,

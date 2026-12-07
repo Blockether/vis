@@ -498,7 +498,8 @@ try {
       assert.equal(end.status,"interrupted");
       assert.equal(parkCalls.get(scope),1);
       const [, held] = await gateway(`/v1/sessions/${sid}/turns?status=queued`);
-      assert.deepEqual(held.queue_paused,{reason:"turn_interrupted",held:1});
+      assert.equal(typeof held.queue_paused.at,"number");
+      assert.deepEqual(held.queue_paused,{reason:"turn_interrupted",held:1,gen:1,at:held.queue_paused.at});
     }
     await browser.restartWorker();
   }
@@ -753,7 +754,8 @@ try {
     await start(style);
     const [, held] = await gateway(`/v1/sessions/${sid}/turns?status=queued`);
     assert.equal(held.turns[0].turn_id,resumed);
-    assert.deepEqual(held.queue_paused,{reason:"turn_interrupted",held:1});
+    assert.equal(typeof held.queue_paused.at,"number");
+      assert.deepEqual(held.queue_paused,{reason:"turn_interrupted",held:1,gen:1,at:held.queue_paused.at});
     const [drained, blocked] = await gateway(`/v1/sessions/${sid}/drain-queue`,"POST");
     assert.equal(drained,200);
     assert.equal(blocked.turn,null);

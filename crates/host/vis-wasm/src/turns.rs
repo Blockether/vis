@@ -194,7 +194,7 @@ pub(crate) fn attach(
 
 pub(crate) async fn queued(store: &SqliteStore, sid: &str) -> vis_core::store::StoreResult<Value> {
     let (turns, paused) = store::load_queue(store, sid).await?;
-    let hold = paused.map(|reason| json!({"reason":reason,"held":turns.len()}));
+    let hold = paused.map(|hold| hold.marker(turns.len()));
     Ok(json!({"turns":turns.iter().map(turn_wire).collect::<Vec<_>>(),"queue_paused":hold}))
 }
 
