@@ -10119,3 +10119,18 @@
                   "post":
                   {
                     "x-vis-audience": "sdk",
+                    "operationId": "post_v1_sessions_sid_views_live_view_id_watch",
+                    "responses":
+                    {
+                      "426":
+                      {
+                        "$ref": "#/components/responses/incompatible_protocol"
+                      },
+                      "200":
+                      {
+                        "content":
+                        {
+                          "application/json":
+                          {
+                            "schema":
+                            {

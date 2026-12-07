@@ -304,16 +304,14 @@ pub(crate) fn policy(raw: &Value, root: &Path, home: &Path, state: &Path) -> io:
         network: network(raw),
         ..Policy::default()
     };
-    let entries = &raw["workspace"]["filesystem"];
+    let entries = &raw["filesystem"]["roots"];
     if policy.enabled
         && let Some(id) =
             strings(&filesystem["allow"]).find(|id| !items(entries).any(|e| e["id"] == *id))
     {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!(
-                "jail.filesystem.allow names {id}, but no workspace.filesystem entry has this ID."
-            ),
+            format!("jail.filesystem.allow names {id}, but no filesystem.roots entry has this ID."),
         ));
     }
     let state = real_or_missing(state)?;
@@ -339,7 +337,7 @@ pub(crate) fn policy(raw: &Value, root: &Path, home: &Path, state: &Path) -> io:
     Ok(policy)
 }
 
-/// One `workspace.filesystem` entry that applies on this host.
+/// One `filesystem.roots` entry that applies on this host.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Declared {
     pub id: String,
@@ -364,7 +362,7 @@ pub(crate) fn declared_roots(
         && fs::read_to_string("/proc/version")
             .is_ok_and(|s| s.to_ascii_lowercase().contains("microsoft"));
     let mut out = Vec::new();
-    for entry in items(at("/workspace/filesystem")) {
+    for entry in items(at("/filesystem/roots")) {
         let id = entry.get("id").unwrap_or(&Value::Null);
         if !mounted(entry, root, home, wsl)
             || jailed && !strings(allow).any(|allowed| id == allowed)
@@ -517,7 +515,7 @@ mod tests {
     #[test]
     fn a_root_with_search_off_is_marked_no_search() {
         let root = std::env::temp_dir();
-        let raw = serde_json::json!({"workspace":{"filesystem":[
+        let raw = serde_json::json!({"filesystem":{"roots":[
             {"id":"books","path":"/vis-books","access":"read-only","search":false},
             {"id":"notes","path":"/vis-notes"}
         ]}});
@@ -625,7 +623,7 @@ mod tests {
         assert!(!off.read_write.contains(&home.join(".npm")));
         assert!(!off.read_only.contains(&home.join(".rustup")));
         let raw = serde_json::json!({
-            "workspace":{"filesystem":[{"id":"npm","path":"~/.npm","access":"read-only"}]},
+            "filesystem":{"roots":[{"id":"npm","path":"~/.npm","access":"read-only"}]},
             "jail":{"enabled":true,"filesystem":{"allow":["npm"]}}});
         let declared = policy(&raw, &work, &home, &state).unwrap();
         assert!(declared.read_only.contains(&home.join(".npm")));
@@ -654,7 +652,7 @@ mod tests {
             std::env::consts::OS
         };
         let raw = serde_json::json!({
-            "workspace":{"filesystem":[
+            "filesystem":{"roots":[
                 {"id":"lib","path":"~/MyLibrary","description":"Shared code."},
                 {"id":"ref","path":"~/reference","access":"read-only",
                  "runtime_settings":{"demo":{"root_alias":"reference_path"}}},
@@ -766,10 +764,10 @@ mod tests {
             try 'cat .env.local' env_read
             try 'cat deploy/production/app.cfg' production_read
             try 'printf x > deploy/production/new.cfg' production_write
-            try 'printf x > ok.txt' workspace_write
+            try 'printf x > ok.txt' root_write
         "#;
         let raw = serde_json::json!({
-            "workspace":{"filesystem":[
+            "filesystem":{"roots":[
                 {"id":"reference","path":"~/reference","access":"read-only"}
             ]},
             "jail":{"enabled":true,"filesystem":{
@@ -787,7 +785,7 @@ mod tests {
             "env_read=no",
             "production_read=yes",
             "production_write=no",
-            "workspace_write=yes",
+            "root_write=yes",
         ] {
             assert!(out.lines().any(|l| l == line), "{line}: {out}");
         }

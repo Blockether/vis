@@ -37,7 +37,7 @@ impl fmt::Display for ConfigError {
                 "Settings changed in another client. Review the latest values before applying.",
             ),
             Self::Alias => out.write_str("Project settings cannot alias the global configuration"),
-            Self::NoRoot => out.write_str("Project has no workspace root"),
+            Self::NoRoot => out.write_str("Project has no root"),
             Self::Disabled => out.write_str("This session does not use this configuration source"),
             Self::Invalid { path, problems } => {
                 write!(out, "Invalid Vis configuration in {path}")?;
@@ -223,14 +223,22 @@ fn object() -> Value {
     Value::Object(Map::new())
 }
 pub(crate) fn read_map(host: &dyn ConfigFiles, files: &FileSet, path: &str) -> Option<Value> {
+    let mut value = read_as_written(host, files, path)?;
+    crate::legacy::migrate(&mut value);
+    Some(value)
+}
+/// The map of one file before the legacy keys move.
+pub(crate) fn read_as_written(
+    host: &dyn ConfigFiles,
+    files: &FileSet,
+    path: &str,
+) -> Option<Value> {
     let text = files.text.get(path)?;
-    let mut value = files
+    files
         .decoded
         .get(path)
         .cloned()
-        .or_else(|| host.parse(text))?;
-    crate::legacy::migrate(&mut value);
-    Some(value)
+        .or_else(|| host.parse(text))
 }
 fn first_map(host: &dyn ConfigFiles, files: &FileSet, dir: &str, names: &[&str]) -> Value {
     names
@@ -241,7 +249,7 @@ fn first_map(host: &dyn ConfigFiles, files: &FileSet, dir: &str, names: &[&str])
 
 pub(crate) fn drop_retired(raw: &mut Value) {
     if let Some(entries) = raw
-        .pointer_mut("/workspace/filesystem")
+        .pointer_mut("/filesystem/roots")
         .and_then(|v| v.as_array_mut())
     {
         for entry in entries.iter_mut().filter_map(Value::as_object_mut) {

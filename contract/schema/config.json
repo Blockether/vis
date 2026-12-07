@@ -493,7 +493,7 @@
       },
       "additionalProperties": false
     },
-    "workspaceOs": {
+    "filesystemRootOs": {
       "enum": [
         "macos",
         "linux",
@@ -501,18 +501,18 @@
         "windows"
       ]
     },
-    "workspaceWhen": {
+    "filesystemRootWhen": {
       "type": "object",
       "properties": {
         "os": {
           "oneOf": [
             {
-              "$ref": "#/$defs/workspaceOs"
+              "$ref": "#/$defs/filesystemRootOs"
             },
             {
               "type": "array",
               "items": {
-                "$ref": "#/$defs/workspaceOs"
+                "$ref": "#/$defs/filesystemRootOs"
               },
               "minItems": 1
             }
@@ -525,7 +525,7 @@
       },
       "additionalProperties": false
     },
-    "workspaceEntry": {
+    "filesystemRoot": {
       "type": "object",
       "properties": {
         "id": {
@@ -564,7 +564,7 @@
           "type": "boolean"
         },
         "when": {
-          "$ref": "#/$defs/workspaceWhen"
+          "$ref": "#/$defs/filesystemRootWhen"
         },
         "optional": {
           "type": "boolean"
@@ -576,13 +576,13 @@
         "path"
       ]
     },
-    "workspace": {
+    "filesystem": {
       "type": "object",
       "properties": {
-        "filesystem": {
+        "roots": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/workspaceEntry"
+            "$ref": "#/$defs/filesystemRoot"
           }
         }
       },
@@ -1104,7 +1104,7 @@
         },
         "roots": {
           "type": "boolean",
-          "description": "Give the server the workspace of the session as MCP roots. Defaults to true for stdio and to false for a remote server."
+          "description": "Give the server the session root as MCP roots. Defaults to true for stdio and to false for a remote server."
         },
         "sampling": {
           "type": "boolean",
@@ -1548,8 +1548,8 @@
         "system_prompt": {
           "$ref": "#/$defs/prompt"
         },
-        "workspace": {
-          "$ref": "#/$defs/workspace"
+        "filesystem": {
+          "$ref": "#/$defs/filesystem"
         },
         "jail": {
           "$ref": "#/$defs/jail"

@@ -49,9 +49,9 @@ it('folds stored cards to one row each and opens a card that the person adds', (
 });
 
 it('edits opaque root settings and removes the field when cleared', () => {
-  const { runtime_settings: runtimeSettings, ...root } = runtimeConfig.workspace.filesystem[0];
+  const { runtime_settings: runtimeSettings, ...root } = runtimeConfig.filesystem.roots[0];
   const { onChange } = renderField(
-    { id: 'workspaces', label: 'Workspace roots', type: 'array', editor: 'paths' },
+    { id: 'filesystem_roots', label: 'Filesystem roots', type: 'array', editor: 'paths' },
     [{ ...root, runtime_settings: runtimeSettings, description: 'Project notes' }],
   );
   const settings = screen.getByRole('textbox', { name: 'Runtime settings for root 1' });
@@ -118,7 +118,7 @@ it('fills the root name from the folder until someone types another name', () =>
   const docs = { id: 'docs', path: '~/docs', access: 'read-only' };
   const named = { id: 'notes', path: '~/docs', access: 'read-only' };
   const { onChange } = renderField(
-    { id: 'workspaces', label: 'Workspace roots', type: 'array', editor: 'paths' },
+    { id: 'filesystem_roots', label: 'Filesystem roots', type: 'array', editor: 'paths' },
     [docs, named],
   );
   fireEvent.change(screen.getByRole('textbox', { name: 'Root path 1' }), { target: { value: '~/code/vis' } });
@@ -128,7 +128,7 @@ it('fills the root name from the folder until someone types another name', () =>
   expect(screen.getByRole('textbox', { name: 'Runtime settings for root 1' })).toHaveValue('');
 });
 
-it('adds a workspace root from a folder chosen on the machine', async () => {
+it('adds a filesystem root from a folder chosen on the machine', async () => {
   const browse = vi.fn(async (asked?: string) => {
     const path = !asked || asked === '~' ? '/Users/me' : asked;
     return {
@@ -144,7 +144,7 @@ it('adds a workspace root from a folder chosen on the machine', async () => {
   render(
     <SettingMachine.Provider value={{ client: { browse } as unknown as GatewayClient, label: 'tower' }}>
       <SettingField
-        setting={{ id: 'workspaces', label: 'Workspace roots', type: 'array', editor: 'paths' }}
+        setting={{ id: 'filesystem_roots', label: 'Filesystem roots', type: 'array', editor: 'paths' }}
         value={[]}
         disabled={false}
         onChange={onChange}
@@ -156,7 +156,7 @@ it('adds a workspace root from a folder chosen on the machine', async () => {
   const column = vi
     .spyOn(HTMLFieldSetElement.prototype, 'getBoundingClientRect')
     .mockReturnValue({ left: 40, width: 300, top: 0, bottom: 0, right: 340, height: 0, x: 40, y: 0 } as DOMRect);
-  await userEvent.click(screen.getByRole('button', { name: 'Add workspace root' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Add filesystem root' }));
   column.mockRestore();
   // The sheet hangs from the pressed button, inside the field and as wide as it.
   const sheet = await screen.findByRole('dialog', { name: 'Choose folder on tower' });
@@ -261,7 +261,7 @@ it.each(['Root access 1', 'Rule access 1'])(
     const user = userEvent.setup({ pointerEventsCheck: PointerEventsCheckLevel.Never });
     const { onChange, onRawChange } = label.startsWith('Root')
       ? renderField(
-          { id: 'workspaces', label: 'Workspace roots', type: 'array', editor: 'paths' },
+          { id: 'filesystem_roots', label: 'Filesystem roots', type: 'array', editor: 'paths' },
           [{ id: 'docs', path: '~/docs', access: 'read-only' }],
         )
       : renderField(
@@ -302,10 +302,10 @@ const accessAliases: [string, string][] = [
   ['rw', 'read-write'],
 ];
 
-it.each(accessAliases)('shows unique workspace access choices for %s', async (access, canonical) => {
+it.each(accessAliases)('shows unique root access choices for %s', async (access, canonical) => {
   const entry = { id: 'docs', path: '~/docs', access };
   const { onChange } = renderField(
-    { id: 'workspaces', label: 'Workspace roots', type: 'array', editor: 'paths' },
+    { id: 'filesystem_roots', label: 'Filesystem roots', type: 'array', editor: 'paths' },
     [entry],
   );
   const select = screen.getByRole('combobox', { name: 'Root access 1' });

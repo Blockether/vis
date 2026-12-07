@@ -1,20 +1,3 @@
-                      {
-                        "type": "string"
-                      },
-                      "label":
-                      {
-                        "type": "string"
-                      },
-                      "clip_text":
-                      {
-                        "type": "string"
-                      },
-                      "id":
-                      {
-                        "type": "string"
-                      },
-                      "notice":
-                      {
                         "type": "string"
                       },
                       "is_imported":
@@ -14810,10 +14793,10 @@
                     {
                       "own_value": null,
                       "is_override": false,
-                      "label": "Workspace paths",
+                      "label": "Filesystem roots",
                       "inherited_source": "default",
-                      "schema": "config.json#/$defs/workspace/properties/filesystem",
-                      "id": "workspace_filesystem",
+                      "schema": "config.json#/$defs/filesystem/properties/roots",
+                      "id": "filesystem_roots",
                       "applies": "next_turn",
                       "value": [],
                       "scopes": ["global","project","group","session"],
@@ -16797,10 +16780,10 @@
                     {
                       "own_value": null,
                       "is_override": false,
-                      "label": "Workspace paths",
+                      "label": "Filesystem roots",
                       "inherited_source": "default",
-                      "schema": "config.json#/$defs/workspace/properties/filesystem",
-                      "id": "workspace_filesystem",
+                      "schema": "config.json#/$defs/filesystem/properties/roots",
+                      "id": "filesystem_roots",
                       "applies": "next_turn",
                       "value": [],
                       "scopes": ["global","project","group","session"],

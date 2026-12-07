@@ -4,8 +4,8 @@
   "runtime_settings": {
     "local-runtime": {"enable-cache": false, "paths": ["src", "vendor"], "options": {"id": 17}}
   },
-  "workspace": {
-    "filesystem": [
+  "filesystem": {
+    "roots": [
       {
         "id": "library",
         "path": "~/library",

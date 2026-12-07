@@ -21,7 +21,7 @@ type FieldProps = {
 };
 const objectValue = (value: SettingValue): ObjectValue =>
   !Array.isArray(value) && typeof value === 'object' ? value : {};
-const workspaceProperties = configSchema.$defs.workspaceEntry.properties;
+const rootProperties = configSchema.$defs.filesystemRoot.properties;
 const networkRuleProperties = configSchema.$defs.networkRule.properties;
 type EnumSchema = { enum: string[]; 'x-vis-enum-aliases'?: Record<string, string> };
 function enumValue(schema: EnumSchema, value: string): string {
@@ -393,7 +393,7 @@ function ToggleRow({
   );
 }
 
-function WorkspaceEditor({ setting, value, disabled, onChange }: FieldProps) {
+function RootsEditor({ setting, value, disabled, onChange }: FieldProps) {
   const machine = useContext(SettingMachine);
   // The root that the folder sheet fills (an index, or `'new'`), the button and the place.
   const [picking, setPicking] = useState<
@@ -452,7 +452,7 @@ function WorkspaceEditor({ setting, value, disabled, onChange }: FieldProps) {
   return (
     <fieldset ref={frame} disabled={disabled} className="min-w-0 space-y-3">
       <ListHeader
-        label="Add workspace root"
+        label="Add filesystem root"
         hint={setting.description}
         onAdd={(anchor) =>
           machine ? pick('new', anchor) : onChange([...rows, { id: '', path: '', access: 'read-write' }])
@@ -470,7 +470,7 @@ function WorkspaceEditor({ setting, value, disabled, onChange }: FieldProps) {
             index={index}
             count={rows.length}
             name={path || 'New folder'}
-            detail={ROOT_ACCESS[enumValue(workspaceProperties.access, access)] ?? access}
+            detail={ROOT_ACCESS[enumValue(rootProperties.access, access)] ?? access}
             isAdded={index >= first}
           >
             <CardField
@@ -509,8 +509,8 @@ function WorkspaceEditor({ setting, value, disabled, onChange }: FieldProps) {
               <Select
                 aria-label={`Root access ${index + 1}`}
                 className="w-full"
-                value={enumValue(workspaceProperties.access, access)}
-                options={labelled(enumOptions(workspaceProperties.access, access), ROOT_ACCESS)}
+                value={enumValue(rootProperties.access, access)}
+                options={labelled(enumOptions(rootProperties.access, access), ROOT_ACCESS)}
                 onValueChange={(next) => update(index, 'access', next)}
               />
             </CardField>
@@ -522,7 +522,7 @@ function WorkspaceEditor({ setting, value, disabled, onChange }: FieldProps) {
                 onChange={(event) => update(index, 'description', event.target.value)}
               />
             </CardField>
-            <CardField label="Runtime settings" hint={workspaceProperties.runtime_settings.description}>
+            <CardField label="Runtime settings" hint={rootProperties.runtime_settings.description}>
               <RootRuntimeSettings
                 value={row.runtime_settings}
                 index={index}
@@ -740,13 +740,13 @@ export function SettingField(props: FieldProps) {
       />
     );
   }
-  if (setting.editor === 'paths') return <WorkspaceEditor {...props} />;
+  if (setting.editor === 'paths') return <RootsEditor {...props} />;
   if (setting.editor === 'filesystem') {
     const object = objectValue(value);
     return (
       <AccessGroup setting={setting}>
         {[
-          ['allow', 'Allowed paths', 'Workspace roots or folders that sandboxed commands can use.'],
+          ['allow', 'Allowed paths', 'Filesystem roots or folders that sandboxed commands can use.'],
           ['deny_read', 'Blocked read paths', 'No command can read these, for example **/.env*.'],
           ['deny_write', 'Blocked write paths', 'No command can change these.'],
         ].map(([key, label, hint]) => (

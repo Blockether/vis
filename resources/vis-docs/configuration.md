@@ -655,7 +655,8 @@ The jail is off by default, so Bash and language processes run with your full pe
 on before running untrusted code. With `jail.enabled: true`, commands run under Seatbelt on macOS or
 bubblewrap on Linux and use the gateway's egress proxy. Vis returns an error on unsupported hosts.
 
-Declare directories in `workspace.filesystem` and allow them by ID in `jail.filesystem.allow`.
+Declare directories in `filesystem.roots` and allow them by ID in `jail.filesystem.allow`.
+Vis still reads the old `workspace.filesystem` key and reports a notice that asks you to rename it.
 The jail does not expose unlisted roots apart from [runtime grants](jail.md#runtime-grants),
 [tool caches](jail.md#tool-caches), and the Vis state directory.
 To exclude files from every grant, use `jail.filesystem.deny_read` or `jail.filesystem.deny_write`.
@@ -681,8 +682,8 @@ Vis does not grant access to `~/.vis` by default when `VIS_HOME` points elsewher
 
 ```yaml
 # vis.yml
-workspace:
-  filesystem:
+filesystem:
+  roots:
     - id: sibling
       path: ~/sibling-repository
     - id: reference
@@ -986,7 +987,7 @@ tools reserved for the view. Before the view can send a session message, the app
 When a server needs input during a tool call, Vis shows a form in the terminal or Companion app. The
 call waits while you choose **Send** or **Decline**. See [Forms and user input](human-input.md).
 
-By default, local servers receive the workspace and other searchable session folders as MCP roots.
+By default, local servers receive the session root and other searchable session folders as MCP roots.
 Servers at a URL do not receive them. To change the rule for one server, set `roots: true` or
 `roots: false`.
 

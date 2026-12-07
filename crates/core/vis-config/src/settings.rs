@@ -307,10 +307,10 @@ macro_rules! access {
 }
 pub const ACCESS: [AccessField; 8] = [
     access!(
-        "workspace_filesystem",
-        "workspace",
+        "filesystem_roots",
         "filesystem",
-        "Workspace paths",
+        "roots",
+        "Filesystem roots",
         "array",
         "paths",
         Some("Folders that Vis can use besides the current project."),

@@ -832,7 +832,7 @@ fn check_settings(port: u16, home: &std::path::Path) {
     assert_eq!(err["error"]["type"], "settings/host-policy");
     // Merely declaring a path is not a grant. Canonicalize it before admission.
     setter(
-        "workspace_filesystem",
+        "filesystem_roots",
         json!([{"id":"alias","path":root.join("alias")}]),
         200,
     );

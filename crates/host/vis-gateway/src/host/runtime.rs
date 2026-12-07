@@ -2494,7 +2494,7 @@ mod named_roots_tests {
         }
         fs::create_dir_all(&work).unwrap();
         let raw = json!({
-            "workspace":{"filesystem":[
+            "filesystem":{"roots":[
                 {"id":"lib","path":"~/library","description":"Shared code."},
                 {"id":"ref","path":"~/reference","access":"read-only",
                  "runtime_settings":{"demo":{"root_alias":"reference_path"}}},

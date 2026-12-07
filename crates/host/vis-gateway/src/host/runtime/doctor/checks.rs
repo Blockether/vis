@@ -190,7 +190,7 @@ pub(super) fn config(notices: &[vis_config::Notice]) -> Vec<Message> {
         .collect()
 }
 
-/// One message for each `workspace.filesystem` root that did not mount as written.
+/// One message for each `filesystem.roots` root that did not mount as written.
 pub(super) fn mounts(config: &Value, cwd: &Path, user: &Path) -> Vec<Message> {
     let os = host_os();
     let exists = |value: &Value| {
@@ -203,7 +203,7 @@ pub(super) fn mounts(config: &Value, cwd: &Path, user: &Path) -> Vec<Message> {
             })
     };
     let mut out = Vec::new();
-    for entry in config["workspace"]["filesystem"]
+    for entry in config["filesystem"]["roots"]
         .as_array()
         .into_iter()
         .flatten()
@@ -214,7 +214,7 @@ pub(super) fn mounts(config: &Value, cwd: &Path, user: &Path) -> Vec<Message> {
             (
                 Level::Info,
                 format!(
-                    "workspace root '{id}' is not mounted: when.os is {} and this host is {os}.",
+                    "filesystem root '{id}' is not mounted: when.os is {} and this host is {os}.",
                     clause_text(&clause["os"])
                 ),
                 "Nothing to do — the root is meant for another platform.",
@@ -223,7 +223,7 @@ pub(super) fn mounts(config: &Value, cwd: &Path, user: &Path) -> Vec<Message> {
             (
                 Level::Info,
                 format!(
-                    "workspace root '{id}' is not mounted: when.exists path {} does not exist.",
+                    "filesystem root '{id}' is not mounted: when.exists path {} does not exist.",
                     text(&clause["exists"])
                 ),
                 "Create that path, or drop the when.exists clause.",
@@ -233,13 +233,13 @@ pub(super) fn mounts(config: &Value, cwd: &Path, user: &Path) -> Vec<Message> {
         } else if entry["optional"] == true {
             (
                 Level::Info,
-                format!("optional workspace root '{id}' is not mounted: {path} does not exist."),
+                format!("optional filesystem root '{id}' is not mounted: {path} does not exist."),
                 "Create the path to mount it, or leave it optional.",
             )
         } else {
             (
                 Level::Warn,
-                format!("workspace root '{id}' points at {path}, which does not exist."),
+                format!("filesystem root '{id}' points at {path}, which does not exist."),
                 "Create it, mark the entry optional: true, or gate it with a when: clause.",
             )
         };
@@ -462,7 +462,7 @@ pub(super) fn agents(home: &Path, root: &Path) -> Vec<Message> {
             foundation(
                 Level::Warn,
                 "agents-md",
-                "No project guidance found (no AGENTS.md / CLAUDE.md at the workspace root, its ancestors, or ~/.vis).".into(),
+                "No project guidance found (no AGENTS.md / CLAUDE.md at the session root, its ancestors, or ~/.vis).".into(),
             )
             .fix("Add `AGENTS.md` to your repo root with the rules / conventions you want vis to follow every turn."),
         ];
@@ -470,7 +470,7 @@ pub(super) fn agents(home: &Path, root: &Path) -> Vec<Message> {
     let bytes = files.iter().map(|file| file.body.len() as u64).sum();
     let message = if files.len() > 1 {
         format!(
-            "Project guidance loaded from {} stacked files (user-global → ancestors → workspace root), {} total; innermost: {}",
+            "Project guidance loaded from {} stacked files (user-global → ancestors → session root), {} total; innermost: {}",
             files.len(),
             format_bytes(bytes),
             innermost.path
@@ -631,7 +631,7 @@ mod tests {
     #[test]
     fn mount_messages_name_each_root_that_did_not_mount() {
         let base = std::env::temp_dir().canonicalize().unwrap();
-        let config = json!({"workspace":{"filesystem":[
+        let config = json!({"filesystem":{"roots":[
             {"id":"here","path":"."},
             {"id":"other","path":"/x","when":{"os":["plan9"]}},
             {"id":"gated","path":".","when":{"exists":"/no/such/marker"}},
@@ -644,10 +644,10 @@ mod tests {
             .collect();
         let os = host_os();
         assert_eq!(rows, [
-            (Level::Info, format!("workspace root 'other' is not mounted: when.os is plan9 and this host is {os}."), "Nothing to do — the root is meant for another platform.".into()),
-            (Level::Info, "workspace root 'gated' is not mounted: when.exists path /no/such/marker does not exist.".into(), "Create that path, or drop the when.exists clause.".into()),
-            (Level::Info, "optional workspace root 'maybe' is not mounted: /no/such/optional does not exist.".into(), "Create the path to mount it, or leave it optional.".into()),
-            (Level::Warn, "workspace root 'gone' points at /no/such/root, which does not exist.".into(), "Create it, mark the entry optional: true, or gate it with a when: clause.".into()),
+            (Level::Info, format!("filesystem root 'other' is not mounted: when.os is plan9 and this host is {os}."), "Nothing to do — the root is meant for another platform.".into()),
+            (Level::Info, "filesystem root 'gated' is not mounted: when.exists path /no/such/marker does not exist.".into(), "Create that path, or drop the when.exists clause.".into()),
+            (Level::Info, "optional filesystem root 'maybe' is not mounted: /no/such/optional does not exist.".into(), "Create the path to mount it, or leave it optional.".into()),
+            (Level::Warn, "filesystem root 'gone' points at /no/such/root, which does not exist.".into(), "Create it, mark the entry optional: true, or gate it with a when: clause.".into()),
         ]);
     }
 

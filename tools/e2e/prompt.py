@@ -117,8 +117,8 @@ def main():
     models:
       - name: script-chat
         tool_call: true
-workspace:
-  filesystem:
+filesystem:
+  roots:
     - id: linked
       path: {linked}
       access: read-only

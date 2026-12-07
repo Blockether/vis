@@ -225,15 +225,15 @@ workspace:
         json!({"tls_strict": false, "environment":"project"})
     );
     assert_eq!(
-        raw.pointer("/workspace/filesystem/0/runtime_settings/local-runtime/root_alias"),
+        raw.pointer("/filesystem/roots/0/runtime_settings/local-runtime/root_alias"),
         Some(&json!("notes"))
     );
     assert_eq!(
-        raw.pointer("/workspace/filesystem/0/runtime_settings/python/root_alias"),
+        raw.pointer("/filesystem/roots/0/runtime_settings/python/root_alias"),
         Some(&json!("notes_path"))
     );
     assert_eq!(
-        raw.pointer("/workspace/filesystem/1/runtime_settings/python/root_alias"),
+        raw.pointer("/filesystem/roots/1/runtime_settings/python/root_alias"),
         Some(&json!("library_path"))
     );
     now(config.update(Tier::Overlay, |v| {
@@ -243,6 +243,66 @@ workspace:
     let written = &host.values.borrow().text["/repo/.vis/config.yml"];
     assert!(!written.contains("python_name"));
     assert!(written.contains("runtime_settings"));
+    assert!(!written.contains("workspace"), "{written}");
+    assert!(written.contains("roots"), "{written}");
+}
+
+#[test]
+fn reads_the_old_root_key_and_asks_for_the_new_name() {
+    let (host, paths) = setup(&[
+        (
+            "/home/.vis/config.yml",
+            "workspace:\n  filesystem:\n    - {id: notes, path: /example/notes}\n",
+        ),
+        (
+            "/repo/.vis/config.yml",
+            concat!(
+                "workspace:\n  filesystem:\n    - {id: old, path: /example/old}\n",
+                "filesystem:\n  roots:\n    - {id: new, path: /example/new}\n",
+            ),
+        ),
+    ]);
+    let config = now(Config::read(
+        host.clone(),
+        paths.clone(),
+        ConfigSources::default(),
+    ))
+    .unwrap();
+    assert_eq!(
+        config.raw()["filesystem"]["roots"],
+        json!([{"id":"new","path":"/example/new"}])
+    );
+    assert!(config.raw().get("workspace").is_none());
+    let notices = config.notices();
+    let rename = |file: &str, part: &str| {
+        notices.iter().any(|n| {
+            n.severity == vis_config::Severity::Warning
+                && n.file == file
+                && n.key == "workspace.filesystem"
+                && n.message.contains(part)
+        })
+    };
+    assert!(
+        rename("/home/.vis/config.yml", "Rename it to filesystem.roots"),
+        "{notices:#?}"
+    );
+    assert!(
+        rename("/repo/.vis/config.yml", "filesystem.roots is set"),
+        "{notices:#?}"
+    );
+    let global = now(Config::read(
+        host,
+        paths,
+        ConfigSources {
+            project: false,
+            ..ConfigSources::default()
+        },
+    ))
+    .unwrap();
+    assert_eq!(
+        global.raw()["filesystem"]["roots"],
+        json!([{"id":"notes","path":"/example/notes"}])
+    );
 }
 
 #[test]
@@ -279,7 +339,7 @@ fn notices_name_the_file_and_key_of_each_rejected_or_ignored_value() {
             concat!(
                 "default_provider: team\n",
                 "bogus_top: 1\n",
-                "workspace:\n  filesystem:\n",
+                "filesystem:\n  roots:\n",
                 "    - {id: npm, path: ~/.npm, optionl: true}\n",
                 "    - {id: npm, path: /npm2}\n",
                 "    - {id: ref, path: /ref, runtime_settings: {demo: {root_alias: Reference}}}\n",
@@ -315,7 +375,7 @@ fn notices_name_the_file_and_key_of_each_rejected_or_ignored_value() {
     assert!(has(
         Error,
         "/repo/vis.yml",
-        "workspace.filesystem[0].optionl",
+        "filesystem.roots[0].optionl",
         "optional"
     ));
     assert!(has(Error, "/repo/vis.yml", "jail.filesytem", "filesystem"));
@@ -334,13 +394,13 @@ fn notices_name_the_file_and_key_of_each_rejected_or_ignored_value() {
     assert!(has(
         Error,
         "/repo/vis.yml",
-        "workspace.filesystem[1].id",
+        "filesystem.roots[1].id",
         "more than once"
     ));
     assert!(has(
         Error,
         "/repo/vis.yml",
-        "workspace.filesystem[2].runtime_settings.demo.root_alias",
+        "filesystem.roots[2].runtime_settings.demo.root_alias",
         "_path"
     ));
     assert!(has(
@@ -360,7 +420,7 @@ fn notices_name_the_file_and_key_of_each_rejected_or_ignored_value() {
     assert!(text.contains("Ignored Vis configuration in /home/.vis/vis.yml:"));
     let (host, paths) = setup(&[(
         "/repo/.vis/config.yml",
-        "workspace:\n  filesystem:\n    - {id: d, path: /d, draft: true}\n",
+        "filesystem:\n  roots:\n    - {id: d, path: /d, draft: true}\n",
     )]);
     let config = now(Config::read(host, paths, ConfigSources::default())).unwrap();
     assert_eq!(
@@ -368,7 +428,7 @@ fn notices_name_the_file_and_key_of_each_rejected_or_ignored_value() {
         [vis_config::Notice {
             severity: Warning,
             file: "/repo/.vis/config.yml".into(),
-            key: "workspace.filesystem[0].draft".into(),
+            key: "filesystem.roots[0].draft".into(),
             message: "Retired key. Vis ignores it.".into(),
         }]
     );

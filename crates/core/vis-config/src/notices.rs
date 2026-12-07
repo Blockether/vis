@@ -160,6 +160,11 @@ impl Config {
                 out.push(notice(Severity::Warning, &path, "", &message));
                 continue;
             }
+            if let Some(written) =
+                crate::files::read_as_written(self.host.as_ref(), &self.files, &path)
+            {
+                renamed_notices(&written, &path, out);
+            }
             file_notices(group.tier, &path, value, out);
             used = Some(path);
         }
@@ -173,10 +178,10 @@ impl Config {
 
     fn root_notices(&self, out: &mut Vec<Notice>) {
         let raw = self.raw();
-        let file = self.file_of(&["workspace", "filesystem"]);
+        let file = self.file_of(&["filesystem", "roots"]);
         let mut ids = BTreeSet::new();
         let mut aliases = BTreeSet::new();
-        for (i, entry) in list(&raw, "/workspace/filesystem").enumerate() {
+        for (i, entry) in list(&raw, "/filesystem/roots").enumerate() {
             if let Some(id) = entry.get("id").and_then(Value::as_str)
                 && !ids.insert(id.trim().to_owned())
             {
@@ -184,7 +189,7 @@ impl Config {
                 out.push(notice(
                     Severity::Error,
                     &file,
-                    &format!("workspace.filesystem[{i}].id"),
+                    &format!("filesystem.roots[{i}].id"),
                     &message,
                 ));
             }
@@ -198,8 +203,7 @@ impl Config {
                     Some((runtime, alias_problem(alias, runtime, &mut aliases)?))
                 });
             for (runtime, message) in aliases_of {
-                let key =
-                    format!("workspace.filesystem[{i}].runtime_settings.{runtime}.root_alias");
+                let key = format!("filesystem.roots[{i}].runtime_settings.{runtime}.root_alias");
                 out.push(notice(Severity::Error, &file, &key, &message));
             }
         }
@@ -207,7 +211,7 @@ impl Config {
 
     fn allow_notices(&self, out: &mut Vec<Notice>) {
         let raw = self.raw();
-        let ids: BTreeSet<&str> = list(&raw, "/workspace/filesystem")
+        let ids: BTreeSet<&str> = list(&raw, "/filesystem/roots")
             .filter_map(|entry| entry.get("id").and_then(Value::as_str))
             .map(str::trim)
             .collect();
@@ -215,7 +219,7 @@ impl Config {
         for (i, id) in list(&raw, "/jail/filesystem/allow").enumerate() {
             if let Some(id) = id.as_str().filter(|id| !ids.contains(id.trim())) {
                 let message = format!(
-                    "No workspace.filesystem entry has the ID {id}. A jailed process cannot start until you declare it or remove it."
+                    "No filesystem.roots entry has the ID {id}. A jailed process cannot start until you declare it or remove it."
                 );
                 out.push(notice(
                     Severity::Error,
@@ -226,6 +230,24 @@ impl Config {
             }
         }
     }
+}
+
+/// A key that moved. Vis still reads it from the old place.
+fn renamed_notices(written: &Value, path: &str, out: &mut Vec<Notice>) {
+    if written.pointer(crate::legacy::OLD_ROOTS).is_none() {
+        return;
+    }
+    let message = if written.pointer("/filesystem/roots").is_some() {
+        "Renamed key. Vis ignores it because filesystem.roots is set. Remove it."
+    } else {
+        "Renamed key. Vis reads it as filesystem.roots. Rename it to filesystem.roots."
+    };
+    out.push(notice(
+        Severity::Warning,
+        path,
+        "workspace.filesystem",
+        message,
+    ));
 }
 
 /// Why a `root_alias` value cannot name a root, if it cannot.
@@ -282,11 +304,11 @@ fn file_notices(tier: Tier, path: &str, mut value: Value, out: &mut Vec<Notice>)
         }
     }
     if matches!(tier, Tier::State | Tier::Overlay) {
-        for (i, _) in list(&value, "/workspace/filesystem")
+        for (i, _) in list(&value, "/filesystem/roots")
             .enumerate()
             .filter(|(_, entry)| entry.get("draft").is_some())
         {
-            let key = format!("workspace.filesystem[{i}].draft");
+            let key = format!("filesystem.roots[{i}].draft");
             out.push(notice(
                 Severity::Warning,
                 path,

@@ -56,13 +56,13 @@ Only that extension's jailed children get the paths. See [Toolchain grants](exte
 
 ## Filesystem access
 
-Jailed processes can write in the active workspace and temporary directories. To add a directory,
-such as a sibling repository, declare it in `workspace.filesystem` and add its ID to
+Jailed processes can write in the session root and temporary directories. To add a directory,
+such as a sibling repository, declare it in `filesystem.roots` and add its ID to
 `jail.filesystem.allow`:
 
 ```yaml
-workspace:
-  filesystem:
+filesystem:
+  roots:
     - id: sibling
       path: ~/sibling-repository
       description: repository used by this project
@@ -153,13 +153,13 @@ jail:
       - deploy/production
 ```
 
-Use an absolute path, a home-relative path, or a path relative to the workspace root. `*` matches
+Use an absolute path, a home-relative path, or a path relative to the session root. `*` matches
 within one path segment, and `**` crosses directories. A directory rule covers its contents.
 `deny_read` blocks reads and writes. `deny_write` blocks only writes.
 
 Vis resolves symlinks and normalizes paths before it applies deny rules. A denied file stays
 blocked through a different root, a relative path, or a symlink. Deny rules override allow lists,
-the workspace, and runtime grants.
+the session root, and runtime grants.
 
 Host tools such as `ls` and `grep`, `py3`, and managed children apply the rules. If a call includes
 one denied path, Vis rejects the entire call. For files that appear after the session starts, enforcement
@@ -397,11 +397,11 @@ the service can come from GNOME Keyring or KWallet.
    `libvisjail` library.
 
 Vis resolves paths and symlinks when it builds the session environment. The policy snapshot can
-reflect changes to live workspace roots. An edit to `vis.yml` does not widen existing access until
+reflect changes to live filesystem roots. An edit to `vis.yml` does not widen existing access until
 `/reload`.
 
 ## See also
 
-- To look up `workspace`, `jail`, `environment`, and toggle keys, see [Configuration](configuration.md).
+- To look up `filesystem`, `jail`, `environment`, and toggle keys, see [Configuration](configuration.md).
 - To check which permissions apply in Python, read [Python sandbox](python-sandbox.md).
 - To connect clients and configure authentication, read [Running a gateway](gateway-service.md).

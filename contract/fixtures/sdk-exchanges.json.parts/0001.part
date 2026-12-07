@@ -1,18 +1,3 @@
-                    "operationId": "post_v1_sessions_sid_views_live_view_id_watch",
-                    "responses":
-                    {
-                      "426":
-                      {
-                        "$ref": "#/components/responses/incompatible_protocol"
-                      },
-                      "200":
-                      {
-                        "content":
-                        {
-                          "application/json":
-                          {
-                            "schema":
-                            {
                               "$ref": "#/components/schemas/sdk_view_watch_reply"
                             }
                           }
@@ -25462,3 +25447,15 @@
                           },
                           "updated_at":
                           {
+                            "$ref": "#/components/schemas/schema.automations/$defs/timestamp"
+                          },
+                          "prompt":
+                          {
+                            "$ref": "#/components/schemas/schema.automations/$defs/prompt"
+                          },
+                          "triggers":
+                          {
+                            "maxItems": 8,
+                            "minItems": 1,
+                            "items":
+                            {

@@ -1,15 +1,3 @@
-                            "$ref": "#/components/schemas/schema.automations/$defs/timestamp"
-                          },
-                          "prompt":
-                          {
-                            "$ref": "#/components/schemas/schema.automations/$defs/prompt"
-                          },
-                          "triggers":
-                          {
-                            "maxItems": 8,
-                            "minItems": 1,
-                            "items":
-                            {
                               "$ref": "#/components/schemas/schema.automations/$defs/trigger"
                             },
                             "type": "array"
@@ -2176,7 +2164,7 @@
                             "enum": ["gemini","google","google-gemini","google_gemini"]
                           }]
                       },
-                      "workspaceOs":
+                      "filesystemRootOs":
                       {
                         "enum": ["macos","linux","wsl","windows"]
                       },
@@ -2335,9 +2323,9 @@
                           {
                             "$ref": "#/components/schemas/schema.config/$defs/runtimeSettings"
                           },
-                          "workspace":
+                          "filesystem":
                           {
-                            "$ref": "#/components/schemas/schema.config/$defs/workspace"
+                            "$ref": "#/components/schemas/schema.config/$defs/filesystem"
                           },
                           "titling":
                           {
@@ -2436,7 +2424,7 @@
                             "type": "array"
                           }]
                       },
-                      "workspaceWhen":
+                      "filesystemRootWhen":
                       {
                         "properties":
                         {
@@ -2444,13 +2432,13 @@
                           {
                             "oneOf": [
                               {
-                                "$ref": "#/components/schemas/schema.config/$defs/workspaceOs"
+                                "$ref": "#/components/schemas/schema.config/$defs/filesystemRootOs"
                               },
                               {
                                 "minItems": 1,
                                 "items":
                                 {
-                                  "$ref": "#/components/schemas/schema.config/$defs/workspaceOs"
+                                  "$ref": "#/components/schemas/schema.config/$defs/filesystemRootOs"
                                 },
                                 "type": "array"
                               }]
@@ -2570,7 +2558,7 @@
                           "roots":
                           {
                             "type": "boolean",
-                            "description": "Give the server the workspace of the session as MCP roots. Defaults to true for stdio and to false for a remote server."
+                            "description": "Give the server the session root as MCP roots. Defaults to true for stdio and to false for a remote server."
                           },
                           "enabled":
                           {
@@ -3095,15 +3083,15 @@
                         "type": "object",
                         "additionalProperties": false
                       },
-                      "workspace":
+                      "filesystem":
                       {
                         "properties":
                         {
-                          "filesystem":
+                          "roots":
                           {
                             "items":
                             {
-                              "$ref": "#/components/schemas/schema.config/$defs/workspaceEntry"
+                              "$ref": "#/components/schemas/schema.config/$defs/filesystemRoot"
                             },
                             "type": "array"
                           }
@@ -3737,7 +3725,7 @@
                         "type": "object",
                         "additionalProperties": false
                       },
-                      "workspaceEntry":
+                      "filesystemRoot":
                       {
                         "properties":
                         {
@@ -3773,7 +3761,7 @@
                           },
                           "when":
                           {
-                            "$ref": "#/components/schemas/schema.config/$defs/workspaceWhen"
+                            "$ref": "#/components/schemas/schema.config/$defs/filesystemRootWhen"
                           },
                           "search":
                           {
@@ -22853,3 +22841,20 @@
                         "type": "boolean"
                       },
                       "source_url":
+                      {
+                        "type": "string"
+                      },
+                      "label":
+                      {
+                        "type": "string"
+                      },
+                      "clip_text":
+                      {
+                        "type": "string"
+                      },
+                      "id":
+                      {
+                        "type": "string"
+                      },
+                      "notice":
+                      {
