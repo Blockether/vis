@@ -73,7 +73,7 @@ All notable changes to Vis are in this file.
 
 ### Runtimes and jail
 
-- Vis ships the default Python runtime on Windows x64 and Arm64. The native session host
+- Vis ships the default session runtime on Windows x64 and Arm64. The native session host
   runs on both architectures. <!-- 2aebf7f79 04dfaba5a -->
 - A saved session can use a newer installed runtime package after review if the package
   keeps the same state format. <!-- 091f817d4 -->
@@ -97,7 +97,7 @@ All notable changes to Vis are in this file.
 
 - On macOS, a jailed start takes about 10 ms with `vis-jail` 0.2.2. A warm jailed Bash call
   takes 30 to 60 ms, down from 115 to 190 ms. <!-- e84b1e8e0 -->
-- With compiled Python modules in the package, the worker handshake drops from 330 ms to
+- With compiled modules in the runtime package, the worker handshake drops from 330 ms to
   about 130 ms. <!-- f1b8b152c -->
 - Vis starts the session worker while the model replies. In a check with a 2 s model reply,
   the first tool call drops from 791 ms to 8 ms. <!-- ec2260756 -->
