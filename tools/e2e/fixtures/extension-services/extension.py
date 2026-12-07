@@ -9,7 +9,7 @@ ordinary = ext.setting("fixture_service_mode")
 
 
 def read_local(root):
-    assert root.endswith("/workspace"), root
+    assert root.endswith("/project"), root
     return "yes"
 
 

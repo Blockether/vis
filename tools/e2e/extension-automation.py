@@ -38,12 +38,12 @@ def refuse(payload):
 
 
 def check(args, root):
-    state, user, workspace, package = [root / name for name in ("state", "user", "workspace", "package")]
-    workspace.mkdir()
+    state, user, project_dir, package = [root / name for name in ("state", "user", "project", "package")]
+    project_dir.mkdir()
     package.mkdir()
     runtime = json.loads((args.runtime / "vis-runtime.json").read_text())
     runtime_id = runtime["id"]
-    marker = workspace / "calls"
+    marker = project_dir / "calls"
     (package / "extension.py").write_text(SOURCE.replace("__MARKER__", repr(str(marker))))
     (package / "vis-extension.json").write_text(json.dumps({
         "name": "fixture-automation", "version": "1.0.0", "description": "Check extension automation.",
@@ -57,7 +57,7 @@ def check(args, root):
                 ("refuse", "Fixture refusal", "Try to ask the user.", "temporary"),
             ]
         ],
-        "grants": [{"path": str(workspace), "mode": "read_write", "reason": "Store the callback receipt."}],
+        "grants": [{"path": str(project_dir), "mode": "read_write", "reason": "Store the callback receipt."}],
     }))
     shutil.copytree(args.runtime, state / "runtimes" / runtime["id"] / runtime["version"], symlinks=True)
     args.text_only = True
@@ -66,7 +66,7 @@ def check(args, root):
     resources = {"VIS_GATEWAY_RESOURCES": str(args.resources)}
     with gateway(args, state, user, reuse=True, private=True, extra_env=resources) as host:
         installed = subprocess.run([args.binary, "--runtime", runtime_id, "extension", "install",
-                                    str(package), "--trust", "--global"], cwd=workspace,
+                                    str(package), "--trust", "--global"], cwd=project_dir,
                                    env=host.env, capture_output=True, text=True, timeout=70)
         assert installed.returncode == 0, (installed.stdout, installed.stderr)
         loaded = host.send("/v1/extensions/reload", {"scope": "global"}, timeout=35)

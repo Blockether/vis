@@ -159,7 +159,7 @@ impl FileGrant {
         .await
     }
 
-    /// Use the separate workspace picker grant only for directory operations.
+    /// Use the separate session root picker grant only for directory operations.
     pub async fn pick(self, call: FileCall) -> FileResult {
         background(move || match call {
             FileCall::Browse { .. } | FileCall::CreateFolder { .. } => self.dispatch(call),
@@ -179,16 +179,16 @@ impl FileGrant {
         }
         let path = Path::new(requested);
         let absolute = if sdk {
-            self.scope.workspace.join(path)
+            self.scope.root.join(path)
         } else if let Ok(tail) = path.strip_prefix("~") {
             self.scope.home.join(tail)
         } else {
-            self.scope.workspace.join(path)
+            self.scope.root.join(path)
         };
         let normalized = lexical(&absolute);
         if sdk
-            && (!normalized.starts_with(&self.scope.workspace)
-                || mode == Access::Write && normalized == self.scope.workspace)
+            && (!normalized.starts_with(&self.scope.root)
+                || mode == Access::Write && normalized == self.scope.root)
         {
             return Err(denied());
         }
@@ -402,7 +402,7 @@ impl FileGrant {
             FileAction::Exists(path) => json!(self.stat(&read(&path)?, Access::Read)?.is_some()),
             FileAction::Mkdir(path) => {
                 let path = write(&path)?;
-                let made = json!(self.dirs(&path, &self.scope.workspace)?);
+                let made = json!(self.dirs(&path, &self.scope.root)?);
                 index::changed(&[path]);
                 made
             }
@@ -434,7 +434,7 @@ impl FileGrant {
         Ok(if let Ok(tail) = path.strip_prefix("~") {
             self.scope.home.join(tail)
         } else {
-            self.scope.workspace.join(path)
+            self.scope.root.join(path)
         })
     }
 

@@ -154,8 +154,8 @@ def main():
 """
         root = Path(temp)
         state = root / "state"
-        workspace = root / "workspace"
-        workspace.mkdir()
+        project_dir = root / "project"
+        project_dir.mkdir()
         if args.runtime:
             runtime = json.loads((args.runtime / "vis-runtime.json").read_text())
             shutil.copytree(args.runtime, state / "runtimes" / runtime["id"] / runtime["version"])
@@ -207,7 +207,7 @@ def main():
                 for name in rows:
                     assert host.send(f"{path}/{name}/actions/start", {})["is_connected"], name
             sid = host.send("/v1/sessions", {
-                "channel": "tui", "root": str(workspace), "runtime_id": "python",
+                "channel": "tui", "root": str(project_dir), "runtime_id": "python",
             }, timeout=60)["id"]
             host.send("/v1/settings", {
                 "scope": "session", "target_id": sid, "id": "subagents", "action": "value", "value": False,

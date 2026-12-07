@@ -172,7 +172,7 @@ fn read(path: &Path, user: &Path, home: &Path, project: bool) -> io::Result<Sour
 pub(super) fn scan(
     home: &Path,
     user: &Path,
-    workspace: Option<&Path>,
+    root_dir: Option<&Path>,
     realm: ConfigSources,
     config: &[Value; 4],
     discovery: &Discovery,
@@ -182,7 +182,7 @@ pub(super) fn scan(
     let mut failed = Vec::new();
     let catalog = home.join("extension-approvals");
     let mut moved = BTreeSet::new();
-    for (layer, directory) in directories(home, user, workspace) {
+    for (layer, directory) in directories(home, user, root_dir) {
         moved.append(&mut legacy::moved_roots(&catalog, &directory));
         let project = layer == "project";
         if !(if project { realm.project } else { realm.global }) {
@@ -195,7 +195,7 @@ pub(super) fn scan(
             .into_iter()
             .map(|path| (project, path)),
         );
-        let globs = match (project, workspace) {
+        let globs = match (project, root_dir) {
             (true, Some(root)) => globs(
                 config,
                 user,
@@ -272,8 +272,8 @@ mod tests {
             "vis-scan-{}",
             crate::server::NativeRandom.uuid().unwrap()
         ));
-        let (home, user, workspace) = (base.join("home"), base.join("user"), base.join("project"));
-        let local = workspace.join(".vis/extensions");
+        let (home, user, root_dir) = (base.join("home"), base.join("user"), base.join("project"));
+        let local = root_dir.join(".vis/extensions");
         for dir in [&home, &user, &local] {
             fs::create_dir_all(dir).unwrap();
         }
@@ -285,7 +285,7 @@ mod tests {
             global: false,
             project: true,
         };
-        let (inputs, failed) = scan(&home, &user, Some(&workspace), realm, &config, &discovery);
+        let (inputs, failed) = scan(&home, &user, Some(&root_dir), realm, &config, &discovery);
         let _ = fs::remove_dir_all(&base);
         assert_eq!(inputs.len(), 1);
         assert_eq!(
@@ -308,8 +308,8 @@ mod tests {
             "vis-scan-{}",
             crate::server::NativeRandom.uuid().unwrap()
         ));
-        let (home, user, workspace) = (base.join("home"), base.join("user"), base.join("project"));
-        let local = workspace.join(".vis/extensions");
+        let (home, user, root_dir) = (base.join("home"), base.join("user"), base.join("project"));
+        let local = root_dir.join(".vis/extensions");
         let source = base.join("source");
         for dir in [&home, &user, &local.join("hello"), &source] {
             fs::create_dir_all(dir).unwrap();
@@ -326,7 +326,7 @@ mod tests {
             project: true,
         };
         let count = || {
-            scan(&home, &user, Some(&workspace), realm, &config, &discovery)
+            scan(&home, &user, Some(&root_dir), realm, &config, &discovery)
                 .0
                 .len()
         };

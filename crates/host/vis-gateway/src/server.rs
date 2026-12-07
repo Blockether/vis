@@ -284,7 +284,7 @@ impl SessionHost for NativeSessionHost {
 
     fn resolve_root(&self, current: Option<String>, path: String) -> ApiFuture<'_, String> {
         Box::pin(async move {
-            let resolved = workspace_path(&path);
+            let resolved = root_path(&path);
             let dir = if resolved.is_absolute() {
                 resolved
             } else {
@@ -337,12 +337,12 @@ impl SessionHost for NativeSessionHost {
 
     fn canonical_root(&self, root: String) -> ApiFuture<'_, String> {
         Box::pin(async move {
-            let path = workspace_path(&root);
+            let path = root_path(&root);
             canonical(&path)
                 .or_else(|_| std::path::absolute(&path))
                 .map(|p| p.to_string_lossy().into_owned())
                 .map_err(|_| {
-                    vis_core::ApiError::new(400, "invalid-request", "Invalid workspace root")
+                    vis_core::ApiError::new(400, "invalid-request", "Invalid session root")
                 })
         })
     }
@@ -365,7 +365,7 @@ impl SessionHost for NativeSessionHost {
 
     fn session_root(&self, root: String) -> ApiFuture<'_, String> {
         Box::pin(async move {
-            let path = workspace_path(&root);
+            let path = root_path(&root);
             if !root.trim().is_empty()
                 && let Ok(path) = canonical(&path)
                 && path.is_dir()
@@ -382,7 +382,7 @@ impl SessionHost for NativeSessionHost {
     }
 }
 
-/// Resolve a workspace root. On Windows it is a plain drive path, not a
+/// Resolve a session root. On Windows it is a plain drive path, not a
 /// verbatim `\\?\` path, so that the native jail and each client see one form.
 pub(crate) fn canonical(path: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
     #[cfg(windows)]
@@ -402,7 +402,7 @@ impl Canonical for std::path::Path {
     }
 }
 
-fn workspace_path(root: &str) -> std::path::PathBuf {
+fn root_path(root: &str) -> std::path::PathBuf {
     let root = root.trim();
     if let Some(home) = std::env::var_os("HOME") {
         if root == "~" {

@@ -68,7 +68,7 @@ pub trait Turns {
         Box::pin(async { Ok(false) })
     }
 
-    fn workspace_commands(&self) -> bool {
+    fn host_commands(&self) -> bool {
         false
     }
 

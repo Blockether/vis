@@ -65,7 +65,7 @@ fn mac_jail(dir: &Path) -> Jail {
 fn real_seatbelt_allows_one_write_and_blocks_denied_paths() {
     let temp = Temp::new();
     let root = &temp.0;
-    let scratch = root.join("workspace");
+    let scratch = root.join("project");
     let outside = root.join("outside");
     fs::create_dir(&scratch).unwrap();
     fs::create_dir(&outside).unwrap();

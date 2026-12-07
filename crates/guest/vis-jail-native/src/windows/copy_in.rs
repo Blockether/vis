@@ -67,7 +67,7 @@ impl Drop for LibraryDir {
     }
 }
 
-/// The private Windows workspace. It supports copy-in and explicit project
+/// The private Windows work folder. It supports copy-in and explicit project
 /// grants, with no network.
 /// Close the context before collecting output or removing its retained tree.
 ///
@@ -297,7 +297,7 @@ impl<State> WindowsJail<State> {
 impl WindowsJail<Sealed> {
     /// Launch with only the command's explicit environment and the provider's
     /// required overrides. Use a relative cwd under work or an absolute path
-    /// the provider permits under a project grant or the private workspace.
+    /// the provider permits under a project grant or the private work folder.
     /// The provider checks the executable against allowed locations. The `Command`
     /// only carries data; its stdio or inheritance settings do not take effect.
     pub fn spawn(&mut self, command: &Command, stdio: WindowsStdio) -> io::Result<WindowsProcess> {

@@ -38,8 +38,8 @@ def check(args):
         server.requests = []
         thread.start()
         try:
-            workspace = Path(temp) / "workspace"
-            workspace.mkdir()
+            project_dir = Path(temp) / "project"
+            project_dir.mkdir()
             state = Path(temp) / "state"
             user = Path(temp) / "user"
             launch = {"reuse": True}
@@ -55,7 +55,7 @@ def check(args):
 """
             with gateway(args, state, user, **launch) as host:
                 host.send("/v1/router", {"provider": provider, "model": MODEL}, method="PATCH")
-                sid = host.send("/v1/sessions", {"channel": "tui", "root": str(workspace), "runtime_id": host.runtime_id}, timeout=75)["id"]
+                sid = host.send("/v1/sessions", {"channel": "tui", "root": str(project_dir), "runtime_id": host.runtime_id}, timeout=75)["id"]
                 first_request = "First thread request." if args.threads else "The first request."
                 turn(host, sid, first_request)
                 if not args.threads:

@@ -307,7 +307,7 @@ mod mac {
                           call: &vis_core::services::FileCall| {
                         assert_eq!(request.headers.get("x-test-lease"), Some("private"));
                         if matches!(call, vis_core::services::FileCall::Sdk(_)) {
-                            assert!(!scope.workspace.as_os_str().is_empty());
+                            assert!(!scope.root.as_os_str().is_empty());
                         }
                         Ok(grant(&scope))
                     },
@@ -431,19 +431,19 @@ mod mac {
             return;
         };
         let temp = Temp::new();
-        let (workspace, scratch) = (temp.0.join("project"), temp.0.join("tmp"));
-        for dir in [&workspace, &scratch] {
+        let (root_dir, scratch) = (temp.0.join("project"), temp.0.join("tmp"));
+        for dir in [&root_dir, &scratch] {
             fs::DirBuilder::new().mode(0o700).create(dir).unwrap();
         }
         let scope = Scope {
             session: SID.into(),
             namespace: Namespace("ns".into()),
-            workspace: workspace.clone(),
+            root: root_dir.clone(),
             scratch: Some(scratch.clone()),
             home: temp.0.clone(),
         };
-        let denied = workspace.join("denied.txt");
-        fs::write(workspace.join("allow.txt"), b"before\n").unwrap();
+        let denied = root_dir.join("denied.txt");
+        fs::write(root_dir.join("allow.txt"), b"before\n").unwrap();
         fs::write(&denied, b"protected\n").unwrap();
         let authority = Arc::new(Live(Policy {
             enabled: true,
@@ -464,7 +464,7 @@ mod mac {
             None,
         );
         let namespace = scope.namespace.clone();
-        let (cwd, run) = (workspace.clone(), scratch.clone());
+        let (cwd, run) = (root_dir.clone(), scratch.clone());
         let factory = Box::new(move |host| {
             Box::new(PackageRuntime::new(
                 package,
@@ -650,7 +650,7 @@ except PermissionError:
         );
         assert!(stdout.contains(&refusal), "{stdout}");
         assert_eq!(
-            fs::read_to_string(workspace.join("allow.txt")).unwrap(),
+            fs::read_to_string(root_dir.join("allow.txt")).unwrap(),
             "after\n"
         );
         assert_eq!(fs::read_to_string(denied).unwrap(), "protected\n");

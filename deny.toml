@@ -60,7 +60,7 @@ crate = "symphonia-format-riff"
 allow = ["MPL-2.0"]
 crate = "symphonia-metadata"
 
-# The gateway watches workspace roots with notify, and fff-search uses it as its
+# The gateway watches session roots with notify, and fff-search uses it as its
 # file watcher. CC0-1.0 is a public domain dedication with no conditions.
 [[licenses.exceptions]]
 allow = ["CC0-1.0"]

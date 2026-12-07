@@ -21,7 +21,7 @@ pub fn worker_launcher(
             let mut profile = live
                 .policy()
                 .profile(
-                    std::slice::from_ref(&scope.workspace),
+                    std::slice::from_ref(&scope.root),
                     scope.scratch.as_deref(),
                     Egress::Off,
                 )
@@ -117,7 +117,7 @@ impl crate::native::Launcher for JailedShell {
         let policy = self.authority.policy();
         let mut profile = policy
             .profile(
-                std::slice::from_ref(&self.scope.workspace),
+                std::slice::from_ref(&self.scope.root),
                 self.scope.scratch.as_deref(),
                 self.egress.clone(),
             )

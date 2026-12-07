@@ -133,7 +133,7 @@ pub(super) fn host_roots(
 
 pub(super) fn policy(
     rows: &[Value],
-    workspace: Option<&Path>,
+    root_dir: Option<&Path>,
     user: &Path,
     home: &Path,
 ) -> io::Result<Policy> {
@@ -145,25 +145,25 @@ pub(super) fn policy(
         let requested = Path::new(row["path"].as_str().ok_or_else(invalid)?);
         let workspace_grant = requested.starts_with("${root}");
         let resolved = if let Ok(tail) = requested.strip_prefix("${root}") {
-            // A scope without a workspace, such as the global scope of a reload,
+            // A scope without a session root, such as the global scope of a reload,
             // has nothing to grant. The package still loads.
-            let Some(workspace) = workspace else {
+            let Some(root_dir) = root_dir else {
                 continue;
             };
-            let workspace = workspace
+            let root_dir = root_dir
                 .canonical()
-                .map_err(crate::host::extensions::approval::at(workspace))?;
+                .map_err(crate::host::extensions::approval::at(root_dir))?;
             if tail
                 .components()
                 .any(|part| !matches!(part, Component::Normal(_)))
             {
                 return Err(invalid());
             }
-            let path = workspace.join(tail);
+            let path = root_dir.join(tail);
             let path = path
                 .canonical()
                 .map_err(crate::host::extensions::approval::at(&path))?;
-            if !path.starts_with(&workspace) {
+            if !path.starts_with(&root_dir) {
                 return Err(bad("A session root grant cannot leave the session root."));
             }
             path
@@ -172,7 +172,7 @@ pub(super) fn policy(
         };
         if !extension_grant_permitted(&resolved, user, home) || resolved.starts_with(home) {
             // A session can start in the user home. The package still loads: its
-            // jailed worker does not get the workspace, and without the jail it
+            // jailed worker does not get the session root, and without the jail it
             // runs as the user.
             if workspace_grant {
                 skipped_workspace(&resolved);
@@ -194,11 +194,11 @@ pub(super) fn policy(
     Ok(policy)
 }
 
-/// Tell the gateway log that a workspace grant was skipped.
+/// Tell the gateway log that a session root grant was skipped.
 #[expect(clippy::print_stderr, reason = "the gateway log is standard error")]
 fn skipped_workspace(path: &Path) {
     eprintln!(
-        "Skipped the workspace grant {}: it covers the root, the user home or gateway state.",
+        "Skipped the session root grant {}: it covers the root, the user home or gateway state.",
         path.display()
     );
 }
@@ -281,8 +281,8 @@ mod tests {
     }
 
     #[cfg(unix)]
-    fn policy_of(rows: &[Value], workspace: &Path, user: &Path, home: &Path) -> Policy {
-        super::policy(rows, Some(workspace), user, home).unwrap()
+    fn policy_of(rows: &[Value], root_dir: &Path, user: &Path, home: &Path) -> Policy {
+        super::policy(rows, Some(root_dir), user, home).unwrap()
     }
 
     #[cfg(unix)]
@@ -325,11 +325,11 @@ mod tests {
             std::env::temp_dir().join(format!("vis-grant-test-{}", NativeRandom.uuid().unwrap()));
         let user = base.join("user");
         let home = user.join("state");
-        let workspace = base.join("work");
+        let root_dir = base.join("work");
         for path in [
             home.join("extension-approvals"),
             user.join("cache"),
-            workspace.join("data"),
+            root_dir.join("data"),
         ] {
             std::fs::create_dir_all(path).unwrap();
         }
@@ -343,7 +343,7 @@ mod tests {
         }
         let applied = policy(
             checked,
-            Some(&workspace),
+            Some(&root_dir),
             &user.canonical().unwrap(),
             &home.canonical().unwrap(),
         )
@@ -354,9 +354,9 @@ mod tests {
         );
         assert_eq!(
             applied.read_only,
-            [workspace.join("data").canonical().unwrap()]
+            [root_dir.join("data").canonical().unwrap()]
         );
-        std::os::unix::fs::symlink(&home, workspace.join("outside")).unwrap();
+        std::os::unix::fs::symlink(&home, root_dir.join("outside")).unwrap();
         for path in [
             "/",
             "~",
@@ -369,7 +369,7 @@ mod tests {
             assert!(
                 policy(
                     &[row],
-                    Some(&workspace),
+                    Some(&root_dir),
                     &user.canonical().unwrap(),
                     &home.canonical().unwrap()
                 )
@@ -377,7 +377,7 @@ mod tests {
                 "{path}"
             );
         }
-        // Without a workspace, only the host grant applies.
+        // Without a session root, only the host grant applies.
         let bare = policy(checked, None, &user, &home).unwrap();
         assert_eq!(bare.read_write.len(), 1);
         assert!(bare.read_only.is_empty());

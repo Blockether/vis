@@ -115,7 +115,7 @@ async fn released_session_eval_park() {
     let (release, held) = mpsc::channel();
     let runtime = PackageRuntime::new(
         Arc::new(package),
-        scope.workspace,
+        scope.root,
         scratch,
         launcher,
         Arc::new(HeldService {
@@ -180,7 +180,7 @@ async fn released_session_eval_park() {
 
 #[tokio::test]
 #[ignore = "Needs a released runtime package and staged jail resources"]
-async fn restored_session_loads_providers_from_its_new_workspace() {
+async fn restored_session_loads_providers_from_its_new_root() {
     use vis_core::{
         Gateway, Ports,
         ports::Readiness,
@@ -270,7 +270,7 @@ def token():
                 .provider_scope(&facts.session.id)
                 .await
                 .unwrap()
-                .expect("Bind the restored workspace");
+                .expect("Bind the restored session root");
             assert_eq!(lease.ids().collect::<Vec<_>>(), ["restore-proof"]);
         })
         .await;

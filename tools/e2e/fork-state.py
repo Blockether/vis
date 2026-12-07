@@ -57,8 +57,8 @@ def check(args):
     with tempfile.TemporaryDirectory(prefix="vis-fork-state-") as temp, LIVE["provider"](chat=chat) as port:
         work = Path(temp).resolve()
         state, user = work / "state", work / "user"
-        workspace = work / "project"
-        workspace.mkdir()
+        project_dir = work / "project"
+        project_dir.mkdir()
         args.config = f"""providers:
   - id: script
     base_url: http://127.0.0.1:{port}/v1
@@ -69,9 +69,9 @@ def check(args):
         is_tools_supported: true
 """
         with LIVE["gateway"](args, state, user) as host:
-            parent = host.send("/v1/sessions", {"channel": "tui", "root": str(workspace),
+            parent = host.send("/v1/sessions", {"channel": "tui", "root": str(project_dir),
                                                "runtime_id": host.runtime_id})["id"]
-            blank = host.send("/v1/sessions", {"channel": "tui", "root": str(workspace),
+            blank = host.send("/v1/sessions", {"channel": "tui", "root": str(project_dir),
                                               "runtime_id": host.runtime_id})["id"]
             first = turn(host, parent, "set fork value", "41")
             turn(host, parent, "change fork value", "42")

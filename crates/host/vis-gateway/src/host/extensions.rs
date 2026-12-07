@@ -87,8 +87,8 @@ impl extensions::Host for NativeExtensions {
         ),
         all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
-    fn reload(&self, workspace: Option<String>) -> ApiFuture<'_, extensions::Reload> {
-        Box::pin(self.runtime.reload_extensions(workspace))
+    fn reload(&self, root_dir: Option<String>) -> ApiFuture<'_, extensions::Reload> {
+        Box::pin(self.runtime.reload_extensions(root_dir))
     }
 
     #[cfg(any(

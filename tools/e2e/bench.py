@@ -226,8 +226,8 @@ class Gateway:
         raise RuntimeError(f"The gateway did not become ready (exit={child.poll()}, last={last}).")
 
 
-def session(host, workspace):
-    row = host.call("/v1/sessions", {"channel": "tui", "root": str(workspace),
+def session(host, project_dir):
+    row = host.call("/v1/sessions", {"channel": "tui", "root": str(project_dir),
                                    "runtime_id": RUNTIME})
     return row["id"]
 

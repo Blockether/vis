@@ -13,7 +13,7 @@ describe('portable diff attachment', () => {
     expect(DIFF_MEDIA).toBe(schema.$defs.attachment.contentMediaType);
     const older = { ...snapshot, source: { type: 'draft', backend: 'worktree', label: 'wire' } };
     expect(parseDiff(JSON.stringify(older))).toEqual(older);
-    expect(diffSourceLabel(older.source)).toBe('Workspace · wire');
+    expect(diffSourceLabel(older.source)).toBe('Session root · wire');
   });
   it('requires the patch, its source and the schema version', () => {
     for (const key of ['schema_version', 'patch', 'source']) {

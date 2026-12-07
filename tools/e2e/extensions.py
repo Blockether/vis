@@ -101,8 +101,8 @@ providers:
         is_tools_supported: true
 """
         root = Path(temp).resolve()
-        state, user, workspace = (root / name for name in ("state", "user", "workspace"))
-        workspace.mkdir()
+        state, user, project_dir = (root / name for name in ("state", "user", "project"))
+        project_dir.mkdir()
         grant = user / "sdk-bash-grant"
         if bash:
             grant.mkdir(parents=True)
@@ -123,7 +123,7 @@ print('SDK Bash passed')
         shutil.copytree(args.runtime, state / "runtimes" / runtime_id / runtime["version"])
         with live["gateway"](args, state, user, reuse=True, extra_env={"VIS_GATEWAY_RESOURCES": str(args.resources)}) as host:
             install = subprocess.run([args.binary, "--runtime", runtime_id, "extension", "install",
-                                      str(fixture), "--trust", "--project"], cwd=workspace,
+                                      str(fixture), "--trust", "--project"], cwd=project_dir,
                                      env=host.env, capture_output=True, text=True, timeout=70)
             assert install.returncode == 0, (install.returncode, install.stderr)
             if args.sdk_empty_artifact:
@@ -132,14 +132,14 @@ print('SDK Bash passed')
                 assert install.stdout == (
                     "Installed vis-greeter@1.0.0 (source). Start Vis or reload to load the extension.\n"
                 ), install.stdout
-                snapshot = workspace / ".vis/extensions/.runtimes" / runtime_id / "vis-greeter/1.0.0"
+                snapshot = project_dir / ".vis/extensions/.runtimes" / runtime_id / "vis-greeter/1.0.0"
                 receipt = json.loads((snapshot / "receipt.json").read_text())
                 assert receipt == {
                     "name": "vis-greeter", "version": "1.0.0", "source": str(fixture),
                     "repository_url": None, "revision": None, "subdirectory": "",
                 }, receipt
             sid = host.send("/v1/sessions", {
-                "channel": "tui", "root": str(workspace), "runtime_id": runtime_id,
+                "channel": "tui", "root": str(project_dir), "runtime_id": runtime_id,
             }, timeout=60)["id"]
             global_report = host.send("/v1/extensions/reload", {"scope": "global"})
             assert global_report["loaded"] == 0 and global_report["failed"] == 0, global_report
@@ -154,7 +154,7 @@ print('SDK Bash passed')
                 return
             assert report["loaded"] == 1 and report["failed"] == 0, report
             assert report["scopes"][-1] == {
-                "scope": "project", "dirs": [str(workspace / ".vis" / "extensions")],
+                "scope": "project", "dirs": [str(project_dir / ".vis" / "extensions")],
                 "loaded": 1, "failed": 0, "extensions": [json.loads((fixture / "vis-extension.json").read_text())["name"]],
             }, report
             host.send("/v1/settings", {
@@ -284,8 +284,8 @@ def main():
     runtime_id, runtime_version = runtime["id"], runtime["version"]
     with tempfile.TemporaryDirectory(prefix="vg-extension-") as temp:
         root = Path(temp).resolve()
-        home, state, workspace, scratch = (root / s for s in ("user", "state", "workspace", "tmp"))
-        for path in (home, state, workspace, scratch):
+        home, state, project_dir, scratch = (root / s for s in ("user", "state", "project", "tmp"))
+        for path in (home, state, project_dir, scratch):
             path.mkdir(mode=0o700)
         installed = state / "runtimes" / runtime_id / runtime_version
         shutil.copytree(args.runtime, installed)
@@ -298,7 +298,7 @@ def main():
                 parser.error("--git-fixture needs --worker-test.")
             check_git(root, worker_test, worker_env, args.git_fixture.resolve(strict=True))
             return
-        source = workspace / "fixture"
+        source = project_dir / "fixture"
         shutil.copytree(FIXTURE, source)
         manifest_path = source / "vis-extension.json"
         manifest = json.loads(manifest_path.read_text())
@@ -308,7 +308,7 @@ def main():
 
         def run(*command, code=0):
             result = subprocess.run([args.binary, "--runtime", runtime_id, "extension", *command],
-                                    cwd=workspace, env=env, capture_output=True, text=True, timeout=70)
+                                    cwd=project_dir, env=env, capture_output=True, text=True, timeout=70)
             assert result.returncode == code, (command, result.returncode, result.stderr, result.stdout)
             return result.stderr if code else result.stdout
 
@@ -319,7 +319,7 @@ def main():
         output = run("install", str(source), "--trust", "--project")
         assert f"Installed {name}@{version} (source)." in output, output
         assert run("list") == f"project  {name}  {version}\n"
-        package = workspace / ".vis" / "extensions" / ".runtimes" / runtime_id / name
+        package = project_dir / ".vis" / "extensions" / ".runtimes" / runtime_id / name
         snapshot = package / version
         assert os.readlink(package / "current") == version
         assert (snapshot / "prepared.json").is_file()
@@ -340,7 +340,7 @@ def main():
         def check_worker(*, denied=False):
             if worker_test:
                 subprocess.run([worker_test, "released_extension_worker", "--ignored"],
-                               cwd=workspace, check=True, timeout=30, env={
+                               cwd=project_dir, check=True, timeout=30, env={
                                    **worker_env,
                                    **({"VIS_TEST_EXTENSION_DENIED": "1"} if denied else {}),
                                })

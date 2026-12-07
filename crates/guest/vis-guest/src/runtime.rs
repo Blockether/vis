@@ -5,11 +5,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::{collections::BTreeMap, future::Future, pin::Pin};
 
+pub mod file_text;
 pub mod package;
 pub mod package_tool;
 pub mod services;
 mod transfer;
-pub mod workspace;
 pub use package::{Descriptor, Role};
 pub use transfer::*;
 pub type Object = Map<String, Value>;

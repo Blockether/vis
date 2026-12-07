@@ -96,7 +96,7 @@ pub(super) fn branches(root: &Path, branch: Option<&str>) -> Result<Value, ApiEr
         ApiError::new(
             409,
             "not-a-repository",
-            "The session workspace is not a git repository.",
+            "The session root is not a git repository.",
         )
     })?;
     if !rows.iter().any(|name| name == branch) || branch.starts_with('-') || branch == "@{-1}" {

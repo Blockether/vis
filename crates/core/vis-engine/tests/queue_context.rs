@@ -223,7 +223,7 @@ impl TokenizerPort for Tokens {
 #[test]
 fn inspection_and_send_share_order_parts_and_audience() {
     let standing = context::format_snapshot(
-        json!({"workspace":{"root":"~/p"}}).as_object().unwrap(),
+        json!({"session":{"root":"~/p"}}).as_object().unwrap(),
         SnapshotFormat::Assignments {
             prefix: "snapshot{\n",
             suffix: "\n}",
@@ -339,13 +339,13 @@ fn custom_prompt_precedence_preserves_source_attribution() {
     let input = PromptInput {
         agent_name: "Test".into(),
         overrides: prompt::Overrides {
-            workspace_replace: Some(" \r\n  WORK  \r\n\r\n\r\n  END".into()),
+            project_replace: Some(" \r\n  WORK  \r\n\r\n\r\n  END".into()),
             global_replace: Some("global".into()),
             config: Some("config".into()),
             config_replaces: true,
             caller: Some("caller".into()),
             global_append: Some("append A".into()),
-            workspace_append: Some("append B".into()),
+            project_append: Some("append B".into()),
         },
         ..PromptInput::default()
     };
@@ -461,7 +461,7 @@ fn fold_open_range_excludes_future_steps_and_keep_live_boundaries() {
 }
 
 #[test]
-fn standing_workspace_uses_compact_root_rows_and_omits_unbound_caches() {
+fn standing_session_root_uses_compact_root_rows_and_omits_unbound_caches() {
     let roots = (0..16)
         .map(|n| format!("/projects/repository-{n}"))
         .collect::<Vec<_>>();

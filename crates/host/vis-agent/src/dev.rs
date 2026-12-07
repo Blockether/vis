@@ -282,7 +282,7 @@ fn engine_version(bundle: &Path) -> Option<String> {
 }
 
 /// The Cargo workspace that builds the terminal client: the older
-/// `apps/vis-tui` workspace, else the repository root that holds the crate.
+/// `apps/vis-tui` Cargo workspace, else the repository root that holds the crate.
 fn tui_workspace(source: &Path) -> Option<PathBuf> {
     let own = source.join("apps").join("vis-tui");
     if own.join("Cargo.toml").is_file() {

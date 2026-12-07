@@ -71,22 +71,22 @@ def main():
         is_tools_supported: true
 """
                 root = Path(temp)
-                workspace = root / "workspace"
-                workspace.mkdir()
+                project_dir = root / "project"
+                project_dir.mkdir()
                 with LIVE["gateway"](args, root / "state", root / "user") as host:
-                    run_fixture(host, workspace, receiver.server_port, deliveries)
+                    run_fixture(host, project_dir, receiver.server_port, deliveries)
             with tempfile.TemporaryDirectory(prefix="vg-automation-restart-") as temp:
                 root = Path(temp)
-                workspace = root / "workspace"
-                workspace.mkdir()
-                recovery(args, root, workspace)
+                project_dir = root / "project"
+                project_dir.mkdir()
+                recovery(args, root, project_dir)
         finally:
             receiver.shutdown()
             thread.join()
     print("Scheduled delivery, stopped-run recovery and one-time catch-up passed.")
 
 
-def run_fixture(host, workspace, port, deliveries):
+def run_fixture(host, project_dir, port, deliveries):
     base = f"http://127.0.0.1:{port}"
     # The host must read this at delivery, not only on startup.
     (host.home / "relay.json").write_text(json.dumps({"url": base}))
@@ -101,7 +101,7 @@ def run_fixture(host, workspace, port, deliveries):
     trigger = int(time.time() * 1000) + 3000
     automation = host.send("/v1/automations", {
         "name": NAME, "prompt": PROMPT,
-        "target": {"mode": "temporary", "root": str(workspace)},
+        "target": {"mode": "temporary", "root": str(project_dir)},
         "triggers": [{"kind": "once", "at": trigger}],
         "delivery": {"push": True, "callback": {"url": base + "/callback", "events": ["run.completed"]}},
     })["id"]
@@ -133,7 +133,7 @@ def run_fixture(host, workspace, port, deliveries):
     assert completed["scope"] == "global" and completed["data"]["run_id"] == run, completed
 
 
-def recovery(args, root, workspace):
+def recovery(args, root, project_dir):
     held_request, release = Event(), Event()
 
     def hold(body):
@@ -147,17 +147,17 @@ def recovery(args, root, workspace):
         args.config = args.config.replace(args.config.split("base_url: ", 1)[1].splitlines()[0],
                                           f"http://127.0.0.1:{port}/v1")
         try:
-            check_restarts(args, root, workspace, held_request)
+            check_restarts(args, root, project_dir, held_request)
         finally:
             release.set()
 
 
-def check_restarts(args, root, workspace, held_request):
+def check_restarts(args, root, project_dir, held_request):
     state, user = root / "restart-state", root / "restart-user"
     with LIVE["gateway"](args, state, user) as host:
         automations = "/v1/automations"
         held = host.send(automations, {"name": "Abandoned run", "prompt": LIVE["HOLD"],
-                        "target": {"mode": "persistent", "root": str(workspace)},
+                        "target": {"mode": "persistent", "root": str(project_dir)},
                         "triggers": [{"kind": "once", "at": int(time.time() * 1000) + 3600000}]})["id"]
         run = host.send(f"{automations}/{held}/run", {})["id"]
         assert held_request.wait(5), "The loopback provider must have the running request."
@@ -165,7 +165,7 @@ def check_restarts(args, root, workspace, held_request):
         host.await_value(run_path, lambda row: row["status"] == "running" and row.get("turn_id"))
         when = int(time.time() * 1000) + 2_500
         missed = host.send(automations, {"name": "Missed one-time run", "prompt": "Scheduled while stopped.",
-                          "deliver_only": True, "target": {"mode": "temporary", "root": str(workspace)},
+                          "deliver_only": True, "target": {"mode": "temporary", "root": str(project_dir)},
                           "triggers": [{"kind": "once", "at": when}]})["id"]
         host.process.kill()
         assert host.process.wait(timeout=5) == -signal.SIGKILL

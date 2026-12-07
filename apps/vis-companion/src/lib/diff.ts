@@ -60,7 +60,7 @@ export function parseDiff(text: string): DiffEnvelope {
 }
 
 export function diffSourceLabel(source: DiffEnvelope['source']): string {
-  return ['Workspace', source.label].filter(Boolean).join(' · ');
+  return ['Session root', source.label].filter(Boolean).join(' · ');
 }
 
 /**

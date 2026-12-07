@@ -74,8 +74,8 @@ async fn pinned_discovery_binds_frozen_sources_and_safe_repository_contributions
         .join(crate::server::NativeRandom.uuid().unwrap());
     fs::create_dir(&root).unwrap();
     let scratch = Scratch(root);
-    let workspace = scratch.0.join("project");
-    let local = workspace.join(".vis/extensions");
+    let root_dir = scratch.0.join("project");
+    let local = root_dir.join(".vis/extensions");
     source(&local, "good.py", fixture("hello", "old-"));
     source(&local, "message.txt", "sibling");
     source(
@@ -100,7 +100,7 @@ async fn pinned_discovery_binds_frozen_sources_and_safe_repository_contributions
         attachments: Default::default(),
         gateway: Default::default(),
     };
-    let scan = || pick(&home, &user, Some(&workspace), realm, &runtime, &resources);
+    let scan = || pick(&home, &user, Some(&root_dir), realm, &runtime, &resources);
     let (rows, failures) = scan().await.unwrap();
     assert_eq!((rows.len(), failures.len()), (1, 1));
     let frozen = rows.into_iter().next().unwrap();
@@ -156,7 +156,7 @@ async fn pinned_discovery_binds_frozen_sources_and_safe_repository_contributions
     assert!(!local.join("write-check.txt").exists());
     let (extensions, declarations, failures) = Extensions::load_report(
         home.clone(),
-        Some(workspace.clone()),
+        Some(root_dir.clone()),
         &resources,
         realm,
         runtime.clone(),
@@ -245,9 +245,9 @@ async fn prove_relay() {
         .join(NativeRandom.uuid().unwrap());
     fs::create_dir(&root).unwrap();
     let scratch = Scratch(root);
-    let workspace = scratch.0.join("project");
+    let root_dir = scratch.0.join("project");
     source(
-        &workspace.join(".vis/extensions"),
+        &root_dir.join(".vis/extensions"),
         "relay_demo.py",
         fs::read(path("VIS_UPSYNC_LOOSE_SOURCE").join("loose_view_relay.py")).unwrap(),
     );
@@ -273,7 +273,7 @@ async fn prove_relay() {
     let sid = NativeRandom.uuid().unwrap();
     let (extensions, declarations, failures) = Extensions::load_report(
         home,
-        Some(workspace),
+        Some(root_dir),
         &resources,
         ConfigSources {
             global: false,
@@ -395,10 +395,10 @@ async fn pinned_discovery_honors_scope_globs_reload_and_manifest_precedence() {
     fs::create_dir(&root).unwrap();
     let scratch = Scratch(root);
     let home = scratch.0.join("state");
-    let workspace = scratch.0.join("project");
+    let root_dir = scratch.0.join("project");
     let global = home.join("extensions");
-    let project = workspace.join(".vis/extensions");
-    let explicit = workspace.join("glob/pack");
+    let project = root_dir.join(".vis/extensions");
+    let explicit = root_dir.join("glob/pack");
     let greet = |prefix| {
         format!(
             "from __future__ import annotations\nfrom blockether import vis\next = vis.Extension('hello', description={prefix:?})\ndef greet() -> str:\n    \"\"\"Return the test message.\"\"\"\n    return {prefix:?}\next.expose(greet, name='greet')\n"
@@ -410,14 +410,14 @@ async fn pinned_discovery_honors_scope_globs_reload_and_manifest_precedence() {
     source(&project, "test_skip.py", "raise RuntimeError('excluded')");
     source(&explicit, "extension.py", greet("explicit"));
     source(
-        &workspace,
+        &root_dir,
         "vis.yaml",
         "extensions:\n  packed:\n    source: 'glob/*'\n",
     );
     let runtime = Arc::new(pinned_package(&staged));
     let (_, user) = crate::host::runtime::host_roots(&home).unwrap();
     let realm = ConfigSources::default();
-    let scan = || pick(&home, &user, Some(&workspace), realm, &runtime, &resources);
+    let scan = || pick(&home, &user, Some(&root_dir), realm, &runtime, &resources);
     let (rows, failures) = scan().await.unwrap();
     assert_eq!(failures.len(), 0);
     assert_eq!(rows.len(), 1);
@@ -469,7 +469,7 @@ async fn pinned_discovery_honors_scope_globs_reload_and_manifest_precedence() {
     opened.await.unwrap().unwrap();
     let (extensions, declarations, failures) = Extensions::load_report(
         home,
-        Some(workspace),
+        Some(root_dir),
         &resources,
         realm,
         runtime,
@@ -517,10 +517,10 @@ async fn pinned_loose_review_grants_only_the_approved_requests() {
     let home = scratch.0.join("state");
     fs::create_dir(&home).unwrap();
     super::super::super::symlink(staged.join("runtimes"), home.join("runtimes")).unwrap();
-    let workspace = scratch.0.join("work");
-    let directory = workspace.join("source");
+    let root_dir = scratch.0.join("work");
+    let directory = root_dir.join("source");
     source(
-        &workspace,
+        &root_dir,
         "vis.yaml",
         "extensions:
   fixture:
@@ -528,8 +528,8 @@ async fn pinned_loose_review_grants_only_the_approved_requests() {
 ",
     );
     source(&directory, "extension.toy", "greeting:access-first");
-    source(&workspace.join("write"), "ready.txt", "before");
-    let grant = workspace.join("write/ready.txt");
+    source(&root_dir.join("write"), "ready.txt", "before");
+    let grant = root_dir.join("write/ready.txt");
     let runtime =
         Arc::new(Package::resolve_at(&staged, "toy", "1.0.0", Target::host().unwrap()).unwrap());
     let (_, user) = crate::host::runtime::host_roots(&home).unwrap();
@@ -546,7 +546,7 @@ async fn pinned_loose_review_grants_only_the_approved_requests() {
         gateway: Default::default(),
     };
     let bind = || async {
-        let (mut rows, failed) = pick(&home, &user, Some(&workspace), realm, &runtime, &resources)
+        let (mut rows, failed) = pick(&home, &user, Some(&root_dir), realm, &runtime, &resources)
             .await
             .unwrap();
         assert_eq!((rows.len(), failed.len()), (1, 0));
@@ -606,7 +606,7 @@ async fn pinned_loose_review_grants_only_the_approved_requests() {
     assert!(early.approve(&home, false, || true).is_err());
     let rows = setting_owner::Catalog::scan(
         home.clone(),
-        Some(workspace.clone()),
+        Some(root_dir.clone()),
         realm,
         vec![runtime.clone()],
         &resources,
@@ -616,7 +616,7 @@ async fn pinned_loose_review_grants_only_the_approved_requests() {
         &resources,
         &host,
         SettingTarget {
-            root: workspace.to_str(),
+            root: root_dir.to_str(),
             scope: "project",
             id: None,
             sources: realm,
@@ -823,7 +823,7 @@ def proof() -> str:
             implementation: entry.into(),
             prepared: Object::new(),
             policy: Policy { enabled: true, ..Default::default() },
-            workspace: None,
+            session_root: None,
             project: false,
             source_dir: None,
             loose_review: None,

@@ -6,13 +6,13 @@ mod behavior_tests;
 #[cfg(feature = "turn-fixture")]
 pub(crate) mod fixture;
 pub(crate) mod goals;
+mod host_commands;
 mod media;
 mod restart;
 mod title;
 pub(crate) mod usage;
 #[cfg(feature = "inference")]
 mod voice;
-mod workspace_commands;
 use crate::{events::NativeEvents, server::NativeRandom, store::NativeStore};
 use serde_json::{Value, json};
 use std::{
@@ -739,9 +739,9 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
             Some(turn)
                 if !self.0.draining.get()
                     && (goals::local_only(turn)
-                        || (self.gateway().is_some() && workspace_commands::accepts(turn))) =>
+                        || (self.gateway().is_some() && host_commands::accepts(turn))) =>
             {
-                Some(workspace_commands::execution())
+                Some(host_commands::execution())
             }
             Some(turn) if !self.0.draining.get() => Some(
                 self.0
@@ -1047,7 +1047,7 @@ impl Turns for NativeTurns {
         Box::pin(self.admit_council(facts, entry))
     }
 
-    fn workspace_commands(&self) -> bool {
+    fn host_commands(&self) -> bool {
         self.gateway().is_some()
     }
 
@@ -1787,7 +1787,7 @@ impl driver::Policy for TurnPolicy {
         run: &Run,
         turn: &Turn,
     ) -> Result<Option<vis_engine::reducer::Outcome>, RunError> {
-        if let Some(local) = workspace_commands::run(&self.host, run, turn).await? {
+        if let Some(local) = host_commands::run(&self.host, run, turn).await? {
             return Ok(Some(local));
         }
         goals::start(self, run, turn).await

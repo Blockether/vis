@@ -37,7 +37,7 @@ impl driver::Provider for LocalOnly {
         Box::pin(async {
             Err(canonical::StreamFailure {
                 code: Some("invalid_request".into()),
-                message: "A workspace command does not call a model.".into(),
+                message: "A host command does not call a model.".into(),
                 status: Some(400),
                 reached_output: false,
             })
@@ -173,7 +173,7 @@ pub(super) async fn audit(
     let content = vec![json!({"id":format!("block_{id}"),"type":"prose","markdown":markdown})];
     host.0
         .store
-        .record_workspace_command(
+        .record_host_command(
             run.clone(),
             turn.presentation.request.clone(),
             turn.position.unwrap_or(1),
@@ -194,7 +194,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn command_path_cannot_expand_the_workspace() {
+    fn command_path_cannot_expand_the_session_root() {
         let root = if cfg!(windows) {
             r"C:\work\root"
         } else {

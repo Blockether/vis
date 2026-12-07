@@ -515,14 +515,14 @@ def check_stop(stream, generation, pcm):
     print(f"Live speech stop: native worker returned in {time.monotonic() - start:.3f} s.", flush=True)
 
 
-def check_live(host, workspace, wav, expected, steering):
+def check_live(host, project_dir, wav, expected, steering):
     path = f"/v1/voice/model?engine={VIBE}"
     assert data(host, path)["status"] == "ready", path
     assert data(host, "/v1/voice/live/capabilities")["available"]
     estimated = transcript(host, wav, VIBE, expected)
     print("VibeVoice batch:", estimated, flush=True)
     check_pocket_voice(host, wav, estimated)
-    sid = data(host, "/v1/sessions", {"channel": "tui", "root": str(workspace)}, expected=201)["id"]
+    sid = data(host, "/v1/sessions", {"channel": "tui", "root": str(project_dir)}, expected=201)["id"]
     voice = f"/v1/sessions/{sid}/voice/live"
     request_body = {"schema": 1, "client_id": str(uuid.uuid4()), "language": "en",
                     "privacy": "local_speech", "muted": False}
@@ -625,7 +625,7 @@ def check_restart(host, lease):
         pass
     print("Live voice: restart kept receipts without restoring the lease or ticket.", flush=True)
 
-def check_tui(host, workspace, wav, expected, binary, *, unavailable=False):
+def check_tui(host, project_dir, wav, expected, binary, *, unavailable=False):
     """Use the unchanged TUI, with a WAV in place of its microphone."""
     import fcntl
     import pty
@@ -633,8 +633,8 @@ def check_tui(host, workspace, wav, expected, binary, *, unavailable=False):
     import termios
 
     helpers = runpy.run_path(str(Path(__file__).with_name("tui-managed.py")))
-    sid = data(host, "/v1/sessions", {"channel": "tui", "root": str(workspace)}, expected=201)["id"]
-    fixture = workspace / "tui-fixture"
+    sid = data(host, "/v1/sessions", {"channel": "tui", "root": str(project_dir)}, expected=201)["id"]
+    fixture = project_dir / "tui-fixture"
     fixture.mkdir()
     recording = fixture / "input.wav"
     recording.write_bytes(wav)
@@ -657,7 +657,7 @@ exec /bin/sleep 45
     pid, fd = pty.fork()
     if pid == 0:
         try:
-            os.chdir(workspace)
+            os.chdir(project_dir)
             sandbox = "/usr/bin/sandbox-exec"
             os.execve(sandbox, [sandbox, "-p", "(version 1) (allow default) (deny device-microphone)",
                                 tui, "--session-id", sid], env)
@@ -749,8 +749,8 @@ def main():
                 if args.live or args.tui else nullcontext(None))
     with tempfile.TemporaryDirectory(prefix="vg-voice-") as temp, provider as port:
         root = Path(temp)
-        workspace = root / "work"
-        workspace.mkdir()
+        project_dir = root / "work"
+        project_dir.mkdir()
         if port:
             args.config = f"""providers:
   - id: script
@@ -776,9 +776,9 @@ def main():
             if args.qwen_tts:
                 check_qwen_tts(host, wav)
             if args.live:
-                lease = check_live(host, workspace, wav, args.expect or "at an ordinary pace", steering)
+                lease = check_live(host, project_dir, wav, args.expect or "at an ordinary pace", steering)
             if args.tui:
-                check_tui(host, workspace, wav, args.expect or "at an ordinary pace", args.tui)
+                check_tui(host, project_dir, wav, args.expect or "at an ordinary pace", args.tui)
         if args.live:
             with LIVE["gateway"](args, root / "state", root / "user", reuse=True,
                                  extra_env={**env, "VIS_INFERENCE_LIB_DIR": str(root / "no-sidecar")}) as host:

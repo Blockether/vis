@@ -51,7 +51,7 @@ struct Snapshot {
     implementation: String,
     prepared: Object,
     policy: Policy,
-    workspace: Option<PathBuf>,
+    session_root: Option<PathBuf>,
     project: bool,
     source_dir: Option<PathBuf>,
     loose_review: Option<(PathBuf, loose_review::Identity)>,
@@ -69,7 +69,7 @@ impl Snapshot {
     }
 
     fn nested_project(&self) -> Option<PathBuf> {
-        let root = self.workspace.as_deref().filter(|_| self.project)?;
+        let root = self.session_root.as_deref().filter(|_| self.project)?;
         let dir = self
             .source_dir
             .as_deref()
@@ -363,14 +363,14 @@ fn check_installed_bind(decl: &Value, bound: &Bound) -> io::Result<Vec<Value>> {
 pub(in crate::host) fn directories(
     home: &Path,
     user: &Path,
-    workspace: Option<&Path>,
+    session_root: Option<&Path>,
 ) -> impl Iterator<Item = (&'static str, PathBuf)> {
     let global = env::var_os("VIS_EXTENSIONS_DIR")
         .filter(|p| !p.is_empty())
         .map_or_else(|| home.join("extensions"), |p| expand(p.as_ref(), user));
-    // As in Vis, a workspace whose `.vis` is the Vis home has no project scope.
+    // As in Vis, a session root whose `.vis` is the Vis home has no project scope.
     let real = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-    let project = workspace
+    let project = session_root
         .filter(|root| real(&root.join(".vis")) != real(home))
         .map(|root| root.join(".vis/extensions"))
         .filter(|p| real(p) != real(&global));
@@ -382,16 +382,16 @@ pub(in crate::host) fn directories(
 fn pick(
     home: &Path,
     user: &Path,
-    root_workspace: Option<&Path>,
+    session_root: Option<&Path>,
     scope: ConfigSources,
     runtime: &Package,
     settings: bool,
 ) -> io::Result<Review> {
-    let canonical_workspace = root_workspace.map(Path::canonical).transpose()?;
-    let root_workspace = canonical_workspace.as_deref();
+    let canonical_root = session_root.map(Path::canonical).transpose()?;
+    let session_root = canonical_root.as_deref();
     let id = &runtime.descriptor().id;
     let version = &runtime.descriptor().version;
-    let scopes = directories(home, user, root_workspace).filter(|(layer, _)| {
+    let scopes = directories(home, user, session_root).filter(|(layer, _)| {
         if *layer == "global" {
             scope.global
         } else {
@@ -442,7 +442,7 @@ fn pick(
                 fs::DirBuilder::new().mode(0o700).create(&path)?;
                 let scratch = Scratch(path);
                 let frozen = scratch.0.join("snapshot");
-                // The workspace can change before the worker starts. Admit only the copy it reads.
+                // The session root can change before the worker starts. Admit only the copy it reads.
                 copy_path(
                     &root,
                     &frozen,
@@ -465,7 +465,7 @@ fn pick(
                 {
                     return Err(bad("The filesystem grants do not match the approval."));
                 }
-                let policy = grants::policy(grants, root_workspace, user, home)?;
+                let policy = grants::policy(grants, session_root, user, home)?;
                 if declaration["name"] != name {
                     return Err(bad("Invalid installed declaration name."));
                 }
@@ -485,7 +485,7 @@ fn pick(
                         .cloned()
                         .ok_or_else(|| bad("Invalid prepared data."))?,
                     policy,
-                    workspace: canonical_workspace.clone(),
+                    session_root: canonical_root.clone(),
                     project: layer == "project",
                     source_dir: None,
                     loose_review: None,
@@ -639,7 +639,7 @@ impl Snapshot {
     }
 }
 
-/// The skill folders of the reviewed packages of a workspace. A disabled or
+/// The skill folders of the reviewed packages of a session root. A disabled or
 /// stale package gives none.
 pub(in crate::host) async fn package_skills(
     home: PathBuf,
@@ -958,7 +958,7 @@ fn start<'a>(
             implementation,
             prepared,
             policy,
-            workspace,
+            session_root,
             source_dir,
             loose_review,
             state_directory,
@@ -975,18 +975,18 @@ fn start<'a>(
         let boot = vec![runtime.root().to_owned(), root.clone()];
         let namespace = Namespace(id);
         let settings = services::settings::Settings::start(
-            workspace.as_deref().unwrap_or(&scratch.0),
-            workspace.clone(),
+            session_root.as_deref().unwrap_or(&scratch.0),
+            session_root.clone(),
             specs,
             host.gateway.clone(),
             host.session.clone(),
             sources,
         );
-        let relay_root = workspace.clone();
+        let relay_root = session_root.clone();
         let scope = vis_tools::native::Scope {
             session: host.session.clone(),
             namespace: namespace.clone(),
-            workspace: workspace.unwrap_or_else(|| scratch.0.clone()),
+            root: session_root.unwrap_or_else(|| scratch.0.clone()),
             scratch: Some(run.clone()),
             home: user.clone(),
         };
@@ -1073,7 +1073,7 @@ fn start<'a>(
                 home,
                 identity,
                 user: user.clone(),
-                workspace: relay_root.clone(),
+                root: relay_root.clone(),
                 sources,
                 jail: loose::load_jail(resources, &run)?,
                 run,
@@ -1217,7 +1217,7 @@ impl Extensions {
             if !can_extend(&runtime) {
                 return Ok((Self::default(), vec![], vec![]));
             }
-            let workspace = root.clone();
+            let session_root = root.clone();
             let reviewed = runtime.clone();
             let (
                 Review {
@@ -1230,7 +1230,14 @@ impl Extensions {
             ) = crate::host::spawn_blocking(move || {
                 let (home, user) = crate::host::runtime::host_roots(&home)?;
                 Ok::<_, io::Error>((
-                    pick(&home, &user, workspace.as_deref(), realm, &reviewed, false)?,
+                    pick(
+                        &home,
+                        &user,
+                        session_root.as_deref(),
+                        realm,
+                        &reviewed,
+                        false,
+                    )?,
                     home,
                     user,
                 ))
@@ -1772,14 +1779,14 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_workspace_whose_vis_folder_is_the_home_loads_each_extension_once() {
+    fn a_session_root_whose_vis_folder_is_the_home_loads_each_extension_once() {
         let root = env::temp_dir().join(format!("vis-scope-{}", std::process::id()));
         let home = root.join("home");
-        let workspace = root.join("workspace");
+        let session_root = root.join("project");
         std::fs::create_dir_all(home.join("extensions")).unwrap();
-        std::fs::create_dir_all(&workspace).unwrap();
-        std::os::unix::fs::symlink(&home, workspace.join(".vis")).unwrap();
-        let scopes: Vec<_> = directories(&home, &root, Some(&workspace))
+        std::fs::create_dir_all(&session_root).unwrap();
+        std::os::unix::fs::symlink(&home, session_root.join(".vis")).unwrap();
+        let scopes: Vec<_> = directories(&home, &root, Some(&session_root))
             .map(|(scope, _)| scope)
             .collect();
         std::fs::remove_dir_all(&root).unwrap();
@@ -1789,7 +1796,7 @@ mod tests {
     }
 
     #[test]
-    fn an_extension_shell_gets_the_declared_grants_without_the_workspace() {
+    fn an_extension_shell_gets_the_declared_grants_without_the_session_root() {
         let declaration = json!({"grants":[
             {"path":"~/cache","mode":"read_write","reason":"Cache."},
             {"path":"/opt/jdk","mode":"read","reason":"Toolchain."},

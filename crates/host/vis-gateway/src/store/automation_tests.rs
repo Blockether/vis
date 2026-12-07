@@ -126,7 +126,7 @@ async fn automation_hook_claim_turn_and_callback_use_the_same_durable_run() {
     let input = json!({
         "name":"Webhook example", "prompt":"read {action}",
         "triggers":[{"kind":"webhook","signature":"standard"}],
-        "target":{"mode":"temporary","root":"/workspace"},
+        "target":{"mode":"temporary","root":"/project"},
         "delivery":{"callback":{"url":"https://callback.invalid/"}}
     });
     let row = call(
@@ -316,7 +316,7 @@ async fn automation_extension_run_does_not_start_a_model_turn() {
                     id: aid.into(),
                     name: "Extension task".into(),
                     enabled: true,
-                    definition: json!({"prompt":"Extension code", "target":{"mode":"temporary","root":"/workspace"}}),
+                    definition: json!({"prompt":"Extension code", "target":{"mode":"temporary","root":"/project"}}),
                     webhook_secret: None,
                     callback_secret: None,
                     updated_at: 1000,
@@ -326,7 +326,7 @@ async fn automation_extension_run_does_not_start_a_model_turn() {
                 &db::AutomationOwner {
                     extension: "example".into(),
                     key: "task".into(),
-                    root: "/workspace".into(),
+                    root: "/project".into(),
                 },
             )?;
             Ok(())

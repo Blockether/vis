@@ -12,7 +12,7 @@ pub(in super::super) struct WorkerLaunch {
     pub home: PathBuf,
     pub identity: loose_review::Identity,
     pub user: PathBuf,
-    pub workspace: Option<PathBuf>,
+    pub root: Option<PathBuf>,
     pub sources: ConfigSources,
     pub jail: Jail,
     pub run: PathBuf,
@@ -67,7 +67,7 @@ impl WorkerLaunch {
             .as_array()
             .is_some_and(|names| !names.is_empty())
         {
-            Environment::load(&home, self.workspace.as_deref(), self.sources).await
+            Environment::load(&home, self.root.as_deref(), self.sources).await
         } else {
             None
         };

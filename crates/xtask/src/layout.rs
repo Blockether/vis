@@ -29,7 +29,7 @@ pub(crate) fn check(root: &Path) -> io::Result<()> {
         })
         .collect::<io::Result<BTreeSet<_>>>()?;
     let mut manifests = BTreeSet::new();
-    // The gateway crates and the terminal client crates form one workspace.
+    // The gateway crates and the terminal client crates form one Cargo workspace.
     for dir in ["crates", "apps/vis-tui/crates"] {
         collect(&root.join(dir), &mut manifests)?;
     }

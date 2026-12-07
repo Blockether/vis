@@ -48,7 +48,6 @@ pub struct Submission {
     pub reasoning_default: Value,
     pub extra_body: Option<serde_json::Map<String, Value>>,
     pub turn_features: Option<serde_json::Map<String, Value>>,
-    pub workspace: Option<serde_json::Map<String, Value>>,
     pub attachments: Vec<serde_json::Map<String, Value>>,
     pub comments: Vec<serde_json::Map<String, Value>>,
     pub display_request: Option<String>,

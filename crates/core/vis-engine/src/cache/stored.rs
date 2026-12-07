@@ -228,7 +228,7 @@ mod tests {
                 "completed-turn":{"turn-position":1,"stable-message-count":1,"summaries":null,
                                   "assistant-message":{"role":"assistant","content":"Accepted."}},
             },
-            "standing-ctx":{"block":"<context>exact</context>","baseline":{"workspace":{"root":"/fixture"}}},
+            "standing-ctx":{"block":"<context>exact</context>","baseline":{"session":{"root":"/fixture"}}},
         });
         let old = Rc::new(Checkpoint::from_stored(&row).unwrap());
         assert_eq!(old.to_stored().unwrap(), row);

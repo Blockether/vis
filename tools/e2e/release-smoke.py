@@ -108,18 +108,18 @@ def session_runtime(host):
     return (scripted or runtimes)[0]["id"], bool(scripted)
 
 
-def attach(host, home, workspace, reply):
+def attach(host, home, project_dir, reply):
     """Open a session in the installed terminal client and type a prompt at once."""
     command = json.loads((home / "install" / "install.json").read_text())["command"]
     state = host.send("/v1/sessions", {
-        "channel": "tui", "root": str(workspace), "runtime_id": host.runtime_id,
+        "channel": "tui", "root": str(project_dir), "runtime_id": host.runtime_id,
         "idempotency_key": "tui:release-smoke", "provider": "script", "model": LIVE["MODEL"],
     })
     path = f"/v1/sessions/{state['id']}/turns"
     token = (home / "gateway.token").read_text().strip()
     env = {**host.env, "TERM": "xterm-256color", "VIS_GATEWAY_URL": host.url, "VIS_GATEWAY_TOKEN": token}
     leases = host.send("/v1/admin/status")["client_leases"]
-    terminal = Terminal([command, "tui", "--session-id", state["id"]], env, workspace)
+    terminal = Terminal([command, "tui", "--session-id", state["id"]], env, project_dir)
     try:
         deadline = time.monotonic() + 60
         while host.send("/v1/admin/status")["client_leases"] <= leases:
@@ -155,8 +155,8 @@ def main():
     args.binary = bundle / f"vis-agent-native{exe}"
     tui = bundle / f"vis-tui{exe}"
     with tempfile.TemporaryDirectory(prefix="vis-release-smoke-") as temp, LIVE["provider"]() as port:
-        workspace = Path(temp) / "workspace"
-        workspace.mkdir()
+        project_dir = Path(temp) / "project"
+        project_dir.mkdir()
         # The placeholder credential only goes to the test server on loopback.
         args.config = f"""providers:
   - id: script
@@ -172,7 +172,7 @@ def main():
 """
         with LIVE["gateway"](args, home, Path(temp) / "user", reuse=True) as host:
             host.runtime_id, tool = session_runtime(host)
-            LIVE["check"](host, workspace.resolve(), "chat", text_only=not tool)
+            LIVE["check"](host, project_dir.resolve(), "chat", text_only=not tool)
             if tool:
                 # The harness config turns the jail on. The tool turn must run in it.
                 listed = host.send("/v1/sessions")
@@ -186,7 +186,7 @@ def main():
                 print(f"release smoke: {host.runtime_id}: text turn passed; "
                       f"no available runtime has the {SCRIPTED_TOOL} tool, so no tool turn", flush=True)
             reply = "Hello from the scripted provider." if tool else "Script reply."
-            attach(host, home, workspace.resolve(), reply)
+            attach(host, home, project_dir.resolve(), reply)
             print("release smoke: a prompt typed in the terminal client became a turn", flush=True)
     version = subprocess.run([str(tui), "--version"], check=True, capture_output=True, text=True)
     if not version.stdout.strip() or version.stdout.strip() == "dev":

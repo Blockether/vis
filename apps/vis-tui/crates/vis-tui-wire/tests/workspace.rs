@@ -18,7 +18,7 @@ fn terminal_depends_only_on_its_workspace_and_registry_crates() {
         String::from_utf8_lossy(&result.stderr)
     );
     let metadata: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
-    // The repository workspace also holds the gateway crates. Check only the client crates.
+    // The Cargo workspace also holds the gateway crates. Check only the client crates.
     let mut clients = 0;
     for package in metadata["packages"].as_array().unwrap() {
         let manifest = Path::new(package["manifest_path"].as_str().unwrap());

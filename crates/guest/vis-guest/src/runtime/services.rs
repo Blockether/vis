@@ -82,7 +82,7 @@ pub fn input_binding() -> ToolBinding {
     )
 }
 
-/// The workspace text search. Its options are the keys of one search spec.
+/// The text search of the session root. Its options are the keys of one search spec.
 pub const SESSION_GREP: &str = "session.grep";
 
 /// The search takes the open set of spec keys as named arguments.

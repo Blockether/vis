@@ -33,9 +33,9 @@ class Capture(Script):
         ])
 
 
-def compare(actual, reference, workspace):
+def compare(actual, reference, project_dir):
     # Compare the complete body. Limit exceptions to the known text differences.
-    project = reference["system"][1]["text"].replace("~/workspace", str(workspace))
+    project = reference["system"][1]["text"].replace("~/workspace", str(project_dir))
     assert actual["system"][1]["text"] == project
     host = actual["system"][2]["text"]
     assert host.startswith(";; -- TURN-SYSTEM-CONTEXT --\n;; -- EXTENSIONS --\n")
@@ -43,7 +43,7 @@ def compare(actual, reference, workspace):
     start = "Read-only session snapshot:\n```json\n"
     assert standing.startswith(start) and standing.endswith("\n```")
     facts = json.loads(standing.removeprefix(start).removesuffix("\n```"))
-    assert facts["root"] == str(workspace)
+    assert facts["root"] == str(project_dir)
     assert facts["routing"] == {"provider": "anthropic", "model": MODEL}
     for index in (1, 2, 3):
         actual["system"][index]["text"] = reference["system"][index]["text"]
@@ -68,9 +68,9 @@ def main():
     with tempfile.TemporaryDirectory(prefix="vg-prompt-wire-") as temp, \
             ThreadingHTTPServer(("127.0.0.1", 0), Capture) as server:
         home = Path(temp).resolve()
-        workspace = home / "workspace"
-        workspace.mkdir()
-        (workspace / "AGENTS.md").write_text(GUIDANCE, encoding="utf-8")
+        project_dir = home / "project"
+        project_dir.mkdir()
+        (project_dir / "AGENTS.md").write_text(GUIDANCE, encoding="utf-8")
         server.requests = []
         args.config = f"""providers:
   - id: anthropic
@@ -86,7 +86,7 @@ def main():
         try:
             with LIVE["gateway"](args, home / "state", home / "user", private=True) as host:
                 host.send("/v1/router", {"provider": "anthropic", "model": MODEL}, method="PATCH")
-                session = host.send("/v1/sessions", {"channel": "tui", "root": str(workspace),
+                session = host.send("/v1/sessions", {"channel": "tui", "root": str(project_dir),
                                                      "runtime_id": host.runtime_id})
                 route = f"/v1/sessions/{session['id']}/turns"
                 turn = host.send(route, {"request": SOURCE})["turn_id"]
@@ -94,7 +94,7 @@ def main():
                                        lambda row: row["status"] in {"completed", "failed", "cancelled"})
                 assert end["status"] == "completed" and REPLY in str(end["content"]), end
             [actual] = server.requests
-            compare(actual, reference, workspace)
+            compare(actual, reference, project_dir)
         finally:
             server.shutdown()
             thread.join()

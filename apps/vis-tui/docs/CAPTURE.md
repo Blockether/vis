@@ -41,7 +41,7 @@ Replay with a fixed clock in a fresh directory to capture the Rust client's cell
 CARGO_INCREMENTAL=0 cargo build --locked -j2 -p tuidiff -p vis-tui
 mkdir -p "$TMPDIR/vis-docs-replay"
 TUIDIFF_COLS=114 TUIDIFF_ROWS=30 \
-TUIDIFF_WORKSPACE="$TMPDIR/vis-docs-replay/project" \
+TUIDIFF_ROOT="$TMPDIR/vis-docs-replay/project" \
 TUIDIFF_SCENARIO="$PWD/e2e/scenarios/docs-capture.tuid" \
   e2e/candidate.sh session dark "$TMPDIR/vis-docs-replay"
 CARGO_INCREMENTAL=0 cargo run --locked -j2 -p vis-tui --example capture -- grid --theme blockether-dark --no-crop \

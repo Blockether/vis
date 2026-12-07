@@ -368,11 +368,11 @@ def configure(home, port, *, state=None):
     models:
       - name: {MODEL}
 """)
-    create_workspace(home)
+    create_project(home)
 
 
-def create_workspace(home):
-    file = home / "workspace" / "sample.txt"
+def create_project(home):
+    file = home / "project" / "sample.txt"
     file.write_text("Sample file.\n")
     os.utime(file, (1700000000, 1700000000))
 
@@ -387,10 +387,10 @@ if __name__ == "__main__":
     home = Path(sys.argv[1]).resolve(strict=True)
     if home == Path.home().resolve() or Path.home().resolve() in home.parents:
         sys.exit("use a new temporary directory outside the real home")
-    if (not (home / "workspace").is_dir() or (home / "workspace").is_symlink()
-            or any((home / "workspace").iterdir()) or (home / "config.yml").is_symlink()
+    if (not (home / "project").is_dir() or (home / "project").is_symlink()
+            or any((home / "project").iterdir()) or (home / "config.yml").is_symlink()
             or (home / "config.yml").exists()):
-        sys.exit("make an empty workspace/ and do not supply a config.yml")
+        sys.exit("make an empty project/ and do not supply a config.yml")
     done = Event()
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, lambda *_: done.set())

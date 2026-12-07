@@ -284,7 +284,7 @@ mod tests {
         changed.base_url = "https://other.fixture.invalid/v1".into();
         assert_eq!(prepare(&call, &changed, Some(key)), call.request.messages);
         assert_eq!(prepare(&call, &facts, None), call.request.messages);
-        call.request_mut().cache_key = Some("other-workspace".into());
+        call.request_mut().cache_key = Some("other-root".into());
         assert_eq!(prepare(&call, &facts, Some(key)), call.request.messages);
         call.request_mut().cache_key = Some("fixture-cache".into());
         call.request_mut().tools[0].description = Some("Different instructions.".into());

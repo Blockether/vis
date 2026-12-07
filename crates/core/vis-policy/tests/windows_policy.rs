@@ -42,9 +42,9 @@ fn scopes_and_policy_bounds_accept_both_path_forms() {
         no_search: vec![r"\\?\UNC\server\share\books".into()],
         ..Policy::default()
     };
-    let workspace = Path::new(r"\\?\C:\work");
+    let root_dir = Path::new(r"\\?\C:\work");
     let scope = Scope {
-        workspace,
+        root: root_dir,
         scratch: Some(Path::new(r"C:\scratch")),
     };
     let refusal = |path, access| policy.file_refusal(scope, Path::new(path), access, false);
@@ -71,14 +71,14 @@ fn scopes_and_policy_bounds_accept_both_path_forms() {
         read_only: vec![r"\\?\UNC\server\share\books\one".into()],
         ..Policy::default()
     };
-    assert!(policy.require_bounded(&desired, workspace).is_ok());
+    assert!(policy.require_bounded(&desired, root_dir).is_ok());
     let grants = [
         Rule::literal(r"C:\work\new".into()).unwrap(),
         Rule::literal(r"\\?\C:\second\new".into()).unwrap(),
         Rule::literal(r"C:\workshop\new".into()).unwrap(),
     ];
     assert_eq!(
-        policy.outside_write_rules(&grants, workspace),
+        policy.outside_write_rules(&grants, root_dir),
         vec![&grants[2]]
     );
     assert!(!extension_grant_permitted(

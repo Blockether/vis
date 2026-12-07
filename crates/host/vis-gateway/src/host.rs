@@ -305,7 +305,7 @@ fn pricing(fleet: Vec<vis_providers::router::Provider>, route: &Route) -> serde_
     )
 }
 
-/// The `turn_limits` of the session's workspace configuration. A configuration
+/// The `turn_limits` of the configuration of the session root. A configuration
 /// that cannot be read keeps the default limits.
 async fn turn_limits(
     configuration: &Configuration,

@@ -571,15 +571,15 @@ fn doctor_reads_a_running_gateway() {
             .unwrap()
             .as_nanos()
     ));
-    let workspace = root.join("workspace");
-    fs::create_dir_all(&workspace).unwrap();
-    let (daemon, port) = start_ready(&root, &workspace);
+    let root_dir = root.join("project");
+    fs::create_dir_all(&root_dir).unwrap();
+    let (daemon, port) = start_ready(&root, &root_dir);
     let test = TestHome {
         root: root.clone(),
         daemon: Some(daemon),
     };
     let result = cli(&root)
-        .current_dir(&workspace)
+        .current_dir(&root_dir)
         .env("VIS_GATEWAY_URL", format!("http://127.0.0.1:{port}"))
         .arg("doctor")
         .output()
@@ -1180,8 +1180,8 @@ fn cd_slash_is_local_and_does_not_follow_links_outside_the_root() {
         )),
         daemon: None,
     };
-    let workspace = test.root.join("workspace");
-    let child = workspace.join("child folder");
+    let root_dir = test.root.join("project");
+    let child = root_dir.join("child folder");
     let outside = test.root.join("outside");
     fs::create_dir_all(&child).unwrap();
     fs::create_dir_all(&outside).unwrap();
@@ -1200,7 +1200,7 @@ fn cd_slash_is_local_and_does_not_follow_links_outside_the_root() {
     fs::write(package.join("vis-runtime.json"), manifest.to_string()).unwrap();
     fs::write(state.join("config.yml"), format!("providers:\n  - id: local\n    base_url: http://127.0.0.1:{}/v1\n    api_style: openai-compatible-chat\n    models:\n      - name: test\n", provider.local_addr().unwrap().port())).unwrap();
     let mut daemon = cli(&test.root)
-        .current_dir(&workspace)
+        .current_dir(&root_dir)
         .env("VIS_GATEWAY_RESOURCES", &test.root)
         .args(["gateway", "start", "--host", "127.0.0.1", "--port", "0"])
         .stdout(Stdio::piped())
@@ -1241,7 +1241,7 @@ fn cd_slash_is_local_and_does_not_follow_links_outside_the_root() {
         port,
         "POST",
         "/v1/sessions",
-        json!({"root":workspace,"title":"Local /cd","runtime_id":id}),
+        json!({"root":root_dir,"title":"Local /cd","runtime_id":id}),
         201,
     );
     let sid = session["id"].as_str().unwrap();
@@ -1273,7 +1273,7 @@ fn cd_slash_is_local_and_does_not_follow_links_outside_the_root() {
             }
             thread::sleep(Duration::from_millis(20));
         }
-        panic!("workspace command did not finish: {request}");
+        panic!("host command did not finish: {request}");
     };
     assert!(call("/cd").starts_with("**Root:"));
     assert!(call("/cd child folder").contains("Root changed"));
@@ -1306,11 +1306,11 @@ fn mcp_add_from_claude_desktop_imports_into_file_scopes() {
         )),
         daemon: None,
     };
-    let workspace = test.root.join("workspace");
-    fs::create_dir_all(&workspace).unwrap();
+    let root_dir = test.root.join("project");
+    fs::create_dir_all(&root_dir).unwrap();
     let run = |args: &[&str]| {
         let output = cli(&test.root)
-            .current_dir(&workspace)
+            .current_dir(&root_dir)
             .arg("mcp")
             .arg("add-from-claude-desktop")
             .args(args)
@@ -1346,7 +1346,7 @@ fn mcp_add_from_claude_desktop_imports_into_file_scopes() {
         .to_string(),
     )
     .unwrap();
-    let local = workspace.canonicalize().unwrap().join(".vis/config.yml");
+    let local = root_dir.canonicalize().unwrap().join(".vis/config.yml");
     fs::create_dir_all(local.parent().unwrap()).unwrap();
     fs::write(
         &local,
@@ -1381,7 +1381,7 @@ fn mcp_add_from_claude_desktop_imports_into_file_scopes() {
         )
     );
     let project: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(workspace.join(".mcp.json")).unwrap()).unwrap();
+        serde_json::from_str(&fs::read_to_string(root_dir.join(".mcp.json")).unwrap()).unwrap();
     assert_eq!(
         project["mcpServers"]["web"],
         serde_json::json!({"type": "http", "url": "https://example.test/mcp"})
@@ -1413,8 +1413,8 @@ fn cli_settings_mcp_files_and_print_checks_follow_vis() {
         )),
         daemon: None,
     };
-    let workspace = test.root.join("workspace");
-    fs::create_dir_all(&workspace).unwrap();
+    let root_dir = test.root.join("project");
+    fs::create_dir_all(&root_dir).unwrap();
     let state = test.root.join("vis-home");
     let manifest =
         vis_testkit::load_fixture("runtime-package")["valid"]["Session role only"]["value"].clone();
@@ -1430,7 +1430,7 @@ fn cli_settings_mcp_files_and_print_checks_follow_vis() {
     fs::write(package.join("vis-runtime.json"), manifest.to_string()).unwrap();
     let run = |args: &[&str]| {
         let output = cli(&test.root)
-            .current_dir(&workspace)
+            .current_dir(&root_dir)
             .env("VIS_GATEWAY_RESOURCES", &test.root)
             .args(args)
             .output()
@@ -1466,8 +1466,8 @@ fn cli_settings_mcp_files_and_print_checks_follow_vis() {
     );
 
     // MCP local and project scopes, as `claude mcp` writes them.
-    let local = workspace.canonicalize().unwrap().join(".vis/config.yml");
-    let project = workspace.canonicalize().unwrap().join(".mcp.json");
+    let local = root_dir.canonicalize().unwrap().join(".vis/config.yml");
+    let project = root_dir.canonicalize().unwrap().join(".mcp.json");
     assert_eq!(
         ok(&["mcp", "add", "demo", "--", "npx", "-y", "pkg"]),
         format!(
@@ -1555,7 +1555,7 @@ fn cli_settings_mcp_files_and_print_checks_follow_vis() {
     )
     .unwrap();
     let mut daemon = cli(&test.root)
-        .current_dir(&workspace)
+        .current_dir(&root_dir)
         .env("VIS_GATEWAY_RESOURCES", &test.root)
         .args(["gateway", "start", "--host", "127.0.0.1", "--port", "0"])
         .stdout(Stdio::piped())
@@ -1620,7 +1620,7 @@ fn cli_settings_mcp_files_and_print_checks_follow_vis() {
 
     // `mcp serve` lists the tool of the selected runtime and answers on stdout only.
     let mut serve = cli(&test.root)
-        .current_dir(&workspace)
+        .current_dir(&root_dir)
         .env("VIS_GATEWAY_RESOURCES", &test.root)
         .args(["--gateway", &gateway, "mcp", "serve"])
         .stdin(Stdio::piped())
@@ -1661,9 +1661,9 @@ fn cli_settings_mcp_files_and_print_checks_follow_vis() {
 }
 
 /// Start `vis-micro` for `root` and return it with its port once it is ready.
-fn start_ready(root: &std::path::Path, workspace: &std::path::Path) -> (Child, u16) {
+fn start_ready(root: &std::path::Path, root_dir: &std::path::Path) -> (Child, u16) {
     let mut daemon = cli(root)
-        .current_dir(workspace)
+        .current_dir(root_dir)
         .env("VIS_GATEWAY_RESOURCES", root)
         .args(["gateway", "start", "--host", "127.0.0.1", "--port", "0"])
         .stdout(Stdio::piped())
@@ -1716,8 +1716,8 @@ fn a_new_gateway_keeps_the_queued_turn_of_a_dead_one() {
         )),
         daemon: None,
     };
-    let workspace = test.root.join("workspace");
-    fs::create_dir_all(&workspace).unwrap();
+    let root_dir = test.root.join("project");
+    fs::create_dir_all(&root_dir).unwrap();
     // The provider takes the call and never answers, so the turn stays open.
     let provider = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let state = test.root.join("vis-home");
@@ -1735,13 +1735,13 @@ fn a_new_gateway_keeps_the_queued_turn_of_a_dead_one() {
     fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
     fs::write(package.join("vis-runtime.json"), manifest.to_string()).unwrap();
     fs::write(state.join("config.yml"), format!("providers:\n  - id: local\n    base_url: http://127.0.0.1:{}/v1\n    api_style: openai-compatible-chat\n    models:\n      - name: test\ntitling:\n  mode: disabled\n", provider.local_addr().unwrap().port())).unwrap();
-    let (daemon, port) = start_ready(&test.root, &workspace);
+    let (daemon, port) = start_ready(&test.root, &root_dir);
     test.daemon = Some(daemon);
     let session = send_json(
         port,
         "POST",
         "/v1/sessions",
-        json!({"root":workspace,"title":"Restart","runtime_id":id}),
+        json!({"root":root_dir,"title":"Restart","runtime_id":id}),
         201,
     );
     let base = format!("/v1/sessions/{}", session["id"].as_str().unwrap());
@@ -1780,7 +1780,7 @@ fn a_new_gateway_keeps_the_queued_turn_of_a_dead_one() {
     drop(held);
     dead.wait().unwrap();
     thread::sleep(Duration::from_millis(1100));
-    let (daemon, port) = start_ready(&test.root, &workspace);
+    let (daemon, port) = start_ready(&test.root, &root_dir);
     test.daemon = Some(daemon);
     let after = send_json(port, "GET", &path, Value::Null, 200);
     assert_eq!(after["turns"], before["turns"], "{after}");

@@ -315,9 +315,9 @@ print("Stored the result.")""")
     raise AssertionError([text[:300] for text in users])
 
 
-def check_task_continuity(host, workspace, release):
-    owner = session(host, workspace)
-    project = host.send("/v1/projects/actions/ensure", {"root": str(workspace)})["id"]
+def check_task_continuity(host, project_dir, release):
+    owner = session(host, project_dir)
+    project = host.send("/v1/projects/actions/ensure", {"root": str(project_dir)})["id"]
     host.send("/v1/settings", {
         "scope": "project", "target_id": project, "id": "subagent_models", "action": "value",
         "value": [{"provider": "child-route", "model": "fixture-child"}],
@@ -351,9 +351,9 @@ def check_task_continuity(host, workspace, release):
         assert any(expected in form.get("stdout", "") for form in forms), forms
 
 
-def session(host, workspace):
+def session(host, project_dir):
     sid = host.send("/v1/sessions", {
-        "channel": "tui", "root": str(workspace), "runtime_id": RUNTIME,
+        "channel": "tui", "root": str(project_dir), "runtime_id": RUNTIME,
     }, timeout=60)["id"]
     return f"/v1/sessions/{sid}"
 
@@ -379,15 +379,15 @@ def completed(host, turn, text):
     return trace
 
 
-def package_files(host, workspace, started, file_requests):
-    project = host.send("/v1/projects/actions/ensure", {"root": str(workspace)})["id"]
-    owner = session(host, workspace)
+def package_files(host, project_dir, started, file_requests):
+    project = host.send("/v1/projects/actions/ensure", {"root": str(project_dir)})["id"]
+    owner = session(host, project_dir)
     host.send("/v1/settings", {
         "scope": "project", "target_id": project, "id": "subagent_models", "action": "value",
         "value": [{"provider": "child-route", "model": "fixture-child"}],
     })
     for name in ("a.txt", "b.txt", "c.txt"):
-        (workspace / name).write_text("")
+        (project_dir / name).write_text("")
     lead = start(host, owner, FILES)
     host.await_value(lead, lambda v: started.is_set() or v["status"] in {"completed", "failed", "cancelled"},
                      timeout=60)
@@ -427,7 +427,7 @@ def package_files(host, workspace, started, file_requests):
         file_requests["budget"].set()
         outcome = host.await_value(task, lambda v: v["task"]["state"] == "done", timeout=60)["record"]
         assert outcome["status"] == "completed" and outcome["outcome"] == "passed", outcome
-        assert [(workspace / name).read_text() for name in ("a.txt", "b.txt", "c.txt")] == ["a", "b", ""]
+        assert [(project_dir / name).read_text() for name in ("a.txt", "b.txt", "c.txt")] == ["a", "b", ""]
         host.await_value(owner + "/council/members", lambda members: all(m["session_id"] != sid for m in members))
         file_requests["idle"].set()
         turns = f"/v1/sessions/{sid}/turns"
@@ -480,8 +480,8 @@ print("The parent answered the question.")""")
     return None
 
 
-def check_answer_gate(host, workspace, question, parent_started, child_started, advance, corrected, child_done):
-    leader = session(host, workspace)
+def check_answer_gate(host, project_dir, question, parent_started, child_started, advance, corrected, child_done):
+    leader = session(host, project_dir)
     lead = start(host, leader, QUESTION_LEADER if question else GATE_LEADER)
     assert parent_started.wait(40), "The parent did not start."
     child, = host.send(leader + "/agents/run", {"tasks": [{
@@ -515,9 +515,9 @@ def check_answer_gate(host, workspace, question, parent_started, child_started, 
     print(expected if question else GATE_DONE, flush=True)
 
 
-def check_leader_terminal(host, workspace, package, started, parent_ready):
+def check_leader_terminal(host, project_dir, package, started, parent_ready):
     for who, terminal in [(STOP, "cancelled"), (FAIL, "failed")]:
-        lead = session(host, workspace)
+        lead = session(host, project_dir)
         turn = start(host, lead, who)
         if package:
             assert parent_ready[who].wait(40), who
@@ -586,8 +586,8 @@ def main():
         {tool_key}: true
 """
         root = Path(temp)
-        workspace = root / "workspace"
-        workspace.mkdir()
+        project_dir = root / "project"
+        project_dir.mkdir()
         state = root / "state"
         args.text_only = args.package is not None
         if args.package is not None:
@@ -597,7 +597,7 @@ def main():
                              extra_env={"VIS_GATEWAY_RESOURCES": str(args.resources)}) as host:
             if args.answer_gate or args.question:
                 try:
-                    check_answer_gate(host, workspace, args.question, parent_started, child_started,
+                    check_answer_gate(host, project_dir, args.question, parent_started, child_started,
                                       advance, corrected, child_done)
                 finally:
                     for event in (release, advance, corrected, child_done):
@@ -605,34 +605,34 @@ def main():
                 return
             if args.task_continuity:
                 try:
-                    check_task_continuity(host, workspace, release)
+                    check_task_continuity(host, project_dir, release)
                 finally:
                     release.set()
                 return
             if args.leader_terminal:
                 try:
-                    check_leader_terminal(host, workspace, args.package, started, parent_ready)
+                    check_leader_terminal(host, project_dir, args.package, started, parent_ready)
                 finally:
                     release.set()
                 return
             if args.package:
-                package_files(host, workspace, started[FILES], file_requests)
+                package_files(host, project_dir, started[FILES], file_requests)
                 print(FILES_DONE, flush=True)
             else:
-                owner = session(host, workspace)
+                owner = session(host, project_dir)
                 trace = completed(host, start(host, owner, LEADER), DONE)
                 assert all(answer in json.dumps(trace) for answer in ANSWERS), trace
-                completed(host, start(host, session(host, workspace), REQUESTS), REQUEST_DONE)
+                completed(host, start(host, session(host, project_dir), REQUESTS), REQUEST_DONE)
                 print(REQUEST_DONE, flush=True)
                 print(DONE, flush=True)
-            idle = session(host, workspace)
+            idle = session(host, project_dir)
             wake = {"content": WAKE, "idempotency_key": "idle-wake"}
             receipt = host.send(idle + "/council/wake", wake)
             assert host.send(idle + "/council/wake", wake) == receipt
             assert host.send(idle + "/turns")["turns"] == []
             page = host.send(idle + "/council/entries")
             assert sum(e["content"] == WAKE for e in page["entries"]) == 1, page
-            check_leader_terminal(host, workspace, args.package, started, parent_ready)
+            check_leader_terminal(host, project_dir, args.package, started, parent_ready)
         release.set()
 
 

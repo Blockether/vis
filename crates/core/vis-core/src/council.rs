@@ -220,7 +220,7 @@ pub async fn group(gw: &Gateway, sid: &str, requested: Option<&str>) -> Result<S
         error(
             404,
             "group-not-found",
-            "Council requires a persisted session with a project or workspace",
+            "Council requires a persisted session with a project or session root",
         )
     };
     let facts = gw

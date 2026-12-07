@@ -30,7 +30,7 @@ fn session_model<'a>(
         let id = path_id(p, "sid");
         let found = match sessions::lookup(g, &id).await? {
             Some(found) => found,
-            // A well-formed session id with no saved pin or workspace has no model pair.
+            // A well-formed session id with no saved pin or session root has no model pair.
             None if !patch && valid_uuid(&id) => {
                 return Ok(Response::json(200, &json!({"model":null,"default":null})));
             }

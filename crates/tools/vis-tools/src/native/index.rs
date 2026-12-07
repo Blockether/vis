@@ -1,6 +1,6 @@
 //! Warm file indexes from the Blockether fork of FFF.
 //!
-//! The process keeps one index for each workspace root and set of search
+//! The process keeps one index for each session root and set of search
 //! settings. All sessions of the root share it. A background scan builds the
 //! index and a file watcher keeps it current. A tool that writes a file
 //! refreshes that path at once, so the next search sees the write.
@@ -60,7 +60,7 @@ pub enum Global {
     Off,
 }
 
-/// The search settings of one workspace: the `grep` configuration keys.
+/// The search settings of one session root: the `grep` configuration keys.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct Settings {
     /// `.gitignore` patterns that stay in the index when Git ignores them
@@ -417,7 +417,7 @@ pub fn open_frecency(directory: &Path) {
     });
 }
 
-/// Set the search settings of a workspace root. An index with other settings
+/// Set the search settings of a session root. An index with other settings
 /// for the root closes.
 pub fn configure(root: &Path, settings: Settings) {
     let stale = {
@@ -439,7 +439,7 @@ pub fn configure(root: &Path, settings: Settings) {
     drop(stale);
 }
 
-/// The settings of a workspace root, or the defaults.
+/// The settings of a session root, or the defaults.
 pub fn settings(root: &Path) -> Settings {
     pool().settings.get(root).cloned().unwrap_or_default()
 }
@@ -499,7 +499,7 @@ pub fn index(root: &Path, settings: &Settings) -> Result<Arc<Index>, String> {
     Ok(index)
 }
 
-/// Start the pooled index of a workspace root in the background.
+/// Start the pooled index of a session root in the background.
 pub fn prewarm(root: PathBuf) {
     let _ = std::thread::Builder::new()
         .name("vis-search-prewarm".into())

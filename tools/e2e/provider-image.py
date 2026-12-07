@@ -60,8 +60,8 @@ def check(args):
         try:
             root = Path(temp).resolve()
             state, user = root / "state", root / "user"
-            workspace = root / "workspace"
-            workspace.mkdir()
+            project_dir = root / "project"
+            project_dir.mkdir()
             runtime = json.loads((args.runtime / "vis-runtime.json").read_text())
             shutil.copytree(args.runtime, state / "runtimes" / runtime["id"] / runtime["version"], symlinks=True)
             launch = {"reuse": True, "extra_env": {"VIS_GATEWAY_RESOURCES": str(args.resources)}}
@@ -75,7 +75,7 @@ def check(args):
         is_tools_supported: true
 """
             def session(host):
-                return host.send("/v1/sessions", {"channel": "tui", "root": str(workspace), "runtime_id": runtime["id"]}, timeout=90)["id"]
+                return host.send("/v1/sessions", {"channel": "tui", "root": str(project_dir), "runtime_id": runtime["id"]}, timeout=90)["id"]
 
             with gateway(args, state, user, **launch) as host:
                 host.send("/v1/router", {"provider": "script", "model": MODEL}, method="PATCH")

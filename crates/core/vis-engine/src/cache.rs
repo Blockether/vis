@@ -446,8 +446,8 @@ pub fn anchored_input(measured: u64, tail: u64, priming: u64) -> u64 {
     measured.saturating_add(tail.saturating_sub(priming))
 }
 
-/// Share a warm key across a workspace. Never send the raw workspace path.
-pub fn workspace_key(root: Option<&str>, leader_id: Option<&str>) -> Option<String> {
+/// Share a warm key across a session root. Never send the raw session root path.
+pub fn root_key(root: Option<&str>, leader_id: Option<&str>) -> Option<String> {
     root.filter(|path| !path.is_empty())
         .map(|path| {
             let mut hash = sha256_hex(path.as_bytes());

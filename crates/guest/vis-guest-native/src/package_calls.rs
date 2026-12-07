@@ -137,7 +137,7 @@ mod tests {
         let grep = file_bindings()
             .into_iter()
             .find(|b| b.tool == "session.grep")
-            .expect("A session binds the workspace search");
+            .expect("A session binds the file search");
         assert_eq!(grep.contract["parameters"][0]["kind"], "var_keyword");
         let spec = json!({"query":["fn main"],"paths":["src"],"is_regex":false});
         let (door, args, kwargs) =

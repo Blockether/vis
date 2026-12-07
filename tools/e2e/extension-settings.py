@@ -45,12 +45,12 @@ ext.setting("fixture_preference", read=read, write=write)
 
 
 def check(args, root):
-    state, user, workspace, package = [root / name for name in ("state", "user", "workspace", "package")]
-    workspace.mkdir()
+    state, user, project_dir, package = [root / name for name in ("state", "user", "project", "package")]
+    project_dir.mkdir()
     package.mkdir()
     runtime = json.loads((args.runtime / "vis-runtime.json").read_text())
     runtime_id = runtime["id"]
-    marker = workspace / "changed.txt"
+    marker = project_dir / "changed.txt"
     (package / "extension.py").write_text(SOURCE.replace("__HOOK__", repr(str(marker))))
     (package / "vis-extension.json").write_text(json.dumps({
         "name": "fixture-settings", "version": "1.0.0", "description": "Check extension settings.",
@@ -64,7 +64,7 @@ def check(args, root):
             {"id": "fixture_preference", "label": "Fixture preference", "type": "string", "default": "default",
              "scopes": ["project"], "read": "read", "write": "write"},
         ],
-        "grants": [{"path": str(workspace), "mode": "read_write", "reason": "Store the test setting."}],
+        "grants": [{"path": str(project_dir), "mode": "read_write", "reason": "Store the test setting."}],
     }))
     shutil.copytree(args.runtime, state / "runtimes" / runtime["id"] / runtime["version"], symlinks=True)
     args.text_only = True
@@ -83,10 +83,10 @@ providers:
     secret = "fixture-value-do-not-show-137452"
     with gateway(args, state, user, reuse=True, private=True, extra_env=resources) as host:
         installed = subprocess.run([args.binary, "--runtime", runtime_id, "extension", "install",
-                                    str(package), "--trust", "--global"], cwd=workspace,
+                                    str(package), "--trust", "--global"], cwd=project_dir,
                                    env=host.env, capture_output=True, text=True, timeout=70)
         assert installed.returncode == 0, (installed.stdout, installed.stderr)
-        project = host.send("/v1/projects", {"name": "Fixture", "root": str(workspace)})
+        project = host.send("/v1/projects", {"name": "Fixture", "root": str(project_dir)})
 
         catalog = host.send("/v1/settings", timeout=70)
         section, = [row for row in catalog["groups"] if row["id"] == "extension:fixture-settings"]
@@ -112,7 +112,7 @@ providers:
         assert row["value"] == "broken", row
         assert row["change_error"] == "Saved, but the change hook of Fixture mode failed: cannot apply broken", row
         assert setting("fixture_preference", value="custom")["value"] == "custom"
-        assert (workspace / "preference.txt").read_text() == "custom"
+        assert (project_dir / "preference.txt").read_text() == "custom"
         try:
             setting("fixture_preference", value="broken")
         except RuntimeError as err:
@@ -120,7 +120,7 @@ providers:
         else:
             raise AssertionError("Expected the external write to fail")
         assert setting("fixture_preference", action="inherit")["value"] == "default"
-        assert not (workspace / "preference.txt").exists()
+        assert not (project_dir / "preference.txt").exists()
         row = setting("fixture_token", value=secret, scope="global")
         assert secret not in json.dumps(row), "The setting response exposed the secret."
         assert row["is_set"] is True and row["own_value"] is None and "value" not in row, row

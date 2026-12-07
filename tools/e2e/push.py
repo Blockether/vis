@@ -262,9 +262,9 @@ def fixture(args, root, apns_calls, http_calls):
             for token in ("healthy", "android-live"):
                 assert gw.send("/v1/devices/" + token, method="DELETE")["is_removed"]
             lease = gw.send("/v1/clients", {"kind": "python-sdk", "name": "push-test"})["client_id"]
-            workspace = root / "workspace"
-            workspace.mkdir()
-            sid = gw.send("/v1/sessions", {"channel": "tui", "root": str(workspace), "runtime_id": "python"})["id"]
+            project_dir = root / "project"
+            project_dir.mkdir()
+            sid = gw.send("/v1/sessions", {"channel": "tui", "root": str(project_dir), "runtime_id": "python"})["id"]
             session = f"/v1/sessions/{sid}"
             opened = gw.send(session + "/views/input", {"title": "Push form", "nodes": [
                 {"type": "plaintext", "id": "name", "name": "name", "label": "Name", "is_required": True},

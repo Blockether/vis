@@ -37,11 +37,11 @@ impl FileGrant {
     }
 
     pub(super) fn suggest(&self, query: &str, limit: usize, now_ms: u64) -> Value {
-        let settings = index::settings(&self.scope.workspace);
+        let settings = index::settings(&self.scope.root);
         self.suggest_with(query, limit, now_ms, &settings)
     }
 
-    /// Fuzzy file names from the warm index of the workspace. The index skips
+    /// Fuzzy file names from the warm index of the session root. The index skips
     /// each path that Git ignores, as the search tools do, and ranks the files
     /// that were opened or attached higher.
     pub(super) fn suggest_with(
@@ -51,7 +51,7 @@ impl FileGrant {
         now_ms: u64,
         settings: &index::Settings,
     ) -> Value {
-        let root = &self.scope.workspace;
+        let root = &self.scope.root;
         let Ok(index) = index::index(root, settings) else {
             return json!([]);
         };
@@ -136,7 +136,7 @@ mod tests {
             scope: Scope {
                 session: "s".into(),
                 namespace: vis_guest::Namespace("s".into()),
-                workspace: repo.clone(),
+                root: repo.clone(),
                 scratch: None,
                 home: temp.clone(),
             },

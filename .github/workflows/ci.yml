@@ -118,7 +118,7 @@ jobs:
       - name: Isolate terminal state
         run: |
           vis_home="$(mktemp -d "$RUNNER_TEMP/vis-tui.XXXXXX")"
-          # The recorded worlds name workspaces in /private/tmp.
+          # The recorded worlds name session roots in /private/tmp.
           # On macOS /private/tmp is open to all users; Linux needs sudo to make it so.
           if ! mkdir -p /private/tmp/tuidiff-slice/project 2>/dev/null; then
             sudo mkdir -p /private/tmp
@@ -127,7 +127,7 @@ jobs:
           fi
           {
             echo "VIS_HOME=$vis_home"
-            echo "TUIDIFF_WORKSPACE=/private/tmp/tuidiff-slice/project"
+            echo "TUIDIFF_ROOT=/private/tmp/tuidiff-slice/project"
             echo "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}"
             echo "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}"
           } >> "$GITHUB_ENV"

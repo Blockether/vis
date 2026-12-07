@@ -39,7 +39,7 @@ fn decode<'a>(display: &str, bytes: &'a [u8]) -> Result<&'a str, Error> {
     })
 }
 
-pub(crate) use vis_guest::runtime::workspace::lines;
+pub(crate) use vis_guest::runtime::file_text::lines;
 
 fn path_arg(path: &Value) -> Result<&str, Error> {
     path.as_str()
@@ -187,7 +187,7 @@ pub(crate) fn edit(
     let permit = policy.path(caller, Access::Write, &path)?;
     let file = files.open_edit(caller, &permit, MAX_TEXT_BYTES)?;
     let before = decode(&permit.display, file.bytes())?;
-    let (after, preview) = vis_guest::runtime::workspace::edit_text(before, changes)
+    let (after, preview) = vis_guest::runtime::file_text::edit_text(before, changes)
         .map_err(|error| Error::file(error.kind, error.message))?;
     if after != before {
         let current = policy.path(caller, Access::Write, &path)?;

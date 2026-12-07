@@ -119,7 +119,7 @@ def isolated_home(*, separate=False):
         fd = os.open(token_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         with os.fdopen(fd, "w") as f:
             f.write(token + "\n")
-        for name in ("workspace", "tmp", "bin", "runtime", "logs", "push"):
+        for name in ("project", "tmp", "bin", "runtime", "logs", "push"):
             (home / name).mkdir()
         user, state = home, home
         if separate:

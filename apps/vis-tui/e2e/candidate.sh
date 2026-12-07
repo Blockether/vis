@@ -23,7 +23,7 @@ app=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 target=${CARGO_TARGET_DIR:-"$app/../../target"}
 tuidiff=${TUIDIFF_BIN:-"$target/debug/tuidiff"}
 candidate=${VIS_TUI_BIN:-"$target/debug/vis-tui"}
-root=${TUIDIFF_WORKSPACE:-/tmp/tuidiff-slice/project}
+root=${TUIDIFF_ROOT:-/tmp/tuidiff-slice/project}
 [[ -x "$tuidiff" && -x "$candidate" ]] || { printf 'Build with CARGO_INCREMENTAL=0 cargo build --locked -j2 -p tuidiff -p vis-tui.
 ' >&2; exit 1; }
 mkdir -p -- "$root" "$out"

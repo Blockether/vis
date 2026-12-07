@@ -46,7 +46,7 @@ fn queue_scenarios_reach_each_expected_screen() {
         .current_dir(&app)
         .env("TUIDIFF_BIN", &tuidiff)
         .env("VIS_TUI_BIN", &tui)
-        .env_remove("TUIDIFF_WORKSPACE")
+        .env_remove("TUIDIFF_ROOT")
         .env_remove("TUIDIFF_RAW_OUTPUT")
         .output()
         .expect("run e2e/check-queue.sh");

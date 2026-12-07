@@ -95,7 +95,7 @@ impl FileDoor<'_> {
         requested: &Path,
         access: Access,
     ) -> Result<Resolved, Error> {
-        let requested = self.scope.workspace.join(expand_home(requested, self.home));
+        let requested = self.scope.root.join(expand_home(requested, self.home));
         let target = real_or_missing(&requested)?;
         #[cfg(unix)]
         let named = target.symlink_metadata().map(|m| Identity::from(&m));

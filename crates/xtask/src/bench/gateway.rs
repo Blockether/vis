@@ -42,7 +42,7 @@ impl Gateway {
         Client::new(self.addr, Some(&self.token))
     }
 
-    pub(crate) fn workspace(&self) -> PathBuf {
+    pub(crate) fn root(&self) -> PathBuf {
         self.home.join("w")
     }
 

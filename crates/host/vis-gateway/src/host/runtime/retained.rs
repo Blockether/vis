@@ -355,7 +355,7 @@ mod tests {
                     Scope {
                         session: "session".into(),
                         namespace: Namespace("worker".into()),
-                        workspace: root.clone(),
+                        root: root.clone(),
                         scratch: None,
                         home: root.clone(),
                     },
@@ -437,16 +437,16 @@ mod tests {
     #[test]
     fn reuse_checks_the_rule_type_and_scope() {
         use vis_policy::Rule;
-        let workspace = PathBuf::from("/workspace");
+        let root_dir = PathBuf::from("/project");
         let home = PathBuf::from("/home");
         let policy = Policy {
             enabled: true,
-            deny_write: vec![Rule::glob(workspace.clone(), "secret*").unwrap()],
+            deny_write: vec![Rule::glob(root_dir.clone(), "secret*").unwrap()],
             ..Policy::default()
         };
         let key = Key {
             home: home.clone(),
-            root: workspace.clone(),
+            root: root_dir.clone(),
             session_root: None,
             root_inode: None,
             policy: policy.clone(),
@@ -455,13 +455,13 @@ mod tests {
             tool: String::new(),
             declarations: vec![],
         };
-        assert!(key.permits(&home, &workspace, &policy));
+        assert!(key.permits(&home, &root_dir, &policy));
         assert!(!key.permits(&home, Path::new("/other"), &policy));
         let mut next = policy;
-        next.deny_write[0] = Rule::literal(workspace.join("secret*")).unwrap();
-        assert!(!key.permits(&home, &workspace, &next));
+        next.deny_write[0] = Rule::literal(root_dir.join("secret*")).unwrap();
+        assert!(!key.permits(&home, &root_dir, &next));
         next.read_only.push(PathBuf::from("/outside"));
-        assert!(!key.permits(&home, &workspace, &next));
+        assert!(!key.permits(&home, &root_dir, &next));
     }
 
     struct Bound(&'static str);

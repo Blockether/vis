@@ -58,9 +58,9 @@ def check(args, server, temp):
       - name: script-chat
 """
     root = Path(temp).resolve()
-    state, user, workspace, other = (root / s for s in ("state", "user", "workspace", "other"))
-    workspace.mkdir()
-    config = workspace / "vis.yml"
+    state, user, project_dir, other = (root / s for s in ("state", "user", "project", "other"))
+    project_dir.mkdir()
+    config = project_dir / "vis.yml"
     config.write_text("toggles:\n  fixture_provider_project_rate: true\n")
     other.mkdir()
     shutil.copytree(args.runtime, state / "runtimes" / runtime["id"] / runtime["version"])
@@ -76,14 +76,14 @@ def check(args, server, temp):
     options = dict(reuse=True, extra_env={"VIS_GATEWAY_RESOURCES": str(args.resources)})
     with live["gateway"](args, state, user, **options) as host:
         install = subprocess.run([args.binary, "--runtime", runtime["id"], "extension", "install",
-            str(fixture), "--trust", "--project"], cwd=workspace, env=host.env,
+            str(fixture), "--trust", "--project"], cwd=project_dir, env=host.env,
             capture_output=True, text=True, timeout=90)
         assert install.returncode == 0, install.stderr
 
         def session(root):
             return host.send("/v1/sessions", {"channel": "tui", "root": str(root), "runtime_id": runtime["id"]}, timeout=90)["id"]
 
-        sid, outside = session(workspace), session(other)
+        sid, outside = session(project_dir), session(other)
         context = f"?context_session_id={sid}"
         prefix = f"/v1/providers/{PROVIDER}"
         assert not contains(host.send("/v1/router"))

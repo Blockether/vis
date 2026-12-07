@@ -277,7 +277,7 @@ fn serve(scope: Scope, ports: ToolPorts, input: mpsc::Receiver<Command>) {
     let random = ports.random.as_ref();
     let clock = ports.clock.as_ref();
     let files = NativeFiles::new(&authority, random);
-    let search = NativeSearch::new(scope.workspace.clone(), &authority, &files, clock);
+    let search = NativeSearch::new(scope.root.clone(), &authority, &files, clock);
     let reports = Reports::default();
     let processes = ports.shell.as_ref().map(|(launcher, path)| {
         NativeProcesses::new(launcher.as_ref(), path.clone())
@@ -290,7 +290,7 @@ fn serve(scope: Scope, ports: ToolPorts, input: mpsc::Receiver<Command>) {
         .map(|store| AttachmentOutput(store, &reports));
     let library = crate::native::NativeLibrary {
         manual: crate::native::manual_dir(),
-        workspace: scope.workspace.clone(),
+        root: scope.root.clone(),
         home: scope.home.clone(),
         skills: ports.skills.clone(),
     };

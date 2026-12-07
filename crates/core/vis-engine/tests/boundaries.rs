@@ -227,14 +227,14 @@ fn cancel_handler_has_distinct_refusal_and_accepted_wire_forms() {
 }
 
 #[test]
-fn workspace_cache_key_is_shared_without_disclosing_the_path() {
+fn root_cache_key_is_shared_without_disclosing_the_path() {
     let root = Some("/projects/shared");
-    let key = cache::workspace_key(root, Some("leader-a")).unwrap();
+    let key = cache::root_key(root, Some("leader-a")).unwrap();
     assert_eq!(key.len(), 39);
     assert!(key.starts_with("vis-ws-"));
-    assert_eq!(Some(key), cache::workspace_key(root, Some("leader-b")));
+    assert_eq!(Some(key), cache::root_key(root, Some("leader-b")));
     assert_eq!(
-        cache::workspace_key(Some(""), Some("leader-a")).as_deref(),
+        cache::root_key(Some(""), Some("leader-a")).as_deref(),
         Some("leader-a")
     );
 }

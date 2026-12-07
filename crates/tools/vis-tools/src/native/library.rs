@@ -75,11 +75,11 @@ impl Default for SkillView {
 /// The view that the host and the session worker share.
 pub type SkillGate = Arc<RwLock<SkillView>>;
 
-/// The guides of the manual and the skills of the workspace and the user.
+/// The guides of the manual and the skills of the session root and the user.
 #[derive(Debug, Clone)]
 pub struct NativeLibrary {
     pub manual: Option<PathBuf>,
-    pub workspace: PathBuf,
+    pub root: PathBuf,
     pub home: PathBuf,
     pub skills: Option<SkillGate>,
 }
@@ -96,7 +96,7 @@ impl Library for NativeLibrary {
                     .clone()
             })
             .unwrap_or_default();
-        for skill in discover(Some(&self.workspace), &self.home, &view) {
+        for skill in discover(Some(&self.root), &self.home, &view) {
             if view.disabled.contains(&skill.name) {
                 continue;
             }
@@ -112,18 +112,18 @@ impl Library for NativeLibrary {
 }
 
 /// The skills in their order of precedence. The first skill with a name wins:
-/// the project folders from the workspace up to its Git root, then the nested
-/// projects when the workspace is the Git root, then the folders of the user,
+/// the project folders from the session root up to its Git root, then the nested
+/// projects when the session root is the Git root, then the folders of the user,
 /// then the skills of the extension packages as `package/skill`.
-pub fn discover(workspace: Option<&Path>, home: &Path, view: &SkillView) -> Vec<Skill> {
+pub fn discover(root: Option<&Path>, home: &Path, view: &SkillView) -> Vec<Skill> {
     let mut found: Vec<Skill> = Vec::new();
     let mut add = |skill: Skill| {
         if !found.iter().any(|known| known.name == skill.name) {
             found.push(skill);
         }
     };
-    if let Some(workspace) = workspace.filter(|_| view.project) {
-        let owners = ancestors(workspace);
+    if let Some(root) = root.filter(|_| view.project) {
+        let owners = ancestors(root);
         for rel in PROJECT {
             for owner in &owners {
                 for skill in folder(&owner.join(rel), Source::Project, Some(owner)) {
@@ -131,8 +131,8 @@ pub fn discover(workspace: Option<&Path>, home: &Path, view: &SkillView) -> Vec<
                 }
             }
         }
-        if owners.len() == 1 && workspace.join(".git").exists() {
-            for skill in nested(workspace) {
+        if owners.len() == 1 && root.join(".git").exists() {
+            for skill in nested(root) {
                 add(skill);
             }
         }
@@ -152,15 +152,14 @@ pub fn discover(workspace: Option<&Path>, home: &Path, view: &SkillView) -> Vec<
     found
 }
 
-/// The workspace and its parents up to the Git root, nearest first. Without a
-/// Git root, only the workspace.
-fn ancestors(workspace: &Path) -> Vec<PathBuf> {
-    let git = workspace
+/// The root and its parents up to the Git root, nearest first. Without a
+/// Git root, only the session root.
+fn ancestors(root: &Path) -> Vec<PathBuf> {
+    let git = root
         .ancestors()
         .position(|dir| dir.join(".git").exists())
         .unwrap_or(0);
-    workspace
-        .ancestors()
+    root.ancestors()
         .take(git.saturating_add(1))
         .map(Path::to_owned)
         .collect()
@@ -396,7 +395,7 @@ mod tests {
         let temp = std::env::temp_dir().join(format!("vis-library-{}", std::process::id()));
         let _ = fs::remove_dir_all(&temp);
         let (repo, home, manual) = (temp.join("repo"), temp.join("home"), temp.join("manual"));
-        let workspace = repo.join("app");
+        let root = repo.join("app");
         let write = |path: PathBuf, text: &str| {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, text).unwrap();
@@ -407,7 +406,7 @@ mod tests {
             r##"{"pages":[{"name":"jail","title":"Process jail","section":"Guides","md":"# Process jail\n\nThe jail limits files.\n"}]}"##,
         );
         write(
-            workspace.join(".claude/skills/review/SKILL.md"),
+            root.join(".claude/skills/review/SKILL.md"),
             "---\nname: review\ndescription: Review a change.\n---\n# Review\n",
         );
         write(
@@ -424,7 +423,7 @@ mod tests {
         );
         let library = NativeLibrary {
             manual: Some(manual),
-            workspace,
+            root,
             home: home.clone(),
             skills: None,
         };
@@ -517,7 +516,7 @@ mod tests {
         view.disabled.insert("web".into());
         let library = NativeLibrary {
             manual: None,
-            workspace: repo.clone(),
+            root: repo.clone(),
             home,
             skills: Some(Arc::new(RwLock::new(view))),
         };

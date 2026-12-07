@@ -359,14 +359,14 @@ fn prompt_input(home: &Path, root: Option<&Path>, config: Option<&Value>) -> pro
     prompt::PromptInput {
         agent_name,
         overrides: prompt::Overrides {
-            workspace_replace: project.as_deref().and_then(|dir| read(dir, "SYSTEM.md")),
+            project_replace: project.as_deref().and_then(|dir| read(dir, "SYSTEM.md")),
             global_replace: read(home, "SYSTEM.md"),
             config: system
                 .and_then(|s| s.as_str().or_else(|| s["text"].as_str()))
                 .map(str::to_owned),
             config_replaces: system.is_some_and(|s| s["is_replace"] == true),
             global_append: read(home, "APPEND_SYSTEM.md"),
-            workspace_append: project
+            project_append: project
                 .as_deref()
                 .and_then(|dir| read(dir, "APPEND_SYSTEM.md")),
             ..Default::default()
@@ -430,7 +430,7 @@ fn guidance_index<'a>(
     let home = Some(scope.home.as_path());
     let mut seen = BTreeSet::new();
     roots
-        .filter(|root| **root != scope.workspace && readable(root) && seen.insert(*root))
+        .filter(|root| **root != scope.root && readable(root) && seen.insert(*root))
         .flat_map(|root| {
             guidance_paths(root, readable).map(move |(_, path)| prompt::GuidanceIndex {
                 root: shown_path(root, home),
@@ -449,7 +449,7 @@ fn root_inventory<'a>(
     let home = Some(scope.home.as_path());
     let mut seen = BTreeSet::new();
     roots
-        .filter(|root| **root != scope.workspace && seen.insert(*root))
+        .filter(|root| **root != scope.root && seen.insert(*root))
         .map(|root| {
             let file = ["AGENTS.md", "CLAUDE.md"]
                 .into_iter()

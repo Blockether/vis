@@ -76,7 +76,7 @@ fn file_door_resolves_the_target_before_authorizing() {
     let host = Host::default();
     let door = FileDoor {
         scope: Scope {
-            workspace: &cwd,
+            root: &cwd,
             scratch: None,
         },
         home: &tmp.0,
@@ -113,7 +113,7 @@ fn file_door_rechecks_identity_without_truncating_the_replacement() {
     let host = Host::default();
     let door = FileDoor {
         scope: Scope {
-            workspace: &temp.0,
+            root: &temp.0,
             scratch: None,
         },
         home: &temp.0,
@@ -140,7 +140,7 @@ fn held_hard_links_and_policy_changes_refuse_a_write() {
     let host = Host::default();
     let door = FileDoor {
         scope: Scope {
-            workspace: &tmp.0,
+            root: &tmp.0,
             scratch: None,
         },
         home: &tmp.0,

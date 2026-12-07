@@ -73,14 +73,14 @@ def main():
         is_tools_supported: true
 """
         root = Path(temp)
-        workspace = root / "workspace"
-        workspace.mkdir()
+        project_dir = root / "project"
+        project_dir.mkdir()
         with LIVE["gateway"](args, root / "state", root / "user") as host:
             owner, other = (request(host, "POST", "/v1/clients", {
                 "kind": "python-sdk", "name": name,
             })["client_id"] for name in ("owner", "other"))
             sid = host.send("/v1/sessions", {
-                "channel": "tui", "root": str(workspace), "runtime_id": "python",
+                "channel": "tui", "root": str(project_dir), "runtime_id": "python",
             })["id"]
             session = f"/v1/sessions/{sid}"
             symbol = {"name": "fixture.echo", "tag": "observation", "hidden": False, "doc": "Echo text.",

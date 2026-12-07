@@ -246,7 +246,7 @@ def gateway(args, state, user, *, reuse=False, extra_env=None, private=False, au
                 process.wait()
 
 
-def check(host, workspace, style, *, text_only=False, provider_id=None, rates=(5, 15)):
+def check(host, project_dir, style, *, text_only=False, provider_id=None, rates=(5, 15)):
     # The Messages fixture's last usage record has no input count.
     input_tokens = 0 if style == "messages" else 30
     input_cost = input_tokens / 1_000_000 * rates[0]
@@ -258,7 +258,7 @@ def check(host, workspace, style, *, text_only=False, provider_id=None, rates=(5
         cases.append(("tool", TOOL, "The result is 42.", 2))
     for key, prompt, final_text, iterations in cases:
         sid = host.send("/v1/sessions", {
-            "channel": "tui", "root": str(workspace), "runtime_id": host.runtime_id,
+            "channel": "tui", "root": str(project_dir), "runtime_id": host.runtime_id,
             "idempotency_key": f"tui:live-{key}",
         }, timeout=75)["id"]
         prefix = f"/v1/sessions/{sid}/turns"
@@ -315,14 +315,14 @@ def check_sdk_source(source):
         assert package.version == tomllib.load(config)["project"]["version"]
 
 
-def sdk(host, workspace, port, sdk_source=None):
+def sdk(host, project_dir, port, sdk_source=None):
     from blockether.vis import Client, Session
 
     if sdk_source is None:
         assert version("vis-agent") == "0.9.2"
     token = (host.home / "gateway.token").read_text().strip()
     with Client.gateway(host.url, token=token, timeout=12):
-        session = Session.create(root=str(workspace), runtime_id=RUNTIME, channel="sdk",
+        session = Session.create(root=str(project_dir), runtime_id=RUNTIME, channel="sdk",
                                  provider="script", model=MODEL)
         for prompt, expected, steps in [
             (TEXT, "Hello from the scripted provider.", 1),
@@ -360,7 +360,7 @@ def sdk(host, workspace, port, sdk_source=None):
         assert held.read()["status"] == "cancelled"
 
 
-def tui(host, workspace, launcher, explicit=False):
+def tui(host, project_dir, launcher, explicit=False):
     import fcntl
     import pty
     import select
@@ -370,7 +370,7 @@ def tui(host, workspace, launcher, explicit=False):
     if sys.platform != "darwin":
         raise RuntimeError("The TUI test needs the macOS guard for the installed daemon.")
     state = host.send("/v1/sessions", {
-        "channel": "tui", "root": str(workspace), "runtime_id": RUNTIME,
+        "channel": "tui", "root": str(project_dir), "runtime_id": RUNTIME,
         "idempotency_key": "tui:live-pty", "provider": "script", "model": MODEL,
     })
     path = f"/v1/sessions/{state['id']}/turns"
@@ -387,7 +387,7 @@ def tui(host, workspace, launcher, explicit=False):
     pid, fd = pty.fork()
     if pid == 0:
         try:
-            os.chdir(workspace)
+            os.chdir(project_dir)
             os.execve("/usr/bin/sandbox-exec", [
                 "sandbox-exec", "-p", profile, str(launcher), "tui", "--session-id", state["id"],
             ], env)
@@ -454,11 +454,11 @@ def tui(host, workspace, launcher, explicit=False):
                 os.waitpid(pid, 0)
 
 
-def restart(args, case, workspace, port, resume):
+def restart(args, case, project_dir, port, resume):
     state, user = case / "state", case / "user"
     with gateway(args, state, user) as host:
         sid = host.send("/v1/sessions", {
-            "channel": "tui", "root": str(workspace), "runtime_id": RUNTIME,
+            "channel": "tui", "root": str(project_dir), "runtime_id": RUNTIME,
             "idempotency_key": "tui:restart",
         })["id"]
         path = f"/v1/sessions/{sid}"
@@ -494,8 +494,8 @@ def check_presets(args, ids):
     with tempfile.TemporaryDirectory(prefix="vg-presets-") as temp, provider() as port:
         for pid in ids:
             case = Path(temp) / pid
-            workspace = case / "workspace"
-            workspace.mkdir(parents=True)
+            project_dir = case / "project"
+            project_dir.mkdir(parents=True)
             suffix = "" if PRESETS[pid] in {"responses", "cloud-code"} else "/v1"
             base = f"http://127.0.0.1:{port}{suffix}"
             # OAuth vendors use synthetic endpoint credentials, not a real sign-in.
@@ -524,7 +524,7 @@ def check_presets(args, ids):
                 assert MODEL in models["models"], models
                 selected = host.send("/v1/router", {"provider": pid, "model": MODEL}, method="PATCH")
                 assert (selected["default_provider"], selected["default_model"]) == (pid, MODEL), selected
-                check(host, workspace, PRESETS[pid], text_only=args.text_only,
+                check(host, project_dir, PRESETS[pid], text_only=args.text_only,
                       provider_id=pid, rates=rates)
                 tested = "text" if args.text_only else "text and jailed tool"
                 print(f"{pid}: {tested}, tokens and cost passed", flush=True)
@@ -583,7 +583,7 @@ def live_setup(pid, env):
     return None, (model, child_env, auth)
 
 
-def live_turns(host, workspace, pid, model, prompts):
+def live_turns(host, project_dir, pid, model, prompts):
     api = f"/v1/providers/{pid}"
     if model not in host.send(api + "/models?show_all=true")["models"]:
         return "model not listed"
@@ -592,7 +592,7 @@ def live_turns(host, workspace, pid, model, prompts):
         return "route not selected"
     for key, prompt, answer in prompts:
         sid = host.send("/v1/sessions", {
-            "root": str(workspace), "channel": "tui", "runtime_id": host.runtime_id,
+            "root": str(project_dir), "channel": "tui", "runtime_id": host.runtime_id,
         }, timeout=75)["id"]
         session = f"/v1/sessions/{sid}"
         tid = host.send(session + "/turns", {"request": prompt}, timeout=75)["turn_id"]
@@ -635,11 +635,11 @@ def live_acceptance(args, ids):
         try:
             with tempfile.TemporaryDirectory(prefix="vg-accept-") as temp:
                 case = Path(temp)
-                workspace = case / "workspace"
-                workspace.mkdir()
+                project_dir = case / "project"
+                project_dir.mkdir()
                 with gateway(args, case / "state", case / "user", extra_env=child_env,
                              private=True, auth=auth) as host:
-                    failure = live_turns(host, workspace, pid, model, prompts)
+                    failure = live_turns(host, project_dir, pid, model, prompts)
         except Exception:
             # Never render a provider exception, turn, log or trace with live credentials.
             failure = "gateway request or reply failed"
@@ -721,8 +721,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix="vg-live-") as temp, provider(chat=resumed_reply) as port:
         for name in args.style or styles:
             case = Path(temp) / name
-            workspace = case / "workspace"
-            workspace.mkdir(parents=True)
+            project_dir = case / "project"
+            project_dir.mkdir(parents=True)
             # The placeholder credential only goes to the test server on loopback.
             args.config = f"""providers:
   - id: script
@@ -740,19 +740,19 @@ def main():
             if args.restart or args.graceful:
                 if name != "chat":
                     continue
-                restart(args, case, workspace.resolve(), port, resume)
+                restart(args, case, project_dir.resolve(), port, resume)
                 print("chat: native turn restart, receipt replay and queue resume passed", flush=True)
                 continue
             with gateway(args, case / "state", case / "user") as host:
                 if sdk_mode:
-                    sdk(host, workspace.resolve(), port, args.sdk_source)
+                    sdk(host, project_dir.resolve(), port, args.sdk_source)
                     print(f"{name}: SDK stream, tool, queue, cancel and fork passed", flush=True)
                 elif args.tui_launcher:
-                    tui(host, workspace.resolve(), args.tui_launcher, args.tui_explicit)
+                    tui(host, project_dir.resolve(), args.tui_launcher, args.tui_explicit)
                     mode = "explicit attach" if args.tui_explicit else "discovery"
                     print(f"{name}: installed TUI {mode}, text and jailed tool passed", flush=True)
                 else:
-                    check(host, workspace.resolve(), name, text_only=args.text_only)
+                    check(host, project_dir.resolve(), name, text_only=args.text_only)
                     tested = "text" if args.text_only else "text and jailed tool"
                     print(f"{name}: {tested} passed", flush=True)
 

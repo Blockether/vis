@@ -275,10 +275,10 @@ fn content(properties: &Map<String, Value>, values: &Value) -> Option<Value> {
     Some(Value::Object(content))
 }
 
-/// The MCP roots of a session: the workspace root, then each filesystem root
+/// The MCP roots of a session: the session root, then each filesystem root
 /// that a search covers. Each is a `file` URI with the name of its directory.
 pub(in crate::host) fn session_roots(
-    workspace: Option<&Path>,
+    root_dir: Option<&Path>,
     policy: &vis_policy::Policy,
 ) -> Vec<Value> {
     let searched = policy
@@ -287,7 +287,7 @@ pub(in crate::host) fn session_roots(
         .chain(&policy.read_only)
         .filter(|path| !policy.no_search.contains(path));
     let mut paths: Vec<&Path> = Vec::new();
-    for path in workspace.into_iter().chain(searched.map(|p| p.as_path())) {
+    for path in root_dir.into_iter().chain(searched.map(|p| p.as_path())) {
         if !paths.contains(&path) {
             paths.push(path);
         }
@@ -331,7 +331,7 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
-    fn session_roots_list_the_workspace_then_each_searched_root_once() {
+    fn session_roots_list_the_session_root_then_each_searched_root_once() {
         let policy = vis_policy::Policy {
             read_write: vec![PathBuf::from("/work/app"), PathBuf::from("/data/hidden")],
             read_only: vec![

@@ -20,7 +20,7 @@ BIN = Path(sys.argv[1] if len(sys.argv) > 1 else "target/debug/vis-micro").resol
 
 
 def run(home, provider_port):
-    root = home / "workspace"
+    root = home / "smoke-project"
     root.mkdir()
     web = home / "bundle"
     web.mkdir()
@@ -124,7 +124,7 @@ def run(home, provider_port):
             assert "CLI fixture" in cli("sessions", "list").stdout
             search = cli("sessions", "search", "scripted provider").stdout
             assert "1 match" in search and "reply" in search and "scripted provider" in search, search
-            assert "workspace" in cli("projects", "list").stdout
+            assert "smoke-project" in cli("projects", "list").stdout
         finally:
             gateway.terminate()
             try:

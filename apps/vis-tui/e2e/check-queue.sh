@@ -40,12 +40,12 @@ for theme in "${themes[@]}"; do
     # A replay log from an earlier run names an old port.
     rm -rf -- "$dir"
     TUIDIFF_WORLD="e2e/worlds/$world.json" TUIDIFF_SCENARIO="e2e/scenarios/$scenario.tuid" \
-      TUIDIFF_WORKSPACE="$root" ./e2e/candidate.sh session "$theme" "$dir" >/dev/null ||
+      TUIDIFF_ROOT="$root" ./e2e/candidate.sh session "$theme" "$dir" >/dev/null ||
       failed "$dir"
   done
   for scene in turn-stop turn-ctrl-c turn-queued; do
     rm -rf -- "${out:?}/$theme/$scene"
-    TUIDIFF_WORKSPACE=/private/tmp/tuidiff-turn/project \
+    TUIDIFF_ROOT=/private/tmp/tuidiff-turn/project \
       ./e2e/turn.sh "$scene" "$theme" "$out/$theme/$scene" >/dev/null || failed "$out/$theme/$scene"
   done
   has "$out/$theme/mouse/queue-edit-pointer.txt" "Space mark"

@@ -87,9 +87,9 @@ impl Host for Extensions {
             }])
         })
     }
-    fn reload(&self, workspace: Option<String>) -> ApiFuture<'_, Reload> {
+    fn reload(&self, root_dir: Option<String>) -> ApiFuture<'_, Reload> {
         Box::pin(async move {
-            assert!(workspace.is_none());
+            assert!(root_dir.is_none());
             Ok(Reload::default())
         })
     }

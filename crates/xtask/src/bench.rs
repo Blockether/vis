@@ -365,7 +365,7 @@ fn warm(
     report: &mut Report,
 ) -> io::Result<()> {
     let mut client = gateway.client();
-    let root = gateway.workspace();
+    let root = gateway.root();
     // The first session pays one-time work; time it on its own.
     let mut first = Samples::default();
     let sid = first.time(|| create_session(&mut client, &root))?;
@@ -684,7 +684,7 @@ fn tui(setup: &Setup, client_binary: &Path, reps: usize, report: &mut Report) ->
     let gateway = gateway::start(&home, setup)?;
     let result = (|| {
         let mut client = gateway.client();
-        let sid = create_session(&mut client, &gateway.workspace())?;
+        let sid = create_session(&mut client, &gateway.root())?;
         let gateway_url = format!("http://{}", gateway.addr);
         let target = tui::Target {
             client: client_binary,
@@ -776,7 +776,7 @@ fn make_store(options: &Options) -> io::Result<()> {
 
 fn fill(gateway: &Gateway, options: &Options) -> io::Result<Value> {
     let mut client = gateway.client();
-    let root = gateway.workspace();
+    let root = gateway.root();
     let mut histories = Vec::new();
     for &target in &options.events {
         let sid = create_session(&mut client, &root)?;

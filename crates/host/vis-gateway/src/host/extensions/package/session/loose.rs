@@ -126,7 +126,7 @@ pub(super) fn restricted_profile(
     Ok(profile)
 }
 
-fn staged(source: scan::Source, workspace: Option<&Path>) -> io::Result<Snapshot> {
+fn staged(source: scan::Source, session_root: Option<&Path>) -> io::Result<Snapshot> {
     let id = crate::server::NativeRandom
         .uuid()
         .ok_or_else(|| bad("Cannot generate a worker directory ID."))?;
@@ -152,7 +152,7 @@ fn staged(source: scan::Source, workspace: Option<&Path>) -> io::Result<Snapshot
         implementation: source.entry,
         prepared: Object::new(),
         policy,
-        workspace: workspace.map(Path::to_owned),
+        session_root: session_root.map(Path::to_owned),
         project: source.project,
         source_dir: Some(source.directory),
         loose_review: None,
@@ -260,7 +260,7 @@ fn validate(runtime: &str, entry: &str, declaration: &Value) -> io::Result<()> {
 pub(super) async fn pick(
     home: &Path,
     user: &Path,
-    workspace: Option<&Path>,
+    session_root: Option<&Path>,
     realm: ConfigSources,
     runtime: &Arc<Package>,
     resources: &Path,
@@ -272,7 +272,7 @@ pub(super) async fn pick(
         Rc::new(NativeConfigFiles::default()),
         ConfigPaths {
             home: text(home)?.into(),
-            root: workspace.map(text).transpose()?.map(str::to_owned),
+            root: session_root.map(text).transpose()?.map(str::to_owned),
         },
         realm,
     )
@@ -287,19 +287,19 @@ pub(super) async fn pick(
         vis_config::Tier::Overlay,
     ]
     .map(|tier| config.layer(tier).clone());
-    let (release, sources, mut failed, workspace) = {
-        let (home, user, workspace, runtime) = (
+    let (release, sources, mut failed, session_root) = {
+        let (home, user, session_root, runtime) = (
             home.to_owned(),
             user.to_owned(),
-            workspace.map(Path::to_owned),
+            session_root.map(Path::to_owned),
             Arc::clone(runtime),
         );
         tokio::task::spawn_blocking(move || {
-            let workspace = workspace.as_deref().map(Path::canonical).transpose()?;
+            let session_root = session_root.as_deref().map(Path::canonical).transpose()?;
             let (sources, failed) = scan::scan(
                 &home,
                 &user,
-                workspace.as_deref(),
+                session_root.as_deref(),
                 realm,
                 &config,
                 &discovery,
@@ -309,7 +309,7 @@ pub(super) async fn pick(
             } else {
                 runtime.review(&home.join("runtimes"))?
             };
-            Ok::<_, io::Error>((release, sources, failed, workspace))
+            Ok::<_, io::Error>((release, sources, failed, session_root))
         })
         .await
         .map_err(io::Error::other)??
@@ -323,7 +323,7 @@ pub(super) async fn pick(
             source: sha256_hex(&source.bytes),
             file: source.path.clone(),
         };
-        let mut snapshot = match staged(source, workspace.as_deref()) {
+        let mut snapshot = match staged(source, session_root.as_deref()) {
             Ok(snapshot) => snapshot,
             Err(error) => {
                 failed.push(LoadFailure::new(None, Some(key.file.clone()), &error));
@@ -392,7 +392,7 @@ pub(super) async fn pick(
 /// Collect names without binding workers or registering client code.
 pub(in crate::host) async fn names(
     state: &Path,
-    workspace: Option<&Path>,
+    session_root: Option<&Path>,
     runtime: &Arc<Package>,
     resources: &Path,
     realm: ConfigSources,
@@ -404,7 +404,7 @@ pub(in crate::host) async fn names(
         return Ok(());
     }
     let (home, user) = crate::host::runtime::host_roots(state)?;
-    let (rows, _) = pick(&home, &user, workspace, realm, runtime, resources).await?;
+    let (rows, _) = pick(&home, &user, session_root, realm, runtime, resources).await?;
     for row in rows {
         if let Some(name) = row.declaration["name"].as_str() {
             names.extensions.push(name.into());

@@ -72,7 +72,7 @@ pub struct Policy {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Scope<'a> {
-    pub workspace: &'a Path,
+    pub root: &'a Path,
     pub scratch: Option<&'a Path>,
 }
 
@@ -115,10 +115,10 @@ fn subset<T: PartialEq>(a: &[T], b: &[T]) -> bool {
 
 impl Policy {
     /// No project can relax a host rule or give itself a new root or capability.
-    pub fn require_bounded(&self, desired: &Self, workspace: &Path) -> Result<(), HostPolicy> {
+    pub fn require_bounded(&self, desired: &Self, root_dir: &Path) -> Result<(), HostPolicy> {
         let write = |path: &Path| {
             canonical_path(path)
-                && (path_starts_with(path, workspace) || covered(&self.read_write, path))
+                && (path_starts_with(path, root_dir) || covered(&self.read_write, path))
         };
         let read =
             |path: &Path| write(path) || (canonical_path(path) && covered(&self.read_only, path));
@@ -127,7 +127,7 @@ impl Policy {
             && subset(&self.deny_exec, &desired.deny_exec);
         let bounded = !self.enabled
             || (desired.enabled
-                && canonical_path(workspace)
+                && canonical_path(root_dir)
                 && desired.read_write.iter().all(|p| write(p))
                 && desired.read_only.iter().all(|p| read(p))
                 && desired
@@ -143,24 +143,24 @@ impl Policy {
         }
     }
 
-    pub fn outside_write_rules<'a>(&self, rules: &'a [Rule], workspace: &Path) -> Vec<&'a Rule> {
+    pub fn outside_write_rules<'a>(&self, rules: &'a [Rule], root_dir: &Path) -> Vec<&'a Rule> {
         rules
             .iter()
             .filter(|rule| {
                 self.enabled
-                    && !(canonical_path(workspace) && path_starts_with(rule.root(), workspace)
+                    && !(canonical_path(root_dir) && path_starts_with(rule.root(), root_dir)
                         || covered(&self.read_write, rule.root()))
             })
             .collect()
     }
 
     /// Restrict child access. Rejected write requests grant no access.
-    pub fn restrict(&self, grants: Grants, workspace: &Path) -> Self {
+    pub fn restrict(&self, grants: Grants, root_dir: &Path) -> Self {
         let mut narrowed = self.clone();
         extend_unique(&mut narrowed.deny_read, grants.deny);
         extend_unique(&mut narrowed.deny_write, grants.read_only);
         if !grants.write.is_empty() {
-            let outside = self.outside_write_rules(&grants.write, workspace);
+            let outside = self.outside_write_rules(&grants.write, root_dir);
             let accepted: Vec<_> = grants
                 .write
                 .iter()
@@ -189,12 +189,11 @@ impl Policy {
         let scratch = scope
             .scratch
             .is_some_and(|p| canonical_path(p) && path_starts_with(target, p));
-        let workspace =
-            canonical_path(scope.workspace) && path_starts_with(target, scope.workspace);
+        let root_dir = canonical_path(scope.root) && path_starts_with(target, scope.root);
         if !canonical_path(target)
             || (self.enabled
                 && !(scratch
-                    || workspace
+                    || root_dir
                     || covered(&self.read_write, target)
                     || (access == Access::Read
                         && (covered(&self.read_only, target) || covered(&self.projects, target)))))

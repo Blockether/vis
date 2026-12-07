@@ -1,4 +1,4 @@
-//! Run newline frames on an owned child, with an optional workspace jail.
+//! Run newline frames on an owned child, with an optional session root jail.
 
 use serde_json::Value;
 use std::{
@@ -160,15 +160,15 @@ fn spawn(
         .policy()
         .profile(&[], Some(&scratch.0), Egress::Off)
         .ok_or_else(bad)?;
-    if scope.workspace != scratch.0 {
-        profile.read_only.push(scope.workspace.clone());
+    if scope.root != scratch.0 {
+        profile.read_only.push(scope.root.clone());
     }
     let cwd = spec["cwd"].as_str().map_or_else(
-        || Ok(scope.workspace.clone()),
+        || Ok(scope.root.clone()),
         |text| Path::new(text).canonicalize(),
     )?;
     if !cwd.is_dir()
-        || (!cwd.starts_with(&scope.workspace)
+        || (!cwd.starts_with(&scope.root)
             && !profile
                 .read_only
                 .iter()

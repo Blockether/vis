@@ -368,7 +368,7 @@ async fn m1_schema_answers_and_store_writes() {
         None,
     )
     .await;
-    let b = json!({"root":"/workspace","name":"Work"});
+    let b = json!({"root":"/project","name":"Work"});
     let project = call(
         &g,
         "POST",
@@ -436,7 +436,7 @@ async fn m1_schema_answers_and_store_writes() {
     .await;
     assert_eq!(secret["error"]["type"], "invalid-runtime");
     assert!(!secret.to_string().contains("not-for-display"));
-    let input = json!({"root":"/workspace","group_id":gid,"title":"First",
+    let input = json!({"root":"/project","group_id":gid,"title":"First",
         "idempotency_key":"m1-test-key","runtime_id":"alt-guest7"});
     let created = call(
         &g,
@@ -849,7 +849,7 @@ async fn m1_schema_answers_and_store_writes() {
         &g,
         "POST",
         "/v1/sessions",
-        json!({"root":"/workspace","group_id":purge_id}),
+        json!({"root":"/project","group_id":purge_id}),
         201,
         Some("session_created"),
     )
@@ -1901,7 +1901,7 @@ async fn input_receipt_stays_private_and_never_reaches_durable_rows() {
         &g,
         "POST",
         "/v1/sessions",
-        json!({"root":"/workspace","title":"Form"}),
+        json!({"root":"/project","title":"Form"}),
         201,
         Some("session_created"),
     )

@@ -228,7 +228,7 @@ fn open(resources: &Path, write: &[PathBuf], read: &[PathBuf]) -> io::Result<Win
 
 fn profile(scope: &Scope, live: &dyn Authority) -> Option<Profile> {
     live.policy().profile(
-        std::slice::from_ref(&scope.workspace),
+        std::slice::from_ref(&scope.root),
         scope.scratch.as_deref(),
         Egress::Off,
     )
@@ -572,7 +572,7 @@ pub fn profile_launcher(
     }
 }
 
-/// Start an extension worker with a fixed policy and no workspace.
+/// Start an extension worker with a fixed policy and no session root.
 pub fn policy_launcher(
     resources: PathBuf,
     policy: vis_policy::Policy,
@@ -833,7 +833,7 @@ pub(crate) fn host_shell(
 }
 
 /// Run each model command in PowerShell 7 in a new jail context. The host
-/// grants the workspace and the session scratch directory.
+/// grants the session root and the session scratch directory.
 #[expect(missing_debug_implementations, reason = "dyn fields")]
 pub struct JailedShell {
     pub resources: PathBuf,
@@ -1049,13 +1049,13 @@ mod tests {
         }
     }
 
-    fn off_scope(workspace: &Path) -> Scope {
+    fn off_scope(root_dir: &Path) -> Scope {
         Scope {
             session: "s".into(),
             namespace: crate::Namespace("ns".into()),
-            workspace: workspace.to_owned(),
+            root: root_dir.to_owned(),
             scratch: None,
-            home: workspace.to_owned(),
+            home: root_dir.to_owned(),
         }
     }
 
@@ -1118,7 +1118,7 @@ mod tests {
     }
 
     #[test]
-    fn the_shell_reads_outside_the_workspace_when_the_jail_is_off() {
+    fn the_shell_reads_outside_the_session_root_when_the_jail_is_off() {
         let (root, outside) = (directory("off-shell"), directory("off-shell-outside"));
         fs::write(outside.join("note.txt"), "outside").unwrap();
         let shell = crate::native::HostShell {

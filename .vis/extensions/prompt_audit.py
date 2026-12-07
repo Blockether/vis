@@ -10,7 +10,7 @@ asks for in the page is in the ledger at once. The model reads the open changes
 with `prompt_audit.requests()`, applies each one in the source of its part, and
 closes it with `prompt_audit.resolve()`.
 
-Files, in the workspace, tracked with the code:
+Files, in the project, tracked with the code:
 
     .vis/prompt-audit/baseline.json    the audited parts of each variant
     .vis/prompt-audit/decisions.jsonl  one decision per line, append-only

@@ -527,7 +527,7 @@ impl Resolved {
                         return ToggleRow::resolve(spec, &[layer], own);
                     }
                     if target.scope == "project" {
-                        // A project without a workspace root has no project files.
+                        // A project without a session root has no project files.
                         let (inherited, overlay) =
                             match (access_layers.get(..3), target.root.as_ref()) {
                                 (Some(inherited), Some(_)) => (
@@ -1617,7 +1617,7 @@ mod tests {
     }
 
     #[test]
-    fn project_settings_without_a_workspace_root_do_not_panic() {
+    fn project_settings_without_a_root_do_not_panic() {
         use crate::testing::{CountedIds, InlineSpawner, ManualClock, ready};
         let g = Gateway::with_services(
             crate::Config::default(),

@@ -50,7 +50,7 @@ impl Script {
         let home =
             std::env::temp_dir().join(format!("vis-model-{:032x}", u128::from_le_bytes(nonce)));
         fs::create_dir(&home).unwrap();
-        fs::create_dir(home.join("workspace")).unwrap();
+        fs::create_dir(home.join("project")).unwrap();
         fs::create_dir(home.join("human-home")).unwrap();
         let child = Command::new(concat!(
             env!("CARGO_MANIFEST_DIR"),

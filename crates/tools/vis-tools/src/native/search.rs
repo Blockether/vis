@@ -52,7 +52,7 @@ const EXTRA_NAMES: usize = 200;
 
 /// Search and list through the FFF indexes of [`index`].
 pub struct NativeSearch<'a> {
-    workspace: PathBuf,
+    root: PathBuf,
     policy: &'a dyn Policy,
     clock: &'a dyn Clock,
     settings: Option<Settings>,
@@ -61,7 +61,7 @@ pub struct NativeSearch<'a> {
 impl fmt::Debug for NativeSearch<'_> {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         out.debug_struct("NativeSearch")
-            .field("workspace", &self.workspace)
+            .field("root", &self.root)
             .finish_non_exhaustive()
     }
 }
@@ -74,20 +74,20 @@ struct Source {
 
 impl<'a> NativeSearch<'a> {
     pub fn new(
-        workspace: PathBuf,
+        root_dir: PathBuf,
         policy: &'a dyn Policy,
         _files: &'a dyn Files,
         clock: &'a dyn Clock,
     ) -> Self {
         Self {
-            workspace,
+            root: root_dir,
             policy,
             clock,
             settings: None,
         }
     }
 
-    /// Use these settings in place of the settings of the workspace.
+    /// Use these settings in place of the settings of the session root.
     pub fn with_settings(mut self, settings: Settings) -> Self {
         self.settings = Some(settings);
         self
@@ -104,11 +104,11 @@ impl<'a> NativeSearch<'a> {
     fn settings(&self) -> Settings {
         self.settings
             .clone()
-            .unwrap_or_else(|| index::settings(&self.workspace))
+            .unwrap_or_else(|| index::settings(&self.root))
     }
 
     fn display(&self, path: &Path) -> String {
-        let short = path.strip_prefix(&self.workspace).unwrap_or(path);
+        let short = path.strip_prefix(&self.root).unwrap_or(path);
         if short.as_os_str().is_empty() {
             ".".into()
         } else {
@@ -126,8 +126,8 @@ impl<'a> NativeSearch<'a> {
         Duration::from_millis(deadline.saturating_sub(self.clock.monotonic_ms()))
     }
 
-    /// The index for a folder. A folder in the workspace uses the pooled
-    /// index of the workspace. A folder that the walk of that index skipped,
+    /// The index for a folder. A folder in the session root uses the pooled
+    /// index of the session root. A folder that the walk of that index skipped,
     /// such as an ignored folder that the caller names, gets its own walk.
     fn source(&self, root: &Path, settings: &Settings, ignored: bool) -> Result<Source, String> {
         let own = |kind| {
@@ -139,8 +139,8 @@ impl<'a> NativeSearch<'a> {
         if ignored {
             return own(Walk::Everything);
         }
-        if let Ok(relative) = root.strip_prefix(&self.workspace) {
-            let index = index::index(&self.workspace, settings)?;
+        if let Ok(relative) = root.strip_prefix(&self.root) {
+            let index = index::index(&self.root, settings)?;
             let prefix = relative
                 .to_str()
                 .filter(|s| !s.is_empty())

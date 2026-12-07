@@ -74,7 +74,7 @@ fn blobs_preserve_empty_and_unicode_arguments_and_only_explicit_environment() {
 }
 
 #[test]
-fn refuses_missing_or_modified_release_members_before_creating_a_workspace() {
+fn refuses_missing_or_modified_release_members_before_creating_a_work_folder() {
     let parent = LibraryDir(private_directory(&std::env::temp_dir(), "visjail-test").unwrap());
     let resources = parent.0.join("resources");
     let folder = resources.join("vis-jail/prebuilds").join(PLATFORM);

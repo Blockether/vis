@@ -107,7 +107,7 @@ impl Snapshots for NativeStore {
                                 .ok()
                                 .map(|p| p.to_string_lossy().into_owned())
                         })
-                        .ok_or_else(|| invalid("The import workspace is unavailable."))?;
+                        .ok_or_else(|| invalid("The session root of the import is unavailable."))?;
                     let (id, created) =
                         w.db.restore_snapshot(
                             &tree,

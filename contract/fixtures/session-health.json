@@ -35,10 +35,10 @@
         ],
         "roots": [
           {
-            "path": "/workspace/linked",
+            "path": "/project/linked",
             "guidance": {
               "status": "available",
-              "path": "/workspace/linked/AGENTS.md",
+              "path": "/project/linked/AGENTS.md",
               "tokens": 500000
             }
           }
@@ -89,10 +89,10 @@
         ],
         "roots": [
           {
-            "path": "/workspace/linked",
+            "path": "/project/linked",
             "guidance": {
               "status": "available",
-              "path": "/workspace/linked/AGENTS.md",
+              "path": "/project/linked/AGENTS.md",
               "tokens": 500000
             }
           }
@@ -120,10 +120,10 @@
         ],
         "roots": [
           {
-            "path": "/workspace/linked",
+            "path": "/project/linked",
             "guidance": {
               "status": "available",
-              "path": "/workspace/linked/AGENTS.md",
+              "path": "/project/linked/AGENTS.md",
               "tokens": 500000
             }
           }
@@ -166,10 +166,10 @@
         ],
         "roots": [
           {
-            "path": "/workspace/linked",
+            "path": "/project/linked",
             "guidance": {
               "status": "available",
-              "path": "/workspace/linked/AGENTS.md",
+              "path": "/project/linked/AGENTS.md",
               "tokens": 500000
             }
           }
@@ -402,10 +402,10 @@
         "breakdown": [],
         "roots": [
           {
-            "path": "/workspace/linked",
+            "path": "/project/linked",
             "guidance": {
               "status": "available",
-              "path": "/workspace/linked/AGENTS.md",
+              "path": "/project/linked/AGENTS.md",
               "tokens": 500000
             }
           }
@@ -436,10 +436,10 @@
         "breakdown": [],
         "roots": [
           {
-            "path": "/workspace/linked",
+            "path": "/project/linked",
             "guidance": {
               "status": "available",
-              "path": "/workspace/linked/AGENTS.md",
+              "path": "/project/linked/AGENTS.md",
               "tokens": 500000
             }
           }
@@ -456,10 +456,10 @@
         "call": 33,
         "roots": [
           {
-            "path": "/workspace/linked",
+            "path": "/project/linked",
             "guidance": {
               "status": "available",
-              "path": "/workspace/linked/AGENTS.md",
+              "path": "/project/linked/AGENTS.md",
               "tokens": 500000
             }
           }
@@ -489,10 +489,10 @@
         "call": 33,
         "roots": [
           {
-            "path": "/workspace/linked",
+            "path": "/project/linked",
             "guidance": {
               "status": "available",
-              "path": "/workspace/linked/AGENTS.md",
+              "path": "/project/linked/AGENTS.md",
               "tokens": 500000
             }
           }
@@ -565,10 +565,10 @@
         ],
         "roots": [
           {
-            "path": "/workspace/linked",
+            "path": "/project/linked",
             "guidance": {
               "status": "available",
-              "path": "/workspace/linked/AGENTS.md",
+              "path": "/project/linked/AGENTS.md",
               "tokens": 500000
             }
           }
@@ -619,10 +619,10 @@
         ],
         "roots": [
           {
-            "path": "/workspace/linked",
+            "path": "/project/linked",
             "guidance": {
               "status": "available",
-              "path": "/workspace/linked/AGENTS.md",
+              "path": "/project/linked/AGENTS.md",
               "tokens": 500000
             }
           }
@@ -658,10 +658,10 @@
         ],
         "roots": [
           {
-            "path": "/workspace/linked",
+            "path": "/project/linked",
             "guidance": {
               "status": "available",
-              "path": "/workspace/linked/AGENTS.md",
+              "path": "/project/linked/AGENTS.md",
               "tokens": 500000
             }
           }
@@ -712,10 +712,10 @@
         ],
         "roots": [
           {
-            "path": "/workspace/linked",
+            "path": "/project/linked",
             "guidance": {
               "status": "available",
-              "path": "/workspace/linked/AGENTS.md",
+              "path": "/project/linked/AGENTS.md",
               "tokens": 500000
             }
           }

@@ -224,7 +224,7 @@ mod tests {
     #[test]
     fn keeps_an_entire_file_window_between_the_head_and_tail() {
         let window = format!(
-            "/workspace/file @abcd0123\n1│ {}\n2│ {}",
+            "/project/file @abcd0123\n1│ {}\n2│ {}",
             "a".repeat(8000),
             "b".repeat(8000)
         );

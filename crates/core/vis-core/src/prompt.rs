@@ -21,13 +21,13 @@ impl Audience {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Overrides {
-    pub workspace_replace: Option<String>,
+    pub project_replace: Option<String>,
     pub global_replace: Option<String>,
     pub config: Option<String>,
     pub config_replaces: bool,
     pub caller: Option<String>,
     pub global_append: Option<String>,
-    pub workspace_append: Option<String>,
+    pub project_append: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,7 +61,7 @@ pub struct Section {
 pub fn system_section(o: &Overrides, name: &str, common: &str, runtime: (&str, &str)) -> Section {
     let (runtime_id, rules) = runtime;
     let config = normalized(o.config.as_deref());
-    let replace = normalized(o.workspace_replace.as_deref())
+    let replace = normalized(o.project_replace.as_deref())
         .or_else(|| normalized(o.global_replace.as_deref()))
         .or_else(|| o.config_replaces.then(|| config.clone()).flatten());
     let mut parts = if let Some(text) = replace {
@@ -96,7 +96,7 @@ pub fn system_section(o: &Overrides, name: &str, common: &str, runtime: (&str, &
         (
             "file",
             "APPEND_SYSTEM.md",
-            normalized(o.workspace_append.as_deref()),
+            normalized(o.project_append.as_deref()),
         ),
     ] {
         if let Some(text) = text {
@@ -203,7 +203,7 @@ mod tests {
             caller: Some("  Turn rules  ".into()),
             config: Some("Config text".into()),
             global_append: Some("Global text".into()),
-            workspace_append: Some("Workspace text".into()),
+            project_append: Some("Project text".into()),
             ..Default::default()
         };
         let render =
@@ -211,7 +211,7 @@ mod tests {
         let section = render(&overrides);
         assert_eq!(
             section.content,
-            ";; -- SYSTEM-PROMPT --\nYou are Fixture.\n\nShared rules\n\nRuntime text\n\nTurn rules\n\nConfig text\n\nGlobal text\n\nWorkspace text\n"
+            ";; -- SYSTEM-PROMPT --\nYou are Fixture.\n\nShared rules\n\nRuntime text\n\nTurn rules\n\nConfig text\n\nGlobal text\n\nProject text\n"
         );
         let labels: Vec<_> = section.parts.iter().map(|p| p.label.as_str()).collect();
         assert_eq!(
@@ -230,12 +230,12 @@ mod tests {
 
         overrides.config_replaces = true;
         overrides.global_replace = Some("Global replacement".into());
-        overrides.workspace_replace = Some("Workspace replacement".into());
+        overrides.project_replace = Some("Project replacement".into());
         let section = render(&overrides);
         assert_eq!(section.parts[0].label, "Custom system prompt");
         assert_eq!(
             section.content,
-            ";; -- SYSTEM-PROMPT --\nWorkspace replacement\n\nTurn rules\n\nGlobal text\n\nWorkspace text\n"
+            ";; -- SYSTEM-PROMPT --\nProject replacement\n\nTurn rules\n\nGlobal text\n\nProject text\n"
         );
     }
 }

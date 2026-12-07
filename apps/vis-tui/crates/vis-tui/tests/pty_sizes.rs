@@ -76,7 +76,7 @@ fn size_scenarios_show_expected_text_without_extra_frames() {
             .env("THEMES", themes)
             .env("TUIDIFF_BIN", &tuidiff)
             .env("VIS_TUI_BIN", &tui)
-            .env_remove("TUIDIFF_WORKSPACE")
+            .env_remove("TUIDIFF_ROOT")
             .env_remove("TUIDIFF_RAW_OUTPUT")
             .output()
             .expect("run e2e/check-sizes.sh");

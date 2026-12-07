@@ -36,11 +36,11 @@ impl SessionFiles {
         crate::host::spawn_blocking(move || {
             let (state, home) = runtime::host_roots(&state)?;
             let root = root.map(PathBuf::from).unwrap_or_else(|| home.clone());
-            let workspace = crate::server::canonical(&root)?;
-            let mut policy = crate::policy_settings::policy(&global, &workspace, &home, &state)?;
+            let root_dir = crate::server::canonical(&root)?;
+            let mut policy = crate::policy_settings::policy(&global, &root_dir, &home, &state)?;
             policy.enabled = true;
             policy.read_write.push(home.clone());
-            file_grant(String::new(), workspace, home, state, policy)
+            file_grant(String::new(), root_dir, home, state, policy)
         })
         .await
         .map_err(|_| unavailable())?
@@ -61,13 +61,13 @@ pub(super) async fn grant(
         .session_scope(sid.clone())
         .await?
         .ok_or_else(|| ApiError::new(404, "session-not-found", "No such session."))?;
-    let workspace = facts.root.ok_or_else(unavailable)?;
+    let root_dir = facts.root.ok_or_else(unavailable)?;
     let files = store
         .agent_get(sid.clone())
         .await?
         .map(|mut row| row["files"].take());
     let mut paths = configuration.paths.clone();
-    paths.root = Some(workspace.clone());
+    paths.root = Some(root_dir.clone());
     let config = Config::read(configuration.files.clone(), paths, ConfigSources::default())
         .await
         .map_err(|_| denied())?;
@@ -76,16 +76,16 @@ pub(super) async fn grant(
     let raw = config.raw();
     crate::host::spawn_blocking(move || {
         let (state, home) = runtime::host_roots(&state)?;
-        let workspace = PathBuf::from(workspace);
-        if crate::server::canonical(&workspace)? != workspace {
+        let root_dir = PathBuf::from(root_dir);
+        if crate::server::canonical(&root_dir)? != root_dir {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
-        search_settings(&state, &workspace, &raw);
-        let mut policy = runtime::filesystem_policy(&state, &home, &workspace, &global, &raw)?;
+        search_settings(&state, &root_dir, &raw);
+        let mut policy = runtime::filesystem_policy(&state, &home, &root_dir, &global, &raw)?;
         if let Some(files) = &files {
-            policy = policy.restrict(grants(files, &workspace, &home)?, &workspace);
+            policy = policy.restrict(grants(files, &root_dir, &home)?, &root_dir);
         }
-        file_grant(sid, workspace, home, state, policy)
+        file_grant(sid, root_dir, home, state, policy)
     })
     .await
     .map_err(|_| unavailable())?
@@ -95,17 +95,17 @@ pub(super) async fn grant(
     })
 }
 
-/// Give the file index of `workspace` its `grep` settings and keep the
+/// Give the file index of `root_dir` its `grep` settings and keep the
 /// frecency history in the state folder.
-pub(super) fn search_settings(state: &std::path::Path, workspace: &std::path::Path, raw: &Value) {
+pub(super) fn search_settings(state: &std::path::Path, root_dir: &std::path::Path, raw: &Value) {
     index::open_frecency(&state.join("search").join("frecency"));
-    index::configure(workspace, index::Settings::from_config(raw));
+    index::configure(root_dir, index::Settings::from_config(raw));
 }
 
 #[inline(never)]
 fn file_grant(
     sid: String,
-    workspace: PathBuf,
+    root_dir: PathBuf,
     home: PathBuf,
     state: PathBuf,
     mut policy: Policy,
@@ -117,7 +117,7 @@ fn file_grant(
         scope: Scope {
             session: sid.clone(),
             namespace: Namespace(sid),
-            workspace,
+            root: root_dir,
             scratch: None,
             home,
         },
@@ -166,13 +166,13 @@ impl vis_core::council::Host for SessionFiles {
             let grant = self.grant(actor.to_owned()).await?;
             let files = files.clone();
             crate::host::spawn_blocking(move || {
-                let root = &grant.scope.workspace;
+                let root = &grant.scope.root;
                 let invalid = |message| ApiError::new(400, "invalid-request", message);
                 let grants = grants(&files, root, &grant.scope.home)
                     .map_err(|_| invalid("Invalid subagent file rule."))?;
                 let policy = grant.live.policy();
                 let scope = vis_policy::Scope {
-                    workspace: root,
+                    root,
                     scratch: None,
                 };
                 // The native jail opens literal writable roots. It cannot narrow
@@ -253,7 +253,7 @@ impl FileHost for SessionFiles {
     fn prewarm(&self, sid: String) -> LocalBoxFuture<'_, ()> {
         Box::pin(async move {
             if let Ok(grant) = self.grant(sid).await {
-                index::prewarm(grant.scope.workspace);
+                index::prewarm(grant.scope.root);
             }
         })
     }

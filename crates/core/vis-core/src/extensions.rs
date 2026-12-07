@@ -126,7 +126,7 @@ pub trait Host {
     ) -> ApiFuture<'a, Option<Value>> {
         Box::pin(async { Ok(None) })
     }
-    fn reload(&self, _workspace: Option<String>) -> ApiFuture<'_, Reload> {
+    fn reload(&self, _root: Option<String>) -> ApiFuture<'_, Reload> {
         Box::pin(async {
             Err(ApiError::new(
                 503,

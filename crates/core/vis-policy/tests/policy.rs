@@ -1,4 +1,4 @@
-// The Windows host uses a separate workspace model, not Unix path grants.
+// The Windows host uses a separate folder model, not Unix path grants.
 #![cfg(not(windows))]
 
 use std::path::Path;
@@ -18,7 +18,7 @@ const fn setup() -> (&'static str, &'static str) {
 fn host_doors_apply_roots_denies_scope_and_search_rules() {
     let (main, scratch) = setup();
     let scope = Scope {
-        workspace: Path::new(main),
+        root: Path::new(main),
         scratch: Some(Path::new(scratch)),
     };
     let blocked = Rule::glob(main.into(), "secret*.txt").unwrap();
@@ -60,7 +60,7 @@ fn host_doors_apply_roots_denies_scope_and_search_rules() {
 fn child_write_grant_keeps_other_roots_readable_and_does_not_expand_access() {
     let (main, scratch) = setup();
     let scope = Scope {
-        workspace: Path::new(main),
+        root: Path::new(main),
         scratch: Some(Path::new(scratch)),
     };
     let parent = Policy {
@@ -74,7 +74,7 @@ fn child_write_grant_keeps_other_roots_readable_and_does_not_expand_access() {
             write: vec![requested, literal("/other")],
             ..Grants::default()
         },
-        scope.workspace,
+        scope.root,
     );
     let refuse = |path, access| child.file_refusal(scope, Path::new(path), access, false);
     assert_eq!(refuse("/work/two/part", Access::Read), None);
@@ -158,7 +158,7 @@ fn project_ceiling_and_worker_manifest_do_not_add_authority() {
 fn file_tools_apply_deny_rules_with_the_jail_off_and_read_only_roots_with_it_on() {
     let (main, _) = setup();
     let scope = Scope {
-        workspace: Path::new(main),
+        root: Path::new(main),
         scratch: None,
     };
     let off = Policy {

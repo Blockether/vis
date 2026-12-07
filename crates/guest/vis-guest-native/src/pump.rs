@@ -58,7 +58,7 @@ const POLL: Duration = Duration::from_millis(50);
 #[derive(Clone)]
 pub struct PackageRuntime {
     package: Arc<Package>,
-    workspace: PathBuf,
+    root: PathBuf,
     scratch: PathBuf,
     launcher: Arc<dyn Launcher>,
     host: Arc<dyn HostCalls>,
@@ -77,7 +77,7 @@ impl fmt::Debug for PackageRuntime {
 impl PackageRuntime {
     pub fn new(
         package: Arc<Package>,
-        workspace: PathBuf,
+        root_dir: PathBuf,
         scratch: PathBuf,
         launcher: Arc<dyn Launcher>,
         host: Arc<dyn HostCalls>,
@@ -85,7 +85,7 @@ impl PackageRuntime {
     ) -> Self {
         Self {
             package,
-            workspace,
+            root: root_dir,
             scratch,
             launcher,
             host,
@@ -123,7 +123,7 @@ impl PackageRuntime {
             )
             .map_err(io_fault)?;
         command
-            .current_dir(self.workspace)
+            .current_dir(self.root)
             .env("HOME", &self.scratch)
             .env("VIS_HOME", &self.scratch)
             .env("TMPDIR", &self.scratch);

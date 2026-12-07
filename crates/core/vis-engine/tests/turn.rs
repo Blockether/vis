@@ -1251,7 +1251,7 @@ fn initial_media_shows_only_image_parts_and_recording_words() {
     let req = &requests[0].request;
     assert_eq!(
         req.cache_key,
-        vis_engine::cache::workspace_key(Some("/projects/shared"), None)
+        vis_engine::cache::root_key(Some("/projects/shared"), None)
     );
     let parts = &req.messages.last().unwrap().parts;
     assert!(

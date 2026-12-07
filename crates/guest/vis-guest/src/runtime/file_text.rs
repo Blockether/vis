@@ -1,4 +1,4 @@
-//! Text operations shared by workspace file services.
+//! Text operations shared by the file services.
 
 use serde_json::Value;
 use std::fmt::Write;

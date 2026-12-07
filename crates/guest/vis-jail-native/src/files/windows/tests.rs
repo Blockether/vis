@@ -30,7 +30,7 @@ impl Temp {
     fn door(&self) -> FileDoor<'_> {
         FileDoor {
             scope: Scope {
-                workspace: &self.0,
+                root: &self.0,
                 scratch: None,
             },
             home: &self.0,

@@ -1,4 +1,4 @@
-//! The version-control state of session workspaces.
+//! The version-control state of session roots.
 //!
 //! No route waits for a version-control process. `GET /v1/sessions/:sid/vc`
 //! answers from a cache. Each work tree root has one refresher: a local task
@@ -179,9 +179,9 @@ use vis_core::services::Events as _;
 /// `kind` is `none` when the last read failed.
 fn wire(snapshot: &Snapshot) -> Value {
     let mut value = match &snapshot.state {
-        Some(Value::Object(facts)) if facts.get("is_workspace") == Some(&Value::Bool(true)) => {
+        Some(Value::Object(facts)) if facts.get("is_repo") == Some(&Value::Bool(true)) => {
             let mut facts = facts.clone();
-            facts.remove("is_workspace");
+            facts.remove("is_repo");
             facts.insert("kind".into(), json!("git"));
             facts
         }
@@ -220,7 +220,7 @@ async fn refresh(
         let dir = top.clone();
         let state = crate::host::spawn_blocking(move || status(&dir))
             .await
-            .unwrap_or_else(|_| json!({"is_workspace":false}));
+            .unwrap_or_else(|_| json!({"is_repo":false}));
         let (Some(watch), Some(entry)) = (watch.upgrade(), entry.upgrade()) else {
             return;
         };
@@ -311,7 +311,7 @@ pub(crate) fn vcs_kind(root: &str) -> &'static str {
 /// decides about core.fsmonitor: a repository with a file system monitor gets
 /// a fast status, others a plain status.
 fn status(top: &Path) -> Value {
-    let failed = || json!({"is_workspace":false});
+    let failed = || json!({"is_repo":false});
     let Some(repo) = top.file_name().and_then(|name| name.to_str()) else {
         return failed();
     };
@@ -415,7 +415,7 @@ fn facts(repo: &str, status: &str) -> Value {
     } else {
         branch.to_owned()
     };
-    json!({"is_workspace":true,"repo":repo,"branch":label,
+    json!({"is_repo":true,"repo":repo,"branch":label,
         "modified":modified,"created":created,"deleted":deleted,
         "is_upstream":upstream,"ahead":ahead,"behind":behind})
 }
@@ -433,8 +433,8 @@ mod tests {
             "1 AD staged and missing\0? untracked\0"
         );
         assert_eq!(
-            facts("workspace", text),
-            json!({"is_workspace":true,"repo":"workspace",
+            facts("project", text),
+            json!({"is_repo":true,"repo":"project",
             "branch":"detached:fedcba98","modified":2,"created":2,"deleted":1,
             "is_upstream":true,"ahead":4,"behind":3})
         );

@@ -94,7 +94,7 @@ pub(super) async fn start(
     let mut current = load(host, sid).await?;
     if !policy.resumed {
         if let Some(command) = command(turn) {
-            workspace_commands::progress(host, run, turn, "/goal").await?;
+            host_commands::progress(host, run, turn, "/goal").await?;
             match next(command, current.as_ref(), host.wall_ms()) {
                 Ok(change) => {
                     if let Some(updated) = change {
@@ -106,13 +106,11 @@ pub(super) async fn start(
                     {
                         let status = &json!(goal.status);
                         let title = format!("**Goal: {}**", status.as_str().unwrap_or_default());
-                        return workspace_commands::audit(host, run, turn, title)
-                            .await
-                            .map(Some);
+                        return host_commands::audit(host, run, turn, title).await.map(Some);
                     }
                 }
                 Err(GoalError(message)) => {
-                    return workspace_commands::audit(host, run, turn, format!("**{message}**"))
+                    return host_commands::audit(host, run, turn, format!("**{message}**"))
                         .await
                         .map(Some);
                 }

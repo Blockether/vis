@@ -34,10 +34,10 @@ pub(in crate::host) fn run_automation<'a>(
             timeout_ms,
         } = call;
         let target = format!("automations/{}", owner.key);
-        let workspace = owner.root;
+        let root_dir = owner.root;
         let exact = ConfigSources {
-            global: workspace.is_empty(),
-            project: !workspace.is_empty(),
+            global: root_dir.is_empty(),
+            project: !root_dir.is_empty(),
         };
         let problem = format!(
             "The extension \"{}\" does not declare the automation \"{}\" in this session.",
@@ -45,7 +45,7 @@ pub(in crate::host) fn run_automation<'a>(
         );
         let missing = || problem.clone();
         if !(exact.global && sources.global || exact.project && sources.project)
-            || exact.project && root.as_deref() != Some(Path::new(&workspace))
+            || exact.project && root.as_deref() != Some(Path::new(&root_dir))
             || !can_extend(&runtime)
         {
             return Err(missing());

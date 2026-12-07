@@ -656,15 +656,15 @@ def constant_references(text, result, payloads=None, pointers=(), outline_users=
 
 
 def asset_owner(file):
-    """Use a workspace asset's crate when the linked bytes match its file."""
+    """Use the crate of a Cargo workspace asset when the linked bytes match its file."""
     parts = Path(file).parts
     if "crates" not in parts[:-1]:
         return None
-    workspace = parts[parts.index("crates") + 1:]
-    if workspace[0] == "xtask":
+    member = parts[parts.index("crates") + 1:]
+    if member[0] == "xtask":
         return "xtask"
-    if len(workspace) > 2 and workspace[1].startswith("vis-"):
-        return workspace[1].replace("-", "_")
+    if len(member) > 2 and member[1].startswith("vis-"):
+        return member[1].replace("-", "_")
     return None
 
 

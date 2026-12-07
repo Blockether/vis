@@ -102,7 +102,7 @@ impl Server<'_> {
             let display = at(row, "display_name").as_str().unwrap_or(&id);
             self.tool = Some(Tool {
                 description: format!(
-                    "Run code in the {display} session of this workspace. The session keeps its variables for the next call."
+                    "Run code in the {display} session of this folder. The session keeps its variables for the next call."
                 ),
                 runtime: id,
                 name,

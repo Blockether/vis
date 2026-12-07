@@ -1,4 +1,4 @@
-"""Check the native SDK Bash and Files ports in a temporary workspace."""
+"""Check the native SDK Bash and Files ports in a temporary project."""
 
 import argparse
 from datetime import datetime, timezone
@@ -45,7 +45,7 @@ def first_frame(stream):
     raise AssertionError("Expected an SSE ready frame")
 
 
-def check_bridge(host, workspace, binary, path, lease):
+def check_bridge(host, project_dir, binary, path, lease):
     body = {"command": "printf 'ready\\n'; read a; printf 'answer:%s\\n' \"$a\"; read b",
             "is_jailed": True, "stdin": "tty", "id": "operator"}
     live = host.send(path, body, lease=lease)
@@ -58,7 +58,7 @@ def check_bridge(host, workspace, binary, path, lease):
     assert isinstance(live["cpu_percent"], (int, float)) and live["cpu_percent"] >= 0, live
     assert isinstance(live["rss_bytes"], int) and live["rss_bytes"] > 0, live
     with subprocess.Popen([binary, "extension", "bash", "attach", "operator"],
-                          env=host.env, cwd=workspace, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          env=host.env, cwd=project_dir, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE, bufsize=0) as cli:
         data = bytearray()
         def until(marker):
@@ -86,14 +86,14 @@ def check_bridge(host, workspace, binary, path, lease):
     assert b"answer:pass-through" in log.read_bytes(), log
     assert all(ended[col] is None for col in ("cpu_ms", "cpu_percent", "rss_bytes")), ended
     missing = subprocess.run([binary, "extension", "bash", "attach", "operator"],
-                             env=host.env, cwd=workspace, capture_output=True, timeout=5)
+                             env=host.env, cwd=project_dir, capture_output=True, timeout=5)
     assert missing.returncode == 2 and b"no live background shell socket for operator" in missing.stderr, missing
     host.send(f"{path.rsplit('/', 1)[0]}/tasks/{live['id']}/acknowledge", {})
 
 
-def check(host, workspace, binary, outside):
+def check(host, project_dir, binary, outside):
     # The text fixture stages a descriptor-only runtime, not the default one.
-    sid = host.send("/v1/sessions", {"channel": "tui", "root": str(workspace),
+    sid = host.send("/v1/sessions", {"channel": "tui", "root": str(project_dir),
                                      "runtime_id": host.runtime_id})["id"]
     path = f"/v1/sessions/{sid}/bash"
     first = host.send("/v1/clients", {"name": "first-sdk"})["client_id"]
@@ -142,7 +142,7 @@ def check(host, workspace, binary, outside):
     assert host.send(tasks) == {"tasks": []}
     ready = host.send(f"/v1/sessions/{sid}/events-since?tasks=true&cursor=-1")["events"][0]
     assert ready["tasks"] == [], ready
-    check_bridge(host, workspace, binary, path, first)
+    check_bridge(host, project_dir, binary, path, first)
     bg = host.send(path, {**body, "id": "sdk-background", "command": "sleep 30"}, lease=other)
     assert bg["id"] == "t4", bg
     resources = f"/v1/sessions/{sid}/resources"
@@ -189,11 +189,11 @@ def main():
         is_tools_supported: true
 """
         root = Path(temp).resolve()
-        workspace = root / "workspace"
-        workspace.mkdir()
+        project_dir = root / "project"
+        project_dir.mkdir()
         env["VIS_BRIDGE_DIR"] = str(root / "b")
         with LIVE["gateway"](args, root / "state", root / "user", extra_env=env) as host:
-            check(host, workspace, args.binary, outside / "outside")
+            check(host, project_dir, args.binary, outside / "outside")
     print("The confined Bash and Files ports passed.")
 
 

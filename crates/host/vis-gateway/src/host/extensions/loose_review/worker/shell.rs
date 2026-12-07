@@ -222,7 +222,7 @@ impl Shells {
             Scope {
                 session: session.clone(),
                 namespace,
-                workspace: run.clone(),
+                root: run.clone(),
                 scratch: None,
                 home: user.clone(),
             },

@@ -151,7 +151,7 @@ pub trait HostHooks {
 
     /// Resolve a live session to an installed provider registration in its project.
     /// A returned adapter owns its authorization state and must use machine storage.
-    /// Do not construct this adapter from a URL or command in workspace config.
+    /// Do not construct this adapter from a URL or command in session root config.
     fn project_provider<'a>(
         &'a self,
         session: &'a str,

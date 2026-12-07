@@ -213,26 +213,26 @@ mod tests {
     }
 
     #[test]
-    fn extension_file_gate_does_not_inherit_the_workspace() {
+    fn extension_file_gate_does_not_inherit_the_session_root() {
         let gate = GrantGate {
-            read: vec!["/workspace/allowed".into()],
+            read: vec!["/project/allowed".into()],
             write: vec![],
             scratch: Some("/scratch".into()),
         };
         assert!(
-            gate.check(Access::Read, Path::new("/workspace/allowed/note"))
+            gate.check(Access::Read, Path::new("/project/allowed/note"))
                 .is_ok()
         );
         assert!(
-            gate.check(Access::Write, Path::new("/workspace/allowed/note"))
+            gate.check(Access::Write, Path::new("/project/allowed/note"))
                 .is_err()
         );
         assert!(
-            gate.check(Access::Read, Path::new("/workspace/allowed2/note"))
+            gate.check(Access::Read, Path::new("/project/allowed2/note"))
                 .is_err()
         );
         assert!(
-            gate.check(Access::Read, Path::new("/workspace/secret"))
+            gate.check(Access::Read, Path::new("/project/secret"))
                 .is_err()
         );
         assert!(

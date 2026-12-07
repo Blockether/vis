@@ -66,7 +66,7 @@ mod tests {
         let owner = Owner {
             extension: "fixture".into(),
             key: "report".into(),
-            root: "/workspace".into(),
+            root: "/project".into(),
         };
         let row = Automation {
             id: "automation".into(),

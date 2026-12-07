@@ -30,7 +30,7 @@ if (askInput) assert(proof.input, "The proof must give a guest input call.");
 const root = await mkdtemp(join(tmpdir(), "vis-package-e2e-"));
 const home = join(root, "home");
 const state = join(root, "state");
-const work = join(root, "workspace");
+const work = join(root, "project");
 const temp = join(root, "temp");
 const db = join(root, "db");
 const prefix = join(state, "runtimes", desc.id);
@@ -225,7 +225,7 @@ try {
   await cp(pkg, installed, { recursive: true, preserveTimestamps: true });
   const pinFile = join(installed, "pin-proof.txt");
   await writeFile(pinFile, "original bytes\n");
-  await writeFile(join(work, "proof.txt"), "WORKSPACE-SERVICE-PROOF\n");
+  await writeFile(join(work, "proof.txt"), "SESSION-ROOT-SERVICE-PROOF\n");
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   await writeFile(join(state, "config.yml"), `runtime: ${desc.id}

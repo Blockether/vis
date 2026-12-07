@@ -12,7 +12,7 @@ use vis_policy::Access as FileAccess;
 pub struct Scope {
     pub session: String,
     pub namespace: Namespace,
-    pub workspace: PathBuf,
+    pub root: PathBuf,
     pub scratch: Option<PathBuf>,
     pub home: PathBuf,
 }
@@ -20,7 +20,7 @@ pub struct Scope {
 impl Scope {
     pub fn file_scope(&self) -> vis_policy::Scope<'_> {
         vis_policy::Scope {
-            workspace: &self.workspace,
+            root: &self.root,
             scratch: self.scratch.as_deref(),
         }
     }

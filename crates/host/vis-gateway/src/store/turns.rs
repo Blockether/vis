@@ -684,7 +684,7 @@ impl NativeStore {
         })
     }
 
-    pub(crate) fn record_workspace_command(
+    pub(crate) fn record_host_command(
         &self,
         run: Run,
         request: String,
@@ -702,7 +702,7 @@ impl NativeStore {
                 ..Default::default()
             }, &run.run_id)?;
             if saved.is_none() {
-                return Err(db::Error::Invalid("The workspace command is not active."));
+                return Err(db::Error::Invalid("The host command is not active."));
             }
             Ok(())
         })

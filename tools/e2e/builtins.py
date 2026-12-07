@@ -44,12 +44,12 @@ print(json.dumps(seen))
 '''
 
 
-def check(host, workspace, manual):
-    (workspace / "note.txt").write_text("alpha\n")
-    skill = workspace / ".agents/skills/e2e-review/SKILL.md"
+def check(host, project_dir, manual):
+    (project_dir / "note.txt").write_text("alpha\n")
+    skill = project_dir / ".agents/skills/e2e-review/SKILL.md"
     skill.parent.mkdir(parents=True)
     skill.write_text("---\ndescription: Review a change before a merge.\n---\n# Review\n\nRead the diff.\n")
-    sid = host.send("/v1/sessions", {"root": str(workspace), "runtime_id": host.runtime_id})["id"]
+    sid = host.send("/v1/sessions", {"root": str(project_dir), "runtime_id": host.runtime_id})["id"]
     reply = host.send(f"/v1/sessions/{sid}/run", {"code": CODE}, timeout=120)
     assert not reply.get("is_error"), reply
     seen = json.loads(reply["result"].strip().splitlines()[-1])
@@ -61,7 +61,7 @@ def check(host, workspace, manual):
     assert seen["bash"] == "built-in", seen
     assert (seen["bash_await"], seen["bash_nested"]) == ("awaited", "nested"), seen
     assert seen["bash_background"] == "running", seen
-    assert (workspace / "note.txt").read_text() == "beta\n"
+    assert (project_dir / "note.txt").read_text() == "beta\n"
     assert "skill e2e-review" in seen["skill"] and "Review a change" in seen["skill"], seen["skill"]
     assert seen["skill_doc"].startswith("skill e2e-review (") and "Read the diff." in seen["skill_doc"], seen
     if manual:
@@ -78,14 +78,14 @@ print(json.dumps({"reference": str(reference_path), "datasets": str(datasets_pat
 '''
 
 
-def check_roots(host, workspace, reference, datasets):
-    sid = host.send("/v1/sessions", {"root": str(workspace), "runtime_id": host.runtime_id})["id"]
+def check_roots(host, project_dir, reference, datasets):
+    sid = host.send("/v1/sessions", {"root": str(project_dir), "runtime_id": host.runtime_id})["id"]
     reply = host.send(f"/v1/sessions/{sid}/run", {"code": ROOTS}, timeout=120)
     assert not reply.get("is_error"), reply
     seen = json.loads(reply["result"].strip().splitlines()[-1])
     assert seen["reference"] == str(reference), seen
     assert seen["datasets"] == str(datasets), seen
-    assert seen["project"] == str(workspace), seen
+    assert seen["project"] == str(project_dir), seen
     assert "a reference book" in seen["book"], seen
 
 
@@ -131,11 +131,11 @@ def slow_model(tool):
     return reply
 
 
-def check_first_call(host, workspace, tool):
+def check_first_call(host, project_dir, tool):
     """The first tool call of a session does not wait for the worker start."""
     rows = host.send("/v1/runtimes")["runtimes"]
     tool[0] = next(row["tool_name"] for row in rows if row["id"] == host.runtime_id)
-    sid = host.send("/v1/sessions", {"root": str(workspace), "runtime_id": host.runtime_id})["id"]
+    sid = host.send("/v1/sessions", {"root": str(project_dir), "runtime_id": host.runtime_id})["id"]
     base = f"/v1/sessions/{sid}/turns"
     tid = host.send(base, {"request": FIRST_CALL})["turn_id"]
     row = host.await_value(f"{base}/{tid}", lambda v: v["status"] in {"completed", "failed"}, timeout=90)
@@ -171,15 +171,15 @@ def main():
         is_tools_supported: true
 """
         root = Path(temp).resolve()
-        workspace = root / "workspace"
-        workspace.mkdir()
+        project_dir = root / "project"
+        project_dir.mkdir()
         roots, reference, datasets = roots_config(root)
         args.config += roots
         extra = {"VIS_DOCS_DIR": str(args.manual.resolve(strict=True))} if args.manual else None
         with LIVE["gateway"](args, root / "state", root / "user", extra_env=extra) as host:
-            check(host, workspace, args.manual)
-            check_roots(host, workspace, reference, datasets)
-            check_first_call(host, workspace, tool)
+            check(host, project_dir, args.manual)
+            check_roots(host, project_dir, reference, datasets)
+            check_first_call(host, project_dir, tool)
     print("Each built-in verb answered through the session worker.")
 
 

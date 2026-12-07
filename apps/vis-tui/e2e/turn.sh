@@ -33,7 +33,7 @@ cleanup() {
 trap cleanup EXIT
 
 if [[ -z "$gateway" ]]; then
-  root="${TUIDIFF_WORKSPACE:-/tmp/tuidiff-turn/project}"
+  root="${TUIDIFF_ROOT:-/tmp/tuidiff-turn/project}"
   mkdir -p -- "$root"
   "$tuidiff" gateway replay "$app/e2e/worlds/$world.json" --port 0 \
     --root "$(cd -- "$root" && pwd -P)" >"$out/replay-$scene.log" 2>&1 &
@@ -47,5 +47,5 @@ if [[ -z "$gateway" ]]; then
   [[ -n "$gateway" ]] || { cat "$out/replay-$scene.log" >&2; exit 1; }
 fi
 
-TUIDIFF_WORKSPACE="${TUIDIFF_WORKSPACE:-/tmp/tuidiff-turn/project}" \
+TUIDIFF_ROOT="${TUIDIFF_ROOT:-/tmp/tuidiff-turn/project}" \
 TUIDIFF_SCENARIO="e2e/scenarios/$scene.tuid" "$app/e2e/candidate.sh" session "$theme" "$out" "$gateway"

@@ -157,7 +157,7 @@ impl Installed {
 
     pub(super) fn reload_extensions<'a>(
         &'a self,
-        workspace: Option<String>,
+        root_dir: Option<String>,
     ) -> vis_core::services::ApiFuture<'a, vis_core::extensions::Reload> {
         Box::pin(async move {
             use super::extensions::directories;
@@ -170,7 +170,7 @@ impl Installed {
                 )
             };
             let mut paths = self.configuration.paths.clone();
-            paths.root.clone_from(&workspace);
+            paths.root.clone_from(&root_dir);
             let id = Config::read(
                 self.configuration.files.clone(),
                 paths,
@@ -180,7 +180,7 @@ impl Installed {
             .map_err(|_| config_error())?
             .runtime()
             .map_err(|_| config_error())?;
-            let root = workspace.map(PathBuf::from);
+            let root = root_dir.map(PathBuf::from);
             self.retained.clear();
             self.provider_scopes.invalidate(root.as_deref());
             super::extensions::clear_loose_discovery();
@@ -1579,7 +1579,7 @@ impl LazyWorker {
         worker_settings(&raw, &self.facts.session.runtime_id, &mut limits);
         let resources = self.resources.clone();
         let home = self.home.clone();
-        let workspace = self.facts.root.as_ref().map(PathBuf::from);
+        let root_dir = self.facts.root.as_ref().map(PathBuf::from);
         let sid = self.facts.session.id.clone();
         let files = files.clone();
         let pinned = self.facts.session.runtime_artifact_digest.as_deref();
@@ -1615,7 +1615,7 @@ impl LazyWorker {
                 && key.declarations == declarations
                 && key.session_root.as_deref() == self.facts.root.as_deref()
             {
-                let root = workspace.clone();
+                let root = root_dir.clone();
                 let saved_root = key.root.clone();
                 let state = home.clone();
                 let global = global.clone();
@@ -1635,8 +1635,8 @@ impl LazyWorker {
                     && self.lease.current()
                 {
                     bindings.handles = saved.handles.clone();
-                    let workspace = self.facts.root.as_ref().map(|_| root.as_path());
-                    bindings.mcp_roots = super::mcp::session_roots(workspace, &policy);
+                    let root_dir = self.facts.root.as_ref().map(|_| root.as_path());
+                    bindings.mcp_roots = super::mcp::session_roots(root_dir, &policy);
                     saved.relay.replace(Some(self.callbacks(bindings)));
                     self.session_context.replace(saved.context.clone());
                     self.bound_tools.replace(saved.bound_tools.clone());
@@ -1649,12 +1649,12 @@ impl LazyWorker {
         let (jail, scope, authority, scratch, named_roots) =
             crate::host::spawn_blocking(move || {
                 let (jail, scope, mut authority, scratch) =
-                    prepare(&home, workspace, sid, &resources, &global, &raw)?;
-                super::files::search_settings(&home, &scope.workspace, &raw);
-                vis_tools::native::index::prewarm(scope.workspace.clone());
+                    prepare(&home, root_dir, sid, &resources, &global, &raw)?;
+                super::files::search_settings(&home, &scope.root, &raw);
+                vis_tools::native::index::prewarm(scope.root.clone());
                 if !files.is_null() {
-                    let grants = super::files::grants(&files, &scope.workspace, &scope.home)?;
-                    authority.policy = authority.policy.restrict(grants, &scope.workspace);
+                    let grants = super::files::grants(&files, &scope.root, &scope.home)?;
+                    authority.policy = authority.policy.restrict(grants, &scope.root);
                 }
                 let named_roots = (
                     named_roots(&raw, &scope, &authority.policy, &runtime_id)?,
@@ -1675,7 +1675,7 @@ impl LazyWorker {
         ));
         let namespace = scope.namespace.clone();
         let descriptor = package.descriptor().clone();
-        let (cwd, run) = (scope.workspace.clone(), scratch.clone());
+        let (cwd, run) = (scope.root.clone(), scratch.clone());
         let logs = worker_log_dir(&self.home);
         let factory: RuntimeFactory = Box::new(move |host| {
             let runtime = PackageRuntime::new(package, cwd, run, launcher, host, namespace);
@@ -1684,16 +1684,16 @@ impl LazyWorker {
                 None => runtime,
             })
         });
-        let workspace = scope.workspace.clone();
+        let root_dir = scope.root.clone();
         let policy = authority.policy();
         let admitted = |access| {
             policy
                 .file_refusal(
                     vis_policy::Scope {
-                        workspace: &workspace,
+                        root: &root_dir,
                         scratch: Some(&scratch),
                     },
-                    &workspace,
+                    &root_dir,
                     access,
                     false,
                 )
@@ -1702,15 +1702,15 @@ impl LazyWorker {
         let (can_read, can_write) = (admitted(Access::Read), admitted(Access::Write));
         let authority_enabled = policy.enabled;
         bindings.mcp_roots = super::mcp::session_roots(
-            self.facts.root.as_ref().map(|_| workspace.as_path()),
+            self.facts.root.as_ref().map(|_| root_dir.as_path()),
             &policy,
         );
         let continuity = pin.map(|pin| retained::Continuity {
             key: retained::Key {
                 home: scope.home.clone(),
-                root: workspace.clone(),
+                root: root_dir.clone(),
                 session_root: self.facts.root.clone(),
-                root_inode: retained::inode(&workspace).ok(),
+                root_inode: retained::inode(&root_dir).ok(),
                 policy: policy.clone(),
                 pin: pin.into(),
                 runtime_id: self.facts.session.runtime_id.clone(),
@@ -1801,10 +1801,10 @@ impl LazyWorker {
         )
         .await
         .map_err(|fault| start_fault("Start worker", fault))?;
-        if can_write && !write.contains(&workspace) {
-            write.push(workspace.clone());
+        if can_write && !write.contains(&root_dir) {
+            write.push(root_dir.clone());
         }
-        let mut read: Vec<PathBuf> = can_read.then(|| workspace.clone()).into_iter().collect();
+        let mut read: Vec<PathBuf> = can_read.then(|| root_dir.clone()).into_iter().collect();
         if can_read {
             read.extend(policy.read_only.iter().cloned());
         }
@@ -1821,7 +1821,7 @@ impl LazyWorker {
         if cap.supports(runtime::SESSION_CONTEXT) {
             let filesystem_roots = if can_read {
                 let mut rows = vec![
-                    json!({"name":"project_root_path","path":workspace,"mode":if can_write { "read-write" } else { "read-only" }}),
+                    json!({"name":"project_root_path","path":root_dir,"mode":if can_write { "read-write" } else { "read-only" }}),
                 ];
                 rows.extend(named_roots.0);
                 rows
@@ -1831,8 +1831,8 @@ impl LazyWorker {
             let sid = &self.facts.session.id;
             let id = &self.facts.session.runtime_id;
             self.session_context.replace(
-                json!({"session":{"id":sid,"runtime_id":id,"root":workspace,
-                    "vc":{"kind":workspace.to_str().map_or("none", crate::host::vc::vcs_kind)},
+                json!({"session":{"id":sid,"runtime_id":id,"root":root_dir,
+                    "vc":{"kind":root_dir.to_str().map_or("none", crate::host::vc::vcs_kind)},
                     "access":{"is_jailed":authority_enabled,"builtin_roots":named_roots.1,
                         "filesystem_roots":filesystem_roots}},
                     "filesystem_roots":filesystem_roots}),
@@ -1922,7 +1922,7 @@ type Prepared = (Jail, Scope, WorkerAuthority, PathBuf);
 
 pub(super) fn prepare(
     state: &Path,
-    workspace: Option<PathBuf>,
+    root_dir: Option<PathBuf>,
     sid: String,
     resources: &Path,
     global: &Value,
@@ -1931,12 +1931,12 @@ pub(super) fn prepare(
     let (state, home) = host_roots(state)?;
     let (namespace, scratch) = turn_scratch()?;
     let cleanup = ScratchDir(scratch.clone());
-    let workspace = workspace.map_or_else(|| Ok(scratch.clone()), canonicalize)?;
-    let policy = filesystem_policy(&state, &home, &workspace, global, raw)?;
+    let root_dir = root_dir.map_or_else(|| Ok(scratch.clone()), canonicalize)?;
+    let policy = filesystem_policy(&state, &home, &root_dir, global, raw)?;
     let scope = Scope {
         session: sid,
         namespace,
-        workspace,
+        root: root_dir,
         scratch: Some(scratch.clone()),
         home,
     };
@@ -1975,8 +1975,7 @@ fn named_roots(
     let mut names = vec!["project_root_path".to_owned()];
     let mut rows = Vec::new();
     // With the jail off, each declared root applies, not only the allowed roots.
-    for declared in
-        policy_settings::declared_roots(raw, &scope.workspace, &scope.home, policy.enabled)?
+    for declared in policy_settings::declared_roots(raw, &scope.root, &scope.home, policy.enabled)?
     {
         let mode = if policy.read_write.contains(&declared.path) {
             "read-write"
@@ -2025,25 +2024,25 @@ fn default_needs_extensions(default_provider: Option<&str>) -> bool {
 pub(super) fn filesystem_policy(
     state: &Path,
     home: &Path,
-    workspace: &Path,
+    root_dir: &Path,
     global: &Value,
     raw: &Value,
 ) -> io::Result<Policy> {
-    if !workspace.is_dir()
-        || workspace.starts_with(state)
-        || state.starts_with(workspace)
-        || home.starts_with(workspace)
+    if !root_dir.is_dir()
+        || root_dir.starts_with(state)
+        || state.starts_with(root_dir)
+        || home.starts_with(root_dir)
     {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            "The workspace must not contain the user home or overlap gateway state.",
+            "The session root must not contain the user home or overlap gateway state.",
         ));
     }
     // The jail is off unless a configuration sets `jail.enabled` to true.
-    let global = policy_settings::policy(global, workspace, home, state)?;
-    let mut policy = policy_settings::policy(raw, workspace, home, state)?;
+    let global = policy_settings::policy(global, root_dir, home, state)?;
+    let mut policy = policy_settings::policy(raw, root_dir, home, state)?;
     global
-        .require_bounded(&policy, workspace)
+        .require_bounded(&policy, root_dir)
         .map_err(io::Error::other)?;
     for paths in [&mut policy.read_write, &mut policy.read_only] {
         paths.retain(|p| !p.starts_with(state) && !state.starts_with(p));
@@ -2142,7 +2141,7 @@ fn launcher(
             let mut profile = authority
                 .policy()
                 .profile(
-                    std::slice::from_ref(&scope.workspace),
+                    std::slice::from_ref(&scope.root),
                     scope.scratch.as_deref(),
                     Egress::Off,
                 )
@@ -2527,7 +2526,7 @@ mod repair_tests {
             Scope {
                 session: "session".into(),
                 namespace: Namespace("worker".into()),
-                workspace: root.clone(),
+                root: root.clone(),
                 scratch: None,
                 home: root,
             },
@@ -2619,7 +2618,7 @@ mod display_tests {
             Scope {
                 session: "session".into(),
                 namespace: Namespace("worker".into()),
-                workspace: root.clone(),
+                root: root.clone(),
                 scratch: None,
                 home: root,
             },
@@ -2731,7 +2730,7 @@ mod named_roots_tests {
         let scope = Scope {
             session: "s".into(),
             namespace: Namespace("s".into()),
-            workspace: work,
+            root: work,
             scratch: None,
             home: home.clone(),
         };
@@ -2758,7 +2757,7 @@ mod named_roots_tests {
         let mut off_raw = raw.clone();
         off_raw["jail"] = json!({});
         let off =
-            policy_settings::policy(&off_raw, &scope.workspace, &home, &dir.join("state")).unwrap();
+            policy_settings::policy(&off_raw, &scope.root, &home, &dir.join("state")).unwrap();
         let names: Vec<_> = named_roots(&off_raw, &scope, &off, "demo")
             .unwrap()
             .into_iter()

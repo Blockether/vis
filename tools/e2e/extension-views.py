@@ -62,8 +62,8 @@ def probe(view):
 
 
 def check(args, root):
-    state, user, workspace, package = [root / name for name in ("state", "user", "workspace", "package")]
-    workspace.mkdir()
+    state, user, project_dir, package = [root / name for name in ("state", "user", "project", "package")]
+    project_dir.mkdir()
     package.mkdir()
     runtime = json.loads((args.runtime / "vis-runtime.json").read_text())
     runtime_id = runtime["id"]
@@ -117,12 +117,12 @@ providers:
                      extra_env={"VIS_GATEWAY_RESOURCES": str(args.resources),
                                 "VIS_ENV_IDLE_TTL_MS": "5000", "VIS_ENV_REAPER_INTERVAL_MS": "200"}) as host:
             installed = subprocess.run([args.binary, "--runtime", runtime_id, "extension", "install",
-                                        str(package), "--trust", "--global"], cwd=workspace,
+                                        str(package), "--trust", "--global"], cwd=project_dir,
                                        env=host.env, capture_output=True, text=True, timeout=100)
             assert installed.returncode == 0, (installed.stdout, installed.stderr)
 
             def session():
-                return host.send("/v1/sessions", {"channel": "tui", "root": str(workspace), "runtime_id": runtime_id}, timeout=70)["id"]
+                return host.send("/v1/sessions", {"channel": "tui", "root": str(project_dir), "runtime_id": runtime_id}, timeout=70)["id"]
 
             def turn(sid, operation):
                 step = f"view-proof-{len(requests)+1}"

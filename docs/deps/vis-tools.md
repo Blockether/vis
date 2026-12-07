@@ -10,7 +10,7 @@
 | `regex-syntax` | Escape literal glob characters | Shared through `regex-automata` |
 | `vis-testkit` | Replay shared fixtures. Turn checks against contract schemas and fixtures need `native` | None in releases. |
 | `rustix` | Descriptor-relative paths, process group signals, bridge polling and terminal modes (`native`) | `bitflags`, `errno` and `libc` on macOS, optional `linux-raw-sys` on Linux |
-| `fff-search` | Workspace index (`native`): Git ignore rules, watcher, fuzzy names with frecency and `grep` prefilter. Includes `fff-grep` and `fff-query-parser` | Pinned to Blockether’s `blockether/main` at `https://github.com/Blockether/fff`. `default-features = false, features = ["ripgrep"]` uses the ripgrep walker with Git backend off. Adds `notify`, `heed` with LMDB (frecency), `neo_frizbee`, `rayon` and tracing |
+| `fff-search` | Session root index (`native`): Git ignore rules, watcher, fuzzy names with frecency and `grep` prefilter. Includes `fff-grep` and `fff-query-parser` | Pinned to Blockether’s `blockether/main` at `https://github.com/Blockether/fff`. `default-features = false, features = ["ripgrep"]` uses the ripgrep walker with Git backend off. Adds `notify`, `heed` with LMDB (frecency), `neo_frizbee`, `rayon` and tracing |
 | `uds_windows` | Local Windows bridge sockets (`native`) | The worker already uses it on Windows. |
 | `windows-sys` | Windows file, process and terminal APIs (`native`) | Shared Windows API bindings. |
 | `vis-engine` | Turn tool and run ports (`native`) | The gateway already links it. |
@@ -21,4 +21,4 @@
 
 ## Native search
 
-Sessions share one in-process index per workspace and start scans in the background. `grep` prefilters files with the index, then matches lines with its own matcher and uses the existing response format and policy checks. `ls` uses the fork’s stateless `list_directory_with`. FFF is MIT-licensed by Dmitriy Kovalenko and contributors. [Fork changes](https://github.com/Blockether/fff).
+Sessions share one in-process index per session root and start scans in the background. `grep` prefilters files with the index, then matches lines with its own matcher and uses the existing response format and policy checks. `ls` uses the fork’s stateless `list_directory_with`. FFF is MIT-licensed by Dmitriy Kovalenko and contributors. [Fork changes](https://github.com/Blockether/fff).

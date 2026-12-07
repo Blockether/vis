@@ -9,7 +9,7 @@ const MAX_DOTENV_BYTES: u64 = 256 * 1024;
 
 pub(in crate::host::extensions) struct Environment {
     declared: Value,
-    workspace: Option<PathBuf>,
+    root: Option<PathBuf>,
     dotenv: Option<BTreeMap<String, String>>,
 }
 
@@ -29,7 +29,7 @@ impl Environment {
             .take();
         Some(Self {
             declared,
-            workspace: root.map(Path::to_owned),
+            root: root.map(Path::to_owned),
             dotenv: None,
         })
     }
@@ -38,7 +38,7 @@ impl Environment {
         self.dotenv
             .get_or_insert_with(|| {
                 let mut values = BTreeMap::new();
-                if let Some(root) = &self.workspace {
+                if let Some(root) = &self.root {
                     // The primary file also masks a non-empty local value with a blank value.
                     for file in [".env.local", ".env"] {
                         if let Some(text) = read_dotenv(&root.join(file)) {
@@ -159,7 +159,7 @@ LOCAL=local
                 "DECLARED": {"literal": 3}, "MASK": {"dotenv": "MASK"},
                 "VALUE": {"dotenv": "ALIAS"}, "UNSET": {"command": ["not-run"]},
             }),
-            workspace: Some(temp.0.clone()),
+            root: Some(temp.0.clone()),
             dotenv: None,
         };
         assert_eq!(env.resolve("DECLARED").as_deref(), Some("3"));

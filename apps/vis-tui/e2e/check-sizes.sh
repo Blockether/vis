@@ -40,7 +40,7 @@ for name in "$@"; do
       dir="$base/candidate"
       mkdir -p -- "$dir" || exit 1
       rm -f -- "$dir/terminal.raw" || exit 1
-      if ! TUIDIFF_WORKSPACE="${TUIDIFF_WORKSPACE:-$root}" TUIDIFF_GATE_DIR= TUIDIFF_WORLD="$world" TUIDIFF_SCENARIO="$scenario" \
+      if ! TUIDIFF_ROOT="${TUIDIFF_ROOT:-$root}" TUIDIFF_GATE_DIR= TUIDIFF_WORLD="$world" TUIDIFF_SCENARIO="$scenario" \
         TUIDIFF_COLS=${size%x*} TUIDIFF_ROWS=${size#*x} TUIDIFF_RAW_OUTPUT=1 \
         ./e2e/candidate.sh "$mode" "$theme" "$dir" >"$dir.log" 2>&1; then
         printf '%s %s %s: run failed (%s.log)\n' "$name" "$size" "$theme" "$dir"

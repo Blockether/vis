@@ -228,7 +228,7 @@ fn roots(state: &MetricsState, h: &Value) -> Vec<Line> {
             };
             detail.extend([row(""), row(text(root, "path")), hint(caption)]);
         }
-        detail.push(explain("Disk estimates do not add to context usage or imply that the agent loaded the file. Main workspace guidance is listed above."));
+        detail.push(explain("Disk estimates do not add to context usage or imply that the agent loaded the file. Main guidance is listed above."));
     }
     [Line {
         toggle: Some(Toggle::Roots),

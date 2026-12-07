@@ -145,18 +145,18 @@ mod tests {
     }
 
     #[test]
-    fn bash_reads_outside_the_workspace_without_the_jail() {
+    fn bash_reads_outside_the_session_root_without_the_jail() {
         let temp = std::env::temp_dir().join(format!("vis-host-shell-{}", std::process::id()));
-        let (workspace, outside) = (temp.join("project"), temp.join("outside"));
-        for dir in [&workspace, &outside] {
+        let (root_dir, outside) = (temp.join("project"), temp.join("outside"));
+        for dir in [&root_dir, &outside] {
             fs::create_dir_all(dir).unwrap();
         }
-        let workspace = fs::canonicalize(workspace).unwrap();
+        let root_dir = fs::canonicalize(root_dir).unwrap();
         fs::write(outside.join("note.txt"), "outside\n").unwrap();
         let scope = Scope {
             session: "s".into(),
             namespace: Namespace("ns".into()),
-            workspace: workspace.clone(),
+            root: root_dir.clone(),
             scratch: None,
             home: temp.clone(),
         };
@@ -192,7 +192,7 @@ mod tests {
         let mut child = shell
             .launch(
                 &caller,
-                &request(read.clone(), &workspace),
+                &request(read.clone(), &root_dir),
                 File::create(&log).unwrap(),
             )
             .unwrap();
@@ -214,19 +214,19 @@ mod tests {
             return;
         };
         let temp = std::env::temp_dir().join(format!("vis-policy-shell-{}", std::process::id()));
-        let (workspace, outside) = (temp.join("project"), temp.join("outside"));
-        for dir in [&workspace, &outside] {
+        let (root_dir, outside) = (temp.join("project"), temp.join("outside"));
+        for dir in [&root_dir, &outside] {
             fs::create_dir_all(dir).unwrap();
         }
-        let (workspace, outside) = (
-            fs::canonicalize(workspace).unwrap(),
+        let (root_dir, outside) = (
+            fs::canonicalize(root_dir).unwrap(),
             fs::canonicalize(outside).unwrap(),
         );
         let scope = Scope {
             session: "s".into(),
             namespace: Namespace("ns".into()),
-            workspace: workspace.clone(),
-            scratch: Some(workspace.clone()),
+            root: root_dir.clone(),
+            scratch: Some(root_dir.clone()),
             home: temp.clone(),
         };
         let run = |enabled: bool| {
@@ -236,10 +236,10 @@ mod tests {
             }));
             let shell = PolicyShell {
                 jailed: crate::native::JailedShell {
-                    jail: vis_jail_native::Jail::load(Path::new(&resources), &workspace).unwrap(),
+                    jail: vis_jail_native::Jail::load(Path::new(&resources), &root_dir).unwrap(),
                     scope: scope.clone(),
                     authority: authority.clone(),
-                    temp: workspace.clone(),
+                    temp: root_dir.clone(),
                     environment: Box::new(Env),
                     unix_connect: vec![],
                     egress: vis_policy::Egress::Off,
@@ -260,7 +260,7 @@ mod tests {
                 id: "1".into(),
                 command: format!("ls {}", outside.display()),
                 cwd: PathGrant {
-                    path: workspace.to_string_lossy().into_owned(),
+                    path: root_dir.to_string_lossy().into_owned(),
                     display: String::new(),
                 },
                 env: Map::new(),
@@ -269,7 +269,7 @@ mod tests {
                 timeout_ms: None,
                 timeout_secs: None,
             };
-            let log = workspace.join(format!("log-{enabled}"));
+            let log = root_dir.join(format!("log-{enabled}"));
             let mut child = shell
                 .launch(&caller, &request, File::create(&log).unwrap())
                 .unwrap();

@@ -661,10 +661,8 @@ impl<P: Policy> Driver<'_, P> {
         let mut request = self.plan.base.as_ref().clone();
         request.stream = true;
         if request.cache_key.is_none() {
-            request.cache_key = crate::cache::workspace_key(
-                self.plan.root.as_deref(),
-                self.plan.leader_id.as_deref(),
-            );
+            request.cache_key =
+                crate::cache::root_key(self.plan.root.as_deref(), self.plan.leader_id.as_deref());
         }
         let ledger = self.ports.policy.folds();
         push_current(

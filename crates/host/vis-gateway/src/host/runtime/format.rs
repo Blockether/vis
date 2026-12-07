@@ -37,7 +37,7 @@ async fn start(
     let version = descriptor.protocol_version;
     let peer = PackageRuntime::new(
         package,
-        scope.workspace,
+        scope.root,
         scratch,
         launcher,
         Arc::new(NoCalls),

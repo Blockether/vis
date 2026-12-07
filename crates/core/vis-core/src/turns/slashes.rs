@@ -1,4 +1,4 @@
-//! Workspace commands of the turn host.
+//! Host commands of the turn host.
 
 use crate::{
     ApiError, Gateway,
@@ -71,7 +71,7 @@ pub async fn catalog(
             commands.push(json!({"name":name,"doc":doc}));
         }
     }
-    if g.services().turns.workspace_commands() {
+    if g.services().turns.host_commands() {
         commands.extend([
             json!({"name":"/cd", "doc":"Show or change the session's filesystem root (the directory vis works in)."}),
             json!({"name":"/goal", "saveable":true,"doc":"Set an explicit goal with an optional iteration budget, or pause, resume, cancel or forget it. --clear forgets the goal."}),

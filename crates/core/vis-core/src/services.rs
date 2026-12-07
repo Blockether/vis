@@ -506,7 +506,7 @@ pub trait FileHost {
         Box::pin(async { Err(files_unavailable()) })
     }
 
-    /// Start the file index of the session workspace in the background.
+    /// Start the file index of the session root in the background.
     /// Never fail and never delay the caller.
     fn prewarm(&self, _session: String) -> LocalBoxFuture<'_, ()> {
         Box::pin(async {})

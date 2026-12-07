@@ -56,8 +56,8 @@ def chat(body, attempts):
     return {"content": "The guest attachment check passed."}, "stop"
 
 
-def run(host, workspace):
-    sid = host.send("/v1/sessions", {"channel": "tui", "root": str(workspace),
+def run(host, project_dir):
+    sid = host.send("/v1/sessions", {"channel": "tui", "root": str(project_dir),
                                      "runtime_id": "python"}, timeout=30)["id"]
     turns = f"/v1/sessions/{sid}/turns"
     tid = host.send(turns, {"request": PROMPT, "idempotency_key": "guest-attachments"})["turn_id"]
@@ -98,9 +98,9 @@ def main():
     with tempfile.TemporaryDirectory(prefix="vg-attachments-") as temp, LIVE["provider"](
             chat=lambda body: chat(body, attempts)) as port:
         root = Path(temp)
-        workspace = root / "workspace"
-        workspace.mkdir()
-        (workspace / "note.txt").write_text(FIRST)
+        project_dir = root / "project"
+        project_dir.mkdir()
+        (project_dir / "note.txt").write_text(FIRST)
         args.config = f"""providers:
   - id: script
     base_url: http://127.0.0.1:{port}/v1
@@ -115,7 +115,7 @@ def main():
         shutil.copytree(args.runtime_package, dest, symlinks=True)
         env = {"VIS_GATEWAY_RESOURCES": str(args.resources)}
         with LIVE["gateway"](args, state, root / "user", reuse=True, extra_env=env) as host:
-            run(host, workspace)
+            run(host, project_dir)
     print("The confined guest read pending and committed attachments with the same filename.")
 
 

@@ -34,13 +34,13 @@ def seed_offline_turn(db: Path, sid: str) -> str:
         conn.execute("insert into session_turn_state (id, session_turn_soul_id, version, status, created_at) values (?, ?, 0, 'done', ?)", (str(uuid.uuid4()), turn, now))
     return turn
 
-def check(client: Client, workspace: Path, db: Path | None, transport: str) -> None:
+def check(client: Client, project_dir: Path, db: Path | None, transport: str) -> None:
     with client:
         if db is None:
             # Read the file location for the fixture only; all SDK operations are public.
             db = Path(client._backend._engine._home.name) / 'sessions.sqlite'
         assert Session.list(include_empty=True)['sessions'] == []
-        session = Session.create(root=str(workspace), title=f'{transport} smoke')
+        session = Session.create(root=str(project_dir), title=f'{transport} smoke')
         assert [s.id for s in Session.list(include_empty=True)['sessions']] == [session.id]
         tid = seed_offline_turn(db, session.id)
         fork = session.fork(through_turn_id=tid)
@@ -48,8 +48,8 @@ def check(client: Client, workspace: Path, db: Path | None, transport: str) -> N
         data = fork.export()
         manifest = Session.snapshot_manifest(data)
         assert manifest['root_session_id'] == fork.id and manifest['counts']['turns'] == 1, manifest
-        restored = Session.restore(data, root=str(workspace), key='offline-smoke')
-        assert Session.restore(data, root=str(workspace), key='offline-smoke').id == restored.id
+        restored = Session.restore(data, root=str(project_dir), key='offline-smoke')
+        assert Session.restore(data, root=str(project_dir), key='offline-smoke').id == restored.id
         for row in (restored, fork, session):
             row.delete()
         assert Session.list(include_empty=True)['sessions'] == []
@@ -57,8 +57,8 @@ def check(client: Client, workspace: Path, db: Path | None, transport: str) -> N
 
 with tempfile.TemporaryDirectory(prefix='vg6-rest-sdk-') as folder:
     root = Path(folder)
-    workspace = root / 'workspace'
-    workspace.mkdir()
+    project_dir = root / 'project'
+    project_dir.mkdir()
     os.environ.update(HOME=str(root), VIS_HOME=str(root / 'vis'), TMPDIR=str(root), VIS_NO_AUTO_INSTALL='1')
     tempfile.tempdir = str(root)
     for key in ('VIS_DB_PATH','VIS_RUNTIME_DIR','VIS_GATEWAY_URL','VIS_GATEWAY_TOKEN'):
@@ -74,7 +74,7 @@ with tempfile.TemporaryDirectory(prefix='vg6-rest-sdk-') as folder:
         assert fixture_port not in (port, 7890)
         os.environ['VIS_TEST_PROVIDER_PORT'] = str(fixture_port)
     url = f'http://127.0.0.1:{port}'
-    proc = subprocess.Popen([BIN, 'gateway', 'start', '--host', '127.0.0.1', '--port', str(port), '--db', db], cwd=workspace, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    proc = subprocess.Popen([BIN, 'gateway', 'start', '--host', '127.0.0.1', '--port', str(port), '--db', db], cwd=project_dir, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     try:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         for _ in range(120):
@@ -88,7 +88,7 @@ with tempfile.TemporaryDirectory(prefix='vg6-rest-sdk-') as folder:
         else:
             raise AssertionError('gateway never became ready')
         token = (root / 'vis' / 'gateway.token').read_text().strip()
-        check(Client.gateway(url, name='offline-smoke', token=token, timeout=5), workspace, db, 'HTTP')
+        check(Client.gateway(url, name='offline-smoke', token=token, timeout=5), project_dir, db, 'HTTP')
     finally:
         if proc.poll() is None:
             proc.terminate()
@@ -99,4 +99,4 @@ with tempfile.TemporaryDirectory(prefix='vg6-rest-sdk-') as folder:
             proc.wait(timeout=4)
         if proc.returncode not in (0,-15):
             print(proc.stderr.read().decode(errors='replace'))
-    check(Client.stdio(executable=BIN, root=workspace, name='offline-smoke', startup_timeout=8, timeout=5), workspace, None, 'stdio')
+    check(Client.stdio(executable=BIN, root=project_dir, name='offline-smoke', startup_timeout=8, timeout=5), project_dir, None, 'stdio')

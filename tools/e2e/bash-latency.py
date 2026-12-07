@@ -77,10 +77,10 @@ def turn(host, sid, request):
     return forms[0]
 
 
-def check(host, workspace):
+def check(host, project_dir):
     sid = host.send(
         "/v1/sessions",
-        {"channel": "tui", "root": str(workspace), "runtime_id": host.runtime_id},
+        {"channel": "tui", "root": str(project_dir), "runtime_id": host.runtime_id},
         timeout=75,
     )["id"]
     # Start the worker and the first shell. Only warm calls count.
@@ -104,10 +104,10 @@ def check(host, workspace):
         )
 
 
-def check_run(host, workspace):
+def check_run(host, project_dir):
     """A block run without a turn uses the kept worker: the same process."""
     sid = host.send(
-        "/v1/sessions", {"root": str(workspace), "runtime_id": host.runtime_id}
+        "/v1/sessions", {"root": str(project_dir), "runtime_id": host.runtime_id}
     )["id"]
     run = f"/v1/sessions/{sid}/run"
     pids, times = [], []
@@ -159,12 +159,12 @@ jail:
   enabled: {jail}
 """
             root = Path(temp).resolve() / f"jail-{jail}"
-            workspace = root / "workspace"
-            workspace.mkdir(parents=True)
+            project_dir = root / "project"
+            project_dir.mkdir(parents=True)
             print(f"jail.enabled: {jail}")
             with LIVE["gateway"](args, root / "state", root / "user") as host:
-                check(host, workspace)
-                check_run(host, workspace)
+                check(host, project_dir)
+                check_run(host, project_dir)
     print(f"A warm bash tool call gave its result in under {LIMIT_MS} ms.")
 
 

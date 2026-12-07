@@ -31,14 +31,14 @@ def main():
         args.resources = args.resources.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="vg-files-") as temp, PROVIDER.provider() as port:
         root = Path(temp).resolve()
-        workspace = root / "workspace"
-        workspace.mkdir()
-        (workspace / "notes.txt").write_text("First line.\nSecond line.\n")
-        (workspace / "sample.wav").write_bytes(MEDIA)
-        (workspace / "blocked.txt").write_text("Project deny rule.")
+        project_dir = root / "project"
+        project_dir.mkdir()
+        (project_dir / "notes.txt").write_text("First line.\nSecond line.\n")
+        (project_dir / "sample.wav").write_bytes(MEDIA)
+        (project_dir / "blocked.txt").write_text("Project deny rule.")
         outside = root / "outside.txt"
-        outside.write_text("Not in the workspace.")
-        (workspace / "link.txt").symlink_to(outside)
+        outside.write_text("Not in the project.")
+        (project_dir / "link.txt").symlink_to(outside)
         marker = root / "editor-path"
         editor = root / "editor"
         editor.write_text(f"#!/bin/sh\nprintf '%s' \"$1\" > '{marker}'\n")
@@ -52,8 +52,8 @@ def main():
       - name: script-chat
 """
         with LIVE["gateway"](args, root / "state", root / "user", extra_env={"VIS_FILE_EDITOR": str(editor)}) as host:
-            run_fixture(host, workspace, outside, marker)
-            writes(host, workspace, outside)
+            run_fixture(host, project_dir, outside, marker)
+            writes(host, project_dir, outside)
     print("File picker, SDK writes and live session read grants passed.")
 
 
@@ -61,14 +61,14 @@ def denial(*files):
     return f"jail:\n  filesystem:\n    deny_read: {json.dumps(files)}\n"
 
 
-def run_fixture(host, workspace, outside, marker):
-    sid = host.send("/v1/sessions", {"channel": "tui", "root": str(workspace), "runtime_id": "python"})["id"]
+def run_fixture(host, project_dir, outside, marker):
+    sid = host.send("/v1/sessions", {"channel": "tui", "root": str(project_dir), "runtime_id": "python"})["id"]
     base = f"/v1/sessions/{sid}"
     preview = base + "/fs/file?path="
     opener = base + "/fs/actions/open"
     text = host.send(preview + "notes.txt")
     assert text["kind"] == "text" and text["lines"] == ["First line.", "Second line."], text
-    assert text["path"] == str(workspace / "notes.txt"), text
+    assert text["path"] == str(project_dir / "notes.txt"), text
     missing = request(host, "GET", preview + "missing.txt", expected=404)
     assert missing["error"]["type"] == "not-a-file", missing
     suggested = host.send(base + "/suggest?q=.txt")
@@ -104,37 +104,37 @@ def run_fixture(host, workspace, outside, marker):
         raise AssertionError("A revoked read returned content.")
 
 
-def writes(host, workspace, outside):
+def writes(host, project_dir, outside):
     picker = "/v1/fs"
     maker = picker + "/actions/mkdir"
-    target = workspace / "Project"
-    create = {"path": str(workspace), "name": " Project "}
+    target = project_dir / "Project"
+    create = {"path": str(project_dir), "name": " Project "}
     for _ in range(2):
         assert request(host, "POST", maker, create, expected=201) == {
             "path": str(target), "name": "Project", "entry_count": 0, "is_repo": False,
         }
-    dirs = host.send(picker + "?path=" + urllib.parse.quote(str(workspace), safe=""))
-    assert dirs["path"] == str(workspace) and [row["name"] for row in dirs["entries"]] == ["Project"], dirs
-    request(host, "POST", maker, {"path": str(workspace), "name": "../other"}, expected=400)
-    assert not (workspace.parent / "other").exists()
-    alias = workspace / "Project alias"
+    dirs = host.send(picker + "?path=" + urllib.parse.quote(str(project_dir), safe=""))
+    assert dirs["path"] == str(project_dir) and [row["name"] for row in dirs["entries"]] == ["Project"], dirs
+    request(host, "POST", maker, {"path": str(project_dir), "name": "../other"}, expected=400)
+    assert not (project_dir.parent / "other").exists()
+    alias = project_dir / "Project alias"
     alias.symlink_to(target, target_is_directory=True)
-    blocked_alias = workspace / "State alias"
+    blocked_alias = project_dir / "State alias"
     blocked_alias.symlink_to(host.home, target_is_directory=True)
 
     def list_at(path):
         return picker + "?path=" + urllib.parse.quote(str(path), safe="")
 
-    assert [row["name"] for row in host.send(list_at(workspace))["entries"]] == ["Project", "Project alias"]
+    assert [row["name"] for row in host.send(list_at(project_dir))["entries"]] == ["Project", "Project alias"]
     browse_alias = host.send(list_at(alias))
-    assert browse_alias["path"] == str(alias) and browse_alias["parent"] == str(workspace)
-    assert request(host, "POST", maker, {"path": str(workspace), "name": alias.name}, expected=201)["path"] == str(alias)
+    assert browse_alias["path"] == str(alias) and browse_alias["parent"] == str(project_dir)
+    assert request(host, "POST", maker, {"path": str(project_dir), "name": alias.name}, expected=201)["path"] == str(alias)
     made = request(host, "POST", maker, {"path": str(alias), "name": "Through link"}, expected=201)
     assert made["path"] == str(alias / "Through link") and (target / "Through link").is_dir()
     request(host, "GET", list_at(blocked_alias), expected=403)
     request(host, "POST", maker, {"path": str(blocked_alias), "name": "Blocked"}, expected=403)
     assert not (host.home / "Blocked").exists()
-    sid = host.send("/v1/sessions", {"channel": "tui", "root": str(workspace), "runtime_id": "python"})["id"]
+    sid = host.send("/v1/sessions", {"channel": "tui", "root": str(project_dir), "runtime_id": "python"})["id"]
     routes = f"/v1/sessions/{sid}/fs/actions/"
     lease = host.send("/v1/clients", {"kind": "python-sdk", "name": "file-test"})["client_id"]
     write = {"path": "Project/data", "data": "a\n"}
@@ -151,8 +151,8 @@ def writes(host, workspace, outside):
     assert host.send(routes + "mkdir", {"path": "Project/Nested"}, lease=lease) == {"value": False}
     for path in ("../outside.txt", "link.txt", "blocked.txt"):
         request(host, "POST", routes + "write", {**write, "path": path}, lease=lease, expected=403)
-    assert outside.read_text() == "Not in the workspace."
-    assert (workspace / "blocked.txt").read_text() == "Project deny rule."
+    assert outside.read_text() == "Not in the project."
+    assert (project_dir / "blocked.txt").read_text() == "Project deny rule."
 
 
 def require_denied(body):

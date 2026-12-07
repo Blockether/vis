@@ -175,7 +175,7 @@ def main():
             return {"content": "The later turn ran."}, "stop"
         if step not in offered:
             system = [message.get("content") for message in messages if message.get("role") == "system"]
-            expected = "Use the scoped prompt for workspace." if args.dynamic_prompt else prompt
+            expected = "Use the scoped prompt for project." if args.dynamic_prompt else prompt
             assert any(";; -- EXTENSION fixture-services --" in json.dumps(text)
                        and expected in json.dumps(text)
                        and (args.dynamic_prompt or "Keep the instructions from the worker binding." in json.dumps(text))
@@ -209,10 +209,10 @@ def main():
         is_tools_supported: true
 """
         root = Path(temp).resolve()
-        state, user, workspace = (root / s for s in ("state", "user", "workspace"))
-        workspace.mkdir()
-        (workspace / "notes.txt").write_text("Read the notes.")
-        (workspace / "vis.yml").write_text("toggles:\n  fixture_service_mode: project mode\n")
+        state, user, project_dir = (root / s for s in ("state", "user", "project"))
+        project_dir.mkdir()
+        (project_dir / "notes.txt").write_text("Read the notes.")
+        (project_dir / "vis.yml").write_text("toggles:\n  fixture_service_mode: project mode\n")
         installed = state / "runtimes" / runtime["id"] / runtime["version"]
         shutil.copytree(args.runtime, installed)
         options = dict(reuse=True, extra_env={"VIS_GATEWAY_RESOURCES": str(args.resources)})
@@ -281,7 +281,7 @@ ext = vis.Extension(prompt=prompt)"""))
         with live["gateway"](args, state, user, **options) as host:
             def cli(*command, code=0):
                 result = subprocess.run([args.binary, "--runtime", runtime["id"], "extension", *command],
-                                        cwd=workspace, env=host.env, capture_output=True, text=True, timeout=70)
+                                        cwd=project_dir, env=host.env, capture_output=True, text=True, timeout=70)
                 assert result.returncode == code, (command, result.returncode, result.stderr, result.stdout)
                 return result.stderr if code else result.stdout
 
@@ -294,7 +294,7 @@ ext = vis.Extension(prompt=prompt)"""))
                 options_install = (str(package), "--trust", "--project", "--subdirectory", "fixture-services", "--sha256")
                 error = cli("install", *options_install, "0" * 64, code=2)
                 assert "does not match the reviewed SHA-256 digest" in error, error
-                store = workspace / ".vis" / "extensions"
+                store = project_dir / ".vis" / "extensions"
                 assert not store.exists(), store
                 assert f"Installed {name}@{version} (archive)" in cli("install", *options_install, digest)
                 receipt = store / ".runtimes" / runtime["id"] / name / version / "receipt.json"
@@ -302,7 +302,7 @@ ext = vis.Extension(prompt=prompt)"""))
                 marker = receipt.parent.parent / ".disabled"
                 marker.touch()
                 assert f"project  {name}  {version}  disabled" in cli("list")
-                blocked = host.send("/v1/sessions", {"channel": "tui", "root": str(workspace), "runtime_id": runtime["id"]}, timeout=70)["id"]
+                blocked = host.send("/v1/sessions", {"channel": "tui", "root": str(project_dir), "runtime_id": runtime["id"]}, timeout=70)["id"]
                 report = host.send("/v1/extensions/reload", {"scope": "session", "target_id": blocked}, timeout=70)
                 assert report["loaded"] == 0, report
                 marker.unlink()
@@ -310,7 +310,7 @@ ext = vis.Extension(prompt=prompt)"""))
                 cli("install", str(source), "--trust", "--project")
             if args.nested:
                 cli("install", str(peer), "--trust", "--project")
-            sid = host.send("/v1/sessions", {"channel": "tui", "root": str(workspace), "runtime_id": runtime["id"]}, timeout=70)["id"]
+            sid = host.send("/v1/sessions", {"channel": "tui", "root": str(project_dir), "runtime_id": runtime["id"]}, timeout=70)["id"]
             host.send("/v1/settings", {"scope": "session", "target_id": sid,
                 "id": "subagents", "action": "value", "value": False}, timeout=70)
             if args.nested:
@@ -321,7 +321,7 @@ ext = vis.Extension(prompt=prompt)"""))
                        "Provider seen by the extension: script")), trace
             pid = re.search(r'pid\\"\s*:\s*(\d+)', proof)
             assert pid, trace
-            (workspace / "vis.yml").write_text("toggles:\n  fixture_service_mode: refreshed mode\n")
+            (project_dir / "vis.yml").write_text("toggles:\n  fixture_service_mode: refreshed mode\n")
             _, trace = turn(host, sid, "reread", "refreshed mode")
             assert pid[0] in json.dumps(trace), trace
             views = host.send(f"/v1/sessions/{sid}/views/live")

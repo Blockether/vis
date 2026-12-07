@@ -108,7 +108,7 @@ class LiveAcceptance(unittest.TestCase):
         class Args:
             config = None
 
-        def probe(_host, _workspace, provider, model, prompts):
+        def probe(_host, _project_dir, provider, model, prompts):
             self.assertEqual((provider, model), ("openai", "test-model"))
             self.assertEqual([row[0] for row in prompts], ["text", "tool"])
             if fails:

@@ -173,7 +173,7 @@ mod tests {
             observe_cache(&mut samples, &call, &route, &usage, 3),
             (4, "rewrite")
         );
-        call.request_mut().cache_key = Some("new workspace".into());
+        call.request_mut().cache_key = Some("new root".into());
         assert_eq!(
             observe_cache(&mut samples, &call, &route, &usage, 4),
             (4, "cache-context-changed")

@@ -150,7 +150,7 @@ mod native {
 
     struct Entry {
         actor: ShellActor,
-        workspace: PathBuf,
+        root: PathBuf,
         authority: Arc<LivePolicy>,
         scratch: PathBuf,
     }
@@ -403,7 +403,7 @@ mod native {
             404 => error.public("No such session."),
             _ => error,
         })?;
-        let workspace = grant.scope.workspace.clone();
+        let root_dir = grant.scope.root.clone();
         let current = gateway
             .services()
             .store
@@ -419,12 +419,12 @@ mod native {
         };
         if !current
             .and_then(|facts| facts.root)
-            .is_some_and(|root| Path::new(&root) == workspace)
+            .is_some_and(|root| Path::new(&root) == root_dir)
         {
             return Err(confinement());
         }
         let existing = host.shells.0.borrow().get(&key).cloned();
-        let entry = if let Some(entry) = existing.filter(|entry| entry.workspace == workspace) {
+        let entry = if let Some(entry) = existing.filter(|entry| entry.root == root_dir) {
             *entry
                 .authority
                 .0
@@ -501,7 +501,7 @@ mod native {
             .map_err(|_| unavailable())?;
             let entry = Rc::new(Entry {
                 actor,
-                workspace,
+                root: root_dir,
                 authority,
                 scratch: scratch.clone(),
             });
