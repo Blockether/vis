@@ -89,7 +89,7 @@ jobs:
       - name: Stage the runtime packages, jail and vocabulary
         # The Rust cache can restore part of an earlier stage. Stage again from the start.
         run: |
-          rm -rf target/golden-runtime
+          rm -rf target/golden-runtime target/golden-packages
           bin/golden stage
       - name: Build vis-micro and the golden tool
         run: |
