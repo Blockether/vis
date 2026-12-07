@@ -2,8 +2,108 @@
 
 All notable changes to Vis are in this file.
 
-## Unreleased
+## 1.0.0
 
-- One Rust workspace holds the gateway, the terminal client and their tools.
-- Two editions: `vis-micro` (no local inference) and `vis` (local decision models, ASR and TTS).
-- Release archives for macOS, Linux and Windows, for each edition, and for the terminal client.
+### Highlights
+
+- This is the first Rust release of Vis. One Cargo workspace holds the gateway, the terminal
+  client, and their tools. <!-- a02366861 5621d4f0b -->
+- Choose `vis-micro` for an edition without local inference. The full `vis` edition includes
+  local decision models, speech recognition, and speech synthesis. <!-- a02366861 14bc16dad af1e99b6e -->
+- Gateway and terminal client archives cover Apple silicon Macs, Linux, and Windows.
+  Windows on Arm has a native `vis-micro` bundle. <!-- a02366861 b764446ed d18165ba4 -->
+- Release bundles include the manual. Use `apropos` to find guides and skills, and `doc` to
+  read them. <!-- bf649dbc7 -->
+
+### Gateway
+
+- Protocol 24 uses one attach stream for snapshots and ordered live updates. The terminal
+  client and Companion use the same protocol. <!-- d09ec628a -->
+- The gateway groups turn steps so both clients use the same groups for compact views.
+  <!-- d2f53f5fa 74cf9c198 d279c32a0 -->
+- Session creation and opening use the store. A background Git check updates the branch and
+  change counts. <!-- 275e5f5ba 8752df6ac -->
+- `grep` and the `@` file picker use a shared file index for each root and set of search
+  settings. The picker ranks files by how recently and how often you use them. <!-- da40dd642 3901c0ba5 -->
+- By default, a turn stops when the same tool call fails three times with the same error.
+  Set limits for repeated failures, iterations, and tokens in `turn_limits`. <!-- fbc3d069c -->
+- Use `view=logs` to read a session's Bash and routing logs. The gateway removes the session
+  logs when you delete the session. <!-- 9ece35469 9b4cc3d14 -->
+- Set extra filesystem roots in `filesystem.roots`. The gateway reads the old key and gives
+  a notice to rename it. <!-- 9cd293801 -->
+- Use `vis-agent completion` or `vis completion` for Bash, Zsh, Fish, or PowerShell.
+  <!-- cbe90b340 -->
+
+### Terminal client
+
+- The Rust client connects to the gateway over HTTP and receives updates through server-sent
+  events. It restores saved session state when you attach again. <!-- 92bb433cc e913ccc29 a26f573a7 -->
+- Use the queue tray to send, edit, or remove queued messages. Select **Continue queue** to
+  resume a paused queue. <!-- 158780986 622f40d21 -->
+- Open provider and MCP server commands in **Settings**. The MCP editor keeps the saved
+  environment values and headers that you leave in place. <!-- 81ba51646 f7196269e -->
+- Read live views and Mermaid diagrams in the terminal. Open pictures from the transcript
+  in the session gallery. <!-- 161e1a458 563562bbf 93bdcbf6f 10c7aa1da -->
+- The client attaches PNG images when iTerm2 pastes them as Base64 or as temporary file
+  paths. <!-- a5fb438a3 a95c04e31 -->
+- The footer shows the Git state of the session. <!-- 3706bf133 -->
+- The client starts in a native Windows console. <!-- 21d13c396 -->
+
+### Companion
+
+- The gateway serves the Companion web app at `/`. <!-- f6c6bdc15 -->
+- The session header shows the Git branch and change counts. <!-- 706382f03 -->
+- Edit one MCP environment value or header and keep the other saved values. The form masks
+  saved values. <!-- 29fc0edcd -->
+- The project menu has commands to create a group and show archived groups.
+  Companion shows **Groups** when the project has groups or the archive is open. <!-- 62f5dd7e4 -->
+
+### Extensions
+
+- The gateway runs hooks from installed packages before and after `py3` blocks. A before hook
+  can stop the block. The gateway can return the result before an asynchronous after hook ends.
+  <!-- e1feed0a1 -->
+- A package keeps its approval after a runtime version change if its files, grants, and
+  programs stay the same. Sync replaces old package layouts. <!-- ad6632979 3d396b4ce -->
+- Install an extension from a GitHub subfolder by its catalog ID. You can specify
+  `--version` or `--revision`. <!-- 574c4f3b9 -->
+- Call grouped tools by their declared names, such as `py.format_code`. <!-- 88e0213b8 e0b69d0ad -->
+- Use `/skill:<name>` for a project or package skill. Use **Settings** to turn skills on or
+  off for the current scope. <!-- d8e201fae -->
+
+### Runtimes and jail
+
+- Vis ships the default Python runtime on Windows x64 and Arm64. The native session host
+  runs on both architectures. <!-- 2aebf7f79 04dfaba5a -->
+- A saved session can use a newer installed runtime package after review if the package
+  keeps the same state format. <!-- 091f817d4 -->
+- `bash()` waits for the command to exit and gives the result. Set `background=True` to get
+  a running handle. <!-- f1b8b152c -->
+- Set `jail.enabled` to `true` to turn on the jail for workers and Bash. On macOS and Linux,
+  jailed Bash applies the configured network, keychain, and inbound port rules. <!-- 6e70d281b fedfd7970 -->
+- The gateway and `vis-agent doctor` report when AppArmor blocks the Linux jail from
+  creating a user namespace. <!-- 7495354cf -->
+
+### Removed
+
+- Browser edition of the gateway. <!-- f6c6bdc15 -->
+- Recorded golden HTTP replay suite and SDK recording comparator. <!-- 16432086f -->
+- Example projects under `examples/`. <!-- b726dda1e -->
+- Divergence list and compatibility reports, tools, and checks for the old gateway.
+  <!-- 6b59ef9dc 133db4e37 -->
+- Intel macOS builds and installer support. <!-- d18165ba4 -->
+
+### Performance
+
+- On macOS, a jailed start takes about 10 ms with `vis-jail` 0.2.2. A warm jailed Bash call
+  takes 30 to 60 ms, down from 115 to 190 ms. <!-- e84b1e8e0 -->
+- With compiled Python modules in the package, the worker handshake drops from 330 ms to
+  about 130 ms. <!-- f1b8b152c -->
+- Vis starts the session worker while the model replies. In a check with a 2 s model reply,
+  the first tool call drops from 791 ms to 8 ms. <!-- ec2260756 -->
+- `vis-micro` reuses the verified package digest. In a local benchmark, median session
+  creation time drops from 210 ms to 1.5 ms. <!-- 53e2ef4bc -->
+- With 10,000 sessions, the median time to list 50 sessions drops from 87.9 s to 0.24 s in a
+  local `vis-micro` benchmark. <!-- 0954a2ccd -->
+- On the test Mac with two jobs, five Rust suites take 16.8 s in total, down from 41.5 s.
+  The tests reuse compiled schema validators. <!-- 6bbd6a5f9 -->
