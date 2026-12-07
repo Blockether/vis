@@ -425,7 +425,7 @@ pub(crate) fn ls(
     } else {
         json!(cursors.first())
     };
-    let mut next_opts = opts.clone();
+    let mut next_opts = opts;
     next_opts.remove("max_pages");
     let all = Replay::new("ls", vec![paths.clone()], next_opts.clone());
     let active: Vec<_> = specs

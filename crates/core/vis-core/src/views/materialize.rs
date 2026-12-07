@@ -53,7 +53,7 @@ pub(crate) fn term(name: &str, value: &str) -> bool {
 
 pub(crate) fn invalid(kind: &'static str, text: impl Into<String>) -> ApiError {
     let text = text.into();
-    ApiError::new(400, kind, &text).public(text.clone())
+    ApiError::new(400, kind, &text).public(text)
 }
 
 pub(crate) fn invalid_view(text: impl Into<String>) -> ApiError {

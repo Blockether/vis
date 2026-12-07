@@ -69,7 +69,7 @@ pub(super) async fn save(
         let changes = changes(&before);
         match store.settings_write(owner.clone(), before, changes).await {
             Ok(_) => return Ok(()),
-            Err(StoreError::Conflict) => continue,
+            Err(StoreError::Conflict) => {}
             Err(error) => return Err(error.into()),
         }
     }

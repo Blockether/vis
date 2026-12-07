@@ -1,6 +1,7 @@
 //! Statements shared by the native SQLite store and the browser host.
 
-pub const GENERATION: i64 = 27;
+/// The generation of the vendored `schema.sql`. The browser store uses it as it is.
+pub(crate) const GENERATION: i64 = 27;
 #[cfg(target_arch = "wasm32")]
 pub const SCHEMA: &str = include_str!("../../../../contract/engine/resources/db/sqlite/schema.sql");
 pub const CHAIN: &str = "WITH RECURSIVE chain(id,parent_state_id,depth) AS (

@@ -271,9 +271,6 @@ impl<State> WindowsJail<State> {
     pub fn work_directory(&self) -> PathBuf {
         self.inner.directory.join("work")
     }
-    pub fn temporary_directory(&self) -> PathBuf {
-        self.inner.directory.join("tmp")
-    }
 
     /// Terminate and reap descendants, close streams and remove the private
     /// profile. Leave app, work and tmp on disk for the host to inspect.

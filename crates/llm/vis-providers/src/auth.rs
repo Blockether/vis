@@ -1,5 +1,5 @@
 //! Pure credential adapters. The host owns consent, callbacks, time, and private storage.
-use crate::ports::{EntropyPort, Headers, HttpRequest, LocalFuture, Method, PortError};
+use crate::ports::{EntropyPort, Headers, HttpRequest, Method, PortError};
 use base64::{
     Engine as _,
     engine::general_purpose::{URL_SAFE, URL_SAFE_NO_PAD},
@@ -91,14 +91,6 @@ impl<V: Serialize> Serialize for OrderedObject<V> {
     fn serialize<S: serde::Serializer>(&self, output: S) -> Result<S::Ok, S::Error> {
         output.collect_map(self.0.iter().map(|(key, value)| (key, value)))
     }
-}
-
-/// The host restricts file permissions and serializes changes to each file.
-/// Never put these bytes in an event or status response.
-pub trait TokenStore {
-    fn read(&self, file: &'static str) -> LocalFuture<'_, Result<Option<Vec<u8>>, PortError>>;
-    fn write(&self, file: &'static str, bytes: Vec<u8>) -> LocalFuture<'_, Result<(), PortError>>;
-    fn remove(&self, file: &'static str) -> LocalFuture<'_, Result<(), PortError>>;
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

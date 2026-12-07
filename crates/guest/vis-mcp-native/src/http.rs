@@ -310,19 +310,7 @@ impl HttpRpc {
             if self.expired.get() {
                 return Err(fault(503, "mcp/unavailable", "MCP connection closed."));
             }
-            let params = if self.stateless() {
-                stateless::annotate(params)?
-            } else {
-                params
-            };
-            let id = self.id.get().saturating_add(1);
-            self.id.set(id);
-            let id = answer.then_some(id);
-            let frame = if let Some(id) = id {
-                rpc::request(id, method, params)
-            } else {
-                rpc::notification(method, params)
-            };
+            let (id, frame) = crate::frame(&self.id, self.stateless(), method, params, answer)?;
             let work = async {
                 let inbox = input.map(|_| {
                     let inbox = Rc::new(input::Inbox::default());

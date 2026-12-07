@@ -52,8 +52,9 @@ bin/release
 ```
 
 Without a target, the command selects the host Rust target. The command uses
-the Cargo lockfile and separate stripped builds of
-`vis-micro` and `vis` (`full`). It writes two assets and `SHA256SUMS` to
+the Cargo lockfile and separate stripped builds of the `vis-agent` binary for
+`vis-micro` and `vis` (`full`). It writes two archives, the bootstrap binary
+`vis-agent-<target>` (`.exe` on Windows) and `SHA256SUMS` to
 `target/release-artifacts/<target>/`. Use `--output` to select a different output
 folder, or `--version` to select a numeric version instead of the workspace
 version. The packer verifies both staged archives before it moves them into the
@@ -130,6 +131,7 @@ night and on manual CI dispatch. Push and pull request run the small check.
 ```text
 vis-agent-native                  # vis-agent-native.exe in a Windows ZIP
 vis-agent-native.build            # <version> <full commit> <track> <UTC ISO instant>
+vis-tui                           # terminal client (apps/vis-tui); vis-tui.exe on Windows
 LICENSE
 manifest.json                    # target, edition, source commit, runtime pins, file digests
 runtimes/<id>/<version>/         # packages built from the runtime lock
@@ -158,47 +160,94 @@ own pins; `SHA256SUMS` protects the delivery of the archives.
 characters of the Git commit. The stamp uses the full commit and the
 `release` track for a stable version, `beta` for a pre-release.
 
-## Install with `install.sh`
+## Install with vis-agent
 
-On macOS or Linux, use Python 3.11 or later. Give `install.sh` a local archive
-with its `SHA256SUMS`, or an HTTPS release URL and its trusted checksum file.
-`--sha256` (or `VIS_AGENT_SHA256`) supplies the trusted archive digest directly.
-For a private release, download the approved archive and checksum through your
-own authenticated client, then install from the local files. The script does
-not read a credential store.
+The `vis-agent` binary is the engine, the installer and the updater in one
+file. The crate is `crates/host/vis-agent`. `bin/release` builds it once for
+each edition: `vis-micro`, and `vis` with the `full` feature. The archive keeps
+the name `vis-agent-native`. On macOS, Linux and Windows, install the newest
+stable release with a short script. The script downloads
+`vis-agent-<target>` (the `vis-micro` binary), checks it against the
+`SHA256SUMS` of the release, and then runs `vis-agent install`:
 
 ```sh
-VIS_HOME="$test_home" ./install.sh "$archive" --install-dir "$test_prefix" \
-  --launcher "$launcher" --tui "$tui"
+curl -fsSL https://raw.githubusercontent.com/Blockether/vis/main/install.sh | sh
 ```
 
-`--install-dir` and `VIS_INSTALL_DIR` default to `$HOME/.local/bin`.
-Without an archive argument, `--version` (or `VIS_AGENT_VERSION`) selects the
-release tag in `VIS_REPO_SLUG` (default `Blockether/vis-gateway`), and
-`--edition vis-micro|vis` selects the edition. Only `--track release` is
-supported. The installer does not change `install/track`. Supply a verified `vis-agent`
-launcher (and, for managed TUI use, `vis-tui` and its matching adjacent audio library) on first install.
-Subsequent installs can reuse the selected client files.
+```powershell
+irm https://raw.githubusercontent.com/Blockether/vis/main/install.ps1 | iex
+```
 
-The installer checks the archive checksum, manifest and every file before it
-executes the engine. It starts a gateway with a disposable home and a private
-loopback port, and checks its authenticated readiness and build identity.
-Only then does it publish the immutable `.vis-native-bundles/release.<id>`
-directory and select it through `vis-agent-native.build`. A failed health
-check leaves the previous selection unchanged. It installs new runtime
-versions into `$VIS_HOME/runtimes` without replacing installed versions.
-Keep previous versions for sessions that pin them.
+The scripts send their arguments to `vis-agent install`. `VIS_AGENT_TAG`
+selects the release of the downloaded binary. You can also download a
+`vis-agent-<target>` binary yourself and run `vis-agent install`.
 
-A running managed gateway does not switch automatically. Use `--restart` only
-after clients disconnect and turns finish. It checks the selected store's
-local registry, stops the exact previous gateway with `--if-idle`, starts the
-new one on the same port, and checks readiness before the selector changes.
-On failure, it attempts to restore the previous daemon. `--rollback`
-selects the previous immutable bundle; add `--restart` to replace the running
-managed daemon too. These commands do not migrate or downgrade the store.
+| Command | Result |
+| --- | --- |
+| `vis-agent install` | Copy the command to `--install-dir` (default `VIS_INSTALL_DIR`, else `~/.local/bin`, or `%LOCALAPPDATA%\Vis\bin` on Windows). Install a release and add the folder to `PATH`. |
+| `vis-agent update` (`upgrade`) | Install the newest build of the recorded track. This also replaces the command. |
+| `vis-agent switch list\|release\|beta\|dev\|vX.Y.Z\|beta-<commit>\|<commit>` | Show or select a build. |
+| `vis-agent rollback` | Select the previous build. |
+| `vis-agent uninstall [--yes] [--keep-data] [--dry-run]` | Stop the gateway and remove what the installer made. |
+| `vis-agent tui` | Start the terminal client with a local gateway. |
 
-Windows is a portable executable and assets only. The shell installer
-cannot select an MSVC ZIP. A launcher and TUI install for Windows is separate.
+The options of `install` and `update` are `--track release|beta|dev`,
+`--version vX.Y.Z|beta-<commit>` (install only; `update` takes the tag as an
+argument), `--edition vis-micro|vis`, `--components tui,web,desktop|all|none`,
+`--runtimes all|none|<ids>` and `--keep-gateway`. `install` also takes
+`--install-dir` and `--no-modify-path`.
+
+State is in `$VIS_HOME/install`. The default is `~/.vis/install`, or
+`%LOCALAPPDATA%\Vis\install` on Windows:
+
+```text
+install.json          # the command path, the edition, and the PATH entry that install added
+track                 # release, beta or dev
+components            # for example tui,web
+runtimes              # all, none or runtime IDs
+selected              # <stamp>[ rollback=<bundle>] bundle=<bundle>
+bundles/<tag>.<edition>.<id>/   # unpacked archives; the selected and the rollback bundle stay
+src/, tui-src/        # dev track source checkouts
+```
+
+The release source is GitHub (`VIS_REPO_SLUG`, default
+`Blockether/vis`). `release` follows `releases/latest`. `beta` reads
+the asset `installer/native-beta`. `GH_TOKEN` or `GITHUB_TOKEN` goes only to
+`api.github.com`. `VIS_AGENT_RELEASES=<dir>` reads a local folder instead:
+`<dir>/<tag>/<asset>`, `<dir>/latest` and `<dir>/installer/native-beta`.
+The tests use this folder.
+
+An update finds the archive name in `SHA256SUMS`. It downloads the archive,
+checks its SHA-256, and unpacks it into a staging folder with safe paths only.
+It then checks `manifest.json` (target, edition, version, commit, and the size
+and SHA-256 of each file). The engine must print `vis-agent <version>`. After
+these checks, a rename publishes the bundle and the `selected` file changes
+in one atomic write. A failed step leaves the installation unchanged. New
+runtime packages go to `$VIS_HOME/runtimes`. Installed versions stay.
+Before the switch, the update stops an idle managed gateway with
+`gateway stop --if-idle`, unless you give `--keep-gateway`.
+
+The public command forwards each engine command to the engine of the selected
+bundle. On Unix it uses `exec`. On Windows it starts the engine and waits.
+The engine finds its resources (jail, runtimes, inference, `vis-tui`) next to
+its own file. An update copies the new engine to the command path. On Windows
+the running command first moves to `vis-agent.exe.old-<id>`. The next start
+removes that file. On Unix the command raises the open-file limit to 65536
+(or the hard limit, if it is lower).
+
+The `dev` track builds `main` with Cargo: the gateway from
+`VIS_GATEWAY_REPO_URL` and the terminal client from `VIS_REPO_URL`
+(`apps/vis-tui`). It needs Git and Cargo. It does not need a JDK. The dev
+bundle uses the resources of the release bundle that was selected before it.
+
+`uninstall` removes the command, the old `.old-*` copies, the old launcher
+files, `$VIS_HOME` (or only `$VIS_HOME/install` with `--keep-data`), the
+desktop app copies with a Vis bundle ID, and the desktop app data. It removes
+the `PATH` line or the user `Path` value only if `install` added it. On
+Windows the running command cannot be deleted. It moves to `%TEMP%`.
+
+The release workflow builds `vis-tui` from `apps/vis-tui` and adds it to each
+native archive (`--tui` or `VIS_RELEASE_TUI`).
 
 ## macOS signing
 

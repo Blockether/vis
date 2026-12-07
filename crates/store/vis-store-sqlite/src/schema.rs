@@ -9,6 +9,26 @@ pub(crate) fn schema() -> crate::Result<String> {
         .map_err(|_| crate::Error::Invalid("The built-in store schema is not valid."))
 }
 
+const TURN_STATS: &[u8] = include_bytes!("turn_stats_28.gen.sql.zst");
+const TURN_STATS_LEN: usize = include_bytes!("turn_stats_28.sql").len();
+
+/// The SQL that upgrades generation 27 to generation 28 in one transaction.
+pub(crate) fn turn_stats_upgrade() -> crate::Result<String> {
+    let bytes = vis_codec::compression::decompress(TURN_STATS, TURN_STATS_LEN)
+        .map_err(|_| crate::Error::Invalid("The built-in store upgrade is not valid."))?;
+    String::from_utf8(bytes)
+        .map_err(|_| crate::Error::Invalid("The built-in store upgrade is not valid."))
+}
+
+#[cfg(test)]
+#[test]
+fn embedded_upgrade_has_the_original_bytes() {
+    assert_eq!(
+        turn_stats_upgrade().unwrap(),
+        include_str!("turn_stats_28.sql")
+    );
+}
+
 #[cfg(test)]
 #[test]
 fn embedded_schema_has_the_original_bytes() {

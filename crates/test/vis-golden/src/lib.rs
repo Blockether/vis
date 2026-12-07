@@ -1053,11 +1053,6 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
-/// Return whether a fixture needs the loopback Chat provider before gateway startup.
-pub fn requires_provider(file: &Path) -> Result<bool> {
-    Ok(load(file)?.provider)
-}
-
 /// Return whether the fixture expects a token-gated daemon.
 pub fn requires_token(file: &Path) -> Result<bool> {
     Ok(load(file)?.require_token)

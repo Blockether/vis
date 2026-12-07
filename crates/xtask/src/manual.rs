@@ -487,7 +487,7 @@ fn package_dirs(packages: &Path) -> Result<Vec<PathBuf>> {
     Ok(dirs)
 }
 
-#[allow(
+#[expect(
     clippy::filetype_is_file,
     reason = "accept only regular files, not links or devices"
 )]
@@ -589,7 +589,7 @@ fn runtime_pages(
             let slug = string(row, "slug").ok_or("A manual page has no slug")?;
             let path = string(row, "path").ok_or("A manual page has no path")?;
             let markdown = read_page(&dir, &path, PAGE_LIMIT.min(left))?;
-            left = left.saturating_sub(markdown.len() as u64);
+            left = left.saturating_sub(u64::try_from(markdown.len()).unwrap_or(u64::MAX));
             let (_, toc) = anchors_toc(&to_html_with(&markdown, RawHtml::Escape, &str::to_owned));
             local.push(RuntimeRow {
                 handle: format!("runtime.{id}.{slug}"),
@@ -659,11 +659,7 @@ fn runtime_pages(
             problems.retain(|problem| seen.insert(problem.clone()));
             if !problems.is_empty() {
                 // A runtime package page with a bad link is left out. The rest of the manual builds.
-                eprintln!(
-                    "warning: left out {}: {}",
-                    row.handle,
-                    problems.join("; ")
-                );
+                eprintln!("warning: left out {}: {}", row.handle, problems.join("; "));
                 continue;
             }
             for alias in &row.aliases {
@@ -1114,7 +1110,7 @@ fn write_file(path: &Path, bytes: &[u8]) -> Result<()> {
     fs::write(path, bytes).map_err(|error| format!("Cannot write {}: {error}", path.display()))
 }
 
-#[allow(
+#[expect(
     clippy::filetype_is_file,
     reason = "accept only regular files, not links or devices"
 )]

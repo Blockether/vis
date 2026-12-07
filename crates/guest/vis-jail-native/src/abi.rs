@@ -143,7 +143,7 @@ impl Jail {
             return Err(invalid("The process jail did not report capabilities"));
         }
         // SAFETY: this ABI owns a live terminated JSON string for the library lifetime.
-        let _signal_scope = capabilities(unsafe { CStr::from_ptr(json) }.to_bytes())?;
+        capabilities(unsafe { CStr::from_ptr(json) }.to_bytes())?;
         let spawn: Spawn = unsafe { library.symbol(c"visjail_spawn")? };
         #[cfg(target_os = "macos")]
         let end: EndConfined = unsafe { library.symbol(c"visjail_end_confined")? };
@@ -151,15 +151,8 @@ impl Jail {
             spawn,
             #[cfg(target_os = "macos")]
             end,
-            #[cfg(target_os = "linux")]
-            signal_scope: _signal_scope,
             _library: library,
         })))
-    }
-
-    #[cfg(target_os = "linux")]
-    pub fn signal_scope_gap(&self) -> Option<&'static str> {
-        (!self.0.signal_scope).then_some("this Linux kernel has no Landlock signal scope (ABI 6, kernel 6.12), so a jailed process can signal every process of this user")
     }
 
     pub(super) fn spawn(
@@ -263,8 +256,6 @@ struct Symbols {
     spawn: Spawn,
     #[cfg(target_os = "macos")]
     end: EndConfined,
-    #[cfg(target_os = "linux")]
-    signal_scope: bool,
     _library: Library,
 }
 
@@ -388,7 +379,7 @@ fn child_env(command: &Command) -> Vec<Vec<u8>> {
     env
 }
 
-fn capabilities(json: &[u8]) -> io::Result<bool> {
+fn capabilities(json: &[u8]) -> io::Result<()> {
     #[derive(Deserialize)]
     struct Caps {
         platform: String,
@@ -423,7 +414,7 @@ fn capabilities(json: &[u8]) -> io::Result<bool> {
             "The process jail cannot enforce the requested policy",
         ));
     }
-    Ok(fields.contains("signal_scope"))
+    Ok(())
 }
 
 impl fmt::Display for Jail {

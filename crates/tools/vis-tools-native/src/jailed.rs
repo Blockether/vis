@@ -69,7 +69,7 @@ use vis_tools::{
 
 /// The host supplies the exact Unix endpoints approved for this session.
 /// A request cannot add a write root or grant access to an arbitrary socket.
-#[allow(missing_debug_implementations)]
+#[expect(missing_debug_implementations, reason = "dyn fields")]
 pub struct JailedShell {
     pub jail: Jail,
     pub scope: Scope,

@@ -57,15 +57,18 @@ pub(crate) fn options(provider: &str, style: ApiStyle, model: &Model) -> Vec<&'s
     if !configurable(provider, style, model) {
         return Vec::new();
     }
-    RUNGS
-        .into_iter()
-        .filter(|rung| {
-            model
-                .effort_options
-                .iter()
-                .any(|v| v.trim().eq_ignore_ascii_case(rung))
-        })
-        .collect()
+    listed_rungs(model)
+}
+
+/// The rungs that the model lists in its effort options.
+fn listed_rungs(model: &Model) -> Vec<&'static str> {
+    let listed = |rung: &&str| {
+        model
+            .effort_options
+            .iter()
+            .any(|v| v.trim().eq_ignore_ascii_case(rung))
+    };
+    RUNGS.into_iter().filter(listed).collect()
 }
 
 pub(crate) fn adaptive(provider: &str, style: ApiStyle, model: &Model) -> bool {
@@ -235,15 +238,7 @@ pub fn controls(
             } else if let Some(i) = level.filter(|i| *i != 0)
                 && model.name.starts_with("gemini-3")
             {
-                let offered: Vec<_> = RUNGS
-                    .into_iter()
-                    .filter(|rung| {
-                        model
-                            .effort_options
-                            .iter()
-                            .any(|v| v.trim().eq_ignore_ascii_case(rung))
-                    })
-                    .collect();
+                let offered = listed_rungs(model);
                 if let Some(level) = [0, 2, 3, 4].get(i).and_then(|w| at_most(*w, &offered)) {
                     body.insert(
                         "thinkingConfig".into(),

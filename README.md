@@ -27,15 +27,30 @@ Cargo feature. Each edition also builds for the browser (`wasm32-unknown-unknown
 Each release has one archive for each edition and each platform: macOS (arm64 and x64),
 Linux (arm64 and x64) and Windows (x64). The terminal client has its own archive.
 
-`vis-agent` installs, starts and updates Vis. On macOS and Linux, `install.sh` installs a release
-archive:
+`vis-agent` installs, starts and updates Vis. The install scripts download the `vis-agent` binary,
+check it against the `SHA256SUMS` of the release, and run `vis-agent install`.
+
+macOS and Linux:
 
 ```sh
-python3 install.sh --edition vis-micro
-python3 install.sh --edition vis
+curl -fsSL https://raw.githubusercontent.com/Blockether/vis/main/install.sh | sh
 ```
 
-Read `install.sh --help` for the options, for example `--version` and `--rollback`.
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/Blockether/vis/main/install.ps1 | iex
+```
+
+After that:
+
+- `vis-agent update` installs the newest build.
+- `vis-agent switch list` shows the releases and betas.
+- `vis-agent rollback` selects the previous build.
+- `vis-agent uninstall` removes Vis.
+- `vis-agent update --track dev` builds `main` with Cargo.
+
+Read [docs/RELEASE.md](docs/RELEASE.md#install-with-vis-agent) for the details.
 
 ## Layout
 

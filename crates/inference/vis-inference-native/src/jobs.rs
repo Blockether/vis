@@ -172,7 +172,7 @@ impl Jobs {
                 loop {
                     match updates.recv().await {
                         Ok(row) => break row,
-                        Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(broadcast::error::RecvError::Lagged(_)) => {}
                         Err(broadcast::error::RecvError::Closed) => return None,
                     }
                 }

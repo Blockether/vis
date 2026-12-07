@@ -104,7 +104,7 @@ pub mod fs {
                 $(pub const $flag: Self = Self($bit);)*
                 pub const fn empty() -> Self { Self(0) }
                 pub const fn union(self, other: Self) -> Self { Self(self.0 | other.0) }
-                #[allow(dead_code)]
+                #[allow(dead_code, reason = "not each flag set reads it")]
                 pub const fn contains(self, other: Self) -> bool { self.0 & other.0 == other.0 }
             }
             impl std::ops::BitOr for $name {
@@ -367,7 +367,6 @@ pub mod fs {
             std::fs::read_dir(&fd.as_fd().path).map(Self).map_err(errno)
         }
 
-        #[allow(clippy::should_implement_trait)]
         pub fn read(&mut self) -> Option<Result<DirEntry, Errno>> {
             self.0.next().map(|entry| {
                 entry

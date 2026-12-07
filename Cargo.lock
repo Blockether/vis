@@ -4337,6 +4337,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
+name = "vis-agent"
+version = "0.0.1"
+dependencies = [
+ "libc",
+ "miniz_oxide 0.8.9",
+ "ring",
+ "serde_json",
+ "tokio",
+ "vis-gateway",
+ "vis-providers",
+ "vis-providers-native",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "vis-cli"
 version = "0.0.1"
 
@@ -5302,8 +5317,10 @@ dependencies = [
 name = "xtask"
 version = "0.0.1"
 dependencies = [
+ "proc-macro2",
  "pulldown-cmark",
  "serde_json",
+ "syn 2.0.119",
  "vis-codec",
  "vis-contract",
  "vis-core",

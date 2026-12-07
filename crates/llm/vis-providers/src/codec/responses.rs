@@ -340,7 +340,7 @@ impl CodexSocketRequest {
             headers.entry("session-id".into()).or_insert(key);
         }
         let scope = SocketScope {
-            url: url.clone(),
+            url,
             account: header(&headers, "chatgpt-account-id")?.to_owned(),
             session: header(&headers, "session-id")?.to_owned(),
             generation,

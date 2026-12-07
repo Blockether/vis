@@ -70,7 +70,9 @@ impl ViewRegistry {
             view.as_object_mut()
                 .ok_or_else(invalid)?
                 .remove("session_id");
-            let listener = if !envelope["on_event"].is_null() {
+            let listener = if envelope["on_event"].is_null() {
+                None
+            } else {
                 Some(
                     nonblank(&envelope["on_event"])
                         .map(|name| format!("app_actions/{name}"))
@@ -79,15 +81,15 @@ impl ViewRegistry {
                             invalid_patch("Use an app action ID declared by this extension.")
                         })?,
                 )
-            } else {
-                None
             };
             if listener.is_none() && validators(&envelope)?.is_some_and(|ids| !ids.is_empty()) {
                 return Err(invalid_patch(
                     "Use a declared on_event callback for a view with validators.",
                 ));
             }
-            let reload = if !envelope["hooks"].is_null() {
+            let reload = if envelope["hooks"].is_null() {
+                None
+            } else {
                 let expected = nonblank(&view["key"]).map(|key| format!("apps/{key}"));
                 Some(
                     expected
@@ -103,8 +105,6 @@ impl ViewRegistry {
                             )
                         })?,
                 )
-            } else {
-                None
             };
             return self
                 .open_generation(

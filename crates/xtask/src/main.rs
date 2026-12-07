@@ -3,6 +3,7 @@
 //!   cargo run -p xtask -- gen          write the generated files
 //!   cargo run -p xtask -- gen --check  fail if a generated file is stale
 //!   cargo run -p xtask -- lint-ratchet fail if a strict lint count goes up
+//!   cargo run -p xtask -- complexity   fail if code lines or branches of a crate go up
 //!   cargo run -p xtask -- manual <dir> render the user manual
 
 use std::fmt::Write as _;
@@ -11,6 +12,7 @@ use std::process::ExitCode;
 
 use serde_json::Value;
 
+mod complexity;
 mod config_schema;
 mod extension_schema;
 mod layout;
@@ -26,50 +28,27 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    match args.as_slice() {
-        ["compat"] => {
-            std::fs::write(root.join("docs/COMPAT.md"), compat(&root)).expect("write COMPAT.md");
-            ExitCode::SUCCESS
-        }
-        ["runtime-names"] | ["runtime-names", "--lower"] => {
-            match runtime_names::check(&root, args.len() == 2) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(error) => {
-                    eprintln!("{error}");
-                    ExitCode::FAILURE
-                }
-            }
-        }
-        ["lint-ratchet", rest @ ..] => match lint_ratchet::check(&root, rest) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => {
-                eprintln!("{error}");
-                ExitCode::FAILURE
-            }
+    let result = match args.as_slice() {
+        ["compat"] => std::fs::write(root.join("docs/COMPAT.md"), compat(&root)),
+        ["runtime-names"] => runtime_names::check(&root, false),
+        ["runtime-names", "--lower"] => runtime_names::check(&root, true),
+        ["lint-ratchet", rest @ ..] => lint_ratchet::check(&root, rest),
+        ["complexity", rest @ ..] => complexity::check(&root, rest),
+        ["manual", rest @ ..] => manual::run(&root, rest).map_err(std::io::Error::other),
+        ["check-layout"] => layout::check(&root),
+        ["gen"] => return run(&root, false),
+        ["gen", "--check"] => return run(&root, true),
+        _ => Err(std::io::Error::other(
+            "usage: xtask gen [--check] | compat | runtime-names [--lower] | lint-ratchet [--lower] [--target <triple>] | complexity [--lower | --json] | check-layout | manual <out-dir>",
+        )),
+    };
+    result.map_or_else(
+        |error| {
+            eprintln!("{error}");
+            ExitCode::FAILURE
         },
-        ["manual", rest @ ..] => match manual::run(&root, rest) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => {
-                eprintln!("{error}");
-                ExitCode::FAILURE
-            }
-        },
-        ["check-layout"] => match layout::check(&root) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => {
-                eprintln!("{error}");
-                ExitCode::FAILURE
-            }
-        },
-        ["gen"] => run(&root, false),
-        ["gen", "--check"] => run(&root, true),
-        _ => {
-            eprintln!(
-                "usage: xtask gen [--check] | compat | runtime-names [--lower] | lint-ratchet [--lower] [--target <triple>] | check-layout | manual <out-dir>"
-            );
-            ExitCode::from(2)
-        }
-    }
+        |()| ExitCode::SUCCESS,
+    )
 }
 
 /// Every contract schema by its file name, for the `contract-problems` extension service.
@@ -98,6 +77,8 @@ fn run(root: &Path, check: bool) -> ExitCode {
     let schema = openapi::read_schema(root, "gateway");
     let openapi = openapi::generate(root, &schema);
     let etag = vis_codec::etag::strong_etag(openapi.as_bytes());
+    let store_asset =
+        |path: &str| pack(&std::fs::read(root.join(path)).expect("read asset source"));
     let outputs: Vec<(PathBuf, Vec<u8>)> = vec![
         (
             root.join("crates/core/vis-contract/src/routes_gen.rs"),
@@ -156,10 +137,11 @@ fn run(root: &Path, check: bool) -> ExitCode {
         ),
         (
             root.join("crates/store/vis-store-sqlite/src/schema.gen.sql.zst"),
-            pack(
-                &std::fs::read(root.join("contract/engine/resources/db/sqlite/schema.sql"))
-                    .expect("read asset source"),
-            ),
+            store_asset("contract/engine/resources/db/sqlite/schema.sql"),
+        ),
+        (
+            root.join("crates/store/vis-store-sqlite/src/turn_stats_28.gen.sql.zst"),
+            store_asset("crates/store/vis-store-sqlite/src/turn_stats_28.sql"),
         ),
         (
             root.join("crates/core/vis-engine/src/prompts.gen.txt.zst"),

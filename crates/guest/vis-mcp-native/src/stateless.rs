@@ -151,8 +151,7 @@ impl Client {
                         wait = false;
                     }
                 }
-                Some("input_required") => (),
-                Some("working") => (),
+                Some("input_required" | "working") => (),
                 _ => return Err(invalid()),
             }
             if count == 1024 {

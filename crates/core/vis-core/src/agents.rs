@@ -1168,7 +1168,7 @@ async fn run(gw: &Gateway, parent: &SessionFacts, args: Value) -> Result<Value, 
         check_spawn(&mut spec, true)?;
         if let Some(child) = str_field(&spec, "child") {
             let (id, row) = controlled(gw, owner, child, false).await?;
-            if !reused.insert(id.clone()) {
+            if !reused.insert(id) {
                 return Err(invalid(
                     "A batch can start only one follow-up for each child",
                 ));

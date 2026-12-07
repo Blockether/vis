@@ -42,6 +42,51 @@ impl Help {
             self.row(s.path.last().unwrap(), s.doc, width, "35");
         }
     }
+
+    /// Commands of the host, then the commands that extensions contribute, as in Vis.
+    fn split_children(&mut self, path: &[&str]) {
+        let width = width(children(path).filter_map(|s| s.path.last().copied()), 16);
+        let contributed = |s: &Spec| specs::CONTRIBUTED.contains(&s.path);
+        self.section("COMMANDS");
+        for s in children(path).filter(|s| !contributed(s)) {
+            self.row(
+                s.path.last().copied().unwrap_or_default(),
+                s.doc,
+                width,
+                "35",
+            );
+        }
+        self.out.push('\n');
+        self.section("EXTENSION COMMANDS");
+        for s in children(path).filter(|s| contributed(s)) {
+            self.row(
+                s.path.last().copied().unwrap_or_default(),
+                s.doc,
+                width,
+                "35",
+            );
+        }
+    }
+
+    /// A heading at column 0, or an indented or empty line as it is.
+    fn extra_line(&mut self, line: &str) {
+        if line.is_empty() || line.starts_with(' ') {
+            self.out.push_str(line);
+            self.out.push('\n');
+        } else {
+            self.section(line);
+        }
+    }
+
+    /// Extra help sections: a heading line at column 0, then its indented lines.
+    fn extra(&mut self, path: &[&str]) {
+        for (_, text) in specs::EXTRA.iter().filter(|(p, _)| *p == path) {
+            self.out.push('\n');
+            for line in text.lines() {
+                self.extra_line(line);
+            }
+        }
+    }
 }
 
 fn width<'a>(tokens: impl Iterator<Item = &'a str>, min: usize) -> usize {
@@ -136,10 +181,18 @@ pub(super) fn command(s: &Spec) -> String {
             writeln!(h.out, "  {line}").unwrap();
         }
     }
+    h.extra(s.path);
     if has_children {
         h.out.push('\n');
-        h.section("SUBCOMMANDS");
-        h.children(s.path);
+        if specs::CONTRIBUTED
+            .iter()
+            .any(|p| p.split_last().is_some_and(|(_, parent)| *parent == *s.path))
+        {
+            h.split_children(s.path);
+        } else {
+            h.section("SUBCOMMANDS");
+            h.children(s.path);
+        }
     }
     rows(&mut h, &pos, false);
     rows(&mut h, &flags, true);

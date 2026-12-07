@@ -1,4 +1,4 @@
-use super::{ProcessSnapshot, ProcessState, Task, command_label, sdk_error};
+use super::{Canceller, ProcessSnapshot, ProcessState, Task, command_label, sdk_error};
 use crate::Tools;
 use serde_json::{Value, json};
 use vis_core::{ApiError, services::WorkCall};
@@ -25,7 +25,7 @@ fn row(task: &Task, snapshot: &ProcessSnapshot) -> Value {
     if failed {
         value["error"] = json!("Task failed");
     }
-    if task.cancelled_by_person {
+    if task.cancel == Some(Canceller::Person) {
         value["cancel_reason"] = json!("person");
     }
     value
@@ -85,8 +85,7 @@ pub(crate) fn call(tools: &Tools<'_>, session: &str, request: WorkCall) -> Resul
                     return Ok(json!({"lines":lines(&snap)}));
                 }
                 if processes.cancel(&task.started.process).map_err(sdk_error)? {
-                    task.cancelling = true;
-                    task.cancelled_by_person = true;
+                    task.cancel = Some(Canceller::Person);
                 }
                 task.resource_stopped = true;
                 return Ok(json!({"result":"stopped","id":id}));
@@ -114,12 +113,11 @@ pub(crate) fn call(tools: &Tools<'_>, session: &str, request: WorkCall) -> Resul
                     if !running(&snap) {
                         return Ok(json!({"requested":false,"reason":"already_ended"}));
                     }
-                    if task.cancelling {
+                    if task.cancel.is_some() {
                         return Ok(json!({"requested":false,"reason":"already_requested"}));
                     }
                     if processes.cancel(&task.started.process).map_err(sdk_error)? {
-                        task.cancelling = true;
-                        task.cancelled_by_person = true;
+                        task.cancel = Some(Canceller::Person);
                         Ok(json!({"requested":true}))
                     } else {
                         let reason = if running(&snapshot(task)?) {

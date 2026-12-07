@@ -344,12 +344,6 @@ pub struct Source {
     pub source: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Problems {
-    pub problems: Vec<Problem>,
-}
-
 /// The answer to `dump_stacks`. A written sample has at most 64 KiB.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]

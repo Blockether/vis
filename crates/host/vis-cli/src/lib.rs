@@ -395,6 +395,10 @@ fn parse_command(args: &[String], run: Vec<String>) -> Command {
         ["gateway", "tui"] => Command::Gateway(GatewayCommand::Tui, parsed),
         ["gateway", "desktop"] => Command::Gateway(GatewayCommand::Desktop, parsed),
         ["web"] => Command::Gateway(GatewayCommand::Web, parsed),
+        // A bare `automations` lists them, as in Vis.
+        ["automations"] => {
+            Command::Gateway(GatewayCommand::Domain(&["automations", "list"]), parsed)
+        }
         ["automations", _]
         | ["providers", "status" | "limits"]
         | [

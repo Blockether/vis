@@ -642,11 +642,6 @@ impl Registry {
         self.host.token_status(name, None).await
     }
 
-    pub async fn token_status_for(&self, server: &Definition) -> Result<Value, ApiError> {
-        self.scoped_token_status(&SettingOwner::Global, server.name.clone(), Some(server))
-            .await
-    }
-
     pub async fn scoped_token_status(
         &self,
         owner: &SettingOwner,

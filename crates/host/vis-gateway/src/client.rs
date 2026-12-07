@@ -18,7 +18,6 @@ use std::{
 use vis_cli::{Arguments, GatewayClient, GatewayCommand, Globals, Output};
 use vis_codec::id::is_uuid;
 
-#[cfg(feature = "inference")]
 mod media;
 
 fn http_error(status: hyper::StatusCode, value: &Value) -> io::Error {
@@ -33,7 +32,6 @@ fn http_error(status: hyper::StatusCode, value: &Value) -> io::Error {
 struct Reply {
     status: hyper::StatusCode,
     body: Bytes,
-    #[cfg(feature = "inference")]
     media: Option<String>,
 }
 
@@ -197,7 +195,6 @@ impl Endpoint {
             tokio::time::timeout(timeout, async {
                 let (response, driver) = self.send(method, path, body, accept).await?;
                 let status = response.status();
-                #[cfg(feature = "inference")]
                 let media = if accept == "application/json" {
                     None
                 } else {
@@ -216,7 +213,6 @@ impl Endpoint {
                 Ok(Reply {
                     status,
                     body,
-                    #[cfg(feature = "inference")]
                     media,
                 })
             })
@@ -800,6 +796,8 @@ pub(crate) mod launch;
 mod mcp;
 mod one_shot;
 mod provider;
+mod set;
+mod structured;
 
 /// The time that a client waits for a new daemon to open its store.
 const STORE_WAIT: Duration = Duration::from_secs(60);
@@ -833,6 +831,15 @@ pub(crate) fn history_command(
     path: &[&str],
     args: &Arguments,
 ) -> Option<Output> {
+    if path == ["set", "runtime"] {
+        return Some(set::runtime(globals, args).unwrap_or_else(Output::user_error));
+    }
+    // A bare `sessions` or `projects` lists them, as in Vis.
+    let path = match path {
+        ["sessions"] => &["sessions", "list"][..],
+        ["projects"] => &["projects", "list"],
+        _ => path,
+    };
     if !matches!(path, ["sessions" | "projects", _]) {
         return None;
     }
@@ -845,7 +852,7 @@ fn execute(
     args: &Arguments,
     temp: Option<&Path>,
 ) -> io::Result<Output> {
-    #[cfg(feature = "inference")]
+    // Without local inference, the gateway gives typed absent-backend answers.
     if let GatewayCommand::Domain(path @ (["speech", ..] | ["decisions", "models", "status"])) =
         command
     {

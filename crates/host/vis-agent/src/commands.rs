@@ -1,0 +1,384 @@
+//! The commands that this binary owns.
+use crate::{
+    cli::{self, Parsed},
+    dev,
+    install::{self, Choice},
+    pathenv,
+    paths::{self, Layout},
+    source::Source,
+    state::{self, PathEntry, Record},
+    track::{self, Switch, Track, Wanted},
+    ui::{Ctx, fail},
+    uninstall,
+};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
+
+/// Run a command of this binary. `None` when the engine owns the command.
+pub(crate) fn launcher(ctx: &Ctx, args: &[String]) -> Option<io::Result<()>> {
+    let (command, rest) = args.split_first()?;
+    let (name, spec, help, run): (&str, cli::Spec, &str, Runner) = match command.as_str() {
+        "install" => ("install", cli::INSTALL, cli::INSTALL_HELP, install),
+        "update" | "upgrade" => ("update", cli::UPDATE, cli::UPDATE_HELP, update_command),
+        "switch" => ("switch", cli::SWITCH, cli::SWITCH_HELP, switch),
+        "rollback" => ("rollback", cli::NONE, cli::ROLLBACK_HELP, rollback),
+        "uninstall" => (
+            "uninstall",
+            cli::UNINSTALL,
+            cli::UNINSTALL_HELP,
+            uninstall_command,
+        ),
+        // The desktop app comes from the Vis releases, not from the gateway archive.
+        "desktop" => {
+            return Some(Err(fail(&[
+                "desktop: this vis-agent does not install the desktop app".to_owned(),
+                "Open the installed app, or start it with a local gateway: vis-agent gateway desktop -- <app>".to_owned(),
+            ])));
+        }
+        _ => return None,
+    };
+    Some(
+        parse(ctx, name, rest, spec, help)
+            .and_then(|parsed| parsed.map_or(Ok(()), |parsed| run(ctx, &parsed))),
+    )
+}
+
+type Runner = fn(&Ctx, &Parsed) -> io::Result<()>;
+
+fn update_command(ctx: &Ctx, parsed: &Parsed) -> io::Result<()> {
+    update(
+        ctx,
+        parsed,
+        parsed.positional.first().map(String::as_str),
+        parsed.value("track"),
+    )
+}
+
+fn uninstall_command(ctx: &Ctx, parsed: &Parsed) -> io::Result<()> {
+    let mode = if parsed.flag("dry-run") {
+        uninstall::Mode::DryRun
+    } else if parsed.flag("yes") {
+        uninstall::Mode::Yes
+    } else {
+        uninstall::Mode::Ask
+    };
+    uninstall::run(ctx, mode, parsed.flag("keep-data"))
+}
+
+/// `Ok(None)` after help was shown.
+fn parse(
+    ctx: &Ctx,
+    name: &str,
+    args: &[String],
+    spec: cli::Spec,
+    help: &str,
+) -> io::Result<Option<Parsed>> {
+    let parsed = cli::parse(name, args, spec).map_err(|lines| fail(&lines))?;
+    if parsed.help {
+        ctx.print(help);
+        return Ok(None);
+    }
+    Ok(Some(parsed))
+}
+
+fn edition(ctx: &Ctx, parsed: &Parsed, record: Option<&Record>) -> io::Result<String> {
+    let edition = parsed
+        .value("edition")
+        .map(str::to_owned)
+        .or_else(|| record.map(|record| record.edition.clone()))
+        .unwrap_or_else(|| ctx.edition.to_owned());
+    if paths::edition_valid(&edition) {
+        Ok(edition)
+    } else {
+        Err(fail(&[
+            format!("unknown edition '{edition}'"),
+            "Editions are vis-micro and vis.".to_owned(),
+        ]))
+    }
+}
+
+fn choice(ctx: &Ctx, parsed: &Parsed, plan: track::Plan, edition: String) -> io::Result<Choice> {
+    let components = match parsed.value("components") {
+        Some(list) => track::components(list).ok_or_else(|| {
+            fail(&[
+                format!("unknown components '{list}'"),
+                "Use none, all, or tui, web and desktop separated by commas.".to_owned(),
+            ])
+        })?,
+        None => state::components(&ctx.layout),
+    };
+    let runtimes = match parsed.value("runtimes") {
+        Some(list) => track::runtimes(list).ok_or_else(|| {
+            fail(&[
+                format!("invalid runtime list '{list}'"),
+                "Use all, none, or comma-separated runtime IDs.".to_owned(),
+            ])
+        })?,
+        None => state::runtimes(&ctx.layout),
+    };
+    if plan.track == Track::Dev && runtimes != "all" && runtimes != "none" {
+        return Err(fail(&[
+            "runtime packages by ID require a release build".to_owned(),
+            "Use the release or beta track.".to_owned(),
+        ]));
+    }
+    Ok(Choice {
+        track: plan.track,
+        wanted: plan.wanted,
+        edition,
+        components,
+        runtimes,
+        keep_gateway: parsed.flag("keep-gateway"),
+    })
+}
+
+fn run_choice(ctx: &Ctx, choice: &Choice) -> io::Result<()> {
+    match choice.track {
+        Track::Dev => {
+            dev::install(ctx, choice)?;
+        }
+        Track::Release | Track::Beta => {
+            let source = Source::new(&ctx.env)?;
+            install::release(ctx, &source, choice)?;
+        }
+    }
+    ctx.say(&format!(
+        "installed the {} track (components: {})",
+        choice.track, choice.components
+    ));
+    Ok(())
+}
+
+fn update(
+    ctx: &Ctx,
+    parsed: &Parsed,
+    target: Option<&str>,
+    track_name: Option<&str>,
+) -> io::Result<()> {
+    let record = Record::read(&ctx.layout)?;
+    let edition = edition(ctx, parsed, record.as_ref())?;
+    let plan =
+        track::plan(target, track_name, state::track(&ctx.layout)).map_err(|lines| fail(&lines))?;
+    let choice = choice(ctx, parsed, plan, edition.clone())?;
+    run_choice(ctx, &choice)?;
+    match record {
+        Some(record) if record.edition != edition => {
+            let record = Record { edition, ..record };
+            record.write(&ctx.layout)?;
+        }
+        Some(_) => {}
+        None => ctx.say("no vis-agent command is installed; run vis-agent install to add one"),
+    }
+    Ok(())
+}
+
+fn expand(ctx: &Ctx, text: &str) -> io::Result<PathBuf> {
+    let path = PathBuf::from(text);
+    let path = match path.strip_prefix("~") {
+        Ok(tail) => paths::user_home(&ctx.env)
+            .ok_or_else(|| io::Error::other("Set HOME to use ~"))?
+            .join(tail),
+        Err(_) => path,
+    };
+    std::path::absolute(path)
+}
+
+/// The folder of the public command, created if needed, and the command path.
+fn command_path(ctx: &Ctx, parsed: &Parsed) -> io::Result<(PathBuf, PathBuf)> {
+    let dir = match parsed.value("install-dir") {
+        Some(dir) => expand(ctx, dir)?,
+        None => paths::default_command_dir(&ctx.env, &ctx.layout)?,
+    };
+    let command = dir.join(paths::command_file());
+    if command.is_dir() {
+        return Err(fail(&[format!(
+            "{} is a folder; move it aside first",
+            command.display()
+        )]));
+    }
+    fs::create_dir_all(&dir).map_err(|error| {
+        fail(&[
+            format!("cannot write to {}: {error}", dir.display()),
+            "Choose a folder that you can write with --install-dir or VIS_INSTALL_DIR.".to_owned(),
+        ])
+    })?;
+    Ok((dir, command))
+}
+
+/// Add `dir` to PATH and record the change, so that uninstall can undo it.
+fn add_to_path(ctx: &Ctx, dir: &Path, record: &mut Record) -> io::Result<()> {
+    let entry = match pathenv::add(&ctx.env, dir) {
+        Ok(Some(entry)) => entry,
+        Ok(None) => return Ok(()),
+        Err(error) => {
+            ctx.warn(&format!("could not add {} to PATH: {error}", dir.display()));
+            return Ok(());
+        }
+    };
+    match &entry {
+        PathEntry::Profile { file, .. } => ctx.say(&format!(
+            "added {} to PATH in {}",
+            dir.display(),
+            file.display()
+        )),
+        PathEntry::WindowsUser { .. } => {
+            ctx.say(&format!("added {} to the user Path", dir.display()));
+        }
+    }
+    record.path_entry = Some(entry);
+    record.write(&ctx.layout)?;
+    ctx.print("\nStart a new shell before you use vis-agent by name.\n");
+    Ok(())
+}
+
+fn next_steps(ctx: &Ctx, choice: &Choice, pinned: bool) {
+    let tui = if track::has_component(&choice.components, "tui") {
+        "; vis-agent tui"
+    } else {
+        ""
+    };
+    ctx.print(&format!("Run: vis-agent help{tui}\n"));
+    if !pinned {
+        ctx.print(&format!(
+            "Update this track: vis-agent update --track {}\n",
+            choice.track
+        ));
+    }
+    ctx.print("Return to the latest complete stable release: vis-agent update --track release\n");
+}
+
+fn install(ctx: &Ctx, parsed: &Parsed) -> io::Result<()> {
+    let previous = Record::read(&ctx.layout)?;
+    let edition = edition(ctx, parsed, previous.as_ref())?;
+    let (dir, command) = command_path(ctx, parsed)?;
+    let plan = track::plan(parsed.value("version"), parsed.value("track"), None)
+        .map_err(|lines| fail(&lines))?;
+    let pinned = matches!(plan.wanted, Wanted::Tag(_));
+    let choice = choice(ctx, parsed, plan, edition.clone())?;
+    let kept_entry = previous
+        .as_ref()
+        .filter(|record| record.command == command)
+        .and_then(|record| record.path_entry.clone());
+    let mut record = Record {
+        command: command.clone(),
+        edition,
+        path_entry: kept_entry,
+    };
+    // The record names the command, so the installation writes it.
+    record.write(&ctx.layout)?;
+    if let Err(error) = run_choice(ctx, &choice) {
+        restore(&ctx.layout, previous.as_ref());
+        return Err(error);
+    }
+    install::refresh_command(ctx)?;
+    if !parsed.flag("no-modify-path") && !pathenv::on_path(&ctx.env, &dir) {
+        add_to_path(ctx, &dir, &mut record)?;
+    }
+    ctx.say(&format!("installed {}", command.display()));
+    next_steps(ctx, &choice, pinned);
+    Ok(())
+}
+
+fn restore(layout: &Layout, previous: Option<&Record>) {
+    let _ = previous.map_or_else(
+        || fs::remove_file(layout.file(state::RECORD)),
+        |record| record.write(layout),
+    );
+}
+
+fn switch(ctx: &Ctx, parsed: &Parsed) -> io::Result<()> {
+    let Some(identifier) = parsed.positional.first() else {
+        ctx.print(cli::SWITCH_HELP);
+        return Err(fail(&["switch: name a build or list".to_owned()]));
+    };
+    match track::switch(identifier).map_err(|lines| fail(&lines))? {
+        Switch::List => list(ctx),
+        Switch::Track(track) => update(ctx, parsed, None, Some(track.name())),
+        Switch::Tag(tag) => update(ctx, parsed, Some(&tag), None),
+        Switch::CommitPrefix(prefix) => {
+            let source = Source::new(&ctx.env)?;
+            let tags = source.beta_tags(&prefix).map_err(|error| {
+                fail(&[
+                    format!("switch: {error}"),
+                    "Give the full 40-character commit: vis-agent switch <commit>".to_owned(),
+                ])
+            })?;
+            let tag = track::match_commit_prefix(&prefix, &tags).map_err(|lines| fail(&lines))?;
+            update(ctx, parsed, Some(&tag), None)
+        }
+    }
+}
+
+fn list(ctx: &Ctx) -> io::Result<()> {
+    let recorded =
+        state::track(&ctx.layout).map_or_else(|| "unset".to_owned(), |track| track.to_string());
+    let selection = state::selection(&ctx.layout);
+    let edition =
+        Record::read(&ctx.layout)?.map_or_else(|| ctx.edition.to_owned(), |record| record.edition);
+    match &selection {
+        Some(selection) => ctx.say(&format!(
+            "installed {edition} {} revision {} (track {recorded})",
+            selection.stamp.version, selection.stamp.commit
+        )),
+        None => ctx.say(&format!("no Vis build is installed (track {recorded})")),
+    }
+    if let Some(rollback) = selection
+        .as_ref()
+        .and_then(|selection| selection.rollback.clone())
+    {
+        ctx.say(&format!("vis-agent rollback selects {rollback}"));
+    }
+    if let Some(reference) = state::read_line(&ctx.layout.file("ref")) {
+        ctx.say(&format!("dev source pinned at {reference}"));
+    }
+    let mut out = String::from("\nTRACKS\n");
+    for (name, doc) in [
+        ("release", "newest complete stable release"),
+        ("beta", "newest published beta"),
+        ("dev", "newest main source, built here with Cargo"),
+    ] {
+        out.push_str(&format!("  {name:<18} {doc}\n"));
+    }
+    let source = Source::new(&ctx.env)?;
+    if let Ok(beta) = source.beta() {
+        out.push_str(&format!("\n  beta is {beta} today\n"));
+    }
+    let tags = source.tags();
+    let mark = |tag: &str| {
+        if selection
+            .as_ref()
+            .and_then(|selection| selection.stamp.tag())
+            .as_deref()
+            == Some(tag)
+        {
+            "  (installed)"
+        } else {
+            ""
+        }
+    };
+    if tags.is_empty() {
+        out.push_str("\nVERSIONS\n  unavailable right now; naming a version still works.\n");
+    } else {
+        out.push_str("\nRELEASES\n");
+        for tag in tags.iter().filter(|tag| tag.starts_with('v')) {
+            out.push_str(&format!("  {tag}{}\n", mark(tag)));
+        }
+        out.push_str("\nBETAS\n");
+        for tag in tags.iter().filter(|tag| tag.starts_with("beta-")) {
+            out.push_str(&format!("  {tag}{}\n", mark(tag)));
+        }
+    }
+    ctx.print(&out);
+    Ok(())
+}
+
+fn rollback(ctx: &Ctx, _parsed: &Parsed) -> io::Result<()> {
+    let stamp = install::rollback(ctx)?;
+    ctx.say(&format!(
+        "selected the previous build {} revision {} ({}). A running gateway keeps its build until it stops.",
+        stamp.version, stamp.commit, stamp.track
+    ));
+    Ok(())
+}

@@ -82,7 +82,7 @@ COMMANDS
   doctor          Run cross-extension diagnostics, and reclaim stale session journals.
   speech          Manage the gateway's built-in local speech models and voices.
   decisions       Install and inspect pinned decision models.
-  extension       Inspect or run an extension-contributed CLI command.
+  extension       Manage packages and review access for loose files. A runtime with discovery loads loose files without a manifest.
   gateway         Start, inspect, or stop the long-lived gateway daemon.
   web             Open the Vis web app in a browser from the gateway at --host/--port, starting this database's gateway there when none answers. Keep it running while you use the app; Ctrl-C stops it.
   mcp             Configure MCP servers with the commands and arguments of `claude mcp`, and manage gateway servers.

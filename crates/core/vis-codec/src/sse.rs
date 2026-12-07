@@ -1,6 +1,6 @@
 //! Gateway SSE frames and an incremental EventSource parser.
 
-use crate::wire::{EngineValue, write_canonical};
+use crate::wire::write_canonical;
 use serde_json::{Map, Value};
 use std::fmt::{self, Write};
 
@@ -133,7 +133,6 @@ fn cursor(event: &Value) -> Option<&Value> {
 
 fn session_frame(event: &Value) -> Result<Vec<u8>, Error> {
     let scalar_text = |value: &Value| match value {
-        Value::String(_) => None,
         Value::Number(n) => Some(n.to_string()),
         Value::Bool(b) => Some(b.to_string()),
         _ => None,
@@ -249,10 +248,6 @@ pub fn encode_job_frame(event: &str, job: &Value) -> Result<Vec<u8>, Error> {
         }
         result => result,
     }
-}
-
-pub fn encode_engine_job_frame(event: &str, job: &EngineValue) -> Result<Vec<u8>, Error> {
-    encode_job_frame(event, &crate::wire::to_wire(job).map_err(Error::Wire)?)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

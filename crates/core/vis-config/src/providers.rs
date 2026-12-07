@@ -63,7 +63,8 @@ fn pick(value: &Value, key: &str) -> Option<String> {
     value[key].as_str().map(str::to_owned)
 }
 
-fn field<T>(value: &Value, read: impl FnOnce(&Value) -> Option<T>) -> Option<Option<T>> {
+/// `Some(None)` for null or absent, `None` when `read` refuses the value.
+pub(crate) fn field<T>(value: &Value, read: impl FnOnce(&Value) -> Option<T>) -> Option<Option<T>> {
     if value.is_null() {
         Some(None)
     } else {

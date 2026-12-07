@@ -348,7 +348,7 @@ fn staged(
 }
 
 /// One package tool operation. The tool reads one JSON request line and writes one JSON reply.
-#[allow(missing_debug_implementations)]
+#[expect(missing_debug_implementations, reason = "dyn fields")]
 pub struct PackageTool<'a> {
     pub package: &'a Package,
     pub operation: PackageOperation,
@@ -445,7 +445,7 @@ pub fn run_package_tool(jail: &Jail, tool: PackageTool<'_>) -> io::Result<serde_
 }
 
 /// A jailed process with separate pipes. The host discards its error stream.
-#[allow(missing_debug_implementations)]
+#[expect(missing_debug_implementations, reason = "dyn fields")]
 pub struct JailedPipe {
     pub stdin: Box<dyn Write + Send>,
     pub stdout: Box<dyn Read + Send>,
@@ -627,7 +627,7 @@ impl vis_guest_native::Launcher for WorkerLauncher {
 
 /// Run each model command in PowerShell 7 in a new jail context. The host
 /// grants the workspace and the session scratch directory.
-#[allow(missing_debug_implementations)]
+#[expect(missing_debug_implementations, reason = "dyn fields")]
 pub struct JailedShell {
     pub resources: PathBuf,
     pub scope: Scope,

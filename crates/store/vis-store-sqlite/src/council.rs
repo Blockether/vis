@@ -187,34 +187,10 @@ fn wake(r: &Row<'_>) -> rusqlite::Result<CouncilWake> {
         session_id: r.get(1)?,
     })
 }
-const TASK_OUTCOME: &str = "FROM session_turn_soul t JOIN council_entry e ON e.id=t.council_entry_id JOIN session_agent a ON a.session_id=council_ping.recipient_sid AND a.parent_id=e.author_sid JOIN council_entry r ON r.author_sid=a.session_id AND r.idempotency_key='agent-result:'||t.id JOIN council_ping o ON o.entry_id=r.id AND o.recipient_sid=a.parent_id WHERE t.council_entry_id=council_ping.entry_id";
 
 impl SqliteStore {
     pub fn council_get(&self, id: i64) -> Result<Option<CouncilEntry>> {
         self.read(|db| get(db, id))
-    }
-    pub fn council_get_many(&self, ids: &[i64]) -> Result<Vec<CouncilEntry>> {
-        let ids = ids
-            .iter()
-            .copied()
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .collect::<Vec<_>>();
-        self.read(|db| {
-            let mut out = Vec::new();
-            for part in ids.chunks(500) {
-                out.extend(rows(
-                    db,
-                    &format!(
-                        "SELECT * FROM council_entry WHERE id IN ({}) ORDER BY id",
-                        marks(part.len())
-                    ),
-                    params_from_iter(part),
-                    entry,
-                )?);
-            }
-            hydrate(db, out)
-        })
     }
     pub fn council_replay(&self, sid: &str, key: &str) -> Result<Option<CouncilReplay>> {
         self.read(|db| replay(db, sid, key))
@@ -321,9 +297,6 @@ impl SqliteStore {
     pub fn council_held(&self) -> Result<Vec<(String, CouncilEntry)>> {
         self.read(|db|rows(db,"SELECT entry_id,recipient_sid FROM council_ping WHERE activation_id='council-held' AND state='pending' ORDER BY entry_id",[],wake)?.into_iter().map(|w|Ok((w.session_id,get(db,w.entry_id)?.ok_or(Error::Invalid("The held Council entry is missing."))?))).collect())
     }
-    pub fn council_wakes(&self) -> Result<Vec<CouncilWake>> {
-        self.read(|db|rows(db,"SELECT entry_id,recipient_sid FROM council_ping WHERE activation_id='council-dispatch' AND state='pending' ORDER BY entry_id,recipient_sid",[],wake))
-    }
     pub fn council_wake_pending(&self, id: i64, sid: &str) -> Result<bool> {
         self.read(|db|Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM council_ping WHERE entry_id=?1 AND recipient_sid=?2 AND activation_id='council-dispatch' AND state='pending')",params![id,sid],|r|r.get(0))?))
     }
@@ -413,12 +386,6 @@ impl SqliteStore {
     pub fn council_interrupt(&self, sid: &str, activation: &str) -> Result<usize> {
         self.write(|db|Ok(db.execute("UPDATE council_ping SET state='interrupted' WHERE recipient_sid=?1 AND activation_id=?2 AND state IN ('pending','delivered') AND entry_id IN (SELECT id FROM council_entry WHERE reply_required=1)",params![sid,activation])?))
     }
-    pub fn council_unavailable(&self, sid: &str, id: i64) -> Result<usize> {
-        self.write(|db|Ok(db.execute("UPDATE council_ping SET state='unavailable' WHERE recipient_sid=?1 AND entry_id=?2 AND state='pending'",params![sid,id])?))
-    }
-    pub fn council_settle(&self, sid: &str) -> Result<usize> {
-        self.write(|db|Ok(db.execute(&format!("UPDATE council_ping SET state='replied',reply_entry_id=(SELECT max(r.id) {TASK_OUTCOME}) WHERE recipient_sid=?1 AND reply_entry_id IS NULL AND state IN ('pending','delivered','interrupted') AND EXISTS(SELECT 1 {TASK_OUTCOME})"),[sid])?))
-    }
     pub fn council_obligation_states(
         &self,
         sid: &str,
@@ -488,17 +455,6 @@ impl SqliteStore {
                 session_turn_soul_id,
                 session_turn_state_id,
             })
-        })
-    }
-    pub fn turns_council_inputs(
-        &self,
-        ids: &[&str],
-        position: Option<i64>,
-    ) -> Result<BTreeMap<String, Vec<CouncilInput>>> {
-        let ids = serde_json::to_string(ids)?;
-        self.read(|db|{
-            let entries=rows(db,"SELECT s.session_turn_soul_id,i.position,i.council_input FROM session_turn_iteration i JOIN session_turn_state s ON s.id=i.session_turn_state_id WHERE s.session_turn_soul_id IN (SELECT value FROM json_each(?1)) AND (?2 IS NULL OR i.position=?2) AND i.council_input IS NOT NULL AND s.version=(SELECT max(x.version) FROM session_turn_state x WHERE x.session_turn_soul_id=s.session_turn_soul_id) ORDER BY i.position",params![ids,position],|r|Ok((r.get::<_,String>(0)?,CouncilInput{position:r.get(1)?,council_input:blob_json(r,"council_input")?.unwrap_or(Value::Null)})))?;
-            let mut out=BTreeMap::<_,Vec<_>>::new();for (id,input) in entries{out.entry(id).or_default().push(input);}Ok(out)
         })
     }
 }

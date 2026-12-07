@@ -12,7 +12,7 @@ const EXTENSION_NAME_SCOPE: &[Arg] = &[
     },
     Arg {
         name: "project",
-        doc: "Select the project installation.",
+        doc: "Remove only the project installation.",
         kind: Kind::Bool,
         flag: true,
         required: false,
@@ -20,7 +20,7 @@ const EXTENSION_NAME_SCOPE: &[Arg] = &[
     },
     Arg {
         name: "global",
-        doc: "Select the global installation (default).",
+        doc: "Remove only the global installation (default).",
         kind: Kind::Bool,
         flag: true,
         required: false,
@@ -176,6 +176,50 @@ pub(super) const RUN_HELP: &[&str] = &[
     "  vis-agent -p --persist --provider anthropic --model claude-sonnet-4-20250514 \"Keep this\"",
     "  vis-agent -p --vanilla --json-schema @city.json \"Name the capital of Poland\"",
 ];
+/// Commands that a Vis extension contributes. Help lists them apart from the host commands.
+pub(super) const CONTRIBUTED: &[&[&str]] = &[&["extension", "bash"]];
+
+/// Help sections after the description, in the Vis text.
+pub(super) const EXTRA: &[(&[&str], &str)] = &[
+    (
+        &["stdio"],
+        "USE FROM PYTHON
+  Agent() and Client.stdio() start this command for you, select a private
+  session database, and stop the process when their context closes.
+
+  from blockether.vis import Agent
+  with Agent(project=\".\") as agent:
+      print(agent.run(\"Summarize this project\")[\"status\"])
+
+  Install the Python SDK and a compatible Vis executable separately.
+  A task can incur provider charges and access project files.
+
+DIRECT USE
+  Set VIS_DB_PATH to an isolated, writable SQLite file path first.
+  This command reads NDJSON requests from stdin and writes a protocol
+  handshake and NDJSON replies to stdout. Keep stdout free of other output.
+  It exits on stdin EOF and neither starts nor stops an HTTP gateway.
+  It is not an interactive shell or an MCP stdio server.
+
+DOCUMENTATION
+  https://vis.blockether.com/python-sdk.html#let-your-program-own-a-private-agent",
+    ),
+    (
+        &["providers", "status"],
+        "JSON OUTPUT
+  One object for a named provider, else an array with one object for each provider.
+  Keys: provider, label, authenticated, state, and source, account_type and error when known.
+  state is verified, rejected, degraded (usable; live check unavailable) or unverified.
+EXIT STATUS
+  With a provider name:
+    0  the provider is authenticated and verified
+    2  the provider is not registered
+    3  the provider is not authenticated, or it rejected the credential
+    4  a credential is saved, but no live check verified it
+  Without a provider name, the exit status is 0.",
+    ),
+];
+
 pub(super) const SPECS: &[Spec] = &[
     Spec {
         path: &["channels"],
@@ -198,12 +242,12 @@ pub(super) const SPECS: &[Spec] = &[
     Spec {
         path: &["set", "runtime"],
         doc: "Read or change the runtime for new sessions.",
-        usage: Some("vis-agent set runtime [python|babashka]"),
+        usage: Some("vis-agent set runtime [ID]"),
         raw: false,
         runnable: true,
         args: &[Arg {
             name: "id",
-            doc: "python or babashka.",
+            doc: "An installed runtime ID.",
             kind: Kind::Text,
             flag: false,
             required: false,
@@ -647,9 +691,9 @@ pub(super) const SPECS: &[Spec] = &[
     },
     Spec {
         path: &["extension"],
-        doc: "Inspect or run an extension-contributed CLI command.",
+        doc: "Manage packages and review access for loose files. A runtime with discovery loads loose files without a manifest.",
         usage: Some(
-            "vis-agent extension <list|install|sync|versions|update|rollback|...> [args...]",
+            "vis-agent extension <list|install|sync|requests|approve|versions|update|rollback|...> [args...]",
         ),
         raw: false,
         runnable: false,
@@ -1312,7 +1356,7 @@ pub(super) const SPECS: &[Spec] = &[
             required: false,
             variadic: false,
         }],
-        examples: &[],
+        examples: &["vis-agent automations list [--json]"],
     },
     Spec {
         path: &["automations", "show"],
@@ -1338,7 +1382,7 @@ pub(super) const SPECS: &[Spec] = &[
                 variadic: false,
             },
         ],
-        examples: &[],
+        examples: &["vis-agent automations show <ID> [--json]"],
     },
     Spec {
         path: &["automations", "create"],
@@ -1354,7 +1398,7 @@ pub(super) const SPECS: &[Spec] = &[
             required: true,
             variadic: false,
         }],
-        examples: &[],
+        examples: &["vis-agent automations create <FILE|->"],
     },
     Spec {
         path: &["automations", "run"],
@@ -1370,7 +1414,7 @@ pub(super) const SPECS: &[Spec] = &[
             required: true,
             variadic: false,
         }],
-        examples: &[],
+        examples: &["vis-agent automations run <ID>"],
     },
     Spec {
         path: &["automations", "pause"],
@@ -1386,7 +1430,7 @@ pub(super) const SPECS: &[Spec] = &[
             required: true,
             variadic: false,
         }],
-        examples: &[],
+        examples: &["vis-agent automations pause <ID>"],
     },
     Spec {
         path: &["automations", "resume"],
@@ -1402,7 +1446,7 @@ pub(super) const SPECS: &[Spec] = &[
             required: true,
             variadic: false,
         }],
-        examples: &[],
+        examples: &["vis-agent automations resume <ID>"],
     },
     Spec {
         path: &["automations", "delete"],
@@ -1418,7 +1462,7 @@ pub(super) const SPECS: &[Spec] = &[
             required: true,
             variadic: false,
         }],
-        examples: &[],
+        examples: &["vis-agent automations delete <ID>"],
     },
     Spec {
         path: &["mcp", "add"],
@@ -2117,114 +2161,6 @@ pub(super) const SPECS: &[Spec] = &[
         examples: &["vis-agent mcp auth-logout linear"],
     },
     Spec {
-        path: &["extension", "bash"],
-        doc: "Attach your terminal to a live Bash process.",
-        usage: Some("vis-agent extension bash attach <id>"),
-        raw: false,
-        runnable: false,
-        args: &[],
-        examples: &[],
-    },
-    Spec {
-        path: &["extension", "bash", "attach"],
-        doc: "Join a Bash process terminal. Ctrl-] detaches and leaves the child running.",
-        usage: Some("vis-agent extension bash attach <id> [--socket PATH]"),
-        raw: false,
-        runnable: true,
-        args: &[
-            Arg {
-                name: "id",
-                doc: "Bash process id.",
-                kind: Kind::Text,
-                flag: false,
-                required: false,
-                variadic: false,
-            },
-            Arg {
-                name: "socket",
-                doc: "Attach to this socket path.",
-                kind: Kind::Text,
-                flag: true,
-                required: false,
-                variadic: false,
-            },
-        ],
-        examples: &[
-            "vis-agent extension bash attach slack-auth",
-            "vis-agent extension bash attach dev-server",
-        ],
-    },
-    Spec {
-        path: &["extension", "requests"],
-        doc: "List pending access requests from loose extensions. Review the source and requests before approval.",
-        usage: Some(
-            "vis-agent extension requests [NAME] [--direct-network HOST:PORT] [--source FILE]",
-        ),
-        raw: false,
-        runnable: true,
-        args: &[
-            Arg {
-                name: "name",
-                doc: "Loose extension name.",
-                kind: Kind::Text,
-                flag: false,
-                required: false,
-                variadic: false,
-            },
-            Arg {
-                name: "direct-network",
-                doc: "Add a request for direct network.",
-                kind: Kind::Text,
-                flag: true,
-                required: false,
-                variadic: false,
-            },
-            Arg {
-                name: "source",
-                doc: "Select a source when a name matches more than once.",
-                kind: Kind::Text,
-                flag: true,
-                required: false,
-                variadic: false,
-            },
-        ],
-        examples: &[],
-    },
-    Spec {
-        path: &["extension", "approve"],
-        doc: "Approve the exact access requests in a loose extension review. Run /reload to start a new worker.",
-        usage: Some("vis-agent extension approve ID --trust [--direct-network]"),
-        raw: false,
-        runnable: true,
-        args: &[
-            Arg {
-                name: "id",
-                doc: "ID from extension requests.",
-                kind: Kind::Text,
-                flag: false,
-                required: true,
-                variadic: false,
-            },
-            Arg {
-                name: "trust",
-                doc: "Confirm that you reviewed the source and requests.",
-                kind: Kind::Bool,
-                flag: true,
-                required: false,
-                variadic: false,
-            },
-            Arg {
-                name: "direct-network",
-                doc: "Confirm direct network to all hosts.",
-                kind: Kind::Bool,
-                flag: true,
-                required: false,
-                variadic: false,
-            },
-        ],
-        examples: &[],
-    },
-    Spec {
         path: &["extension", "list"],
         doc: "List packages installed for the selected runtime.",
         usage: Some("vis-agent extension list"),
@@ -2327,6 +2263,76 @@ pub(super) const SPECS: &[Spec] = &[
         examples: &[],
     },
     Spec {
+        path: &["extension", "requests"],
+        doc: "List pending access requests from loose extensions. Review the source and requests before approval.",
+        usage: Some(
+            "vis-agent extension requests [NAME] [--direct-network HOST:PORT] [--source FILE]",
+        ),
+        raw: false,
+        runnable: true,
+        args: &[
+            Arg {
+                name: "name",
+                doc: "Loose extension name.",
+                kind: Kind::Text,
+                flag: false,
+                required: false,
+                variadic: false,
+            },
+            Arg {
+                name: "direct-network",
+                doc: "Add a request for direct network.",
+                kind: Kind::Text,
+                flag: true,
+                required: false,
+                variadic: false,
+            },
+            Arg {
+                name: "source",
+                doc: "Select a source when a name matches more than once.",
+                kind: Kind::Text,
+                flag: true,
+                required: false,
+                variadic: false,
+            },
+        ],
+        examples: &[],
+    },
+    Spec {
+        path: &["extension", "approve"],
+        doc: "Approve the exact access requests in a loose extension review. Run /reload to start a new worker.",
+        usage: Some("vis-agent extension approve ID --trust [--direct-network]"),
+        raw: false,
+        runnable: true,
+        args: &[
+            Arg {
+                name: "id",
+                doc: "ID from extension requests.",
+                kind: Kind::Text,
+                flag: false,
+                required: true,
+                variadic: false,
+            },
+            Arg {
+                name: "trust",
+                doc: "Confirm that you reviewed the source and requests.",
+                kind: Kind::Bool,
+                flag: true,
+                required: false,
+                variadic: false,
+            },
+            Arg {
+                name: "direct-network",
+                doc: "Confirm direct network to all hosts.",
+                kind: Kind::Bool,
+                flag: true,
+                required: false,
+                variadic: false,
+            },
+        ],
+        examples: &[],
+    },
+    Spec {
         path: &["extension", "sync"],
         doc: "Reconcile global and project YAML packages; reuse pinned sources and ready environments.",
         usage: Some(
@@ -2377,7 +2383,7 @@ pub(super) const SPECS: &[Spec] = &[
             },
             Arg {
                 name: "dry-run",
-                doc: "Show source actions without network, writes or dependency preparation.",
+                doc: "List old entries in known projects and show package actions without fetching or preparing packages.",
                 kind: Kind::Bool,
                 flag: true,
                 required: false,
@@ -2474,7 +2480,7 @@ pub(super) const SPECS: &[Spec] = &[
     },
     Spec {
         path: &["extension", "rollback"],
-        doc: "Select an older approved release. Python can also restore its previous release without --version.",
+        doc: "Select an older approved release with --version.",
         usage: Some(
             "vis-agent extension rollback SOURCE --trust [--subdirectory PATH] [--version VERSION] [--project]",
         ),
@@ -2523,5 +2529,43 @@ pub(super) const SPECS: &[Spec] = &[
             },
         ],
         examples: &[],
+    },
+    Spec {
+        path: &["extension", "bash"],
+        doc: "Attach a real terminal to a live bash process (bash op \"background\").",
+        usage: Some("vis-agent extension bash attach <id>"),
+        raw: false,
+        runnable: false,
+        args: &[],
+        examples: &[],
+    },
+    Spec {
+        path: &["extension", "bash", "attach"],
+        doc: "Join a bash process's PTY in your terminal; Ctrl-] detaches (child keeps running).",
+        usage: Some("vis-agent extension bash attach <id> [--socket PATH]"),
+        raw: false,
+        runnable: true,
+        args: &[
+            Arg {
+                name: "id",
+                doc: "Bash process id.",
+                kind: Kind::Text,
+                flag: false,
+                required: false,
+                variadic: false,
+            },
+            Arg {
+                name: "socket",
+                doc: "Attach to this socket path.",
+                kind: Kind::Text,
+                flag: true,
+                required: false,
+                variadic: false,
+            },
+        ],
+        examples: &[
+            "vis-agent extension bash attach slack-auth",
+            "vis-agent extension bash attach dev-server",
+        ],
     },
 ];

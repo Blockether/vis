@@ -276,7 +276,7 @@ fn body_ttl(body: &Value) -> Option<CacheTtl> {
         .flatten()
         .filter(|marker| marker["type"] == "ephemeral")
         // With mixed tiers, keep the first breakpoint from expiring.
-        .map(|marker| if marker["ttl"] == "1h" { 1 } else { 0 })
+        .map(|marker| i32::from(marker["ttl"] == "1h"))
         .min()
         .map(|tier| {
             if tier == 1 {

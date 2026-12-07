@@ -31,7 +31,7 @@ impl Scope {
 }
 
 /// Check the host policy and held-file registry again on each file call.
-#[allow(missing_debug_implementations)]
+#[expect(missing_debug_implementations, reason = "dyn fields")]
 pub struct FileAuthority<'a> {
     pub scope: &'a Scope,
     pub live: &'a (dyn files::Authority + Send + Sync),

@@ -28,6 +28,7 @@ jobs:
       - run: cargo run --locked -j2 -p xtask -- runtime-names
       - run: cargo run --locked -j2 -p xtask -- lint-ratchet
       - run: bin/golden coverage
+      - run: cargo run --locked -j2 -p xtask -- complexity
       - run: npm install -g @ast-grep/cli@0.51.3
       - run: ast-grep test --skip-snapshot-tests
       - run: ast-grep scan
@@ -47,6 +48,24 @@ jobs:
       - run: cargo shear
       - run: cargo hack check --locked -j2 --each-feature -p vis-gateway
       - run: cargo hack check --locked -j2 --each-feature -p vis-wasm --target wasm32-unknown-unknown
+  vis-agent:
+    name: vis-agent install, update and uninstall (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      VIS_BUILD_JOBS: 2
+      # The runner is disposable, so the Windows test also changes the user Path.
+      VIS_AGENT_TEST_USER_PATH: 1
+    steps:
+      - uses: actions/checkout@v6
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: vis-agent
+      - run: cargo test --locked -j2 -p vis-agent
   miri:
     runs-on: ubuntu-24.04
     timeout-minutes: 20

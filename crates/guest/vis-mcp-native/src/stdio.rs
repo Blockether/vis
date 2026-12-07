@@ -248,7 +248,7 @@ impl Wire {
                     }
                     return reply.map(|info| (false, info));
                 }
-                _ => continue,
+                _ => {}
             }
         }
     }
@@ -338,19 +338,7 @@ impl Rpc for StdioRpc {
     }
     fn send<'a>(&'a self, method: &'a str, params: Value, answer: bool) -> ApiFuture<'a, Value> {
         Box::pin(async move {
-            let params = if self.modern {
-                stateless::annotate(params)?
-            } else {
-                params
-            };
-            let id = self.id.get().saturating_add(1);
-            self.id.set(id);
-            let id = answer.then_some(id);
-            let frame = if let Some(id) = id {
-                rpc::request(id, method, params)
-            } else {
-                rpc::notification(method, params)
-            };
+            let (id, frame) = crate::frame(&self.id, self.modern, method, params, answer)?;
             let unavailable = || {
                 fault(
                     503,

@@ -459,17 +459,14 @@ fn audio<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Res
             .ok_or_else(|| missing_job(dir, &id))?
             .job_audio(id)
             .await?;
-        let audio = match audio {
-            Some(mut audio) => {
-                audio.media_type = row["audio"]["media_type"].as_str().map(str::to_owned);
-                audio
-            }
-            None => {
-                let msg = row["error"]
-                    .as_str()
-                    .unwrap_or("the speech synthesis job has no audio yet");
-                return Err(ApiError::new(425, "audio-not-ready", msg).extra("job", row));
-            }
+        let audio = if let Some(mut audio) = audio {
+            audio.media_type = row["audio"]["media_type"].as_str().map(str::to_owned);
+            audio
+        } else {
+            let msg = row["error"]
+                .as_str()
+                .unwrap_or("the speech synthesis job has no audio yet");
+            return Err(ApiError::new(425, "audio-not-ready", msg).extra("job", row));
         };
         Ok(audio_response(audio))
     })

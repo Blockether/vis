@@ -141,22 +141,6 @@ impl SqliteStore {
     pub fn automation_list(&self) -> Result<Vec<Automation>> {
         self.read(|db| rows(db, crate::sql::AUTO_LIST, [], automation))
     }
-    pub fn automation_stamps(&self) -> Result<Vec<AutomationStamp>> {
-        self.read(|db| {
-            rows(
-                db,
-                "SELECT id,enabled,updated_at FROM automation ORDER BY created_at,id",
-                [],
-                |r| {
-                    Ok(AutomationStamp {
-                        id: r.get(0)?,
-                        enabled: r.get(1)?,
-                        updated_at: r.get(2)?,
-                    })
-                },
-            )
-        })
-    }
     pub fn automation_get(&self, id: &str) -> Result<Option<Automation>> {
         self.read(|db| get(db, id))
     }

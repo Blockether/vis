@@ -310,21 +310,6 @@ impl SqliteStore {
         }
     }
 
-    pub fn session_prefix_matches(&self, prefix: &str, limit: u32) -> Result<Vec<String>> {
-        if prefix.is_empty() {
-            return Ok(Vec::new());
-        }
-        self.read(|db| {
-            rows(
-                db,
-                "SELECT id FROM session_soul WHERE claimed_at IS NOT NULL AND
-            substr(id,1,length(?1))=lower(?1) ORDER BY created_at DESC,id LIMIT ?2",
-                params![prefix, limit],
-                |r| r.get(0),
-            )
-        })
-    }
-
     pub fn session_list(&self, channel: Option<&str>) -> Result<Vec<SessionListRow>> {
         self.session_list_filtered(&SessionListFilter {
             channel: channel.map(str::to_owned),
@@ -366,21 +351,6 @@ impl SqliteStore {
                         archived_at: r.get("archived_at")?,
                     })
                 },
-            )
-        })
-    }
-
-    pub fn session_find_by_external(
-        &self,
-        channel: &str,
-        external_id: &str,
-    ) -> Result<Option<String>> {
-        self.read(|db| {
-            one(
-                db,
-                "SELECT id FROM session_soul WHERE channel=?1 AND external_id=?2",
-                params![channel, external_id],
-                |r| r.get(0),
             )
         })
     }
@@ -458,18 +428,6 @@ impl SqliteStore {
     ) -> Result<bool> {
         let goal = goal.map(serde_json::to_string).transpose()?;
         self.write(|db| Ok(db.execute("UPDATE session_soul SET goal=?3 WHERE id=?1 AND coalesce(json_extract(goal,'$.revision'),0)=?2", params![id,revision,goal])? > 0))
-    }
-
-    pub fn session_model_pref(&self, id: &str) -> Result<Option<ModelPref>> {
-        self.read(|db| {
-            Ok(one(
-                db,
-                "SELECT llm_pref_provider,llm_pref_model FROM session_soul WHERE id=?1",
-                [id],
-                model_pref,
-            )?
-            .flatten())
-        })
     }
 
     /// Change the saved release only if no other migration has changed it.

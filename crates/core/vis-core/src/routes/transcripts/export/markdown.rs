@@ -74,11 +74,11 @@ fn numbering(v: &Value) -> String {
         return n.to_string();
     }
     if n < 1_000_000.0 {
-        let d = if n < 10_000.0 { 1 } else { 0 };
+        let d = usize::from(n < 10_000.0);
         return format!("{:.d$}k", n / 1000.0);
     }
     if n < 1_000_000_000.0 {
-        let d = if n < 10_000_000.0 { 1 } else { 0 };
+        let d = usize::from(n < 10_000_000.0);
         return format!("{:.d$}M", n / 1_000_000.0);
     }
     format!("{:.1}B", n / 1_000_000_000.0)

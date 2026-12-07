@@ -87,6 +87,8 @@ unused_macro_rules = "deny"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+# The lint ratchet counts this lint with the threshold in clippy.toml (docs/LINT.md).
+excessive_nesting = "allow"
 await_holding_refcell_ref = "deny"
 # Pedantic
 cast_ptr_alignment = "deny"

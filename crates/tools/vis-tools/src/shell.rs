@@ -75,6 +75,12 @@ pub trait Processes {
     fn retire(&self, process: &str);
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Canceller {
+    Model,
+    Person,
+}
+
 #[derive(Clone, Debug)]
 struct Task {
     alias: String,
@@ -86,8 +92,8 @@ struct Task {
     request: ShellRequest,
     started: Started,
     observed: bool,
-    cancelling: bool,
-    cancelled_by_person: bool,
+    /// Who asked to cancel the process, once someone did.
+    cancel: Option<Canceller>,
     resource_stopped: bool,
     ack: bool,
 }
@@ -149,7 +155,7 @@ impl Tasks {
                         "Bash process '{alias}' was started by a different trust origin."
                     )));
                 }
-                if task.cancelling {
+                if task.cancel.is_some() {
                     return Err(Error::tool(format!(
                         "Bash process '{alias}' is stopping. Wait for it to finish or use a different id."
                     )));
@@ -376,23 +382,13 @@ fn start(
     {
         return Err(invalid());
     }
+    let options = || {
+        let options = request.arg(0).as_object().cloned();
+        options.ok_or_else(|| Error::tool("bash options must be a map."))
+    };
     let (door, mut opts) = match request.tool.as_str() {
-        "__vis_host_shell__" => (
-            ShellDoor::TrustedExtension,
-            request
-                .arg(0)
-                .as_object()
-                .cloned()
-                .ok_or_else(|| Error::tool("bash options must be a map."))?,
-        ),
-        "__vis_host_jailed_shell__" => (
-            ShellDoor::JailedExtension,
-            request
-                .arg(0)
-                .as_object()
-                .cloned()
-                .ok_or_else(|| Error::tool("bash options must be a map."))?,
-        ),
+        "__vis_host_shell__" => (ShellDoor::TrustedExtension, options()?),
+        "__vis_host_jailed_shell__" => (ShellDoor::JailedExtension, options()?),
         _ => (ShellDoor::Sandbox, request.options_after(1)),
     };
     if door == ShellDoor::Sandbox && !request.arg(0).is_null() {
@@ -499,7 +495,7 @@ fn start(
                     task.owner == caller.session
                         && task.namespace == caller.namespace
                         && task.request.door == door
-                        && !task.cancelling
+                        && task.cancel.is_none()
                         && task.request.command == command
                         && task.request.cwd.path == grant.path
                 })
@@ -593,8 +589,7 @@ fn start(
                 request,
                 started,
                 observed: false,
-                cancelling: false,
-                cancelled_by_person: false,
+                cancel: None,
                 resource_stopped: false,
                 ack: false,
             };
@@ -863,7 +858,7 @@ fn handle_operation(
         "cancel" => {
             let accepted = adapter.cancel(&task.started.process)?;
             if accepted && let Some(entry) = tools.tasks.0.borrow_mut().get_mut(&task.key) {
-                entry.cancelling = true;
+                entry.cancel.get_or_insert(Canceller::Model);
             }
             Ok(json!(accepted))
         }
@@ -1164,14 +1159,14 @@ pub(crate) fn invoke(
         | "__vis_host_shell__"
         | "__vis_host_jailed_shell__" => {
             let wrapped = matches!(name, "_task_start" | "_task_invoke");
-            let start_args = if !wrapped {
-                request.clone()
-            } else {
+            let start_args = if wrapped {
                 Replay::new(
                     "bash",
                     request.args.iter().skip(1).cloned().collect(),
                     request.options.clone(),
                 )
+            } else {
+                request.clone()
             };
             if wrapped {
                 tools.policy.tool(caller, "bash")?;
@@ -1344,7 +1339,7 @@ pub(crate) fn invoke(
                         "snapshot",
                         &Map::new()
                     )?)),
-                    "_task_cancelling" => json!(usize::from(task.cancelling)),
+                    "_task_cancelling" => json!(usize::from(task.cancel.is_some())),
                     "_task_cancel" | "_task_snapshot" | "_task_await" => handle_operation(
                         tools,
                         caller,

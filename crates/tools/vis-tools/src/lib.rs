@@ -186,7 +186,7 @@ pub trait Activity {
 pub type TaskNumber = dyn Fn(&str) -> Option<u64> + Send + Sync;
 
 /// Keep one dispatcher per guest context. Only an admitted peer may call it.
-#[allow(missing_debug_implementations)]
+#[expect(missing_debug_implementations, reason = "dyn fields")]
 pub struct Tools<'a> {
     files: &'a dyn Files,
     policy: &'a dyn Policy,

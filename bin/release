@@ -238,13 +238,14 @@ def pack(root, output, epoch):
 
 
 def build(edition, target, env):
+    # One binary per edition: the engine with the installer, update and uninstall.
     command = ["bash", "bin/build", "--release", "--target", target,
-               "-p", "vis-gateway", "--bin", edition, "--no-default-features"]
+               "-p", "vis-agent", "--bin", "vis-agent", "--no-default-features"]
     if edition == "vis":
         command += ["--features", "full"]
     run(*command, env=env)
     suffix = ".exe" if target.endswith("-msvc") else ""
-    return Path(env["CARGO_TARGET_DIR"]) / target / "release" / (edition + suffix)
+    return Path(env["CARGO_TARGET_DIR"]) / target / "release" / ("vis-agent" + suffix)
 
 
 WEB_TARGET = "wasm32-unknown-unknown"
@@ -303,6 +304,8 @@ def finish_release(assets, out, *, native, stub, web=()):
     sums = assets[0].with_name("SHA256SUMS")
     sums.write_bytes("".join(f"{sha256(path)}  {path.name}\n" for path in sorted(assets)).encode())
     for asset in assets:
+        if asset.name.startswith("vis-agent-"):
+            continue
         if asset in web or not stub:
             mode = "--text-only" if native and asset not in web else "--verify-only"
             run(sys.executable, ROOT / "bin/test-release", asset, mode)
@@ -351,6 +354,10 @@ def release(args):
     extension = ".zip" if windows else ".tar.gz"
     stamp = "beta" if "-" in version else "release"
     out = args.output.resolve() / target
+    tui = getattr(args, "tui", None)
+    tui = Path(tui).resolve() if tui else None
+    if tui and not tui.is_file():
+        raise ValueError(f"No terminal client at {tui}.")
     if args.micro_only and (out / f"vis-{version}-{target}{extension}").exists():
         raise ValueError("Use a separate output directory for a micro-only release.")
     out.mkdir(parents=True, exist_ok=True)
@@ -370,6 +377,12 @@ def release(args):
             if "-apple-" in target and native:
                 run("bin/sign-macos-release", executable)
             size = executable.stat().st_size
+            if edition == "vis-micro":
+                # The installer scripts download this binary alone; it installs the archives.
+                standalone = work / f"vis-agent-{target}{'.exe' if windows else ''}"
+                shutil.copy2(executable, standalone)
+            if tui:
+                shutil.copy2(tui, root / ("vis-tui.exe" if windows else "vis-tui"))
             (root / "vis-agent-native.build").write_bytes(f"{version} {commit} {stamp} {instant}\n".encode())
             shutil.copyfile(ROOT / "LICENSE", root / "LICENSE")
             shutil.copytree(work / "vis-jail", root / "vis-jail")
@@ -395,6 +408,7 @@ def release(args):
             pack(root, asset, epoch)
             print(f"{asset.name}: {asset.stat().st_size} bytes (executable: {size})", flush=True)
             assets.append(asset)
+        assets.append(standalone)
         web = web_assets(work, version, commit, epoch, env, args.manual_dir) if with_web else []
         finish_release([*assets, *web], out, native=native, stub=args.inference_stub, web=web)
 
@@ -564,6 +578,8 @@ def main():
     web.add_argument("--with-web", action="store_true", help="Add both web editions to the native checksum manifest.")
     web.add_argument("--web-only", action="store_true", help="Build only the two web editions.")
     parser.add_argument("--manual-dir", type=Path, help="staged manual directory with a SOURCE file")
+    parser.add_argument("--tui", type=Path, default=os.getenv("VIS_RELEASE_TUI") or None,
+                        help="vis-tui binary for this target; each native archive includes it")
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument("--inference-stub", action="store_true", help="Local test only; omit model libraries.")
     scope.add_argument("--micro-only", action="store_true", help="Build only vis-micro, without inference.")

@@ -447,63 +447,12 @@ impl SqliteStore {
         self.read(|db|rows(db,&format!("SELECT {INFO},a.bytes,a.storage_codec FROM session_attachment a {AUDIO} WHERE a.session_turn_soul_id=?1 AND a.session_turn_iteration_id IS NULL AND a.queued_turn_id IS NULL ORDER BY a.position"),[turn],attachment))
     }
 
-    pub fn turn_all_attachments(&self, turn: &str) -> Result<Vec<Attachment>> {
-        self.read(|db|rows(db,&format!("SELECT {INFO},a.bytes,a.storage_codec FROM session_attachment a {AUDIO} WHERE a.session_turn_soul_id=?1 ORDER BY a.session_turn_iteration_id IS NOT NULL,a.position"),[turn],attachment))
-    }
-
     pub fn turns_attachments(
         &self,
         ids: &[String],
         opt: &AttachmentReadOptions,
     ) -> Result<BTreeMap<String, Vec<Attachment>>> {
         self.read(|db| grouped_user_attachments(db, ids, opt, false))
-    }
-
-    pub fn queued_turn_attachments(
-        &self,
-        ids: &[String],
-        opt: &AttachmentReadOptions,
-    ) -> Result<BTreeMap<String, Vec<Attachment>>> {
-        self.read(|db| grouped_user_attachments(db, ids, opt, true))
-    }
-
-    pub fn store_queued_turn_attachments(
-        &self,
-        turn: &str,
-        queued: &str,
-        items: &[NewAttachment],
-    ) -> Result<Vec<String>> {
-        if queued.trim().is_empty() {
-            return Ok(Vec::new());
-        }
-        self.write(|db| {
-            let mut ids = Vec::new();
-            let now = crate::now_ms();
-            for (position, item) in items.iter().enumerate() {
-                let mut input = item.clone();
-                input.tool_call_id = None;
-                input.view_id = None;
-                input.owner = None;
-                input.transcription = None;
-                input.transcription_segments = None;
-                input.transcription_status = None;
-                let target = AttachmentTarget {
-                    turn,
-                    iteration: None,
-                    queued: Some(queued),
-                    position: position as i64,
-                    now,
-                };
-                if let Some(row) = insert(db, &target, &input, "image", "both")? {
-                    ids.push(row.id);
-                }
-            }
-            Ok(ids)
-        })
-    }
-
-    pub fn iteration_attachments(&self, id: &str) -> Result<Vec<Attachment>> {
-        self.read(|db| rows(db,&format!("SELECT {INFO},a.bytes,a.storage_codec FROM session_attachment a {AUDIO} WHERE a.session_turn_iteration_id=?1 ORDER BY a.tool_call_id,a.position"),[id],attachment))
     }
 
     pub fn iteration_attachments_meta(&self, id: &str) -> Result<Vec<AttachmentMeta>> {
@@ -522,11 +471,6 @@ impl SqliteStore {
         ids: &[String],
     ) -> Result<BTreeMap<String, Vec<AttachmentMeta>>> {
         self.read(|db| iteration_group(db, ids, "a.bytes IS NOT NULL has_bytes", meta))
-    }
-
-    pub fn session_attachments(&self, id: &str) -> Result<Vec<SessionAttachment<Attachment>>> {
-        self.read(|db| rows(db,&format!("{CHAIN} SELECT {INFO},a.bytes,a.storage_codec FROM chain c JOIN session_turn_soul q ON q.session_state_id=c.id
-            JOIN session_attachment a ON a.session_turn_soul_id=q.id {AUDIO} ORDER BY c.depth DESC,q.position,a.session_turn_iteration_id IS NOT NULL,a.position"),[id],|r|session_attachment(r,attachment)))
     }
 
     pub fn session_attachments_meta(

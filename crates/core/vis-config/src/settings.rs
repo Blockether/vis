@@ -56,13 +56,6 @@ pub struct SettingSpec {
     pub is_settings: bool,
 }
 
-fn text(value: &Value, key: &str) -> Option<Option<String>> {
-    match value.get(key) {
-        None | Some(Value::Null) => Some(None),
-        Some(v) => Some(Some(v.as_str()?.to_owned())),
-    }
-}
-
 fn list(value: &Value) -> Option<Vec<String>> {
     value
         .as_array()?
@@ -71,11 +64,14 @@ fn list(value: &Value) -> Option<Vec<String>> {
         .collect()
 }
 
+fn text(value: &Value, key: &str) -> Option<Option<String>> {
+    crate::providers::field(value.get(key).unwrap_or(&Value::Null), |v| {
+        v.as_str().map(str::to_owned)
+    })
+}
+
 fn optional_list(value: &Value, key: &str) -> Option<Option<Vec<String>>> {
-    match value.get(key) {
-        None | Some(Value::Null) => Some(None),
-        Some(v) => Some(Some(list(v)?)),
-    }
+    crate::providers::field(value.get(key).unwrap_or(&Value::Null), list)
 }
 
 /// Built-in declarations, in registry traversal order.

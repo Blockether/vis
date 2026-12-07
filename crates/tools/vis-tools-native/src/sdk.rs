@@ -14,7 +14,7 @@ pub struct SdkSession {
     pub extension_write_roots: Vec<PathBuf>,
 }
 
-#[allow(missing_debug_implementations)]
+#[expect(missing_debug_implementations, reason = "dyn fields")]
 pub struct SdkBash<F>(pub F);
 impl<F> BashHost for SdkBash<F>
 where
@@ -61,7 +61,7 @@ where
 }
 
 /// Combine SDK admission and the host's session registry on the same port.
-#[allow(missing_debug_implementations)]
+#[expect(missing_debug_implementations, reason = "dyn fields")]
 pub struct ManagedBash<B, F> {
     pub sdk: B,
     pub lookup: F,

@@ -149,15 +149,26 @@ fn build_id() -> Option<String> {
 }
 
 pub fn main() -> io::Result<()> {
-    run(false)
+    run(env::args().skip(1).collect(), false)
 }
 
 #[cfg(feature = "full")]
 pub fn main_full() -> io::Result<()> {
-    run(true)
+    run(env::args().skip(1).collect(), true)
 }
 
-fn run(inference: bool) -> io::Result<()> {
+/// Run the `vis-micro` engine with these arguments. The program name is not one of them.
+pub fn main_with(args: Vec<String>) -> io::Result<()> {
+    run(args, false)
+}
+
+/// Run the `vis` engine with these arguments. The program name is not one of them.
+#[cfg(feature = "full")]
+pub fn main_full_with(args: Vec<String>) -> io::Result<()> {
+    run(args, true)
+}
+
+fn run(args: Vec<String>, inference: bool) -> io::Result<()> {
     #[cfg(vis_small_std)]
     std::panic::set_hook(Box::new(panic_log::write));
     let temp = match runtime_dir::prepare() {
@@ -168,7 +179,7 @@ fn run(inference: bool) -> io::Result<()> {
         }
     };
     let code = vis_cli::run(
-        env::args().skip(1),
+        args,
         release_version(),
         &mut client::Client { temp },
         &mut NativeLocal { inference },
@@ -181,6 +192,9 @@ fn run(inference: bool) -> io::Result<()> {
 
 #[cfg(feature = "inference")]
 mod model_cli;
+
+/// `vis-micro`, or `vis` without its inference libraries, has no local model files.
+const NO_LOCAL_MODELS: &str = "Local model files need the vis edition and its inference libraries. This process has no local inference.";
 
 struct NativeLocal {
     inference: bool,
@@ -198,6 +212,12 @@ impl vis_cli::Local for NativeLocal {
             && let Some(output) = model_cli::execute(path, globals, &args)
         {
             return output;
+        }
+        if let vis_cli::LocalCommand::Domain(
+            ["speech", "models", "licenses"] | ["decisions", "models", "download"],
+        ) = command
+        {
+            return vis_cli::Output::user_error(NO_LOCAL_MODELS);
         }
         if let vis_cli::LocalCommand::Domain(path) = command
             && let Some(output) = client::history_command(globals, path, &args)

@@ -1,3 +1,4 @@
+use crate::navigation::{none, nullable};
 use crate::sql;
 use crate::{Result, SqliteStore, blob_json, column_error, json_col, now_ms, one, rows};
 use rusqlite::{Connection, Row, params};
@@ -81,41 +82,17 @@ pub struct TeamClock {
 pub struct AgentPatch {
     pub status: Option<String>,
     pub resumed_turns: Option<i64>,
-    #[serde(
-        default,
-        deserialize_with = "crate::navigation::nullable",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "nullable", skip_serializing_if = "none")]
     pub resumed_at: Option<Option<i64>>,
-    #[serde(
-        default,
-        deserialize_with = "crate::navigation::nullable",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "nullable", skip_serializing_if = "none")]
     pub started_at: Option<Option<i64>>,
-    #[serde(
-        default,
-        deserialize_with = "crate::navigation::nullable",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "nullable", skip_serializing_if = "none")]
     pub finished_at: Option<Option<i64>>,
-    #[serde(
-        default,
-        deserialize_with = "crate::navigation::nullable",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "nullable", skip_serializing_if = "none")]
     pub result: Option<Option<String>>,
-    #[serde(
-        default,
-        deserialize_with = "crate::navigation::nullable",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "nullable", skip_serializing_if = "none")]
     pub outcome: Option<Option<String>>,
-    #[serde(
-        default,
-        deserialize_with = "crate::navigation::nullable",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "nullable", skip_serializing_if = "none")]
     pub files: Option<Option<serde_json::Map<String, Value>>>,
     pub runs: Option<Vec<AgentRun>>,
     pub turn_ids: Option<Vec<String>>,
@@ -220,11 +197,6 @@ pub(crate) fn team_counts(db: &Connection, ids: &str) -> Result<BTreeMap<String,
 impl SqliteStore {
     pub fn agent_info(&self, sid: &str) -> Result<Option<Agent>> {
         self.read(|db| agent_info(db, sid))
-    }
-
-    pub fn agent_info_many(&self, ids: &[String]) -> Result<BTreeMap<String, Agent>> {
-        let ids = serde_json::to_string(ids)?;
-        self.read(|db| agent_many(db, &ids))
     }
 
     pub fn agent_list(&self, leader: Option<&str>) -> Result<Vec<Agent>> {

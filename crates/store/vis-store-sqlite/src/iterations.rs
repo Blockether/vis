@@ -726,20 +726,6 @@ impl SqliteStore {
         })
     }
 
-    /// Highest saved iteration position in the latest attempt, or none before its first reply.
-    pub fn turn_last_iteration_position(&self, id: &str) -> Result<Option<i64>> {
-        self.read(|db| {
-            let Some(state) = latest_turn(db, id)? else {
-                return Ok(None);
-            };
-            Ok(db.query_row(
-                "SELECT max(position) FROM session_turn_iteration WHERE session_turn_state_id=?1",
-                [state],
-                |r| r.get(0),
-            )?)
-        })
-    }
-
     pub fn turn_trace(
         &self,
         id: &str,
@@ -789,34 +775,6 @@ fn trace_revision(steps: &[(String, i64)]) -> Result<String> {
 impl SqliteStore {
     pub fn latest_turn_prose(&self, id: &str) -> Result<Option<String>> {
         self.read(|db|one(db,"SELECT vis_text(i.llm_assistant_prose) FROM session_turn_iteration i WHERE i.session_turn_state_id=(SELECT id FROM session_turn_state WHERE session_turn_soul_id=?1 ORDER BY version DESC LIMIT 1) AND vis_text(i.llm_assistant_prose)<>'' ORDER BY i.position DESC LIMIT 1",[id],|r|r.get(0)))
-    }
-    pub fn turn_published_after(&self, id: &str, position: i64) -> Result<bool> {
-        self.read(|db|Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM session_turn_iteration i WHERE i.session_turn_state_id=(SELECT id FROM session_turn_state WHERE session_turn_soul_id=?1 ORDER BY version DESC LIMIT 1) AND i.council_publications IS NOT NULL AND i.position>?2)",params![id,position],|r|r.get(0))?))
-    }
-    pub fn latest_session_notes(
-        &self,
-        since: &BTreeMap<String, i64>,
-    ) -> Result<BTreeMap<String, String>> {
-        let since = serde_json::to_string(since)?;
-        const NOTES:&str="WITH RECURSIVE chain(sid,since,id,parent_id,depth) AS (
-            SELECT wanted.key,wanted.value,s.id,s.parent_state_id,0 FROM json_each(?1) wanted JOIN session_state s
-              ON s.id=(SELECT id FROM session_state WHERE session_soul_id=wanted.key ORDER BY version DESC LIMIT 1)
-            UNION ALL SELECT c.sid,c.since,s.id,s.parent_state_id,c.depth+1 FROM chain c JOIN session_state s ON s.id=c.parent_id
-          ), latest AS (
-            SELECT c.sid,q.id,row_number() OVER (PARTITION BY c.sid ORDER BY c.depth,q.position DESC,q.created_at DESC) rank
-            FROM chain c JOIN session_turn_soul q ON q.session_state_id=c.id WHERE q.created_at>=c.since
-              AND EXISTS(SELECT 1 FROM session_turn_state s WHERE s.session_turn_soul_id=q.id)
-          ) SELECT sid,(SELECT vis_text(i.llm_assistant_prose) FROM session_turn_iteration i WHERE i.session_turn_state_id=(
-            SELECT id FROM session_turn_state WHERE session_turn_soul_id=latest.id ORDER BY version DESC LIMIT 1
-          ) AND vis_text(i.llm_assistant_prose)<>'' ORDER BY i.position DESC LIMIT 1) prose FROM latest WHERE rank=1";
-        self.read(|db| {
-            Ok(rows(db, NOTES, [&since], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
-            })?
-            .into_iter()
-            .filter_map(|(id, prose)| Some((id, prose?)))
-            .collect())
-        })
     }
 }
 

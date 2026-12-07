@@ -1,0 +1,541 @@
+//! Install, update (with self-update), switch, roll back and uninstall from a
+//! local release folder, in a temporary home. No network, no real gateway.
+//!
+//! The fake releases contain this test's own `vis-agent` binary as the engine,
+//! with a marker appended, so each version is a different file that still runs.
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    process::{Command, Output},
+};
+
+const COMMIT_A: &str = "1111111111111111111111111111111111111111";
+const COMMIT_B: &str = "2222222222222222222222222222222222222222";
+const COMMIT_BETA: &str = "abcdef0123456789abcdef0123456789abcdef01";
+
+fn target() -> &'static str {
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        "aarch64-apple-darwin"
+    } else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+        "x86_64-apple-darwin"
+    } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+        "aarch64-unknown-linux-gnu"
+    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        "x86_64-unknown-linux-gnu"
+    } else if cfg!(all(windows, target_arch = "aarch64")) {
+        "aarch64-pc-windows-msvc"
+    } else {
+        "x86_64-pc-windows-msvc"
+    }
+}
+
+fn exe(name: &str) -> String {
+    format!("{name}{}", env::consts::EXE_SUFFIX)
+}
+
+fn sha256(path: &Path) -> String {
+    let out = if cfg!(windows) {
+        Command::new("certutil")
+            .args(["-hashfile"])
+            .arg(path)
+            .arg("SHA256")
+            .output()
+            .unwrap()
+    } else if Command::new("sha256sum").arg("--version").output().is_ok() {
+        Command::new("sha256sum").arg(path).output().unwrap()
+    } else {
+        Command::new("shasum")
+            .args(["-a", "256"])
+            .arg(path)
+            .output()
+            .unwrap()
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    text.split_whitespace()
+        .find(|word| word.len() == 64 && word.bytes().all(|b| b.is_ascii_hexdigit()))
+        .unwrap()
+        .to_ascii_lowercase()
+}
+
+struct World {
+    root: PathBuf,
+    releases: PathBuf,
+}
+
+impl World {
+    fn new(name: &str) -> Self {
+        let root = env::temp_dir().join(format!("vis-agent-life-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("home")).unwrap();
+        fs::create_dir_all(root.join("local")).unwrap();
+        let releases = root.join("releases");
+        fs::create_dir_all(releases.join("installer")).unwrap();
+        Self { root, releases }
+    }
+
+    fn home(&self) -> PathBuf {
+        self.root.join("home")
+    }
+
+    fn vis_home(&self) -> PathBuf {
+        if cfg!(windows) {
+            self.root.join("local").join("Vis")
+        } else {
+            self.home().join(".vis")
+        }
+    }
+
+    fn bin(&self) -> PathBuf {
+        if cfg!(windows) {
+            self.vis_home().join("bin")
+        } else {
+            self.home().join(".local").join("bin")
+        }
+    }
+
+    fn command(&self) -> PathBuf {
+        self.bin().join(exe("vis-agent"))
+    }
+
+    fn run(&self, program: &Path, args: &[&str]) -> Output {
+        let mut command = Command::new(program);
+        command
+            .args(args)
+            .env("HOME", self.home())
+            .env("USERPROFILE", self.home())
+            .env("LOCALAPPDATA", self.root.join("local"))
+            .env("VIS_AGENT_RELEASES", &self.releases)
+            .env("SHELL", "/bin/bash")
+            .env_remove("VIS_HOME")
+            .env_remove("VIS_INSTALL_DIR")
+            .env_remove("VIS_GATEWAY_URL")
+            .env_remove("VIS_DB_PATH")
+            .env_remove("VIS_REPO_SLUG")
+            .env_remove("ZDOTDIR");
+        let output = command.output().unwrap();
+        eprintln!(
+            "$ {} {}\n{}{}",
+            program.display(),
+            args.join(" "),
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        output
+    }
+
+    fn ok(&self, program: &Path, args: &[&str]) -> String {
+        let output = self.run(program, args);
+        assert!(output.status.success(), "{args:?} failed");
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+    }
+
+    /// One engine version: this test's binary with a marker at the end.
+    fn engine(&self, marker: &str) -> Vec<u8> {
+        let mut bytes = fs::read(env!("CARGO_BIN_EXE_vis-agent")).unwrap();
+        bytes.extend(format!("\nVIS-TEST-MARKER {marker}\n").as_bytes());
+        bytes
+    }
+
+    /// Publish a release folder `<tag>` with the archive and its SHA256SUMS.
+    fn release(&self, tag: &str, version: &str, commit: &str, track: &str) {
+        let stage = self.root.join("stage").join(tag);
+        let _ = fs::remove_dir_all(&stage);
+        fs::create_dir_all(stage.join("runtimes/demo/1.0.0")).unwrap();
+        let mut files: Vec<(String, Vec<u8>, bool)> = vec![
+            (exe("vis-agent-native"), self.engine(version), true),
+            (exe("vis-tui"), self.engine(&format!("tui {version}")), true),
+            (
+                "vis-agent-native.build".to_owned(),
+                format!("{version} {commit} {track} 2026-12-07T00:00:00Z\n").into_bytes(),
+                false,
+            ),
+            ("LICENSE".to_owned(), b"Apache-2.0\n".to_vec(), false),
+            (
+                "runtimes/demo/1.0.0/vis-runtime.json".to_owned(),
+                br#"{"id":"demo","version":"1.0.0"}"#.to_vec(),
+                false,
+            ),
+            (
+                format!("runtimes/demo/1.0.0/{}/file.txt", "deep".repeat(30)),
+                b"long name".to_vec(),
+                false,
+            ),
+        ];
+        let mut rows = Vec::new();
+        for (name, data, executable) in &files {
+            let path = stage.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, data).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = if *executable { 0o755 } else { 0o644 };
+                fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+            }
+            #[cfg(not(unix))]
+            let _ = executable;
+            rows.push(format!(
+                r#"{{"file":"{name}","bytes":{},"sha256":"{}"}}"#,
+                data.len(),
+                sha256(&path)
+            ));
+        }
+        let manifest = format!(
+            r#"{{"target":"{}","edition":"vis-micro","version":"{version}","commit":"{commit}","inference_stub":false,"runtimes":[],"unavailable_runtimes":[],"files":[{}]}}"#,
+            target(),
+            rows.join(",")
+        );
+        fs::write(stage.join("manifest.json"), manifest).unwrap();
+        files.push(("manifest.json".to_owned(), Vec::new(), false));
+        let out = self.releases.join(tag);
+        fs::create_dir_all(&out).unwrap();
+        let extension = if cfg!(windows) { "zip" } else { "tar.gz" };
+        let asset = format!("vis-micro-{version}-{}.{extension}", target());
+        let mut tar = Command::new("tar");
+        if cfg!(windows) {
+            tar.args(["-a", "-c", "-f"]);
+        } else {
+            tar.arg("-czf");
+        }
+        // macOS tar adds AppleDouble files for extended attributes without this.
+        tar.env("COPYFILE_DISABLE", "1");
+        tar.arg(out.join(&asset)).arg("-C").arg(&stage);
+        for (name, _, _) in &files {
+            tar.arg(name);
+        }
+        assert!(tar.status().unwrap().success());
+        // The installer scripts download this binary alone.
+        let standalone = exe(&format!("vis-agent-{}", target()));
+        fs::write(out.join(&standalone), self.engine(version)).unwrap();
+        fs::write(
+            out.join("SHA256SUMS"),
+            format!(
+                "{}  {asset}\n{}  {standalone}\n",
+                sha256(&out.join(&asset)),
+                sha256(&out.join(&standalone))
+            ),
+        )
+        .unwrap();
+    }
+
+    fn selected(&self) -> String {
+        fs::read_to_string(self.vis_home().join("install/selected")).unwrap()
+    }
+
+    fn command_marker(&self) -> String {
+        let bytes = fs::read(self.command()).unwrap();
+        let text = String::from_utf8_lossy(&bytes[bytes.len().saturating_sub(64)..]).into_owned();
+        text.rsplit("VIS-TEST-MARKER ")
+            .next()
+            .unwrap()
+            .trim()
+            .to_owned()
+    }
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        // Each world holds several copies of a large debug binary.
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+#[test]
+fn install_update_switch_rollback_uninstall() {
+    let world = World::new("main");
+    let bootstrap = PathBuf::from(env!("CARGO_BIN_EXE_vis-agent"));
+    world.release("v0.1.0", "0.1.0", COMMIT_A, "release");
+    fs::write(world.releases.join("latest"), "v0.1.0\n").unwrap();
+
+    let profile = world.home().join(if cfg!(target_os = "macos") {
+        ".bash_profile"
+    } else {
+        ".bashrc"
+    });
+    if cfg!(unix) {
+        fs::write(&profile, "export EDITOR=vi\n").unwrap();
+    }
+
+    let mut install = vec!["install", "--components", "tui"];
+    let user_path = env::var_os("VIS_AGENT_TEST_USER_PATH").is_some();
+    if cfg!(windows) && !user_path {
+        install.push("--no-modify-path");
+    }
+    let text = world.ok(&bootstrap, &install);
+    assert!(text.contains("verified vis-micro-0.1.0"), "{text}");
+    assert!(world.command().is_file());
+    assert_eq!(world.command_marker(), "0.1.0");
+    assert!(
+        world
+            .selected()
+            .starts_with(&format!("0.1.0 {COMMIT_A} release"))
+    );
+    assert_eq!(
+        fs::read_to_string(world.vis_home().join("install/track")).unwrap(),
+        "release\n"
+    );
+    assert!(
+        world
+            .vis_home()
+            .join("runtimes/demo/1.0.0/vis-runtime.json")
+            .is_file()
+    );
+
+    // The public command starts the selected engine; `tui --version` runs the client.
+    let text = world.ok(&world.command(), &["tui", "--version"]);
+    assert!(text.contains("vis-agent dev"), "{text}");
+    let text = world.ok(&world.command(), &["switch", "list"]);
+    assert!(text.contains("installed vis-micro 0.1.0"), "{text}");
+    assert!(text.contains("v0.1.0  (installed)"), "{text}");
+
+    // A new release: the update replaces the running command too.
+    world.release("v0.2.0", "0.2.0", COMMIT_B, "release");
+    fs::write(world.releases.join("latest"), "v0.2.0\n").unwrap();
+    world.ok(&world.command(), &["update"]);
+    assert_eq!(world.command_marker(), "0.2.0");
+    let selected = world.selected();
+    assert!(
+        selected.starts_with(&format!("0.2.0 {COMMIT_B} release")),
+        "{selected}"
+    );
+    assert!(selected.contains(" rollback=v0.1.0."), "{selected}");
+    let text = world.ok(&world.command(), &["update"]);
+    assert!(text.contains("already up to date"), "{text}");
+
+    // A damaged archive changes nothing.
+    world.release("v0.3.0", "0.3.0", COMMIT_A, "release");
+    let sums = world.releases.join("v0.3.0/SHA256SUMS");
+    let text = fs::read_to_string(&sums).unwrap();
+    fs::write(&sums, format!("{}{}", "0".repeat(64), &text[64..])).unwrap();
+    let output = world.run(&world.command(), &["update", "v0.3.0"]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("checksum mismatch"));
+    assert!(world.selected().starts_with("0.2.0 "));
+    let output = world.run(&world.command(), &["update", "v9.9.9"]);
+    assert!(String::from_utf8_lossy(&output.stderr).contains("has no published release v9.9.9"));
+
+    // Switch to an older release, to the beta by its commit prefix, and back.
+    world.ok(&world.command(), &["switch", "v0.1.0"]);
+    assert_eq!(world.command_marker(), "0.1.0");
+    let beta = format!("beta-{COMMIT_BETA}");
+    world.release(&beta, "0.2.1-beta.1", COMMIT_BETA, "beta");
+    fs::write(
+        world.releases.join("installer/native-beta"),
+        format!("{beta}\n"),
+    )
+    .unwrap();
+    world.ok(&world.command(), &["switch", "abcdef0"]);
+    assert_eq!(world.command_marker(), "0.2.1-beta.1");
+    assert_eq!(
+        fs::read_to_string(world.vis_home().join("install/track")).unwrap(),
+        "beta\n"
+    );
+    world.ok(
+        &world.command(),
+        &["update", "--track", "release", "--components", "none"],
+    );
+    assert_eq!(world.command_marker(), "0.2.0");
+    let bundle = world
+        .selected()
+        .split("bundle=")
+        .nth(1)
+        .unwrap()
+        .trim()
+        .to_owned();
+    assert!(
+        !world
+            .vis_home()
+            .join("install/bundles")
+            .join(&bundle)
+            .join(exe("vis-tui"))
+            .exists()
+    );
+    let output = world.run(&world.command(), &["tui", "--version"]);
+    assert!(String::from_utf8_lossy(&output.stderr).contains("not a selected component"));
+
+    world.ok(&world.command(), &["rollback"]);
+    assert_eq!(world.command_marker(), "0.2.1-beta.1");
+    assert_eq!(
+        fs::read_to_string(world.vis_home().join("install/track")).unwrap(),
+        "beta\n"
+    );
+    let bundles = fs::read_dir(world.vis_home().join("install/bundles"))
+        .unwrap()
+        .count();
+    assert_eq!(bundles, 2, "only the selected bundle and its rollback stay");
+
+    // Uninstall removes what the installation made, and nothing else.
+    fs::write(world.home().join("keep.txt"), "mine").unwrap();
+    let text = world.ok(&world.command(), &["uninstall", "--dry-run"]);
+    assert!(text.contains("dry run"), "{text}");
+    assert!(world.command().exists());
+    let output = world.run(&world.command(), &["uninstall"]);
+    assert!(!output.status.success(), "no terminal and no --yes");
+    world.ok(&world.command(), &["uninstall", "--yes"]);
+    assert!(!world.command().exists());
+    assert!(!world.vis_home().exists());
+    assert!(world.home().join("keep.txt").exists());
+    if cfg!(unix) {
+        assert_eq!(fs::read_to_string(&profile).unwrap(), "export EDITOR=vi\n");
+    }
+}
+
+#[test]
+fn keep_data_uninstall_and_a_fresh_path_entry() {
+    let world = World::new("keep");
+    let bootstrap = PathBuf::from(env!("CARGO_BIN_EXE_vis-agent"));
+    world.release("v0.1.0", "0.1.0", COMMIT_A, "release");
+    fs::write(world.releases.join("latest"), "v0.1.0\n").unwrap();
+    let _ = bootstrap;
+    // The bootstrap script downloads and checks the binary, then runs `install`.
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let mut install = vec!["--runtimes", "none"];
+    if cfg!(windows) && env::var_os("VIS_AGENT_TEST_USER_PATH").is_none() {
+        install.push("--no-modify-path");
+    }
+    let (shell, mut args) = if cfg!(windows) {
+        let script = script.join("install.ps1");
+        (
+            PathBuf::from("powershell"),
+            vec![
+                "-NoProfile".to_owned(),
+                "-ExecutionPolicy".to_owned(),
+                "Bypass".to_owned(),
+                "-File".to_owned(),
+                script.to_string_lossy().into_owned(),
+            ],
+        )
+    } else {
+        (
+            PathBuf::from("sh"),
+            vec![script.join("install.sh").to_string_lossy().into_owned()],
+        )
+    };
+    args.extend(install.iter().map(|arg| (*arg).to_owned()));
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let text = world.ok(&shell, &args);
+    assert!(text.contains("installed"), "{text}");
+    // A changed binary is refused before it runs.
+    let standalone = world
+        .releases
+        .join("v0.1.0")
+        .join(exe(&format!("vis-agent-{}", target())));
+    let good = fs::read(&standalone).unwrap();
+    fs::write(&standalone, b"changed").unwrap();
+    let output = world.run(&shell, &args);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("checksum mismatch"));
+    fs::write(&standalone, good).unwrap();
+    assert!(!world.vis_home().join("runtimes").exists());
+    let profile = world.home().join(if cfg!(target_os = "macos") {
+        ".bash_profile"
+    } else {
+        ".bashrc"
+    });
+    if cfg!(unix) {
+        let text = fs::read_to_string(&profile).unwrap();
+        assert_eq!(
+            text,
+            "\n# Vis Agent command\nexport PATH=\"$HOME/.local/bin:$PATH\"\n"
+        );
+    }
+    fs::write(world.vis_home().join("config.edn"), "{}").unwrap();
+    world.ok(&world.command(), &["uninstall", "--yes", "--keep-data"]);
+    assert!(!world.command().exists());
+    assert!(!world.vis_home().join("install").exists());
+    assert!(world.vis_home().join("config.edn").exists());
+    if cfg!(unix) {
+        assert_eq!(fs::read_to_string(&profile).unwrap(), "");
+    }
+}
+
+/// The dev track builds `main` with Cargo. A local Git repository with a small
+/// `vis-agent` package stands in for the gateway source.
+#[test]
+fn dev_track_builds_from_source() {
+    let world = World::new("dev");
+    let bootstrap = PathBuf::from(env!("CARGO_BIN_EXE_vis-agent"));
+    world.release("v0.1.0", "0.1.0", COMMIT_A, "release");
+    fs::write(world.releases.join("latest"), "v0.1.0\n").unwrap();
+    world.ok(
+        &bootstrap,
+        &["install", "--no-modify-path", "--components", "none"],
+    );
+
+    let repo = world.root.join("gateway-src");
+    fs::create_dir_all(repo.join("src")).unwrap();
+    fs::write(
+        repo.join("Cargo.toml"),
+        "[package]\nname = \"vis-agent\"\nversion = \"0.0.1\"\nedition = \"2024\"\n\n[workspace]\n",
+    )
+    .unwrap();
+    fs::write(
+        repo.join("src/main.rs"),
+        "fn main() { if std::env::args().nth(1).as_deref() == Some(\"--version\") { println!(\"vis-agent dev\"); } }\n",
+    )
+    .unwrap();
+    let git = |args: &[&str]| {
+        let status = Command::new("git")
+            .arg("-C")
+            .arg(&repo)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    assert!(
+        Command::new("cargo")
+            .arg("generate-lockfile")
+            .current_dir(&repo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    git(&["add", "Cargo.toml", "Cargo.lock", "src/main.rs"]);
+    git(&["commit", "-q", "-m", "fake gateway"]);
+
+    let url = format!("file://{}", repo.to_string_lossy().replace('\\', "/"));
+    let url = if cfg!(windows) {
+        url.replacen("file://", "file:///", 1)
+    } else {
+        url
+    };
+    let mut command = Command::new(&bootstrap);
+    command
+        .args(["update", "--track", "dev"])
+        .env("HOME", world.home())
+        .env("USERPROFILE", world.home())
+        .env("LOCALAPPDATA", world.root.join("local"))
+        .env("VIS_GATEWAY_REPO_URL", &url)
+        .env("VIS_BUILD_JOBS", "2")
+        .env_remove("VIS_HOME")
+        .env_remove("CARGO_TARGET_DIR");
+    let output = command.output().unwrap();
+    eprintln!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.status.success());
+    let selected = world.selected();
+    assert!(selected.contains(" dev @"), "{selected}");
+    assert!(selected.contains(" rollback=v0.1.0."), "{selected}");
+    let bundle = selected.split("bundle=").nth(1).unwrap().trim().to_owned();
+    // The dev bundle keeps the resources of the release bundle.
+    let bundle = world.vis_home().join("install/bundles").join(bundle);
+    assert!(bundle.join("LICENSE").is_file());
+    assert!(world.vis_home().join("install/src/.git").is_dir());
+    assert_eq!(
+        fs::read_to_string(world.vis_home().join("install/track")).unwrap(),
+        "dev\n"
+    );
+    // The command is now the dev build; the bootstrap switches back.
+    world.ok(&bootstrap, &["rollback"]);
+    assert_eq!(world.command_marker(), "0.1.0");
+}

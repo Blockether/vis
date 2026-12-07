@@ -60,11 +60,6 @@ impl Micro {
         self.sets.contains_key(name) || self.absent_backend.contains_key(name)
     }
 
-    /// Sets whose model-backed exchanges have a micro reply.
-    pub fn absent_backend_sets(&self) -> impl Iterator<Item = &str> {
-        self.absent_backend.keys().map(String::as_str)
-    }
-
     /// Replace the recorded replies with the micro expectations. Returns the
     /// zero-based positions that hold an absent-backend reply.
     pub(super) fn apply(&self, file: &Path, fixture: &mut Fixture) -> Result<BTreeSet<usize>> {

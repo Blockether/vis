@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use std::{io, time::Duration};
 use vis_cli::{Arguments, Globals, Output};
 
+mod files;
 mod words;
 use words::Words;
 
@@ -68,6 +69,18 @@ fn manage(globals: &Globals, op: &str, args: &Arguments) -> io::Result<Output> {
         "add-json" => Some(json_spec(&parsed)?),
         _ => None,
     };
+    if matches!(op, "add" | "add-json" | "remove") {
+        let explicit = parsed.get("scope").is_some();
+        if let Some(output) =
+            file_scope(globals, &resolved, op, scope, explicit, name, spec.as_ref())?
+        {
+            return Ok(output);
+        }
+    } else if matches!(scope, "local" | "project") {
+        return Err(argument(
+            "List and get show the servers of the gateway. Select --scope user, group or session.",
+        ));
+    }
     let endpoint = attached(globals, &resolved)?;
     if op == "test" {
         let result = post(
@@ -123,34 +136,107 @@ fn manage(globals: &Globals, op: &str, args: &Arguments) -> io::Result<Output> {
                 SERVERS,
                 json!({"name":name,"server":spec,"scope":gateway_scope,"target_id":target}),
             )?;
-            let transport = transport_label(&spec);
-            if op == "add-json" {
-                format!(
-                    "Added {} MCP server {name} to {scope} config\n",
-                    transport.to_lowercase()
-                )
-            } else if transport == "stdio" {
-                format!(
-                    "Added stdio MCP server {name} with command: {} to {scope} config\n",
-                    command_text(&spec)
-                )
-            } else {
-                let mut out = format!(
-                    "Added {transport} MCP server {name} with URL: {} to {scope} config\n",
-                    field(&spec, "url")
-                );
-                // Header values can contain credentials. Do not copy them into command output.
-                if let Some(headers) = spec["headers"].as_object() {
-                    out.push_str(&format!(
-                        "Header names: {}\n",
-                        headers.keys().cloned().collect::<Vec<_>>().join(", ")
-                    ));
-                }
-                out
-            }
+            added(op, name, scope, &spec)
         }
     };
     Ok(Output::stdout(text))
+}
+
+fn added(op: &str, name: &str, scope: &str, spec: &Value) -> String {
+    let transport = transport_label(spec);
+    if op == "add-json" {
+        format!(
+            "Added {} MCP server {name} to {scope} config\n",
+            transport.to_lowercase()
+        )
+    } else if transport == "stdio" {
+        format!(
+            "Added stdio MCP server {name} with command: {} to {scope} config\n",
+            command_text(spec)
+        )
+    } else {
+        let mut out = format!(
+            "Added {transport} MCP server {name} with URL: {} to {scope} config\n",
+            field(spec, "url")
+        );
+        // Header values can contain credentials. Do not copy them into command output.
+        if let Some(headers) = spec["headers"].as_object() {
+            out.push_str(&format!(
+                "Header names: {}\n",
+                headers.keys().cloned().collect::<Vec<_>>().join(", ")
+            ));
+        }
+        out
+    }
+}
+
+/// Add or remove a server in `.vis/config.yml` (`local`) or `.mcp.json` (`project`).
+/// An unscoped remove first looks in these two files, as `claude mcp remove` does.
+/// `None` means that the gateway owns the change.
+fn file_scope(
+    globals: &Globals,
+    args: &Arguments,
+    op: &str,
+    scope: &str,
+    explicit: bool,
+    name: &str,
+    spec: Option<&Value>,
+) -> io::Result<Option<Output>> {
+    let file_scopes = ["local", "project"];
+    if !file_scopes.contains(&scope) && (op != "remove" || explicit) {
+        return Ok(None);
+    }
+    let files = files::Files::new(crate::Options::new(globals, args)?.home)?;
+    let modified = |text: String, file: std::path::PathBuf| {
+        Some(Output::stdout(format!(
+            "{text}File modified: {}\n",
+            file.display()
+        )))
+    };
+    if op != "remove" {
+        if files.defines(scope, name)? {
+            return Err(argument(&format!(
+                "MCP server {name} already exists in {scope} config"
+            )));
+        }
+        let spec = spec.ok_or_else(|| argument("Missing required argument 'commandOrUrl'."))?;
+        let file = files.write(scope, name, Some(spec))?;
+        return Ok(modified(added(op, name, scope, spec), file));
+    }
+    let scope = if explicit {
+        if scope == "project" && !files.defines(scope, name)? && files.in_project_yaml(name)? {
+            return Err(argument(&format!(
+                "MCP server {name} is declared in vis.yml; edit it there."
+            )));
+        }
+        if !files.defines(scope, name)? {
+            return Err(argument(&format!(
+                "No MCP server found with name: \"{name}\" in {scope} config"
+            )));
+        }
+        scope
+    } else {
+        let mut found: Vec<&str> = Vec::new();
+        for scope in file_scopes {
+            if files.defines(scope, name)? {
+                found.push(scope);
+            }
+        }
+        match found.as_slice() {
+            [] => return Ok(None),
+            [scope] => *scope,
+            _ => {
+                return Err(argument(&format!(
+                    "MCP server \"{name}\" exists in multiple scopes:\n  - Local config (private to you in this project)\n  - Project config (shared via .mcp.json)\n\nTo remove from a specific scope, use:\n  vis-agent mcp remove \"{name}\" -s local\n  vis-agent mcp remove \"{name}\" -s project"
+                )));
+            }
+        }
+    };
+    let file = files.write(scope, name, None)?;
+    Ok(modified(
+        format!("Removed MCP server {name} from {scope} config\n"),
+        file,
+    ))
 }
 
 fn target<'a>(parsed: &Words<'a>, op: &str) -> io::Result<(&'a str, Option<&'a str>)> {
@@ -170,10 +256,7 @@ fn target<'a>(parsed: &Words<'a>, op: &str) -> io::Result<(&'a str, Option<&'a s
         "user" | "local" | "project" if target.is_some() => Err(argument(
             "--target-id applies only to --scope group or session.",
         )),
-        "user" => Ok((scope, None)),
-        "local" | "project" => Err(argument(
-            "This CLI does not edit local or project MCP config files. Select --scope user, group or session.",
-        )),
+        "user" | "local" | "project" => Ok((scope, None)),
         _ => Err(argument(&format!(
             "Invalid scope: {scope}. Must be one of: local, user, project, group, session"
         ))),

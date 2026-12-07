@@ -1,0 +1,152 @@
+{
+  "vis-agent": {
+    "files": 18,
+    "loc": 4336,
+    "branches": 934
+  },
+  "vis-cli": {
+    "files": 3,
+    "loc": 3381,
+    "branches": 191
+  },
+  "vis-codec": {
+    "files": 8,
+    "loc": 1515,
+    "branches": 453
+  },
+  "vis-config": {
+    "files": 8,
+    "loc": 2163,
+    "branches": 499
+  },
+  "vis-contract": {
+    "files": 4,
+    "loc": 434,
+    "branches": 28
+  },
+  "vis-core": {
+    "files": 98,
+    "loc": 29905,
+    "branches": 5978
+  },
+  "vis-engine": {
+    "files": 20,
+    "loc": 7248,
+    "branches": 1205
+  },
+  "vis-events": {
+    "files": 9,
+    "loc": 1669,
+    "branches": 219
+  },
+  "vis-events-native": {
+    "files": 2,
+    "loc": 609,
+    "branches": 122
+  },
+  "vis-gateway": {
+    "files": 136,
+    "loc": 41706,
+    "branches": 7971
+  },
+  "vis-golden": {
+    "files": 7,
+    "loc": 2550,
+    "branches": 740
+  },
+  "vis-guest": {
+    "files": 12,
+    "loc": 2215,
+    "branches": 267
+  },
+  "vis-guest-native": {
+    "files": 16,
+    "loc": 3393,
+    "branches": 782
+  },
+  "vis-inference-catalog": {
+    "files": 1,
+    "loc": 26,
+    "branches": 1
+  },
+  "vis-inference-ffi": {
+    "files": 7,
+    "loc": 1916,
+    "branches": 308
+  },
+  "vis-inference-laya": {
+    "files": 2,
+    "loc": 552,
+    "branches": 107
+  },
+  "vis-inference-native": {
+    "files": 15,
+    "loc": 4710,
+    "branches": 1049
+  },
+  "vis-jail-native": {
+    "files": 12,
+    "loc": 3339,
+    "branches": 651
+  },
+  "vis-mcp-native": {
+    "files": 6,
+    "loc": 1898,
+    "branches": 376
+  },
+  "vis-model": {
+    "files": 11,
+    "loc": 3358,
+    "branches": 503
+  },
+  "vis-policy": {
+    "files": 4,
+    "loc": 726,
+    "branches": 181
+  },
+  "vis-providers": {
+    "files": 21,
+    "loc": 8255,
+    "branches": 1473
+  },
+  "vis-providers-native": {
+    "files": 16,
+    "loc": 4895,
+    "branches": 956
+  },
+  "vis-schema": {
+    "files": 9,
+    "loc": 2549,
+    "branches": 623
+  },
+  "vis-store-sqlite": {
+    "files": 26,
+    "loc": 7643,
+    "branches": 1787
+  },
+  "vis-testkit": {
+    "files": 1,
+    "loc": 160,
+    "branches": 35
+  },
+  "vis-tools": {
+    "files": 21,
+    "loc": 6541,
+    "branches": 1361
+  },
+  "vis-tools-native": {
+    "files": 11,
+    "loc": 3369,
+    "branches": 653
+  },
+  "vis-wasm": {
+    "files": 47,
+    "loc": 11622,
+    "branches": 1871
+  },
+  "xtask": {
+    "files": 12,
+    "loc": 3485,
+    "branches": 713
+  }
+}

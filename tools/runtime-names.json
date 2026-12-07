@@ -1216,7 +1216,6 @@
     "tools/e2e/sdk-suite.py": 7,
     "tools/e2e/sdk-suite.sh": 2,
     "tools/e2e/soak.py": 1,
-    "tools/e2e/test-install.py": 2,
     "tools/e2e/tui-managed.py": 2,
     "tools/e2e/voice.py": 1,
     "tools/e2e/web-push.py": 1,

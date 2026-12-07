@@ -4,22 +4,6 @@ use rusqlite::{Connection, Row, params};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Read saved local project roots from an existing database without installing a schema.
-pub fn known_project_roots(path: &std::path::Path) -> Result<Vec<String>> {
-    if !path.try_exists()? {
-        return Ok(vec![]);
-    }
-    let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    db.busy_timeout(std::time::Duration::from_secs(1))?;
-    rows(
-        &db,
-        "SELECT DISTINCT workspace_root FROM project \
-         WHERE owner_id = 'local' AND workspace_root IS NOT NULL ORDER BY workspace_root",
-        [],
-        |row| row.get(0),
-    )
-}
-
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ArchiveFilter {
@@ -61,6 +45,11 @@ pub struct NewProject {
     pub workspace_root: Option<String>,
 }
 
+/// Skip an absent patch field when the patch is written.
+pub(crate) fn none<T>(value: &Option<T>) -> bool {
+    value.is_none()
+}
+
 pub(crate) fn nullable<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     d: D,
 ) -> std::result::Result<Option<Option<T>>, D::Error> {
@@ -70,19 +59,11 @@ pub(crate) fn nullable<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ProjectPatch {
     pub name: Option<String>,
-    #[serde(
-        default,
-        deserialize_with = "nullable",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "nullable", skip_serializing_if = "none")]
     pub color: Option<Option<String>>,
     pub position: Option<i64>,
     pub archived: Option<bool>,
-    #[serde(
-        default,
-        deserialize_with = "nullable",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "nullable", skip_serializing_if = "none")]
     pub workspace_root: Option<Option<String>>,
     pub repo_id: Option<String>,
 }
@@ -295,19 +276,6 @@ impl SqliteStore {
                 params![project_id, archive.condition()],
                 group,
             )
-        })
-    }
-
-    pub fn archived_group_ids(&self) -> Result<BTreeSet<String>> {
-        self.read(|db| {
-            Ok(rows(
-                db,
-                "SELECT id FROM session_group WHERE archived_at IS NOT NULL",
-                [],
-                |r| r.get(0),
-            )?
-            .into_iter()
-            .collect())
         })
     }
 

@@ -110,6 +110,54 @@ fn exercise_automation_cli(home: &std::path::Path, port: u16) {
     assert_eq!(list, serde_json::json!({"automations":[]}));
 }
 
+/// Without local inference, speech commands show the gateway's typed absence.
+fn exercise_speech_cli(home: &std::path::Path, port: u16) {
+    let run = |args: &[&str]| {
+        cli(home)
+            .env("VIS_GATEWAY_URL", format!("http://127.0.0.1:{port}"))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let status = run(&["speech", "models", "status"]);
+    assert!(status.status.success(), "{status:?}");
+    assert_eq!(
+        String::from_utf8(status.stdout).unwrap(),
+        "Parakeet ASR model: absent\nSpeech (piper): absent\nSpeech (pocket-tts): absent\n"
+    );
+    let voices = run(&["speech", "voices"]);
+    assert!(voices.status.success(), "{voices:?}");
+    assert!(
+        String::from_utf8(voices.stdout)
+            .unwrap()
+            .starts_with("piper\n")
+    );
+    let decisions = run(&["decisions", "models", "status"]);
+    assert!(decisions.status.success(), "{decisions:?}");
+    assert!(
+        String::from_utf8(decisions.stdout)
+            .unwrap()
+            .contains(": not installed\n")
+    );
+    for args in [
+        &["speech", "models", "licenses"][..],
+        &[
+            "decisions",
+            "models",
+            "download",
+            "--model",
+            "laya-typed-decisions",
+        ],
+    ] {
+        let output = run(args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert_eq!(
+            String::from_utf8(output.stderr).unwrap(),
+            "vis-agent: Local model files need the vis edition and its inference libraries. This process has no local inference.\n"
+        );
+    }
+}
+
 fn exercise_mcp_cli(home: &std::path::Path, port: u16) {
     let run = |args: &[&str]| {
         cli(home)
@@ -416,6 +464,9 @@ fn micro_starts_on_its_assigned_port_and_cleans_up_on_term() {
     check_settings(port, &test.root);
     exercise_automation_cli(&test.root, port);
     exercise_mcp_cli(&test.root, port);
+    if !cfg!(feature = "inference") {
+        exercise_speech_cli(&test.root, port);
+    }
     for (body, expected) in [("{}", 200), (r#"{"timeout_ms":-1}"#, 400)] {
         let wire = exchange(port, format!("POST /v1/admin/drain HTTP/1.1\r\nHost: localhost\r\nX-Vis-Protocol: 23\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
         assert!(wire.starts_with(&format!("HTTP/1.1 {expected} ")), "{wire}");
@@ -887,5 +938,205 @@ fn workspace_slash_is_local_and_does_not_follow_links_outside_the_root() {
     assert_eq!(
         provider.accept().unwrap_err().kind(),
         std::io::ErrorKind::WouldBlock
+    );
+}
+
+/// `set runtime`, bare list commands, MCP file scopes and the `-p` checks that run
+/// before any turn, against an isolated gateway.
+#[test]
+fn cli_settings_mcp_files_and_print_checks_follow_vis() {
+    let mut test = TestHome {
+        root: std::env::temp_dir().join(format!(
+            "vis-gateway-cli-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        )),
+        daemon: None,
+    };
+    let workspace = test.root.join("workspace");
+    fs::create_dir_all(&workspace).unwrap();
+    let state = test.root.join("vis-home");
+    let manifest =
+        vis_testkit::load_fixture("runtime-package")["valid"]["Session role only"]["value"].clone();
+    let id = manifest["id"].as_str().unwrap().to_owned();
+    let package = state
+        .join("runtimes")
+        .join(&id)
+        .join(manifest["version"].as_str().unwrap());
+    let program = package.join(manifest["commands"]["session"][0].as_str().unwrap());
+    fs::create_dir_all(program.parent().unwrap()).unwrap();
+    fs::write(&program, "#!/bin/sh\nexit 1\n").unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(package.join("vis-runtime.json"), manifest.to_string()).unwrap();
+    let run = |args: &[&str]| {
+        let output = cli(&test.root)
+            .current_dir(&workspace)
+            .env("VIS_GATEWAY_RESOURCES", &test.root)
+            .args(args)
+            .output()
+            .unwrap();
+        (
+            output.status.code(),
+            String::from_utf8(output.stdout).unwrap(),
+            String::from_utf8(output.stderr).unwrap(),
+        )
+    };
+    let ok = |args: &[&str]| {
+        let (code, stdout, stderr) = run(args);
+        assert_eq!(code, Some(0), "{args:?}: {stderr}");
+        stdout
+    };
+
+    // set runtime
+    assert!(ok(&["set", "runtime"]).ends_with(" (default)\n"));
+    assert_eq!(
+        run(&["set", "runtime", "Bad"]),
+        (
+            Some(2),
+            String::new(),
+            "vis-agent: Invalid runtime ID: \"Bad\". Use 1 to 40 lowercase letters, digits or hyphens. Start with a letter.\n".into()
+        )
+    );
+    assert_eq!(ok(&["set", "runtime", &id]), format!("{id}\n"));
+    assert_eq!(ok(&["set", "runtime"]), format!("{id} (config)\n"));
+    assert!(
+        fs::read_to_string(state.join("state.yml"))
+            .unwrap()
+            .contains(&format!("runtime: {id}"))
+    );
+
+    // MCP local and project scopes, as `claude mcp` writes them.
+    let local = workspace.canonicalize().unwrap().join(".vis/config.yml");
+    let project = workspace.canonicalize().unwrap().join(".mcp.json");
+    assert_eq!(
+        ok(&["mcp", "add", "demo", "--", "npx", "-y", "pkg"]),
+        format!(
+            "Added stdio MCP server demo with command: npx -y pkg to local config\nFile modified: {}\n",
+            local.display()
+        )
+    );
+    assert!(fs::read_to_string(&local).unwrap().contains("demo:"));
+    let (code, _, stderr) = run(&["mcp", "add", "demo", "--", "npx"]);
+    assert_eq!(code, Some(2));
+    assert_eq!(
+        stderr,
+        "vis-agent: MCP server demo already exists in local config\n"
+    );
+    ok(&[
+        "mcp",
+        "add-json",
+        "web",
+        r#"{"type":"http","url":"https://example.test/mcp"}"#,
+        "-s",
+        "project",
+    ]);
+    let written: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&project).unwrap()).unwrap();
+    assert_eq!(
+        written,
+        serde_json::json!({"mcpServers":{"web":{"type":"http","url":"https://example.test/mcp"}}})
+    );
+    assert!(
+        ok(&["mcp", "remove", "web"]).starts_with("Removed MCP server web from project config\n")
+    );
+    assert!(
+        ok(&["mcp", "remove", "demo", "-s", "local"])
+            .starts_with("Removed MCP server demo from local config\n")
+    );
+
+    // -p checks that run before any provider spend.
+    let (code, stdout, stderr) = run(&["-p", "--json-schema", "false", "hi"]);
+    assert_eq!((code, stdout.as_str()), (Some(2), ""));
+    assert_eq!(
+        stderr,
+        "vis-agent: --json-schema is not a usable JSON Schema\n  /: the schema false accepts no answer\n"
+    );
+    let (code, stdout, _) = run(&["-p", "--json", "--json-schema", "@missing.json", "hi"]);
+    assert_eq!(code, Some(2));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&stdout).unwrap(),
+        serde_json::json!({"status":"error","error":"--json-schema file missing.json does not exist"})
+    );
+    let (code, _, stderr) = run(&["-p", "--toggles", "nope", "hi"]);
+    assert_eq!(
+        (code, stderr.as_str()),
+        (Some(2), "vis-agent: Toggle needs NAME=VALUE, got: nope\n")
+    );
+
+    // Toggles are checked against the gateway catalog before the turn.
+    let provider = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    fs::write(
+        state.join("config.yml"),
+        format!(
+            "providers:\n  - id: local\n    base_url: http://127.0.0.1:{}/v1\n    api_style: openai-compatible-chat\n    models:\n      - name: test\n",
+            provider.local_addr().unwrap().port()
+        ),
+    )
+    .unwrap();
+    let mut daemon = cli(&test.root)
+        .current_dir(&workspace)
+        .env("VIS_GATEWAY_RESOURCES", &test.root)
+        .args(["gateway", "start", "--host", "127.0.0.1", "--port", "0"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stdout = daemon.stdout.take().unwrap();
+    test.daemon = Some(daemon);
+    let mut line = String::new();
+    BufReader::new(stdout).read_line(&mut line).unwrap();
+    let port: u16 = line
+        .strip_prefix("vis-agent gateway listening on http://127.0.0.1:")
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let ready = b"GET /readyz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !exchange(port, ready).starts_with("HTTP/1.1 200 ") {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "gateway did not get ready"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+    let gateway = format!("http://127.0.0.1:{port}");
+    for (pair, error) in [
+        ("unknown_toggle_x=1", "Unknown toggle: unknown_toggle_x"),
+        (
+            "reasoning_level=wrong",
+            "Invalid value for reasoning_level: wrong",
+        ),
+    ] {
+        let (code, _, stderr) = run(&["--gateway", &gateway, "-p", "--toggles", pair, "hi"]);
+        assert_eq!(code, Some(2), "{pair}: {stderr}");
+        assert_eq!(stderr, format!("vis-agent: {error}\n"));
+    }
+    // The trajectory file is written even when the turn fails. A closed provider port fails fast.
+    drop(provider);
+    let trajectory = test.root.join("out/run.json");
+    let (code, _, _) = run(&[
+        "--gateway",
+        &gateway,
+        "-p",
+        "--trajectory",
+        trajectory.to_str().unwrap(),
+        "hi",
+    ]);
+    assert_eq!(code, Some(1));
+    let document: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&trajectory).unwrap()).unwrap();
+    assert_eq!(document["schema_version"], "ATIF-v1.8");
+    assert_eq!(document["steps"][0]["message"], "hi");
+    assert_eq!(
+        fs::metadata(&trajectory).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    // A temporary run leaves no session.
+    assert_eq!(
+        ok(&["--gateway", &gateway, "sessions"]),
+        "No sessions found.\n"
     );
 }

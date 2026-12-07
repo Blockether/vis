@@ -5,3 +5,9 @@ allow-panic-in-tests = true
 allow-indexing-slicing-in-tests = true
 allow-dbg-in-tests = true
 allow-print-in-tests = true
+# Size limits for the lint ratchet (docs/LINT.md, "AI code"). A finding counts; the
+# count of each crate must not go up.
+cognitive-complexity-threshold = 15
+too-many-lines-threshold = 60
+excessive-nesting-threshold = 4
+max-struct-bools = 2

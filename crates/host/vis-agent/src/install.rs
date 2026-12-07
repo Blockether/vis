@@ -1,0 +1,932 @@
+//! Install one release bundle: download, verify, unpack, check, select.
+//!
+//! A bundle is an immutable folder `$VIS_HOME/install/bundles/<name>` with the
+//! engine, its resources and the optional terminal client. The selection record
+//! names the bundle that runs and the one before it. Each step before the
+//! selection changes nothing that runs; a failure leaves the old selection.
+use crate::{
+    archive,
+    paths::{self, Layout},
+    source::Source,
+    state::{self, Record},
+    sums::{self, Sums},
+    track::{self, Selection, Stamp, Track, Wanted},
+    ui::{Ctx, fail, fail1},
+};
+use serde_json::Value;
+use std::{
+    fs,
+    io::{self, Read},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
+
+/// The record of the parts that an installation selected, inside the bundle.
+pub(crate) const CHOICE_FILE: &str = ".vis-agent-selection";
+
+#[derive(Clone, Debug)]
+pub(crate) struct Choice {
+    pub(crate) track: Track,
+    pub(crate) wanted: Wanted,
+    pub(crate) edition: String,
+    pub(crate) components: String,
+    pub(crate) runtimes: String,
+    pub(crate) keep_gateway: bool,
+}
+
+impl Choice {
+    fn line(&self) -> String {
+        format!("{} {} {}\n", self.edition, self.components, self.runtimes)
+    }
+}
+
+/// Hold the installation lock while one command changes the store.
+#[derive(Debug)]
+pub(crate) struct Lock {
+    _file: fs::File,
+}
+
+impl Lock {
+    pub(crate) fn take(layout: &Layout) -> io::Result<Self> {
+        fs::create_dir_all(&layout.install)?;
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(layout.file(".lock"))?;
+        file.lock()?;
+        Ok(Self { _file: file })
+    }
+}
+
+pub(crate) fn random_suffix() -> String {
+    use ring::rand::SecureRandom;
+    let mut bytes = [0u8; 4];
+    let _ = ring::rand::SystemRandom::new().fill(&mut bytes);
+    sums::hex(&bytes)
+}
+
+/// A private folder next to the bundles, so that the final rename stays on one volume.
+#[derive(Debug)]
+pub(crate) struct Staging(PathBuf);
+
+impl Staging {
+    pub(crate) fn new(layout: &Layout) -> io::Result<Self> {
+        let dir = layout.file(&format!(".staging-{}", random_suffix()));
+        fs::create_dir_all(&dir)?;
+        Ok(Self(dir))
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Staging {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Resolve the tag of a release or beta update.
+pub(crate) fn resolve(ctx: &Ctx, source: &Source, choice: &Choice) -> io::Result<String> {
+    match (&choice.wanted, choice.track) {
+        (Wanted::Tag(tag), _) => {
+            if !source.has_release(tag)? {
+                return Err(fail(&[
+                    format!("{} has no published release {tag}", source.describe()),
+                    "No other version was installed. See the versions: vis-agent switch list"
+                        .to_owned(),
+                ]));
+            }
+            Ok(tag.clone())
+        }
+        (Wanted::Newest, Track::Beta) => source.beta(),
+        (Wanted::Newest, _) => {
+            ctx.say(&format!(
+                "resolving the latest release from {}",
+                source.describe()
+            ));
+            source.latest()
+        }
+    }
+}
+
+/// The selected bundle, when it is the build of `tag` with the same parts.
+fn current(layout: &Layout, tag: &str, choice: &Choice) -> Option<Selection> {
+    let selection = state::selection(layout)?;
+    let dir = layout.bundle(&selection.bundle);
+    let complete = dir.join(paths::engine_file()).is_file()
+        && fs::read_to_string(dir.join(CHOICE_FILE)).ok()? == choice.line()
+        && selection.stamp.tag().as_deref() == Some(tag)
+        && selection.stamp.track == choice.track.name();
+    complete.then_some(selection)
+}
+
+/// The SHA256SUMS of `tag` and the name of the archive for this edition and target.
+fn find_archive(
+    source: &Source,
+    tag: &str,
+    edition: &str,
+    target: &str,
+) -> io::Result<(Sums, String)> {
+    let sums_text = source.text(tag, "SHA256SUMS")?.ok_or_else(|| {
+        fail(&[
+            format!("{tag} publishes no SHA256SUMS, so its downloads cannot be verified"),
+            "Installation unchanged.".to_owned(),
+        ])
+    })?;
+    let sums = Sums::parse(&sums_text);
+    let asset = sums
+        .archive(edition, target, paths::archive_extension(target))
+        .ok_or_else(|| {
+            fail(&[
+                format!("no {edition} archive for {target} in {tag}"),
+                format!("Checked {}", source.describe()),
+                "Release archives exist for macOS arm64 and x64, Linux arm64 and x64, and Windows x64.".to_owned(),
+                "For a source build use vis-agent update --track dev.".to_owned(),
+            ])
+        })?;
+    Ok((sums, asset))
+}
+
+/// Download `asset` to `archive` and check it against SHA256SUMS.
+fn download_checked(
+    ctx: &Ctx,
+    source: &Source,
+    tag: &str,
+    sums: &Sums,
+    asset: &str,
+    archive: &Path,
+) -> io::Result<()> {
+    ctx.say(&format!("downloading {asset}"));
+    if !source.download(tag, asset, archive)? {
+        return Err(fail1(format!(
+            "{tag} lists {asset} but does not publish it"
+        )));
+    }
+    sums::verify(sums, asset, archive)?;
+    ctx.say(&format!("verified {asset} against SHA256SUMS"));
+    Ok(())
+}
+
+/// Install the release or beta build that `choice` names.
+pub(crate) fn release(ctx: &Ctx, source: &Source, choice: &Choice) -> io::Result<Stamp> {
+    let target = paths::host_target().ok_or_else(|| {
+        fail1("this platform has no Vis release; use vis-agent update --track dev")
+    })?;
+    let extension = paths::archive_extension(target);
+    let tag = resolve(ctx, source, choice)?;
+    let pinned_beta = matches!(choice.wanted, Wanted::Tag(_)) && choice.track == Track::Beta;
+    ctx.say(&format!(
+        "resolving {} for {target} on the {} track in {tag}",
+        choice.edition, choice.track
+    ));
+    let _lock = Lock::take(&ctx.layout)?;
+    if let Some(selection) = current(&ctx.layout, &tag, choice) {
+        ctx.say(&format!(
+            "already up to date: {} {} revision {} ({})",
+            choice.edition, selection.stamp.version, selection.stamp.commit, choice.track
+        ));
+        refresh_command(ctx)?;
+        return Ok(selection.stamp);
+    }
+    let (sums, asset) = find_archive(source, &tag, &choice.edition, target)?;
+    let staging = Staging::new(&ctx.layout)?;
+    let archive = staging.path().join(&asset);
+    download_checked(ctx, source, &tag, &sums, &asset, &archive)?;
+    let bundle = staging.path().join("bundle");
+    let extracted = archive::extract(&archive, &bundle)?;
+    fs::remove_file(&archive)?;
+    let stamp = check_bundle(
+        &bundle,
+        &extracted.files,
+        target,
+        &choice.edition,
+        &asset,
+        extension,
+    )?;
+    check_tag(&stamp, &tag)?;
+    components(
+        ctx,
+        source,
+        &tag,
+        &sums,
+        &bundle,
+        choice,
+        pinned_beta,
+        staging.path(),
+    )?;
+    smoke(ctx, &bundle, &stamp.version)?;
+    finish(ctx, staging, &stamp, choice, &tag)?;
+    Ok(stamp)
+}
+
+/// Publish a checked bundle, select it, update the command and record the choices.
+pub(crate) fn finish(
+    ctx: &Ctx,
+    staging: Staging,
+    stamp: &Stamp,
+    choice: &Choice,
+    tag: &str,
+) -> io::Result<()> {
+    let bundle = staging.path().join("bundle");
+    install_runtimes(ctx, &bundle, &choice.runtimes)?;
+    fs::write(bundle.join(CHOICE_FILE), choice.line())?;
+    if choice.keep_gateway {
+        ctx.say("leaving the gateway alone (--keep-gateway)");
+    } else {
+        release_gateway(ctx);
+    }
+    let name = publish(&ctx.layout, &bundle, stamp, tag)?;
+    drop(staging);
+    ctx.say(&format!(
+        "selected {} {} revision {} ({})",
+        choice.edition, stamp.version, stamp.commit, choice.track
+    ));
+    refresh_command(ctx)?;
+    prune(&ctx.layout);
+    state::save_choices(
+        &ctx.layout,
+        choice.track,
+        &choice.components,
+        &choice.runtimes,
+    )?;
+    let mut parts = vec!["engine"];
+    let dir = ctx.layout.bundle(&name);
+    if dir.join(paths::tui_file()).is_file() {
+        parts.push("TUI");
+    }
+    if dir.join("vis-web").is_dir() {
+        parts.push("web app");
+    }
+    ctx.say(&format!(
+        "installed {}: {} revision {} ({})",
+        parts.join(" + "),
+        stamp.version,
+        stamp.commit,
+        choice.track
+    ));
+    Ok(())
+}
+
+fn bad_bundle(text: &str) -> io::Error {
+    fail(&[
+        format!("the release bundle {text}"),
+        "Installation unchanged.".to_owned(),
+    ])
+}
+
+/// Each file of the manifest has its size and SHA-256, and no other file is present.
+fn check_files(bundle: &Path, manifest: &Value, files: &[String]) -> io::Result<()> {
+    let listed = manifest
+        .get("files")
+        .and_then(Value::as_array)
+        .ok_or_else(|| bad_bundle("manifest lists no files"))?;
+    let mut expected = std::collections::BTreeSet::new();
+    for row in listed {
+        let name = row.get("file").and_then(Value::as_str).unwrap_or_default();
+        let bytes = row.get("bytes").and_then(Value::as_u64).unwrap_or(u64::MAX);
+        let sha256 = row
+            .get("sha256")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let rel = archive::safe_relative(name)
+            .ok_or_else(|| bad_bundle(&format!("lists an invalid path {name}")))?;
+        if !expected.insert(name.to_owned())
+            || !file_digest_matches(&bundle.join(rel), bytes, sha256).unwrap_or(false)
+        {
+            return Err(bad_bundle(&format!("has an invalid file: {name}")));
+        }
+    }
+    let actual: std::collections::BTreeSet<String> = files
+        .iter()
+        .filter(|name| *name != paths::MANIFEST)
+        .cloned()
+        .collect();
+    if actual != expected {
+        return Err(bad_bundle("has files that its manifest does not describe"));
+    }
+    Ok(())
+}
+
+fn file_digest_matches(path: &Path, bytes: u64, sha256: &str) -> io::Result<bool> {
+    Ok(fs::metadata(path)?.len() == bytes && sums::sha256_file(path)? == sha256)
+}
+
+/// Check the manifest, every file it lists, the build stamp and the engine.
+pub(crate) fn check_bundle(
+    bundle: &Path,
+    files: &[String],
+    target: &str,
+    edition: &str,
+    asset: &str,
+    extension: &str,
+) -> io::Result<Stamp> {
+    let bad = bad_bundle;
+    let manifest: Value = serde_json::from_slice(
+        &fs::read(bundle.join(paths::MANIFEST)).map_err(|_| bad("has no manifest.json"))?,
+    )
+    .map_err(|_| bad("has an invalid manifest.json"))?;
+    let field = |name: &str| {
+        manifest
+            .get(name)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let (version, commit) = (field("version"), field("commit"));
+    if !track::version_valid(&version) || !track::commit_valid(&commit) {
+        return Err(bad("has an invalid version or commit"));
+    }
+    if field("target") != target
+        || field("edition") != edition
+        || manifest.get("inference_stub") != Some(&Value::Bool(false))
+    {
+        return Err(bad(
+            "is for another platform or edition, or is a local test build",
+        ));
+    }
+    if asset != format!("{edition}-{version}-{target}{extension}") {
+        return Err(bad("name disagrees with its manifest"));
+    }
+    check_files(bundle, &manifest, files)?;
+    let stamp = Stamp::parse(
+        &fs::read_to_string(bundle.join(paths::STAMP)).map_err(|_| bad("has no build stamp"))?,
+    )
+    .filter(|stamp| stamp.version == version && stamp.commit == commit)
+    .ok_or_else(|| bad("build stamp disagrees with its manifest"))?;
+    if !bundle.join(paths::engine_file()).is_file() {
+        return Err(bad("has no engine"));
+    }
+    Ok(stamp)
+}
+
+/// A release tag names its version; a beta tag names its commit.
+pub(crate) fn check_tag(stamp: &Stamp, tag: &str) -> io::Result<()> {
+    if stamp.tag().as_deref() == Some(tag) {
+        return Ok(());
+    }
+    Err(fail(&[
+        format!(
+            "{tag} contains the {} build {} {}, not that build",
+            stamp.track, stamp.version, stamp.commit
+        ),
+        "Installation unchanged.".to_owned(),
+    ]))
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "One call site passes the staged state."
+)]
+fn components(
+    ctx: &Ctx,
+    source: &Source,
+    tag: &str,
+    sums: &Sums,
+    bundle: &Path,
+    choice: &Choice,
+    pinned_beta: bool,
+    staging: &Path,
+) -> io::Result<()> {
+    let tui = bundle.join(paths::tui_file());
+    if track::has_component(&choice.components, "tui") {
+        if !tui.is_file() {
+            ctx.warn(&format!(
+                "{tag} has no terminal client for this platform; vis-agent tui is not available"
+            ));
+        }
+    } else if tui.exists() {
+        fs::remove_file(&tui)?;
+    }
+    if track::has_component(&choice.components, "web") {
+        if sums.get("vis-web.tar.gz").is_some() {
+            let archive = staging.join("vis-web.tar.gz");
+            ctx.say("downloading vis-web.tar.gz");
+            if !source.download(tag, "vis-web.tar.gz", &archive)? {
+                return Err(fail1(format!(
+                    "{tag} lists vis-web.tar.gz but does not publish it"
+                )));
+            }
+            sums::verify(sums, "vis-web.tar.gz", &archive)?;
+            let unpack = staging.join("web");
+            archive::extract(&archive, &unpack)?;
+            if !unpack.join("vis-web/index.html").is_file() {
+                return Err(fail1(
+                    "the release web app bundle is missing its index.html",
+                ));
+            }
+            fs::rename(unpack.join("vis-web"), bundle.join("vis-web"))?;
+        } else if pinned_beta {
+            return Err(fail(&[
+                format!("incomplete beta {tag}: missing vis-web.tar.gz"),
+                "The selected components must come from the same build. Installation unchanged."
+                    .to_owned(),
+            ]));
+        } else {
+            ctx.say(&format!(
+                "{tag} publishes no web app; vis-agent web needs VIS_WEB_DIR"
+            ));
+        }
+    }
+    if track::has_component(&choice.components, "desktop") {
+        ctx.warn("the desktop component is not part of a gateway release; it was skipped");
+    }
+    Ok(())
+}
+
+/// Run the new executables once before the selection changes.
+pub(crate) fn smoke(ctx: &Ctx, bundle: &Path, version: &str) -> io::Result<()> {
+    let output = Command::new(bundle.join(paths::engine_file()))
+        .arg("--version")
+        .env("VIS_HOME", &ctx.layout.home)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| {
+            fail(&[
+                format!("the new engine did not start: {error}"),
+                "Installation unchanged.".to_owned(),
+            ])
+        })?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let reported = text.trim();
+    if !output.status.success() {
+        return Err(fail(&[
+            "the new engine did not start with --version".to_owned(),
+            "Installation unchanged.".to_owned(),
+        ]));
+    }
+    if reported == "vis-agent dev" {
+        ctx.warn("the new engine is a development build; its version was not checked");
+    } else if reported != format!("vis-agent {version}") {
+        return Err(fail(&[
+            format!("the new engine reports '{reported}', not version {version}"),
+            "Installation unchanged.".to_owned(),
+        ]));
+    }
+    let tui = bundle.join(paths::tui_file());
+    if tui.is_file() {
+        let ok = Command::new(&tui)
+            .arg("--version")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success());
+        if !ok {
+            return Err(fail(&[
+                "the new terminal client did not start with --version".to_owned(),
+                "Installation unchanged.".to_owned(),
+            ]));
+        }
+    }
+    Ok(())
+}
+
+fn descriptor(path: &Path) -> io::Result<Value> {
+    let mut text = String::new();
+    fs::File::open(path)?
+        .take(65_536)
+        .read_to_string(&mut text)?;
+    serde_json::from_str(&text).map_err(io::Error::other)
+}
+
+pub(crate) fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        let target = to.join(entry.file_name());
+        if kind.is_dir() {
+            copy_tree(&entry.path(), &target)?;
+        } else if kind.is_symlink() {
+            return Err(fail1(format!(
+                "invalid file in a runtime package: {}",
+                entry.path().display()
+            )));
+        } else {
+            fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
+}
+
+/// Copy one runtime package `<id>/<version>` to the store, unless that version is installed.
+fn install_runtime(ctx: &Ctx, store: &Path, id: &str, package: &Path) -> io::Result<()> {
+    let version = package
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let meta = descriptor(&package.join("vis-runtime.json")).map_err(|_| {
+        fail1(format!(
+            "missing runtime package descriptor in {}",
+            package.display()
+        ))
+    })?;
+    if meta.get("id").and_then(Value::as_str) != Some(id)
+        || meta.get("version").and_then(Value::as_str) != Some(&version)
+    {
+        return Err(fail1(format!(
+            "invalid runtime package identity in {}",
+            package.display()
+        )));
+    }
+    let parent = store.join(id);
+    let destination = parent.join(&version);
+    if destination.join("vis-runtime.json").is_file() {
+        return Ok(());
+    }
+    if destination.exists() {
+        return Err(fail1(format!(
+            "incomplete runtime package: {}",
+            destination.display()
+        )));
+    }
+    create_private_dir(&parent)?;
+    let scratch = parent.join(format!(".stage-{}", random_suffix()));
+    let result = copy_tree(package, &scratch.join(&version))
+        .and_then(|()| fs::rename(scratch.join(&version), &destination));
+    let _ = fs::remove_dir_all(&scratch);
+    result?;
+    if let Some(grants) = meta
+        .pointer("/cli/grants")
+        .filter(|grants| grants.as_object().is_some_and(|map| !map.is_empty()))
+    {
+        ctx.warn(&format!(
+            "runtime {id} {version} requests CLI grants: {grants}"
+        ));
+        ctx.warn(&format!(
+            "Run vis-agent runtime --review {id}. To grant access, use --approve {id} DIGEST."
+        ));
+    }
+    Ok(())
+}
+
+/// Copy the selected runtime packages to `$VIS_HOME/runtimes/<id>/<version>`.
+/// An installed version is never replaced: sessions pin it.
+pub(crate) fn install_runtimes(ctx: &Ctx, bundle: &Path, selection: &str) -> io::Result<()> {
+    let packages = bundle.join("runtimes");
+    if selection == "none" {
+        return Ok(());
+    }
+    let mut found = Vec::new();
+    let store = ctx.layout.home.join("runtimes");
+    for id_entry in fs::read_dir(&packages).into_iter().flatten() {
+        let id_entry = id_entry?;
+        let id = id_entry.file_name().to_string_lossy().into_owned();
+        if !id_entry.file_type()?.is_dir() {
+            continue;
+        }
+        found.push(id.clone());
+        if !track::runtime_selected(selection, &id) {
+            continue;
+        }
+        for version_entry in fs::read_dir(id_entry.path())? {
+            install_runtime(ctx, &store, &id, &version_entry?.path())?;
+        }
+    }
+    if selection != "all" {
+        for item in selection.split(',') {
+            if !found.iter().any(|id| id == item) {
+                return Err(fail1(format!(
+                    "this release does not bundle runtime: {item}"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn create_private_dir(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(path)
+    }
+    #[cfg(not(unix))]
+    {
+        fs::create_dir_all(path)
+    }
+}
+
+/// Ask an idle managed gateway of the old bundle to stop, with the client that
+/// started it. A busy or user-owned gateway keeps running; a failure is not fatal.
+pub(crate) fn release_gateway(ctx: &Ctx) {
+    let Some(selection) = state::selection(&ctx.layout) else {
+        return;
+    };
+    let engine = ctx
+        .layout
+        .bundle(&selection.bundle)
+        .join(paths::engine_file());
+    if !engine.is_file() {
+        return;
+    }
+    let _ = Command::new(engine)
+        .args(["gateway", "stop", "--if-idle"])
+        .env("VIS_HOME", &ctx.layout.home)
+        .stdin(Stdio::null())
+        .status();
+}
+
+/// Move the bundle into the store and select it with one rename.
+pub(crate) fn publish(
+    layout: &Layout,
+    bundle: &Path,
+    stamp: &Stamp,
+    tag: &str,
+) -> io::Result<String> {
+    let edition = fs::read_to_string(bundle.join(CHOICE_FILE))
+        .ok()
+        .and_then(|line| line.split_whitespace().next().map(str::to_owned))
+        .unwrap_or_default();
+    let name = format!("{tag}.{edition}.{}", random_suffix());
+    if !track::bundle_name_valid(&name) {
+        return Err(fail1(format!("invalid bundle name {name}")));
+    }
+    fs::create_dir_all(layout.bundles())?;
+    fs::rename(bundle, layout.bundle(&name))?;
+    let previous = state::selection(layout).map(|selection| selection.bundle);
+    select(layout, &name, stamp, previous)?;
+    Ok(name)
+}
+
+pub(crate) fn select(
+    layout: &Layout,
+    name: &str,
+    stamp: &Stamp,
+    rollback: Option<String>,
+) -> io::Result<()> {
+    let record = Selection {
+        stamp: stamp.clone(),
+        bundle: name.to_owned(),
+        rollback: rollback.filter(|previous| previous != name && layout.bundle(previous).is_dir()),
+    };
+    state::write_atomic(&layout.file(state::SELECTED), record.line().as_bytes())
+}
+
+/// Remove bundles that are neither selected nor the rollback. A bundle that is
+/// still in use (a running gateway on Windows) stays until the next update.
+pub(crate) fn prune(layout: &Layout) {
+    let Some(selection) = state::selection(layout) else {
+        return;
+    };
+    let keep = [Some(selection.bundle), selection.rollback];
+    for entry in fs::read_dir(layout.bundles())
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') || keep.iter().flatten().any(|kept| *kept == name) {
+            continue;
+        }
+        let _ = fs::remove_dir_all(entry.path());
+    }
+}
+
+/// Replace the public command with the engine of the selected bundle.
+///
+/// On Windows a running executable cannot be overwritten, but it can be renamed:
+/// the old file moves aside to `vis-agent.exe.old-*` and a later run removes it.
+pub(crate) fn refresh_command(ctx: &Ctx) -> io::Result<()> {
+    let Some(record) = Record::read(&ctx.layout)? else {
+        return Ok(());
+    };
+    let Some(selection) = state::selection(&ctx.layout) else {
+        return Ok(());
+    };
+    let engine = ctx
+        .layout
+        .bundle(&selection.bundle)
+        .join(paths::engine_file());
+    if fs::read(&record.command).ok() == Some(fs::read(&engine)?) {
+        return Ok(());
+    }
+    replace_executable(&engine, &record.command)?;
+    ctx.say(&format!(
+        "updated the vis-agent command at {}",
+        record.command.display()
+    ));
+    Ok(())
+}
+
+pub(crate) fn replace_executable(from: &Path, to: &Path) -> io::Result<()> {
+    let dir = to
+        .parent()
+        .ok_or_else(|| fail1("the command has no folder"))?;
+    fs::create_dir_all(dir)?;
+    let name = to
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let temp = dir.join(format!(".{name}.{}.new", random_suffix()));
+    fs::copy(from, &temp)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&temp, fs::Permissions::from_mode(0o755))?;
+    }
+    if cfg!(windows) && to.exists() {
+        let aside = dir.join(format!("{name}.old-{}", random_suffix()));
+        if let Err(error) = fs::rename(to, &aside) {
+            let _ = fs::remove_file(&temp);
+            return Err(fail1(format!("cannot replace {}: {error}", to.display())));
+        }
+        if let Err(error) = fs::rename(&temp, to) {
+            let _ = fs::rename(&aside, to);
+            let _ = fs::remove_file(&temp);
+            return Err(error);
+        }
+        let _ = fs::remove_file(&aside);
+        return Ok(());
+    }
+    fs::rename(&temp, to).inspect_err(|_| {
+        let _ = fs::remove_file(&temp);
+    })
+}
+
+/// Remove `vis-agent.exe.old-*` files that a Windows self-update left. A file
+/// that still runs cannot be removed and stays for the next run.
+pub(crate) fn remove_old_commands(command: &Path) {
+    let (Some(dir), Some(name)) = (command.parent(), command.file_name()) else {
+        return;
+    };
+    let prefix = format!("{}.old-", name.to_string_lossy());
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        if entry.file_name().to_string_lossy().starts_with(&prefix) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Select the previous bundle again.
+pub(crate) fn rollback(ctx: &Ctx) -> io::Result<Stamp> {
+    let _lock = Lock::take(&ctx.layout)?;
+    let selection =
+        state::selection(&ctx.layout).ok_or_else(|| fail1("no Vis bundle is installed"))?;
+    let previous = selection
+        .rollback
+        .clone()
+        .filter(|name| ctx.layout.bundle(name).join(paths::engine_file()).is_file())
+        .ok_or_else(|| fail1("No previous release to select."))?;
+    let stamp = Stamp::parse(&fs::read_to_string(
+        ctx.layout.bundle(&previous).join(paths::STAMP),
+    )?)
+    .ok_or_else(|| fail1("The previous release has an invalid build stamp."))?;
+    select(&ctx.layout, &previous, &stamp, Some(selection.bundle))?;
+    refresh_command(ctx)?;
+    if let Some(track) = Track::parse(&stamp.track) {
+        state::write_atomic(
+            &ctx.layout.file(state::TRACK),
+            format!("{track}\n").as_bytes(),
+        )?;
+    }
+    Ok(stamp)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::archive::write::{Entry, gzip, tar};
+
+    const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    fn manifest(files: &[(&str, &[u8])], version: &str, edition: &str, target: &str) -> String {
+        let rows: Vec<Value> = files
+            .iter()
+            .map(|(name, data)| {
+                serde_json::json!({"file": name, "bytes": data.len(), "sha256": sums::sha256_reader(*data).unwrap()})
+            })
+            .collect();
+        serde_json::json!({
+            "target": target, "edition": edition, "version": version, "commit": COMMIT,
+            "inference_stub": false, "runtimes": [], "unavailable_runtimes": [], "files": rows,
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn bundle_check_accepts_a_complete_bundle_and_refuses_changes() {
+        let dir = std::env::temp_dir().join(format!("vis-agent-check-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let target = "x86_64-unknown-linux-gnu";
+        let engine = paths::engine_file();
+        let stamp = format!("0.2.0 {COMMIT} release 2026-12-07T00:00:00Z\n");
+        let files: Vec<(&str, &[u8])> = vec![
+            (engine.as_str(), b"engine"),
+            (paths::STAMP, stamp.as_bytes()),
+        ];
+        let manifest = manifest(&files, "0.2.0", "vis-micro", target);
+        let mut entries: Vec<Entry<'_>> = files
+            .iter()
+            .map(|(name, data)| Entry {
+                name,
+                data,
+                executable: true,
+            })
+            .collect();
+        entries.push(Entry {
+            name: paths::MANIFEST,
+            data: manifest.as_bytes(),
+            executable: false,
+        });
+        let archive_path = dir.join("a.tar.gz");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(&archive_path, gzip(&tar(&entries))).unwrap();
+        let out = archive::extract(&archive_path, &dir.join("b")).unwrap();
+        let asset = format!("vis-micro-0.2.0-{target}.tar.gz");
+        let checked = check_bundle(
+            &dir.join("b"),
+            &out.files,
+            target,
+            "vis-micro",
+            &asset,
+            ".tar.gz",
+        )
+        .unwrap();
+        assert_eq!(checked.tag().as_deref(), Some("v0.2.0"));
+        check_tag(&checked, "v0.2.0").unwrap();
+        assert!(check_tag(&checked, "v0.2.1").is_err());
+        assert!(
+            check_bundle(&dir.join("b"), &out.files, target, "vis", &asset, ".tar.gz").is_err()
+        );
+        assert!(
+            check_bundle(
+                &dir.join("b"),
+                &out.files,
+                "aarch64-apple-darwin",
+                "vis-micro",
+                &asset,
+                ".tar.gz"
+            )
+            .is_err()
+        );
+        fs::write(dir.join("b").join(&engine), b"changed").unwrap();
+        assert!(
+            check_bundle(
+                &dir.join("b"),
+                &out.files,
+                target,
+                "vis-micro",
+                &asset,
+                ".tar.gz"
+            )
+            .is_err()
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn rollback_and_prune_keep_two_bundles() {
+        let dir = std::env::temp_dir().join(format!("vis-agent-prune-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let layout = Layout::at(dir.clone());
+        let stamp = Stamp::parse(&format!("0.1.0 {COMMIT} release now")).unwrap();
+        for name in ["a", "b", "c"] {
+            fs::create_dir_all(layout.bundle(name)).unwrap();
+            fs::write(layout.bundle(name).join(paths::engine_file()), name).unwrap();
+            fs::write(layout.bundle(name).join(paths::STAMP), stamp.line()).unwrap();
+        }
+        select(&layout, "b", &stamp, None).unwrap();
+        select(&layout, "c", &stamp, Some("b".to_owned())).unwrap();
+        prune(&layout);
+        assert!(!layout.bundle("a").exists());
+        assert!(layout.bundle("b").exists() && layout.bundle("c").exists());
+        let ctx = Ctx {
+            env: crate::paths::Env::fixed(&[]),
+            layout: layout.clone(),
+            edition: "vis-micro",
+        };
+        rollback(&ctx).unwrap();
+        let selection = state::selection(&layout).unwrap();
+        assert_eq!(selection.bundle, "b");
+        assert_eq!(selection.rollback.as_deref(), Some("c"));
+        assert_eq!(state::track(&layout), Some(Track::Release));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn replace_executable_moves_the_old_file_aside_on_windows_only() {
+        let dir = std::env::temp_dir().join(format!("vis-agent-replace-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("new"), b"new").unwrap();
+        let command = dir.join(paths::command_file());
+        fs::write(&command, b"old").unwrap();
+        replace_executable(&dir.join("new"), &command).unwrap();
+        assert_eq!(fs::read(&command).unwrap(), b"new");
+        remove_old_commands(&command);
+        let left: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(left.len(), 2, "{left:?}");
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

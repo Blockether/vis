@@ -410,7 +410,9 @@ class ReleaseTest(unittest.TestCase):
         }):
             release(args)
         names = {path.name for path in (output / target).iterdir()}
-        self.assertEqual(names, {"SHA256SUMS", f"vis-micro-0.0.1-{target}.tar.gz"})
+        self.assertEqual(names, {"SHA256SUMS", f"vis-micro-0.0.1-{target}.tar.gz", f"vis-agent-{target}"})
+        sums = (output / target / "SHA256SUMS").read_text()
+        self.assertIn(f"  vis-agent-{target}\n", sums)
 
     def test_release_std_selects_only_verified_targets(self):
         build = Path(__file__).with_name("build")

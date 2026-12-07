@@ -54,20 +54,21 @@ syntax. `Raw` commands preserve the exact arguments for their owner to parse.
 | `gateway pair` and `gateway start --pair` / `--advertise` | Pairing link; no terminal QR | Pairing and web |
 | `web` | Launch an installed web app; no bundle download | Web bundle and browser launcher |
 | `stdio` | Owned SDK transport | Host |
-| `-p`, `--print` | Stream one turn over the gateway; some output flags are not available | Engine |
-| `set runtime` | Parsed; not implemented | Configuration |
+| `-p`, `--print` | Stream one turn over the gateway, with `--json`, `--code`, `--json-schema`, `--toggles` and `--trajectory`. The trace streams and `--reasoning-effort` are not available | Engine |
+| `set runtime` | Native: reads or writes `runtime` in `state.yml` | Configuration |
 | `doctor` | Host checks and output, with `--purge`, `--dry-run` and `--days` | Host diagnostics |
 | `python` | Raw; not implemented | Native guest host |
 | `channels` and extension-contributed commands | Dynamic registration not implemented | Extension registry |
 | `providers list`, `status`, `limits`, `auth`, `logout` | Call the gateway provider routes; needs a provider host | Providers |
-| `sessions list`, `show`, `fork`, `delete`, `search`, `export`, `import` | Native history and gateway operations; output format differs | Sessions and store |
-| `projects list`, `delete` | Native history and gateway delete | Projects and store |
-| `automations list`, `show`, `create`, `run`, `pause`, `resume`, `delete` | Native client over HTTP; see [Automations](AUTOMATION.md) | Automations |
-| `speech models status`, `download`, `licenses`; `speech voices`, `import`, `forget`, `say`, `transcribe` | Native | Batch on an inference gateway. `licenses` is local to `vis`. |
-| `decisions models status`, `download` | Native | `status` reads the gateway. `download` installs a pinned bundle locally with `vis`. |
+| `sessions` (lists), `sessions list`, `show`, `fork`, `delete`, `search`, `export`, `import` | Native history and gateway operations; output format differs | Sessions and store |
+| `projects` (lists), `projects list`, `delete` | Native history and gateway delete | Projects and store |
+| `automations` (lists), `automations list`, `show`, `create`, `run`, `pause`, `resume`, `delete` | Native client over HTTP; see [Automations](AUTOMATION.md) | Automations |
+| `speech models status`, `download`, `licenses`; `speech voices`, `import`, `forget`, `say`, `transcribe` | Native | Batch on an inference gateway. `licenses` is local to `vis`. In `vis-micro`, the gateway commands show the gateway's typed absence, and `licenses` exits 2 with a local model error. |
+| `decisions models status`, `download` | Native | `status` reads the gateway. `download` installs a pinned bundle locally with `vis`; `vis-micro` exits 2 with a local model error. |
 | `extension list`, `install`, `remove`, `sync`, `versions`, `update`, `rollback` | Native package store on macOS and Linux | Extension package host |
-| `mcp add`, `add-json`, `add-from-claude-desktop`, `get`, `list`, `remove`, `serve`, `test` | Raw; not implemented | MCP host |
-| `mcp enable`, `disable`, `start`, `kill`, `auth-start`, `auth-complete`, `auth-poll`, `auth-cancel`, `auth-logout` | Parsed; not implemented | MCP host |
+| `mcp add`, `add-json`, `get`, `list`, `remove`, `test` | Native. `local` writes `.vis/config.yml` and `project` writes `.mcp.json`, as `claude mcp` does; the other scopes use the gateway | MCP host |
+| `mcp add-from-claude-desktop`, `serve` | Not implemented | MCP host |
+| `mcp enable`, `disable`, `start`, `kill`, `auth-start`, `auth-complete`, `auth-poll`, `auth-cancel`, `auth-logout` | Native client over HTTP | MCP host |
 
 Use `extension install SOURCE --trust --save` to save a Git commit or a local
 package directory. The default scope writes `state.yml` in Vis home.
@@ -174,14 +175,18 @@ Batch Parakeet, Piper and Pocket have a Sherpa path. The direct decision runner 
 - The plain print path writes Markdown chunks to stdout and ends with a new
   line. It needs a connected turn host. `--code` prints typed answer code,
   not evaluated tool source. If the answer has only prose, it writes an
-  error to stderr and exits with status 1. Full trace, schema, trajectory and some
-  execution options return the not-implemented error.
+  error to stderr and exits with status 1. `--json-schema` checks
+  the schema before the turn, asks for one JSON answer and sends up to two
+  correction turns. `--toggles` sets session settings
+  for the run; a saved session gets its prior values back. `--trajectory`
+  writes the session ATIF document of the gateway as a private file. The
+  trace streams and `--reasoning-effort` return the not-implemented error.
 - `mcp` can manage the selected gateway's servers. To add a server to its
   global state, select `--scope user`. Targeted writes can use `--scope
   group` or `--scope session` with `--target-id`. List and get report the
   gateway's connection state and do not print secret values. They do not
-  check each server again. The gateway CLI does not
-  edit local or project MCP files, import Claude Desktop settings, or serve
-  MCP over stdio.
+  check each server again. `add`, `add-json` and
+  `remove` edit the local and project files without the gateway. The CLI does
+  not import Claude Desktop settings or serve MCP over stdio.
 - Dynamic channel/extension help, the provider status help section, live
   request lease replay and long remote heartbeats are not available.

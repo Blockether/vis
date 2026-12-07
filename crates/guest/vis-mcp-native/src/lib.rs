@@ -43,6 +43,30 @@ trait Rpc {
     }
 }
 
+/// The next frame of a connection: a new ID when an answer is due, and the
+/// stateless annotation for a modern server.
+fn frame(
+    next: &Cell<u64>,
+    modern: bool,
+    method: &str,
+    params: Value,
+    answer: bool,
+) -> Result<(Option<u64>, Value), ApiError> {
+    let params = if modern {
+        stateless::annotate(params)?
+    } else {
+        params
+    };
+    let id = next.get().saturating_add(1);
+    next.set(id);
+    let frame = if answer {
+        vis_core::mcp::rpc::request(id, method, params)
+    } else {
+        vis_core::mcp::rpc::notification(method, params)
+    };
+    Ok((answer.then_some(id), frame))
+}
+
 struct Connected {
     rpc: Rc<dyn Rpc>,
     catalog: Catalog,

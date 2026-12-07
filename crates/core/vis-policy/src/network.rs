@@ -112,11 +112,6 @@ impl Network {
             && self.rules == desired.rules
     }
 
-    pub fn excludes_tls(&self, host: &str) -> bool {
-        let host = host_key(host);
-        self.exclude_domains.iter().any(|p| host_matches(p, &host))
-    }
-
     /// A specific deny wins, a specific allow beats `*`, and a configured
     /// allowlist closes hosts that do not match. CONNECT has no method or path.
     pub fn decide(

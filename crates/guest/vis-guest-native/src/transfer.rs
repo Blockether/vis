@@ -45,7 +45,7 @@ async fn upload<const MAX: u32>(
             match input.read(free) {
                 Ok(0) => break,
                 Ok(n) => size += n,
-                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
                 Err(_) => return Err(invalid()),
             }
         }

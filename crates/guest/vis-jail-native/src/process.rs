@@ -191,7 +191,7 @@ fn pipe((mut child, streams): (Child, Streams)) -> io::Result<ProcessPipe> {
 
 fn start(
     owned: &Arc<Owned>,
-    #[allow(unused_mut)] mut command: Command,
+    #[allow(unused_mut, reason = "one system changes the command")] mut command: Command,
     profile: &Profile,
     home: &std::path::Path,
     temp: &std::path::Path,
@@ -726,7 +726,7 @@ fn pump(
                         wait_io(fd, libc::POLLIN);
                     }
                     Err(error) if error.raw_os_error() == Some(libc::EIO) => return Ok(()),
-                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
                     Err(error) => return Err(error),
                 }
             }

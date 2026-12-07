@@ -79,9 +79,7 @@ pub enum HelperFrame {
     },
 }
 
-pub const LATE_OUTPUT_LIMIT: usize = 65_536;
 pub const BABASHKA_OUTPUT_LIMIT: usize = 65_536;
-pub const BABASHKA_ENCODED_CHUNK_LIMIT: usize = 8_192;
 
 /// Loss recovery only. Native Python partial output is uncapped. Babashka
 /// keeps a prefix of at most 64 KiB, even if it ends inside a UTF-8 character.

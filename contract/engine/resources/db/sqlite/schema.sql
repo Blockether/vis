@@ -29,9 +29,9 @@ CREATE TABLE project (
   -- Canonical absolute path of the workspace root this project is bound to.
   -- NULL = a LOOSE project (hand-created via the move-to-project picker), not
   -- tied to a directory. It is the same directory as `workspace.root`, named
-  -- `workspace_root` so the two `root`s one join apart never collide. Callers store the
-  -- canonical path (case-normalized so a dir never fragments into two
-  -- projects). The CHECK forbids a blank binding posing as "bound".
+  -- `workspace_root` so the two `root`s one join apart never collide. Callers store a
+  -- java.io.File/getCanonicalPath (case-normalized so a dir never fragments
+  -- into two projects). The CHECK forbids a blank binding posing as "bound".
   workspace_root TEXT CHECK (workspace_root IS NULL OR trim(workspace_root) <> '')
 );
 

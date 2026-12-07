@@ -33,7 +33,7 @@ jobs:
         shell: bash
         run: |
           apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential ca-certificates curl git python3 unzip
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential ca-certificates curl git libasound2-dev pkg-config python3 unzip
           curl --proto '=https' --tlsv1.2 -fsSLo /tmp/rustup-init.sh https://sh.rustup.rs
           sh /tmp/rustup-init.sh -y --default-toolchain none
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
@@ -44,6 +44,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: release-${{ matrix.target }}
+      - name: Build the terminal client
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          cargo build --locked --release -j2 --target "$TARGET" -p vis-tui
+          case "$RUNNER_OS" in Windows) exe=.exe ;; *) exe= ;; esac
+          echo "VIS_RELEASE_TUI=$PWD/target/$TARGET/release/vis-tui$exe" >> "$GITHUB_ENV"
       - name: Build and verify release archives
         shell: bash
         env:

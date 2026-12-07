@@ -11,7 +11,6 @@ use std::{
 };
 
 pub const LIVE_FRESH_MS: u64 = 60_000;
-pub const REFRESH_MODELS_MS: u64 = 300_000;
 pub const OPENROUTER_FRESH_MS: u64 = 3_600_000;
 
 pub fn model_request(

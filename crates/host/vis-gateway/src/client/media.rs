@@ -317,15 +317,14 @@ pub(super) fn execute(endpoint: &Endpoint, path: &[&str], args: &Arguments) -> i
                 )?
                 .1
             };
-            let path = match args.value("out") {
-                Some(path) => std::path::absolute(path)?,
-                None => {
-                    let mut nonce = [0; 8];
-                    getrandom::fill(&mut nonce)
-                        .map_err(|_| io::Error::other("Cannot generate a WAV file name"))?;
-                    std::env::temp_dir()
-                        .join(format!("vis-speech-{:016x}.wav", u64::from_ne_bytes(nonce)))
-                }
+            let path = if let Some(path) = args.value("out") {
+                std::path::absolute(path)?
+            } else {
+                let mut nonce = [0; 8];
+                getrandom::fill(&mut nonce)
+                    .map_err(|_| io::Error::other("Cannot generate a WAV file name"))?;
+                std::env::temp_dir()
+                    .join(format!("vis-speech-{:016x}.wav", u64::from_ne_bytes(nonce)))
             };
             if args.value("out").is_some() {
                 fs::write(&path, bytes)?;

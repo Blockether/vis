@@ -42,11 +42,7 @@ pub enum State {
     Stored {
         format_id: String,
         format_version: u64,
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "present"
-        )]
+        #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
         migrates_from: Option<Vec<Sha256>>,
     },
     Ephemeral {
@@ -64,17 +60,9 @@ pub struct Descriptor {
     pub language: String,
     pub protocol_version: u8,
     pub roles: Vec<Role>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub commands: Option<Commands>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub browser: Option<Browser>,
     #[serde(
         default,
@@ -82,35 +70,15 @@ pub struct Descriptor {
         deserialize_with = "platforms"
     )]
     pub platforms: Option<BTreeMap<String, Platform>>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub sandbox: Option<Sandbox>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub session: Option<Session>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub cli: Option<Cli>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub docs: Option<Manual>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub discovery: Option<Discovery>,
 }
 
@@ -155,23 +123,11 @@ pub struct Browser {
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct BrowserLaunch {
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub session: Option<BrowserEntry>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub extension: Option<BrowserEntry>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub package: Option<BrowserEntry>,
 }
 
@@ -252,6 +208,11 @@ fn platforms<'de, D: Deserializer<'de>>(
     input.deserialize_map(Platforms)
 }
 
+/// Skip an absent field when the descriptor is written.
+fn none<T>(value: &Option<T>) -> bool {
+    value.is_none()
+}
+
 fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
     input: D,
 ) -> Result<Option<T>, D::Error> {
@@ -262,17 +223,9 @@ fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
 #[serde(deny_unknown_fields)]
 pub struct Discovery {
     pub include: Vec<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub exclude: Option<Vec<String>>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub directory_entries: Option<Vec<String>>,
 }
 
@@ -366,17 +319,9 @@ pub struct ManualPage {
     pub slug: String,
     pub title: String,
     pub blurb: String,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub label: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub aliases: Option<Vec<String>>,
     pub path: String,
 }
@@ -384,40 +329,20 @@ pub struct ManualPage {
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Commands {
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub package: Option<Vec<String>>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub session: Option<Vec<String>>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub extension: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Platform {
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub commands: Option<Commands>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub unavailable: Option<Vec<PackageOperation>>,
 }
 
@@ -444,52 +369,24 @@ impl PackageOperation {
 pub struct Cli {
     pub operation: String,
     pub help: String,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub network: Option<CliNetwork>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub grants: Option<CliGrants>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct CliGrants {
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub stdin: Option<bool>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub cwd: Option<CliCwd>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub env: Option<Vec<String>>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub network: Option<CliNetworkGrant>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub shared_dirs: Option<Vec<String>>,
 }
 
@@ -529,52 +426,24 @@ pub enum CliNetwork {
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Sandbox {
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub boot_read: Option<Vec<String>>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub allocations: Option<Vec<Allocation>>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub environment: Option<Vec<EnvironmentRequest>>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub network: Option<NetworkRequests>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct NetworkRequests {
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub prepare: Option<Network>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub session: Option<Network>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub extension: Option<Network>,
 }
 
@@ -582,11 +451,7 @@ pub struct NetworkRequests {
 #[serde(deny_unknown_fields)]
 pub struct EnvironmentRequest {
     pub name: String,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub read: Option<bool>,
 }
 
@@ -596,87 +461,39 @@ pub struct Session {
     pub tool: Tool,
     pub state: State,
     pub prompts: Prompts,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub presentation: Option<Presentation>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Presentation {
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub context_intro: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub fold_call: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub guides: Option<Guides>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Guides {
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub council_lead: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub council_child: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub parent_history_hint: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub shell: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub council_messages: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub council_reply: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub history: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "present")]
     pub mcp: Option<String>,
 }
 

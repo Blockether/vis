@@ -86,33 +86,32 @@ impl Wire {
         let mut interim = 0;
         let mut bytes = [0; READ];
         loop {
-            match parse(self.pending.get(self.start..).unwrap_or_default(), connect)? {
-                Some((used, response)) => {
-                    self.start += used;
-                    if (100..200).contains(&response.status) {
-                        interim += 1;
-                        if interim > 8 || response.status == 101 {
-                            return Err(PortError::Transport.into());
-                        }
-                    } else {
-                        return Ok(response);
+            if let Some((used, response)) =
+                parse(self.pending.get(self.start..).unwrap_or_default(), connect)?
+            {
+                self.start += used;
+                if (100..200).contains(&response.status) {
+                    interim += 1;
+                    if interim > 8 || response.status == 101 {
+                        return Err(PortError::Transport.into());
                     }
+                } else {
+                    return Ok(response);
                 }
-                None => {
-                    if self.pending.len() - self.start >= MAX_HEAD {
-                        return Err(PortError::LimitExceeded.into());
+            } else {
+                if self.pending.len() - self.start >= MAX_HEAD {
+                    return Err(PortError::LimitExceeded.into());
+                }
+                let n = match self.io.read(&mut bytes).await {
+                    Ok(n) if n != 0 => n,
+                    _ if interim == 0 && self.is_empty() => {
+                        return Err(HeadError::Disconnected);
                     }
-                    let n = match self.io.read(&mut bytes).await {
-                        Ok(n) if n != 0 => n,
-                        _ if interim == 0 && self.is_empty() => {
-                            return Err(HeadError::Disconnected);
-                        }
-                        _ => return Err(PortError::Transport.into()),
-                    };
-                    self.compact();
-                    self.pending
-                        .extend_from_slice(bytes.get(..n).unwrap_or_default());
-                }
+                    _ => return Err(PortError::Transport.into()),
+                };
+                self.compact();
+                self.pending
+                    .extend_from_slice(bytes.get(..n).unwrap_or_default());
             }
         }
     }

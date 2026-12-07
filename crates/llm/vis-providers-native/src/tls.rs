@@ -47,7 +47,7 @@ pub(super) fn system_or_no_roots() -> ClientConfig {
     system().unwrap_or_else(|_| no_roots())
 }
 
-#[allow(deprecated)] // Use ring on each supported native target.
+#[allow(deprecated, reason = "use ring on each supported native target")]
 #[expect(
     clippy::expect_used,
     reason = "the ring provider supports the default TLS versions"
@@ -81,7 +81,7 @@ pub(super) fn from_file(path: &Path) -> io::Result<ClientConfig> {
     build(roots)
 }
 
-#[allow(deprecated)] // Use ring on each supported native target.
+#[allow(deprecated, reason = "use ring on each supported native target")]
 fn build(roots: Vec<CertificateDer<'static>>) -> io::Result<ClientConfig> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     // An empty extra store must not create a Windows certificate chain engine.

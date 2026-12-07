@@ -53,7 +53,7 @@ pub trait OwnedShell: Send {
     fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>>;
 }
 
-#[allow(missing_debug_implementations)]
+#[expect(missing_debug_implementations, reason = "dyn fields")]
 pub struct ShellChild {
     pub child: Box<dyn OwnedShell>,
     /// A bounded, non-blocking input writer when the terminal accepts input.

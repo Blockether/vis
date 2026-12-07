@@ -9,9 +9,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
-use crate::schema::schema;
-pub use crate::sql::GENERATION;
+use crate::schema::{schema, turn_stats_upgrade};
 use crate::sql::{EMPTY, GENERATION_READ, GENERATION_TABLE, GENERATION_WRITE};
+/// The native store generation. Vis writes generation 28 since 51f2d8565.
+pub const GENERATION: i64 = 28;
+/// The generation of the vendored `schema.sql`. Install upgrades it to `GENERATION`.
+const SCHEMA_GENERATION: i64 = crate::sql::GENERATION;
 static NEXT_POOL: AtomicU64 = AtomicU64::new(1);
 static POOLS: Mutex<BTreeMap<PathBuf, Weak<Pool>>> = Mutex::new(BTreeMap::new());
 
@@ -303,7 +306,10 @@ fn install(conn: &mut Connection) -> Result<()> {
     transaction(conn, |tx| {
         if empty(tx)? {
             tx.execute_batch(&schema()?)?;
-            tx.execute(GENERATION_WRITE, (GENERATION, now_ms()))?;
+            tx.execute(GENERATION_WRITE, (SCHEMA_GENERATION, now_ms()))?;
+            if SCHEMA_GENERATION < GENERATION {
+                tx.execute_batch(&turn_stats_upgrade()?)?;
+            }
         } else {
             let table = rows(tx, GENERATION_TABLE, [], |r| r.get::<_, i64>(0))?;
             let stored = if table.is_empty() {
@@ -313,7 +319,10 @@ fn install(conn: &mut Connection) -> Result<()> {
                     .flatten()
                     .unwrap_or(0)
             };
-            if stored != GENERATION {
+            if stored == SCHEMA_GENERATION && stored < GENERATION {
+                // Like Vis: upgrade a generation-27 store in place.
+                tx.execute_batch(&turn_stats_upgrade()?)?;
+            } else if stored != GENERATION {
                 return Err(SchemaError::mismatch(Some(stored)));
             }
         }

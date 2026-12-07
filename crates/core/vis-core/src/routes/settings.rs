@@ -656,7 +656,9 @@ impl Resolved {
             if spec.group.as_deref() == Some("engines") && !extension {
                 continue;
             }
-            let decided = if !spec.allows(scope) {
+            let decided = if spec.allows(scope) {
+                None
+            } else {
                 if global || !extension {
                     continue;
                 }
@@ -668,8 +670,6 @@ impl Resolved {
                     continue;
                 };
                 Some(layer)
-            } else {
-                None
             };
             let mut wire = self.toggle_wire(row, context);
             if let Some(decided) = decided {
