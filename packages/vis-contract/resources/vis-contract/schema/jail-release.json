@@ -41,6 +41,9 @@
         "linux-x64": {
           "$ref": "#/$defs/sha256"
         },
+        "windows-arm64": {
+          "$ref": "#/$defs/sha256"
+        },
         "windows-x64": {
           "$ref": "#/$defs/sha256"
         }
