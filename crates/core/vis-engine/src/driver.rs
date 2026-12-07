@@ -149,7 +149,8 @@ pub enum RunError {
     Events(String),
 }
 
-pub trait Store {
+/// The run journal: each record of a run, in order. The host writes it to its store.
+pub trait Journal {
     fn stores_generated_images(&self) -> bool {
         false
     }
@@ -369,7 +370,7 @@ impl Cancel {
 pub struct Ports<'a, P> {
     pub provider: &'a dyn Provider,
     pub tools: &'a dyn Tools,
-    pub store: &'a dyn Store,
+    pub journal: &'a dyn Journal,
     pub events: &'a dyn Events,
     pub clock: &'a dyn Clock,
     pub policy: &'a P,
@@ -506,7 +507,7 @@ impl<P: Policy> Driver<'_, P> {
         }
         self.emit(Event::new("turn.started", payload)).await?;
         self.ports
-            .store
+            .journal
             .write(&self.run, Record::Start(Box::new(turn.clone())))
             .await
     }
@@ -999,7 +1000,7 @@ impl<P: Policy> Driver<'_, P> {
             model_duration_ms: Some(elapsed_ms),
             no_output_text: self.plan.no_output_text.clone(),
             assistant,
-            generated_images: if self.ports.store.stores_generated_images() {
+            generated_images: if self.ports.journal.stores_generated_images() {
                 core::mem::take(&mut reply.generated_images)
             } else {
                 Vec::new()
@@ -1332,7 +1333,7 @@ impl<P: Policy> Driver<'_, P> {
     async fn park(&self, clean: bool) -> Result<RunResult, RunError> {
         let iterations = self.plan.steps.last().map_or(0, |step| step.position);
         self.ports
-            .store
+            .journal
             .write(&self.run, Record::Park { iterations, clean })
             .await?;
         Ok(RunResult::Parked { iterations, clean })
@@ -1340,7 +1341,7 @@ impl<P: Policy> Driver<'_, P> {
 
     async fn persist_step(&mut self, step: &Step) -> Result<(), RunError> {
         self.ports
-            .store
+            .journal
             .write(&self.run, Record::Step(Box::new(step.clone())))
             .await?;
         self.saved_steps += 1;
@@ -1350,7 +1351,7 @@ impl<P: Policy> Driver<'_, P> {
     async fn finish(&mut self, outcome: &mut Outcome) -> Result<(), RunError> {
         outcome.iteration_count = self.saved_steps;
         self.ports
-            .store
+            .journal
             .write(
                 &self.run,
                 Record::End {

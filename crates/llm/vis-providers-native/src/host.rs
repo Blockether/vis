@@ -281,7 +281,7 @@ pub(crate) fn native_routes(
     .with_policy(options.observer, options.timeouts)
     .with_retry_policy(options.retry)
     .with_tokenizer(options.tokenizer)
-    .with_thread_store(threads);
+    .with_thread_cursors(threads);
     #[cfg(feature = "ws")]
     let driver = driver.with_websocket(Rc::new(crate::NativeWebSocket::default()));
     let driver = driver.build();

@@ -8,9 +8,8 @@ use std::{
 };
 use vis_engine::{
     driver::{
-        CallRequest, Cancel, Clock, Events, Invocation, Ordinary, Policy, Ports, Provider,
-        ProviderFrame, ProviderStream, Record, Run, RunError, RunResult, Store, Tools, TurnPlan,
-        run_turn,
+        CallRequest, Cancel, Clock, Events, Invocation, Journal, Ordinary, Policy, Ports, Provider,
+        ProviderFrame, ProviderStream, Record, Run, RunError, RunResult, Tools, TurnPlan, run_turn,
     },
     queue::{Admission, Event, Previews, RoutePick, SessionQueue, Status, validate_submission},
     reducer::AnswerGate,
@@ -105,7 +104,7 @@ impl Scripted {
             events: self,
             clock: self,
             policy,
-            store: self,
+            journal: self,
         }
     }
 }
@@ -175,7 +174,7 @@ impl Events for Scripted {
     }
 }
 
-impl Store for Scripted {
+impl Journal for Scripted {
     fn write<'a>(&'a self, _: &'a Run, record: Record) -> LocalFuture<'a, Result<(), RunError>> {
         Box::pin(async move {
             let at = match &record {

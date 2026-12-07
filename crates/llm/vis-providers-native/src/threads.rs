@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
-use vis_model::ThreadStore;
+use vis_model::ThreadCursors;
 
 const MAX_BYTES: u64 = 4096;
 const PRUNE: Duration = Duration::from_secs(300);
@@ -55,7 +55,7 @@ impl ThreadFiles {
     }
 }
 
-impl ThreadStore for ThreadFiles {
+impl ThreadCursors for ThreadFiles {
     fn accepts(&self, session: &str) -> bool {
         // A cursor key must be a session UUID, not a path or a route name.
         vis_codec::id::is_uuid(session)

@@ -567,7 +567,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                 Ports {
                     provider: &*execution.provider,
                     tools: &*execution.tools,
-                    store: &this,
+                    journal: &this,
                     events: &this,
                     clock: &this,
                     policy: &policy,
@@ -1454,7 +1454,7 @@ impl NativeTurns {
     }
 }
 
-impl driver::Store for NativeTurns {
+impl driver::Journal for NativeTurns {
     fn stores_generated_images(&self) -> bool {
         true
     }

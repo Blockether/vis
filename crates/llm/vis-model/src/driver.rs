@@ -355,7 +355,7 @@ impl ModelDriverBuilder {
     }
 
     /// Install a native thread store.
-    pub fn with_thread_store(mut self, store: Rc<dyn thread::ThreadStore>) -> Self {
+    pub fn with_thread_cursors(mut self, store: Rc<dyn thread::ThreadCursors>) -> Self {
         self.0.threads = thread::Pool::persistent(store, self.0.clock.clone()).into();
         self
     }
@@ -435,7 +435,7 @@ impl ModelDriver {
             driver = driver.with_websocket(socket.clone());
         }
         if let Some(store) = self.0.threads.borrow().store() {
-            driver = driver.with_thread_store(store);
+            driver = driver.with_thread_cursors(store);
         }
         driver.0.spend = self.0.spend.clone();
         driver.build()

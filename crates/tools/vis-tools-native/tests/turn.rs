@@ -29,8 +29,8 @@ mod mac {
     };
     use vis_engine::{
         driver::{
-            self, CallRequest, Cancel, Events, Ordinary, Ports, Provider, ProviderFrame,
-            ProviderStream, Record, Run, RunError, Store, TurnPlan,
+            self, CallRequest, Cancel, Events, Journal, Ordinary, Ports, Provider, ProviderFrame,
+            ProviderStream, Record, Run, RunError, TurnPlan,
         },
         queue::{Admission, Event, Previews, RoutePick, SessionQueue, validate_submission},
         transcript::{text_message, trace_wire},
@@ -183,7 +183,7 @@ mod mac {
             })
         }
     }
-    impl Store for Script {
+    impl Journal for Script {
         fn write<'a>(
             &'a self,
             _: &'a Run,
@@ -622,7 +622,7 @@ except PermissionError:
                 provider: &script,
                 tools: &tools,
                 clock: &Wall(Instant::now()),
-                store: &script,
+                journal: &script,
                 events: &script,
                 policy: &Ordinary,
             },

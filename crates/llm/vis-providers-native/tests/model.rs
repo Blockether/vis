@@ -12,8 +12,8 @@ use std::{
 use vis_core::services::{ApiFuture, Probe, ProviderOp};
 use vis_engine::{
     driver::{
-        CallRequest, Cancel, Clock, Events, Invocation, Ordinary, Ports, Provider, ProviderFrame,
-        Record, Run, RunError, RunResult, Store, Tools, TurnPlan, run_turn,
+        CallRequest, Cancel, Clock, Events, Invocation, Journal, Ordinary, Ports, Provider,
+        ProviderFrame, Record, Run, RunError, RunResult, Tools, TurnPlan, run_turn,
     },
     queue::{Admission, Event, Previews, RoutePick, SessionQueue, Status, validate_submission},
     transcript::{ToolResult, text_message},
@@ -154,7 +154,7 @@ impl Events for Turn {
         Box::pin(async { Ok(()) })
     }
 }
-impl Store for Turn {
+impl Journal for Turn {
     fn write<'a>(&'a self, _: &'a Run, record: Record) -> LocalFuture<'a, Result<(), RunError>> {
         self.records.borrow_mut().push(record);
         Box::pin(async { Ok(()) })
@@ -227,7 +227,7 @@ async fn run(
             Ports {
                 provider: &hub.driver,
                 tools: ports,
-                store: ports,
+                journal: ports,
                 events: ports,
                 clock: ports,
                 policy: &Ordinary,

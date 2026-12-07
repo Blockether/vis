@@ -5,7 +5,7 @@ mod fleet;
 pub mod pricing;
 mod transport;
 
-pub use driver::thread::ThreadStore;
+pub use driver::thread::ThreadCursors;
 pub use driver::{
     ModelDriver, ModelDriverBuilder, Notice, Observer, RetryPolicy, Timeouts, TokenizerLoader,
     WatchdogNotice,

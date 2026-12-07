@@ -2532,7 +2532,7 @@ async fn cache_warm_cost_is_durable_without_an_executable_iteration() {
         turns::{Execution, Factories, NativeTurns},
     };
     use vis_engine::{
-        driver::{Record, Run, Store as _},
+        driver::{Journal as _, Record, Run},
         queue::{Status, Turn},
         reducer::Outcome,
         transcript::{Step, text_message},

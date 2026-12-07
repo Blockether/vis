@@ -4,8 +4,9 @@ use serde_json::json;
 use vis_codec::etag::sha256_hex;
 use vis_providers::ports::HttpRequest;
 
+/// Saved thread cursors: a cache of session history, not a store.
 /// The host removes a saved cursor before returning it. A failure is a cache miss.
-pub trait ThreadStore {
+pub trait ThreadCursors {
     fn accepts(&self, _session: &str) -> bool {
         true
     }
@@ -21,7 +22,7 @@ const MAX_HISTORY_BYTES: usize = 256 * 1024;
 #[derive(Default)]
 pub(super) struct Pool {
     states: BTreeMap<String, State>,
-    durable: Option<(Rc<dyn ThreadStore>, Rc<dyn ClockPort>)>,
+    durable: Option<(Rc<dyn ThreadCursors>, Rc<dyn ClockPort>)>,
 }
 
 struct State {
@@ -85,14 +86,14 @@ impl Repair {
 }
 
 impl Pool {
-    pub(super) fn persistent(store: Rc<dyn ThreadStore>, clock: Rc<dyn ClockPort>) -> Self {
+    pub(super) fn persistent(store: Rc<dyn ThreadCursors>, clock: Rc<dyn ClockPort>) -> Self {
         Self {
             states: BTreeMap::new(),
             durable: Some((store, clock)),
         }
     }
 
-    pub(super) fn store(&self) -> Option<Rc<dyn ThreadStore>> {
+    pub(super) fn store(&self) -> Option<Rc<dyn ThreadCursors>> {
         self.durable.as_ref().map(|(store, _)| store.clone())
     }
 
@@ -551,7 +552,7 @@ mod tests {
     #[derive(Default)]
     struct Saved(RefCell<BTreeMap<String, Value>>);
 
-    impl ThreadStore for Saved {
+    impl ThreadCursors for Saved {
         fn take(&self, session: &str) -> Option<Value> {
             self.0.borrow_mut().remove(session)
         }
