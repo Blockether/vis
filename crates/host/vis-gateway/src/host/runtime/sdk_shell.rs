@@ -80,8 +80,6 @@ mod native {
     #[cfg(unix)]
     use vis_jail_native::Jail;
     use vis_jail_native::files::{Authority, Identity};
-    #[cfg(unix)]
-    use vis_policy::Egress;
     use vis_policy::{Access, Policy};
     use vis_tools::{
         Random,
@@ -437,15 +435,24 @@ mod native {
             let scope = grant.scope;
             let authority = Arc::new(LivePolicy(RwLock::new(source)));
             #[cfg(unix)]
+            let proxy = crate::host::runtime::egress::start(authority.clone(), host.home.clone())
+                .await
+                .map_err(|_| unavailable())?;
+            #[cfg(unix)]
+            let (environment, egress) = (
+                ShellEnv::new(scope.home.clone()).with_proxy(proxy.clone()),
+                crate::host::runtime::egress::egress(&proxy),
+            );
+            #[cfg(unix)]
             let shell = Box::new(vis_tools_native::PolicyShell {
                 jailed: JailedShell {
                     jail,
                     scope: scope.clone(),
                     authority: authority.clone(),
                     temp: scratch.clone(),
-                    environment: Box::new(ShellEnv(scope.home.clone())),
+                    environment: Box::new(environment),
                     unix_connect: vec![],
-                    egress: Egress::Off,
+                    egress,
                 },
                 host: vis_tools_native::HostShell {
                     scope: scope.clone(),
@@ -459,7 +466,7 @@ mod native {
                     resources: resources.to_owned(),
                     scope: scope.clone(),
                     authority: authority.clone(),
-                    environment: Box::new(ShellEnv(scope.home.clone())),
+                    environment: Box::new(ShellEnv::new(scope.home.clone())),
                 },
                 host: vis_tools_native::HostShell {
                     scope: scope.clone(),

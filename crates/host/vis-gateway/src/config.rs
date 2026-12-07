@@ -118,16 +118,12 @@ pub(crate) async fn read_notices(
     .unwrap_or_default()
 }
 
-/// The session worker policy has no egress, inbound ports or keychain.
-const NO_NETWORK: &str = "Session commands on this gateway have no network, so this rule does not apply to them. /net-probe and extension proxies use it.";
+/// A Windows session command has no network, inbound ports or keychain.
+const NO_NETWORK: &str = "Session commands on Windows have no network, so this rule does not apply to them. /net-probe and extension proxies use it.";
 
-/// Keys that this gateway reads but does not apply to session commands.
-const UNAPPLIED: [(&str, Option<serde_json::Value>, &str); 8] = [
-    (
-        "/jail/enabled",
-        Some(serde_json::Value::Bool(false)),
-        "This gateway always runs the session worker and its commands in the OS jail. With false, a session cannot start. Remove the key.",
-    ),
+/// Keys that a Windows gateway reads but does not apply to session commands.
+/// On macOS and Linux, the jail applies each of them.
+const UNAPPLIED: [(&str, Option<serde_json::Value>, &str); 7] = [
     ("/jail/network/allowed_domains", None, NO_NETWORK),
     ("/jail/network/denied_domains", None, NO_NETWORK),
     ("/jail/network/exclude_domains", None, NO_NETWORK),
@@ -136,18 +132,21 @@ const UNAPPLIED: [(&str, Option<serde_json::Value>, &str); 8] = [
     (
         "/jail/network/inbound_ports",
         None,
-        "Session commands on this gateway cannot listen on an inbound port. Vis ignores this key.",
+        "Session commands on Windows cannot listen on an inbound port. Vis ignores this key.",
     ),
     (
         "/jail/keychain",
         Some(serde_json::Value::Bool(true)),
-        "Session commands on this gateway cannot reach the OS keychain. Vis ignores this key.",
+        "Session commands on Windows cannot reach the credential store. Vis ignores this key.",
     ),
 ];
 
 /// [`vis_config::Config::notices`] and the rules of this native host.
 pub(crate) fn host_notices(config: &vis_config::Config) -> Vec<vis_config::Notice> {
     let mut out = config.notices();
+    if !cfg!(windows) {
+        return out;
+    }
     let raw = config.raw();
     for (pointer, only, message) in UNAPPLIED {
         let Some(value) = raw.pointer(pointer).filter(|value| !value.is_null()) else {
@@ -420,7 +419,7 @@ fn write(paths: &ConfigPaths, expected: FileSet, edit: FileEdit) -> Result<(), C
 mod tests {
 
     #[test]
-    fn host_notices_warn_about_jail_keys_that_this_gateway_does_not_apply() {
+    fn host_notices_warn_about_jail_keys_only_where_session_commands_ignore_them() {
         let files = std::rc::Rc::new(vis_config::MemoryConfigFiles::default());
         files.values.borrow_mut().text.insert(
             "/p/vis.yml".into(),
@@ -449,16 +448,18 @@ mod tests {
                 key.to_owned(),
             )
         };
-        assert_eq!(
-            rows,
-            [
-                warning("jail.enabled"),
+        // The macOS and Linux jails apply each key, and jail.enabled false is valid.
+        let expected = if cfg!(windows) {
+            vec![
                 warning("jail.network.allowed_domains"),
                 warning("jail.network.allow_private"),
                 warning("jail.network.inbound_ports"),
                 warning("jail.keychain"),
             ]
-        );
+        } else {
+            vec![]
+        };
+        assert_eq!(rows, expected);
     }
 
     use super::*;

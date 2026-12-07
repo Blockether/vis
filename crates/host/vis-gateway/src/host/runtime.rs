@@ -5,6 +5,8 @@ pub(crate) mod checkpoint;
 mod cli;
 mod digest;
 pub(crate) mod doctor;
+#[cfg(unix)]
+mod egress;
 mod extension_scope;
 mod format;
 mod migration;
@@ -65,7 +67,7 @@ use vis_jail_native::{Jail, Launcher};
 /// Windows loads one copy-in jail per spawn from these resources.
 #[cfg(windows)]
 type Jail = PathBuf;
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 use vis_policy::Egress;
 use vis_policy::{Access, Policy, Rule};
 use vis_providers::{canonical::ToolDefinition, ports::LocalFuture};
@@ -1570,6 +1572,8 @@ impl LazyWorker {
         });
         let mut write = policy.read_write;
         #[cfg(target_os = "macos")]
+        let proxy = egress::start(authority.clone(), self.home.clone()).await?;
+        #[cfg(target_os = "macos")]
         let launcher: Box<dyn vis_tools::native::Launcher + Send> =
             Box::new(vis_tools_native::PolicyShell {
                 jailed: vis_tools_native::JailedShell {
@@ -1577,9 +1581,11 @@ impl LazyWorker {
                     scope: scope.clone(),
                     authority: authority.clone(),
                     temp: scratch.clone(),
-                    environment: Box::new(ShellEnv(scope.home.clone())),
+                    environment: Box::new(
+                        ShellEnv::new(scope.home.clone()).with_proxy(proxy.clone()),
+                    ),
                     unix_connect: vec![],
-                    egress: Egress::Off,
+                    egress: egress::egress(&proxy),
                 },
                 host: vis_tools_native::HostShell {
                     scope: scope.clone(),
@@ -1596,7 +1602,7 @@ impl LazyWorker {
                     resources: jail,
                     scope: scope.clone(),
                     authority: authority.clone(),
-                    environment: Box::new(ShellEnv(scope.home.clone())),
+                    environment: Box::new(ShellEnv::new(scope.home.clone())),
                 },
                 host: vis_tools_native::HostShell {
                     scope: scope.clone(),
@@ -1886,8 +1892,6 @@ pub(super) fn filesystem_policy(
     policy
         .deny_write
         .push(Rule::literal(state.to_owned()).map_err(io::Error::other)?);
-    policy.keychain = false;
-    policy.network.inbound.clear();
     Ok(policy)
 }
 
@@ -2065,7 +2069,31 @@ fn jailed_path(home: &Path) -> String {
         .join(":")
 }
 
-struct ShellEnv(PathBuf);
+/// The base environment of a jailed shell. With a session proxy, it also
+/// names the proxy, and it keeps the proxy open while the shell lives.
+struct ShellEnv {
+    home: PathBuf,
+    proxy: Vec<(String, String)>,
+    _keep: Option<Arc<dyn std::any::Any + Send + Sync>>,
+}
+
+impl ShellEnv {
+    fn new(home: PathBuf) -> Self {
+        Self {
+            home,
+            proxy: Vec::new(),
+            _keep: None,
+        }
+    }
+
+    #[cfg(unix)]
+    fn with_proxy(mut self, proxy: Arc<crate::host::extensions::Proxy>) -> Self {
+        self.proxy = egress::variables(&proxy).collect();
+        self._keep = Some(proxy);
+        self
+    }
+}
+
 impl vis_tools_native::Environment for ShellEnv {
     fn base(
         &self,
@@ -2074,7 +2102,7 @@ impl vis_tools_native::Environment for ShellEnv {
     ) -> Result<std::collections::BTreeMap<String, String>, vis_tools::Error> {
         #[cfg(windows)]
         {
-            let home = self.0.to_string_lossy().into_owned();
+            let home = self.home.to_string_lossy().into_owned();
             let system = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
             let programs =
                 std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".into());
@@ -2097,10 +2125,11 @@ impl vis_tools_native::Environment for ShellEnv {
         #[cfg(not(windows))]
         {
             let mut env: BTreeMap<String, String> = [
-                ("HOME".into(), self.0.to_string_lossy().into_owned()),
-                ("PATH".into(), jailed_path(&self.0)),
+                ("HOME".into(), self.home.to_string_lossy().into_owned()),
+                ("PATH".into(), jailed_path(&self.home)),
             ]
             .into();
+            env.extend(self.proxy.iter().cloned());
             if let Ok(developer) = env::var("DEVELOPER_DIR") {
                 env.insert("DEVELOPER_DIR".into(), developer);
             }

@@ -1,4 +1,6 @@
-//! A loose worker can reach only this proxy until the operator approves direct network.
+//! A jailed process can reach the network only through this proxy. A [`Gate`]
+//! decides each destination: the review of a loose worker, or the
+//! `jail.network` policy of a session.
 
 use super::Access;
 use crate::server::NativeRandom;
@@ -14,8 +16,11 @@ use hyper::{
 use hyper_util::rt::{TokioIo, TokioTimer};
 use std::{
     convert::Infallible,
+    future::Future,
     io,
     net::{Ipv4Addr, SocketAddr},
+    path::Path,
+    pin::Pin,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -38,7 +43,78 @@ const MAX_CONNECTIONS: usize = 32;
 const DIAL: Duration = Duration::from_secs(8);
 const CONNECTION: Duration = Duration::from_secs(120);
 
-pub(in crate::host::extensions) struct Proxy {
+/// The answer of a [`Gate`]: `None` allows the destination, a text refuses it.
+pub(crate) type Verdict<'a> = Pin<Box<dyn Future<Output = Option<String>> + Send + 'a>>;
+
+/// Decides which destinations the proxy dials.
+pub(crate) trait Gate: Send + Sync {
+    /// `method` and `path` are `None` for CONNECT.
+    fn refuse<'a>(
+        &'a self,
+        host: &'a str,
+        port: u16,
+        method: Option<&'a str>,
+        path: Option<&'a str>,
+    ) -> Verdict<'a>;
+    /// The address floor, and the loopback ports that the proxy must not dial.
+    fn floor(&self) -> (Network, Vec<u16>);
+}
+
+/// The ports of the running gateways, which a jailed process must not reach.
+pub(crate) fn gateway_ports(home: &Path) -> Vec<u16> {
+    let mut reserved = vec![7890];
+    if let Ok(files) = home.join("gateway/registry").read_dir() {
+        for entry in files.flatten() {
+            if let Ok(row) = crate::host::extensions::approval::document(&entry.path(), 8192)
+                && let Some(port) = row["port"].as_u64().and_then(|p| u16::try_from(p).ok())
+            {
+                reserved.push(port);
+            }
+        }
+    }
+    reserved
+}
+
+/// A loose worker reaches only the destinations that the operator approved.
+struct Review {
+    access: Arc<Access>,
+    bound: Arc<AtomicBool>,
+}
+
+impl Gate for Review {
+    fn refuse<'a>(
+        &'a self,
+        host: &'a str,
+        port: u16,
+        _: Option<&'a str>,
+        _: Option<&'a str>,
+    ) -> Verdict<'a> {
+        Box::pin(async move {
+            let name = format!("{host}:{port}");
+            let approved = if self.bound.load(Ordering::Acquire) {
+                let access = self.access.clone();
+                let name = name.clone();
+                tokio::task::spawn_blocking(move || access.request("proxy", &name).unwrap_or(false))
+                    .await
+                    .unwrap_or(false)
+            } else {
+                false
+            };
+            (!approved).then(|| {
+                format!(
+                    "Approve network {name} for {}: vis extension requests",
+                    self.access.identity.extension
+                )
+            })
+        })
+    }
+
+    fn floor(&self) -> (Network, Vec<u16>) {
+        (Network::default(), gateway_ports(&self.access.home))
+    }
+}
+
+pub(crate) struct Proxy {
     pub port: u16,
     pub url: String,
     bound: Arc<AtomicBool>,
@@ -52,20 +128,28 @@ impl Drop for Proxy {
 }
 
 impl Proxy {
-    pub async fn start(access: Arc<Access>) -> io::Result<Self> {
+    pub(in crate::host::extensions) async fn start(access: Arc<Access>) -> io::Result<Self> {
+        let bound = Arc::new(AtomicBool::new(false));
+        let gate = Arc::new(Review {
+            access,
+            bound: bound.clone(),
+        });
+        Self::with_gate(gate, bound).await
+    }
+
+    /// A proxy for a session. Each request reads the live policy of `gate`.
+    pub async fn session(gate: Arc<dyn Gate>) -> io::Result<Self> {
+        Self::with_gate(gate, Arc::new(AtomicBool::new(true))).await
+    }
+
+    async fn with_gate(gate: Arc<dyn Gate>, bound: Arc<AtomicBool>) -> io::Result<Self> {
         let token = NativeRandom
             .uuid()
             .ok_or_else(|| io::Error::other("Cannot create a worker proxy token."))?;
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
         let port = listener.local_addr()?.port();
         let key = format!("Basic {}", base64_encode(format!("{token}:vis").as_bytes()));
-        let bound = Arc::new(AtomicBool::new(false));
-        let state = Arc::new(State {
-            key,
-            port,
-            bound: bound.clone(),
-            access,
-        });
+        let state = Arc::new(State { key, port, gate });
         let task = tokio::spawn(async move {
             let mut active = JoinSet::new();
             loop {
@@ -94,8 +178,7 @@ impl Proxy {
 struct State {
     key: String,
     port: u16,
-    bound: Arc<AtomicBool>,
-    access: Arc<Access>,
+    gate: Arc<dyn Gate>,
 }
 
 async fn serve(socket: TcpStream, state: Arc<State>) {
@@ -174,26 +257,13 @@ async fn proxy(
         ));
     };
     let host = host.to_ascii_lowercase();
-    let name = format!("{host}:{port}");
-    let approved = if state.bound.load(Ordering::Acquire) {
-        let access = state.access.clone();
-        let name = name.clone();
-        tokio::task::spawn_blocking(move || access.request("proxy", &name).unwrap_or(false))
-            .await
-            .unwrap_or(false)
-    } else {
-        false
-    };
-    if !approved {
-        return Ok(answer(
-            StatusCode::FORBIDDEN,
-            format!(
-                "Approve network {name} for {}: vis extension requests",
-                state.access.identity.extension
-            ),
-        ));
+    let connect = request.method() == Method::CONNECT;
+    let method = (!connect).then(|| request.method().as_str());
+    let path = (!connect).then(|| request.uri().path());
+    if let Some(refusal) = state.gate.refuse(&host, port, method, path).await {
+        return Ok(answer(StatusCode::FORBIDDEN, refusal));
     }
-    // Resolve only exact approved destinations. Dial the checked address, not the name.
+    // Dial the checked address, not the name.
     let connected = timeout(DIAL, async {
         let host = host
             .strip_prefix('[')
@@ -203,18 +273,9 @@ async fn proxy(
             .await?
             .map(|addr| addr.ip())
             .collect::<Vec<_>>();
-        let mut reserved = vec![state.port, 7890];
-        let directory = state.access.home.join("gateway/registry");
-        if let Ok(files) = directory.read_dir() {
-            for entry in files.flatten() {
-                if let Ok(row) = crate::host::extensions::approval::document(&entry.path(), 8192)
-                    && let Some(port) = row["port"].as_u64().and_then(|p| u16::try_from(p).ok())
-                {
-                    reserved.push(port);
-                }
-            }
-        }
-        let ip = Network::default()
+        let (network, mut reserved) = state.gate.floor();
+        reserved.push(state.port);
+        let ip = network
             .upstream(&answers, &[], port, &reserved)
             .map_err(io::Error::other)?;
         TcpStream::connect(SocketAddr::new(ip, port)).await

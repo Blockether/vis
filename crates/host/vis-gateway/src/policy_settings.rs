@@ -14,7 +14,7 @@ use vis_core::{
     services::{ApiFuture, SettingHost},
 };
 use vis_jail_native::files::{real_or_missing, resolve_rule};
-use vis_policy::{HostPolicy, Network, Policy, Rule};
+use vis_policy::{HostPolicy, Method, Network, NetworkRule, Policy, Rule};
 
 mod tool_caches;
 
@@ -282,9 +282,49 @@ pub(crate) fn network(raw: &Value) -> Network {
             .map(str::to_owned)
             .collect(),
         allow_private: net["allow_private"] == true,
-        // Checked as raw config so even changes to an access preset are refused.
-        rules: Vec::new(),
+        rules: items(net.get("rules").unwrap_or(&Value::Null))
+            .filter_map(network_rule)
+            .collect(),
     }
+}
+
+/// A method name that no request has: `access: none` refuses each method.
+const NO_METHOD: &str = "-";
+
+/// One `jail.network.rules` entry. `methods` wins over `access`.
+fn network_rule(rule: &Value) -> Option<NetworkRule> {
+    let host = rule.get("host")?.as_str()?.trim().to_owned();
+    let preset: &[&str] = match rule.get("access").and_then(Value::as_str) {
+        Some("read-only" | "readonly" | "ro") => &["GET", "HEAD", "OPTIONS"],
+        Some("none" | "deny" | "closed") => &[NO_METHOD],
+        Some(_) => &["*"],
+        None => &[],
+    };
+    let listed: Vec<String> = strings(rule.get("methods").unwrap_or(&Value::Null))
+        .map(str::to_owned)
+        .collect();
+    let methods = if listed.is_empty() {
+        preset.iter().map(|m| (*m).to_owned()).collect()
+    } else {
+        listed
+    };
+    let allow = items(rule.get("allow").unwrap_or(&Value::Null))
+        .filter_map(|row| {
+            Some(Method {
+                method: row.get("method")?.as_str()?.to_owned(),
+                path: row.get("path").and_then(Value::as_str).map(str::to_owned),
+            })
+        })
+        .collect();
+    let ports = items(rule.get("ports").unwrap_or(&Value::Null))
+        .filter_map(|v| u16::try_from(v.as_u64()?).ok())
+        .collect();
+    Some(NetworkRule {
+        host,
+        methods,
+        ports,
+        allow,
+    })
 }
 
 pub(crate) fn policy(raw: &Value, root: &Path, home: &Path, state: &Path) -> io::Result<Policy> {
