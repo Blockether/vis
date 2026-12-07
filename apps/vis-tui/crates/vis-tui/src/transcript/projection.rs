@@ -86,6 +86,7 @@ pub(super) fn iteration(entry: &IterationEntry) -> Value {
         "errors": errors, "provider_fallbacks": entry.provider_fallbacks,
         "progress": entry.progress.as_ref().map(|p| &p.data),
         "user_input": entry.user_input, "attachments": entry.attachments,
+        "run": entry.run,
     })
 }
 

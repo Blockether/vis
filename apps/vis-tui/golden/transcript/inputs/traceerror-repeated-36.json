@@ -2,115 +2,204 @@
   "id": "traceerror-repeated",
   "iterations": [
     {
-      "error":
-      {
-        "data":
-        {
+      "error": {
+        "data": {
           "type": "svar.core/stream-truncated"
         },
         "message": "Stream ended before terminal marker."
+      },
+      "run": {
+        "head": 1,
+        "kind": "error",
+        "error": {
+          "data": {
+            "type": "svar.core/stream-truncated"
+          },
+          "message": "Stream ended before terminal marker."
+        }
       }
     },
     {
-      "error":
-      {
-        "data":
-        {
+      "error": {
+        "data": {
           "type": "svar.core/stream-truncated"
         },
         "message": "Stream ended before terminal marker."
+      },
+      "run": {
+        "head": 1,
+        "kind": "error",
+        "error": {
+          "data": {
+            "type": "svar.core/stream-truncated"
+          },
+          "message": "Stream ended before terminal marker."
+        }
       }
     },
     {
-      "error":
-      {
-        "data":
-        {
+      "error": {
+        "data": {
           "type": "svar.core/stream-truncated"
         },
         "message": "Stream ended before terminal marker."
+      },
+      "run": {
+        "head": 1,
+        "kind": "error",
+        "error": {
+          "data": {
+            "type": "svar.core/stream-truncated"
+          },
+          "message": "Stream ended before terminal marker."
+        }
       }
     },
     {
-      "error":
-      {
-        "data":
-        {
+      "error": {
+        "data": {
           "type": "svar.core/stream-truncated"
         },
         "message": "Stream ended before terminal marker."
+      },
+      "run": {
+        "head": 1,
+        "kind": "error",
+        "error": {
+          "data": {
+            "type": "svar.core/stream-truncated"
+          },
+          "message": "Stream ended before terminal marker."
+        }
       }
     },
     {
-      "error":
-      {
-        "data":
-        {
+      "error": {
+        "data": {
           "type": "svar.core/stream-truncated"
         },
         "message": "Stream ended before terminal marker."
+      },
+      "run": {
+        "head": 1,
+        "kind": "error",
+        "error": {
+          "data": {
+            "type": "svar.core/stream-truncated"
+          },
+          "message": "Stream ended before terminal marker."
+        }
       }
     },
     {
-      "error":
-      {
-        "data":
-        {
+      "error": {
+        "data": {
           "type": "svar.core/stream-truncated"
         },
         "message": "Stream ended before terminal marker."
+      },
+      "run": {
+        "head": 1,
+        "kind": "error",
+        "error": {
+          "data": {
+            "type": "svar.core/stream-truncated"
+          },
+          "message": "Stream ended before terminal marker."
+        }
       }
     },
     {
-      "error":
-      {
-        "data":
-        {
+      "error": {
+        "data": {
           "type": "svar.core/stream-truncated"
         },
         "message": "Stream ended before terminal marker."
+      },
+      "run": {
+        "head": 1,
+        "kind": "error",
+        "error": {
+          "data": {
+            "type": "svar.core/stream-truncated"
+          },
+          "message": "Stream ended before terminal marker."
+        }
       }
     },
     {
-      "error":
-      {
-        "data":
-        {
+      "error": {
+        "data": {
           "type": "svar.core/stream-truncated"
         },
         "message": "Stream ended before terminal marker."
+      },
+      "run": {
+        "head": 1,
+        "kind": "error",
+        "error": {
+          "data": {
+            "type": "svar.core/stream-truncated"
+          },
+          "message": "Stream ended before terminal marker."
+        }
       }
     },
     {
-      "error":
-      {
-        "data":
-        {
+      "error": {
+        "data": {
           "type": "svar.core/stream-truncated"
         },
         "message": "Stream ended before terminal marker."
+      },
+      "run": {
+        "head": 1,
+        "kind": "error",
+        "error": {
+          "data": {
+            "type": "svar.core/stream-truncated"
+          },
+          "message": "Stream ended before terminal marker."
+        }
       }
     },
     {
-      "error":
-      {
-        "data":
-        {
+      "error": {
+        "data": {
           "type": "svar.core/stream-truncated"
         },
         "message": "Stream ended before terminal marker."
+      },
+      "run": {
+        "head": 1,
+        "kind": "error",
+        "error": {
+          "data": {
+            "type": "svar.core/stream-truncated"
+          },
+          "message": "Stream ended before terminal marker."
+        }
       }
     },
     {
-      "error":
-      {
-        "data":
-        {
+      "error": {
+        "data": {
           "type": "svar.core/stream-truncated"
         },
         "message": "Stream ended before terminal marker."
+      },
+      "run": {
+        "head": 1,
+        "kind": "error",
+        "error": {
+          "data": {
+            "type": "svar.core/stream-truncated"
+          },
+          "message": "Stream ended before terminal marker."
+        }
       }
-    }],
+    }
+  ],
   "role": "assistant",
   "text": "",
   "width": 36

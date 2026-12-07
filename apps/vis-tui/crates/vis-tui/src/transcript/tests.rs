@@ -858,12 +858,13 @@ fn steps_between_two_notes_share_one_digest() {
     };
     let raw = |n: u64| json!({"code": format!("x = {n}"), "duration_ms": 5});
     let mut bubble = Bubble::assistant("runs", "Done.");
+    let run = |head: u64| json!({"head": head, "kind": "steps"});
     bubble.iterations = vec![
-        json!({"assistant_prose": "First note.", "forms": [observe(1)]}),
-        json!({"forms": [raw(2)]}),
-        json!({"forms": [observe(3), observe(4)]}),
-        json!({"assistant_prose": "Second note.", "forms": [raw(5)]}),
-        json!({"forms": [raw(6)]}),
+        json!({"assistant_prose": "First note.", "forms": [observe(1)], "run": run(1)}),
+        json!({"forms": [raw(2)], "run": run(1)}),
+        json!({"forms": [observe(3), observe(4)], "run": run(1)}),
+        json!({"assistant_prose": "Second note.", "forms": [raw(5)], "run": run(4)}),
+        json!({"forms": [raw(6)], "run": run(4)}),
     ];
     let lines: Vec<String> = bubble::layout(&bubble, 80, &Disclosure::default(), false, false)
         .iter()
@@ -886,6 +887,63 @@ fn steps_between_two_notes_share_one_digest() {
     let (first, second) = open.split_once("Second note.").unwrap();
     assert_eq!(first.matches("CODE").count(), 4);
     assert_eq!(second.matches("CODE").count(), 0);
+}
+
+// The gateway owns the runs (`contract/fixtures/trace-runs.json`). The client paints one
+// digest or one error card per run and has no rule of its own.
+#[test]
+fn the_contract_runs_give_one_digest_or_error_card_per_run() {
+    let fixture = gallery_fixture("trace-runs");
+    let paint = |name: &str| {
+        let case = fixture["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|case| case["name"] == name)
+            .unwrap();
+        let mut bubble = Bubble::assistant("runs", "Done.");
+        bubble.iterations = case["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip(case["runs"].as_array().unwrap())
+            .map(|(step, run)| {
+                let mut step = step.clone();
+                step["run"] = run.clone();
+                step
+            })
+            .collect();
+        bubble::layout(&bubble, 80, &Disclosure::default(), false, false)
+            .iter()
+            .map(Row::text)
+            .collect::<Vec<_>>()
+    };
+    let digests = |lines: &[String]| {
+        lines
+            .iter()
+            .filter(|line| line.trim_start().starts_with('▸'))
+            .count()
+    };
+    let notes = paint("a note opens a run and later steps join it");
+    assert_eq!(digests(&notes), 2, "{notes:#?}");
+    let repeated = paint("repeated isolated errors are one error run");
+    assert!(
+        repeated
+            .iter()
+            .any(|line| line.contains("ERROR x 3: Stream ended"))
+    );
+    assert_eq!(digests(&repeated), 0);
+    let separate =
+        paint("different isolated errors are separate runs and the next step opens a run");
+    assert!(!separate.iter().any(|line| line.contains("ERROR x")));
+    assert_eq!(
+        separate
+            .iter()
+            .filter(|line| line.contains("Execution failed during the next step."))
+            .count(),
+        2
+    );
+    assert_eq!(digests(&separate), 1);
 }
 
 // User report: a queued message sent with Send now reached the running turn, but the

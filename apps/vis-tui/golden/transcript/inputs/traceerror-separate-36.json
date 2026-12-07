@@ -2,27 +2,48 @@
   "id": "traceerror-separate",
   "iterations": [
     {
-      "error":
-      {
+      "error": {
         "message": "Execution failed during the next step."
+      },
+      "run": {
+        "head": 1,
+        "kind": "error",
+        "error": {
+          "message": "Execution failed during the next step."
+        }
       }
     },
     {
-      "error":
-      {
-        "data":
-        {
+      "error": {
+        "data": {
           "type": "svar.core/stream-truncated"
         },
         "message": "Stream ended before terminal marker."
+      },
+      "run": {
+        "head": 2,
+        "kind": "error",
+        "error": {
+          "data": {
+            "type": "svar.core/stream-truncated"
+          },
+          "message": "Stream ended before terminal marker."
+        }
       }
     },
     {
-      "error":
-      {
+      "error": {
         "message": "Execution failed during the next step."
+      },
+      "run": {
+        "head": 3,
+        "kind": "error",
+        "error": {
+          "message": "Execution failed during the next step."
+        }
       }
-    }],
+    }
+  ],
   "role": "assistant",
   "text": "The final step succeeded.",
   "width": 36

@@ -453,44 +453,49 @@ fn assistant_body(
     }
 }
 
-/// The steps between two notes are one run with one digest. A note, a message sent into the
-/// turn, or a partial step opens a run; the other steps join the open run. An isolated error
-/// closes it. Mirrors Companion (`buildSegments`) and `transcript-export/step-segments`.
+/// The gateway puts the steps into runs (`run: {head, kind}` on each step). Adjacent steps
+/// with the same head are one run with one digest. A run of kind `error` is one error card,
+/// with a count when the error repeats. A step without `run` is a run of its own.
 fn trace_rows(rows: &mut Vec<Row>, bubble: &Bubble, cols: usize, folds: &Disclosure) {
-    if bubble.show_iterations {
-        let mut run: Vec<(usize, &Value)> = Vec::new();
-        let mut steps = bubble.iterations.iter().enumerate().peekable();
-        while let Some((index, step)) = steps.next() {
-            if let Some(error) = isolated_error(step) {
-                let mut count = 1;
-                while steps
-                    .peek()
-                    .and_then(|(_, step)| isolated_error(step))
-                    .is_some_and(|next| error_signature(next) == error_signature(error))
-                {
-                    steps.next();
-                    count += 1;
-                }
-                iteration(rows, bubble, &run, cols, folds);
-                run.clear();
-                trace_error(rows, error, count, cols);
-            } else {
-                if opens_run(step) && !run.is_empty() {
-                    iteration(rows, bubble, &run, cols, folds);
-                    run.clear();
-                }
-                run.push((index, step));
+    if !bubble.show_iterations {
+        return;
+    }
+    let mut steps = bubble.iterations.iter().enumerate().peekable();
+    while let Some((index, step)) = steps.next() {
+        let head = run_head(step, index);
+        let mut run = vec![(index, step)];
+        while let Some(&(next, step)) = steps.peek() {
+            if run_head(step, next) != head {
+                break;
             }
+            run.push((next, step));
+            steps.next();
         }
-        iteration(rows, bubble, &run, cols, folds);
+        let error = Some(&step["run"]["error"])
+            .filter(|error| error.is_object())
+            .or_else(|| step_error(step));
+        match (step["run"]["kind"].as_str(), error) {
+            (Some("error"), Some(error)) => trace_error(rows, error, run.len(), cols),
+            _ => iteration(rows, bubble, &run, cols, folds),
+        }
     }
 }
 
-/// Whether a step starts a new run: it has a note, a message sent into the turn, or no full data.
-fn opens_run(step: &Value) -> bool {
-    nonblank(text(step, "assistant_prose")).is_some()
-        || !list(step, "user_input").is_empty()
-        || step["partial"].as_bool() == Some(true)
+/// The position of the step that opens the run of `step`. A step without `run` is alone.
+fn run_head(step: &Value, index: usize) -> u64 {
+    step["run"]["head"]
+        .as_u64()
+        .unwrap_or(u64::MAX - index as u64)
+}
+
+/// The error that an error run shows.
+fn step_error(step: &Value) -> Option<&Value> {
+    list(step, "errors").first().or_else(|| {
+        list(step, "forms")
+            .iter()
+            .map(|f| &f["error"])
+            .find(|e| !e.is_null())
+    })
 }
 
 pub(super) fn copy_trace(bubble: &Bubble, cols: usize) -> String {
@@ -535,37 +540,6 @@ pub(super) fn copy_trace(bubble: &Bubble, cols: usize) -> String {
         lines.push(String::new());
     }
     lines.join("\n")
-}
-
-fn isolated_error(step: &Value) -> Option<&Value> {
-    if nonblank(text(step, "thinking")).is_some()
-        || nonblank(text(step, "assistant_prose")).is_some()
-        || !list(step, "attachments").is_empty()
-    {
-        return None;
-    }
-    let errors = list(step, "errors");
-    match list(step, "forms") {
-        [] => errors.first(),
-        [form]
-            if source(form).is_empty()
-                && nonblank(text(form, "stdout")).is_none()
-                && form["activity"].is_null()
-                && form["error"].is_object()
-                && (form["result_kind"] == "error" || errors.first() == Some(&form["error"])) =>
-        {
-            errors.first().or(Some(&form["error"]))
-        }
-        _ => None,
-    }
-}
-
-fn error_signature(error: &Value) -> [&Value; 3] {
-    [
-        &error["type"],
-        &error["message"],
-        &error["data"]["raw_data"],
-    ]
 }
 
 fn trace_error(rows: &mut Vec<Row>, error: &Value, repeat: usize, cols: usize) {

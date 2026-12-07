@@ -132,6 +132,8 @@ pub struct IterationEntry {
     pub provider_fallbacks: Vec<Value>,
     pub progress: Option<Progress>,
     pub done: bool,
+    /// The run of the step, from the gateway: `{"head": <position>, "kind": "steps" | "error"}`.
+    pub run: Option<Value>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -403,6 +405,7 @@ pub fn resume_entry(row: &Value, produced_answer: bool) -> IterationEntry {
         attachments: array(&row["attachments"]),
         user_input: user_input(&row["user_input"]),
         provider_fallbacks: array(&row["llm_routing_trace"]),
+        run: present(&row["run"]),
         ..IterationEntry::default()
     };
     entry.derive(None);
@@ -470,6 +473,13 @@ impl Trace {
         live.entry.position = position;
         live.apply(chunk);
     }
+
+    /// Keep the run that the gateway gave to the live step.
+    pub fn set_run(&mut self, position: usize, run: Value) {
+        let live = self.entries.entry(position).or_default();
+        live.entry.position = position;
+        live.entry.run = Some(run);
+    }
 }
 
 fn merge_repaired(current: &mut IterationEntry, saved: &IterationEntry) {
@@ -503,6 +513,10 @@ fn merge_repaired(current: &mut IterationEntry, saved: &IterationEntry) {
     }
     if current.user_input.is_empty() {
         current.user_input.clone_from(&saved.user_input);
+    }
+    // The saved run comes from the complete step.
+    if saved.run.is_some() {
+        current.run.clone_from(&saved.run);
     }
     if current.attachments.is_empty() {
         current.attachments.clone_from(&saved.attachments);

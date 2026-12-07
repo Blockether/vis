@@ -230,6 +230,9 @@ fn action(raw: &Value, now_ms: u64) -> EventAction {
         }),
         _ => {
             let mut metadata = json!({"turn_id":raw["turn_id"],"position":raw["position"],"created_at":raw["created_at"]});
+            if raw["run"].is_object() {
+                metadata["run"] = raw["run"].clone();
+            }
             // Avoid cloning the complete payload a second time for each text receipt.
             if let Some(delta) = delta(kind, raw, now_ms) {
                 let position = raw["iteration"]

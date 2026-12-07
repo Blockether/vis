@@ -1192,6 +1192,9 @@ impl SessionState {
                             self.text = TextBlocks::default();
                             self.open_step = position;
                         }
+                        if metadata["run"].is_object() {
+                            active.trace.set_run(position, metadata["run"].clone());
+                        }
                         if let Some(chunk) = self.text.apply(delta) {
                             let finished = matches!(
                                 chunk,
