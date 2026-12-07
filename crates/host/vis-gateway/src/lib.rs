@@ -422,9 +422,13 @@ impl vis_cli::Local for NativeLocal {
 }
 
 fn gateway_runtime() -> std::io::Result<tokio::runtime::Runtime> {
+    // Periodic file scans can keep the extra blocking threads alive.
+    runtime(std::time::Duration::from_secs(1))
+}
+
+fn runtime(keep_alive: std::time::Duration) -> io::Result<tokio::runtime::Runtime> {
     tokio::runtime::Builder::new_current_thread()
-        // Periodic file scans can keep the extra blocking threads alive.
-        .thread_keep_alive(std::time::Duration::from_secs(1))
+        .thread_keep_alive(keep_alive)
         .enable_all()
         .build()
 }
@@ -432,11 +436,11 @@ fn gateway_runtime() -> std::io::Result<tokio::runtime::Runtime> {
 #[cfg(test)]
 #[test]
 fn gateway_reclaims_an_idle_blocking_thread() {
-    let rt = gateway_runtime().unwrap();
+    let rt = runtime(std::time::Duration::from_millis(50)).unwrap();
     rt.block_on(async {
         let worker = || std::thread::current().id();
         let first = tokio::task::spawn_blocking(worker).await.unwrap();
-        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         let next = tokio::task::spawn_blocking(worker).await.unwrap();
         assert_ne!(first, next, "The gateway still holds the idle thread.");
     });

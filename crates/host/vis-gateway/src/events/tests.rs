@@ -351,7 +351,8 @@ async fn usage_keeps_one_row_per_deleted_session() {
     use vis_store::FinishTurn;
     let (native, _, _home) = setup().await;
     let finish = FinishTurn::default();
-    for i in 0..841 {
+    // More sessions than an attach stream can hold (32).
+    for i in 0..41 {
         let sid = format!("00000000-0000-4000-8000-{i:012x}");
         for _ in 0..4 {
             native.record_turn(&sid, &finish);
@@ -360,10 +361,10 @@ async fn usage_keeps_one_row_per_deleted_session() {
     }
     let metrics = native.metrics();
     let rows = metrics["per_session"].as_object().unwrap();
-    assert_eq!(metrics["turns_total"], 3364);
+    assert_eq!(metrics["turns_total"], 164);
     assert_eq!(metrics["sessions_tracked"], 0);
-    assert_eq!(rows.len(), 841);
-    assert_eq!(rows.keys().map(String::len).sum::<usize>(), 30_276);
+    assert_eq!(rows.len(), 41);
+    assert_eq!(rows.keys().map(String::len).sum::<usize>(), 41 * 36);
     assert!(rows.values().all(|row| row["turns"] == 4));
 }
 

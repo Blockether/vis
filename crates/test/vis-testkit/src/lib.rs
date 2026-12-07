@@ -2,6 +2,8 @@
 
 use jsonschema::{Draft, Retrieve, Uri};
 use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::{error::Error, fs, path::Path};
 
 const CONTRACT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../contract");
@@ -55,18 +57,39 @@ pub fn validate_root_schema(file: &str, value: &Value) -> Result<(), String> {
 fn validate_reference(file: &str, fragment: &str, value: &Value) -> Result<(), String> {
     let file = file_name(file).ok_or_else(|| format!("Invalid schema file name {file:?}"))?;
     let reference = format!("{SCHEMA_BASE}{file}{fragment}");
-    let validator = jsonschema::options()
-        .with_draft(Draft::Draft202012)
-        .with_retriever(LocalSchemas)
-        .build(&json!({"$ref": reference}))
-        .map_err(|e| format!("Cannot load {reference}: {e}"))?;
-    validator.validate(value).map_err(|e| {
+    validator(&reference)?.validate(value).map_err(|e| {
         format!(
             "{reference} at {}: does not satisfy {}",
             e.instance_path(),
             e.schema_path()
         )
     })
+}
+
+/// Compiled validators by reference. A validator reads and compiles each schema
+/// file that it refers to, so a test that checks many values builds each one once.
+fn validator(reference: &str) -> Result<Arc<jsonschema::Validator>, String> {
+    static BUILT: OnceLock<Mutex<HashMap<String, Arc<jsonschema::Validator>>>> = OnceLock::new();
+    let built = BUILT.get_or_init(Mutex::default);
+    if let Some(validator) = built
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(reference)
+    {
+        return Ok(validator.clone());
+    }
+    let validator = Arc::new(
+        jsonschema::options()
+            .with_draft(Draft::Draft202012)
+            .with_retriever(LocalSchemas)
+            .build(&json!({"$ref": reference}))
+            .map_err(|e| format!("Cannot load {reference}: {e}"))?,
+    );
+    built
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(reference.to_owned(), validator.clone());
+    Ok(validator)
 }
 
 #[track_caller]
