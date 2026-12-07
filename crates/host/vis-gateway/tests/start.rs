@@ -877,6 +877,118 @@ fn check_settings(port: u16, home: &std::path::Path) {
 }
 
 #[test]
+fn session_create_and_open_start_no_git_process() {
+    use serde_json::{Value, json};
+    let mut test = TestHome {
+        root: std::env::temp_dir().join(format!(
+            "vis-gateway-nogit-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        )),
+        daemon: None,
+    };
+    let workspace = test.root.join("repo");
+    fs::create_dir_all(workspace.join(".git")).unwrap();
+    // A `git` on PATH that records each call and prints a clean status.
+    let shims = test.root.join("shims");
+    let calls = test.root.join("git-calls");
+    fs::create_dir_all(&shims).unwrap();
+    let git = shims.join("git");
+    fs::write(
+        &git,
+        format!(
+            "#!/bin/sh\necho \"$*\" >> '{}'\nprintf '# branch.oid abc\\0# branch.head main\\0'\n",
+            calls.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&git, fs::Permissions::from_mode(0o700)).unwrap();
+    let state = test.root.join("vis-home");
+    let manifest =
+        vis_testkit::load_fixture("runtime-package")["valid"]["Session role only"]["value"].clone();
+    let id = manifest["id"].as_str().unwrap();
+    let package = state
+        .join("runtimes")
+        .join(id)
+        .join(manifest["version"].as_str().unwrap());
+    let program = package.join(manifest["commands"]["session"][0].as_str().unwrap());
+    fs::create_dir_all(program.parent().unwrap()).unwrap();
+    fs::write(&program, "#!/bin/sh\nexit 1\n").unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(package.join("vis-runtime.json"), manifest.to_string()).unwrap();
+    fs::write(state.join("config.yml"), "providers:\n  - id: local\n    base_url: http://127.0.0.1:9/v1\n    api_style: openai-compatible-chat\n    models:\n      - name: test\n").unwrap();
+    let mut daemon = cli(&test.root)
+        .env("PATH", &shims)
+        .env("VIS_GATEWAY_RESOURCES", &test.root)
+        .args(["gateway", "start", "--host", "127.0.0.1", "--port", "0"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stdout = daemon.stdout.take().unwrap();
+    test.daemon = Some(daemon);
+    let mut line = String::new();
+    BufReader::new(stdout).read_line(&mut line).unwrap();
+    let port = line
+        .strip_prefix("vis-agent gateway listening on http://127.0.0.1:")
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    for _ in 0..100 {
+        let wire = exchange(
+            port,
+            b"GET /readyz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        );
+        if wire.starts_with("HTTP/1.1 200 ") {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    let created = send_json(
+        port,
+        "POST",
+        "/v1/sessions?include=resume",
+        json!({"root":workspace,"runtime_id":id}),
+        201,
+    );
+    vis_testkit::assert_schema("gateway", "session_created", &created);
+    assert!(created["resume"]["workspace"]["root"].is_string());
+    assert!(created["resume"]["workspace"].get("git").is_none());
+    let sid = created["id"].as_str().unwrap();
+    let opened = send_json(
+        port,
+        "GET",
+        &format!("/v1/sessions/{sid}?include=resume"),
+        Value::Null,
+        200,
+    );
+    assert!(opened["resume"]["workspace"].get("git").is_none());
+    send_json(
+        port,
+        "GET",
+        &format!("/v1/sessions/{sid}/context"),
+        Value::Null,
+        200,
+    );
+    thread::sleep(Duration::from_millis(200));
+    assert!(!calls.exists(), "{:?}", fs::read_to_string(&calls));
+    // The workspace route is the one place that reads Git. Two reads in a row
+    // share one Git status.
+    let path = format!("/v1/sessions/{sid}/workspace");
+    let first = send_json(port, "GET", &path, Value::Null, 200);
+    vis_testkit::assert_schema("gateway", "session_workspace", &first);
+    assert_eq!(first["workspace"]["git"]["branch"], "main");
+    send_json(port, "GET", &path, Value::Null, 200);
+    let calls = fs::read_to_string(&calls).unwrap();
+    let calls: Vec<_> = calls.lines().collect();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert!(calls[0].ends_with(" status --porcelain=v2 --branch -z"));
+}
+
+#[test]
 fn workspace_slash_is_local_and_does_not_follow_links_outside_the_root() {
     use serde_json::{Value, json};
     let mut test = TestHome {

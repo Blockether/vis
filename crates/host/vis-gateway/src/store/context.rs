@@ -39,17 +39,17 @@ pub(super) fn read(db: &db::SqliteStore, sid: &str) -> db::Result<Option<Facts>>
 }
 
 impl Facts {
-    pub(super) async fn project(self, sid: &str) -> Value {
+    pub(super) fn project(self, sid: &str) -> Value {
         let Self {
             page,
             served,
             scope,
             saved,
         } = self;
-        let vcs_kind = match &page.workspace {
-            Some(w) => Some(crate::host::workspace_git::vcs_kind(&w.root).await),
-            None => None,
-        };
+        let vcs_kind = page
+            .workspace
+            .as_ref()
+            .map(|w| crate::host::workspace_git::vcs_kind(&w.root));
         let home = std::env::var_os("HOME").map(PathBuf::from);
         let shown = page
             .workspace

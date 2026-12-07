@@ -1,9 +1,27 @@
 //! Read-only facts from Git's stable porcelain format.
+//!
+//! Only `GET /v1/sessions/:sid/workspace` runs Git. A session create or open
+//! never does. One result is kept per work tree for [`FRESH`], and one Git
+//! process at a time runs for each work tree.
 
 use serde_json::{Value, json};
-use std::{path::Path, time::Duration};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{Arc, LazyLock, Mutex, PoisonError},
+    time::{Duration, Instant},
+};
 
-async fn git(root: &str, args: &[&str]) -> Option<String> {
+/// How long one Git status stays valid for a work tree.
+const FRESH: Duration = Duration::from_secs(2);
+
+type Slot = Arc<tokio::sync::Mutex<Option<(Instant, Value)>>>;
+
+static CACHE: LazyLock<Mutex<HashMap<PathBuf, Slot>>> = LazyLock::new(Default::default);
+
+async fn git(root: &Path, args: &[&str]) -> Option<String> {
+    // The repository configuration decides about core.fsmonitor: a repository
+    // with a file system monitor gets a fast status, others a plain status.
     let output = tokio::time::timeout(
         Duration::from_secs(3),
         tokio::process::Command::new("git")
@@ -14,7 +32,6 @@ async fn git(root: &str, args: &[&str]) -> Option<String> {
             .kill_on_drop(true)
             .arg("-C")
             .arg(root)
-            .args(["-c", "core.fsmonitor=false"])
             .args(args)
             .output(),
     )
@@ -27,16 +44,17 @@ async fn git(root: &str, args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-async fn work_tree(root: &str) -> Option<String> {
-    git(root, &["rev-parse", "--show-toplevel"]).await
+/// The nearest folder at or above `root` that holds `.git`. It reads the file
+/// system only and starts no process.
+fn work_tree(root: &str) -> Option<&Path> {
+    Path::new(root)
+        .ancestors()
+        .find(|dir| dir.join(".git").exists())
 }
 
-pub(crate) async fn vcs_kind(root: &str) -> &'static str {
-    if Path::new(root)
-        .ancestors()
-        .any(|dir| dir.join(".git").exists())
-        && work_tree(root).await.is_some()
-    {
+/// `git` when the root is in a Git work tree, else `none`. It starts no process.
+pub(crate) fn vcs_kind(root: &str) -> &'static str {
+    if work_tree(root).is_some() {
         "git"
     } else {
         "none"
@@ -44,11 +62,28 @@ pub(crate) async fn vcs_kind(root: &str) -> &'static str {
 }
 
 pub(crate) async fn read(root: &str) -> Value {
-    let Some(top) = work_tree(root).await else {
+    let Some(top) = work_tree(root) else {
         return json!({"is_workspace":false});
     };
-    let top = top.trim_end_matches(['\r', '\n']);
-    let Some(repo) = Path::new(top).file_name().and_then(|name| name.to_str()) else {
+    let slot = CACHE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .entry(top.to_path_buf())
+        .or_default()
+        .clone();
+    let mut cached = slot.lock().await;
+    if let Some((at, value)) = cached.as_ref()
+        && at.elapsed() < FRESH
+    {
+        return value.clone();
+    }
+    let value = status(top).await;
+    *cached = Some((Instant::now(), value.clone()));
+    value
+}
+
+async fn status(top: &Path) -> Value {
+    let Some(repo) = top.file_name().and_then(|name| name.to_str()) else {
         return json!({"is_workspace":false});
     };
     let Some(status) = git(top, &["status", "--porcelain=v2", "--branch", "-z"]).await else {

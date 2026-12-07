@@ -1112,7 +1112,7 @@ impl Store for NativeStore {
         let facts = self.call(move |w| context::read(&w.db, &id));
         Box::pin(async move {
             match facts.await? {
-                Some(facts) => Ok(Some(facts.project(&sid).await)),
+                Some(facts) => Ok(Some(facts.project(&sid))),
                 None => Ok(None),
             }
         })

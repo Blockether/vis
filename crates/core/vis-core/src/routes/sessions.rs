@@ -79,10 +79,20 @@ pub(super) async fn lookup(g: &Gateway, id: &str) -> Result<Option<SessionFacts>
         .await?)
 }
 
+/// The stored workspace of a session. It has no Git facts, so that a session
+/// create or open does not wait for Git. Clients read Git facts from
+/// `GET /v1/sessions/:sid/workspace`.
+fn stored_workspace(w: Option<&Workspace>) -> Value {
+    w.map_or(
+        Value::Null,
+        |w| json!({"id":w.id, "root":w.root, "agent_name":"Vis", "label":w.label}),
+    )
+}
+
 async fn workspace(g: &Gateway, w: Option<&Workspace>) -> Result<Value, ApiError> {
-    let Some(w) = w else { return Ok(Value::Null) };
+    let mut value = stored_workspace(w);
+    let Some(w) = w else { return Ok(value) };
     let git = g.services().sessions.workspace_git(w.root.clone()).await?;
-    let mut value = json!({"id":w.id, "root":w.root, "agent_name":"Vis", "label":w.label});
     if git.is_object() {
         value["git"] = git;
     }
@@ -199,7 +209,7 @@ fn get<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Res
         let include = req.query_raw("include");
         let mut payload = soul(g, &s, include.as_deref());
         if include.as_deref() == Some("resume") {
-            payload["resume"]["workspace"] = workspace(g, s.workspace.as_ref()).await?;
+            payload["resume"]["workspace"] = stored_workspace(s.workspace.as_ref());
         }
         Ok(Response::json(200, &payload))
     })
@@ -439,7 +449,7 @@ fn create<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
             "workspace_id":s.workspace.as_ref().map(|w| &w.id),"group_id":session.group_id,"origin":session.origin});
         if req.query_raw("include").as_deref() == Some("resume") {
             let fresh = g.services().store.session_get(session.id.clone()).await?;
-            payload["resume"] = json!({"workspace":workspace(g, fresh.as_ref().and_then(|f| f.workspace.as_ref())).await?,"cursor":g.services().events.cursor(&session.id)});
+            payload["resume"] = json!({"workspace":stored_workspace(fresh.as_ref().and_then(|f| f.workspace.as_ref())),"cursor":g.services().events.cursor(&session.id)});
         }
         Ok(Response::json(201, &payload))
     })

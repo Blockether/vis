@@ -2602,3 +2602,27 @@ fn a_route_change_reads_the_session_model_again() {
     assert_eq!(model["provider"], "golden");
     assert_eq!(model["model"], "golden-chat");
 }
+
+#[test]
+fn an_opened_session_reads_git_facts_after_it_opens() {
+    let mut app = App::new(None);
+    let stored = json!({"id":"w","root":"/repo","agent_name":"Vis","label":null});
+    let update = app.reduce(Message::OpenedAt {
+        session: row("s"),
+        data: json!({"resume":{"cursor":0,"workspace":stored}}),
+    });
+    let read = SessionRequest::Workspace {
+        before: stored.clone(),
+    };
+    assert!(
+        update
+            .effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Session { request, .. } if request == &read))
+    );
+    assert_eq!(session(&app).workspace, stored);
+    let mut fresh = stored;
+    fresh["git"] = json!({"is_workspace":true,"repo":"repo","branch":"main"});
+    reply(&mut app, read, Ok(fresh.clone()), 1);
+    assert_eq!(session(&app).workspace, fresh);
+}

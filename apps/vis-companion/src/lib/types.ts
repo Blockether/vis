@@ -152,9 +152,10 @@ export interface SessionTeam {
   total: number;
 }
 
+/** The stored workspace only: no Git facts. Read them from `GET /v1/sessions/:sid/workspace`. */
 interface SessionResumeLocation {
   cursor: number;
-  workspace: { id: string; root: string; agent_name?: string; label?: string | null; git?: object } | null;
+  workspace: { id: string; root: string; agent_name?: string; label?: string | null } | null;
 }
 
 /** The creation receipt. Read the session route for liveness and other state. */

@@ -469,6 +469,15 @@ impl SessionState {
         }
         self.refresh_extensions(out);
         self.refresh_subagents(out);
+        // Create and open answer without Git facts. Read them after the first paint.
+        if self.workspace["root"].is_string() && !self.workspace["git"].is_object() {
+            self.send(
+                out,
+                SessionRequest::Workspace {
+                    before: self.workspace.clone(),
+                },
+            );
+        }
     }
 
     pub(crate) fn refresh_subagents(&mut self, out: &mut Update) {
