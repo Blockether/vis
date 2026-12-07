@@ -71,11 +71,26 @@ pub(crate) fn run(inputs: &Inputs<'_>) -> Vec<Message> {
         Ok(rt) => rt,
         Err(error) => return vec![threw("vis", &error)],
     };
-    tokio::task::LocalSet::new().block_on(&rt, run_async(inputs))
+    let local = tokio::task::LocalSet::new();
+    let config = local.block_on(&rt, read_config(inputs));
+    // A gateway GET drives its own runtime, so it must not run inside this one.
+    let gateway = Gateway {
+        providers: config
+            .as_ref()
+            .map(|config| checks::providers(&config.raw(), inputs.gateway)),
+        speech: checks::speech(inputs.gateway),
+    };
+    local.block_on(&rt, run_async(inputs, config, gateway))
 }
 
-async fn run_async(inputs: &Inputs<'_>) -> Vec<Message> {
-    let config = Config::read(
+/// The checks that read the running gateway, done before the runtime starts.
+struct Gateway {
+    providers: Option<Vec<Message>>,
+    speech: Vec<Message>,
+}
+
+async fn read_config(inputs: &Inputs<'_>) -> Option<Config> {
+    Config::read(
         Rc::new(NativeConfigFiles::default()),
         ConfigPaths {
             home: inputs.home.to_string_lossy().into_owned(),
@@ -84,7 +99,10 @@ async fn run_async(inputs: &Inputs<'_>) -> Vec<Message> {
         ConfigSources::default(),
     )
     .await
-    .ok();
+    .ok()
+}
+
+async fn run_async(inputs: &Inputs<'_>, config: Option<Config>, gateway: Gateway) -> Vec<Message> {
     let user = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| inputs.home.to_owned());
@@ -97,9 +115,9 @@ async fn run_async(inputs: &Inputs<'_>) -> Vec<Message> {
     if let Some(config) = &config {
         out.extend(checks::config(&crate::config::host_notices(config)));
         out.extend(checks::mounts(&config.raw(), inputs.root, &user));
-        out.extend(checks::providers(&config.raw(), inputs.gateway));
     }
-    out.extend(checks::speech(inputs.gateway));
+    out.extend(gateway.providers.into_iter().flatten());
+    out.extend(gateway.speech);
     out.extend(
         match inspect(inputs.home, inputs.root, config.as_ref()).await {
             Ok((loaded, failed)) => messages(&loaded, &failed),
@@ -307,6 +325,37 @@ pub(crate) fn format_output(messages: &[Message], ansi: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_gateway_read_runs_outside_the_doctor_runtime() {
+        let dir = std::env::temp_dir().join(format!("vis-doctor-{}", std::process::id()));
+        let (home, root) = (dir.join("home"), dir.join("root"));
+        for path in [&home, &root] {
+            std::fs::create_dir_all(path).unwrap();
+        }
+        // The CLI client drives its own runtime for each request.
+        let get = |_: &str| -> io::Result<Value> {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            Ok(rt.block_on(async { serde_json::json!({"status":"ready"}) }))
+        };
+        let db = home.join("vis.mdb").to_string_lossy().into_owned();
+        let rows = run(&Inputs {
+            home: &home,
+            db: &db,
+            root: &root,
+            days: None,
+            gateway: Some(&get),
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            rows.iter()
+                .any(|m| m.message == "Piper speech voice: ready in gateway"),
+            "{:?}",
+            rows.iter().map(|m| &m.message).collect::<Vec<_>>()
+        );
+    }
 
     #[test]
     fn each_extension_result_has_the_doctor_text() {
