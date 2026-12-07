@@ -2933,3 +2933,135 @@ async fn a_routing_trace_goes_to_the_log_files_and_the_trace_reads_it_back() {
     drop(store);
     worker.join().unwrap();
 }
+
+// The gateway owns the run of each step. The trace and the transcript carry it, so a
+// client never groups steps by a rule of its own.
+#[tokio::test]
+async fn the_trace_and_the_transcript_carry_the_run_of_each_step() {
+    use vis_engine::{
+        driver::{Record, Run},
+        transcript::{Step, text_message},
+    };
+    use vis_providers::canonical::Role;
+
+    let home = Shadow::new();
+    let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
+    assert_eq!(opened.await.unwrap(), Ok(()));
+    let store = Rc::new(store);
+    let g = Gateway::with_services(
+        Config::default(),
+        Ports {
+            clock: Rc::new(ManualClock::default()),
+            random: Rc::new(CountedIds::default()),
+            spawner: Rc::new(InlineSpawner),
+        },
+        Readiness::Ready,
+        Services {
+            store: store.clone(),
+            routing: Rc::new(TestRouting),
+            ..Default::default()
+        },
+    );
+    let created = call(
+        &g,
+        "POST",
+        "/v1/sessions",
+        json!({"root":home.0}),
+        201,
+        Some("session_created"),
+    )
+    .await;
+    let sid = created["id"].as_str().unwrap().to_owned();
+    let owner = sid.clone();
+    let (turn_id, run_id) = store
+        .call(move |w| {
+            let turn = w.db.turn_create(&db::NewTurn {
+                session_id: owner,
+                user_request: Some("Retry until it works".into()),
+                ..Default::default()
+            })?;
+            let state = w.db.turn_states(&turn)?.pop().unwrap().state_id;
+            Ok((turn, state))
+        })
+        .await
+        .unwrap();
+    let step = |position: u64, error: Option<&str>, prose: Option<&str>| Step {
+        position,
+        turn_position: Some(1),
+        result_delta: None,
+        duration_ms: None,
+        model_duration_ms: None,
+        no_output_text: None,
+        assistant: text_message(Role::Assistant, ""),
+        generated_images: vec![],
+        assistant_prose: prose.map(Into::into),
+        forms: vec![],
+        usage: None,
+        selected_route: None,
+        model_fallback: None,
+        routing_trace: vec![],
+        input: vec![],
+        follow_up: vec![],
+        answer: None,
+        presentation: None,
+        error: error.map(Into::into),
+    };
+    for record in [
+        step(1, Some("Provider timeout."), None),
+        step(2, Some("Provider timeout."), None),
+        step(3, None, None),
+        step(4, None, Some("It works now.")),
+        step(5, None, None),
+    ] {
+        let run = Run {
+            session_id: sid.clone(),
+            turn_id: turn_id.clone(),
+            run_id: run_id.clone(),
+        };
+        let (saved, _) = store
+            .turn_record(run, Record::Step(Box::new(record)), None, None, None)
+            .await
+            .unwrap();
+        assert!(saved);
+    }
+    let expected = json!([
+        {"head": 1, "kind": "error", "error": {"message": "The step failed."}},
+        {"head": 1, "kind": "error", "error": {"message": "The step failed."}},
+        {"head": 3, "kind": "steps"},
+        {"head": 4, "kind": "steps"},
+        {"head": 4, "kind": "steps"}
+    ]);
+    let runs = |steps: &Value| {
+        Value::Array(
+            steps
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|step| step["run"].clone())
+                .collect(),
+        )
+    };
+    let trace = call(
+        &g,
+        "GET",
+        &format!("/v1/sessions/{sid}/turns/{turn_id}/trace"),
+        Value::Null,
+        200,
+        Some("turn_trace"),
+    )
+    .await;
+    assert_eq!(runs(&trace["iterations"]), expected, "{trace}");
+    let transcript = call(
+        &g,
+        "GET",
+        &format!("/v1/sessions/{sid}/transcript"),
+        Value::Null,
+        200,
+        Some("transcript"),
+    )
+    .await;
+    assert_eq!(runs(&transcript["turns"][0]["iterations"]), expected);
+    drop(g);
+    drop(store);
+    worker.join().unwrap();
+}

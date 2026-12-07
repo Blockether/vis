@@ -1,0 +1,112 @@
+{
+  "description": "The gateway puts the steps of a turn into runs. Each step has run {head, kind}. A client puts adjacent steps with the same head together and has no rule of its own.",
+  "cases": [
+    {
+      "name": "a note opens a run and later steps join it",
+      "steps": [
+        {"position": 1, "thinking": "Look first.", "forms": [{"src": "ls()", "stdout": "a.txt"}]},
+        {"position": 2, "assistant_prose": "I read the files.", "forms": [{"src": "read('a.txt')", "stdout": "hello"}]},
+        {"position": 3, "thinking": "Edit it.", "forms": [{"src": "edit('a.txt')", "stdout": "ok"}]},
+        {"position": 4, "forms": [{"src": "show('a.txt')", "stdout": "hi"}]}
+      ],
+      "runs": [
+        {"head": 1, "kind": "steps"},
+        {"head": 2, "kind": "steps"},
+        {"head": 2, "kind": "steps"},
+        {"head": 2, "kind": "steps"}
+      ]
+    },
+    {
+      "name": "a message sent into the turn and a presentation open a run",
+      "steps": [
+        {"position": 1, "forms": [{"src": "ls()"}]},
+        {"position": 2, "user_input": [{"queued_turn_id": "q1", "request": "Also check b.txt"}], "forms": [{"src": "read('b.txt')"}]},
+        {"position": 3, "forms": [{"src": "read('c.txt')"}]},
+        {"position": 4, "presentation_content": [{"id": "p1", "type": "conversation", "text": "Both files are read."}]},
+        {"position": 5, "presentation_content": [{"id": "p2", "type": "silence"}], "forms": [{"src": "done()"}]}
+      ],
+      "runs": [
+        {"head": 1, "kind": "steps"},
+        {"head": 2, "kind": "steps"},
+        {"head": 2, "kind": "steps"},
+        {"head": 4, "kind": "steps"},
+        {"head": 4, "kind": "steps"}
+      ]
+    },
+    {
+      "name": "repeated isolated errors are one error run",
+      "steps": [
+        {"position": 1, "error": {"message": "Stream ended before terminal marker.", "data": {"type": "svar.core/stream-truncated"}}},
+        {"position": 2, "error": {"message": "Stream ended before terminal marker.", "data": {"type": "svar.core/stream-truncated"}}},
+        {"position": 3, "error": {"message": "Stream ended before terminal marker.", "data": {"type": "svar.core/stream-truncated"}}}
+      ],
+      "runs": [
+        {"head": 1, "kind": "error", "error": {"message": "Stream ended before terminal marker.", "data": {"type": "svar.core/stream-truncated"}}},
+        {"head": 1, "kind": "error", "error": {"message": "Stream ended before terminal marker.", "data": {"type": "svar.core/stream-truncated"}}},
+        {"head": 1, "kind": "error", "error": {"message": "Stream ended before terminal marker.", "data": {"type": "svar.core/stream-truncated"}}}
+      ]
+    },
+    {
+      "name": "different isolated errors are separate runs and the next step opens a run",
+      "steps": [
+        {"position": 1, "error": {"message": "Execution failed during the next step."}},
+        {"position": 2, "error": {"message": "Stream ended before terminal marker.", "data": {"type": "svar.core/stream-truncated"}}},
+        {"position": 3, "error": {"message": "Execution failed during the next step."}},
+        {"position": 4, "forms": [{"src": "ls()", "stdout": "a.txt"}]},
+        {"position": 5, "forms": [{"src": "cat('a.txt')", "stdout": "hello"}]}
+      ],
+      "runs": [
+        {"head": 1, "kind": "error", "error": {"message": "Execution failed during the next step."}},
+        {"head": 2, "kind": "error", "error": {"message": "Stream ended before terminal marker.", "data": {"type": "svar.core/stream-truncated"}}},
+        {"head": 3, "kind": "error", "error": {"message": "Execution failed during the next step."}},
+        {"head": 4, "kind": "steps"},
+        {"head": 4, "kind": "steps"}
+      ]
+    },
+    {
+      "name": "a saved failed step keeps only its status and is an isolated error",
+      "steps": [
+        {"position": 1, "status": "error", "code": "", "thinking": null},
+        {"position": 2, "status": "error", "code": "", "thinking": null},
+        {"position": 3, "status": "done", "code": "", "thinking": null},
+        {"position": 4, "status": "done", "assistant_prose": "It works now."}
+      ],
+      "runs": [
+        {"head": 1, "kind": "error", "error": {"message": "The step failed."}},
+        {"head": 1, "kind": "error", "error": {"message": "The step failed."}},
+        {"head": 3, "kind": "steps"},
+        {"head": 4, "kind": "steps"}
+      ]
+    },
+    {
+      "name": "an error with reasoning or code stays in the run",
+      "steps": [
+        {"position": 1, "assistant_prose": "Try the command.", "forms": [{"src": "run('x')", "error": "x failed"}]},
+        {"position": 2, "thinking": "Retry.", "error": {"message": "Provider timeout."}},
+        {"position": 3, "forms": [{"error": "Parse error."}]}
+      ],
+      "runs": [
+        {"head": 1, "kind": "steps"},
+        {"head": 1, "kind": "steps"},
+        {"head": 3, "kind": "error", "error": {"message": "Parse error."}}
+      ]
+    }
+  ],
+  "live": [
+    {
+      "name": "live events carry the run of their step",
+      "events": [
+        {"type": "content.block.delta", "payload": {"turn_id": "t1", "iteration": 1, "block_id": "t1:reasoning:1", "field": "text", "text": "Look."}, "run": {"head": 1, "kind": "steps"}},
+        {"type": "block.started", "payload": {"turn_id": "t1", "iteration": 1, "form_index": 0, "code": "ls()"}, "run": {"head": 1, "kind": "steps"}},
+        {"type": "iteration.completed", "payload": {"turn_id": "t1", "iteration": 1, "done": false, "thinking": "Look."}, "run": {"head": 1, "kind": "steps"}},
+        {"type": "block.started", "payload": {"turn_id": "t1", "iteration": 2, "form_index": 0, "code": "cat()"}, "run": {"head": 1, "kind": "steps"}},
+        {"type": "turn.input", "payload": {"turn_id": "t1", "iteration": 3, "messages": [{"queued_turn_id": "q1", "request": "Stop after this."}]}, "run": {"head": 3, "kind": "steps"}},
+        {"type": "content.block.delta", "payload": {"turn_id": "t1", "iteration": 4, "block_id": "t1:reasoning:4", "field": "text", "text": "Hm."}, "run": {"head": 3, "kind": "steps"}},
+        {"type": "content.block.delta", "payload": {"turn_id": "t1", "iteration": 4, "block_id": "t1:assistant-prose:4", "field": "markdown", "text": "Now the report."}, "run": {"head": 4, "kind": "steps"}},
+        {"type": "iteration.error", "payload": {"turn_id": "t1", "iteration": 5, "error": "Provider timeout.", "thinking": null}, "run": {"head": 5, "kind": "error", "error": {"message": "Provider timeout."}}},
+        {"type": "iteration.error", "payload": {"turn_id": "t1", "iteration": 6, "error": "Provider timeout.", "thinking": null}, "run": {"head": 5, "kind": "error", "error": {"message": "Provider timeout."}}},
+        {"type": "iteration.completed", "payload": {"turn_id": "t1", "iteration": 7, "done": true, "thinking": null}, "run": {"head": 7, "kind": "steps"}}
+      ]
+    }
+  ]
+}

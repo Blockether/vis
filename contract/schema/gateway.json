@@ -15647,8 +15647,38 @@
           "items": {
             "$ref": "#/$defs/transcript_form"
           }
+        },
+        "run": {
+          "$ref": "#/$defs/trace_run"
         }
       }
+    },
+    "trace_run": {
+      "type": "object",
+      "description": "The run of a step. The gateway puts the steps of a turn into runs (contract/fixtures/trace-runs.json). A client puts adjacent steps with the same head together. A step without run is a run of its own.",
+      "properties": {
+        "head": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Position of the step that opens the run."
+        },
+        "kind": {
+          "enum": [
+            "steps",
+            "error"
+          ],
+          "description": "error: the steps have only an error, of one type and message."
+        },
+        "error": {
+          "type": "object",
+          "description": "Only on kind error: the error that the run shows."
+        }
+      },
+      "required": [
+        "head",
+        "kind"
+      ],
+      "additionalProperties": false
     },
     "transcript": {
       "type": "object",
@@ -19926,6 +19956,9 @@
         },
         "activity": {
           "$ref": "activity.json#/$defs/projection"
+        },
+        "run": {
+          "$ref": "#/$defs/trace_run"
         }
       },
       "required": [
@@ -20004,6 +20037,9 @@
         },
         "is_repaired": {
           "type": "boolean"
+        },
+        "run": {
+          "$ref": "#/$defs/trace_run"
         }
       },
       "required": [
@@ -20081,6 +20117,9 @@
         },
         "is_repaired": {
           "type": "boolean"
+        },
+        "run": {
+          "$ref": "#/$defs/trace_run"
         }
       },
       "required": [
@@ -20171,6 +20210,9 @@
         "duration_ms": {
           "type": "integer",
           "minimum": 0
+        },
+        "run": {
+          "$ref": "#/$defs/trace_run"
         }
       },
       "required": [
@@ -20202,6 +20244,9 @@
         "iteration": {
           "type": "integer",
           "minimum": 0
+        },
+        "run": {
+          "$ref": "#/$defs/trace_run"
         }
       },
       "required": [
@@ -20246,6 +20291,9 @@
         "iteration": {
           "type": "integer",
           "minimum": 0
+        },
+        "run": {
+          "$ref": "#/$defs/trace_run"
         }
       },
       "required": [
@@ -20279,6 +20327,9 @@
         "iteration": {
           "type": "integer",
           "minimum": 0
+        },
+        "run": {
+          "$ref": "#/$defs/trace_run"
         }
       },
       "required": [
@@ -20355,6 +20406,9 @@
         },
         "presentation_content": {
           "$ref": "content.json#/$defs/content"
+        },
+        "run": {
+          "$ref": "#/$defs/trace_run"
         }
       },
       "required": [
@@ -20399,6 +20453,9 @@
         "iteration": {
           "type": "integer",
           "minimum": 0
+        },
+        "run": {
+          "$ref": "#/$defs/trace_run"
         }
       },
       "required": [
@@ -20738,6 +20795,9 @@
               "request"
             ]
           }
+        },
+        "run": {
+          "$ref": "#/$defs/trace_run"
         }
       },
       "required": [
@@ -20868,6 +20928,9 @@
             "stage",
             "since_ms"
           ]
+        },
+        "run": {
+          "$ref": "#/$defs/trace_run"
         }
       },
       "required": [

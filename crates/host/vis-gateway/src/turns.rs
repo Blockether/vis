@@ -178,6 +178,8 @@ struct Inner {
     factories: Rc<dyn Factories>,
     sessions: RefCell<HashMap<String, Rc<Mutex<Session>>>>,
     warmers: RefCell<HashMap<String, CacheWarmer>>,
+    /// The run of each live step, per session. The saved trace uses the same rule.
+    runs: RefCell<HashMap<String, vis_core::trace_run::Live>>,
     contexts: RefCell<HashMap<String, CouncilRun>>,
     suspended: RefCell<HashMap<String, String>>,
     gateway: RefCell<Weak<Gateway>>,
@@ -217,6 +219,7 @@ impl NativeTurns {
             factories,
             sessions: Default::default(),
             warmers: Default::default(),
+            runs: Default::default(),
             contexts: Default::default(),
             suspended: Default::default(),
             gateway: Default::default(),
@@ -260,7 +263,8 @@ impl NativeTurns {
         }
     }
 
-    async fn publish(&self, sid: &str, event: Event) -> Result<(), RunError> {
+    async fn publish(&self, sid: &str, mut event: Event) -> Result<(), RunError> {
+        self.stamp_run(sid, &mut event);
         let Value::Object(payload) = event.payload else {
             return Err(RunError::Events("Expected event fields.".into()));
         };
@@ -277,6 +281,16 @@ impl NativeTurns {
         };
         observed.map_err(|e| RunError::Events(format!("{e:?}")))?;
         Ok(())
+    }
+    /// Write the run of the event's step into the event. A client groups live steps by it.
+    fn stamp_run(&self, sid: &str, event: &mut Event) {
+        let mut runs = self.0.runs.borrow_mut();
+        let live = runs.entry(sid.into()).or_default();
+        if let Some(run) = live.observe(event.kind, &event.payload)
+            && let Some(fields) = event.payload.as_object_mut()
+        {
+            fields.insert("run".into(), run);
+        }
     }
     async fn effects(&self, sid: &str, effects: Vec<Event>) -> Result<(), ApiError> {
         for event in effects {

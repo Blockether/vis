@@ -73,10 +73,11 @@ pub(super) fn load(
                     fields["team_clock"] = json!(clock);
                 }
             }
-            let iterations = iter
+            let mut iterations: Vec<Value> = iter
                 .into_iter()
                 .map(|it| display_iteration(it, &mut step_attachments, &activity, &mut routing))
                 .collect();
+            vis_core::trace_run::assign(&mut iterations);
             Some(TranscriptTurn {
                 id,
                 fields,
@@ -138,7 +139,14 @@ pub(super) fn trace(
     )?;
     let activity = activity_pages(db, sid, trace.iterations.iter())?;
     let mut routing = routing_traces(logs, sid, trace.iterations.iter());
-    let mut answer = json!({"iterations":trace.iterations.into_iter().map(|it| display_iteration(it, &mut attachments, &activity, &mut routing)).collect::<Vec<_>>()});
+    let mut iterations: Vec<Value> = trace
+        .iterations
+        .into_iter()
+        .map(|it| display_iteration(it, &mut attachments, &activity, &mut routing))
+        .collect();
+    // A prefix starts at the first step, so its runs are the runs of the full trace.
+    vis_core::trace_run::assign(&mut iterations);
+    let mut answer = json!({ "iterations": iterations });
     if let Some(revision) = trace.prefix_revision {
         answer["prefix_revision"] = json!(revision);
     }
