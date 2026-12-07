@@ -29,8 +29,13 @@ const store = execFileSync(
   { cwd: repoRoot, encoding: 'utf8' },
 ).trim();
 if (store) {
-  for (const runtime of await readdir(store)) {
-    for (const version of await readdir(join(store, runtime))) {
+  // The store also holds files such as the claims lock. Use only the runtime folders.
+  const folders = async (dir) =>
+    (await readdir(dir, { withFileTypes: true }))
+      .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'))
+      .map((entry) => entry.name);
+  for (const runtime of await folders(store)) {
+    for (const version of await folders(join(store, runtime))) {
       await symlink(join(store, runtime, version), join(stagedPackages, `${runtime}-${version}`));
     }
   }
