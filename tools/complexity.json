@@ -26,8 +26,8 @@
   },
   "vis-core": {
     "files": 101,
-    "loc": 31071,
-    "branches": 6229
+    "loc": 31123,
+    "branches": 6239
   },
   "vis-engine": {
     "files": 23,
@@ -46,8 +46,8 @@
   },
   "vis-gateway": {
     "files": 149,
-    "loc": 46956,
-    "branches": 9091
+    "loc": 46982,
+    "branches": 9097
   },
   "vis-golden": {
     "files": 7,
@@ -56,13 +56,13 @@
   },
   "vis-guest": {
     "files": 12,
-    "loc": 2191,
+    "loc": 2204,
     "branches": 272
   },
   "vis-guest-native": {
     "files": 18,
-    "loc": 3888,
-    "branches": 833
+    "loc": 3894,
+    "branches": 834
   },
   "vis-inference-catalog": {
     "files": 1,
@@ -121,8 +121,8 @@
   },
   "vis-store-sqlite": {
     "files": 26,
-    "loc": 7690,
-    "branches": 1800
+    "loc": 7715,
+    "branches": 1808
   },
   "vis-testkit": {
     "files": 1,
