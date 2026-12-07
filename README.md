@@ -8,7 +8,6 @@
 <div align="center">
   <h2>
     <a href="https://github.com/Blockether/vis/releases/latest"><img src="https://img.shields.io/github/v/release/Blockether/vis?color=%23007ec6&label=release" alt="Latest release"></a>
-    <a href="https://pypi.org/project/vis-agent/"><img src="https://img.shields.io/pypi/v/vis-agent?color=%23007ec6&label=PyPI%20SDK" alt="Vis Python SDK version on PyPI"></a>
     <a href="https://github.com/Blockether/vis/blob/main/LICENSE">
       <img src="https://img.shields.io/badge/license-Apache%202.0-green" alt="License - Apache 2.0">
     </a>
@@ -100,8 +99,8 @@ bin/release <target>                      # build and pack both editions for one
 
 ## [Documentation](https://vis.blockether.com/)
 
-The source of the manual is in `resources/vis-docs/`. Use the
-[Python SDK guide](https://vis.blockether.com/python-sdk.html) to connect a script to Vis or embed an agent.
+The source of the manual is in `resources/vis-docs/`. The manual also tells how to connect a script
+to Vis with the SDK or embed an agent.
 
 ## [Benchmarks](https://blockether.github.io/curated-terminal-benchmark/)
 
