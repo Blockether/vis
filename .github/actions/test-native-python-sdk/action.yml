@@ -15,9 +15,10 @@ runs:
     # The earlier native suite can leave processes that slow these tests. Record them.
     - name: Record the load before the SDK tests
       shell: bash
+      # Diagnostics only: the options work with GNU and BSD ps, and a failure here is ignored.
       run: |
-        uptime
-        ps -eo pid,ppid,etimes,pcpu,rss,args --sort=-pcpu | head -25 | cut -c1-240
+        uptime || true
+        { ps -eo pid,ppid,etime,pcpu,rss,args | sort -k4 -nr | head -25 | cut -c1-240; } || true
     - name: Exercise native HTTP and stdio outside the checkout
       shell: bash
       run: |
