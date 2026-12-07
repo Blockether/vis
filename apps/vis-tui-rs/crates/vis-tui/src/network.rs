@@ -63,6 +63,14 @@ pub enum Feature {
         sessions: Vec<String>,
     },
     Settings(settings::Effect, Option<String>),
+    /// Wait for a browser or device sign-in that Settings started.
+    SettingsLogin {
+        target: settings::Target,
+        session: Option<String>,
+        owner: settings::Owner,
+        flow: serde_json::Value,
+        cancel: tokio::sync::watch::Receiver<bool>,
+    },
     Models(String),
     PickFiles {
         sid: String,
@@ -409,6 +417,34 @@ impl Feature {
                 settings::runtime::run(client, &vis_tui_wire::target::vis_home(), session, effect)
                     .await
                     .map_err(error),
+            ),
+            Self::SettingsLogin {
+                target,
+                session,
+                owner,
+                flow,
+                cancel,
+            } => FeatureReply::Settings(
+                settings::runtime::login(client, target, session, owner, flow, cancel, |url| {
+                    use crate::media::external_opener::{Host, open_commands};
+                    // Start the browser and do not wait: the sign-in waits for the user.
+                    for line in open_commands(Host::current(), url) {
+                        if let Some((program, args)) = line.split_first()
+                            && let Ok(mut child) = std::process::Command::new(program)
+                                .args(args)
+                                .stdin(std::process::Stdio::null())
+                                .stdout(std::process::Stdio::null())
+                                .stderr(std::process::Stdio::null())
+                                .spawn()
+                        {
+                            std::thread::spawn(move || child.wait());
+                            return Ok(());
+                        }
+                    }
+                    Err(std::io::Error::other("no browser"))
+                })
+                .await
+                .map_err(error),
             ),
             Self::PickFiles { sid, root } => {
                 let result = crate::shell::attachment_keys::load(client, &sid, root).await;

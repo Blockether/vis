@@ -32,7 +32,16 @@ pub fn rows(fleet: &Value) -> Vec<Row> {
     let implied = providers
         .iter()
         .find(|p| list(p, "models").iter().any(|m| !model_name(m).is_empty()));
-    let default = if providers
+    // The Rust gateway tags the rows and sends no top-level routes.
+    let flagged = |flag: &str| {
+        providers
+            .iter()
+            .find(|p| p[flag] == true)
+            .map(|p| text(p, "id"))
+    };
+    let default = if let Some(id) = flagged("is_default") {
+        id
+    } else if providers
         .iter()
         .any(|p| text(p, "id") == default && !list(p, "models").is_empty())
     {
@@ -40,7 +49,8 @@ pub fn rows(fleet: &Value) -> Vec<Row> {
     } else {
         implied.map_or(default, |p| text(p, "id"))
     };
-    let scoped_fallback = text(fleet, "fallback_provider");
+    let scoped_fallback =
+        flagged("is_fallback").unwrap_or_else(|| text(fleet, "fallback_provider"));
     providers
         .iter()
         .map(|p| {
@@ -57,10 +67,13 @@ pub fn rows(fleet: &Value) -> Vec<Row> {
                 }
             };
             if id == default {
+                let own = text(p, "default_model");
                 let chosen = text(fleet, "default_model");
                 parts.push(tagged(
                     "default",
-                    if chosen.is_empty() || text(fleet, "default_provider") != id {
+                    if !own.is_empty() {
+                        own
+                    } else if chosen.is_empty() || text(fleet, "default_provider") != id {
                         first
                     } else {
                         chosen
@@ -68,7 +81,15 @@ pub fn rows(fleet: &Value) -> Vec<Row> {
                 ));
             }
             if id == scoped_fallback {
-                parts.push(tagged("fallback", text(fleet, "fallback_model")));
+                let own = text(p, "fallback_model");
+                parts.push(tagged(
+                    "fallback",
+                    if own.is_empty() {
+                        text(fleet, "fallback_model")
+                    } else {
+                        own
+                    },
+                ));
             }
             parts.push(verdict(p["auth_kind"] == "none", status).into());
             if !first.is_empty() {
@@ -76,6 +97,7 @@ pub fn rows(fleet: &Value) -> Vec<Row> {
             }
             row.description = parts.join(" · ");
             row.data = p.clone();
+            let resets = p["limits"]["dynamic"]["reset_credits"]["available_count"].as_u64();
             if let Some(data) = row.data.as_object_mut() {
                 // Only keep the inventory fields the UI uses.
                 data.retain(|name, _| {
@@ -84,11 +106,36 @@ pub fn rows(fleet: &Value) -> Vec<Row> {
                         "id" | "label"
                             | "display_name"
                             | "models"
+                            | "model_details"
                             | "auth_kind"
                             | "is_managed"
                             | "status"
+                            | "default_model"
+                            | "fallback_model"
+                            | "reasoning_level"
+                            | "reasoning_effort"
                     )
                 });
+            }
+            if row.data.is_object() {
+                // The commands use the same routes that the description shows.
+                row.data["is_default"] = json!(id == default);
+                row.data["is_fallback"] = json!(id == scoped_fallback);
+                if id == default && text(&row.data, "default_model").is_empty() {
+                    let chosen = text(fleet, "default_model");
+                    let model = if chosen.is_empty() || text(fleet, "default_provider") != id {
+                        first
+                    } else {
+                        chosen
+                    };
+                    row.data["default_model"] = json!(model);
+                }
+                if id == scoped_fallback && text(&row.data, "fallback_model").is_empty() {
+                    row.data["fallback_model"] = json!(text(fleet, "fallback_model"));
+                }
+                if let Some(n) = resets {
+                    row.data["available_resets"] = json!(n);
+                }
             }
             row
         })

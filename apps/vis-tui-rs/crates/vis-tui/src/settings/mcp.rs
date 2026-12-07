@@ -134,6 +134,40 @@ pub fn actions(row: &Value) -> Vec<Action> {
     actions
 }
 
+/// The lines of the Details command. Rows have no secrets: the section drops them.
+pub fn details(row: &Value) -> Vec<String> {
+    use super::{
+        catalog::{text, value_text},
+        presets::list,
+    };
+    let mut lines = vec![format!("Status: {}", status(row))];
+    let transport = row["transport"].as_str().unwrap_or("stdio");
+    lines.push(format!("Transport: {transport}"));
+    if let Some(url) = row["url"].as_str() {
+        lines.push(format!("URL: {url}"));
+    } else {
+        let mut command = vec![text(row, "command").to_owned()];
+        command.extend(
+            list(row, "args")
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned),
+        );
+        let command = command.join(" ");
+        if !command.trim().is_empty() {
+            lines.push(format!("Command: {command}"));
+        }
+    }
+    let source = value_text(&row["source"]);
+    if !source.is_empty() {
+        lines.push(format!("Source: {source}"));
+    }
+    if let Some(error) = row["error"].as_str().filter(|s| !s.is_empty()) {
+        lines.push(format!("Error: {error}"));
+    }
+    lines
+}
+
 /// Split a typed command line with the reference form's quote rules. Backslashes are literal.
 pub fn tokenize(line: &str) -> Vec<String> {
     let mut out = Vec::new();

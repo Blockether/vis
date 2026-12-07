@@ -79,12 +79,117 @@ pub enum Editor {
     Provider {
         row: Row,
     },
-    Mcp {
-        row: Row,
-    },
     Action {
         button: Button,
     },
+    /// The commands of one provider row.
+    ProviderActions {
+        row: Row,
+        actions: Vec<provider::Action>,
+    },
+    /// The commands of one MCP server row.
+    McpActions {
+        row: Row,
+        actions: Vec<mcp::Action>,
+    },
+    /// Pick the model for the default or the fallback route of a provider.
+    Models {
+        row: Row,
+        role: Role,
+        models: Vec<String>,
+        current: Option<String>,
+    },
+    /// Pick the default thinking level of a provider. `None` uses the built-in default.
+    Thinking {
+        row: Row,
+        setting: String,
+        choices: Vec<String>,
+        current: Option<String>,
+    },
+    /// Ask before an effect that cannot be undone.
+    Confirm {
+        title: String,
+        body: String,
+        yes: String,
+        no: String,
+        effect: Box<Effect>,
+    },
+    /// Ask for an API key, or for the redirect URL of a browser sign-in.
+    AuthInput {
+        owner: Owner,
+        flow_id: String,
+        redirect: bool,
+        hint: String,
+    },
+    /// Show the sign-in instructions while the client waits for the gateway.
+    Login {
+        owner: Owner,
+        title: String,
+        flow: Value,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    Primary,
+    Fallback,
+}
+
+/// The owner of a sign-in. An MCP server is read in the scope of the settings target.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Owner {
+    Provider(String),
+    Mcp { name: String, target: Target },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Route {
+    Primary(String),
+    /// `None` clears the fallback.
+    Fallback(Option<String>),
+    /// `None` removes the default, so sessions use the built-in level.
+    Thinking {
+        setting: String,
+        value: Option<String>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ProviderOp {
+    Route(Route),
+    Remove,
+    /// Read the reset credits, then ask before one is used.
+    CheckReset,
+    Reset {
+        account: String,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum McpOp {
+    Start,
+    Kill,
+    Enable(bool),
+    Remove,
+}
+
+#[derive(Clone, PartialEq)]
+pub enum AuthOp {
+    Start,
+    /// A secret. Never print it.
+    Key {
+        flow_id: String,
+        key: String,
+    },
+    Redirect {
+        flow_id: String,
+        url: String,
+    },
+    /// Forget a sign-in that the user left.
+    Cancel {
+        flow_id: String,
+    },
+    Logout,
 }
 
 #[derive(Clone, PartialEq)]
@@ -110,6 +215,21 @@ pub enum Effect {
         value: Value,
     },
     OpenEditor(Box<Editor>),
+    Provider {
+        target: Target,
+        id: String,
+        op: ProviderOp,
+    },
+    Mcp {
+        target: Target,
+        name: String,
+        op: McpOp,
+    },
+    Auth {
+        target: Target,
+        owner: Owner,
+        op: AuthOp,
+    },
     Close,
 }
 
@@ -122,6 +242,9 @@ impl std::fmt::Debug for Effect {
             Self::ReloadExtensions { .. } => "ReloadExtensions",
             Self::SavePreference { .. } => "SavePreference",
             Self::OpenEditor(_) => "OpenEditor",
+            Self::Provider { .. } => "Provider",
+            Self::Mcp { .. } => "Mcp",
+            Self::Auth { .. } => "Auth",
             Self::Close => "Close",
         })
     }
@@ -187,6 +310,23 @@ pub enum SettingsMsg {
     Inherit {
         row: Box<Row>,
     },
+    /// A command picked from the provider commands.
+    ProviderVerb {
+        row: Box<Row>,
+        verb: provider::Verb,
+    },
+    /// A command picked from the MCP server commands.
+    McpVerb {
+        row: Box<Row>,
+        verb: mcp::Verb,
+    },
+    /// A model or a thinking level picked for a provider.
+    Route {
+        row: Box<Row>,
+        route: Route,
+    },
+    /// An effect that the user confirmed, or the answer to a sign-in question.
+    Run(Box<Effect>),
 }
 
 // Submitted text can be a password or key. Never print it through an App message.
@@ -761,10 +901,26 @@ fn editor(row: &Row, state: &SettingsState) -> Editor {
         };
     }
     if row.kind == Kind::Provider {
-        return Editor::Provider { row: row.clone() };
+        let data = &row.data;
+        return Editor::ProviderActions {
+            row: row.clone(),
+            actions: provider::actions(
+                data,
+                data["is_default"] == true,
+                data["is_fallback"] == true,
+                data["available_resets"].as_u64(),
+            ),
+        };
     }
     if row.kind == Kind::Mcp {
-        return Editor::Mcp { row: row.clone() };
+        return Editor::McpActions {
+            row: row.clone(),
+            // Edit needs the full server form. Use the companion or the config file for it.
+            actions: mcp::actions(&row.data)
+                .into_iter()
+                .filter(|a| a.id != mcp::Verb::Edit)
+                .collect(),
+        };
     }
     let data = &row.data;
     let configured = catalog::text(data, "editor");
@@ -825,6 +981,160 @@ fn editor(row: &Row, state: &SettingsState) -> Editor {
         initial,
         secret,
     }
+}
+
+fn message(title: impl Into<String>, body: impl Into<String>) -> Effect {
+    Effect::OpenEditor(Box::new(Editor::Message {
+        title: title.into(),
+        body: body.into(),
+    }))
+}
+
+fn provider_verb(state: &SettingsState, row: &Row, verb: provider::Verb) -> Effect {
+    use provider::Verb;
+    let data = &row.data;
+    let target = state.target.clone();
+    let op = |op| Effect::Provider {
+        target: state.target.clone(),
+        id: row.id.clone(),
+        op,
+    };
+    match verb {
+        Verb::Default | Verb::Fallback => {
+            let models: Vec<String> = presets::list(data, "models")
+                .iter()
+                .map(|m| provider::model_name(m).to_owned())
+                .filter(|m| !m.is_empty())
+                .collect();
+            if models.is_empty() {
+                return message(&row.label, "This provider has no chat model.");
+            }
+            let (role, flag, key) = if verb == Verb::Default {
+                (Role::Primary, "is_default", "default_model")
+            } else {
+                (Role::Fallback, "is_fallback", "fallback_model")
+            };
+            let current = (data[flag] == true)
+                .then(|| data[key].as_str().map(str::to_owned))
+                .flatten();
+            Effect::OpenEditor(Box::new(Editor::Models {
+                row: row.clone(),
+                role,
+                models,
+                current,
+            }))
+        }
+        Verb::ClearFallback => op(ProviderOp::Route(Route::Fallback(None))),
+        Verb::Thinking => {
+            let simplified = state
+                .rows
+                .iter()
+                .find(|r| r.id == "simplified_thinking_modes")
+                .is_none_or(|r| r.data["enabled"] != false && r.data["value"] != false);
+            let mut rungs: Vec<String> = Vec::new();
+            for model in presets::list(data, "model_details") {
+                for rung in presets::list(model, "reasoning_effort_options") {
+                    if let Some(rung) = rung.as_str()
+                        && !rungs.iter().any(|r| r == rung)
+                    {
+                        rungs.push(rung.to_owned());
+                    }
+                }
+            }
+            let (setting, choices) = if !simplified && !rungs.is_empty() {
+                ("reasoning_effort", rungs)
+            } else {
+                (
+                    "reasoning_level",
+                    ["quick", "balanced", "deep"].map(String::from).to_vec(),
+                )
+            };
+            Effect::OpenEditor(Box::new(Editor::Thinking {
+                row: row.clone(),
+                setting: setting.into(),
+                choices,
+                current: data[setting].as_str().map(str::to_owned),
+            }))
+        }
+        Verb::Authenticate => {
+            if data["is_managed"] == true && data["auth_kind"] != "oauth" {
+                return message(
+                    &row.label,
+                    format!(
+                        "{} is managed. Its credential is issued for you, so there is no key to enter or change here.",
+                        row.label
+                    ),
+                );
+            }
+            Effect::Auth {
+                target,
+                owner: Owner::Provider(row.id.clone()),
+                op: AuthOp::Start,
+            }
+        }
+        Verb::Status => Effect::OpenEditor(Box::new(Editor::Provider { row: row.clone() })),
+        Verb::ResetLimits => op(ProviderOp::CheckReset),
+        Verb::Remove => Effect::OpenEditor(Box::new(Editor::Confirm {
+            title: format!("Remove {}?", row.label),
+            body: format!(
+                "This signs out of {} on the gateway machine and removes its entry there. Every device paired with the gateway loses the provider.",
+                row.label
+            ),
+            yes: "Yes, remove".into(),
+            no: "Keep it".into(),
+            effect: Box::new(op(ProviderOp::Remove)),
+        })),
+    }
+}
+
+fn mcp_verb(state: &SettingsState, row: &Row, verb: mcp::Verb) -> Option<Effect> {
+    use mcp::Verb;
+    let op = |op| Effect::Mcp {
+        target: state.target.clone(),
+        name: row.id.clone(),
+        op,
+    };
+    let auth = |op| Effect::Auth {
+        target: state.target.clone(),
+        owner: Owner::Mcp {
+            name: row.id.clone(),
+            target: state.target.clone(),
+        },
+        op,
+    };
+    Some(match verb {
+        Verb::Start => op(McpOp::Start),
+        Verb::Kill => op(McpOp::Kill),
+        Verb::Enable => op(McpOp::Enable(true)),
+        Verb::Disable => op(McpOp::Enable(false)),
+        Verb::Remove => {
+            let inherit = row.data["is_scoped"] == true;
+            Effect::OpenEditor(Box::new(Editor::Confirm {
+                title: if inherit {
+                    format!("Use the inherited {}?", row.label)
+                } else {
+                    format!("Remove {}?", row.label)
+                },
+                body: if inherit {
+                    "This removes the override of this scope.".into()
+                } else {
+                    "This removes the server from the gateway configuration.".into()
+                },
+                yes: if inherit {
+                    "Use inherited"
+                } else {
+                    "Yes, remove"
+                }
+                .into(),
+                no: "Keep it".into(),
+                effect: Box::new(op(McpOp::Remove)),
+            }))
+        }
+        Verb::Auth => auth(AuthOp::Start),
+        Verb::Logout => auth(AuthOp::Logout),
+        Verb::Details => message(&row.label, mcp::details(&row.data).join("\n")),
+        Verb::Edit => return None,
+    })
 }
 
 fn action(state: &mut SettingsState, row: &Row) -> Effect {
@@ -1214,6 +1524,14 @@ pub fn update(state: &mut SettingsState, msg: SettingsMsg) -> Vec<Effect> {
                 secret: row.data["editor"] == "secret",
             })
         }
+        SettingsMsg::ProviderVerb { row, verb } => Some(provider_verb(state, &row, verb)),
+        SettingsMsg::McpVerb { row, verb } => mcp_verb(state, &row, verb),
+        SettingsMsg::Route { row, route } => Some(Effect::Provider {
+            target: state.target.clone(),
+            id: row.id,
+            op: ProviderOp::Route(route),
+        }),
+        SettingsMsg::Run(effect) => Some(*effect),
         msg => update_key(state, msg),
     };
     state.normalize();
