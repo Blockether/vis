@@ -95,7 +95,7 @@ impl WorkerLaunch {
             .join(id);
         fs::DirBuilder::new().mode(0o700).create(&path)?;
         let files = Scratch(path);
-        let path = Launch::path(&access, &files.0, &mut policy)?;
+        let path = Launch::path(access.approved_programs(), &files.0, &mut policy)?;
         let (proxy, egress) = if access.direct {
             (None, Egress::Open)
         } else {
@@ -139,8 +139,10 @@ impl WorkerLaunch {
         let launcher = Arc::new(Launch {
             jail,
             access: Some(access.clone()),
+            programs: BTreeMap::new(),
             proxy: proxy.clone(),
-            path,
+            path: Some(path),
+            homes: Default::default(),
         });
         let wire = PackageRuntime::new(
             self.runtime.clone(),

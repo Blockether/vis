@@ -59,6 +59,8 @@ struct Snapshot {
     /// The Vis home of an installed and approved package. Only such a package
     /// can add host grants when it binds.
     vis_home: Option<PathBuf>,
+    /// The programs that the review of an installed package approved.
+    programs: BTreeMap<String, PathBuf>,
 }
 
 impl Snapshot {
@@ -110,8 +112,87 @@ pub(in crate::host) struct Extensions {
     activity: Option<Rc<services::activity::Activity>>,
     providers: BTreeMap<String, providers::Provider>,
     prompts: Vec<Prompt>,
+    hooks: Vec<OpHook>,
     pub(in crate::host) guidance_roots: Vec<PathBuf>,
 }
+
+/// One declared `before` or `after` hook of an operation, such as `py3`.
+struct OpHook {
+    worker: usize,
+    target: String,
+    is_before: bool,
+    ops: Vec<String>,
+    is_async: bool,
+}
+
+impl OpHook {
+    /// An operation name, `*`, or a name that ends with `*` as a prefix.
+    fn covers(&self, op: &str) -> bool {
+        self.ops.iter().any(|name| {
+            name == op
+                || name
+                    .strip_suffix('*')
+                    .is_some_and(|prefix| op.starts_with(prefix))
+        })
+    }
+}
+
+/// A package has no approval for the selected runtime build: it was installed with
+/// another runtime version. Tell the person how to prepare it again.
+fn approval_gap(error: io::Error, runtime: &str) -> io::Error {
+    if error.kind() != ErrorKind::NotFound {
+        return error;
+    }
+    io::Error::new(
+        ErrorKind::NotFound,
+        format!(
+            "The package was installed with another {runtime} runtime version. \
+             Run `vis-agent extension sync --trust` to prepare it again."
+        ),
+    )
+}
+
+/// The `before` and `after` operation hooks that `decl` declares and the worker bound.
+fn declared_hooks(decl: &Value, bound: &Bound, worker: usize) -> Vec<OpHook> {
+    let mut hooks = Vec::new();
+    for row in items(&decl["hooks"]) {
+        let (Some(id), Some(phase)) = (row["id"].as_str(), row["phase"].as_str()) else {
+            continue;
+        };
+        let target = format!("hooks/{id}");
+        if !matches!(phase, "before" | "after") || !bound.bound.contains(&target) {
+            continue;
+        }
+        hooks.push(OpHook {
+            worker,
+            target,
+            is_before: phase == "before",
+            ops: items(&row["ops"])
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect(),
+            is_async: row["is_async"] == true,
+        });
+    }
+    hooks
+}
+
+/// The refusal of a `block` decision (`gateway.json#/$defs/hook_block`), else `None`.
+fn hook_refusal(reply: &Value) -> Option<String> {
+    if reply["marker"] != "block" {
+        return None;
+    }
+    let reason = reply["reason"]
+        .as_str()
+        .unwrap_or("An extension hook refused the call.");
+    Some(match reply["hint"].as_str() {
+        Some(hint) => format!("{reason}\n{hint}"),
+        None => reason.to_owned(),
+    })
+}
+
+/// Seconds that one hook can take before the operation goes on without it.
+const HOOK_SECONDS: u64 = 30;
 
 struct Prompt {
     worker: Option<usize>,
@@ -335,7 +416,8 @@ fn pick(
                 let key = approval::identity(&root, id, version, digest)?;
                 approval::check_current(&root)?;
                 let catalog = home.join("extension-approvals");
-                let receipt = approval::review_row(&catalog, &key)?;
+                let receipt = approval::review_row(&catalog, &key)
+                    .map_err(|error| approval_gap(error, id))?;
                 legacy::check_receipt(&receipt, &catalog, &directory, &name, id)?;
                 let id = crate::server::NativeRandom
                     .uuid()
@@ -359,7 +441,7 @@ fn pick(
                     return Err(bad("The package was disabled during review."));
                 }
                 let declaration = document(&frozen.join("vis-extension.json"), 128 * 1024)?;
-                approval::verify_executables(&declaration, &receipt)?;
+                let programs = approval::verify_executables(&declaration, &receipt)?;
                 let grants = grants::rows(&declaration)?;
                 if receipt["grants"]
                     .as_array()
@@ -399,6 +481,7 @@ fn pick(
                         &name,
                     )?),
                     vis_home: Some(home.to_owned()),
+                    programs,
                 })
             })();
             match loaded {
@@ -633,6 +716,177 @@ struct StartOptions {
     worker_settings: Object,
 }
 
+/// The network rules of this scope when `jail.enabled` is true, else `None`. A
+/// configuration that does not read keeps the jail on without network.
+async fn jail_network(
+    home: &Path,
+    root: Option<&Path>,
+    sources: ConfigSources,
+) -> Option<Option<vis_policy::Network>> {
+    let jailed = Some(Some(vis_policy::Network::default()));
+    let (Some(home), Ok(root)) = (home.to_str(), root.map(text).transpose()) else {
+        return jailed;
+    };
+    let paths = ConfigPaths {
+        home: home.into(),
+        root: root.map(str::to_owned),
+    };
+    let Ok(config) = Config::read(Rc::new(NativeConfigFiles::default()), paths, sources).await
+    else {
+        return jailed;
+    };
+    let raw = config.raw();
+    Some((raw["jail"]["enabled"] == true).then(|| crate::policy_settings::network(&raw)))
+}
+
+/// The session `jail.network` rules for the proxy of an installed package.
+#[cfg(unix)]
+struct Rules {
+    network: vis_policy::Network,
+    home: PathBuf,
+}
+
+#[cfg(unix)]
+impl crate::host::extensions::Gate for Rules {
+    fn refuse<'a>(
+        &'a self,
+        host: &'a str,
+        port: u16,
+        method: Option<&'a str>,
+        path: Option<&'a str>,
+    ) -> crate::host::extensions::Verdict<'a> {
+        let refusal = self
+            .network
+            .decide(host, method, path, Some(port))
+            .err()
+            .map(|refusal| format!("{refusal}: {host}:{port}. Change jail.network to allow it."));
+        Box::pin(async move { refusal })
+    }
+
+    fn floor(&self) -> (vis_policy::Network, Vec<u16>) {
+        (
+            self.network.clone(),
+            crate::host::extensions::gateway_ports(&self.home),
+        )
+    }
+}
+
+struct InstalledLaunch<'a> {
+    resources: &'a Path,
+    run: &'a Path,
+    user: PathBuf,
+    boot: Vec<PathBuf>,
+    policy: Policy,
+    state_directory: Option<PathBuf>,
+    programs: BTreeMap<String, PathBuf>,
+    /// `Some(None)`: the jail is off. `Some(Some(rules))`: the jail is on with
+    /// these network rules. `None`: a worker that nobody installed, jailed
+    /// without network.
+    jail: Option<Option<vis_policy::Network>>,
+    home: Option<PathBuf>,
+}
+
+/// The launch of a package worker without loose review. It shares
+/// [`loose_review::worker::Launch`] with loose workers. With the jail off, an
+/// installed package runs as the user with the user's `PATH`.
+#[cfg(unix)]
+async fn installed_launch(launch: InstalledLaunch<'_>) -> io::Result<loose_review::worker::Launch> {
+    let InstalledLaunch {
+        resources,
+        run,
+        user,
+        boot,
+        mut policy,
+        state_directory,
+        programs,
+        jail,
+        home,
+    } = launch;
+    let loaded = Jail::load(resources, run)?;
+    let installed = home.is_some();
+    match jail {
+        Some(None) if installed => {
+            return Ok(loose_review::worker::Launch {
+                jail: vis_jail_native::Launcher::unconfined(loaded, user.clone(), run.to_owned()),
+                access: None,
+                programs,
+                proxy: None,
+                path: None,
+                homes: loose_review::worker::Homes {
+                    user: Some(user),
+                    state: state_directory,
+                },
+            });
+        }
+        _ => (),
+    }
+    let network = jail.flatten().filter(|_| installed);
+    let path = if installed {
+        Some(loose_review::worker::Launch::path(
+            &programs,
+            run,
+            &mut policy,
+        )?)
+    } else {
+        None
+    };
+    let proxy = match (network, home) {
+        (Some(network), Some(home)) => Some(Arc::new(
+            crate::host::extensions::Proxy::session(Arc::new(Rules { network, home })).await?,
+        )),
+        _ => None,
+    };
+    let egress = proxy
+        .as_ref()
+        .map_or_else(Egress::default, |proxy| Egress::Proxy {
+            port: proxy.port,
+            loopback: false,
+            loopback_deny: Vec::new(),
+        });
+    let mut profile = policy
+        .profile(&[], None, egress)
+        .ok_or_else(|| bad("The OS jail is required."))?;
+    profile.exec_files.extend(programs.values().cloned());
+    profile.read_write.extend(state_directory.clone());
+    Ok(loose_review::worker::Launch {
+        jail: loose::launcher(loaded, user, run, boot, profile),
+        access: None,
+        programs,
+        proxy,
+        path,
+        homes: loose_review::worker::Homes {
+            user: None,
+            state: state_directory.filter(|_| installed),
+        },
+    })
+}
+
+#[cfg(windows)]
+async fn installed_launch(launch: InstalledLaunch<'_>) -> io::Result<loose_review::worker::Launch> {
+    let InstalledLaunch {
+        resources,
+        run,
+        user,
+        boot,
+        policy,
+        state_directory,
+        programs,
+        ..
+    } = launch;
+    let mut profile = policy
+        .profile(&[], None, Egress::default())
+        .ok_or_else(|| bad("The OS jail is required."))?;
+    profile.read_write.extend(state_directory);
+    Ok(loose_review::worker::Launch {
+        jail: loose::launcher(Jail::load(resources, run)?, user, run, boot, profile),
+        access: None,
+        programs,
+        proxy: None,
+        path: None,
+        homes: Default::default(),
+    })
+}
+
 fn start<'a>(
     runtime: Arc<Package>,
     resources: &'a Path,
@@ -663,6 +917,7 @@ fn start<'a>(
             loose_review,
             state_directory,
             vis_home,
+            programs,
             ..
         } = snapshot;
         let discovered = source_dir.is_some();
@@ -788,20 +1043,22 @@ fn start<'a>(
             .await?;
             (peer, hello, Some(bound))
         } else {
-            let mut profile = policy
-                .profile(&[], None, Egress::default())
-                .ok_or_else(|| bad("The OS jail is required."))?;
-            profile
-                .read_write
-                .extend(state_directory.map(PathBuf::from));
-            let jail = loose::launcher(
-                Jail::load(resources, &run)?,
-                user.clone(),
-                &run,
+            let launcher = installed_launch(InstalledLaunch {
+                resources,
+                run: &run,
+                user: user.clone(),
                 boot,
-                profile,
-            );
-            let launcher = Arc::new(jail);
+                policy,
+                state_directory: state_directory.map(PathBuf::from),
+                programs,
+                jail: match &vis_home {
+                    Some(home) => jail_network(home, relay_root.as_deref(), sources).await,
+                    None => Some(None),
+                },
+                home: vis_home.clone(),
+            })
+            .await?;
+            let launcher = Arc::new(launcher);
             let descriptor = runtime.descriptor().clone();
             let peer =
                 PackageRuntime::new(runtime, run.clone(), run, launcher, services, namespace)
@@ -1071,6 +1328,7 @@ impl Extensions {
                 binding,
             });
         }
+        self.hooks.extend(declared_hooks(decl, &bound, index));
         let callback = decl["prompt"].is_object() && bound.bound.iter().any(|id| id == "prompt");
         if let Some(text) = extension_prompt(decl, bound.prompt, callback) {
             self.prompts.push(Prompt {
@@ -1115,6 +1373,80 @@ impl Extensions {
                 ". {}\nParameters: {}",
                 tool.summary, tool.contract["parameters"]
             );
+        }
+    }
+
+    /// True when a package declared a hook for the operation `op`.
+    pub(in crate::host) fn has_op_hooks(&self, op: &str) -> bool {
+        self.hooks.iter().any(|hook| hook.covers(op))
+    }
+
+    /// Run each `before` hook of `op` in order with the hook payload of the
+    /// extension host contract. The first `block` decision refuses the operation
+    /// with its reason. A hook that fails or times out does not stop the operation.
+    pub(in crate::host) async fn before_op(&self, op: &str, payload: &Object) -> Option<String> {
+        for hook in self.hooks.iter().filter(|h| h.is_before && h.covers(op)) {
+            let Some(reply) = self.call_hook(hook, payload.clone()).await else {
+                continue;
+            };
+            if let Some(refusal) = hook_refusal(&reply) {
+                return Some(refusal);
+            }
+        }
+        None
+    }
+
+    /// Run each `after` hook of `op`. An `is_async` hook runs in the background,
+    /// so the result does not wait for it.
+    pub(in crate::host) async fn after_op(&self, op: &str, payload: &Object) {
+        for hook in self.hooks.iter().filter(|h| !h.is_before && h.covers(op)) {
+            if hook.is_async {
+                let Some(worker) = self.workers.get(hook.worker).cloned() else {
+                    continue;
+                };
+                let call = views::callback(
+                    hook.target.clone(),
+                    self.session.as_deref().unwrap_or_default(),
+                    payload.clone(),
+                );
+                crate::server::spawn_local(Box::pin(async move {
+                    if let Some(call) = call {
+                        let request = worker.peer.request(Frame::Call(call));
+                        let _ =
+                            tokio::time::timeout(Duration::from_secs(HOOK_SECONDS), request).await;
+                    }
+                }));
+            } else {
+                self.call_hook(hook, payload.clone()).await;
+            }
+        }
+    }
+
+    async fn call_hook(&self, hook: &OpHook, payload: Object) -> Option<Value> {
+        let worker = self.workers.get(hook.worker)?;
+        let call = views::callback(
+            hook.target.clone(),
+            self.session.as_deref().unwrap_or_default(),
+            payload,
+        )?;
+        let reply = tokio::time::timeout(
+            Duration::from_secs(HOOK_SECONDS),
+            worker.peer.request(Frame::Call(call)),
+        )
+        .await;
+        match reply {
+            Ok(Ok(value)) => Some(value),
+            Ok(Err(fault)) => {
+                eprintln!(
+                    "{}: hook {} failed: {}",
+                    worker.owner, hook.target, fault.message
+                );
+                None
+            }
+            Err(_) => {
+                eprintln!("{}: hook {} timed out", worker.owner, hook.target);
+                None
+            }
         }
     }
 
@@ -1318,6 +1650,74 @@ fn matches_type(ty: &Value, value: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_package_from_another_runtime_version_names_the_repair() {
+        // User report: each installed package said only "No such file or directory".
+        let error = approval_gap(io::Error::from(ErrorKind::NotFound), "python");
+        assert!(
+            error
+                .to_string()
+                .contains("vis-agent extension sync --trust"),
+            "{error}"
+        );
+        let other = approval_gap(io::Error::other("Bad receipt."), "python");
+        assert_eq!(other.to_string(), "Bad receipt.");
+    }
+
+    #[test]
+    fn a_package_dispatches_each_bound_operation_hook() {
+        // User report: the vis-review hook never ran after a py3 block.
+        let decl = json!({"hooks":[
+            {"id":"after_step","handler":"after_step","phase":"after","ops":["py3"],"is_async":true},
+            {"id":"before_block","handler":"before_block","phase":"before","ops":["py*"]},
+            {"id":"unbound","handler":"unbound","phase":"before","ops":["py3"]}
+        ]});
+        let bound = Bound {
+            bound: vec!["hooks/after_step".into(), "hooks/before_block".into()],
+            grants: None,
+            prompt: None,
+        };
+        let hooks = declared_hooks(&decl, &bound, 3);
+        let rows: Vec<_> = hooks
+            .iter()
+            .map(|h| {
+                (
+                    h.target.as_str(),
+                    h.is_before,
+                    h.is_async,
+                    h.worker,
+                    h.covers("py3"),
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("hooks/after_step", false, true, 3, true),
+                ("hooks/before_block", true, false, 3, true)
+            ]
+        );
+        assert!(!hooks[0].covers("bash"));
+        let extensions = Extensions {
+            hooks,
+            ..Extensions::default()
+        };
+        assert!(extensions.has_op_hooks("py3"));
+        assert!(!extensions.has_op_hooks("bash"));
+    }
+
+    #[test]
+    fn a_block_decision_refuses_the_operation() {
+        let block = json!({"marker":"block","reason":"No writes.","hint":"Use a patch."});
+        vis_testkit::assert_schema("gateway", "hook_block", &block);
+        assert_eq!(
+            hook_refusal(&block).as_deref(),
+            Some("No writes.\nUse a patch.")
+        );
+        assert_eq!(hook_refusal(&json!(null)), None);
+        assert_eq!(hook_refusal(&json!({"marker":"env","env":{}})), None);
+    }
 
     #[cfg(unix)]
     #[test]

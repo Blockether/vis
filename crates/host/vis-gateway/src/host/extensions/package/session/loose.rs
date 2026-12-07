@@ -158,6 +158,7 @@ fn staged(source: scan::Source, workspace: Option<&Path>) -> io::Result<Snapshot
         loose_review: None,
         state_directory: None,
         vis_home: None,
+        programs: BTreeMap::new(),
     })
 }
 
@@ -181,8 +182,10 @@ async fn declaration(
     let launcher = worker::Launch {
         jail,
         access: None,
+        programs: BTreeMap::new(),
         proxy: None,
-        path: PathBuf::new(),
+        path: Some(PathBuf::new()),
+        homes: Default::default(),
     };
     let descriptor = runtime.descriptor().clone();
     let worker = PackageRuntime::new(

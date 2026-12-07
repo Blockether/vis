@@ -1,0 +1,28 @@
+{
+  "contract_version": 2,
+  "name": "package-hooks",
+  "version": "1.0.0",
+  "description": "Record each py3 block and give the approved programs.",
+  "category": "tools",
+  "alias": "probe",
+  "implementations": {"fixture-runtime": "extension.py"},
+  "executables": [{"name": "sh", "reason": "Show that an approved program reaches the worker."}],
+  "hooks": [
+    {"id": "before_block", "handler": "before_block", "phase": "before", "ops": ["py3"]},
+    {"id": "after_block", "handler": "after_block", "phase": "after", "ops": ["py3"]}
+  ],
+  "tools": [],
+  "groups": [
+    {
+      "namespace": "probe",
+      "methods": [
+        {
+          "id": "environment",
+          "doc": "Return the approved programs and the state folder of the worker.",
+          "parameters": [],
+          "result": {"type": "object"}
+        }
+      ]
+    }
+  ]
+}

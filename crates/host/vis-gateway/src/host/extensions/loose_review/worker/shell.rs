@@ -61,8 +61,9 @@ impl ShellJail {
             .env("TMPDIR", &self.run);
         Launch::environment(
             &mut command,
-            &self.path,
+            Some(&self.path),
             Some(&self.access),
+            &std::collections::BTreeMap::new(),
             self.proxy.as_deref(),
         );
         command
@@ -87,8 +88,9 @@ impl ShellJail {
             .env("TMP", &self.run);
         Launch::environment(
             &mut command,
-            &self.path,
+            Some(&self.path),
             Some(&self.access),
+            &std::collections::BTreeMap::new(),
             self.proxy.as_deref(),
         );
         command

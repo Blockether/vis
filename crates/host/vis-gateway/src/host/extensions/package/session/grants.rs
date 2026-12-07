@@ -143,6 +143,7 @@ pub(super) fn policy(
     };
     for row in rows {
         let requested = Path::new(row["path"].as_str().ok_or_else(invalid)?);
+        let workspace_grant = requested.starts_with("${workspace}");
         let resolved = if let Ok(tail) = requested.strip_prefix("${workspace}") {
             let workspace = workspace
                 .ok_or_else(|| bad("A workspace grant requires a session workspace."))?
@@ -162,6 +163,16 @@ pub(super) fn policy(
             expand(requested, user).canonical()?
         };
         if !extension_grant_permitted(&resolved, user, home) || resolved.starts_with(home) {
+            // A session can start in the user home. The package still loads: its
+            // jailed worker does not get the workspace, and without the jail it
+            // runs as the user.
+            if workspace_grant {
+                eprintln!(
+                    "Skipped the workspace grant {}: it covers the root, the user home or gateway state.",
+                    resolved.display()
+                );
+                continue;
+            }
             return Err(bad(
                 "A filesystem grant cannot cover the root, the user home or gateway state.",
             ));
@@ -223,6 +234,35 @@ mod tests {
             .unwrap()
             .clone();
         assert!(check_bound(&decl, &[relative], true).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_workspace_grant_in_the_user_home_is_skipped_and_the_package_loads() {
+        // User report: vis-lang-clojure did not load in a session whose root is `~`.
+        let base =
+            std::env::temp_dir().join(format!("vis-home-grant-{}", NativeRandom.uuid().unwrap()));
+        let user = base.join("user");
+        let home = user.join(".vis");
+        let project = user.join("project");
+        for path in [&home, &project] {
+            std::fs::create_dir_all(path).unwrap();
+        }
+        let _scratch = super::super::super::Scratch(base);
+        let (user, home) = (user.canonical().unwrap(), home.canonical().unwrap());
+        let rows = [json!({"path":"${workspace}","mode":"read_write","reason":"Fix files."})];
+        let policy = policy(&rows, Some(&user), &user, &home).unwrap();
+        assert!(policy.read_write.is_empty());
+        let policy = policy_of(&rows, &project, &user, &home);
+        assert_eq!(policy.read_write, [project.canonical().unwrap()]);
+        // An explicit host path that covers the user home is still an error.
+        let home_grant = [json!({"path":"~","mode":"read","reason":"Read all."})];
+        assert!(super::policy(&home_grant, Some(&project), &user, &home).is_err());
+    }
+
+    #[cfg(unix)]
+    fn policy_of(rows: &[Value], workspace: &Path, user: &Path, home: &Path) -> Policy {
+        super::policy(rows, Some(workspace), user, home).unwrap()
     }
 
     #[cfg(unix)]

@@ -211,37 +211,65 @@ impl Access {
             .ok_or_else(|| "The reviewed executable is not available.".into())
     }
 
-    fn program_path(&self, scratch: &Path) -> io::Result<PathBuf> {
-        let bin = scratch.join("bin");
-        fs::create_dir(&bin)?;
-        for (name, path) in &self.programs {
-            #[cfg(unix)]
-            std::os::unix::fs::symlink(path, bin.join(name))?;
-            // A file symlink needs a privilege on Windows. The copy is reviewed bytes.
-            #[cfg(windows)]
-            fs::copy(path, bin.join(name)).map(drop)?;
-        }
-        Ok(bin)
+    pub fn approved_programs(&self) -> &BTreeMap<String, PathBuf> {
+        &self.programs
     }
 }
 
+/// A `bin` directory in `scratch` with a link to each reviewed program.
+fn program_path(programs: &BTreeMap<String, PathBuf>, scratch: &Path) -> io::Result<PathBuf> {
+    let bin = scratch.join("bin");
+    fs::create_dir(&bin)?;
+    for (name, path) in programs {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(path, bin.join(name))?;
+        // A file symlink needs a privilege on Windows. The copy is reviewed bytes.
+        #[cfg(windows)]
+        fs::copy(path, bin.join(name)).map(drop)?;
+    }
+    Ok(bin)
+}
+
+/// The launch of one extension worker, loose or installed. Both get the same
+/// process environment: `PATH`, the host build, the approved environment names,
+/// `VIS_EXTENSION_EXECUTABLES` for the reviewed programs and the proxy variables.
 pub(in crate::host::extensions) struct Launch {
     #[cfg(unix)]
     pub jail: vis_jail_native::Launcher,
     #[cfg(windows)]
     pub jail: vis_tools_native::WorkerLauncher,
     pub access: Option<Arc<Access>>,
+    /// The reviewed programs of an installed package. A loose worker uses `access`.
+    pub programs: BTreeMap<String, PathBuf>,
     pub proxy: Option<Arc<Proxy>>,
-    pub path: PathBuf,
+    /// `PATH` of a jailed worker. `None` keeps the `PATH` of the user, for a
+    /// worker that runs without the jail.
+    pub path: Option<PathBuf>,
+    /// `HOME` and `VIS_HOME` of the worker. `None` keeps the scratch directory.
+    /// An installed package gets its state directory as `VIS_HOME`, and the user
+    /// home as `HOME` when it runs without the jail.
+    pub homes: Homes,
+}
+
+#[derive(Default)]
+pub(in crate::host::extensions) struct Homes {
+    pub user: Option<PathBuf>,
+    pub state: Option<PathBuf>,
 }
 
 impl Launch {
-    pub fn path(access: &Access, scratch: &Path, policy: &mut Policy) -> io::Result<PathBuf> {
-        if access.programs.is_empty() {
+    /// Link the reviewed `programs` into a `bin` directory in `scratch` and let the
+    /// jailed worker read them. An empty `PATH` when there are none.
+    pub fn path(
+        programs: &BTreeMap<String, PathBuf>,
+        scratch: &Path,
+        policy: &mut Policy,
+    ) -> io::Result<PathBuf> {
+        if programs.is_empty() {
             return Ok(PathBuf::new());
         }
-        let bin = access.program_path(scratch)?;
-        for path in access.programs.values().chain([&bin]) {
+        let bin = program_path(programs, scratch)?;
+        for path in programs.values().chain([&bin]) {
             policy.read_only.push(path.clone());
             policy
                 .deny_write
@@ -249,21 +277,25 @@ impl Launch {
         }
         Ok(bin)
     }
+
     fn environment(
         command: &mut std::process::Command,
-        path: &Path,
+        path: Option<&Path>,
         access: Option<&Access>,
+        programs: &BTreeMap<String, PathBuf>,
         proxy: Option<&Proxy>,
     ) {
-        command.env("PATH", path);
-        // A loose extension worker reads the host build.
+        if let Some(path) = path {
+            command.env("PATH", path);
+        }
+        // An extension worker reads the host build.
         command.env("VIS_HOST_BUILD", crate::host_build().to_string());
+        let programs = access.map_or(programs, |access| &access.programs);
         if let Some(access) = access {
             command.envs(&access.environment);
-            command.env(
-                "VIS_EXTENSION_EXECUTABLES",
-                json!(access.programs).to_string(),
-            );
+        }
+        if access.is_some() || !programs.is_empty() {
+            command.env("VIS_EXTENSION_EXECUTABLES", json!(programs).to_string());
         }
         if let Some(proxy) = proxy {
             for key in [
@@ -293,10 +325,17 @@ impl vis_guest_native::Launcher for Launch {
     ) -> io::Result<Box<dyn vis_guest_native::WorkerProcess>> {
         Self::environment(
             &mut command,
-            &self.path,
+            self.path.as_deref(),
             self.access.as_deref(),
+            &self.programs,
             self.proxy.as_deref(),
         );
+        if let Some(home) = &self.homes.user {
+            command.env("HOME", home);
+        }
+        if let Some(state) = &self.homes.state {
+            command.env("VIS_HOME", state);
+        }
         self.jail.spawn(command, purpose, stdio)
     }
 }
@@ -437,7 +476,13 @@ mod build_tests {
     #[test]
     fn loose_workers_read_the_host_build() {
         let mut command = std::process::Command::new("worker");
-        Launch::environment(&mut command, Path::new("/bin"), None, None);
+        Launch::environment(
+            &mut command,
+            Some(Path::new("/bin")),
+            None,
+            &BTreeMap::new(),
+            None,
+        );
         let build = command
             .get_envs()
             .find(|(key, _)| *key == "VIS_HOST_BUILD")
@@ -447,5 +492,38 @@ mod build_tests {
         assert!(build["version"].as_str().is_some_and(|v| !v.is_empty()));
         assert!(build["sdk_version"].as_str().is_some_and(|v| !v.is_empty()));
         assert!(build.as_object().unwrap().contains_key("revision"));
+    }
+
+    #[test]
+    fn an_installed_package_without_the_jail_finds_its_approved_programs() {
+        // User report: clj_format_code said that java is not on PATH.
+        let mut command = std::process::Command::new("worker");
+        let programs = BTreeMap::from([("java".to_owned(), PathBuf::from("/opt/jdk/bin/java"))]);
+        Launch::environment(&mut command, None, None, &programs, None);
+        let env = |name: &str| {
+            command
+                .get_envs()
+                .find(|(key, _)| *key == name)
+                .and_then(|(_, value)| value)
+                .map(|value| value.to_string_lossy().into_owned())
+        };
+        // Without the jail the worker keeps the PATH of the user.
+        assert_eq!(env("PATH"), None);
+        let approved: Value =
+            serde_json::from_str(&env("VIS_EXTENSION_EXECUTABLES").unwrap()).unwrap();
+        assert_eq!(approved, json!({"java": "/opt/jdk/bin/java"}));
+        let mut jailed = std::process::Command::new("worker");
+        Launch::environment(
+            &mut jailed,
+            Some(Path::new("/run/bin")),
+            None,
+            &BTreeMap::new(),
+            None,
+        );
+        assert!(
+            jailed
+                .get_envs()
+                .all(|(key, _)| key != "VIS_EXTENSION_EXECUTABLES")
+        );
     }
 }

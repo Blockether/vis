@@ -109,6 +109,9 @@ pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
             .map_or_else(|| config.runtime(), Ok)
             .map_err(|_| bad("Set a valid runtime ID."))?;
         let store = |root: &Path| root.join(".runtimes").join(&id);
+        if let Some(bundle) = env::current_exe()?.parent() {
+            crate::host::runtime::stage_bundled(bundle, &home, &id)?;
+        }
         let runtime = vis_guest_native::discover_installed(&home)?
             .into_iter()
             .find(|p| p.descriptor().id == id && p.descriptor().roles.contains(&Role::Extension));

@@ -802,6 +802,66 @@ pub(super) fn bundle_resources(bundle: &Path) -> io::Result<PathBuf> {
         .canonicalize()
 }
 
+/// Copy each version of the runtime `id` that the gateway bundle carries to
+/// `home/runtimes/<id>/<version>`. An installed version stays: sessions pin it.
+/// Return true when a version was copied. A clean Vis home can then install
+/// extensions without a separate runtime install.
+pub(super) fn stage_bundled(bundle: &Path, home: &Path, id: &str) -> io::Result<bool> {
+    let source = bundle.join("runtimes").join(id);
+    if id.is_empty() || Path::new(id).components().count() != 1 || !source.is_dir() {
+        return Ok(false);
+    }
+    let parent = home.join("runtimes").join(id);
+    let mut staged = false;
+    for entry in fs::read_dir(&source)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() || !entry.path().join("vis-runtime.json").is_file() {
+            continue;
+        }
+        let destination = parent.join(entry.file_name());
+        if destination.exists() {
+            continue;
+        }
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&parent)?;
+        let id = NativeRandom
+            .uuid()
+            .ok_or_else(|| io::Error::other("Cannot make a staging name."))?;
+        let scratch = parent.join(format!(".stage-{id}"));
+        let result =
+            copy_tree(&entry.path(), &scratch).and_then(|()| fs::rename(&scratch, &destination));
+        if result.is_err() {
+            let _ = fs::remove_dir_all(&scratch);
+        }
+        result?;
+        staged = true;
+    }
+    Ok(staged)
+}
+
+/// Copy a runtime package. A link in a package is an error.
+fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
+    fs::create_dir(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        let target = to.join(entry.file_name());
+        if kind.is_dir() {
+            copy_tree(&entry.path(), &target)?;
+        } else if kind.is_symlink() {
+            return Err(io::Error::other(format!(
+                "Invalid file in a runtime package: {}",
+                entry.path().display()
+            )));
+        } else {
+            fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
+}
+
 fn discover(home: &Path) -> (Vec<Package>, Option<PathBuf>) {
     let resources = env::current_exe()
         .ok()
@@ -1038,9 +1098,30 @@ impl LazyWorker {
                 self.live.replace(None);
                 return Ok(failed("Cannot bind the session context.".into()));
             }
+            let op = call.call.name.clone();
+            let mut hook = self
+                .extensions
+                .has_op_hooks(&op)
+                .then(|| hook_payload(&call));
+            if let Some(payload) = &hook
+                && let Some(reason) = self.extensions.before_op(&op, payload).await
+            {
+                return Ok(failed(reason));
+            }
             let owner = self.attachment_owner.begin(&call);
             self.fold_count.set(0);
             let mut result = worker.run(call).await;
+            if let Some(payload) = &mut hook {
+                payload.insert(
+                    "result".into(),
+                    if result.fatal {
+                        Value::Null
+                    } else {
+                        json!({"output": result.stdout, "error": result.error})
+                    },
+                );
+                payload.insert("ended_at".into(), json!(epoch_seconds()));
+            }
             result.fold_count = self.fold_count.replace(0);
             self.extensions.clear_activity();
             drop(owner);
@@ -1070,9 +1151,32 @@ impl LazyWorker {
             } else {
                 self.live.replace(None);
             }
+            if let Some(payload) = &hook {
+                self.extensions.after_op(&op, payload).await;
+            }
             Ok(result)
         })
     }
+}
+
+/// Seconds since the Unix epoch, as the hook payload of the extension host gives them.
+fn epoch_seconds() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |elapsed| elapsed.as_secs_f64())
+}
+
+/// The `before` payload of an operation hook: the operation, its arguments and
+/// the call identity (`extension-host.json#/$defs/hook_payload`).
+fn hook_payload(call: &Invocation) -> Object {
+    Object::from_iter([
+        ("op".into(), json!(call.call.name)),
+        ("args".into(), json!([call.source])),
+        ("session_id".into(), json!(call.run.session_id)),
+        ("iteration".into(), json!(call.iteration)),
+        ("call_id".into(), json!(call.call.id)),
+        ("started_at".into(), json!(epoch_seconds())),
+    ])
 }
 
 #[inline(never)]
@@ -2689,5 +2793,74 @@ mod admit_pin_tests {
         );
         assert!(HASHES.load(Ordering::Relaxed) > before);
         let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod hook_tests {
+    use super::*;
+    use vis_engine::driver::Run;
+
+    #[test]
+    fn an_operation_hook_gets_the_contract_payload() {
+        let call = Invocation {
+            run: Run {
+                session_id: "session".into(),
+                turn_id: "turn".into(),
+                run_id: "run".into(),
+            },
+            iteration: 2,
+            index: 0,
+            call: vis_providers::canonical::ToolCall {
+                id: "call".into(),
+                name: "py3".into(),
+                input: json!({}),
+            },
+            source: "open('a.txt', 'w').write('x')".into(),
+            provider: None,
+        };
+        let mut payload = hook_payload(&call);
+        assert_eq!(payload["op"], "py3");
+        assert_eq!(payload["args"], json!(["open('a.txt', 'w').write('x')"]));
+        let schema = |payload: &Object| {
+            vis_testkit::assert_schema(
+                "extension-host",
+                "hook_payload",
+                &Value::Object(payload.clone()),
+            );
+        };
+        schema(&payload);
+        payload.insert("result".into(), json!({"output": "1", "error": null}));
+        payload.insert("ended_at".into(), json!(epoch_seconds()));
+        schema(&payload);
+    }
+}
+
+#[cfg(test)]
+mod stage_tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_clean_home_gets_the_bundled_runtime() {
+        // User report: a clean VIS_HOME could not install an extension until the
+        // runtimes were copied into it by hand.
+        let base = env::temp_dir().join(format!("vis-stage-{}", NativeRandom.uuid().unwrap()));
+        let package = base.join("bundle/runtimes/python/0.5.71");
+        fs::create_dir_all(package.join("lib")).unwrap();
+        fs::write(package.join("vis-runtime.json"), "{}").unwrap();
+        fs::write(package.join("lib/a.py"), "x = 1\n").unwrap();
+        let home = base.join("home");
+        let staged = stage_bundled(&base.join("bundle"), &home, "python").unwrap();
+        let copied = fs::read_to_string(home.join("runtimes/python/0.5.71/lib/a.py"));
+        // A second call keeps the installed version.
+        let again = stage_bundled(&base.join("bundle"), &home, "python").unwrap();
+        let other = stage_bundled(&base.join("bundle"), &home, "../python").unwrap();
+        let leftovers = fs::read_dir(home.join("runtimes/python")).unwrap().count();
+        fs::remove_dir_all(&base).unwrap();
+        assert!(staged);
+        assert_eq!(copied.unwrap(), "x = 1\n");
+        assert!(!again && !other);
+        assert_eq!(leftovers, 1);
     }
 }
