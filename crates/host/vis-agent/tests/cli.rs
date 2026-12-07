@@ -2,7 +2,7 @@
 //! `desktop`, and shell completion. Each run has an empty temporary home.
 use std::{
     env, fs,
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::{Command, Output},
 };
 
@@ -145,5 +145,5 @@ fn completion_blocks_are_removed_on_uninstall() {
     let out = home.run(&["uninstall", "--yes"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert_eq!(fs::read_to_string(&zshrc).unwrap(), "export A=1\n");
-    assert!(!Path::new(&script).exists());
+    assert!(!script.exists());
 }
