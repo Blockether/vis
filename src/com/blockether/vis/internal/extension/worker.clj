@@ -811,11 +811,17 @@
   "Call `f` on each item of `items` at the same time. Return the results in item order.
    Each package worker start waits for a process, so a serial loop adds the waits."
   [f items]
-  (let [calls (mapv #(future (f %)) items)]
-    (mapv (fn [call]
-            (try @call
-                 (catch java.util.concurrent.ExecutionException e
-                   (throw (or (.getCause e) e)))))
+  (let [calls (mapv (fn [item]
+                      (let [result (promise)
+                            call (bound-fn* #(f item))]
+                        ;; A virtual thread, as for gateway requests: each call waits on a process.
+                        (Thread/startVirtualThread
+                          (fn [] (deliver result (try [(call)] (catch Throwable t [nil t])))))
+                        result))
+                    items)]
+    (mapv (fn [result]
+            (let [[value failure] @result]
+              (if failure (throw failure) value)))
           calls)))
 
 (defn- publish!
