@@ -70,6 +70,7 @@ import type {
   SessionGroupPage,
   Project,
   SessionUsage,
+  SessionVc,
   Subagent,
   TeamClock,
   SettingsResponse,
@@ -5103,6 +5104,14 @@ export class GatewayClient {
       signal,
     );
     return res.usage ?? null;
+  }
+
+  /**
+   * The cached version-control state of a session. The gateway answers at once,
+   * never waits for Git, and sends `session.vc` when the state changes.
+   */
+  async sessionVc(sid: string, signal?: AbortSignal): Promise<SessionVc> {
+    return this.request<SessionVc>('GET', `/v1/sessions/${encodeURIComponent(sid)}/vc`, undefined, signal);
   }
 
   async deleteSession(sid: string): Promise<unknown> {

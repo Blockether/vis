@@ -13,6 +13,17 @@ const model = {
 } as const;
 
 describe('SessionHeader', () => {
+  it('shows a version-control placeholder, then the branch from the cached state', () => {
+    const commands = { back: vi.fn(), toggleArtifacts: vi.fn() };
+    const { rerender, container } = render(<SessionHeader model={{ ...model, vc: null }} commands={commands} />);
+    expect(container.querySelector('[data-vc]')).toHaveTextContent('git …');
+    const vc = { kind: 'git', branch: 'main', modified: 2, created: 1, computed_at: 1, stale: false, computing: false };
+    rerender(<SessionHeader model={{ ...model, vc }} commands={commands} />);
+    expect(container.querySelector('[data-vc]')).toHaveTextContent('git main ~2 +1');
+    rerender(<SessionHeader model={{ ...model, vc: { ...vc, kind: 'none' } }} commands={commands} />);
+    expect(container.querySelector('[data-vc]')).toBeNull();
+  });
+
   // Regression, user report (paraphrased): the trailing mark's dots ran across instead
   // of down, and behind it the artifacts sat over a captioned id chip. Both verbs are
   // rows now — a mark, then what pressing it does — stacked one under the other.

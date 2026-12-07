@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import gatewaySchema from '../../../../contract/schema/gateway.json';
-import type { SessionGoal } from '../lib/types';
+import type { SessionGoal, SessionVc } from '../lib/types';
 import { PathStep, type AgentPath } from './AgentCrumb';
 import { menuPosition, type AnchorBox, type MenuPosition } from '../lib/anchored-menu';
 import { useDeskRail } from '../lib/fit-rows';
@@ -30,6 +30,38 @@ const GOAL_STATUS = Object.fromEntries(
     title,
   ]),
 );
+
+/** The branch and change counts, like the TUI footer. A placeholder until the first answer. */
+function VcLabel({ vc }: { vc: SessionVc | null | undefined }) {
+  if (vc === undefined || vc?.kind === 'none') return null;
+  const state = vc?.computed_at != null ? vc : null;
+  let text = 'git …';
+  if (state) {
+    const counts = (
+      [
+        [state.modified, '~'],
+        [state.created, '+'],
+        [state.deleted, '-'],
+        [state.ahead, '↑'],
+        [state.behind, '↓'],
+      ] as const
+    )
+      .filter(([n]) => (n ?? 0) > 0)
+      .map(([n, prefix]) => ` ${prefix}${n}`)
+      .join('');
+    text = `git ${state.branch ?? '?'}${counts}`;
+  }
+  return (
+    <>
+      <span aria-hidden="true" className="shrink-0">
+        |
+      </span>
+      <span data-vc className={`min-w-0 truncate ${state ? '' : 'opacity-60'}`}>
+        {text}
+      </span>
+    </>
+  );
+}
 
 /** Active wall time includes tools; inactive goals keep their persisted duration. */
 function GoalTime({ goal }: { goal: SessionGoal }) {
@@ -94,6 +126,8 @@ export type SessionHeaderModel = Readonly<{
   sessionId: string;
   connected: boolean;
   goal?: SessionGoal | null;
+  /** The version-control state. Null until the first answer: the header shows a placeholder. */
+  vc?: SessionVc | null;
   artifacts: Readonly<{ count: number; isOpen: boolean }>;
 }>;
 
@@ -275,6 +309,7 @@ export function SessionHeader({
               </span>
             </>
           )}
+          <VcLabel vc={model.vc} />
         </div>
       </div>
       <div className="flex min-w-0 shrink items-center gap-2 self-center pl-1 pr-[max(1rem,env(safe-area-inset-right))]">

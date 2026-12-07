@@ -125,6 +125,7 @@ import {
 import { sheetDismissed } from '../lib/image-file';
 import { AttachImageContext } from '../lib/attach-image';
 import type { GatewayClient } from '../lib/gateway';
+import { useSessionVc } from '../lib/use-session-vc';
 import { attachmentUploadKey } from '../lib/attachment-identity';
 import { holdKeyboardAcrossSheet, isEnterSendKeyboard, keepKeyboard } from '../lib/keyboard';
 import {
@@ -214,6 +215,7 @@ import type {
   Session,
   SlashCommand,
   SessionAttached,
+  SessionVc,
   SseEvent,
   SubmittedTurn,
   TranscriptIteration,
@@ -1328,6 +1330,7 @@ export function SessionScreen({
     setQueued((current) => current.filter((row) => !started.has(row)));
   }, [queued, turns, liveTurnId, noteQueueDelta]);
   const [queuePaused, setQueuePaused] = useState<QueuePausedInfo | null>(null);
+  const [vc, applyVc] = useSessionVc(client, sid);
   // In-flight snapshots must not undo a newer live pause or resume.
   const queuePausedRevisionRef = useRef(0);
   const [showJump, setShowJump] = useState(false);
@@ -3460,6 +3463,9 @@ export function SessionScreen({
               }),
             );
             break;
+          case 'session.vc':
+            applyVc(event as unknown as SessionVc);
+            break;
           case 'session.agent_name_updated':
           case 'session.goal_updated':
             applyLabels(event);
@@ -3746,6 +3752,7 @@ export function SessionScreen({
     handOverRetainedRow,
     rememberAttachmentRows,
     updateRunningTurn,
+    applyVc,
   ]);
 
   // Drop the veil once the transcript underneath it HOLDS STILL. Whoever asks
@@ -6288,6 +6295,7 @@ export function SessionScreen({
     connected,
     artifacts: { count: artifacts.length + openAppCount, isOpen: artifactsOpen },
     goal: sessionGoal,
+    vc,
     agentPath: isSubagent && session?.agent ? agentPath(sid, session.agent, team.agents, title) : undefined,
   };
   // The export formats hang under `anchor`: the header menu gives its own control. The key and

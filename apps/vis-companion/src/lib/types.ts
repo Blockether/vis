@@ -152,7 +152,27 @@ export interface SessionTeam {
   total: number;
 }
 
-/** The stored workspace only: no Git facts. Read them from `GET /v1/sessions/:sid/workspace`. */
+/**
+ * The cached version-control state of a session (`$defs.session_vc`): the answer of
+ * `GET /v1/sessions/:sid/vc` and the payload of `session.vc`. It never waits for Git.
+ * `kind` is `none` without version control. The facts are absent until the first read.
+ */
+export interface SessionVc {
+  kind: string;
+  repo?: string;
+  branch?: string;
+  modified?: number;
+  created?: number;
+  deleted?: number;
+  is_upstream?: boolean;
+  ahead?: number;
+  behind?: number;
+  computed_at: number | null;
+  stale: boolean;
+  computing: boolean;
+}
+
+/** The stored workspace only: no Git facts. Read them from `GET /v1/sessions/:sid/vc`. */
 interface SessionResumeLocation {
   cursor: number;
   workspace: { id: string; root: string; agent_name?: string; label?: string | null } | null;
