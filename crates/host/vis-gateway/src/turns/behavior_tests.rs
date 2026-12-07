@@ -560,6 +560,12 @@ fn a_restart_keeps_the_queued_times_and_the_pause_marker() {
         h.until(async || status(&h, &sid, &first).await == "failed")
             .await;
         let path = format!("/v1/sessions/{sid}/turns?status=queued");
+        // The pause marker is written just after the failed status.
+        h.until(async || {
+            let (_, queue) = h.call("GET", &path, Value::Null).await;
+            !queue["queue_paused"].is_null()
+        })
+        .await;
         let (_, before) = h.call("GET", &path, Value::Null).await;
         assert_eq!(
             before["queue_paused"],
