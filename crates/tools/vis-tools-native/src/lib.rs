@@ -22,9 +22,9 @@ mod jailed;
 mod shell;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub use jailed::{JailedShell, worker_launcher};
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 mod host_shell;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub use host_shell::{HostShell, PolicyShell};
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub use shell::Environment;

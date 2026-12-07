@@ -1588,11 +1588,18 @@ impl LazyWorker {
         let shell = Some((launcher, scratch));
         #[cfg(windows)]
         let shell = Some((
-            Box::new(vis_tools_native::JailedShell {
-                resources: jail,
-                scope: scope.clone(),
-                authority: authority.clone(),
-                environment: Box::new(ShellEnv(scope.home.clone())),
+            Box::new(vis_tools_native::PolicyShell {
+                jailed: vis_tools_native::JailedShell {
+                    resources: jail,
+                    scope: scope.clone(),
+                    authority: authority.clone(),
+                    environment: Box::new(ShellEnv(scope.home.clone())),
+                },
+                host: vis_tools_native::HostShell {
+                    scope: scope.clone(),
+                    authority: authority.clone(),
+                    environment: Box::new(UserEnv),
+                },
             }) as Box<dyn vis_tools::native::Launcher + Send>,
             scratch,
         ));
@@ -2001,10 +2008,8 @@ impl Clock for ToolClock {
     }
 }
 
-/// An unconfined Bash gets the environment of the user, as in a terminal.
-#[cfg(unix)]
+/// An unconfined shell gets the environment of the user, as in a terminal.
 struct UserEnv;
-#[cfg(unix)]
 impl vis_tools_native::Environment for UserEnv {
     fn base(
         &self,

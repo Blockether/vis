@@ -454,11 +454,18 @@ mod native {
                 },
             });
             #[cfg(windows)]
-            let shell = Box::new(JailedShell {
-                resources: resources.to_owned(),
-                scope: scope.clone(),
-                authority: authority.clone(),
-                environment: Box::new(ShellEnv(scope.home.clone())),
+            let shell = Box::new(vis_tools_native::PolicyShell {
+                jailed: JailedShell {
+                    resources: resources.to_owned(),
+                    scope: scope.clone(),
+                    authority: authority.clone(),
+                    environment: Box::new(ShellEnv(scope.home.clone())),
+                },
+                host: vis_tools_native::HostShell {
+                    scope: scope.clone(),
+                    authority: authority.clone(),
+                    environment: Box::new(crate::host::runtime::UserEnv),
+                },
             });
             let actor = ShellActor::start(
                 scope,

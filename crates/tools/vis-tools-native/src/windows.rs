@@ -519,7 +519,9 @@ fn drain(process: &mut WindowsProcess, output: Option<File>) -> io::Result<()> {
 }
 
 /// Resolve live policy at every worker spawn. The host chooses the package
-/// root. A disabled jail policy does not select an unconfined launcher.
+/// root. When the session policy turns the jail off, the worker runs with the
+/// rights and the environment of the user. A fixed or prepared profile always
+/// uses the jail.
 pub struct WorkerLauncher {
     resources: PathBuf,
     source: Source,
@@ -591,6 +593,11 @@ impl vis_guest_native::Launcher for WorkerLauncher {
         purpose: LaunchPurpose,
         stdio: LaunchStdio,
     ) -> io::Result<Box<dyn WorkerProcess>> {
+        if let Source::Session(_, live) = &self.source
+            && !live.policy().enabled
+        {
+            return host_worker(command, stdio);
+        }
         let profile = match &self.source {
             Source::Session(scope, live) => profile(scope, live.as_ref()),
             Source::Fixed(policy) => policy.profile(&[], None, Egress::Off),
@@ -627,6 +634,202 @@ impl vis_guest_native::Launcher for WorkerLauncher {
             _jail: jail,
         }))
     }
+}
+
+/// A Job Object that ends its process tree when the host closes it.
+struct Job(windows_sys::Win32::Foundation::HANDLE);
+
+// SAFETY: a Job Object handle is a kernel handle. Any thread can use it.
+unsafe impl Send for Job {}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        // SAFETY: this value owns the handle and closes it once.
+        unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0) };
+    }
+}
+
+/// A process tree with the rights of the user, for a host with the jail off.
+/// The child drops before its job, and the job ends the tree.
+struct Host {
+    child: std::process::Child,
+    job: Job,
+}
+
+impl fmt::Debug for Host {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.debug_struct("Host").finish_non_exhaustive()
+    }
+}
+
+impl Host {
+    fn spawn(command: &mut Command) -> io::Result<Self> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::JobObjects::{
+            AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+            SetInformationJobObject,
+        };
+        // SAFETY: null attributes and a null name make an unnamed job.
+        let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        if handle.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let job = Job(handle);
+        // SAFETY: an all-zero limit structure is valid; the flag is set below.
+        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        // SAFETY: `limits` is a live structure of the given size.
+        let set = unsafe {
+            SetInformationJobObject(
+                job.0,
+                JobObjectExtendedLimitInformation,
+                (&raw const limits).cast(),
+                u32::try_from(size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>())
+                    .map_err(io::Error::other)?,
+            )
+        };
+        if set == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut child = command.spawn()?;
+        // SAFETY: the child owns its process handle while this call runs.
+        if unsafe { AssignProcessToJobObject(job.0, child.as_raw_handle()) } == 0 {
+            let error = io::Error::last_os_error();
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error);
+        }
+        Ok(Self { child, job })
+    }
+
+    fn stop(&mut self, scope: StopScope) -> io::Result<()> {
+        if scope == StopScope::Worker {
+            return if self.child.try_wait()?.is_none() {
+                self.child.kill()
+            } else {
+                Ok(())
+            };
+        }
+        // SAFETY: the job handle is open while `self` lives.
+        if unsafe { windows_sys::Win32::System::JobObjects::TerminateJobObject(self.job.0, 1) } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+}
+
+impl WorkerProcess for Host {
+    fn id(&self) -> u32 {
+        self.child.id()
+    }
+    fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        self.child.try_wait()
+    }
+    fn capture_descendants(&mut self, _: StopScope) -> io::Result<()> {
+        // The job holds each descendant from its start.
+        Ok(())
+    }
+    fn signal(&mut self, scope: StopScope, _: bool) -> io::Result<()> {
+        self.stop(scope)
+    }
+    fn wait(&mut self) -> io::Result<ExitStatus> {
+        self.child.wait()
+    }
+}
+
+impl OwnedShell for Host {
+    fn id(&self) -> u32 {
+        self.child.id()
+    }
+    fn signal_tree(&mut self, _: bool) -> io::Result<()> {
+        self.stop(StopScope::Tree)
+    }
+    fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        self.child.try_wait()
+    }
+    fn wait(&mut self) -> io::Result<ExitStatus> {
+        self.child.wait()
+    }
+}
+
+/// Give a worker command the environment of the user. The package command
+/// clears the environment, so each user value that it does not set comes back.
+/// The user `PATH` follows the `PATH` of the package.
+fn user_environment(command: &mut Command) {
+    let set: Vec<String> = command
+        .get_envs()
+        .map(|(key, _)| key.to_string_lossy().to_ascii_uppercase())
+        .collect();
+    let package_path = command
+        .get_envs()
+        .find(|(key, _)| key.eq_ignore_ascii_case("PATH"))
+        .and_then(|(_, value)| value.map(OsStr::to_owned));
+    for (key, value) in std::env::vars_os() {
+        let upper = key.to_string_lossy().to_ascii_uppercase();
+        if upper == "PATH" {
+            let mut path = package_path.clone().unwrap_or_default();
+            if !path.is_empty() {
+                path.push(";");
+            }
+            path.push(value);
+            command.env(key, path);
+        } else if !set.contains(&upper) && !upper.starts_with("VIS_") {
+            command.env(key, value);
+        }
+    }
+}
+
+/// Start a session worker with the rights of the user.
+fn host_worker(mut command: Command, stdio: LaunchStdio) -> io::Result<Box<dyn WorkerProcess>> {
+    user_environment(&mut command);
+    stdio.apply(&mut command);
+    Ok(Box::new(Host::spawn(&mut command)?))
+}
+
+fn boxed_input(stream: std::process::ChildStdin) -> Box<dyn Write + Send> {
+    Box::new(stream)
+}
+
+/// Run one model command in PowerShell 7 with the rights of the user.
+pub(crate) fn host_shell(
+    request: &ShellRequest,
+    cwd: &Path,
+    env: std::collections::BTreeMap<String, String>,
+    output: File,
+) -> Result<ShellChild, Error> {
+    use std::process::Stdio;
+    let program_files = std::env::var("ProgramFiles").ok();
+    let argv = vis_tools::powershell::argv(
+        &vis_tools::powershell::executable(program_files.as_deref()),
+        &request.command,
+    );
+    let (program, args) = argv
+        .split_first()
+        .ok_or_else(|| Error::tool("The PowerShell command is empty."))?;
+    let stderr = output
+        .try_clone()
+        .map_err(|error| Error::tool(error.to_string()))?;
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .current_dir(plain(cwd))
+        .env_clear()
+        .envs(env)
+        .stdin(if request.tty {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(output)
+        .stderr(stderr);
+    let mut child = Host::spawn(&mut command).map_err(|error| Error::tool(error.to_string()))?;
+    let stdin = child.child.stdin.take().map(boxed_input);
+    Ok(ShellChild {
+        child: Box::new(child),
+        stdin,
+    })
 }
 
 /// Run each model command in PowerShell 7 in a new jail context. The host
@@ -809,5 +1012,149 @@ mod tests {
         let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
         let host = Command::new(system.join("whoami.exe")).output().unwrap();
         assert_eq!(out.trim(), String::from_utf8_lossy(&host.stdout).trim());
+    }
+
+    /// A live policy with the jail off.
+    struct Off;
+    impl Authority for Off {
+        fn policy(&self) -> vis_policy::Policy {
+            vis_policy::Policy::default()
+        }
+        fn held(&self, _: &Path, _: Option<vis_jail_native::files::Identity>) -> bool {
+            false
+        }
+        fn gate(&self, _: vis_policy::Access, _: &Path) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    struct UserEnv;
+    impl shell::Environment for UserEnv {
+        fn base(
+            &self,
+            _: &Caller,
+            _: &Path,
+        ) -> Result<std::collections::BTreeMap<String, String>, Error> {
+            Ok(std::env::vars().collect())
+        }
+        fn source(
+            &self,
+            _: &Caller,
+            _: &Path,
+            _: &str,
+            _: &str,
+            _: &serde_json::Map<String, serde_json::Value>,
+        ) -> Option<String> {
+            None
+        }
+    }
+
+    fn off_scope(workspace: &Path) -> Scope {
+        Scope {
+            session: "s".into(),
+            namespace: vis_tools::Namespace("ns".into()),
+            workspace: workspace.to_owned(),
+            scratch: None,
+            home: workspace.to_owned(),
+        }
+    }
+
+    fn cmd() -> Command {
+        let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
+        let mut command = Command::new(system.join("cmd.exe"));
+        command.env_clear();
+        command
+    }
+
+    #[test]
+    fn a_worker_runs_as_the_user_when_the_jail_is_off() {
+        let (root, outside) = (directory("off-worker"), directory("off-outside"));
+        fs::write(outside.join("note.txt"), "outside").unwrap();
+        // No jail resources: a jailed launch would fail.
+        let launcher = worker_launcher(root.join("none"), off_scope(&root), Arc::new(Off), vec![]);
+        let log = root.join("out.log");
+        let mut command = cmd();
+        command.args([
+            "/d",
+            "/c",
+            &format!(
+                "type {} & echo. & echo %USERPROFILE%",
+                outside.join("note.txt").display()
+            ),
+        ]);
+        let stdio = LaunchStdio {
+            stdout: Some(File::create(&log).unwrap()),
+            stderr: None,
+        };
+        let mut child =
+            vis_guest_native::Launcher::spawn(&launcher, command, LaunchPurpose::Version, stdio)
+                .unwrap();
+        assert!(child.wait().unwrap().success());
+        let out = fs::read_to_string(&log).unwrap();
+        assert!(out.contains("outside"), "{out}");
+        assert!(
+            out.contains(&std::env::var("USERPROFILE").unwrap()),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn a_tree_stop_ends_an_unconfined_worker_and_its_children() {
+        let root = directory("off-tree");
+        let launcher = worker_launcher(root.join("none"), off_scope(&root), Arc::new(Off), vec![]);
+        let mut command = cmd();
+        command.args(["/d", "/c", "ping -n 120 127.0.0.1 >nul"]);
+        let mut child = vis_guest_native::Launcher::spawn(
+            &launcher,
+            command,
+            LaunchPurpose::Version,
+            LaunchStdio::default(),
+        )
+        .unwrap();
+        let started = Instant::now();
+        child.signal(StopScope::Tree, true).unwrap();
+        child.wait().unwrap();
+        assert!(started.elapsed() < Duration::from_secs(30));
+    }
+
+    #[test]
+    fn the_shell_reads_outside_the_workspace_when_the_jail_is_off() {
+        let (root, outside) = (directory("off-shell"), directory("off-shell-outside"));
+        fs::write(outside.join("note.txt"), "outside").unwrap();
+        let shell = crate::HostShell {
+            scope: off_scope(&root),
+            authority: Arc::new(Off),
+            environment: Box::new(UserEnv),
+        };
+        let caller = Caller {
+            session: "s".into(),
+            namespace: vis_tools::Namespace("ns".into()),
+            call: None,
+        };
+        let request = ShellRequest {
+            door: ShellDoor::Sandbox,
+            id: "1".into(),
+            command: format!("Get-Content '{}'", outside.join("note.txt").display()),
+            cwd: vis_tools::PathGrant {
+                path: root.to_string_lossy().into_owned(),
+                display: String::new(),
+            },
+            env: serde_json::Map::new(),
+            jail_requests: serde_json::Map::new(),
+            tty: false,
+            timeout_ms: None,
+            timeout_secs: None,
+        };
+        let log = root.join("shell.log");
+        let mut child = vis_tools::native::Launcher::launch(
+            &shell,
+            &caller,
+            &request,
+            File::create(&log).unwrap(),
+        )
+        .unwrap();
+        assert!(child.child.wait().unwrap().success());
+        let out = fs::read_to_string(&log).unwrap();
+        assert!(out.contains("outside"), "{out}");
     }
 }

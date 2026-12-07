@@ -1,5 +1,7 @@
 use crate::{FileAuthority, Scope, shell};
-use std::{fs::File, path::Path, process::Command, sync::Arc};
+#[cfg(unix)]
+use std::process::Command;
+use std::{fs::File, path::Path, sync::Arc};
 use vis_jail_native::files::Authority;
 use vis_tools::{
     Access, Caller, Error, Policy as _, ShellDoor, ShellRequest,
@@ -8,7 +10,7 @@ use vis_tools::{
 
 /// A session shell without the OS jail. The host selects it only when the
 /// configuration does not turn on `jail.enabled`, as the manual describes:
-/// Bash then runs with the permissions and the environment of the user. The
+/// Bash (PowerShell on Windows) then runs with the permissions and the environment of the user. The
 /// Vis file rules still check the working folder.
 #[expect(missing_debug_implementations, reason = "dyn fields")]
 pub struct HostShell {
@@ -24,7 +26,6 @@ impl Launcher for HostShell {
         request: &ShellRequest,
         output: File,
     ) -> Result<ShellChild, Error> {
-        use std::{os::unix::process::CommandExt, process::Stdio};
         let authority = FileAuthority {
             scope: &self.scope,
             live: self.authority.as_ref(),
@@ -41,34 +42,49 @@ impl Launcher for HostShell {
             &request.env,
             self.scope.scratch.as_deref(),
         )?;
-        let script = if request.tty {
-            request.command.clone()
-        } else {
-            format!("exec 0</dev/null; {}", request.command)
-        };
-        let stderr = output
-            .try_clone()
-            .map_err(|error| Error::tool(error.to_string()))?;
-        let child = Command::new("/bin/bash")
-            .args(["--noprofile", "--norc", "-lc", &script])
-            .current_dir(cwd.path)
-            .env_clear()
-            .envs(env)
-            .stdin(if request.tty {
-                Stdio::piped()
-            } else {
-                Stdio::null()
-            })
-            .stdout(output)
-            .stderr(stderr)
-            .process_group(0)
-            .spawn()
-            .map_err(|error| Error::tool(error.to_string()))?;
-        ShellChild::from_group(child)
+        #[cfg(windows)]
+        return crate::windows::host_shell(request, Path::new(&cwd.path), env, output);
+        #[cfg(unix)]
+        bash(request, Path::new(&cwd.path), env, output)
     }
 }
 
-/// Bash that follows the live policy at each launch: the jail when
+/// Run the command in Bash in its own process group.
+#[cfg(unix)]
+fn bash(
+    request: &ShellRequest,
+    cwd: &Path,
+    env: std::collections::BTreeMap<String, String>,
+    output: File,
+) -> Result<ShellChild, Error> {
+    use std::{os::unix::process::CommandExt, process::Stdio};
+    let script = if request.tty {
+        request.command.clone()
+    } else {
+        format!("exec 0</dev/null; {}", request.command)
+    };
+    let stderr = output
+        .try_clone()
+        .map_err(|error| Error::tool(error.to_string()))?;
+    let child = Command::new("/bin/bash")
+        .args(["--noprofile", "--norc", "-lc", &script])
+        .current_dir(cwd)
+        .env_clear()
+        .envs(env)
+        .stdin(if request.tty {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(output)
+        .stderr(stderr)
+        .process_group(0)
+        .spawn()
+        .map_err(|error| Error::tool(error.to_string()))?;
+    ShellChild::from_group(child)
+}
+
+/// A shell that follows the live policy at each launch: the jail when
 /// `jail.enabled` is on, else the host shell.
 #[expect(missing_debug_implementations, reason = "dyn fields")]
 pub struct PolicyShell {
@@ -91,7 +107,7 @@ impl Launcher for PolicyShell {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use serde_json::{Map, Value};
