@@ -19,6 +19,11 @@ impl Ctx {
         let _ = writeln!(io::stderr().lock(), "vis-agent: {}", tilde(&self.env, text));
     }
 
+    /// Text on standard output exactly as given, for scripts and machine output.
+    pub(crate) fn print_raw(&self, text: &str) {
+        let _ = io::stdout().lock().write_all(text.as_bytes());
+    }
+
     /// Plain text on standard output, for lists and help.
     pub(crate) fn print(&self, text: &str) {
         let _ = io::stdout()
@@ -36,7 +41,15 @@ pub(crate) fn fail1(line: impl Into<String>) -> io::Error {
     io::Error::other(line.into())
 }
 
+/// A failure that the command already explained. `report` prints nothing for it.
+pub(crate) fn silent() -> io::Error {
+    io::Error::other(String::new())
+}
+
 pub(crate) fn report(env: &Env, error: &io::Error) {
+    if error.to_string().is_empty() {
+        return;
+    }
     let _ = writeln!(
         io::stderr().lock(),
         "vis-agent: {}",

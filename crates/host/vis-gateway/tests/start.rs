@@ -1631,3 +1631,28 @@ fn one_shot_interrupt_cancels_its_turn() {
     );
     let _ = fs::remove_dir_all(&home);
 }
+
+/// A gateway that does not answer is an error with the words of Vis, also for
+/// `speech models status`, which once printed "unavailable" and exit 0.
+#[test]
+fn unanswered_gateway_is_an_error() {
+    let home = std::env::temp_dir().join(format!("vis-unanswered-{}", std::process::id()));
+    fs::create_dir_all(&home).unwrap();
+    for args in [
+        &["speech", "models", "status"][..],
+        &["gateway", "status"][..],
+    ] {
+        let output = cli(&home)
+            .env("VIS_GATEWAY_URL", "http://127.0.0.1:9")
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            "vis-agent: no gateway answered at http://127.0.0.1:9. Check that it is running and reachable; a token-gated gateway also needs --gateway-token.\n",
+            "{args:?}"
+        );
+    }
+    let _ = fs::remove_dir_all(&home);
+}

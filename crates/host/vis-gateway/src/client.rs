@@ -49,6 +49,18 @@ struct Endpoint {
 }
 
 impl Endpoint {
+    /// The error of a gateway that does not accept the connection, as Vis words it.
+    fn unanswered(&self, error: &io::Error) -> io::Error {
+        io::Error::new(
+            error.kind(),
+            format!(
+                "no gateway answered at http://{}{}. Check that it is running and reachable; a token-gated gateway also needs --gateway-token.",
+                self.authority,
+                self.prefix.trim_end_matches('/')
+            ),
+        )
+    }
+
     fn remote(globals: &Globals) -> io::Result<Option<Self>> {
         let explicit = globals.gateway.as_deref();
         let from_env = nonblank("VIS_GATEWAY_URL");
@@ -231,7 +243,9 @@ impl Endpoint {
         hyper::Response<hyper::body::Incoming>,
         tokio::task::JoinHandle<Result<(), hyper::Error>>,
     )> {
-        let socket = tokio::net::TcpStream::connect(&self.authority).await?;
+        let socket = tokio::net::TcpStream::connect(&self.authority)
+            .await
+            .map_err(|error| self.unanswered(&error))?;
         let (mut client, connection) = hyper::client::conn::http1::handshake(TokioIo::new(socket))
             .await
             .map_err(io::Error::other)?;
@@ -798,6 +812,7 @@ mod one_shot;
 mod provider;
 mod set;
 mod structured;
+mod table;
 
 /// The time that a client waits for a new daemon to open its store.
 const STORE_WAIT: Duration = Duration::from_secs(60);
@@ -812,6 +827,10 @@ fn attached(globals: &Globals, args: &Arguments) -> io::Result<Endpoint> {
     let (endpoint, _) = Target::new(&opt)?.start(globals)?;
     endpoint.await_ready(STORE_WAIT)?;
     Ok(endpoint)
+}
+
+pub(crate) fn session_ids() -> io::Result<Vec<(String, String)>> {
+    history::session_ids()
 }
 
 pub(crate) fn doctor_command(globals: &Globals, args: &Arguments) -> Output {

@@ -195,3 +195,34 @@ fn package_command_keeps_its_arguments_and_runtime_ids_are_open() {
     assert_eq!(args.raw, ["sample-2", "--gateway", "a b"]);
     assert_eq!(invoke(&["--runtime", "bad/runtime", "version"]).code, 2);
 }
+
+/// Vis reads a word after `sessions`, `projects` or `automations` as a
+/// subcommand, and refuses one that does not exist.
+#[test]
+fn runnable_parent_refuses_an_unknown_subcommand() {
+    let out = invoke(&["sessions", "lsit", "now"]);
+    assert_eq!(out.code, 2);
+    assert!(
+        out.stdout
+            .starts_with("Unknown command: vis-agent sessions lsit now\n\n"),
+        "{}",
+        out.stdout
+    );
+    assert!(
+        out.stdout
+            .ends_with(include_str!("fixtures/sessions-help.txt"))
+    );
+    let out = invoke(&["automations", "bogus"]);
+    assert_eq!(out.code, 2);
+    assert!(
+        out.stdout
+            .starts_with("Unknown command: vis-agent automations bogus\n\n")
+    );
+    let out = invoke(&["automations", "--json", "bogus"]);
+    assert!(
+        out.stdout
+            .starts_with("Unknown command: vis-agent automations bogus\n\n")
+    );
+    let out = invoke(&["automations", "bogus", "--zz"]);
+    assert!(out.stdout.starts_with("Unknown flag: --zz\n"));
+}

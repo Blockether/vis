@@ -109,6 +109,98 @@ INSTALLATION
   desktop          Open the Companion desktop app (desktop --help)
 ";
 
+use vis_gateway::vis_cli::completion::Extra;
+
+/// The commands of this binary for shell completion. The engine adds its own tree.
+pub(crate) const COMPLETION: &[Extra] = &[
+    Extra {
+        name: "install",
+        doc: "Install the vis-agent command and a release",
+        values: INSTALL.values,
+        flags: INSTALL.flags,
+        positional: None,
+    },
+    Extra {
+        name: "update",
+        doc: "Install the newest build of the track, and this command with it",
+        values: UPDATE.values,
+        flags: UPDATE.flags,
+        positional: None,
+    },
+    Extra {
+        name: "upgrade",
+        doc: "Install the newest build of the track (alias of update)",
+        values: UPDATE.values,
+        flags: UPDATE.flags,
+        positional: None,
+    },
+    Extra {
+        name: "switch",
+        doc: "Select a release, a beta or the dev track",
+        values: SWITCH.values,
+        flags: SWITCH.flags,
+        positional: Some("switch"),
+    },
+    Extra {
+        name: "rollback",
+        doc: "Select the preceding build again",
+        values: &[],
+        flags: &[],
+        positional: None,
+    },
+    Extra {
+        name: "uninstall",
+        doc: "Remove Vis from this computer",
+        values: UNINSTALL.values,
+        flags: UNINSTALL.flags,
+        positional: None,
+    },
+    Extra {
+        name: "apparmor",
+        doc: "Let the Linux jail make user namespaces under AppArmor",
+        values: &[],
+        flags: &[],
+        positional: None,
+    },
+    Extra {
+        name: "tui",
+        doc: "Open the terminal client with a local gateway",
+        values: &[
+            "gateway",
+            "gateway-token",
+            "runtime",
+            "session-id",
+            "extensions",
+            "tools",
+        ],
+        flags: &[
+            "resume",
+            "continue",
+            "check-audio",
+            "no-global",
+            "no-project",
+            "vanilla",
+            "debug",
+            "version",
+        ],
+        positional: None,
+    },
+    Extra {
+        name: "desktop",
+        doc: "Open the Companion desktop app",
+        values: DESKTOP.values,
+        flags: DESKTOP.flags,
+        positional: None,
+    },
+    Extra {
+        name: "completion",
+        doc: "Write the shell completion script",
+        values: &[],
+        flags: &[],
+        positional: Some("shells"),
+    },
+];
+
 #[derive(Clone, Copy)]
 pub(crate) struct Spec {
     pub(crate) values: &'static [&'static str],
@@ -177,6 +269,12 @@ pub(crate) fn parse(command: &str, args: &[String], spec: Spec) -> Result<Parsed
             parsed.flags.push("yes".to_owned());
             continue;
         }
+        // Vis words these errors for each command.
+        match command {
+            "rollback" => return Err(vec!["Usage: vis-agent rollback".to_owned()]),
+            "uninstall" => return Err(vec![format!("uninstall: unknown argument: {arg}")]),
+            _ => {}
+        }
         if arg.starts_with('-') {
             return Err(vec![
                 format!("{command}: unknown option {arg}"),
@@ -184,7 +282,11 @@ pub(crate) fn parse(command: &str, args: &[String], spec: Spec) -> Result<Parsed
             ]);
         }
         if parsed.positional.len() >= spec.positional {
-            return Err(vec![format!("{command}: one identifier at a time")]);
+            let mut lines = vec![format!("{command}: one identifier at a time")];
+            if command == "switch" {
+                lines.push("Run: vis-agent switch list".to_owned());
+            }
+            return Err(lines);
         }
         parsed.positional.push(arg.clone());
     }
@@ -263,6 +365,30 @@ mod tests {
             parse("uninstall", &args("-y --dry-run"), UNINSTALL)
                 .unwrap()
                 .flag("yes")
+        );
+    }
+
+    /// The argument errors of Vis for rollback, uninstall and switch.
+    #[test]
+    fn errors_follow_vis() {
+        assert_eq!(
+            parse("rollback", &args("extra"), NONE).unwrap_err(),
+            ["Usage: vis-agent rollback"]
+        );
+        assert_eq!(
+            parse("rollback", &args("--x"), NONE).unwrap_err(),
+            ["Usage: vis-agent rollback"]
+        );
+        assert_eq!(
+            parse("uninstall", &args("--bogus"), UNINSTALL).unwrap_err(),
+            ["uninstall: unknown argument: --bogus"]
+        );
+        assert_eq!(
+            parse("switch", &args("a b"), SWITCH).unwrap_err(),
+            [
+                "switch: one identifier at a time",
+                "Run: vis-agent switch list"
+            ]
         );
     }
 }

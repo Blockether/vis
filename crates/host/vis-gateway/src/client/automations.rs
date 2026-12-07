@@ -19,7 +19,7 @@ fn state(v: &Value) -> &str {
     }
 }
 fn time(v: &Value) -> String {
-    v.as_i64().map_or_else(|| "-".into(), |v| v.to_string())
+    v.as_i64().map_or_else(|| "-".into(), super::table::date)
 }
 
 fn find(items: &[Value], needle: &str) -> io::Result<Value> {
@@ -78,19 +78,31 @@ pub(super) fn call(endpoint: &Endpoint, command: &str, args: &Arguments) -> io::
         "list" if args.flag("json") => format!("{all}\n"),
         "list" if items.is_empty() => "No automations.\n".into(),
         "list" => {
-            let mut out="\n  Automations\n\n  ID                                    Name                      State     Extension     Next run\n".to_owned();
+            let mut out = "\n  Automations\n\n".to_owned();
+            let rows: Vec<Vec<String>> = items
+                .iter()
+                .map(|a| {
+                    vec![
+                        text(a, "id").to_string(),
+                        text(a, "name").to_string(),
+                        state(a).to_string(),
+                        text(&a["owner"], "extension").to_string(),
+                        time(&a["next_run_at"]),
+                    ]
+                })
+                .collect();
+            super::table::render(
+                &mut out,
+                &[
+                    super::table::Column::left("ID", 36),
+                    super::table::Column::left("Name", 24).grow(),
+                    super::table::Column::left("State", 8),
+                    super::table::Column::left("Extension", 12),
+                    super::table::Column::left("Next run", 16),
+                ],
+                &rows,
+            );
             use std::fmt::Write;
-            for a in items {
-                let _ = writeln!(
-                    out,
-                    "  {:36}  {:24}  {:8}  {:12}  {}",
-                    text(a, "id"),
-                    text(a, "name"),
-                    state(a),
-                    text(&a["owner"], "extension"),
-                    time(&a["next_run_at"])
-                );
-            }
             let _ = writeln!(out, "\n  {} automation(s)\n", items.len());
             out
         }

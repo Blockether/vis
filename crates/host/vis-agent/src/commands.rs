@@ -2,14 +2,14 @@
 use crate::{
     apparmor,
     cli::{self, Parsed},
-    desktop, dev,
+    completions, desktop, dev,
     install::{self, Choice},
     pathenv,
     paths::{self, Layout},
     source::Source,
     state::{self, PathEntry, Record},
     track::{self, Switch, Track, Wanted},
-    ui::{Ctx, fail},
+    ui::{self, Ctx, fail},
     uninstall,
 };
 use std::{
@@ -21,6 +21,22 @@ use std::{
 /// Run a command of this binary. `None` when the engine owns the command.
 pub(crate) fn launcher(ctx: &Ctx, args: &[String]) -> Option<io::Result<ExitCode>> {
     let (command, rest) = args.split_first()?;
+    match command.as_str() {
+        "completion" => {
+            let output = vis_gateway::vis_cli::completion_command(&paths::program_name(), rest);
+            return Some(emit(ctx, &output));
+        }
+        "__complete" => {
+            let text = vis_gateway::vis_cli::completion::complete(
+                rest,
+                cli::COMPLETION,
+                &mut vis_gateway::completion_values,
+            );
+            ctx.print_raw(&text);
+            return Some(Ok(ExitCode::SUCCESS));
+        }
+        _ => {}
+    }
     if command == "desktop" {
         return Some(desktop_command(ctx, rest));
     }
@@ -63,6 +79,15 @@ fn desktop_command(ctx: &Ctx, args: &[String]) -> io::Result<ExitCode> {
         })
 }
 
+/// Write an engine output and give its exit code.
+fn emit(ctx: &Ctx, output: &vis_gateway::vis_cli::Output) -> io::Result<ExitCode> {
+    ctx.print_raw(&output.stdout);
+    if !output.stderr.is_empty() {
+        let _ = io::Write::write_all(&mut io::stderr().lock(), output.stderr.as_bytes());
+    }
+    Ok(ExitCode::from(output.code))
+}
+
 type Runner = fn(&Ctx, &Parsed) -> io::Result<()>;
 
 fn update_command(ctx: &Ctx, parsed: &Parsed) -> io::Result<()> {
@@ -93,7 +118,13 @@ fn parse(
     spec: cli::Spec,
     help: &str,
 ) -> io::Result<Option<Parsed>> {
-    let parsed = cli::parse(name, args, spec).map_err(|lines| fail(&lines))?;
+    let parsed = cli::parse(name, args, spec).map_err(|lines| {
+        // Vis shows the uninstall help before its argument error.
+        if name == "uninstall" {
+            ctx.print(help);
+        }
+        fail(&lines)
+    })?;
     if parsed.help {
         ctx.print(help);
         return Ok(None);
@@ -186,8 +217,9 @@ fn update(
         Some(record) if record.edition != edition => {
             let record = Record { edition, ..record };
             record.write(&ctx.layout)?;
+            completions::install(ctx, true);
         }
-        Some(_) => {}
+        Some(_) => completions::install(ctx, true),
         None => ctx.say("no vis-agent command is installed; run vis-agent install to add one"),
     }
     Ok(())
@@ -295,6 +327,7 @@ fn install(ctx: &Ctx, parsed: &Parsed) -> io::Result<()> {
     if !parsed.flag("no-modify-path") && !pathenv::on_path(&ctx.env, &dir) {
         add_to_path(ctx, &dir, &mut record)?;
     }
+    completions::install(ctx, !parsed.flag("no-modify-path"));
     ctx.say(&format!("installed {}", command.display()));
     next_steps(ctx, &choice, pinned);
     let consent = match (parsed.flag("apparmor"), parsed.flag("no-apparmor")) {
@@ -327,8 +360,9 @@ fn restore(layout: &Layout, previous: Option<&Record>) {
 
 fn switch(ctx: &Ctx, parsed: &Parsed) -> io::Result<()> {
     let Some(identifier) = parsed.positional.first() else {
+        // As in Vis: the help, and exit status 1 with no other message.
         ctx.print(cli::SWITCH_HELP);
-        return Err(fail(&["switch: name a build or list".to_owned()]));
+        return Err(ui::silent());
     };
     match track::switch(identifier).map_err(|lines| fail(&lines))? {
         Switch::List => list(ctx),

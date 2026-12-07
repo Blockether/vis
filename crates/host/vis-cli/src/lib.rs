@@ -1,5 +1,6 @@
 //! Native engine CLI. The parser does not perform I/O or start the engine.
 
+pub mod completion;
 mod help;
 mod specs;
 
@@ -259,6 +260,23 @@ fn globals(args: Vec<String>) -> (Globals, Vec<String>, Vec<String>) {
     (globals, out, run)
 }
 
+/// The output of `completion ARGS` for the command `program`.
+pub fn completion_command(program: &str, args: &[String]) -> Output {
+    match args {
+        [shell] if help_flag(shell) => Output::stdout(completion::usage(program)),
+        [shell] => match completion::Shell::parse(shell) {
+            Some(shell) => Output::stdout(completion::script(shell, program)),
+            None => Output::user_error(format!(
+                "unknown shell '{shell}'. Use bash, zsh, fish or powershell."
+            )),
+        },
+        _ => Output {
+            code: 2,
+            ..Output::stdout(completion::usage(program))
+        },
+    }
+}
+
 pub fn parse(args: impl IntoIterator<Item = String>) -> (Globals, Command) {
     let (globals, args, run) = globals(args.into_iter().collect());
     let command = if let Some(id) = &globals.runtime
@@ -308,6 +326,20 @@ fn parse_command(args: &[String], run: Vec<String>) -> Command {
     }
     if args.len() == 1 && matches!(word, Some("version" | "-V" | "--version")) {
         return Command::Version;
+    }
+    // Shell completion: hidden from the help, so that the help stays as in Vis.
+    if let Some(word @ ("completion" | "__complete")) = word {
+        return Command::Local(
+            LocalCommand::Domain(if word == "completion" {
+                &["completion"]
+            } else {
+                &["__complete"]
+            }),
+            Arguments {
+                raw: args.get(1..).unwrap_or_default().to_vec(),
+                ..Arguments::default()
+            },
+        );
     }
     if word == Some("runtime") && !(args.len() == 2 && help_flag(&args[1])) {
         return Command::Local(
@@ -384,6 +416,19 @@ fn parse_command(args: &[String], run: Vec<String>) -> Command {
     }
     let parsed = match parse_leaf(spec, residual) {
         Ok(args) => args,
+        // After a parent command without positional arguments, a word that is
+        // not a flag names a subcommand that does not exist.
+        Err(LeafError::Usage(msg))
+            if parent
+                && !spec.args.iter().any(|a| !a.flag)
+                && msg.starts_with("Unexpected argument") =>
+        {
+            let words = msg.split_once(": ").map_or("", |(_, words)| words);
+            return invalid(
+                spec,
+                format!("Unknown command: vis-agent {} {words}", spec.path.join(" ")),
+            );
+        }
         Err(LeafError::Usage(msg)) => return invalid(spec, msg),
         Err(LeafError::Value(msg)) => return Command::Display(Output::user_error(msg)),
     };

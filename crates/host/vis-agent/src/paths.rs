@@ -127,6 +127,17 @@ pub(crate) fn command_file() -> String {
     exe("vis-agent")
 }
 
+/// The command name for shell completion: the name this program was started
+/// with. The engine of a bundle completes as the public `vis-agent` command.
+pub(crate) fn program_name() -> String {
+    env::args_os()
+        .next()
+        .map(PathBuf::from)
+        .and_then(|path| path.file_stem().map(|s| s.to_string_lossy().into_owned()))
+        .filter(|name| !name.is_empty() && !name.ends_with("-native"))
+        .unwrap_or_else(|| "vis-agent".to_owned())
+}
+
 pub(crate) const STAMP: &str = "vis-agent-native.build";
 pub(crate) const MANIFEST: &str = "manifest.json";
 

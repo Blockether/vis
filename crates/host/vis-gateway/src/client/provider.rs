@@ -7,6 +7,35 @@ use std::{
     io::{BufRead, IsTerminal, Read as _},
 };
 
+/// `Available providers:` and one `id  label` line for each provider, as Vis prints them.
+fn available(known: &BTreeMap<&str, (&str, Option<&str>)>) -> String {
+    if known.is_empty() {
+        return "No providers registered.\n".into();
+    }
+    let width = known.keys().map(|id| id.chars().count()).max().unwrap_or(0) + 2;
+    let mut out = String::from("Available providers:\n");
+    for (id, (label, _)) in known {
+        let _ = writeln!(out, "  {id:<width$}{label}");
+    }
+    out
+}
+
+/// The `Authenticated:` reading of a status record.
+fn summary(record: &Value) -> &'static str {
+    match (
+        record["state"].as_str().unwrap_or("unverified"),
+        record["authenticated"] == true,
+    ) {
+        ("verified", _) => "verified",
+        ("rejected", _) => "rejected",
+        ("degraded", _) => "usable; live check unavailable",
+        (_, true) => "saved, not verified",
+        _ => "not verified",
+    }
+}
+
+const RULE: &str = "  ─────────────────────────────────\n";
+
 pub(super) fn execute(globals: &Globals, op: &str, args: &Arguments) -> io::Result<Output> {
     let endpoint = attached(globals, args)?;
     let selected = args.value("provider");
@@ -33,6 +62,14 @@ pub(super) fn execute(globals: &Globals, op: &str, args: &Arguments) -> io::Resu
             Some((id, (label, base)))
         })
         .collect();
+    let quiet = args.flag("quiet");
+    let json_out = args.flag("json");
+    if selected.is_none() && matches!(op, "auth" | "logout") {
+        return Ok(Output::stdout(format!(
+            "Usage: vis-agent providers {op} <provider>\n\n{}",
+            available(&known)
+        )));
+    }
     if let Some(id) = selected
         && !known.contains_key(id)
     {
@@ -42,27 +79,16 @@ pub(super) fn execute(globals: &Globals, op: &str, args: &Arguments) -> io::Resu
                 .is_some_and(|p| p.iter().any(|r| r["id"] == id))
         {
             let mut out = String::new();
-            limits(&endpoint, id, id, &mut out)?;
+            limits(&endpoint, id, id, &mut out);
             return Ok(Output::stdout(out));
         }
-        let mut out = if args.flag("quiet") {
+        let out = if quiet {
             String::new()
-        } else if args.flag("json") {
+        } else if json_out {
             format!("{}\n", json!({"provider":id,"error":"unknown provider"}))
         } else {
-            format!("Unknown provider: {id}\n\n")
+            format!("Unknown provider: {id}\n\n{}", available(&known))
         };
-        if !args.flag("json") && !args.flag("quiet") {
-            if known.is_empty() {
-                out.push_str("No providers registered.\n");
-            } else {
-                let _ = writeln!(
-                    out,
-                    "Registered providers: {}",
-                    known.keys().copied().collect::<Vec<_>>().join(", ")
-                );
-            }
-        }
         return Ok(Output {
             stdout: out,
             code: if op == "status" { 2 } else { 0 },
@@ -71,6 +97,7 @@ pub(super) fn execute(globals: &Globals, op: &str, args: &Arguments) -> io::Resu
     }
     let mut out = String::new();
     let mut records = Vec::new();
+    let mut rows = Vec::new();
     let mut code = 0;
     for (&id, &(label, base)) in &known {
         if selected.is_some_and(|sel| sel != id) {
@@ -85,20 +112,13 @@ pub(super) fn execute(globals: &Globals, op: &str, args: &Arguments) -> io::Resu
                 );
             }
             "auth" => return login(&endpoint, id, label),
-            "limits" => limits(&endpoint, id, label, &mut out)?,
+            "limits" => limits(&endpoint, id, label, &mut out),
             "status" | "list" => {
                 let value = send(&endpoint, id, "status", Method::GET, None)?;
                 let status = &value["status"];
                 let record = auth_record(id, label, status);
                 let state = record["state"].as_str().unwrap_or("unverified");
                 let authenticated = record["authenticated"] == true;
-                let summary = match (state, authenticated) {
-                    ("verified", _) => "verified",
-                    ("rejected", _) => "rejected",
-                    ("degraded", _) => "usable; live check unavailable",
-                    (_, true) => "saved, not verified",
-                    _ => "not verified",
-                };
                 if selected.is_some() {
                     code = if state == "verified" {
                         0
@@ -108,30 +128,70 @@ pub(super) fn execute(globals: &Globals, op: &str, args: &Arguments) -> io::Resu
                         3
                     };
                 }
-                if !args.flag("json") && !args.flag("quiet") {
-                    if op == "list" {
-                        if out.is_empty() {
-                            out.push_str("\n  Providers\n");
-                        }
-                        let _ = writeln!(
-                            out,
-                            "  {id:<22} {label:<25} {summary:<24} {}",
-                            base.unwrap_or("-")
-                        );
-                    } else {
-                        let _ = writeln!(
-                            out,
-                            "\n  {label} Provider Status\n  Authenticated:  {summary}"
-                        );
-                        limits(&endpoint, id, label, &mut out)?;
+                if op == "list" {
+                    let report = limit_report(&endpoint, id);
+                    let number = |key: &str| {
+                        report["static"][key]
+                            .as_i64()
+                            .map_or_else(|| "-".to_owned(), |n| n.to_string())
+                    };
+                    rows.push(vec![
+                        id.to_owned(),
+                        label.to_owned(),
+                        state.to_owned(),
+                        number("rpm"),
+                        number("tpm"),
+                        base.unwrap_or("-").to_owned(),
+                    ]);
+                } else if !json_out && !quiet {
+                    let _ = write!(out, "\n  {label} Provider Status\n{RULE}");
+                    if let Some(base) = base {
+                        let _ = writeln!(out, "  Base URL:       {base}");
                     }
+                    let _ = writeln!(out, "  Authenticated:  {}", summary(&record));
+                    if let Some(fields) = status.as_object() {
+                        let mut fields: Vec<_> = fields.iter().collect();
+                        fields.sort_by(|a, b| a.0.cmp(b.0));
+                        for (key, value) in fields {
+                            if matches!(
+                                key.as_str(),
+                                "is_authenticated" | "is_loading" | "auth_state"
+                            ) {
+                                continue;
+                            }
+                            let name = format!("{}:", entry_label(key));
+                            let _ = writeln!(out, "  {name:<15}{}", status_value(value));
+                        }
+                    }
+                    limit_lines(&limit_report(&endpoint, id), &mut out);
+                    out.push('\n');
                 }
                 records.push(record);
             }
             _ => return Ok(Output::unimplemented()),
         }
     }
-    if args.flag("json") && !args.flag("quiet") {
+    if op == "list" {
+        if rows.is_empty() {
+            return Ok(Output::stdout("No providers registered.\n"));
+        }
+        let mut text = String::from("\n  Providers\n\n");
+        super::table::render(
+            &mut text,
+            &[
+                super::table::Column::left("ID", 18),
+                super::table::Column::left("Label", 28),
+                super::table::Column::left("Auth", 6),
+                super::table::Column::right("Catalog RPM", 11),
+                super::table::Column::right("Catalog TPM", 12),
+                super::table::Column::left("Base URL", 36),
+            ],
+            &rows,
+        );
+        let _ = write!(text, "\n  {} provider(s)\n\n", rows.len());
+        return Ok(Output::stdout(text));
+    }
+    if json_out && !quiet {
         out = format!(
             "{}\n",
             if selected.is_some() {
@@ -140,7 +200,7 @@ pub(super) fn execute(globals: &Globals, op: &str, args: &Arguments) -> io::Resu
                 json!(records)
             }
         );
-    } else if out.is_empty() && !args.flag("quiet") {
+    } else if out.is_empty() && !quiet && !json_out {
         out.push_str("No providers registered.\n");
     }
     Ok(Output {
@@ -148,6 +208,133 @@ pub(super) fn execute(globals: &Globals, op: &str, args: &Arguments) -> io::Resu
         code,
         ..Output::default()
     })
+}
+
+/// A status key as a label: `account_type` is `Account type`.
+fn entry_label(key: &str) -> String {
+    let text = key.replace(['-', '_'], " ").to_lowercase();
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
+}
+
+/// A status value as text: maps as `k: v` in key order, lists joined with commas.
+fn status_value(value: &Value) -> String {
+    match value {
+        Value::Null => String::new(),
+        Value::String(s) => s.clone(),
+        Value::Object(map) => {
+            let mut fields: Vec<_> = map.iter().collect();
+            fields.sort_by(|a, b| a.0.cmp(b.0));
+            fields
+                .into_iter()
+                .map(|(k, v)| format!("{k}: {}", status_value(v)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        }
+        Value::Array(items) => items
+            .iter()
+            .map(status_value)
+            .collect::<Vec<_>>()
+            .join(", "),
+        other => other.to_string(),
+    }
+}
+
+/// The limit report of a provider. A failed request is a report with its error.
+fn limit_report(endpoint: &Endpoint, id: &str) -> Value {
+    match send(endpoint, id, "limits", Method::GET, None) {
+        Ok(data) => data["report"].clone(),
+        Err(error) => json!({
+            "status": "error",
+            "static": {},
+            "dynamic": {"limits": []},
+            "error": {"message": error.to_string()},
+        }),
+    }
+}
+
+fn limit_window(window: &Value) -> Option<String> {
+    let kind = window["kind"].as_str()?;
+    let mut text = kind.to_owned();
+    if let Some(unit) = window["unit"].as_str() {
+        let size = window["size"].as_i64().unwrap_or(1);
+        let _ = write!(text, " {size}/{unit}");
+    }
+    if let Some(ms) = window["resets_at_ms"].as_i64() {
+        let _ = write!(text, ", resets {}", super::table::date(ms));
+    }
+    Some(text)
+}
+
+fn limit_row(row: &Value) -> String {
+    let number = |key: &str| row[key].as_i64();
+    let quota = if row["is_unlimited"] == true {
+        Some("unlimited".to_owned())
+    } else if let Some(limit) = number("limit") {
+        Some(format!(
+            "{}{limit}{}",
+            number("used").map_or_else(String::new, |used| format!("{used}/")),
+            number("remaining").map_or_else(String::new, |left| format!(" ({left} left)"))
+        ))
+    } else {
+        number("used").map(|used| format!("used {used}"))
+    };
+    let attrs: Vec<String> = [
+        row["scope"].as_str().map(str::to_owned),
+        row["kind"].as_str().map(str::to_owned),
+        limit_window(&row["window"]),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let mut text = row["label"].as_str().unwrap_or_default().to_owned();
+    if !attrs.is_empty() {
+        let _ = write!(text, " [{}]", attrs.join(", "));
+    }
+    if let Some(quota) = quota {
+        let _ = write!(text, ": {quota}");
+    }
+    if let Some(note) = row["note"].as_str() {
+        let _ = write!(text, " - {note}");
+    }
+    text
+}
+
+/// The limit lines of `providers status` and `providers limits`.
+fn limit_lines(report: &Value, out: &mut String) {
+    let _ = writeln!(
+        out,
+        "  Limits status: {}",
+        report["status"].as_str().unwrap_or("error")
+    );
+    let catalog = report["static"].as_object().filter(|m| !m.is_empty());
+    for (key, name) in [("rpm", "RPM"), ("tpm", "TPM")] {
+        if let Some(value) = catalog.and_then(|m| m.get(key)).filter(|v| !v.is_null()) {
+            let _ = writeln!(out, "  Catalog {name}:    {}", status_value(value));
+        }
+    }
+    match report["dynamic"]["limits"].as_array() {
+        Some(rows) if !rows.is_empty() => {
+            out.push_str("  Dynamic limits:\n");
+            for row in rows {
+                let _ = writeln!(out, "    - {}", limit_row(row));
+            }
+        }
+        _ => out.push_str("  Dynamic limits: none reported\n"),
+    }
+    if let Some(note) = report["dynamic"]["note"].as_str() {
+        let _ = writeln!(out, "  Note:           {note}");
+    }
+    if catalog.is_some() {
+        out.push_str(
+            "  Catalog RPM / TPM come from catalog metadata, not live account quota usage.\n",
+        );
+    }
+    if let Some(message) = report["error"]["message"].as_str() {
+        let _ = writeln!(out, "  Error:          {message}");
+    }
 }
 
 fn auth_record(id: &str, label: &str, status: &Value) -> Value {
@@ -185,24 +372,10 @@ fn send(
         .map_err(|_| io::Error::other("The provider returned an invalid answer."))
 }
 
-fn limits(endpoint: &Endpoint, id: &str, label: &str, out: &mut String) -> io::Result<()> {
-    let data = send(endpoint, id, "limits", Method::GET, None)?;
-    let report = &data["report"];
-    let _ = writeln!(out, "\n  {label} Limits");
-    if let Some(fields) = report["static"].as_object() {
-        for (k, v) in fields {
-            let _ = writeln!(out, "  {k}: {v}");
-        }
-    }
-    if let Some(note) = report["dynamic"]["note"].as_str() {
-        let _ = writeln!(out, "  {note}");
-    }
-    if let Some(rows) = report["dynamic"]["limits"].as_array() {
-        for row in rows {
-            let _ = writeln!(out, "  {row}");
-        }
-    }
-    Ok(())
+fn limits(endpoint: &Endpoint, id: &str, label: &str, out: &mut String) {
+    let _ = write!(out, "\n  {label} Limits\n{RULE}");
+    limit_lines(&limit_report(endpoint, id), out);
+    out.push('\n');
 }
 
 fn login(endpoint: &Endpoint, id: &str, label: &str) -> io::Result<Output> {
@@ -323,6 +496,40 @@ fn secret_input(prompt: &str) -> io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The provider list and limit lines in the words and order of Vis.
+    #[test]
+    fn vis_provider_text() {
+        let mut known = BTreeMap::new();
+        known.insert("anthropic-coding-plan", ("Anthropic (Subscription)", None));
+        known.insert("openai", ("OpenAI", Some("https://api.openai.com/v1")));
+        assert_eq!(
+            available(&known),
+            "Available providers:\n  anthropic-coding-plan  Anthropic (Subscription)\n  openai                 OpenAI\n"
+        );
+        let mut out = String::new();
+        limit_lines(
+            &json!({"status":"ok","static":{"rpm":60},"dynamic":{"limits":[
+                {"label":"Requests","scope":"account","used":3,"limit":10,"remaining":7}
+            ],"note":"Live."}}),
+            &mut out,
+        );
+        assert_eq!(
+            out,
+            "  Limits status: ok\n  Catalog RPM:    60\n  Dynamic limits:\n    - Requests [account]: 3/10 (7 left)\n  Note:           Live.\n  Catalog RPM / TPM come from catalog metadata, not live account quota usage.\n"
+        );
+        let mut out = String::new();
+        limit_lines(
+            &json!({"status":"unsupported","static":{},"dynamic":{"limits":[]}}),
+            &mut out,
+        );
+        assert_eq!(
+            out,
+            "  Limits status: unsupported\n  Dynamic limits: none reported\n"
+        );
+        assert_eq!(entry_label("account_type"), "Account type");
+        assert_eq!(status_value(&json!({"b":1,"a":["x","y"]})), "a: x, y, b: 1");
+    }
     #[test]
     fn auth_projection_excludes_credentials_and_distinguishes_saved_keys() {
         let saved = auth_record(

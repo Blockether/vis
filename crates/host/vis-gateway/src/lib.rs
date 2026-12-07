@@ -200,6 +200,71 @@ const NO_LOCAL_MODELS: &str = "Local model files need the vis edition and its in
 struct NativeLocal {
     inference: bool,
 }
+
+pub use vis_cli;
+
+/// The name of this program as the shell knows it, for its completion script.
+fn program_name() -> String {
+    env::args_os()
+        .next()
+        .map(PathBuf::from)
+        .and_then(|path| path.file_stem().map(|s| s.to_string_lossy().into_owned()))
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "vis-agent".to_owned())
+}
+
+/// The values of a dynamic completion kind: `sessions`, `providers` or
+/// `runtimes`. It reads only local files, opens no network connection, and
+/// gives an empty list on each error.
+pub fn completion_values(kind: &str) -> Vec<(String, String)> {
+    match kind {
+        "providers" => vis_providers::presets::PRESETS
+            .iter()
+            .map(|p| (p.id.to_owned(), p.label.to_owned()))
+            .collect(),
+        "sessions" => client::session_ids().unwrap_or_default(),
+        "runtimes" => runtime_ids(),
+        _ => Vec::new(),
+    }
+}
+
+#[cfg(any(
+    all(
+        any(target_os = "macos", target_os = "linux"),
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
+fn runtime_ids() -> Vec<(String, String)> {
+    let Ok(options) = Options::new(&vis_cli::Globals::default(), &vis_cli::Arguments::default())
+    else {
+        return Vec::new();
+    };
+    let Ok(output) = host::runtime::cli(&options.home, &["list".to_owned()]) else {
+        return Vec::new();
+    };
+    output
+        .stdout
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split('\t');
+            let id = fields.next()?.trim();
+            let name = fields.nth(1).unwrap_or_default().trim();
+            (!id.is_empty()).then(|| (id.to_owned(), name.to_owned()))
+        })
+        .collect()
+}
+
+#[cfg(not(any(
+    all(
+        any(target_os = "macos", target_os = "linux"),
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+)))]
+fn runtime_ids() -> Vec<(String, String)> {
+    Vec::new()
+}
 impl vis_cli::Local for NativeLocal {
     fn execute(
         &mut self,
@@ -207,6 +272,19 @@ impl vis_cli::Local for NativeLocal {
         command: vis_cli::LocalCommand,
         args: vis_cli::Arguments,
     ) -> vis_cli::Output {
+        match command {
+            vis_cli::LocalCommand::Domain(["completion"]) => {
+                return vis_cli::completion_command(&program_name(), &args.raw);
+            }
+            vis_cli::LocalCommand::Domain(["__complete"]) => {
+                return vis_cli::Output::stdout(vis_cli::completion::complete(
+                    &args.raw,
+                    &[],
+                    &mut completion_values,
+                ));
+            }
+            _ => {}
+        }
         #[cfg(feature = "inference")]
         if self.inference
             && let vis_cli::LocalCommand::Domain(path) = command

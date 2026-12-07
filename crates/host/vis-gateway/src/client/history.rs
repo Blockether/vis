@@ -1,3 +1,4 @@
+use super::table::{self, Column};
 use super::*;
 use std::{
     fmt::Write as _,
@@ -28,6 +29,22 @@ pub(super) fn execute(globals: &Globals, path: &[&str], args: &Arguments) -> io:
         ["sessions", op] => session(globals, args, &store, op),
         _ => Ok(Output::unimplemented()),
     }
+}
+
+/// Session IDs and titles for shell completion, most recent first. It opens
+/// the store only when the store file exists.
+pub(super) fn session_ids() -> io::Result<Vec<(String, String)>> {
+    let opt = Options::new(&Globals::default(), &Arguments::default())?;
+    if !Path::new(&opt.db).exists() {
+        return Ok(Vec::new());
+    }
+    let store = db::SqliteStore::open(&opt.db).map_err(io::Error::other)?;
+    let mut sessions = store.session_list(None).map_err(io::Error::other)?;
+    sessions.sort_by_key(|s| std::cmp::Reverse(s.created_at));
+    Ok(sessions
+        .into_iter()
+        .map(|s| (s.id, s.title.unwrap_or_default()))
+        .collect())
 }
 
 fn stdout_error(line: String, code: u8) -> Output {
@@ -133,42 +150,7 @@ fn session(
 }
 
 fn date(value: Option<i64>) -> String {
-    let Some(ms) = value.and_then(|n| u64::try_from(n).ok()) else {
-        return "-".into();
-    };
-    format!(
-        "{} {:02}:{:02}",
-        utc_date(ms),
-        ms / 3_600_000 % 24,
-        ms / 60_000 % 60
-    )
-}
-
-fn table(text: &mut String, columns: &[(&str, usize, bool)], rows: &[Vec<String>]) {
-    for row in std::iter::once(
-        columns
-            .iter()
-            .map(|(name, _, _)| (*name).into())
-            .collect::<Vec<_>>(),
-    )
-    .chain(rows.iter().cloned())
-    {
-        text.push_str("  ");
-        for (i, ((_, width, right), value)) in columns.iter().zip(row).enumerate() {
-            if i != 0 {
-                text.push_str("  ");
-            }
-            let v: String = value.chars().take(*width).collect();
-            if *right {
-                let _ = write!(text, "{v:>width$}");
-            } else if i + 1 == columns.len() {
-                text.push_str(&v);
-            } else {
-                let _ = write!(text, "{v:<width$}");
-            }
-        }
-        text.push('\n');
-    }
+    value.map_or_else(|| "-".into(), table::date)
 }
 
 fn list(store: &db::SqliteStore, channel: Option<&str>) -> io::Result<Output> {
@@ -225,16 +207,16 @@ fn list(store: &db::SqliteStore, channel: Option<&str>) -> io::Result<Output> {
             ]
         })
         .collect::<Vec<_>>();
-    table(
+    table::render(
         &mut output,
         &[
-            ("ID", 36, false),
-            ("Title", 24, false),
-            ("Last Channel", 12, false),
-            ("Turns", 5, true),
-            ("Forks", 5, true),
-            ("Last Turn", 16, false),
-            ("Created", 16, false),
+            Column::left("ID", 36),
+            Column::left("Title", 24).grow(),
+            Column::left("Last Channel", 12),
+            Column::right("Turns", 5),
+            Column::right("Forks", 5),
+            Column::left("Last Turn", 16),
+            Column::left("Created", 16),
         ],
         &rows,
     );
@@ -290,14 +272,14 @@ fn show(store: &db::SqliteStore, s: &db::Session) -> db::Result<String> {
                 ]
             })
             .collect();
-        table(
+        table::render(
             &mut text,
             &[
-                ("Version", 7, true),
-                ("State ID", 36, false),
-                ("Parent", 8, false),
-                ("Turns", 5, true),
-                ("Created", 16, false),
+                Column::right("Version", 7),
+                Column::left("State ID", 36),
+                Column::left("Parent", 8),
+                Column::right("Turns", 5),
+                Column::left("Created", 16),
             ],
             &rows,
         );
@@ -388,14 +370,14 @@ fn projects(
                 ]
             })
             .collect();
-        table(
+        table::render(
             &mut output,
             &[
-                ("ID", 36, false),
-                ("Name", 24, false),
-                ("Workspace Root", 28, false),
-                ("Sessions", 8, true),
-                ("State", 8, false),
+                Column::left("ID", 36),
+                Column::left("Name", 24).grow(),
+                Column::left("Workspace Root", 28).grow(),
+                Column::right("Sessions", 8),
+                Column::left("State", 8),
             ],
             &rows,
         );

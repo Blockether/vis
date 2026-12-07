@@ -1,6 +1,6 @@
 //! `vis-agent uninstall`: stop Vis, then remove what the installer made.
 use crate::{
-    desktop, install, pathenv,
+    completions, desktop, install, pathenv,
     paths::{self, user_home},
     state::{self, PathEntry, Record},
     ui::{Ctx, fail, fail1},
@@ -33,6 +33,8 @@ pub(crate) enum Mode {
 struct Plan {
     remove: Vec<PathBuf>,
     path_entries: Vec<PathEntry>,
+    /// Shell profiles with a completion block.
+    completion_profiles: Vec<PathBuf>,
     kept: Vec<String>,
 }
 
@@ -111,6 +113,9 @@ fn plan(ctx: &Ctx, keep_data: bool, record: Option<&Record>) -> Plan {
         plan.remove.extend(old_commands(command));
     }
     desktop_apps(ctx, &mut plan);
+    let (scripts, profiles) = completions::installed(ctx);
+    plan.remove.extend(scripts);
+    plan.completion_profiles = profiles;
     if !keep_data {
         plan.remove.extend(desktop_data(ctx));
     }
@@ -363,6 +368,12 @@ fn show(ctx: &Ctx, plan: &Plan) {
     for entry in &plan.path_entries {
         ctx.print(&format!("  {}\n", describe(entry)));
     }
+    for profile in &plan.completion_profiles {
+        ctx.print(&format!(
+            "  the completion block in {}\n",
+            profile.display()
+        ));
+    }
     if !plan.kept.is_empty() {
         ctx.say("uninstall keeps:");
         for kept in &plan.kept {
@@ -377,6 +388,15 @@ fn apply(ctx: &Ctx, plan: &Plan) -> bool {
     let mut aside = Vec::new();
     for path in &plan.remove {
         ok &= remove(ctx, path, &mut aside);
+    }
+    for profile in &plan.completion_profiles {
+        if let Err(error) = completions::remove_block(profile) {
+            ctx.warn(&format!(
+                "uninstall: could not change {}: {error}",
+                profile.display()
+            ));
+            ok = false;
+        }
     }
     for entry in &plan.path_entries {
         match pathenv::remove(entry) {
@@ -398,7 +418,8 @@ pub(crate) fn run(ctx: &Ctx, mode: Mode, keep_data: bool) -> io::Result<()> {
     check_home(ctx)?;
     let record = Record::read(&ctx.layout)?;
     let plan = plan(ctx, keep_data, record.as_ref());
-    if plan.remove.is_empty() && plan.path_entries.is_empty() {
+    if plan.remove.is_empty() && plan.path_entries.is_empty() && plan.completion_profiles.is_empty()
+    {
         ctx.say("uninstall: Vis is not installed here; nothing to remove");
         return Ok(());
     }

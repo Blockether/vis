@@ -102,6 +102,8 @@ impl World {
             .env_remove("VIS_DB_PATH")
             .env_remove("VIS_REPO_SLUG")
             .env_remove("ZDOTDIR")
+            .env_remove("XDG_DATA_HOME")
+            .env_remove("XDG_CONFIG_HOME")
             // Windows PowerShell must not load the PowerShell 7 modules of the CI shell.
             .env_remove("PSModulePath");
         let output = command.output().unwrap();
@@ -260,6 +262,15 @@ fn install_update_switch_rollback_uninstall() {
     let text = world.ok(&bootstrap, &install);
     assert!(text.contains("verified vis-micro-0.1.0"), "{text}");
     assert!(world.command().is_file());
+    let bash_completion = world
+        .home()
+        .join(".local/share/bash-completion/completions/vis-agent");
+    if cfg!(unix) {
+        assert!(
+            fs::read_to_string(&bash_completion).is_ok_and(|t| t.contains("__complete")),
+            "{text}"
+        );
+    }
     assert_eq!(world.command_marker(), "0.1.0");
     assert!(
         world
@@ -387,6 +398,7 @@ fn install_update_switch_rollback_uninstall() {
     assert!(world.home().join("keep.txt").exists());
     if cfg!(unix) {
         assert_eq!(fs::read_to_string(&profile).unwrap(), "export EDITOR=vi\n");
+        assert!(!bash_completion.exists());
     }
 }
 

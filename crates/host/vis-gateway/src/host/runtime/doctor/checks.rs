@@ -45,10 +45,7 @@ fn os_line() -> String {
             .unwrap_or_default()
     };
     let (name, version) = match std::env::consts::OS {
-        "macos" => (
-            "Mac OS X".to_owned(),
-            command("sysctl", &["-n", "kern.osproductversion"]),
-        ),
+        "macos" => ("Mac OS X".to_owned(), macos_version()),
         "linux" => (
             "Linux".to_owned(),
             std::fs::read_to_string("/proc/sys/kernel/osrelease")
@@ -72,6 +69,38 @@ fn os_line() -> String {
         other => (other.to_owned(), String::new()),
     };
     format!("OS: {name} {arch} {version}")
+}
+
+/// The macOS product version, read without a subprocess (`sysctl` is not on
+/// each PATH).
+#[cfg(target_os = "macos")]
+fn macos_version() -> String {
+    let mut buffer = [0_u8; 64];
+    let mut size = buffer.len();
+    // SAFETY: the name is a NUL-terminated string, and the buffer and its size
+    // are valid for the call to write.
+    let status = unsafe {
+        libc::sysctlbyname(
+            c"kern.osproductversion".as_ptr(),
+            buffer.as_mut_ptr().cast(),
+            &raw mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if status != 0 {
+        return String::new();
+    }
+    let text = buffer.get(..size).unwrap_or_default();
+    String::from_utf8_lossy(text)
+        .trim_end_matches('\0')
+        .trim()
+        .to_owned()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn macos_version() -> String {
+    String::new()
 }
 
 /// The `system` lines. The gateway names its own build.

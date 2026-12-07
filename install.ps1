@@ -1,6 +1,8 @@
 # Install Vis on Windows: download the vis-agent binary of the newest release,
 # check it against the SHA256SUMS of that release, then run `vis-agent install`
-# with the arguments of this script.
+# with the arguments of this script. `vis-agent install` also installs the
+# PowerShell completion and loads it from your PowerShell profiles.
+# --no-modify-path keeps the profiles unchanged.
 #
 #   irm https://raw.githubusercontent.com/Blockether/vis/main/install.ps1 | iex
 #   & ([scriptblock]::Create((irm .../install.ps1))) --track beta

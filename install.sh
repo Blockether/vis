@@ -1,7 +1,10 @@
 #!/bin/sh
 # Install Vis on macOS or Linux: download the vis-agent binary of the newest
 # release, check it against the SHA256SUMS of that release, then run
-# `vis-agent install` with the arguments of this script.
+# `vis-agent install` with the arguments of this script. `vis-agent install`
+# also installs shell completion: bash (bash-completion folder), zsh
+# (site-functions or ~/.zfunc) and fish. --no-modify-path keeps the shell
+# profiles unchanged.
 #
 #   curl -fsSL https://raw.githubusercontent.com/Blockether/vis/main/install.sh | sh
 #   curl -fsSL .../install.sh | sh -s -- --track beta --components tui

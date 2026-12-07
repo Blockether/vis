@@ -10,6 +10,7 @@ mod apparmor;
 mod archive;
 mod cli;
 mod commands;
+mod completions;
 mod desktop;
 mod dev;
 mod forward;
@@ -65,7 +66,12 @@ pub fn main(engine: Engine, edition: &'static str) -> ExitCode {
         layout,
         edition,
     };
-    let result = commands::launcher(&ctx, &args).unwrap_or_else(|| launch(&ctx, &args, engine));
+    // `vis-agent --debug desktop` is `vis-agent desktop --debug`, as in Vis.
+    let own = match tui::plan(&args, false).0 {
+        tui::Launch::Engine(words) if words.first().is_some_and(|w| w == "desktop") => words,
+        _ => args.clone(),
+    };
+    let result = commands::launcher(&ctx, &own).unwrap_or_else(|| launch(&ctx, &args, engine));
     result.unwrap_or_else(|error| {
         ui::report(&ctx.env, &error);
         ExitCode::from(1)
@@ -79,8 +85,40 @@ fn public_command(ctx: &ui::Ctx) -> Option<PathBuf> {
     paths::same_file(&record.command, &me).then_some(record.command)
 }
 
+/// True when the selected bundle is this build: same version, commit and edition.
+fn selected_is_this_build(ctx: &ui::Ctx) -> bool {
+    let (Some(version), Some(commit)) = (option_env!("VIS_VERSION"), option_env!("VIS_BUILD_ID"))
+    else {
+        return false;
+    };
+    let edition_matches = state::Record::read(&ctx.layout)
+        .ok()
+        .flatten()
+        .is_some_and(|record| record.edition == ctx.edition);
+    edition_matches
+        && state::selection(&ctx.layout).is_some_and(|selection| {
+            selection.stamp.version == version.trim() && selection.stamp.commit == commit.trim()
+        })
+}
+
+/// True when the engine answers these arguments from its command tree alone
+/// (help, version, a usage error), without the bundle, files or the network.
+fn static_answer(args: &[String], remote: bool) -> bool {
+    let tui::Launch::Engine(words) = tui::plan(args, remote).0 else {
+        return false;
+    };
+    matches!(
+        vis_gateway::vis_cli::parse(words).1,
+        vis_gateway::vis_cli::Command::Display(_) | vis_gateway::vis_cli::Command::Version
+    )
+}
+
 fn launch(ctx: &ui::Ctx, args: &[String], engine: Engine) -> io::Result<ExitCode> {
-    if let Some(command) = public_command(ctx) {
+    let remote = ctx.env.get("VIS_GATEWAY_URL").is_some();
+    // The public command runs the selected bundle. When that bundle is this
+    // build, help and version need no second process.
+    let in_process = || static_answer(args, remote) && selected_is_this_build(ctx);
+    if let Some(command) = public_command(ctx).filter(|_| !in_process()) {
         install::remove_old_commands(&command);
         let selection = state::selection(&ctx.layout).ok_or_else(|| {
             ui::fail(&[
@@ -98,9 +136,15 @@ fn launch(ctx: &ui::Ctx, args: &[String], engine: Engine) -> io::Result<ExitCode
                 "Repair it: vis-agent update".to_owned(),
             ]));
         }
+        // A terminal client without a local gateway needs no engine: start it at once.
+        let bundle_tui = ctx.layout.bundle(&selection.bundle).join(paths::tui_file());
+        if let tui::Launch::RemoteTui(words) = tui::plan(args, remote).0
+            && bundle_tui.is_file()
+        {
+            return forward::run(&bundle_tui, &words, &[]);
+        }
         return forward::run(&bundle_engine, args, &[]);
     }
-    let remote = ctx.env.get("VIS_GATEWAY_URL").is_some();
     match tui::plan(args, remote).0 {
         tui::Launch::Engine(args) => {
             let help = matches!(args.as_slice(), [one] if matches!(one.as_str(), "help" | "--help" | "-h"));

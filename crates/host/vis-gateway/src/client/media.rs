@@ -177,9 +177,13 @@ fn models(endpoint: &Endpoint, args: &Arguments, prepare: bool) -> io::Result<Ou
             };
             let _ = writeln!(out, "{label}...\n  ready");
         } else {
-            let row = endpoint
-                .request(Method::GET, &path, None)
-                .unwrap_or_default();
+            // A gateway that refuses one model reads as unavailable; a gateway
+            // that does not answer is an error, as in Vis.
+            let row = match endpoint.request(Method::GET, &path, None) {
+                Ok(row) => row,
+                Err(error) if error.kind() == io::ErrorKind::Other => Value::Null,
+                Err(error) => return Err(error),
+            };
             let state = row["status"].as_str().unwrap_or("unavailable");
             if *flag == "parakeet" {
                 let _ = writeln!(out, "Parakeet ASR model: {state}");
