@@ -2579,3 +2579,26 @@ fn the_row_remove_control_deletes_that_row() {
         .collect();
     assert_eq!(left, ["a"]);
 }
+
+// Lab report: after Settings removed the default provider, the footer still named it.
+// A route change must read the model of each open session again.
+#[test]
+fn a_route_change_reads_the_session_model_again() {
+    let mut app = open();
+    scoped(
+        &mut app,
+        SessionMsg::Model(json!({"provider":"spare","model":"spare-small"})),
+    );
+    let update = app.reduce(Message::RoutesChanged);
+    let refresh = request(&update);
+    assert!(matches!(refresh, SessionRequest::RefreshModel { .. }));
+    reply(
+        &mut app,
+        refresh,
+        Ok(json!({"model":null,"default":{"provider":"golden","model":"golden-chat"}})),
+        100,
+    );
+    let model = session(&app).model.as_ref().unwrap();
+    assert_eq!(model["provider"], "golden");
+    assert_eq!(model["model"], "golden-chat");
+}

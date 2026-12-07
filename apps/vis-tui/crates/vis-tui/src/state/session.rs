@@ -487,7 +487,7 @@ impl SessionState {
             .is_some_and(|model| model["thinking_summary"].is_boolean())
     }
 
-    pub(crate) fn refresh_extensions(&mut self, out: &mut Update) {
+    pub(crate) fn refresh_model(&mut self, out: &mut Update) {
         self.model_revision = self.model_revision.wrapping_add(1);
         self.send(
             out,
@@ -495,6 +495,10 @@ impl SessionState {
                 revision: self.model_revision,
             },
         );
+    }
+
+    pub(crate) fn refresh_extensions(&mut self, out: &mut Update) {
+        self.refresh_model(out);
         self.extension_revision = self.extension_revision.wrapping_add(1);
         self.slashes = Value::Null;
         self.history.saveable.clear();

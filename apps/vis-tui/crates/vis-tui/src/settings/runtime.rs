@@ -23,6 +23,8 @@ pub enum Reply {
         theme: Option<String>,
     },
     Editor(Box<Editor>),
+    /// A provider route changed: reload the list and the model of each session.
+    Routed(Box<SettingsMsg>),
     /// A command finished: reload the list, then show the result.
     Done {
         inventory: Box<SettingsMsg>,
@@ -205,11 +207,15 @@ async fn provider_op(
                 }
             };
             client.change_router(change).await?;
-            Ok(load(client, target, session).await)
+            Ok(Reply::Routed(Box::new(
+                load_inventory(client, target, session).await,
+            )))
         }
         ProviderOp::Remove => {
             client.provider_remove(id).await?;
-            Ok(load(client, target, session).await)
+            Ok(Reply::Routed(Box::new(
+                load_inventory(client, target, session).await,
+            )))
         }
         ProviderOp::CheckReset => {
             let report = client

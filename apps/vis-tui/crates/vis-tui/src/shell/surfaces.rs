@@ -1052,6 +1052,11 @@ impl Runtime {
             FeatureReply::Settings(Ok(settings::runtime::Reply::Inventory(inventory))) => {
                 self.settings_input(*inventory)
             }
+            FeatureReply::Settings(Ok(settings::runtime::Reply::Routed(inventory))) => {
+                let mut input = self.settings_input(*inventory);
+                input.messages.push(crate::state::Message::RoutesChanged);
+                input
+            }
             FeatureReply::Settings(Ok(settings::runtime::Reply::ExtensionsReloaded {
                 inventory,
                 ..

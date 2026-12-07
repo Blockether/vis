@@ -67,6 +67,8 @@ pub enum Message {
     Move(i32),
     Resize,
     SettingsChanged,
+    /// The provider routes changed. Read the model of each open session again.
+    RoutesChanged,
     FleetGap,
     StreamConnected,
     FleetAppsLoaded(Value),
@@ -548,6 +550,13 @@ impl App {
                 for id in &self.tabs {
                     if let Some(session) = self.models.get_mut(id) {
                         session.refresh_subagents(&mut out);
+                    }
+                }
+            }
+            Message::RoutesChanged => {
+                for id in &self.tabs {
+                    if let Some(session) = self.models.get_mut(id) {
+                        session.refresh_model(&mut out);
                     }
                 }
             }
