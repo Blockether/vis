@@ -29,7 +29,7 @@ version. Use `--inference-stub` for a **local** archive test if `bin/stage-infer
 is not yet available. Do not distribute that archive. GitHub Actions refuses it.
 `VIS_RELEASE_CACHE` may name a directory with the original jail archives.
 Use the release tag as the subdirectory, for example
-`v0.2.1/vis-jail-darwin-arm64.tar.gz` or `v0.2.1/vis-jail-windows-x64.zip`.
+`v0.2.2/vis-jail-darwin-arm64.tar.gz` or `v0.2.2/vis-jail-windows-x64.zip`.
 A cached archive must pass the same pinned SHA-256 check as a download.
 Run `bin/test-release` to test the packer without builds or downloads.
 `vis-micro` has no executable size limit. The packer prints the size of each

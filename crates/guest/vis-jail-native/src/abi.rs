@@ -19,8 +19,8 @@ use std::{
 };
 use vis_guest_native::blocked_env;
 
-pub const RELEASE_TAG: &str = "v0.2.1";
-pub const RELEASE_COMMIT: &str = "fb843386ab5478679a5374c7932f44506a507a40";
+pub const RELEASE_TAG: &str = "v0.2.2";
+pub const RELEASE_COMMIT: &str = "9ebe8038d206e8e90db3efbff389c2da8cdf6b63";
 #[cfg(target_os = "macos")]
 const LIBRARY: &str = "libvisjail.dylib";
 #[cfg(target_os = "linux")]
@@ -32,12 +32,12 @@ const PTY: c_int = 1;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 const PLATFORM: (&str, &str) = (
     "darwin-arm64",
-    "0c795c14d225e105931539d55d36532ed99e232174caa9d31d2089808ecc864b",
+    "2f7d3926e327605cb18190b7a99fa26199614b2b0e43a2055587767c466ceee2",
 );
 #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
 const PLATFORM: (&str, &str) = (
     "darwin-x64",
-    "a1b3ffb163dc2c96b84df2de105f989e1f2feba04b05416aa1231402fc1f6d02",
+    "51efefba3d25d4e9deafcd3892f5c96ab2e7518376f1af8eda430cf644b88168",
 );
 
 #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
