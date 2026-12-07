@@ -74,11 +74,17 @@ jobs:
         if: runner.environment != 'self-hosted'
         with:
           key: release-${{ matrix.target }}
+      # The client in each archive shows the release version, as the client of the tui job.
       - name: Build the terminal client
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
+          VERSION: ${{ inputs.version }}
         run: |
+          version="$VERSION"
+          if [ -z "$version" ] && [ "$GITHUB_REF_TYPE" = tag ]; then version="${GITHUB_REF_NAME#v}"; fi
+          if [ -z "$version" ]; then version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n1); fi
+          export VIS_TUI_RELEASE="$version"
           cargo build --locked --release -j2 --target "$TARGET" -p vis-tui
           case "$RUNNER_OS" in Windows) exe=.exe ;; *) exe= ;; esac
           echo "VIS_RELEASE_TUI=$PWD/target/$TARGET/release/vis-tui$exe" >> "$GITHUB_ENV"
