@@ -40,6 +40,7 @@ mod unix {
         resize: Signal,
         decoder: Decoder,
         pending: VecDeque<InputEvent>,
+        failed: Option<io::Error>,
     }
 
     impl Input {
@@ -63,6 +64,7 @@ mod unix {
                 resize,
                 decoder: Decoder::default(),
                 pending: VecDeque::new(),
+                failed: None,
             })
         }
 
@@ -75,9 +77,36 @@ mod unix {
             self.pending = events;
         }
 
+        /// True when a key or a paste can be read now without a wait. The caller can then
+        /// read it before it paints, so one frame shows a burst of typed keys. Terminal
+        /// reports and pointer events do not hold back a frame.
+        pub fn ready(&mut self) -> bool {
+            let typed = |event: Option<&InputEvent>| {
+                matches!(
+                    event,
+                    Some(InputEvent::Terminal(Event::Key(_) | Event::Paste(_)))
+                )
+            };
+            if !self.pending.is_empty() {
+                return typed(self.pending.front());
+            }
+            while self.failed.is_none() {
+                match self.bytes.try_recv() {
+                    Ok(Ok(bytes)) => self.decoder.bytes.extend(bytes),
+                    Ok(Err(error)) => self.failed = Some(error),
+                    Err(_) => break,
+                }
+            }
+            self.decoder.parse(false);
+            typed(self.decoder.output.front())
+        }
+
         pub async fn next(&mut self) -> io::Result<Option<InputEvent>> {
             if let Some(event) = self.pending.pop_front() {
                 return Ok(Some(event));
+            }
+            if let Some(error) = self.failed.take() {
+                return Err(error);
             }
             loop {
                 self.decoder.parse(false);
@@ -817,6 +846,12 @@ impl Input {
         Ok(Self(crossterm::event::EventStream::new(), VecDeque::new()))
     }
     pub fn width_reports(&mut self, _enabled: bool) {}
+    pub fn ready(&mut self) -> bool {
+        matches!(
+            self.1.front(),
+            Some(InputEvent::Terminal(Event::Key(_) | Event::Paste(_)))
+        )
+    }
     pub fn prepend(&mut self, queued: VecDeque<InputEvent>) {
         self.1 = queued;
     }

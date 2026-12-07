@@ -173,6 +173,8 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
     test_ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut painted_at = Instant::now();
     let mut scroll_at = painted_at;
+    // A repaint waits while more input is ready, so a burst of keys paints one frame.
+    let mut deferred: Option<Instant> = None;
     let result: Result<(u8, Option<String>)> = async {
         loop {
             let mut action = None;
@@ -555,6 +557,12 @@ async fn run(opts: Options, target: Target) -> Result<u8> {
             if sync_theme || old_theme != app.theme().name {
                 terminal::set_theme(&mut tty, app.theme(), auto, background_polled)?;
             }
+            let since = deferred.take();
+            repaint |= since.is_some();
+            if repaint && since.is_none_or(|at| at.elapsed() < INPUT_BURST) && input.ready() {
+                deferred = Some(since.unwrap_or_else(Instant::now));
+                repaint = false;
+            }
             if repaint {
                 log.detail("Update visible state");
                 paint(&mut tty, &app, &mut host, &mut runtime, full_frame, now)?;
@@ -626,6 +634,9 @@ async fn wait_until(due: Option<Instant>) {
         std::future::pending().await
     }
 }
+
+/// The longest time that ready input can hold back a frame.
+const INPUT_BURST: Duration = Duration::from_millis(50);
 
 fn paint(
     tty: &mut terminal::Tui,

@@ -37,8 +37,53 @@ pub struct Surface;
 type RawOut = std::fs::File;
 #[cfg(not(unix))]
 type RawOut = io::Stdout;
-type Out = io::BufWriter<RawOut>;
+type Out = FrameOut<io::BufWriter<RawOut>>;
 pub type Tui = Terminal<TerminalBackend<Out>>;
+
+/// Terminal output that keeps the bytes of a frame while the hold is set.
+pub struct FrameOut<W: Write> {
+    out: W,
+    hold: width::Hold,
+}
+
+impl<W: Write> Write for FrameOut<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if let Ok(mut hold) = self.hold.lock()
+            && let Some(frame) = hold.as_mut()
+        {
+            frame.extend_from_slice(buf);
+            return Ok(buf.len());
+        }
+        self.out.write(buf)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        if self.hold.lock().is_ok_and(|hold| hold.is_some()) {
+            return Ok(());
+        }
+        self.out.flush()
+    }
+}
+
+/// Start to keep frame bytes.
+fn hold(terminal: &mut Tui) {
+    if let Ok(mut hold) = terminal.backend().hold().lock() {
+        *hold = Some(Vec::with_capacity(16_384));
+    }
+}
+
+/// Stop keeping frame bytes. Send them when `send` is true.
+fn release(terminal: &mut Tui, send: bool) -> io::Result<()> {
+    let bytes = terminal
+        .backend()
+        .hold()
+        .lock()
+        .ok()
+        .and_then(|mut hold| hold.take());
+    if send && let Some(bytes) = bytes {
+        terminal.backend_mut().write_all(&bytes)?;
+    }
+    terminal.backend_mut().flush()
+}
 
 #[cfg(unix)]
 fn output() -> io::Result<RawOut> {
@@ -119,12 +164,14 @@ impl Surface {
             )?;
         }
         out.flush()?;
-        Ok((
-            guard,
-            Terminal::new(TerminalBackend::new(io::BufWriter::with_capacity(
-                65_536, out,
-            )))?,
-        ))
+        Ok((guard, {
+            let hold = width::Hold::default();
+            let out = FrameOut {
+                out: io::BufWriter::with_capacity(65_536, out),
+                hold: hold.clone(),
+            };
+            Terminal::new(TerminalBackend::new(out).with_hold(hold))?
+        }))
     }
 }
 
@@ -134,8 +181,10 @@ pub fn paint(
     paint: impl FnOnce(&mut ratatui::Frame<'_>),
 ) -> io::Result<()> {
     use crossterm::queue;
-    queue!(terminal.backend_mut(), BeginSynchronizedUpdate, Hide)?;
+    let before = terminal.backend_mut().begin_frame();
+    hold(terminal);
     let painted = (|| {
+        queue!(terminal.backend_mut(), BeginSynchronizedUpdate, Hide)?;
         if full {
             use crossterm::terminal::{Clear, ClearType};
             // Ratatui's clear reads the cursor with a second terminal reader.
@@ -153,8 +202,17 @@ pub fn paint(
             })
             .map(|_| ())
     })();
-    let end = execute!(terminal.backend_mut(), EndSynchronizedUpdate);
-    painted.and(end)
+    let end = queue!(terminal.backend_mut(), EndSynchronizedUpdate);
+    let after = terminal.backend_mut().frame();
+    // A frame that writes no cell, erases nothing and keeps the cursor would only
+    // hide and show the cursor. Do not send it.
+    let changed = full
+        || painted.is_err()
+        || after.cells > 0
+        || after.erased
+        || after.cursor != before.cursor;
+    let sent = release(terminal, changed);
+    painted.and(end).and(sent)
 }
 
 pub fn set_theme(

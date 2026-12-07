@@ -209,6 +209,22 @@ pub struct TerminalBackend<W: Write> {
     inner: CrosstermBackend<W>,
     policy: Policy,
     cols: u16,
+    frame: FrameLog,
+    hold: Hold,
+}
+
+/// The bytes of a frame that is not sent yet. `None` sends output at once.
+pub(super) type Hold = std::sync::Arc<std::sync::Mutex<Option<Vec<u8>>>>;
+
+/// What one frame sends to the terminal, apart from its bytes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct FrameLog {
+    /// Cells that the diff wrote.
+    pub cells: usize,
+    /// The frame erased part of the screen.
+    pub erased: bool,
+    /// The cursor after the frame: `None` when hidden.
+    pub cursor: Option<Position>,
 }
 
 impl<W: Write> TerminalBackend<W> {
@@ -217,7 +233,30 @@ impl<W: Write> TerminalBackend<W> {
             inner: CrosstermBackend::new(out),
             policy: Policy::default(),
             cols: 0,
+            frame: FrameLog::default(),
+            hold: Hold::default(),
         }
+    }
+
+    /// Share the frame hold with the writer that reads it.
+    pub(super) fn with_hold(mut self, hold: Hold) -> Self {
+        self.hold = hold;
+        self
+    }
+
+    pub(super) fn hold(&self) -> &Hold {
+        &self.hold
+    }
+
+    /// Start a new frame log. The cursor state continues from the last frame.
+    pub(super) fn begin_frame(&mut self) -> FrameLog {
+        self.frame.cells = 0;
+        self.frame.erased = false;
+        self.frame
+    }
+
+    pub(super) fn frame(&self) -> FrameLog {
+        self.frame
     }
 
     pub(super) fn uses_other_widths(&self) -> bool {
@@ -285,10 +324,14 @@ impl<W: Write> Backend for TerminalBackend<W> {
         if self.policy.cursor {
             self.cols = self.size()?.width;
         }
-        self.draw_cells(content)
+        let mut cells = 0;
+        let result = self.draw_cells(content.inspect(|_| cells += 1));
+        self.frame.cells += cells;
+        result
     }
 
     fn hide_cursor(&mut self) -> io::Result<()> {
+        self.frame.cursor = None;
         self.inner.hide_cursor()
     }
     fn show_cursor(&mut self) -> io::Result<()> {
@@ -298,12 +341,15 @@ impl<W: Write> Backend for TerminalBackend<W> {
         self.inner.get_cursor_position()
     }
     fn set_cursor_position<P: Into<Position>>(&mut self, position: P) -> io::Result<()> {
+        let position = position.into();
+        self.frame.cursor = Some(position);
         self.inner.set_cursor_position(position)
     }
     fn clear(&mut self) -> io::Result<()> {
         self.clear_region(backend::ClearType::All)
     }
     fn clear_region(&mut self, region: backend::ClearType) -> io::Result<()> {
+        self.frame.erased = true;
         self.inner.clear_region(region)
     }
     fn size(&self) -> io::Result<Size> {
