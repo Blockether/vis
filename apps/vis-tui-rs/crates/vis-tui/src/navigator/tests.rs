@@ -116,6 +116,7 @@ fn key(name: &str) -> KeyEvent {
             "page-up" => KeyCode::PageUp,
             "page-down" => KeyCode::PageDown,
             "escape" => KeyCode::Esc,
+            "backspace" => KeyCode::Backspace,
             "space" => KeyCode::Char(' '),
             ch if ch.chars().count() == 1 => KeyCode::Char(ch.chars().next().unwrap()),
             _ => panic!("unknown key {name}"),
@@ -1022,4 +1023,35 @@ fn workspace_paths_use_explicit_context_and_include_the_leaf() {
     assert!(roots[0].ends_with("project/new/leaf"));
     assert!(roots[1].ends_with("project/new"));
     assert!(roots[2].ends_with("project"));
+}
+
+#[test]
+fn a_query_search_shows_no_page_label_above_the_kept_rows() {
+    use serde_json::json;
+    let sessions = vec![
+        json!({"id":"a", "title":"Audit the sample", "project_id":"p"}),
+        json!({"id":"b", "title":"Scratch pad", "project_id":"p"}),
+    ];
+    let mut state = browser::BrowserState::seed(sessions, Vec::new(), BTreeMap::new());
+    browser_messages(&mut state, browser::BrowserMsg::Open { active: None });
+    let area = Rect::new(0, 0, 120, 30);
+    let border = |state: &browser::BrowserState| {
+        let mut buffer = ratatui::buffer::Buffer::empty(area);
+        browser::render(area, &mut buffer, state, &GoldenPalette(BTreeMap::new()));
+        (0..area.height)
+            .map(|y| {
+                (0..area.width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    // The query reply has not arrived.
+    let effects = browser::update(&mut state, browser::BrowserMsg::Key(key("A")));
+    assert!(!effects.is_empty() && state.loading);
+    assert!(!border(&state).contains("Loading"), "{}", border(&state));
+    // An empty query loads a page again, as in the reference.
+    browser::update(&mut state, browser::BrowserMsg::Key(key("backspace")));
+    assert!(border(&state).contains("Loading more sessions…"));
 }

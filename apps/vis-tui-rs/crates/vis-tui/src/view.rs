@@ -667,7 +667,12 @@ pub fn draw(
         empty: app.opened.as_ref().is_some_and(|s| s.turn_count == 0)
             && session.is_none_or(|s| s.latest_turn().is_none()),
         subagent: breadcrumb.is_some(),
-        building: starting || (!chat && runtime.attempted_startup),
+        // The reference opens a building tab at once. Until the session opens, show
+        // that tab, not a session list.
+        building: starting
+            || (!chat
+                && !host.session_picker
+                && (runtime.attempted_startup || !app.startup_failed())),
         loading: session.is_some_and(|session| session.is_loading()),
         cancelling: session.is_some_and(|session| session.cancelling()),
         zen: runtime.zen,
@@ -707,7 +712,7 @@ pub fn draw(
     );
     geometry.dialog = runtime.dialogs.is_active().then_some(runtime.painted);
     let body = geometry.layout.area(Slot::Transcript);
-    if (host.session_picker || !chat)
+    if (host.session_picker || (!chat && app.startup_failed()))
         && !runtime.dialogs.is_active()
         && runtime.global_app.view.is_none()
     {
@@ -745,23 +750,52 @@ mod tests {
     }
 
     #[test]
-    fn first_frame_has_connection_status_before_network() {
+    fn startup_shows_the_building_tab_until_the_session_opens() {
+        use crate::state::Message;
         use ratatui::{Terminal, backend::TestBackend};
-        let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
-        terminal
-            .draw(|frame| {
-                draw(
-                    frame,
-                    &App::new(None),
-                    &ShellState::default(),
-                    &mut Runtime::default(),
-                    0,
-                );
-            })
-            .unwrap();
-        let buffer = terminal.backend().buffer();
-        let row: String = (0..60).map(|x| buffer[(x, 4)].symbol()).collect();
-        assert!(row.starts_with("Connecting to the gateway"));
+        use vis_tui_wire::model::Session;
+        let rows = |app: &App| {
+            let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
+            terminal
+                .draw(|frame| {
+                    draw(
+                        frame,
+                        app,
+                        &ShellState::default(),
+                        &mut Runtime::default(),
+                        0,
+                    );
+                })
+                .unwrap();
+            let buffer = terminal.backend().buffer().clone();
+            (0..12)
+                .map(|y| (0..60).map(|x| buffer[(x, y)].symbol()).collect())
+                .collect::<Vec<String>>()
+        };
+        let mut app = App::new(None);
+        // The session list can come before the session that the launch opens.
+        let first = rows(&app);
+        app.reduce(Message::Sessions(vec![Session {
+            id: "listed".into(),
+            channel: Some("tui".into()),
+            title: Some("Listed session".into()),
+            agent_name: String::new(),
+            turn_count: 0,
+            status: "idle".into(),
+            live: false,
+            modified_at: None,
+            created_at: None,
+            favorite_rank: None,
+            runtime_id: None,
+        }]));
+        for rows in [first, rows(&app)] {
+            assert!(rows.iter().all(|row| !row.contains("Connecting")));
+            assert!(rows.iter().all(|row| !row.contains("Listed session")));
+            assert!(
+                rows.iter()
+                    .any(|row| row.starts_with("  Starting session… type now"))
+            );
+        }
     }
 }
 

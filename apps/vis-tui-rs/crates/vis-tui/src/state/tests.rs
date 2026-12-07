@@ -628,7 +628,7 @@ fn live_trace_stays_visible_during_terminal_handoff_and_after_resend() {
 }
 
 #[test]
-fn a_completed_reply_reads_saved_usage_without_hiding_the_live_trace() {
+fn a_completed_reply_waits_for_saved_usage_and_keeps_the_live_trace() {
     let mut app = open();
     push(&mut app, json!({"type":"turn.started", "turn_id":"t"}), 10);
     push(
@@ -642,7 +642,15 @@ fn a_completed_reply_reads_saved_usage_without_hiding_the_live_trace() {
         12,
     );
     assert!(!session(&app).is_loading());
-    assert_eq!(session(&app).turns[0].content[0]["markdown"], "Done");
+    // Like the reference, the reply waits for its saved usage. The trace stays visible.
+    assert!(session(&app).turns.is_empty());
+    let parked = session(&app).transcript_turns();
+    assert!(parked[0].parked);
+    assert_eq!(
+        parked[0].content[0]["message"],
+        "Sending request to provider..."
+    );
+    assert_eq!(parked[0].trace[0].forms[0].stdout.as_deref(), Some("ok"));
     reply(
         &mut app,
         request(&update),
@@ -1981,6 +1989,14 @@ fn live_voice_answer_is_spoken_once_and_snapshots_do_not_speak() {
     );
     let terminal = json!({"type":"turn.completed", "seq":2, "turn_id":"live", "content":[{"type":"prose","markdown":"hello\nthere"}]});
     let update = push(&mut app, terminal.clone(), 10);
+    // The answer is spoken when the parked reply settles.
+    assert!(update.voice.is_empty());
+    let update = reply(
+        &mut app,
+        request(&update),
+        Ok(json!({"turn_id":"live", "status":"completed"})),
+        11,
+    );
     assert!(
         matches!(update.voice.as_slice(), [VoiceEffect::Speak { text, owner, .. }]
         if text == "hello there" && owner.session_id == "s")
@@ -2211,6 +2227,8 @@ fn first_submit_waits_even_when_the_gateway_queues_it() {
         50,
     );
     assert!(!session(&app).is_loading());
+    // No saved read arrives in the grace period. The event body settles the turn.
+    app.reduce(Message::Tick(50 + super::turn::TERMINAL_GRACE_MS));
     assert_eq!(session(&app).turns[0].request, "send now");
     assert_eq!(session(&app).turns[0].content[0]["markdown"], "answer");
 }

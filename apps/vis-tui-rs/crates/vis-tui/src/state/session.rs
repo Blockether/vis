@@ -387,7 +387,14 @@ impl SessionState {
     /// the grace read returns. It belongs to its original turn, not a resend.
     pub fn transcript_turns(&self) -> Vec<Turn> {
         let mut turns = self.turns.clone();
-        turns.extend(self.pending.iter().map(|pending| pending.turn.clone()));
+        turns.extend(self.pending.iter().map(|pending| {
+            // Like the reference, show the parked trace and the request placeholder,
+            // not a reply without its stored metadata.
+            let mut turn = pending.turn.clone();
+            turn.content = vec![turn.pending_notice()];
+            turn.parked = true;
+            turn
+        }));
         if let Some(active) = &self.active_turn {
             let mut turn = active.turn.clone();
             turn.trace = active.trace.entries();
@@ -1578,9 +1585,12 @@ impl SessionState {
                     "ttl_ms": 2000,
                 }));
             }
+            // The reference keeps a completed turn as a parked trace until the stored
+            // result arrives. The terminal event can carry the reply but omit usage and
+            // trace metadata, and a reply without them is a partial frame.
             if read_if_empty
-                && settled.content.is_empty()
-                && matches!(settled.status, TurnStatus::Completed | TurnStatus::Failed)
+                && (settled.status == TurnStatus::Completed
+                    || (settled.content.is_empty() && settled.status == TurnStatus::Failed))
             {
                 self.pending.push_back(PendingTerminal {
                     turn: settled,
@@ -1600,21 +1610,7 @@ impl SessionState {
                     },
                 );
             } else {
-                let needs_read = read_if_empty && settled.status == TurnStatus::Completed;
                 self.commit_live_turn(settled, out);
-                if needs_read {
-                    // The terminal event can carry the reply but omit usage and trace metadata.
-                    self.send(
-                        out,
-                        SessionRequest::Turn {
-                            turn_id: id,
-                            purpose: TurnRead::Terminal {
-                                generation,
-                                pending: None,
-                            },
-                        },
-                    );
-                }
             }
             self.text = TextBlocks::default();
             self.send(
@@ -1829,17 +1825,26 @@ impl SessionState {
                 .iter()
                 .position(|p| p.turn.matches(id, client_id))
             {
-                if older
-                    || id.is_none()
-                    || !matches!(self.pending[index].proof, TerminalProof::Missing { .. })
-                {
+                if older || id.is_none() {
                     continue;
                 }
-                // A replacement snapshot moves the prior running turn out of the
-                // active slot. The cold page can prove it ended without the by-ID read.
-                let mut pending = self.take_pending(index).turn;
-                pending.merge(turn);
-                turn = pending;
+                if matches!(self.pending[index].proof, TerminalProof::Missing { .. }) {
+                    // A replacement snapshot moves the prior running turn out of the
+                    // active slot. The cold page can prove it ended without the by-ID read.
+                    let mut pending = self.take_pending(index).turn;
+                    pending.merge(turn);
+                    turn = pending;
+                } else {
+                    // A parked live reply: the stored row gives its metadata. Keep
+                    // the live body and the window order.
+                    let pending = self.take_pending(index).turn;
+                    turn.merge(pending);
+                    if !self.agent_is_subagent
+                        && let Some(answer) = super::voice::live_answer(&turn)
+                    {
+                        out.voice_answers.push((self.id.clone(), answer));
+                    }
+                }
             }
             let id = turn.id.as_deref();
             let client_id = turn.client_id.as_deref();

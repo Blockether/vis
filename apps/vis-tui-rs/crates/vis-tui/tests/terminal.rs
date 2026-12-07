@@ -108,7 +108,7 @@ fn boot_and_exit(signal: Option<&str>, exit_code: u32, win32: bool, full_frame: 
                     let offset =
                         |mark: &[u8]| output.windows(mark.len()).position(|s| s == mark).unwrap();
                     let hide = offset(b"\x1b[?25l");
-                    let cell = offset(b"Connecting to the gateway");
+                    let cell = offset("Starting session…".as_bytes());
                     let show = offset(b"\x1b[?25h");
                     assert!(
                         hide < cell && cell < show,

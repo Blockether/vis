@@ -187,6 +187,10 @@ fn turn_bubbles(
         TurnStatus::Deleted => "deleted",
     }
     .into();
+    if turn.parked {
+        // The reference keeps the turn pending until its stored result arrives.
+        assistant.status = "running".into();
+    }
     assistant.show_thinking = thinking;
     assistant.iterations = turn.trace.iter().map(iteration).collect();
     assistant.error = super::model::turn_error(&turn.content, turn.wire.get("error"));
@@ -199,7 +203,7 @@ fn turn_bubbles(
     }
     if status == TurnStatus::Cancelled {
         assistant.error = Value::Null;
-    } else if status.is_terminal() && !turn.is_command() {
+    } else if status.is_terminal() && !turn.is_command() && !turn.parked {
         assistant.meta = meta(&turn.wire);
     }
     if status == TurnStatus::Queued {

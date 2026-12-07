@@ -54,6 +54,8 @@ pub struct Turn {
     pub trace: Vec<IterationEntry>,
     /// Original turn metadata (usage, routing and additional display fields).
     pub wire: Value,
+    /// A terminal reply that waits for its stored result. Only paint reads it.
+    pub parked: bool,
 }
 
 impl Turn {
@@ -85,6 +87,7 @@ impl Turn {
             created_ms: row["created_at"].as_u64(),
             started_ms: row["started_at"].as_u64(),
             wire: row.clone(),
+            parked: false,
         }
     }
 
@@ -93,6 +96,22 @@ impl Turn {
             return a == b;
         }
         client_id.is_some_and(|id| self.client_id.as_deref() == Some(id))
+    }
+
+    /// The reference placeholder of a reply that has no stored result yet.
+    pub fn pending_notice(&self) -> Value {
+        let text = self.request.trim_start();
+        let bash = text
+            .strip_prefix('!')
+            .is_some_and(|tail| !tail.trim_start_matches('&').trim().is_empty());
+        let message = if bash {
+            "Running Bash command..."
+        } else if self.is_command() {
+            "Running command..."
+        } else {
+            "Sending request to provider..."
+        };
+        serde_json::json!({"id": "pending", "type": "notice", "code": "turn_pending", "message": message})
     }
 
     pub fn is_command(&self) -> bool {

@@ -295,6 +295,9 @@ impl LocalTab {
     }
 }
 
+/// The status before the gateway answers or fails.
+pub const CONNECTING: &str = "Connecting to the gateway…";
+
 pub struct App {
     pub sessions: Vec<Session>,
     pub selected: usize,
@@ -324,7 +327,7 @@ impl App {
             sessions: Vec::new(),
             selected: 0,
             opened: None,
-            status: "Connecting to the gateway…".into(),
+            status: CONNECTING.into(),
             scheme: Scheme::Light,
             theme_id,
             notices: VecDeque::new(),
@@ -354,6 +357,10 @@ impl App {
     }
     pub fn active_session(&self) -> Option<&SessionState> {
         self.session(&self.opened.as_ref()?.id)
+    }
+    /// The gateway or launch failed before a session opened.
+    pub fn startup_failed(&self) -> bool {
+        !self.status.is_empty() && self.status != CONNECTING
     }
     pub fn local_tab(&self) -> Option<&LocalTab> {
         self.locals.get(self.active_local.as_deref()?)

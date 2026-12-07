@@ -246,6 +246,8 @@ pub struct BrowserState {
     pending_preview: Option<String>,
     merge_head: bool,
     keep_seed: bool,
+    // The reference runs a query as a search task, not as a page load, and shows no page label.
+    query_head: bool,
     searched: bool,
     after: Option<String>,
     budget: usize,
@@ -467,6 +469,7 @@ impl BrowserState {
             .collect();
         dirty.sort();
         let searching = !self.query.text.trim().is_empty();
+        self.query_head = searching && after.is_none();
         let query = Query::Search(SessionSearch {
             query: self.query.text.clone(),
             limit: if self.searched {
@@ -1128,7 +1131,7 @@ pub fn render(area: Rect, buffer: &mut Buffer, state: &BrowserState, palette: &d
     let start = scroll_start(total, state.index, state.scroll, pane.budget);
     let status = if state.error.is_some() {
         Some("Could not load sessions · C-r retry")
-    } else if state.loading && !state.keep_seed {
+    } else if state.loading && !state.keep_seed && !state.query_head {
         Some(if state.sessions.is_empty() {
             "Loading sessions…"
         } else {

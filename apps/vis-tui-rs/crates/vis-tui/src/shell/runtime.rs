@@ -43,6 +43,8 @@ pub struct Runtime {
     pub(super) palette: super::palette_action::State,
     pub dialogs: DialogsState,
     pub browser: BrowserState,
+    /// The session browser catalog was read before the first open, as the reference does.
+    pub(super) browser_catalog_read: bool,
     pub navigator: NavigatorState,
     pub(super) sidebar_project_tabs: BTreeMap<String, String>,
     pub launch: crate::cli::Launch,
@@ -236,6 +238,15 @@ impl Runtime {
         self.prompt.sync(app);
         self.sync_navigator(app, now);
         let mut input = Input::default();
+        if app.active_session().is_some()
+            && !self.browser_catalog_read
+            && self.browser.projects.is_empty()
+        {
+            // Rows name their project only until the catalog is known. Read it now, so the
+            // first open of the session browser does not show the full location first.
+            self.browser_catalog_read = true;
+            input.requests.push(Feature::BrowserCatalog);
+        }
         if let Some(session) = app.active_session() {
             (self.agents, self.clocks) =
                 model::wire_rows(&session.team.agents, &session.team.clocks);
