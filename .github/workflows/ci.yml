@@ -284,7 +284,7 @@ jobs:
           runtime=$(jq -r .runtime contract/engine/resources/META-INF/vis/distribution.json)
           package=$(dirname "$(ls "$jail/runtimes/$runtime"/*/vis-runtime.json)")
           smoke() {
-            python tools/e2e/live-providers.py --binary "target/release/$edition" \
+            bin/test-env e2e live-providers.py --binary "target/release/$edition" \
               --packages "$jail/runtimes" --resources "$jail" "$@"
           }
           # The manual that apropos and doc read, with the runtime manuals.
@@ -294,12 +294,12 @@ jobs:
             smoke --restart
             smoke --graceful
             smoke --sdk-source "$VIS_SDK_SOURCE"
-            python tools/e2e/sdk-bash.py --binary "target/release/$edition" --resources "$jail"
-            python tools/e2e/builtins.py --binary "target/release/$edition" \
+            bin/test-env e2e sdk-bash.py --binary "target/release/$edition" --resources "$jail"
+            bin/test-env e2e builtins.py --binary "target/release/$edition" \
               --packages "$jail/runtimes" --resources "$jail" --manual target/e2e-manual
-            python tools/e2e/bash-latency.py --binary "target/release/$edition" \
+            bin/test-env e2e bash-latency.py --binary "target/release/$edition" \
               --packages "$jail/runtimes" --resources "$jail"
-            python tools/e2e/extensions.py --sdk-bash --binary "target/release/$edition" \
+            bin/test-env e2e extensions.py --sdk-bash --binary "target/release/$edition" \
               --runtime "$package" --resources "$jail"
           done
       - name: Time the gateway against the regression limits
