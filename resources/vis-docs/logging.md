@@ -28,6 +28,7 @@ Paths here are relative to `~/.vis/logs/YYYY-MM-DD/`. Angle brackets mark parts 
 | --- | --- | --- |
 | Output of a managed gateway start, startup failures included | `gateway-boot-<database-hash>-<time>-<PID>.log` | Text |
 | The stdout and stderr of a Bash command | `shell/<session>/<id>.log` | Text |
+| Model call retries and fallbacks of a session, with the provider error | `routing/<session>.jsonl` | JSON Lines |
 | Startup output and errors of a session worker | `runtime-<id>/worker.log` | Text |
 | Standard output of a session worker | `runtime-<id>/worker-stdout.log` | Text |
 | Hang evidence of a session worker | `runtime-<id>/hang.json` | JSON |
@@ -85,6 +86,8 @@ account inherits.
 
 `~/.vis/gateway/events/<session-id>.ndjson` holds one session's conversation and tool data.
 Configuration, credentials, and session databases also live outside the log tree.
+The session database keeps no logs. An older database kept the routing trace in a table. When this
+Vis opens such a database, it writes those rows to `routing/` files and then removes the table.
 
 If a bug report needs conversation context, share a reviewed [session export](sessions.md#export-a-session).
 Do not share raw event journals, databases, or credential files.

@@ -1,6 +1,8 @@
 # SQLite Store coverage
 
-The SQL schema generation is 27. This list maps the 184 store operations to
+The SQL schema generation is 29. The store keeps no logs: generation 29 moved
+the model routing trace to `logs/<date>/routing/<session>.jsonl`
+(`vis_store_sqlite::logs`). This list maps the 184 store operations to
 native entry points or gives the reason for a gap. A listed method is not
 proof of HTTP behavior.
 

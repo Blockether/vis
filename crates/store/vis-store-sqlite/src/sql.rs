@@ -1,9 +1,20 @@
 //! SQL statements of the SQLite store.
 
 /// The generation of the vendored `schema.sql`.
-pub(crate) const GENERATION: i64 = 28;
-/// The one older generation that the store upgrades in place, like Vis.
+pub(crate) const GENERATION: i64 = 29;
+/// The oldest generation that the store upgrades in place, like Vis.
 pub(crate) const UPGRADES_FROM: i64 = 27;
+/// Generation 28 kept the routing trace in `llm_routing_event`. Generation 29 moves it to log files.
+pub(crate) const ROUTING_LOG_FROM: i64 = 28;
+pub(crate) const ROUTING_LOG_ROWS: &str = "SELECT e.session_turn_iteration_id AS iteration_id,e.position,e.event_json,e.created_at,
+    coalesce(ts.session_turn_soul_id,'') AS turn_id,coalesce(ss.session_soul_id,'unknown') AS session_id
+    FROM llm_routing_event e
+    LEFT JOIN session_turn_iteration i ON i.id=e.session_turn_iteration_id
+    LEFT JOIN session_turn_state ts ON ts.id=i.session_turn_state_id
+    LEFT JOIN session_turn_soul so ON so.id=ts.session_turn_soul_id
+    LEFT JOIN session_state ss ON ss.id=so.session_state_id
+    ORDER BY e.created_at,e.session_turn_iteration_id,e.position";
+pub(crate) const ROUTING_LOG_DROP: &str = "DROP TABLE llm_routing_event;";
 pub const CHAIN: &str = "WITH RECURSIVE chain(id,parent_state_id,depth) AS (
     SELECT id,parent_state_id,0 FROM session_state WHERE id=(SELECT id FROM session_state WHERE session_soul_id=?1 ORDER BY version DESC LIMIT 1)
     UNION ALL SELECT s.id,s.parent_state_id,c.depth+1 FROM chain c JOIN session_state s ON s.id=c.parent_state_id)";

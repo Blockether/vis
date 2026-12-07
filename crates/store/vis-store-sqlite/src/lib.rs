@@ -9,6 +9,7 @@ mod council;
 mod forks;
 mod history;
 mod iterations;
+pub mod logs;
 mod navigation;
 mod payload;
 mod queue;

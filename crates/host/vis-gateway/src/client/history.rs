@@ -15,7 +15,7 @@ pub(super) fn execute(globals: &Globals, path: &[&str], args: &Arguments) -> io:
     }
     let opt = Options::new(globals, args)?;
     let store = if Path::new(&opt.db).exists() {
-        db::SqliteStore::open(&opt.db)
+        db::SqliteStore::open_with_logs(&opt.db, &opt.home.join("logs"))
     } else {
         db::SqliteStore::memory()
     }
@@ -38,7 +38,8 @@ pub(super) fn session_ids() -> io::Result<Vec<(String, String)>> {
     if !Path::new(&opt.db).exists() {
         return Ok(Vec::new());
     }
-    let store = db::SqliteStore::open(&opt.db).map_err(io::Error::other)?;
+    let store = db::SqliteStore::open_with_logs(&opt.db, &opt.home.join("logs"))
+        .map_err(io::Error::other)?;
     let mut sessions = store.session_list(None).map_err(io::Error::other)?;
     sessions.sort_by_key(|s| std::cmp::Reverse(s.created_at));
     Ok(sessions

@@ -131,23 +131,48 @@ fn model_route(route: &vis_providers::canonical::Route) -> db::ModelRoute {
 fn routing(step: &Step) -> Option<db::Routing> {
     let selected = step.selected_route.as_ref();
     let actual = step.assistant.origin.as_ref();
-    let mut trace = step.routing_events();
-    use vis_core::ports::Random;
-    for event in &mut trace {
-        if event.get("event/id").is_none()
-            && event.get("at-ms").is_some()
-            && let Some(id) = crate::server::NativeRandom.uuid()
-        {
-            event["event/id"] = json!(id);
-        }
-    }
     Some(db::Routing {
         selected: selected.map(model_route),
         actual: actual.or(selected).map(model_route),
         fallback: step.is_llm_fallback(),
-        trace,
     })
     .filter(|route| route.actual.is_some())
+}
+
+/// Append the routing trace of a saved step to the log files. A trace is a log, not store
+/// data: a failed write loses the trace and keeps the step.
+fn log_routing(home: &Path, run: &Run, iteration: &str, events: Vec<Value>) {
+    if events.is_empty() {
+        return;
+    }
+    let now = i64::try_from(crate::server::wall_ms()).unwrap_or(i64::MAX);
+    let lines: Vec<_> = events
+        .into_iter()
+        .enumerate()
+        .map(|(position, mut event)| {
+            if event.get("event/id").is_none()
+                && event.get("at-ms").is_some()
+                && let Some(id) = vis_core::ports::Random::uuid(&crate::server::NativeRandom)
+            {
+                event["event/id"] = json!(id);
+            }
+            db::logs::RoutingLine {
+                at_ms: now,
+                session_id: run.session_id.clone(),
+                turn_id: run.turn_id.clone(),
+                iteration_id: iteration.to_owned(),
+                position: i64::try_from(position).unwrap_or(i64::MAX),
+                event,
+            }
+        })
+        .collect();
+    if let Err(error) = db::logs::append_routing(&home.join("logs"), &lines) {
+        use std::io::Write as _;
+        let _ = writeln!(
+            io::stderr().lock(),
+            "vis: cannot write the routing log: {error}"
+        );
+    }
 }
 
 fn accounting(steps: &[db::IterationUsage]) -> (Option<db::Tokens>, Option<db::TurnCost>) {
@@ -700,6 +725,7 @@ impl NativeStore {
                     .remove(&(run.run_id.clone(), step.position))
                     .map(Value::Array);
                 let llm_routing = routing(&step);
+                let routing_events = step.routing_events();
                 let thinking = step.thinking();
                 let tokens = tokens(&step);
                 #[cfg(any(
@@ -727,44 +753,44 @@ impl NativeStore {
                         ..Default::default()
                     },
                 ));
-                Ok((
-                    w.db.iteration_append_checkpoint(
-                        &db::NewIteration {
-                            turn_id: run.turn_id,
-                            code: step
-                                .forms
-                                .iter()
-                                .map(|f| f.code.as_str())
-                                .collect::<Vec<_>>()
-                                .join("\n\n"),
-                            forms: step.stored_forms(),
-                            thinking,
-                            assistant_prose: step.assistant_prose,
-                            answer: step.answer.clone().map(Value::Array),
-                            error: step.error.as_ref().map(|m| json!({"message":m})),
-                            tokens,
-                            cost_usd,
-                            prompt_cache_reusable_tokens: request_health
-                                .as_ref()
-                                .and_then(|health| health.cache.map(|(tokens, _)| tokens)),
-                            prompt_cache_continuity: request_health
-                                .as_ref()
-                                .and_then(|health| health.cache.map(|(_, tag)| tag.into())),
-                            request_health: request_health.map(|health| health.fields),
-                            duration_ms: step.duration_ms.map(integer),
-                            llm_full_duration_ms: step.model_duration_ms.map(integer),
-                            returned_empty_code: step.forms.is_empty() && step.error.is_none(),
-                            llm_routing,
-                            attachments,
-                            council_publications,
-                            ..Default::default()
-                        },
-                        &run.run_id,
-                        &replay,
-                    )?
-                    .is_some(),
-                    None,
-                ))
+                let saved = w.db.iteration_append_checkpoint(
+                    &db::NewIteration {
+                        turn_id: run.turn_id.clone(),
+                        code: step
+                            .forms
+                            .iter()
+                            .map(|f| f.code.as_str())
+                            .collect::<Vec<_>>()
+                            .join("\n\n"),
+                        forms: step.stored_forms(),
+                        thinking,
+                        assistant_prose: step.assistant_prose,
+                        answer: step.answer.clone().map(Value::Array),
+                        error: step.error.as_ref().map(|m| json!({"message":m})),
+                        tokens,
+                        cost_usd,
+                        prompt_cache_reusable_tokens: request_health
+                            .as_ref()
+                            .and_then(|health| health.cache.map(|(tokens, _)| tokens)),
+                        prompt_cache_continuity: request_health
+                            .as_ref()
+                            .and_then(|health| health.cache.map(|(_, tag)| tag.into())),
+                        request_health: request_health.map(|health| health.fields),
+                        duration_ms: step.duration_ms.map(integer),
+                        llm_full_duration_ms: step.model_duration_ms.map(integer),
+                        returned_empty_code: step.forms.is_empty() && step.error.is_none(),
+                        llm_routing,
+                        attachments,
+                        council_publications,
+                        ..Default::default()
+                    },
+                    &run.run_id,
+                    &replay,
+                )?;
+                if let Some(iteration) = &saved {
+                    log_routing(&w.home, &run, iteration, routing_events);
+                }
+                Ok((saved.is_some(), None))
             }
             Record::End {
                 outcome,

@@ -1,7 +1,7 @@
 //! A store of generation 27, written by an earlier Vis version, must open and upgrade in place.
 //!
 //! The fixture is compressed with zstd. It has two sessions with turns, an empty session, a
-//! Council turn and an in-flight retry. Vis writes generation 28.
+//! Council turn and an in-flight retry. Vis writes generation 29.
 
 use rusqlite::Connection;
 use serde_json::json;
@@ -120,14 +120,17 @@ fn upgrades_a_generation_27_store_and_keeps_every_row() {
         let old_stats = stats(&conn);
         assert_eq!(old_stats.len(), 2);
         assert_eq!(old_stats, full_stats(&conn));
-        (table_rows(&conn), old_stats)
+        let mut before = table_rows(&conn);
+        // Generation 29 has no log table. Its rows go to log files.
+        assert_eq!(before.remove("llm_routing_event"), Some(vec![]));
+        (before, old_stats)
     };
     for _ in 0..2 {
         let mut store = SqliteStore::open(&temp.0).unwrap();
         store.close();
     }
     let conn = raw(&temp.0);
-    assert_eq!(generation(&conn), 28);
+    assert_eq!(generation(&conn), 29);
     assert_eq!(table_rows(&conn), before);
     assert_eq!(stats(&conn), old_stats);
     assert!(rows(&conn, "PRAGMA foreign_key_check").is_empty());
@@ -219,5 +222,89 @@ fn a_new_store_has_the_schema_of_an_upgraded_generation_27_store() {
     let sql = "SELECT type, name, tbl_name, sql FROM sqlite_schema WHERE name <> 'sqlite_sequence'";
     let (old, new) = (raw(&old.0), raw(&new.0));
     assert_eq!(rows(&old, sql), rows(&new, sql));
-    assert_eq!(generation(&new), 28);
+    assert_eq!(generation(&new), 29);
+}
+
+const TRACE: &str = r#"{"event/type":"llm.routing/provider-retry","provider":"p","status":429,"error":"Too many requests"}"#;
+
+/// A populated generation-28 store: the fixture after the generation-28 upgrade, with a
+/// routing trace on two steps of two sessions.
+fn generation_28_store(name: &str) -> Temp {
+    let temp = copy_old_store(name);
+    let conn = raw(&temp.0);
+    conn.execute_batch(include_str!("../src/turn_stats_28.sql"))
+        .unwrap();
+    assert_eq!(generation(&conn), 28);
+    for (n, id) in ["base-turn-1", "base-turn-1", "other-state-turn-1"]
+        .into_iter()
+        .enumerate()
+    {
+        conn.execute(
+            "INSERT INTO llm_routing_event(id,session_turn_iteration_id,position,event_type,event_json,created_at)
+             VALUES(?1,?2,?3,'llm.routing/provider-retry',?4,1796601600000)",
+            rusqlite::params![format!("e{n}"), id, n, TRACE],
+        )
+        .unwrap();
+    }
+    temp
+}
+
+#[test]
+fn upgrade_moves_the_routing_trace_to_log_files_and_keeps_session_data() {
+    let temp = generation_28_store("routing-log");
+    let logs = temp.0.join("logs");
+    let before = {
+        let conn = raw(&temp.0);
+        let mut before = table_rows(&conn);
+        assert_eq!(before.remove("llm_routing_event").unwrap().len(), 3);
+        before
+    };
+    let mut store = SqliteStore::open_with_logs(&temp.0, &logs).unwrap();
+    let main = store.session_turn_stats("main").unwrap().unwrap();
+    store.close();
+    let conn = raw(&temp.0);
+    assert_eq!(generation(&conn), 29);
+    assert_eq!(table_rows(&conn), before);
+    assert!(
+        rows(
+            &conn,
+            "SELECT name FROM sqlite_schema WHERE sql LIKE '%llm_routing_event%'"
+        )
+        .is_empty()
+    );
+    assert!(rows(&conn, "PRAGMA foreign_key_check").is_empty());
+    assert_eq!(rows(&conn, "PRAGMA freelist_count"), ["Integer(0)"]);
+    assert_eq!(rows(&conn, "PRAGMA auto_vacuum"), ["Integer(2)"]);
+    assert_eq!((main.turn_count, main.answer_count), (4, 2));
+    let read = |session: &str| {
+        std::fs::read_to_string(logs.join(format!("2026-12-07/routing/{session}.jsonl"))).unwrap()
+    };
+    let (main, other) = (read("main"), read("other"));
+    assert_eq!(main.lines().count(), 2);
+    assert_eq!(other.lines().count(), 1);
+    let line: serde_json::Value = serde_json::from_str(main.lines().next().unwrap()).unwrap();
+    assert_eq!(line["session_id"], "main");
+    assert_eq!(line["position"], 0);
+    assert_eq!(
+        line["event"],
+        serde_json::from_str::<serde_json::Value>(TRACE).unwrap()
+    );
+    let ids: std::collections::BTreeSet<String> =
+        [line["iteration_id"].as_str().unwrap().to_owned()]
+            .into_iter()
+            .collect();
+    let events = logs::read_routing(&logs, "main", &ids);
+    assert_eq!(events.values().flatten().count(), 2);
+}
+
+#[test]
+fn a_failed_log_write_leaves_the_generation_28_store_unchanged() {
+    let temp = generation_28_store("routing-log-fail");
+    let logs = temp.0.join("logs");
+    std::fs::write(&logs, "not a folder").unwrap();
+    let before = table_rows(&raw(&temp.0));
+    assert!(SqliteStore::open_with_logs(&temp.0, &logs).is_err());
+    let conn = raw(&temp.0);
+    assert_eq!(generation(&conn), 28);
+    assert_eq!(table_rows(&conn), before);
 }

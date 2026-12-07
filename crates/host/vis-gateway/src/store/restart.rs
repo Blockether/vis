@@ -87,12 +87,17 @@ pub(crate) struct Recovered {
 }
 
 pub(super) fn replay_step(run: &Run, step: &Step) -> db::Result<db::NewAggregate> {
+    // The routing trace is a log. It goes to the log files, not into the replay row.
+    let mut row = serde_json::to_value(step)?;
+    if let Some(fields) = row.as_object_mut() {
+        fields.remove("routing_trace");
+    }
     Ok(db::NewAggregate {
         extension_id: OWNER.into(),
         aggregate_key: S::String(step.position.to_string()),
         kind: S::String(ITERATION.into()),
         index_data: None,
-        content: Some(S::String(serde_json::to_string(step)?)),
+        content: Some(S::String(serde_json::to_string(&row)?)),
         scope: db::AggregateScope {
             session_soul_id: Some(run.session_id.clone()),
             session_turn_state_id: Some(run.run_id.clone()),

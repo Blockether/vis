@@ -1,7 +1,7 @@
 use crate::one;
 use crate::{
-    Error, Result, SqliteStore, Tokens, Turn, TurnStatus, blob_json, blob_text, json_col, new_id,
-    now_ms, payload, rows, turns::latest_turn,
+    Error, Result, SqliteStore, Tokens, Turn, TurnStatus, blob_json, blob_text, new_id, now_ms,
+    payload, rows, turns::latest_turn,
 };
 use rusqlite::{Connection, Row, params};
 use serde::{Deserialize, Serialize};
@@ -56,8 +56,6 @@ pub struct Routing {
     pub actual: Option<ModelRoute>,
     #[serde(default)]
     pub fallback: bool,
-    #[serde(default)]
-    pub trace: Vec<Value>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
@@ -311,27 +309,8 @@ fn iteration(r: &Row<'_>) -> rusqlite::Result<Iteration> {
     })
 }
 
-fn routing_trace(
-    db: &Connection,
-    ids: impl Iterator<Item = String>,
-) -> Result<BTreeMap<String, Vec<Value>>> {
-    let mut traces = BTreeMap::<String, Vec<Value>>::new();
-    let ids = serde_json::to_string(&ids.collect::<Vec<_>>())?;
-    for (id,event) in rows(db,"SELECT session_turn_iteration_id,event_json FROM llm_routing_event WHERE session_turn_iteration_id IN
-        (SELECT value FROM json_each(?1)) ORDER BY position",[ids],|r|Ok((r.get(0)?,json_col(r,"event_json")?.unwrap_or(Value::Null))))? {
-        traces.entry(id).or_default().push(event);
-    }
-    Ok(traces)
-}
-
 fn route(provider: Option<String>, model: Option<String>) -> Option<ModelRoute> {
     (provider.is_some() || model.is_some()).then_some(ModelRoute { provider, model })
-}
-
-fn set_trace(routing: &mut Option<Routing>, trace: Vec<Value>) {
-    if !trace.is_empty() {
-        routing.get_or_insert_with(Routing::default).trace = trace;
-    }
 }
 
 fn routing_summary(
@@ -343,7 +322,6 @@ fn routing_summary(
         selected,
         actual,
         fallback,
-        trace: Vec::new(),
     })
 }
 
@@ -351,7 +329,6 @@ fn add_details(db: &Connection, iterations: &mut [Iteration]) -> Result<()> {
     if iterations.is_empty() {
         return Ok(());
     }
-    let mut events = routing_trace(db, iterations.iter().map(|i| i.id.clone()))?;
     let mut roots = BTreeMap::new();
     for batch in iterations.chunks(500) {
         let digests = serde_json::to_string(
@@ -383,10 +360,6 @@ fn add_details(db: &Connection, iterations: &mut [Iteration]) -> Result<()> {
             ),
             route(it.provider.clone(), it.model.clone()),
             it.is_llm_fallback,
-        );
-        set_trace(
-            &mut it.llm_routing,
-            events.remove(&it.id).unwrap_or_default(),
         );
     }
     Ok(())
@@ -488,23 +461,6 @@ fn request_health(db: &Connection, input: &NewIteration) -> Result<Option<Vec<u8
         obj.insert("roots-digest".into(), digest.into());
     }
     Ok(Some(payload::pack(&health)?))
-}
-
-fn add_events(db: &Connection, id: &str, routing: &Routing, now: i64) -> Result<()> {
-    for (position, event) in routing.trace.iter().enumerate() {
-        let event_id = event
-            .get("event/id")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-            .map_or_else(|| new_id(db), Ok)?;
-        let string = |key| event.get(key).and_then(Value::as_str);
-        let number = |key| event.get(key).and_then(Value::as_i64);
-        db.execute("INSERT INTO llm_routing_event(id,session_turn_iteration_id,position,event_type,provider,model,from_provider,from_model,to_provider,to_model,
-            status,reason,error,attempt,delay_ms,elapsed_ms,at_ms,event_json,created_at)
-            VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)",
-            params![event_id,id,position,string("event/type").unwrap_or(""),string("provider"),string("model"),string("from-provider"),string("from-model"),string("to-provider"),string("to-model"),number("status"),string("reason"),string("error"),number("attempt"),number("delay-ms"),number("elapsed-ms"),number("at-ms"),serde_json::to_string(event)?,now])?;
-    }
-    Ok(())
 }
 
 impl SqliteStore {
@@ -628,7 +584,6 @@ impl SqliteStore {
                         params![warm_cost,state])?;
                 }
             }
-            if let Some(routing)=routing{add_events(db,&id,routing,now)?;}
             crate::attachments::insert_batch(db,&input.turn_id,Some(&id),&input.attachments,now)?;
             if let Some(publications) = &input.council_publications {
                 link_council_source(db, publications, &input.turn_id, &state, &id)?;
@@ -681,12 +636,8 @@ impl SqliteStore {
                     output_reasoning_tokens:r.get::<_,Option<i64>>("output_reasoning_tokens")?.unwrap_or_default(),cost_usd:r.get::<_,Option<f64>>("cost_usd")?.unwrap_or_default(),
                     llm_routing:routing_summary(route(r.get("llm_selected_provider")?,r.get("llm_selected_model")?),route(r.get("llm_actual_provider")?,r.get("llm_actual_model")?),r.get("is_llm_fallback")?),
                 })))?;
-            if !data.is_empty() {
-                let mut traces=routing_trace(db,data.iter().map(|(_,i)|i.id.clone()))?;
-                for (id,mut step) in data {
-                    set_trace(&mut step.llm_routing,traces.remove(&step.id).unwrap_or_default());
-                    result.entry(id).or_default().push(step);
-                }
+            for (id,step) in data {
+                result.entry(id).or_default().push(step);
             }
             Ok(result)
         })

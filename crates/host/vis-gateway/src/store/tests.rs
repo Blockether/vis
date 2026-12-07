@@ -1212,7 +1212,7 @@ async fn transcript_hydrates_visible_artifacts_and_exports_markdown() {
                 ..Default::default()
             };
             let turn = w.db.turn_create(&db::NewTurn {
-                session_id: sid,
+                session_id: sid.clone(),
                 user_request: Some("Show the document".into()),
                 attachments: vec![image("request.png", "both")],
                 ..Default::default()
@@ -1234,7 +1234,7 @@ async fn transcript_hydrates_visible_artifacts_and_exports_markdown() {
                         provider: Some("p".into()),
                         model: Some("m".into()),
                     }),
-                    trace: vec![json!({"event/type":"attempt","provider":"p"})],
+                    fallback: true,
                     ..Default::default()
                 }),
                 attachments: vec![
@@ -1243,6 +1243,18 @@ async fn transcript_hydrates_visible_artifacts_and_exports_markdown() {
                 ],
                 ..Default::default()
             })?;
+            // The trace is a log file, not a store row.
+            db::logs::append_routing(
+                &w.home.join("logs"),
+                &[db::logs::RoutingLine {
+                    at_ms: 1_796_601_600_000,
+                    session_id: sid.clone(),
+                    turn_id: turn.clone(),
+                    iteration_id: iid.clone(),
+                    position: 0,
+                    event: json!({"event/type":"attempt","provider":"p"}),
+                }],
+            )?;
             w.db.turn_finish(
                 &turn,
                 &db::FinishTurn {
@@ -2724,4 +2736,139 @@ async fn cache_warm_cost_is_durable_without_an_executable_iteration() {
     drop(turns);
     drop(store);
     drop(worker);
+}
+
+#[tokio::test]
+async fn a_routing_trace_goes_to_the_log_files_and_the_trace_reads_it_back() {
+    use vis_engine::{
+        driver::{Record, Run},
+        transcript::{Step, text_message},
+    };
+    use vis_providers::canonical::{Role, Route};
+
+    let home = Shadow::new();
+    let db = home.0.join("vis.mdb");
+    let (store, opened, worker) =
+        NativeStore::start(db.to_string_lossy().into_owned(), home.0.clone()).unwrap();
+    assert_eq!(opened.await.unwrap(), Ok(()));
+    let store = Rc::new(store);
+    let g = Gateway::with_services(
+        Config::default(),
+        Ports {
+            clock: Rc::new(ManualClock::default()),
+            random: Rc::new(CountedIds::default()),
+            spawner: Rc::new(InlineSpawner),
+        },
+        Readiness::Ready,
+        Services {
+            store: store.clone(),
+            routing: Rc::new(TestRouting),
+            ..Default::default()
+        },
+    );
+    let created = call(
+        &g,
+        "POST",
+        "/v1/sessions",
+        json!({"root":home.0}),
+        201,
+        Some("session_created"),
+    )
+    .await;
+    let sid = created["id"].as_str().unwrap().to_owned();
+    let owner = sid.clone();
+    let (turn_id, run_id) = store
+        .call(move |w| {
+            let turn = w.db.turn_create(&db::NewTurn {
+                session_id: owner,
+                user_request: Some("Check the route".into()),
+                ..Default::default()
+            })?;
+            let state = w.db.turn_states(&turn)?.pop().unwrap().state_id;
+            Ok((turn, state))
+        })
+        .await
+        .unwrap();
+    let route = |model: &str| Route {
+        provider: "test".into(),
+        model: model.into(),
+    };
+    let mut assistant = text_message(Role::Assistant, "Done.");
+    assistant.origin = Some(route("second"));
+    let retry = json!({"event/type":"llm.routing/provider-retry","provider":"test",
+        "status":429,"error":"Too many requests","at-ms":5});
+    let run = Run {
+        session_id: sid.clone(),
+        turn_id: turn_id.clone(),
+        run_id,
+    };
+    let step = Step {
+        position: 1,
+        turn_position: Some(1),
+        result_delta: None,
+        duration_ms: None,
+        model_duration_ms: None,
+        no_output_text: None,
+        assistant,
+        generated_images: vec![],
+        assistant_prose: None,
+        forms: vec![],
+        usage: None,
+        selected_route: Some(route("first")),
+        model_fallback: None,
+        routing_trace: vec![retry.clone()],
+        input: vec![],
+        follow_up: vec![],
+        answer: None,
+        presentation: None,
+        error: None,
+    };
+    let (saved, _) = store
+        .turn_record(run, Record::Step(Box::new(step)), None, None, None)
+        .await
+        .unwrap();
+    assert!(saved);
+    let files = db::logs::routing_files(&home.0.join("logs"), &sid);
+    assert_eq!(files.len(), 1);
+    let line: Value =
+        serde_json::from_str(std::fs::read_to_string(&files[0]).unwrap().trim()).unwrap();
+    assert_eq!(line["turn_id"], turn_id);
+    assert_eq!(line["event"]["error"], "Too many requests");
+    assert!(line["event"]["event/id"].is_string());
+    // No byte of the trace is in the database or its write-ahead log.
+    for name in ["store.db", "store.db-wal"] {
+        let bytes = std::fs::read(db.join(name)).unwrap_or_default();
+        assert!(
+            !bytes.windows(17).any(|w| w == b"Too many requests"),
+            "{name}"
+        );
+    }
+    let trace = call(
+        &g,
+        "GET",
+        &format!("/v1/sessions/{sid}/turns/{turn_id}/trace"),
+        Value::Null,
+        200,
+        None,
+    )
+    .await;
+    let step = &trace["iterations"][0];
+    assert_eq!(step["is_llm_fallback"], true);
+    assert_eq!(step["llm_routing_trace"][0]["error"], "Too many requests");
+    // Log maintenance can delete the file: the step keeps its routing summary.
+    std::fs::remove_dir_all(home.0.join("logs")).unwrap();
+    let trace = call(
+        &g,
+        "GET",
+        &format!("/v1/sessions/{sid}/turns/{turn_id}/trace"),
+        Value::Null,
+        200,
+        None,
+    )
+    .await;
+    assert!(trace["iterations"][0].get("llm_routing_trace").is_none());
+    assert_eq!(trace["iterations"][0]["llm_actual"]["model"], "second");
+    drop(g);
+    drop(store);
+    worker.join().unwrap();
 }

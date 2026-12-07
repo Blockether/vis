@@ -3,6 +3,7 @@ use vis_core::activity::history_id;
 
 pub(super) fn load(
     db: &db::SqliteStore,
+    logs: &Path,
     sid: &str,
     query: TranscriptQuery,
 ) -> db::Result<TranscriptPage> {
@@ -18,6 +19,7 @@ pub(super) fn load(
     let step_ids: Vec<_> = steps.values().flatten().map(|i| i.id.clone()).collect();
     let mut step_attachments = db.iterations_attachments_meta(&step_ids)?;
     let activity = activity_pages(db, sid, steps.values().flatten())?;
+    let mut routing = routing_traces(logs, sid, steps.values().flatten());
     let inline_limit = match query.attachments {
         TranscriptAttachments::InlineSmall => Some(256 * 1024),
         TranscriptAttachments::Descriptors => Some(-1),
@@ -73,7 +75,7 @@ pub(super) fn load(
             }
             let iterations = iter
                 .into_iter()
-                .map(|it| display_iteration(it, &mut step_attachments, &activity))
+                .map(|it| display_iteration(it, &mut step_attachments, &activity, &mut routing))
                 .collect();
             Some(TranscriptTurn {
                 id,
@@ -120,6 +122,7 @@ fn activity_pages<'a>(
 
 pub(super) fn trace(
     db: &db::SqliteStore,
+    logs: &Path,
     sid: &str,
     turn: &str,
     before: Option<usize>,
@@ -134,7 +137,8 @@ pub(super) fn trace(
             .collect::<Vec<_>>(),
     )?;
     let activity = activity_pages(db, sid, trace.iterations.iter())?;
-    let mut answer = json!({"iterations":trace.iterations.into_iter().map(|it| display_iteration(it, &mut attachments, &activity)).collect::<Vec<_>>()});
+    let mut routing = routing_traces(logs, sid, trace.iterations.iter());
+    let mut answer = json!({"iterations":trace.iterations.into_iter().map(|it| display_iteration(it, &mut attachments, &activity, &mut routing)).collect::<Vec<_>>()});
     if let Some(revision) = trace.prefix_revision {
         answer["prefix_revision"] = json!(revision);
     }
@@ -144,10 +148,25 @@ pub(super) fn trace(
     Ok(answer)
 }
 
+/// The routing traces of the fallback steps, from the log files. Log maintenance can
+/// delete a file: the step then keeps its routing summary without a trace.
+fn routing_traces<'a>(
+    logs: &Path,
+    sid: &str,
+    steps: impl Iterator<Item = &'a db::Iteration>,
+) -> BTreeMap<String, Vec<Value>> {
+    let ids = steps
+        .filter(|it| it.llm_routing.as_ref().is_some_and(|r| r.fallback))
+        .map(|it| it.id.clone())
+        .collect();
+    db::logs::read_routing(logs, sid, &ids)
+}
+
 fn display_iteration(
     mut it: db::Iteration,
     attachments: &mut BTreeMap<String, Vec<db::AttachmentMeta>>,
     activity: &BTreeMap<String, Value>,
+    routing: &mut BTreeMap<String, Vec<Value>>,
 ) -> Value {
     if let Some(forms) = &mut it.forms {
         for form in forms {
@@ -166,7 +185,8 @@ fn display_iteration(
     }
     let key = it.id.clone();
     let has_presentation = it.presentation_content.is_some();
-    let routing_trace = it.llm_routing.take().map(|routing| routing.trace);
+    it.llm_routing = None;
+    let routing_trace = routing.remove(&key);
     let mut row = json!(it);
     if let Some(fields) = row.as_object_mut() {
         fields.remove("request_health");

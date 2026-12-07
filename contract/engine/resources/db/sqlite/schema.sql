@@ -881,36 +881,8 @@ BEGIN
 END;
 -- END TURN STATS
 
--- =============================================================================
--- llm_routing_event — per-iteration provider/model routing trace.
--- =============================================================================
-CREATE TABLE llm_routing_event (
-  id                             TEXT PRIMARY KEY NOT NULL,
-  session_turn_iteration_id TEXT NOT NULL
-                                 REFERENCES session_turn_iteration(id) ON DELETE CASCADE,
-  position                       INTEGER NOT NULL CHECK (position >= 0),
-  event_type                     TEXT NOT NULL,
-  provider                       TEXT,
-  model                          TEXT,
-  from_provider                  TEXT,
-  from_model                     TEXT,
-  to_provider                    TEXT,
-  to_model                       TEXT,
-  status                         INTEGER,
-  reason                         TEXT,
-  error                          TEXT,
-  attempt                        INTEGER CHECK (attempt IS NULL OR attempt >= 0),
-  delay_ms                       INTEGER CHECK (delay_ms IS NULL OR delay_ms >= 0),
-  elapsed_ms                     INTEGER CHECK (elapsed_ms IS NULL OR elapsed_ms >= 0),
-  at_ms                          INTEGER,
-  event_json                     TEXT NOT NULL,
-  created_at                     INTEGER NOT NULL,
-
-  UNIQUE (session_turn_iteration_id, position)
-);
-
-CREATE INDEX idx_llm_routing_event_iteration_position
-  ON llm_routing_event(session_turn_iteration_id, position);
+-- Logs are not store data. Generation 29 moved the model routing trace from the
+-- llm_routing_event table to the log files under logs/<date>/routing/.
 
 -- =============================================================================
 -- extension_aggregate — extension-owned durable sidecar state.

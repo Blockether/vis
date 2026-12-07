@@ -191,7 +191,7 @@ impl NativeStore {
                 let mut worker = match if matches!(path.as_str(), ":memory:" | "memory") {
                     db::SqliteStore::memory()
                 } else {
-                    db::SqliteStore::open(&path)
+                    db::SqliteStore::open_with_logs(&path, &home.join("logs"))
                 } {
                     Ok(db) => Worker {
                         db,
@@ -938,7 +938,14 @@ impl Store for NativeStore {
             if w.db.session_turn(&id, &turn)?.is_none() {
                 return Ok(json!({"iterations":[]}));
             }
-            transcript::trace(&w.db, &id, &turn, before, before.and(revision.as_deref()))
+            transcript::trace(
+                &w.db,
+                &w.home.join("logs"),
+                &id,
+                &turn,
+                before,
+                before.and(revision.as_deref()),
+            )
         })
     }
     fn session_fork(&self, id: String, through: Option<String>) -> StoreFuture<'_, ForkOutcome> {
@@ -1131,7 +1138,7 @@ impl Store for NativeStore {
         self.call(move |w| w.db.session_seed_read_marks(&reader, &marks))
     }
     fn transcript(&self, id: String, query: TranscriptQuery) -> StoreFuture<'_, TranscriptPage> {
-        self.call(move |w| transcript::load(&w.db, &id, query))
+        self.call(move |w| transcript::load(&w.db, &w.home.join("logs"), &id, query))
     }
     fn activity_page(
         &self,
