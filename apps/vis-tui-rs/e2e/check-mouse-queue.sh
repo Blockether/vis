@@ -32,8 +32,8 @@ for theme in dark light; do
   capture candidate "$theme" "$out/$theme-candidate"
   for client in reference candidate; do
     grep -Fq 'Space mark' "$out/$theme-$client/queue-edit-pointer.txt"
-    grep -Fq 'Unsend (C-x q 2)' "$out/$theme-$client/queue-send-pointer.txt"
-    grep -Fq 'Unsend (C-x q 1)' "$out/$theme-$client/queue-all-pointer.txt"
+    grep -Fq 'next ▸  Second queued report' "$out/$theme-$client/queue-send-pointer.txt"
+    grep -Fq 'next ▸  First queued report' "$out/$theme-$client/queue-all-pointer.txt"
     ! grep -Eq 'not recorded: (PATCH .*turns/|POST .*queue/send-now)' "$out/$theme-$client/replay.log"
   done
   "$tuidiff" compare "$out/$theme-reference" "$out/$theme-candidate"

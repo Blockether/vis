@@ -132,6 +132,8 @@ pub enum QueueMsg {
     SetFocusedDelivery(Delivery),
     SendNow,
     Resume,
+    /// Focus the queue at one row, from a click on the row.
+    FocusAt(usize),
     /// Edit one row by its key, from the row's mouse control.
     EditRow(String),
     /// Remove one row by its key, from the row's mouse control.
@@ -503,6 +505,11 @@ impl QueueState {
                 self.focus = self.rows.len().checked_sub(1);
                 self.selected.clear();
             }
+            QueueMsg::FocusAt(index) => {
+                if index < self.rows.len() {
+                    self.focus = Some(index);
+                }
+            }
             QueueMsg::FocusIndex(index) => {
                 if self.focus.is_some() && index < self.rows.len() {
                     self.focus = Some(index);
@@ -734,6 +741,20 @@ fn remember(items: &mut VecDeque<String>, id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // A click on a row of an unfocused queue focuses that row, so its controls show.
+    #[test]
+    fn a_click_on_a_row_focuses_the_queue_there() {
+        let mut state = QueueState {
+            rows: vec![QueueRow::default(), QueueRow::default()],
+            ..QueueState::default()
+        };
+        let mut draft = Draft::default();
+        state.update(QueueMsg::FocusAt(1), &mut draft);
+        assert_eq!(state.focus, Some(1));
+        state.update(QueueMsg::FocusAt(5), &mut draft);
+        assert_eq!(state.focus, Some(1));
+    }
 
     #[test]
     fn continue_queue_asks_the_gateway_only_for_a_paused_queue() {

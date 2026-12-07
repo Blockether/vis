@@ -6,15 +6,15 @@ sleep 500
 wait-text "THINKING" 60000
 keys "First queued report" Enter
 sleep 500
-wait-text "Send (C-x q 1)" 15000
+wait-text "C-x q <n> send now" 15000
 keys "Second queued report" Enter
 sleep 500
-wait-text "Send (C-x q 2)" 15000
+wait-text "Queued · 2" 15000
 keys C-x q
 wait-text "send row 1-9" 15000
 keys 2
 sleep 500
-wait-text "Unsend (C-x q 2)" 15000
+wait-text "next ▸  Second queued report" 15000
 sleep 500
 tick 100
 snap queue-number
@@ -46,7 +46,7 @@ sleep 500
 tick 100
 snap queue-remove
 keys u
-wait-text "QUEUED · 2" 15000
+wait-text "Queued · 2" 15000
 sleep 500
 tick 100
 snap queue-undo

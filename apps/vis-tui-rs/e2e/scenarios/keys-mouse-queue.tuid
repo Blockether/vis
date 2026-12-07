@@ -7,27 +7,27 @@ release 1
 wait-text "THINKING" 60000
 keys "First queued report" Enter
 release 2
-wait-text "Send (C-x q 1)" 15000
+wait-text "Queued · 1" 15000
 keys "Second queued report" Enter
 release 3
-wait-text "Send (C-x q 2)" 15000
+wait-text "Queued · 2" 15000
 sleep 550
 snap queue-two
-mouse click 31 107
+mouse click 31 114
 wait-text "Space mark" 8000
 sleep 550
 snap queue-edit-pointer
 keys Esc
 sleep 500
-mouse click 33 108
+mouse click 33 4
 sleep 450
 release 4
-wait-text "Unsend (C-x q 2)" 10000
+wait-text "next ▸  Second queued report" 10000
 sleep 550
 snap queue-send-pointer
-mouse click 31 79
+mouse click 31 95
 sleep 450
 release 5
-wait-text "Unsend (C-x q 1)" 10000
+wait-text "next ▸  First queued report" 10000
 sleep 550
 snap queue-all-pointer
