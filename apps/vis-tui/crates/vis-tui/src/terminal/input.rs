@@ -2,7 +2,7 @@
 
 use crossterm::event::Event;
 use std::{collections::VecDeque, io};
-use vis_tui_theme::system::{self, Report};
+use vis_tui_theme::system::Report;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InputEvent {
@@ -31,6 +31,7 @@ mod unix {
         sync::mpsc,
         time::sleep,
     };
+    use vis_tui_theme::system;
 
     const ESCAPE_WAIT: Duration = Duration::from_millis(28);
     const PASTE_START: &[u8] = b"\x1b[200~";

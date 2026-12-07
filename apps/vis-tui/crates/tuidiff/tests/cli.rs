@@ -2,7 +2,7 @@ use reqwest::blocking::Client;
 use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::{Child, Command, Stdio},
     sync::{
         atomic::{AtomicUsize, Ordering},
@@ -161,7 +161,7 @@ fn a_world_replays_real_http_and_streams_sse_before_origin_closes() {
 }
 
 #[cfg(unix)]
-fn capture(script: &Path, out: &Path, word: &str) {
+fn capture(script: &std::path::Path, out: &std::path::Path, word: &str) {
     let result = cli()
         .args([
             "run", "--cols", "30", "--rows", "5", "--theme", "light", "--script",
