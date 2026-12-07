@@ -194,3 +194,50 @@ fn moved_database_invalidates_stale_handles() {
     let replacement = SqliteStore::open(&temp.0).unwrap();
     assert_ne!(replacement.store_version().unwrap().unwrap().generation, id);
 }
+
+#[test]
+fn a_turn_list_reads_only_the_turns_of_its_session() {
+    // A plan that scans every turn and filters by session made each session
+    // in the list cost a pass over all turns: minutes for 10k sessions.
+    use crate::{NewSession, NewTurn, NewWorkspace};
+    use rusqlite::StatementStatus;
+
+    let store = SqliteStore::memory().unwrap();
+    let session = |root: &str| {
+        let workspace_id = store
+            .workspace_insert(&NewWorkspace {
+                repo_id: "repo".into(),
+                root: root.into(),
+                ..Default::default()
+            })
+            .unwrap()
+            .id;
+        store
+            .session_create(&NewSession {
+                workspace_id,
+                channel: Some("api".into()),
+                ..Default::default()
+            })
+            .unwrap()
+    };
+    let (busy, quiet) = (session("/busy"), session("/quiet"));
+    for index in 0..300 {
+        store
+            .turn_create(&NewTurn {
+                session_id: busy.clone(),
+                user_request: Some(format!("request {index}")),
+                ..Default::default()
+            })
+            .unwrap();
+    }
+    let steps = store
+        .read(|db| {
+            let mut stmt = db.prepare(&crate::sql::turn_meta())?;
+            let mut rows = stmt.query([&quiet])?;
+            while rows.next()?.is_some() {}
+            drop(rows);
+            Ok(stmt.get_status(StatementStatus::FullscanStep))
+        })
+        .unwrap();
+    assert!(steps < 50, "{steps} scan steps for a session without turns");
+}

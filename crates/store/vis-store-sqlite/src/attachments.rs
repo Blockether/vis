@@ -477,7 +477,7 @@ impl SqliteStore {
         &self,
         id: &str,
     ) -> Result<Vec<SessionAttachment<AttachmentMeta>>> {
-        self.read(|db| rows(db,&format!("{CHAIN} SELECT {INFO},a.bytes IS NOT NULL has_bytes FROM chain c JOIN session_turn_soul q ON q.session_state_id=c.id
+        self.read(|db| rows(db,&format!("{CHAIN} SELECT {INFO},a.bytes IS NOT NULL has_bytes FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id=c.id
             JOIN session_attachment a ON a.session_turn_soul_id=q.id {AUDIO} ORDER BY c.depth DESC,q.position,a.session_turn_iteration_id IS NOT NULL,a.position"),[id],|r|session_attachment(r,meta)))
     }
 

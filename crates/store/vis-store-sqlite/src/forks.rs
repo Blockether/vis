@@ -236,7 +236,7 @@ impl SqliteStore {
         }
         self.write(|db| {
             let Some(current)=latest_state(db,sid)? else{return Ok(None)};
-            let turns=rows(db,&format!("{CHAIN} SELECT q.id FROM chain c JOIN session_turn_soul q ON q.session_state_id=c.id
+            let turns=rows(db,&format!("{CHAIN} SELECT q.id FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id=c.id
                 WHERE EXISTS(SELECT 1 FROM session_turn_state s WHERE s.session_turn_soul_id=q.id) ORDER BY c.depth DESC,q.position,q.created_at"),[sid],|r|r.get::<_,String>(0))?;
             let Some(last)=turns.iter().position(|id|id==through) else{return Ok(None)};
             let id=new_id(db)?;let state=new_id(db)?;let now=now_ms();

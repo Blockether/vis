@@ -101,7 +101,7 @@ pub fn session_title() -> String {
 pub const TURN_JOIN: &str = "JOIN session_turn_state ts ON ts.id=(SELECT id FROM session_turn_state WHERE session_turn_soul_id=q.id ORDER BY version DESC LIMIT 1)";
 pub fn turn_meta() -> String {
     format!(
-        "{CHAIN} SELECT {META} FROM chain c JOIN session_turn_soul q ON q.session_state_id=c.id {TURN_JOIN} {ORDER}"
+        "{CHAIN} SELECT {META} FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id=c.id {TURN_JOIN} {ORDER}"
     )
 }
 pub const WORKSPACES: &str =

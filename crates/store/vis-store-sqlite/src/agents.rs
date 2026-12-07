@@ -298,7 +298,7 @@ impl SqliteStore {
         self.write(|db|{
             let Some(a)=agent_info(db,sid)? else{return Ok(None)};
             if matches!(a.status.as_str(),"queued"|"running") || a.iterations_used>=a.iteration_budget {return Ok(None)}
-            let marks=rows(db,&format!("{} SELECT q.id,q.created_at FROM chain c JOIN session_turn_soul q ON q.session_state_id=c.id WHERE EXISTS(SELECT 1 FROM session_turn_state s WHERE s.session_turn_soul_id=q.id) ORDER BY q.created_at,c.depth DESC,q.position",crate::turns::CHAIN),[&a.leader_id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?)))?;
+            let marks=rows(db,&format!("{} SELECT q.id,q.created_at FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id=c.id WHERE EXISTS(SELECT 1 FROM session_turn_state s WHERE s.session_turn_soul_id=q.id) ORDER BY q.created_at,c.depth DESC,q.position",crate::turns::CHAIN),[&a.leader_id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?)))?;
             let after=|ms|marks.iter().take_while(|(_,at)|*at<=ms).last().map(|(id,_)|id.clone());
             let mut ids=a.turn_ids.clone();
             if ids.is_empty() {

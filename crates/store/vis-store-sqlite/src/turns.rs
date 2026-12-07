@@ -496,7 +496,7 @@ impl SqliteStore {
     }
 
     pub fn session_turns(&self, id: &str) -> Result<Vec<Turn>> {
-        self.read(|db| full_turns(db,&format!("{CHAIN} SELECT {FULL} FROM chain c JOIN session_turn_soul q ON q.session_state_id=c.id {TURN_JOIN} {ORDER}"),[id]))
+        self.read(|db| full_turns(db,&format!("{CHAIN} SELECT {FULL} FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id=c.id {TURN_JOIN} {ORDER}"),[id]))
     }
 
     pub fn session_turns_meta(&self, id: &str) -> Result<Vec<TurnMeta>> {
@@ -555,7 +555,7 @@ impl SqliteStore {
 impl SqliteStore {
     pub fn session_transcript(&self, id: &str) -> Result<Vec<crate::TranscriptRow>> {
         self.read(|db| {
-            let turns=full_turns(db,&format!("{CHAIN} SELECT {FULL} FROM chain c JOIN session_turn_soul q ON q.session_state_id=c.id {TURN_JOIN} {ORDER}"),[id])?;
+            let turns=full_turns(db,&format!("{CHAIN} SELECT {FULL} FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id=c.id {TURN_JOIN} {ORDER}"),[id])?;
             let ids=turns.iter().map(|t|t.meta.id.clone()).collect::<Vec<_>>();
             let mut steps=crate::iterations::turns_iterations_on(db,&ids,crate::IterationReadOptions{request_health:false})?;
             Ok(turns.into_iter().map(|turn| {
@@ -737,7 +737,7 @@ impl SqliteStore {
     }
 
     pub fn session_ctx_history(&self, id: &str) -> Result<Vec<(i64, Value)>> {
-        self.read(|db| Ok(rows(db,&format!("{CHAIN} SELECT q.position,ts.ctx FROM chain c JOIN session_turn_soul q ON q.session_state_id=c.id
+        self.read(|db| Ok(rows(db,&format!("{CHAIN} SELECT q.position,ts.ctx FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id=c.id
             {TURN_JOIN} WHERE ts.ctx IS NOT NULL {ORDER}"),[id],|r|Ok((r.get(0)?,blob_json(r,"ctx")?)))?.into_iter().filter_map(|(pos,ctx)|ctx.map(|ctx|(pos,ctx))).collect()))
     }
 }
@@ -760,7 +760,7 @@ pub struct ChildTurn {
 impl SqliteStore {
     pub fn latest_child_turn(&self, sid: &str) -> Result<LatestChildTurn> {
         self.read(|db|{
-            let sql=format!("{CHAIN}, eligible AS (SELECT q.id,q.created_at,c.depth,q.position FROM chain c JOIN session_turn_soul q ON q.session_state_id=c.id WHERE EXISTS(SELECT 1 FROM session_turn_state s WHERE s.session_turn_soul_id=q.id)), latest AS (SELECT * FROM eligible ORDER BY depth,position DESC,created_at DESC LIMIT 1) SELECT (SELECT count(*) FROM eligible) total,q.id,q.created_at,ts.status,ts.content_json,ts.duration_ms,ts.llm_root_provider,ts.llm_root_model FROM (SELECT 1) LEFT JOIN latest q ON TRUE LEFT JOIN session_turn_state ts ON ts.id=(SELECT id FROM session_turn_state WHERE session_turn_soul_id=q.id ORDER BY version DESC LIMIT 1)");
+            let sql=format!("{CHAIN}, eligible AS (SELECT q.id,q.created_at,c.depth,q.position FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id=c.id WHERE EXISTS(SELECT 1 FROM session_turn_state s WHERE s.session_turn_soul_id=q.id)), latest AS (SELECT * FROM eligible ORDER BY depth,position DESC,created_at DESC LIMIT 1) SELECT (SELECT count(*) FROM eligible) total,q.id,q.created_at,ts.status,ts.content_json,ts.duration_ms,ts.llm_root_provider,ts.llm_root_model FROM (SELECT 1) LEFT JOIN latest q ON TRUE LEFT JOIN session_turn_state ts ON ts.id=(SELECT id FROM session_turn_state WHERE session_turn_soul_id=q.id ORDER BY version DESC LIMIT 1)");
             Ok(db.query_row(&sql,[sid],|r|{
                 let turn=if let Some(id)=r.get::<_,Option<String>>(1)? {
                     let text=crate::blob_text(r,"content_json")?;
