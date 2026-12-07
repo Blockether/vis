@@ -46,11 +46,13 @@ class LiveAcceptance(unittest.TestCase):
             root = Path(temp)
             source = root / "packages" / "test-runtime" / "1.0" / "vis-runtime.json"
             source.parent.mkdir(parents=True)
-            source.write_text("{}")
+            # A runtime descriptor names its roles; the probe needs a session role.
+            descriptor = '{"roles": ["session"]}'
+            source.write_text(descriptor)
             state = root / "probe"
             for _ in range(2):
                 self.assertEqual(live.stage_probe_packages(root / "packages", state), "test-runtime")
-            self.assertEqual((state / "runtimes" / source.relative_to(root / "packages")).read_text(), "{}")
+            self.assertEqual((state / "runtimes" / source.relative_to(root / "packages")).read_text(), descriptor)
 
     def test_explicit_environment(self):
         reason, _ = live.live_setup("openai", {

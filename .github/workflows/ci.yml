@@ -211,6 +211,8 @@ jobs:
           rm "$RUNNER_TEMP/llvm-mingw.tar.xz"
           echo "$RUNNER_TEMP/$LLVM_MINGW/bin" >> "$GITHUB_PATH"
           rustup target add x86_64-pc-windows-gnullvm aarch64-pc-windows-gnullvm
+      - name: Test the end-to-end harness helpers
+        run: python3 -m unittest discover -s tools/e2e -p 'test_*.py'
       - run: tools/check-build
       - name: Remove an old SDK stage that the Rust cache can restore
         run: rm -rf target/sdk-suite
