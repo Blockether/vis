@@ -17,6 +17,7 @@ pub mod prompt;
 mod protocol;
 mod routes;
 pub mod services;
+pub mod skills;
 pub mod snapshot;
 pub mod store;
 pub mod testing;

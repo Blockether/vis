@@ -77,6 +77,17 @@ impl Host for Extensions {
             )
         })
     }
+    fn skills<'a>(&'a self, _: &'a SessionFacts) -> ApiFuture<'a, Vec<vis_core::skills::Skill>> {
+        Box::pin(async {
+            Ok(vec![vis_core::skills::Skill {
+                name: "fixture/browse".into(),
+                description: "Use to browse a page.".into(),
+                package: Some("fixture".into()),
+                source: vis_core::skills::Source::Package,
+                ..Default::default()
+            }])
+        })
+    }
     fn reload(&self, workspace: Option<String>) -> ApiFuture<'_, Reload> {
         Box::pin(async move {
             assert!(workspace.is_none());
@@ -292,7 +303,20 @@ fn catalogs_use_open_runtime_id_and_reload_returns_event_id() {
         200,
     );
     assert_schema("gateway", "session_slashes", &commands);
-    assert_eq!(commands["commands"][0]["name"], "/echo");
+    assert_eq!(
+        commands["commands"],
+        json!([{"name":"/skill:fixture/browse","doc":"Use to browse a page."},
+               {"name":"/echo","doc":"Echo text."}])
+    );
+    let unknown = call(
+        &g,
+        "POST",
+        &format!("/v1/sessions/{SID}/turns"),
+        "",
+        json!({"request":"/skill:missing now"}),
+        400,
+    );
+    assert_eq!(unknown["error"]["type"], "skill-unavailable");
     let route = format!("/v1/sessions/{SID}/keybindings");
     let key = call(
         &g,

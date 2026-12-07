@@ -299,6 +299,8 @@ jobs:
               --packages "$jail/runtimes" --resources "$jail" --manual target/e2e-manual
             bin/test-env e2e extension-namespace.py --binary "target/release/$edition" \
               --packages "$jail/runtimes" --resources "$jail"
+            bin/test-env e2e skills.py --binary "target/release/$edition" \
+              --packages "$jail/runtimes" --resources "$jail"
             bin/test-env e2e bash-latency.py --binary "target/release/$edition" \
               --packages "$jail/runtimes" --resources "$jail"
             bin/test-env e2e extensions.py --sdk-bash --binary "target/release/$edition" \

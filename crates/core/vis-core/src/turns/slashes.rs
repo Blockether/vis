@@ -81,6 +81,13 @@ pub async fn catalog(
             json!({"name":"/net-probe", "doc":NET_PROBE_HELP}),
         ]);
     }
+    // A skill read fault must not hide the other commands.
+    let skills = crate::skills::available(g, facts).await.unwrap_or_default();
+    for row in crate::skills::slash_rows(&skills) {
+        if !commands.iter().any(|local| local["name"] == row["name"]) {
+            commands.push(row);
+        }
+    }
     for row in g.services().extensions.commands(facts, channel).await? {
         if !commands.iter().any(|local| local["name"] == row["name"]) {
             commands.push(row);

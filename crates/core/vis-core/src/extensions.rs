@@ -135,6 +135,14 @@ pub trait Host {
             ))
         })
     }
+    /// The skills of the session in their order of precedence, before the
+    /// switches. The first skill with a name wins.
+    fn skills<'a>(
+        &'a self,
+        _session: &'a SessionFacts,
+    ) -> ApiFuture<'a, Vec<crate::skills::Skill>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
     /// Existing extension and public symbol names in the session environment.
     fn names<'a>(&'a self, _session: &'a SessionFacts) -> ApiFuture<'a, Names> {
         Box::pin(async { Ok(Names::default()) })

@@ -2,10 +2,13 @@
 
 use serde_json::Value;
 use std::{
+    collections::BTreeSet,
     fs,
     io::Read,
     path::{Path, PathBuf},
+    sync::{Arc, RwLock},
 };
+use vis_core::skills::{PackageDir, Skill, Source};
 use vis_tools::{Guide, Library};
 
 const SKILL_LIMIT: u64 = 256 * 1024;
@@ -19,6 +22,21 @@ const PROJECT: &[&str] = &[
     ".opencode/skills",
     ".opencode/skill",
 ];
+/// Folders that hold installed third-party packages. A skill below one of them
+/// ships with a dependency, so its folder is never a nested project.
+const DEPENDENCY: &[&str] = &[
+    ".venv",
+    "venv",
+    "site-packages",
+    "dist-packages",
+    "__pypackages__",
+    "node_modules",
+    ".tox",
+    ".nox",
+];
+/// The most files of one skill folder that a skill names.
+const RESOURCE_LIMIT: usize = 256;
+const RESOURCE_DEPTH: usize = 8;
 
 /// The manual directory: `VIS_DOCS_DIR`, else `vis-docs` next to the program.
 pub fn manual_dir() -> Option<PathBuf> {
@@ -32,67 +50,278 @@ pub fn manual_dir() -> Option<PathBuf> {
         })
 }
 
+/// What the host knows about the skills of a session: the configuration tiers
+/// that it reads, the skill folders of its extension packages and the skills
+/// that a switch turns off. The host changes it before each turn.
+#[derive(Clone, Debug)]
+pub struct SkillView {
+    pub global: bool,
+    pub project: bool,
+    pub packages: Vec<PackageDir>,
+    pub disabled: BTreeSet<String>,
+}
+
+impl Default for SkillView {
+    fn default() -> Self {
+        Self {
+            global: true,
+            project: true,
+            packages: Vec::new(),
+            disabled: BTreeSet::new(),
+        }
+    }
+}
+
+/// The view that the host and the session worker share.
+pub type SkillGate = Arc<RwLock<SkillView>>;
+
 /// The guides of the manual and the skills of the workspace and the user.
 #[derive(Debug, Clone)]
 pub struct NativeLibrary {
     pub manual: Option<PathBuf>,
     pub workspace: PathBuf,
     pub home: PathBuf,
+    pub skills: Option<SkillGate>,
 }
 
 impl Library for NativeLibrary {
     fn guides(&self) -> Vec<Guide> {
         let mut out = self.manual.as_deref().map(pages).unwrap_or_default();
-        let mut seen: Vec<String> = Vec::new();
-        let found = self
-            .skill_roots()
-            .iter()
-            .flat_map(|root| skills(root, &self.home))
-            .collect::<Vec<_>>();
-        for skill in found {
-            if !seen.contains(&skill.name) {
-                seen.push(skill.name.clone());
-                out.push(skill);
+        let view = self
+            .skills
+            .as_ref()
+            .map(|gate| {
+                gate.read()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone()
+            })
+            .unwrap_or_default();
+        for skill in discover(Some(&self.workspace), &self.home, &view) {
+            if view.disabled.contains(&skill.name) {
+                continue;
             }
+            let file = Path::new(&skill.dir).join("SKILL.md");
+            let Some(text) = read_limited(&file, SKILL_LIMIT) else {
+                continue;
+            };
+            let origin = vis_tools::tilde(&file.to_string_lossy(), &self.home);
+            out.push(Guide::named_skill(&skill.name, &origin, &text));
         }
         out
     }
 }
 
-impl NativeLibrary {
-    /// The project folders from the workspace up to its Git root, then the
-    /// folders of the user.
-    fn skill_roots(&self) -> Vec<PathBuf> {
-        let mut dirs = vec![self.workspace.clone()];
-        let git = self
-            .workspace
-            .ancestors()
-            .position(|dir| dir.join(".git").exists());
-        dirs.extend(
-            self.workspace
-                .ancestors()
-                .skip(1)
-                .take(git.unwrap_or(0))
-                .map(Path::to_owned),
-        );
-        let mut roots: Vec<PathBuf> = dirs
-            .iter()
-            .flat_map(|dir| PROJECT.iter().map(move |rel| dir.join(rel)))
-            .collect();
-        let home = &self.home;
-        roots.push(home.join(".claude/skills"));
-        roots.extend(plugin_skills(&home.join(".claude/plugins/cache")));
-        roots.extend(
-            [
-                ".pi/agent/skills",
-                ".agents/skills",
-                ".config/opencode/skills",
-                ".config/opencode/skill",
-            ]
-            .map(|rel| home.join(rel)),
-        );
-        roots
+/// The skills in their order of precedence. The first skill with a name wins:
+/// the project folders from the workspace up to its Git root, then the nested
+/// projects when the workspace is the Git root, then the folders of the user,
+/// then the skills of the extension packages as `package/skill`.
+pub fn discover(workspace: Option<&Path>, home: &Path, view: &SkillView) -> Vec<Skill> {
+    let mut found: Vec<Skill> = Vec::new();
+    let mut add = |skill: Skill| {
+        if !found.iter().any(|known| known.name == skill.name) {
+            found.push(skill);
+        }
+    };
+    if let Some(workspace) = workspace.filter(|_| view.project) {
+        let owners = ancestors(workspace);
+        for rel in PROJECT {
+            for owner in &owners {
+                for skill in folder(&owner.join(rel), Source::Project, Some(owner)) {
+                    add(skill);
+                }
+            }
+        }
+        if owners.len() == 1 && workspace.join(".git").exists() {
+            for skill in nested(workspace) {
+                add(skill);
+            }
+        }
     }
+    if view.global {
+        for root in user_roots(home) {
+            for skill in folder(&root, Source::Global, None) {
+                add(skill);
+            }
+        }
+    }
+    for dir in &view.packages {
+        if let Some(skill) = package_skill(dir) {
+            add(skill);
+        }
+    }
+    found
+}
+
+/// The workspace and its parents up to the Git root, nearest first. Without a
+/// Git root, only the workspace.
+fn ancestors(workspace: &Path) -> Vec<PathBuf> {
+    let git = workspace
+        .ancestors()
+        .position(|dir| dir.join(".git").exists())
+        .unwrap_or(0);
+    workspace
+        .ancestors()
+        .take(git.saturating_add(1))
+        .map(Path::to_owned)
+        .collect()
+}
+
+/// The skill folders of the user and of the installed Claude Code plugins.
+fn user_roots(home: &Path) -> Vec<PathBuf> {
+    let mut roots = vec![home.join(".claude/skills")];
+    roots.extend(plugin_skills(&home.join(".claude/plugins/cache")));
+    roots.extend(
+        [
+            ".pi/agent/skills",
+            ".agents/skills",
+            ".config/opencode/skills",
+            ".config/opencode/skill",
+        ]
+        .map(|rel| home.join(rel)),
+    );
+    roots
+}
+
+/// The skills of the projects below a Git root. A directory that holds a file
+/// that Git does not ignore is a project candidate. The skill folder itself can
+/// be ignored. A candidate below a dependency folder is never a project.
+fn nested(root: &Path) -> Vec<Skill> {
+    let Some(files) = git_files(root) else {
+        return Vec::new();
+    };
+    let mut owners = BTreeSet::new();
+    for file in &files {
+        let mut parent = Path::new(file).parent();
+        while let Some(dir) = parent.filter(|dir| !dir.as_os_str().is_empty()) {
+            if !owners.insert(dir.to_owned()) {
+                break;
+            }
+            parent = dir.parent();
+        }
+    }
+    let owners: Vec<PathBuf> = owners
+        .into_iter()
+        .filter(|owner| {
+            !owner
+                .components()
+                .any(|part| DEPENDENCY.iter().any(|name| part.as_os_str() == *name))
+        })
+        .map(|owner| root.join(owner))
+        .collect();
+    let mut out = Vec::new();
+    for rel in PROJECT {
+        for owner in &owners {
+            out.extend(folder(&owner.join(rel), Source::Project, Some(owner)));
+        }
+    }
+    out
+}
+
+/// The files of a Git work tree that Git does not ignore, relative to it.
+fn git_files(root: &Path) -> Option<Vec<String>> {
+    let mut command = std::process::Command::new("git");
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("GIT_") {
+            command.env_remove(name);
+        }
+    }
+    let output = command
+        .current_dir(root)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .args([
+            "-c",
+            "core.fsmonitor=false",
+            "--no-optional-locks",
+            "ls-files",
+            "-z",
+        ])
+        .args(["--cached", "--others", "--exclude-standard"])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    output.status.success().then(|| {
+        String::from_utf8_lossy(&output.stdout)
+            .split('\0')
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+            .collect()
+    })
+}
+
+/// Each `<folder>/<name>/SKILL.md` skill of one skill folder, in name order.
+fn folder(root: &Path, source: Source, owner: Option<&Path>) -> Vec<Skill> {
+    sorted_dirs(root)
+        .into_iter()
+        .filter_map(|dir| {
+            let text = read_limited(&dir.join("SKILL.md"), SKILL_LIMIT)?;
+            let name = dir.file_name()?.to_string_lossy().into_owned();
+            let (name, description) = vis_tools::skill_meta(&name, &text)?;
+            Some(Skill {
+                name,
+                description,
+                resources: resources(&dir),
+                dir: dir.to_string_lossy().into_owned(),
+                project: owner.map(|owner| owner.to_string_lossy().into_owned()),
+                source,
+                package: None,
+                own_setting: true,
+            })
+        })
+        .collect()
+}
+
+/// A skill that an extension package declares, named `package/skill`.
+fn package_skill(dir: &PackageDir) -> Option<Skill> {
+    let path = Path::new(&dir.dir);
+    let text = read_limited(&path.join("SKILL.md"), SKILL_LIMIT)?;
+    let folder = path.file_name()?.to_string_lossy().into_owned();
+    let (name, description) = vis_tools::skill_meta(&folder, &text)?;
+    if name.contains('/') {
+        return None;
+    }
+    Some(Skill {
+        name: format!("{}/{name}", dir.package),
+        description,
+        resources: resources(path),
+        dir: dir.dir.clone(),
+        project: None,
+        source: Source::Package,
+        package: Some(dir.package.clone()),
+        own_setting: dir.own_setting,
+    })
+}
+
+/// The other files of a skill folder, relative to it and in path order.
+fn resources(dir: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut level = vec![dir.to_owned()];
+    for _ in 0..RESOURCE_DEPTH {
+        let mut next = Vec::new();
+        for parent in level {
+            let mut entries: Vec<PathBuf> = fs::read_dir(parent)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|entry| entry.path())
+                .collect();
+            entries.sort();
+            for path in entries {
+                if path.is_dir() {
+                    next.push(path);
+                } else if path.file_name().is_some_and(|name| name != "SKILL.md")
+                    && let Ok(rel) = path.strip_prefix(dir)
+                {
+                    out.push(rel.to_string_lossy().replace('\\', "/"));
+                }
+            }
+        }
+        level = next;
+    }
+    out.sort();
+    out.truncate(RESOURCE_LIMIT);
+    out
 }
 
 /// Each `skills` folder of an installed Claude Code plugin, at most four levels down.
@@ -133,19 +362,6 @@ fn read_limited(path: &Path, limit: u64) -> Option<String> {
         return None;
     }
     String::from_utf8(bytes).ok()
-}
-
-fn skills(root: &Path, home: &Path) -> Vec<Guide> {
-    sorted_dirs(root)
-        .into_iter()
-        .filter_map(|dir| {
-            let file = dir.join("SKILL.md");
-            let text = read_limited(&file, SKILL_LIMIT)?;
-            let folder = dir.file_name()?.to_string_lossy().into_owned();
-            let origin = vis_tools::tilde(&file.to_string_lossy(), home);
-            Guide::skill(&folder, &origin, &text)
-        })
-        .collect()
 }
 
 /// The pages of `assets/guides.json` that the manual builder writes.
@@ -210,6 +426,7 @@ mod tests {
             manual: Some(manual),
             workspace,
             home: home.clone(),
+            skills: None,
         };
         let found: Vec<(String, &str, String)> = library
             .guides()
@@ -226,5 +443,86 @@ mod tests {
                 ("plan".into(), "skill", "Plan the work.".into()),
             ]
         );
+    }
+
+    #[test]
+    fn the_git_root_finds_nested_projects_and_packages_and_a_switch_hides_a_skill() {
+        let temp = std::env::temp_dir().join(format!("vis-nested-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp);
+        let (repo, home) = (temp.join("repo"), temp.join("home"));
+        let write = |path: PathBuf, text: &str| {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        fs::create_dir_all(&repo).unwrap();
+        let git = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&repo)
+            .status()
+            .unwrap();
+        assert!(git.success());
+        let skill = |name: &str| format!("---\ndescription: {name} work.\n---\n# {name}\n");
+        write(repo.join(".gitignore"), "build/\n");
+        write(repo.join(".agents/skills/root/SKILL.md"), &skill("Root"));
+        write(repo.join("apps/web/package.json"), "{}");
+        write(
+            repo.join("apps/web/.claude/skills/web/SKILL.md"),
+            &skill("Web"),
+        );
+        write(
+            repo.join("apps/web/.claude/skills/web/scripts/check.sh"),
+            "true",
+        );
+        write(
+            repo.join("build/gen/.agents/skills/ignored/SKILL.md"),
+            &skill("Ignored"),
+        );
+        write(
+            repo.join("node_modules/dep/.agents/skills/dep/SKILL.md"),
+            &skill("Dep"),
+        );
+        write(temp.join("pkg/skills/browse/SKILL.md"), &skill("Browse"));
+        let mut view = SkillView {
+            packages: vec![PackageDir {
+                package: "spel".into(),
+                dir: temp
+                    .join("pkg/skills/browse")
+                    .to_string_lossy()
+                    .into_owned(),
+                own_setting: true,
+            }],
+            ..SkillView::default()
+        };
+        let found = discover(Some(&repo), &home, &view);
+        let rows: Vec<_> = found
+            .iter()
+            .map(|s| (s.name.as_str(), s.project.clone(), s.resources.clone()))
+            .collect();
+        let at = |rel: &str| Some(repo.join(rel).to_string_lossy().into_owned());
+        assert_eq!(
+            rows,
+            [
+                ("root", Some(repo.to_string_lossy().into_owned()), vec![]),
+                ("web", at("apps/web"), vec!["scripts/check.sh".to_owned()]),
+                ("spel/browse", None, vec![]),
+            ]
+        );
+        assert_eq!(found[2].source, Source::Package);
+        // Below the Git root, only the folders up to the root count.
+        let below = discover(Some(&repo.join("apps/web")), &home, &SkillView::default());
+        assert_eq!(
+            below.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
+            ["web", "root"]
+        );
+        view.disabled.insert("web".into());
+        let library = NativeLibrary {
+            manual: None,
+            workspace: repo.clone(),
+            home,
+            skills: Some(Arc::new(RwLock::new(view))),
+        };
+        let names: Vec<String> = library.guides().into_iter().map(|g| g.name).collect();
+        let _ = fs::remove_dir_all(&temp);
+        assert_eq!(names, ["root", "spel/browse"]);
     }
 }

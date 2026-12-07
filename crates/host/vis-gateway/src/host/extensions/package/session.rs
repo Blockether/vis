@@ -514,6 +514,55 @@ fn scan_reviewed(
     })
 }
 
+impl Snapshot {
+    /// The skill folders that the reviewed package declares, in the installed
+    /// release. A row with `settings: false` has no switch of its own.
+    pub(in crate::host) fn skill_dirs(&self) -> Vec<vis_core::skills::PackageDir> {
+        let Some(release) = self.installed.parent() else {
+            return Vec::new();
+        };
+        self.declaration
+            .get("skills")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|row| {
+                let path = row
+                    .as_str()
+                    .or_else(|| row.get("path").and_then(Value::as_str))?;
+                Some(vis_core::skills::PackageDir {
+                    package: self.name().to_owned(),
+                    dir: release.join(path).to_string_lossy().into_owned(),
+                    own_setting: row.get("settings").and_then(Value::as_bool) != Some(false),
+                })
+            })
+            .collect()
+    }
+}
+
+/// The skill folders of the reviewed packages of a workspace. A disabled or
+/// stale package gives none.
+pub(in crate::host) async fn package_skills(
+    home: PathBuf,
+    root: Option<PathBuf>,
+    sources: ConfigSources,
+    runtimes: Vec<Arc<Package>>,
+) -> Vec<vis_core::skills::PackageDir> {
+    let Ok((reviewed, _)) = scan_reviewed(home, root, sources, runtimes, false).await else {
+        return Vec::new();
+    };
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for review in reviewed.into_iter().filter_map(|row| row.packages.ok()) {
+        for snapshot in review.snapshots {
+            if seen.insert(snapshot.name().to_owned()) {
+                out.extend(snapshot.skill_dirs());
+            }
+        }
+    }
+    out
+}
+
 /// Callable metadata for the session. A declared contract keeps its return type;
 /// the runtime supplies the public name and signature.
 fn public_contract(tool: &Value) -> Option<Object> {

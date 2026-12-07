@@ -18,6 +18,7 @@ mod retained;
 mod sdk_shell;
 mod session_facts;
 pub(super) mod setting_owner;
+mod skills;
 use super::tokenizer;
 pub(crate) use cli::{alias as cli_alias, run as cli};
 
@@ -96,6 +97,8 @@ pub(crate) struct Installed {
     automation_runtimes: RefCell<automation::RuntimeCatalog>,
     extension_reload: Mutex<()>,
     extension_scopes: extension_scope::Scopes,
+    /// The skill view of each session that its worker shares.
+    skill_gates: RefCell<BTreeMap<String, vis_tools_native::SkillGate>>,
 }
 
 type Tool = (
@@ -124,6 +127,7 @@ impl Installed {
             pinned_versions: Default::default(),
             resources,
             active_prompts: Default::default(),
+            skill_gates: Default::default(),
             tokenizer: Default::default(),
             shells: Default::default(),
             gateway: RefCell::default(),
@@ -622,7 +626,7 @@ impl Installed {
         let (mut definition, source_key, language, prompt) =
             package_tool(package.descriptor()).ok_or_else(|| runtime_unavailable(id))?;
         let gateway = self.gateway.borrow().clone();
-        let guides = prompt_inspector::BuiltinGuides::read(&gateway, facts).await;
+        let guides = self.builtin_guides(&gateway, facts).await;
         let (lease, prior) = self.retained.checkout(&facts.session.id);
         // A block run without a turn uses the kept worker too. Each run saves the state.
         let prior = prior.filter(|_| migration.is_none());
@@ -684,6 +688,7 @@ impl Installed {
             bound_tools: RefCell::default(),
             fold_count: Rc::default(),
             sampling,
+            skills: self.skill_gate(&facts.session.id),
         };
         if let Some(pin) = migration {
             lazy.migrate(id, &pin).await?;
@@ -840,6 +845,7 @@ pub(super) struct LazyWorker {
     bound_tools: RefCell<Object>,
     /// The model of the turn, for an MCP sampling request.
     sampling: Option<Rc<super::mcp::SamplingModel>>,
+    skills: vis_tools_native::SkillGate,
 }
 
 impl Drop for LazyWorker {
@@ -1659,6 +1665,7 @@ impl LazyWorker {
                 active: self.attachment_owner.clone(),
             })),
             other_callbacks: Some(callbacks),
+            skills: Some(self.skills.clone()),
         };
         let mut session = Session::start(
             scope,
@@ -2404,6 +2411,7 @@ mod repair_tests {
                 task_number: None,
                 attachments: None,
                 other_callbacks: None,
+                skills: None,
             },
             Box::new(|_| Box::new(Start)),
             descriptor,
@@ -2495,6 +2503,7 @@ mod display_tests {
                 task_number: None,
                 attachments: None,
                 other_callbacks: None,
+                skills: None,
             },
             Box::new(|_| Box::new(Start)),
             descriptor,

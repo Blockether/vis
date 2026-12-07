@@ -486,6 +486,7 @@ mod native {
                     task_number: Some(host.store.shell_task_number()),
                     attachments: None,
                     other_callbacks: None,
+                    skills: None,
                 },
             )
             .map_err(|_| unavailable())?;

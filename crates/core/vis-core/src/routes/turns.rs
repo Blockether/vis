@@ -90,6 +90,7 @@ async fn run(g: &Gateway, r: &Request, p: Params<'_>, op: Operation) -> Result<R
         if !vis_events::valid_attach_start_input(&body) {
             return Err(invalid("The turn request exceeds a start field limit."));
         }
+        crate::skills::expand(g, &session, &mut body).await?;
         g.uploads.resolve(
             &session.session.id,
             g.ports().clock.monotonic_ms(),

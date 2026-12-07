@@ -29,6 +29,8 @@ pub(super) struct BuiltinGuides {
     council: bool,
     agents: bool,
     mcp: bool,
+    /// The prompt listing of the skills that the session can use.
+    pub(super) skills: Option<String>,
 }
 
 impl BuiltinGuides {
@@ -41,6 +43,7 @@ impl BuiltinGuides {
                 council: false,
                 agents: false,
                 mcp: false,
+                skills: None,
             };
         };
         let council = crate::turns::council_group(&gw, facts).await.is_some();
@@ -55,6 +58,7 @@ impl BuiltinGuides {
             council,
             agents,
             mcp,
+            skills: None,
         }
     }
 
@@ -123,6 +127,7 @@ impl BuiltinGuides {
                 subagent: None,
             });
         }
+        super::skills::add_listing(input, self.skills.clone());
         if self.mcp {
             input.extensions.push(prompt::Extension {
                 name: "foundation-mcp".into(),
@@ -213,7 +218,7 @@ impl Installed {
             interactive: opts.interactive,
         };
         let gateway = self.gateway.borrow().clone();
-        let guides = BuiltinGuides::read(&gateway, &facts).await;
+        let guides = self.builtin_guides(&gateway, &facts).await;
         let asset = self.resources.as_ref().map(|p| p.join(tokenizer::ASSET));
         let tokenizer = self.tokenizer.clone();
         let default_interactive = facts.session.channel != "cli";
@@ -512,6 +517,7 @@ mod tests {
             council: true,
             agents: true,
             mcp: false,
+            skills: None,
         };
         let standing =
             context::Fields::from_iter([("agent".into(), serde_json::json!({"role": "subagent"}))]);

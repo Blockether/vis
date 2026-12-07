@@ -52,6 +52,9 @@ pub struct ToolPorts {
     pub attachments: Option<Box<dyn Attachments + Send>>,
     /// A separate registry for bootstrap services and non-tool callbacks.
     pub other_callbacks: Option<Arc<dyn HostCalls>>,
+    /// The skill view of the session. Without it, `doc` and `apropos` read
+    /// every skill file and no package skill.
+    pub skills: Option<crate::SkillGate>,
 }
 
 /// Data for the gateway's Activity publisher. Keep these records out of the
@@ -289,6 +292,7 @@ fn serve(scope: Scope, ports: ToolPorts, input: mpsc::Receiver<Command>) {
         manual: crate::manual_dir(),
         workspace: scope.workspace.clone(),
         home: scope.home.clone(),
+        skills: ports.skills.clone(),
     };
     let mut dispatcher = Tools::new(&files, &authority, random)
         .with_search(&search, clock)

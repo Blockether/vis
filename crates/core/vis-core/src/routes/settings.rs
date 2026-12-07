@@ -450,6 +450,23 @@ pub async fn session_setting(gateway: &Gateway, sid: &str, key: &str) -> Result<
         })
 }
 
+/// The resolved values of the host settings of a session whose IDs start with
+/// `prefix`, such as the skill switches.
+pub(crate) async fn session_values(
+    gateway: &Gateway,
+    sid: &str,
+    prefix: &str,
+) -> Result<BTreeMap<String, Value>, ApiError> {
+    let target = target(gateway, "session", Some(sid)).await?;
+    let settings = Resolved::read(gateway, target).await?;
+    Ok(settings
+        .toggles
+        .iter()
+        .filter(|row| row.spec.id.starts_with(prefix))
+        .map(|row| (row.spec.id.clone(), row.current().value.clone()))
+        .collect())
+}
+
 struct Resolved {
     target: Target,
     config: Config,

@@ -152,6 +152,17 @@ impl Catalog {
             .iter()
             .map(|spec| spec.id.clone())
             .collect();
+        let packages = self
+            .owners
+            .iter()
+            .flat_map(|owner| owner.snapshot.skill_dirs())
+            .collect();
+        let skills = skill_specs(&self.user, target, packages).await;
+        result.specs.extend(
+            skills
+                .into_iter()
+                .filter(|spec| claimed.insert(spec.id.clone())),
+        );
         let mut owners = self.owners;
         owners.sort_by_key(|owner| owner.snapshot.project);
         for owner in owners.into_iter().rev() {
@@ -227,6 +238,35 @@ impl Catalog {
             .await?;
         request(&worker, &bound, spec, slot, args).await.map(|_| ())
     }
+}
+
+/// The switch of each skill of the target. The global scope has no project
+/// skills.
+async fn skill_specs(
+    user: &Path,
+    target: SettingTarget<'_>,
+    packages: Vec<vis_core::skills::PackageDir>,
+) -> Vec<SettingSpec> {
+    let root = target
+        .root
+        .filter(|_| target.scope != "global")
+        .map(PathBuf::from);
+    let view = vis_tools_native::SkillView {
+        // An unread home has no user skills.
+        global: target.sources.global && !user.as_os_str().is_empty(),
+        project: target.sources.project,
+        packages,
+        disabled: Default::default(),
+    };
+    let user = user.to_owned();
+    crate::host::spawn_blocking(move || {
+        vis_tools_native::discover_skills(root.as_deref(), &user, &view)
+            .iter()
+            .filter_map(vis_core::skills::setting_spec)
+            .collect()
+    })
+    .await
+    .unwrap_or_default()
 }
 
 fn has_handler(declaration: &Value, id: &str, slot: &str) -> bool {

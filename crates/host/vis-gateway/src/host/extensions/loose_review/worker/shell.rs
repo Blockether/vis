@@ -247,6 +247,7 @@ impl Shells {
                 task_number: None,
                 attachments: None,
                 other_callbacks: None,
+                skills: None,
             },
         )?;
         Ok(Self {

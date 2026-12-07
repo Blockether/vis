@@ -51,15 +51,13 @@ impl Guide {
     /// A skill from its `SKILL.md`. Frontmatter `name` and `description` win;
     /// else the folder name is the name. `origin` names the file for `doc`.
     pub fn skill(folder: &str, origin: &str, markdown: &str) -> Option<Self> {
+        let (name, _) = skill_meta(folder, markdown)?;
+        Some(Self::named_skill(&name, origin, markdown))
+    }
+
+    /// A skill with a name that the host gives, such as `package/skill`.
+    pub fn named_skill(name: &str, origin: &str, markdown: &str) -> Self {
         let (front, body) = frontmatter(markdown);
-        let name = field(front, "name").unwrap_or_else(|| folder.to_owned());
-        let valid = name.chars().next().is_some_and(char::is_alphanumeric)
-            && name
-                .chars()
-                .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '/'));
-        if !valid {
-            return None;
-        }
         let description = field(front, "description").unwrap_or_default();
         let outline = Outline::read(body);
         let mut search = vec![description.clone(), outline.title, outline.opening.clone()];
@@ -70,14 +68,37 @@ impl Guide {
         } else {
             description
         };
-        Some(Self {
+        Self {
             text: format!("skill {name} ({origin})\n\n{}", body.trim_start()),
-            name,
+            name: name.to_owned(),
             kind: "skill",
             summary,
             search: search.join("\n"),
-        })
+        }
     }
+}
+
+/// The name and the summary of a `SKILL.md`: the frontmatter `name`, else
+/// the folder name, and the `description`, else the first sentence. `None`
+/// when the name is not valid.
+pub fn skill_meta(folder: &str, markdown: &str) -> Option<(String, String)> {
+    let (front, body) = frontmatter(markdown);
+    let name = field(front, "name").unwrap_or_else(|| folder.to_owned());
+    if !valid_skill_name(&name) {
+        return None;
+    }
+    let summary =
+        field(front, "description").unwrap_or_else(|| first_sentence(&Outline::read(body).opening));
+    Some((name, summary))
+}
+
+/// A skill name starts with a letter or a digit and has only letters, digits,
+/// `_`, `-` and `/`.
+pub fn valid_skill_name(name: &str) -> bool {
+    name.chars().next().is_some_and(char::is_alphanumeric)
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '/'))
 }
 
 #[derive(Default)]
@@ -205,16 +226,48 @@ fn frontmatter(markdown: &str) -> (&str, &str) {
     })
 }
 
-/// One plain `key: value` frontmatter field, without quotes.
+/// One `key: value` frontmatter field. A line without a `key:` head continues
+/// the value. A block scalar mark (`>`, `|`, `>-`) only opens the value, and
+/// quotes around the whole value go.
 fn field(front: &str, key: &str) -> Option<String> {
-    front.lines().find_map(|line| {
-        let value = line.strip_prefix(key)?.strip_prefix(':')?.trim();
-        let value = value
-            .strip_prefix('"')
-            .and_then(|v| v.strip_suffix('"'))
-            .or_else(|| value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')))
-            .unwrap_or(value);
-        (!value.is_empty()).then(|| value.to_owned())
+    let mut lines = front.lines();
+    let first = lines.find_map(|line| line.strip_prefix(key)?.strip_prefix(':'))?;
+    let mut value = first.trim().to_owned();
+    for line in lines.take_while(|line| !is_key(line)) {
+        let line = line.trim();
+        if !line.is_empty() {
+            if !value.is_empty() {
+                value.push(' ');
+            }
+            value.push_str(line);
+        }
+    }
+    let value = value.trim();
+    let value = block_mark(value).unwrap_or(value).trim();
+    let value = value
+        .strip_prefix('"')
+        .and_then(|v| v.strip_suffix('"'))
+        .or_else(|| value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')))
+        .unwrap_or(value)
+        .trim();
+    (!value.is_empty()).then(|| value.to_owned())
+}
+
+/// The text after a leading block scalar mark such as `>`, `|-` or `>2`.
+fn block_mark(value: &str) -> Option<&str> {
+    let rest = value.strip_prefix(['>', '|'])?;
+    let rest = rest.trim_start_matches(['-', '+']);
+    let rest = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+    (rest.is_empty() || rest.starts_with(char::is_whitespace)).then_some(rest)
+}
+
+fn is_key(line: &str) -> bool {
+    let head = line.trim_start();
+    head.split_once(':').is_some_and(|(key, _)| {
+        key.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+            && key
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
     })
 }
 
@@ -262,5 +315,20 @@ mod tests {
             ("notes", "Keep notes.")
         );
         assert!(Guide::skill("-bad", "x", "").is_none());
+    }
+
+    #[test]
+    fn a_folded_description_is_one_line() {
+        let folded =
+            "---\nname: fold\ndescription: >-\n  Use for a\n  release.\nlicense: MIT\n---\n";
+        assert_eq!(
+            skill_meta("x", folded),
+            Some(("fold".into(), "Use for a release.".into()))
+        );
+        let quoted = "---\ndescription: 'Long\n  text.'\n---\n# T\n";
+        assert_eq!(
+            skill_meta("q", quoted),
+            Some(("q".into(), "Long text.".into()))
+        );
     }
 }

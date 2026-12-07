@@ -369,6 +369,7 @@ mod tests {
                         task_number: None,
                         attachments: None,
                         other_callbacks: None,
+                        skills: None,
                     },
                     Box::new(move |_| Box::new(Start(live))),
                     Descriptor {

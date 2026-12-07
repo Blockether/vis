@@ -507,6 +507,7 @@ mod mac {
                 task_number: None,
                 attachments: None,
                 other_callbacks: None,
+                skills: None,
             },
             factory,
             descriptor,

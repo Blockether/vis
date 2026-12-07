@@ -46,7 +46,7 @@ pub(super) use package::session::{
     AutomationCall, Extensions as Installed, HostContext as InstalledContext, LoadFailure,
     directories,
     loose::{clear as clear_loose_discovery, names as loose_names},
-    run_automation,
+    package_skills, run_automation,
     services::{release_session as release_worker_views, reload as reload_worker_views},
     setting_owner,
 };
@@ -89,6 +89,20 @@ impl extensions::Host for NativeExtensions {
     ))]
     fn reload(&self, workspace: Option<String>) -> ApiFuture<'_, extensions::Reload> {
         Box::pin(self.runtime.reload_extensions(workspace))
+    }
+
+    #[cfg(any(
+        all(
+            any(target_os = "macos", target_os = "linux"),
+            any(target_arch = "aarch64", target_arch = "x86_64")
+        ),
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+    ))]
+    fn skills<'a>(
+        &'a self,
+        facts: &'a SessionFacts,
+    ) -> ApiFuture<'a, Vec<vis_core::skills::Skill>> {
+        Box::pin(async move { Ok(self.runtime.skills(facts).await?.0) })
     }
 
     fn names<'a>(&'a self, facts: &'a SessionFacts) -> ApiFuture<'a, Names> {
