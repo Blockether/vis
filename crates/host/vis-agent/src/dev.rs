@@ -205,6 +205,17 @@ fn engine_version(bundle: &Path) -> Option<String> {
     text.strip_prefix("vis-agent ").map(str::to_owned)
 }
 
+/// The Cargo workspace that builds the terminal client: the older
+/// `apps/vis-tui` workspace, else the repository root that holds the crate.
+fn tui_workspace(source: &Path) -> Option<PathBuf> {
+    let own = source.join("apps").join("vis-tui");
+    if own.join("Cargo.toml").is_file() {
+        return Some(own);
+    }
+    (source.join("Cargo.toml").is_file() && own.join("crates/vis-tui/Cargo.toml").is_file())
+        .then(|| source.to_owned())
+}
+
 /// Build the Rust terminal client from the Vis repository.
 fn build_tui(ctx: &Ctx) -> io::Result<PathBuf> {
     let url = ctx
@@ -213,12 +224,11 @@ fn build_tui(ctx: &Ctx) -> io::Result<PathBuf> {
         .unwrap_or_else(|| VIS_REPO.to_owned());
     let source = ctx.layout.file("tui-src");
     let commit = checkout(ctx, &url, &source)?;
-    let root = source.join("apps").join("vis-tui");
-    if !root.join("Cargo.toml").is_file() {
-        return Err(fail1(format!(
+    let root = tui_workspace(&source).ok_or_else(|| {
+        fail1(format!(
             "the Vis source at {commit} has no Rust terminal client"
-        )));
-    }
+        ))
+    })?;
     ctx.say(&format!("building the terminal client from Vis {commit}"));
     cargo(
         ctx,
@@ -271,4 +281,22 @@ fn copy_resources(ctx: &Ctx, bundle: &Path) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tui_tests {
+    use super::*;
+
+    #[test]
+    fn the_terminal_client_builds_from_the_root_workspace() {
+        let dir = std::env::temp_dir().join(format!("vis-dev-tui-{}", std::process::id()));
+        let client = dir.join("apps/vis-tui/crates/vis-tui");
+        fs::create_dir_all(&client).unwrap();
+        fs::write(client.join("Cargo.toml"), "").unwrap();
+        let none = tui_workspace(&dir);
+        fs::write(dir.join("Cargo.toml"), "").unwrap();
+        let root = tui_workspace(&dir);
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!((none, root), (None, Some(dir)));
+    }
 }
