@@ -20849,7 +20849,10 @@
                       },
                       "platform_id":
                       {
-                        "enum": ["darwin-arm64","darwin-x64","linux-arm64","linux-x64","windows-x64"]
+                        "type": "string",
+                        "maxLength": 32,
+                        "pattern": "^[a-z][a-z0-9]*-[a-z0-9]+$",
+                        "description": "A platform, such as darwin-arm64 or linux-x64. A reader uses the entry of its own platform and ignores the others, also a platform that it does not know."
                       }
                     },
                     "title": "Runtime package descriptor",
@@ -22850,11 +22853,3 @@
                         "type": "boolean"
                       },
                       "source_url":
-                      {
-                        "type": "string"
-                      },
-                      "label":
-                      {
-                        "type": "string"
-                      },
-                      "clip_text":

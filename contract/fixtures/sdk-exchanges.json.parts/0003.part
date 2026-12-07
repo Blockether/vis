@@ -1,6 +1,14 @@
                       {
                         "type": "string"
                       },
+                      "label":
+                      {
+                        "type": "string"
+                      },
+                      "clip_text":
+                      {
+                        "type": "string"
+                      },
                       "id":
                       {
                         "type": "string"
