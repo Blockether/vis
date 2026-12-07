@@ -20,7 +20,7 @@ SDK talk to the gateway over HTTP and server-sent events.
 | `vis` | The full gateway: `vis-micro` plus local inference for decision models, ASR and TTS. |
 
 Both editions come from one package (`crates/host/vis-gateway`). The `vis` edition is the `full`
-Cargo feature. Each edition also builds for the browser (`wasm32-unknown-unknown`).
+Cargo feature.
 
 ## Install
 
@@ -64,7 +64,6 @@ Read [docs/RELEASE.md](docs/RELEASE.md#install-with-vis-agent) for the details.
 | `contract/` | Wire schemas, fixtures and engine resources. Every client reads them. |
 | `resources/vis-docs/` | The user manual (Markdown). |
 | `tests/golden/` | Recorded golden exchanges. The gateway must replay them. |
-| `web/` | The browser host of the gateway. |
 | `docs/` | Design and maintenance notes. |
 | `bin/`, `tools/` | Build, check, release and test tools. |
 
@@ -73,10 +72,9 @@ Read [docs/RELEASE.md](docs/RELEASE.md#install-with-vis-agent) for the details.
 ```sh
 cargo check --locked -j2 -p vis-gateway   # quick check
 cargo test --locked -j2 -p vis-tui        # terminal client tests
-bin/check                                 # the final check: format, lints, tests, both editions, Wasm, sizes
+bin/check                                 # the final check: format, lints, tests, both editions, sizes
 bin/golden test target/release/vis-micro  # replay the recorded golden exchanges
 bin/release <target>                      # build and pack both editions for one target
-bin/web-package [--full]                  # browser editions in target/web and target/web-full
 ```
 
 ## Documentation

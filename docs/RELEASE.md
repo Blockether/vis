@@ -3,43 +3,6 @@
 | Target | `vis-micro` | `vis` |
 | --- | --- | --- |
 | Native | `bin/release` | `bin/release` with staged inference libraries |
-| Web | `bin/web-package` writes `target/web` | `bin/web-package --full` writes `target/web-full` |
-
-Serve each web edition as static files on its own origin. Only `vis` has
-a browser boot size limit. The engine probe is not part of either web edition.
-
-## Web archives
-
-```sh
-bin/release --with-web
-bin/release --web-only
-```
-
-`--with-web` adds `vis-micro-<version>-web.tar.gz` and
-`vis-<version>-web.tar.gz` to the two native assets in the host target
-folder. One `SHA256SUMS` file covers all four. `--web-only` writes the two
-web assets to `target/release-artifacts/wasm32-unknown-unknown/` instead.
-The web build needs the Rust Wasm target, Node, and npm or staged engine
-packages. Stage the manual in `target/manual/$(bin/manual-id)` before the
-web build, or pass its directory with `--manual-dir`. The manual is a lazy asset.
-See [web hosting](WEB-HOSTING.md) for the origin, headers and upgrade rules.
-Verify an archive with `bin/test-release <archive>
---verify-only`. The verifier checks the archive checksum and each file
-hash. It also checks that the boot and route Wasm modules have the same
-pair stamp. It does not open a browser. Extract each archive into its own
-empty directory, then run `node web/browser-release.mjs <directory>` to
-check startup from a static origin. Set `VIS_WEB_PACKAGE_OUT` to that directory
-to replay golden cohorts with `web/browser-golden.mjs`. For cohorts that use
-an actual native host, set `VIS_BROWSER_RUNTIME_PACKAGES` and
-`VIS_BROWSER_NATIVE_RESOURCES` to the root of the extracted native bundle.
-Set `VIS_BROWSER_SNAPSHOT_NATIVE` to its gateway executable.
-
-Supply `VIS_WEB_MODEL_ARCHIVES` at build time to include the permitted
-pinned packs. `VIS_WEB_MODEL_FILES` supplies individually pinned VibeVoice
-TTS files. Without a pack, the full release includes the runtime but
-reports that model as unavailable. See [model staging and
-qualification](subsystems/inference.md#full-browser-speech) and review the model and
-engine license notices before public hosting.
 
 ## Native bundles
 
@@ -85,11 +48,9 @@ rustup toolchain install "$(cat rust-toolchain-small)" --profile minimal --compo
 Keep the stable toolchain in `rust-toolchain.toml` installed. It builds debug
 artifacts and unverified release targets. `VIS_RELEASE_STD=stable` selects the
 stable release. `bin/check` checks this fallback by default. Use
-`VIS_RELEASE_STD=small bin/check` to check the small binaries and the small
-browser build. Unit tests and lint still use stable Rust. The small
+`VIS_RELEASE_STD=small bin/check` to check the small binaries. Unit tests and lint still use stable Rust. The small
 native build logs the panic message and source file to standard error before
 it stops. It does not keep the source line and column or a Rust backtrace.
-The optional small Wasm build still traps without a Rust panic log.
 The arm64 macOS small build uses the pinned Rust linker (LLD) with safe
 identical code folding. The stable build keeps the usual macOS linker.
 Both builds rerun the LLVM machine outliner four times. This shares
@@ -145,8 +106,7 @@ inference/                       # vis only; manifest, libraries and licenses
 To include the gateway manual, stage it in `target/manual/$(bin/manual-id)`
 or pass its directory to `bin/release <target> --manual-dir <directory>`. The
 stage includes validated manuals from the locked runtime packages. Both
-binaries serve that sidecar at `/docs`. It does not change the executable or
-browser startup bundle. The packer checks the pin and refuses symbolic links.
+binaries serve that sidecar at `/docs`. It does not change the executable. The packer checks the pin and refuses symbolic links.
 
 The Linux jail directory includes the bubblewrap and libcap licenses and source
 archives. Windows x64 and arm64 ship `visjail.dll` and `visjail-ui.exe` from v0.2.1. The

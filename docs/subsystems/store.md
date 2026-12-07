@@ -7,7 +7,7 @@ proof of HTTP behavior.
 ## Join points
 
 - The native gateway owns the store thread. Map its typed commands to
-  `SqliteStore`. Keep SQL and synchronous reads out of the wasm core. Use
+  `SqliteStore`. Keep SQL and synchronous reads out of `vis-core`. Use
   caller-supplied process identity for pending turns, Tasks, and Activity.
 - The Activity presenter checks lifecycle events and produces durable rows for
   `activity_apply`. It groups rows and enforces row, byte, and search bounds

@@ -1,16 +1,16 @@
 # Tools dependencies
 
-| Dependency | Use | Wasm | Size cost |
-|---|---|---|---|
-| `serde_json` | Callback values; with `arbitrary_precision` for integers above `u64` | Yes | Already linked. The feature adds number parsing for large JSON integers. |
-| `vis-core` | Clock and random ports | Yes | Workspace code. The native gateway already links the crate. |
-| `vis-guest` | Shared host argument and result envelopes | Yes | Workspace code. The native gateway already links the crate. |
-| `base64` | Attachment byte envelopes | Yes | Small table and codec; already locked. |
-| `regex-automata` | Smart-case content tests and glob predicates with the same Unicode and UTF-8 rules | Yes | Already linked through `regex` and `globset`; direct calls remove part of the production wrapper. See `docs/SIZE.md`. |
-| `regex-syntax` | Escape literal glob characters | Yes | Already linked through `regex-automata`; no new resolved package. |
-| `vis-testkit` | Replay shared fixtures | Tests only | None in releases. |
-| `rustix` | Open and check paths relative to file descriptors; signal private process groups; poll the local bridge and set terminal modes | Native Unix only | Included in the probe below. It uses `bitflags`, `errno` and `libc` on macOS and can use `linux-raw-sys` on Linux. |
-| `ignore` | Parse per-directory ignore rules, with checked reads from the file port | Native Unix only | Included in the probe below. Uses the already locked regex stack and `globset`/`bstr`; the package also depends on `log`, `same-file`, `walkdir` and `crossbeam` (not used by the adapter). |
+| Dependency | Use | Size cost |
+|---|---|---|
+| `serde_json` | Callback values; with `arbitrary_precision` for integers above `u64` | Already linked. The feature adds number parsing for large JSON integers. |
+| `vis-core` | Clock and random ports | Workspace code. The native gateway already links the crate. |
+| `vis-guest` | Shared host argument and result envelopes | Workspace code. The native gateway already links the crate. |
+| `base64` | Attachment byte envelopes | Small table and codec; already locked. |
+| `regex-automata` | Smart-case content tests and glob predicates with the same Unicode and UTF-8 rules | Already linked through `regex` and `globset`; direct calls remove part of the production wrapper. See `docs/SIZE.md`. |
+| `regex-syntax` | Escape literal glob characters | Already linked through `regex-automata`; no new resolved package. |
+| `vis-testkit` | Replay shared fixtures | None in releases. |
+| `rustix` | Open and check paths relative to file descriptors; signal private process groups; poll the local bridge and set terminal modes | Included in the probe below. It uses `bitflags`, `errno` and `libc` on macOS and can use `linux-raw-sys` on Linux. |
+| `ignore` | Parse per-directory ignore rules, with checked reads from the file port | Included in the probe below. Uses the already locked regex stack and `globset`/`bstr`; the package also depends on `log`, `same-file`, `walkdir` and `crossbeam` (not used by the adapter). |
 
 ## Native search size
 

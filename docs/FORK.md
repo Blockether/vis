@@ -15,7 +15,7 @@ new IDs. The source session does not change.
 | A pruned revision follows the last available checkpoint in the selected prefix, or selected state is not valid | HTTP 409 `fork-failed`. Do not publish a fork without its state. |
 | The selected turn is still running | Do not stop the source. Save the copy as interrupted, with prior outcome `cancelled` and notice `turn_forked`. Copy only committed state. |
 
-## Native and browser hosts
+## Native host
 
 The native host saves opaque worker state in `runtime-state/<id>.history`.
 An atomic catalog points to the live revision and to the revisions for the
@@ -25,10 +25,6 @@ if linking fails, it makes a bounded copy. The store commits the new workspace,
 transcript and settings only after the state is ready. A transaction error
 removes the staged state. Worker activation uses the existing `vis-runtime/1`
 restore and migration operations. It does not clone a running process.
-
-The browser cannot copy state from an ephemeral runtime lease. On the same
-route, a selected prefix with executed code returns HTTP 503
-`runtime-unavailable`. Text-only prefixes still fork.
 
 Old native state with no turn IDs can supply a whole-session fork, but it
 cannot prove a historical prefix. The host refuses such an older cut. A

@@ -145,7 +145,7 @@ turns, and durable restore before routing live work through drain or stop.
 
 ## Local inference
 
-Build `vis` with `--features full`. Stage the sidecars with `bin/stage-inference <target-triple>` and install the `inference/` directory next to `vis`. For a test build, set `VIS_INFERENCE_LIB_DIR` to the staged directory. `vis-micro` and the browser do not load these libraries. If the sidecars cannot open, the server starts without an inference port.
+Build `vis` with `--features full`. Stage the sidecars with `bin/stage-inference <target-triple>` and install the `inference/` directory next to `vis`. For a test build, set `VIS_INFERENCE_LIB_DIR` to the staged directory. `vis-micro` does not load these libraries. If the sidecars cannot open, the server starts without an inference port.
 
 Speech uses the gateway's model store. For example, run `vis speech models download --parakeet`, `vis speech models download --piper`, `vis speech say "Hello" --out hello.wav`, or `vis speech transcribe hello.wav`. `vis speech import clip.wav --name Example` and `vis speech forget example` change the gateway's Pocket voice catalog. For Laya INT8, run `vis decisions models download --model laya-typed-decisions --precision int8` locally, then read `vis decisions models status`.
 

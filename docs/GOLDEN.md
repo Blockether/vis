@@ -543,32 +543,6 @@ response. Only after a completed turn stream, replay accepts either 0 or 1 for
 `env_cache_size`. This rule does not change the comparison of heap,
 concurrency, usage or registration fields.
 
-## Browser coverage
-
-Chromium replay uses the production Service Worker and its OPFS store. The
-optional native fixture uses the same offline stage as native golden. Run
-`bin/golden stage`, then build `bin/web-package --provider-test` and run:
-
-```sh
-stage=$(bin/golden stage --paths)
-export VIS_BROWSER_RUNTIME_PACKAGES=$(printf '%s\n' "$stage" | sed -n '1p')
-export VIS_BROWSER_NATIVE_RESOURCES=$(printf '%s\n' "$stage" | sed -n '2p')
-node web/browser-golden.mjs --durable --stage-provider \
-  $(git ls-files 'tests/golden/cover-*.json' | cut -d/ -f3 | cut -d. -f1)
-```
-
-The model and runtime peers are loopback fixtures. The native peer supplies
-read-only workspace access and direct evaluation in a jail. For the other
-turn calls, the fixture supplies the same timed reply as native golden. The
-recording and comparison do not drop fields that the browser lacks. A native
-success can differ even when the browser returns the correct typed refusal.
-`web/GOLDEN` lists the sets that the browser replay checks, with the mode of
-each one. A `native` marker means that `bin/web-test` requires the offline
-stage to run that row. Set `VIS_BROWSER_REQUIRE_NATIVE=1` to require the
-stage, not skip those rows. `web/GOLDEN-FULL` lists the browser checks of the
-full edition sets.
-
-See `docs/HOSTED.md` for the absent capability replies.
 
 ## Format and normalization
 

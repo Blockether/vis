@@ -14,8 +14,7 @@ empty string. Pointers to a result through `$ref` keep the reference path.
 References resolve to resources in the document and to the bundled
 meta-schema. An absolute `$id` names a resource; it does not fetch it. The
 test runner supplies other resources in a local registry. The library does
-not open files, make network requests or need a clock. Native and Wasm use
-the same rules. No production host links this crate yet.
+not open files, make network requests or need a clock. No production host links this crate yet.
 
 ## Limits
 

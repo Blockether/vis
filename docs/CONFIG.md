@@ -19,12 +19,9 @@
 - `SessionHost::preview_setting` starts native playback. Built-in presets find
   WAV files at `../share/vis/sounds/<preset>/<slot>.wav` relative to the executable
   directory. This change does not install those files. Custom sounds use machine
-  files and a platform player. The browser must supply its own preview host.
+  files and a platform player.
 - The native adapter uses a POSIX `state.yml.lock` record lock.
-  The browser stores configuration records by path in its OPFS sidecar. It
-  writes JSON, which is valid YAML. The storage worker loads the shared YAML
-  codec separately to read authored YAML. Each edit compares the original
-  text of all files at once. Non-Unix project policy checks refuse changed grants
+  Non-Unix project policy checks refuse changed grants
   without a path resolver.
 
 ## Golden checks

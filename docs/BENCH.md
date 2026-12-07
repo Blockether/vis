@@ -142,7 +142,7 @@ exchanges. The same two `GET /docs` differences occur on the before build.
 The full replay matched 87 exchanges, found the same two differences, and
 could not run 13 exchanges that need model packs. The pinned display pack
 was not available from its repository, so the manual could not be
-prepared. The browser checks that come after replay did not run.
+prepared.
 
 ### G1 rebase
 
@@ -161,8 +161,6 @@ The copied manual and locked runtime packages resolved the missing inputs.
 Micro golden replay matched 745 exchanges with no skips. Full replay
 matched 89 exchanges and skipped 13 that need model packs. There were no
 differences. The SDK quick suite passed four tests per edition.
-`bin/check` also passed the Chromium tests. Browser inference that needs
-separate models and a WAV fixture was not staged.
 
 ### Package admission follow-up
 
@@ -298,9 +296,6 @@ No golden fixtures changed.
 
 `VIS_BUILD_JOBS=2 bin/check` passed on macOS arm64 with the runtime
 and manual staged. Required native replay matched 745 micro and 89 full
-exchanges. Thirteen full exchanges needed unstaged model packs. Chromium
-matched 440 exchanges in 44 sets. The browser boot was 399,694 bytes
-gzip, below the 400,165-byte limit. The browser inference test skipped
-the unstaged models and WAV. The Windows cross checks lacked the x64
+exchanges. Thirteen full exchanges needed unstaged model packs. The Windows cross checks lacked the x64
 compiler and the arm64 target. Linux arm64 Clippy passed for
 `vis-guest-native`, including its test targets.

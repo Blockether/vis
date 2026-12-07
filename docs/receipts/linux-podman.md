@@ -147,22 +147,20 @@ separate replay result, not a Linux native gate pass.
 host Micro and Full files were 8,166,544 and 9,481,184 bytes. The SDK
 quick check passed four tests for each edition. Micro matched 754 of 754
 required native exchanges. Full matched 89; 13 model exchanges did not
-have staged inputs. The Micro browser boot measured 400,286 gzip bytes,
-and the Chromium checks passed. The optional Windows cross tools and
-browser model inputs were not available. This is a macOS gate result,
+have staged inputs. The optional Windows cross tools were not available. This is a macOS gate result,
 not a Linux SDK or release result.
 
 After the rebase on `fb088196`, the two-job command also exited zero at
-`cdfd2662`. The boot payload was 396,087 gzip bytes. Stable host Micro
+`cdfd2662`. Stable host Micro
 and Full measured 8,183,136 and 9,481,264 bytes. The SDK quick checks,
-Micro replay and the available Full and browser checks passed. The same
+Micro replay and the available Full checks passed. The same
 optional inputs were not available. The Linux proof changes do not enter
-the product binaries or browser package.
+the product binaries.
 
 After the second rebase, `VIS_BUILD_JOBS=2 bin/check` exited zero at
 `dd79ad58` on base `f476d86d`. Required Micro replay matched 754/754;
 Full matched the same 89 available exchanges. The SDK quick checks passed
-4/4 in each edition and the Chromium gate passed. Stable host files were
-8,183,136 and 9,481,264 bytes; Micro browser boot was 396,087 gzip bytes.
-The optional Windows cross and browser model checks were not run. The
+4/4 in each edition. Stable host files were
+8,183,136 and 9,481,264 bytes.
+The optional Windows cross checks were not run. The
 Linux size table is historical: `SIZES` is unchanged from `f476d86d`.

@@ -27,8 +27,7 @@ attached to the original request in the same store transaction.
   binary attachments or tool authority.
 
 The native loop uses the Council activation to select pending pings at model
-request boundaries. Browser builds use the same route and durable table
-contracts, but still need a browser `Turns` owner to launch child execution.
+request boundaries.
 
 ## Checks
 

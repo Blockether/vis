@@ -4,8 +4,7 @@
 
 - `SessionHost::runtimes` and `SessionHost::run_block` need the active guest
   runtime. The default does not list runtimes or run code. A workspace root
-  change calls `release_session` to discard the old worker. The browser does
-  not supply these native services.
+  change calls `release_session` to discard the old worker.
 - `FileHost::files` accepts `Content`, `Preview`, `Open` and `Suggest`. When
   the host implements these calls, use the session's read grant. Do not use a
   gateway-wide grant. A media link authorizes one GET request target; it does
@@ -18,7 +17,6 @@
   and event counts. Some host counters and the auth breaker use initial values.
 - `Snapshots` supplies export, import and trajectory operations. The native
   implementation uses the same generation-27 database as the session host.
-  The browser does not implement this port.
 
 ## Known differences
 

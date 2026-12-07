@@ -2,17 +2,16 @@
 
 This file owns the decisions that every change must follow. It says how the gateway is put together.
 
-## One core, three hosts
+## One core, two editions
 
 ```mermaid
 flowchart LR
-  subgraph pure [wasm-safe crates]
+  subgraph pure [pure crates]
     contract[vis-contract] --> core[vis-core]
     codec[vis-codec] --> core
     providers[vis-providers] --> core
   end
   core --> gw[vis-gateway: vis-micro, vis]
-  core --> wasm[vis-wasm: web vis-micro, vis]
   store[vis-store-sqlite] --> gw
   guest[vis-guest-native] --> gw
   native_inference[vis-inference-native] -. feature full .-> gw
@@ -26,7 +25,6 @@ flowchart LR
 - `vis-guest-native`: installed runtime descriptors and the `vis-runtime/1` worker protocol. Native only.
 - `vis-inference-native` and `vis-inference-ffi`: native speech and decision engines, only in native `vis`.
 - `vis-gateway`: the native host: sockets, timers, files, CLI. Builds `vis-micro` and, with `full`, `vis`.
-- `vis-wasm`: the browser host: a Service Worker gives `/v1/*` fetches to the core; `fetch` is the `Http` port.
 
 ## The core is single-threaded
 
@@ -34,30 +32,27 @@ Core code is `async`, runs on one thread and is not `Send`. State is `Rc<RefCell
 
 - Native: one tokio `current_thread` runtime with a `LocalSet` runs the core. Work that blocks (SQLite, FFI
   calls into a guest, zstd of large blobs, file trees) runs on host threads; the port returns a future.
-- Browser: the same futures run on the JavaScript event loop.
 - A `RefCell` borrow never lives across an `.await`. Clippy `await_holding_refcell_ref` is denied.
-- A wasm-safe crate says so in its manifest: `[package.metadata.vis] wasm = true`; `bin/check` then builds it for wasm.
 - Core crates do not use `tokio`, `std::fs`, `std::net`, `std::process`, `std::thread`, `std::time::Instant`,
-  `std::time::SystemTime` or `std::env`. `bin/check` builds them for `wasm32-unknown-unknown`.
+  `std::time::SystemTime` or `std::env`.
 
-Why: the same code runs in both hosts with no `Send` bounds, no locks and no second implementation, and a
-gateway is I/O-bound.
+Why: the core has no `Send` bounds and no locks, and a gateway is I/O-bound.
 
 ## Ports
 
 A port is a trait in `vis-core::ports` that a host implements. Ports return facts; the core decides.
 
-| Port | Gives | Native | Browser |
-| --- | --- | --- | --- |
-| `Clock` | wall time in ms, monotonic ms, sleep | tokio time | `performance.now`, `setTimeout` |
-| `Random` | random bytes, UUIDs | `getrandom` | `crypto.getRandomValues` |
-| `Spawner` | run a local future in the background | `spawn_local` | `spawn_local` |
-| `Store` | sessions, turns, events, settings, blobs | SQLite on a thread | SQLite wasm on OPFS (later) |
-| `Http` | outbound request with a streamed body | hyper + rustls | `fetch` |
-| `Guest` | run a block, guest RPC, checkpoints | worker processes | Pyodide worker (later) |
-| `Files`, `Processes` | workspace files, shell Tasks | std + jail | absent: features report unavailable |
-| `Secrets` | tokens, keychain | files, OS keychain | browser storage |
-| `Inference` | speech and decision engine operations | `vis-inference-native` or absent | absent in micro; lazy Worker in full |
+| Port | Gives | Native |
+| --- | --- | --- |
+| `Clock` | wall time in ms, monotonic ms, sleep | tokio time |
+| `Random` | random bytes, UUIDs | `getrandom` |
+| `Spawner` | run a local future in the background | `spawn_local` |
+| `Store` | sessions, turns, events, settings, blobs | SQLite on a thread |
+| `Http` | outbound request with a streamed body | hyper + rustls |
+| `Guest` | run a block, guest RPC, checkpoints | worker processes |
+| `Files`, `Processes` | workspace files, shell Tasks | std + jail |
+| `Secrets` | tokens, keychain | files, OS keychain |
+| `Inference` | speech and decision engine operations | `vis-inference-native` or absent |
 
 - A port that a host does not have is `None` in `Ports`; the route then gives the contract's unavailable answer.
 - Port methods take and return plain data from `vis-contract`. No host type crosses a port.
@@ -65,7 +60,7 @@ A port is a trait in `vis-core::ports` that a host implements. Ports return fact
 - Tests use the fake ports of `vis-core::testing`: a manual clock, counted ids, a memory store, a scripted
   provider and a scripted guest. A behavior test never sleeps and never opens a socket.
 
-## Inference on native and web
+## Inference
 
 Both editions use the same gateway core and HTTP handlers. Inference is
 absent in micro. Full may load engines on demand. A full host must not
@@ -84,22 +79,10 @@ still runs in the native host.
 Use `vis-core::ports::Inference` as the engine boundary; it already carries
 batch speech, streaming engine updates and decisions. The existing
 `VoiceMedia` trait serves the live session transport, not a second model
-engine. The model session (ORT or Sherpa), audio device or browser audio
-node, fetching bytes, and access to files or OPFS belong to the host.
+engine. The model session (ORT or Sherpa), audio device, fetching bytes, and
+access to files belong to the host.
 
-In the browser, a dedicated Worker owns model execution and model bytes.
-The Service Worker owns authenticated API requests and the same route
-logic as native. A page owns microphone permission and audio playback.
-A Service Worker cannot accept a WebSocket upgrade or return an HTTP 101
-from Fetch. An in-page media client can use a `MessagePort` with the same
-one-use ticket admission. A WebSocket client needs a socket
-relay that checks the lease and preserves the media frames and stop reply.
-The full browser build transfers a `MessagePort` during authenticated
-startup for batch speech and local decisions. Live media and the socket relay are not
-implemented. The micro boot does not include inference code or weights.
-The full boot includes a loader and catalog but does not fetch the model
-Worker, engine or weights. See [inference.md](inference.md) for staging and
-qualification.
+See [inference.md](inference.md) for staging and qualification.
 
 ## Requests, responses and streams
 
@@ -133,15 +116,14 @@ exists, golden replay pass.
 
 ## Dependencies
 
-Small and wasm-clean first. Every dependency has a row in `docs/deps/<crate>.md` (one file for each crate, so
-changes do not collide): name, reason, wasm state, size cost. Allowed base set:
+Small first. Every dependency has a row in `docs/deps/<crate>.md` (one file for each crate, so
+changes do not collide): name, reason, size cost. Allowed base set:
 `serde`, `serde_json` (pure); `tokio` (rt, net, time, process, io-util, sync, macros off), `hyper` (http1),
-`rustls` with `ring`, `rusqlite` (bundled), `zstd` in native hosts only. Ask the lead before another one.
+`rustls` with `ring`, `rusqlite` (bundled). Ask the lead before another one.
 
 ## Build
 
-- Cargo only, at most 2 jobs. `bin/check` is the final word and the only source of release and wasm
-  artifacts.
+- Cargo only, at most 2 jobs. `bin/check` is the final word and the only source of release artifacts.
 
 ## Route registration
 
@@ -153,5 +135,4 @@ only that area's table. Match paths, check admission and run middleware in
 
 A handler uses `Gateway::services()` for local async storage, routing, events
 and guest hooks. The native store has one owner thread and a bounded request
-channel. Store records do not contain SQL types. The browser host can use the
-same port without threads.
+channel. Store records do not contain SQL types.

@@ -19,8 +19,7 @@ gateway). See [GOLDEN.md](GOLDEN.md#record) for staging.
    body limit.
 3. Run `bin/golden coverage --write` and `VIS_BUILD_JOBS=2 bin/check`. Verify
    by-ID recovery with the protocol 24 clients. Run the SDK suite, the
-   native socket check, and browser attach. Browser chat uses one raw
-   stream and reads the canonical turn row on a gap.
+   native socket check.
 
 ## Capture and tests
 
@@ -39,7 +38,7 @@ The deadline does not interrupt a single synchronous projection.
 | K7 | `resumes_stored_queue_and_terminal_before_open_next_turn`, `delete_or_close_wins_while_capture_is_loading`, and the restart socket check |
 | K6, K8; R6-1, R6-3, R6-4; R7-3, R7-9 | `contract_attach_stream_fixture` and `snapshot_plus_tail_matches_full_replay_for_interleavings` |
 | R7-2, R8-3, R9-3 | `resets_a_slow_read_and_sends_the_other_session_within_the_read_limit`, `completed_read_precedes_all_queued_live_frames_and_damage_only_resets_attach`, and `bounds_reads_that_ignore_cancellation_through_ten_generations` |
-| R6-6, R7-4 | `drops_open_step_after_the_matching_publisher_parks` checks the open step; the Chromium test checks a stored bookmark after OPFS hydration |
+| R6-6, R7-4 | `drops_open_step_after_the_matching_publisher_parks` checks the open step |
 | R6-7, R7-5, R7-6 | `projects_live_and_missed_app_frames_before_measuring`, `resets_a_resume_that_exceeds_the_missed_budget`, `a_queued_capture_does_not_keep_evicted_frames_alive`, and the fixture |
 | N4 | `oversized_block_output_elides_and_recovers_full_stdout_by_turn_id` sends an oversized projected frame through attach, then reads the stored turn and exact stdout by ID. Normal tool stdout is projected before the stream checks the frame size. |
 | R6-9, R7-7 | `starts_live_activity_diffs_from_the_snapshot_receipt`, `mirrored_delete_removes_sink`, `forgetting_one_session_keeps_only_the_sibling_activity_baseline` |
@@ -50,11 +49,10 @@ The deadline does not interrupt a single synchronous projection.
 | Stream cleanup | `slow_reader_is_closed_without_affecting_other_streams`, `body_cap_stream_secret_and_disconnect`, `tools/e2e/attach.py` |
 
 Measure K1 under load and run K4 and K5 with the protocol 24 clients. The
-native and browser hosts join `gateway_pending_turn` before they capture a
+native host joins `gateway_pending_turn` before they capture a
 mirrored turn. The socket check also verifies a restart with a new epoch.
 
 ## Size limits
 
-Attach adds the retained-range reader and the stream control path. In
-Chromium, attach loads only when requested. The full browser limit is 413,956
-gzip bytes. The native full build can add no more than 3 MiB to micro.
+Attach adds the retained-range reader and the stream control path. The
+native full build can add no more than 3 MiB to micro.

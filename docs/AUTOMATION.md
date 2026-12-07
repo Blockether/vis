@@ -9,12 +9,9 @@ Pass an automation ID or a unique ID prefix to `show`, `run`, `pause`,
 `resume`, or `delete`. `show --json` reads the full record. `run` returns the
 claimed run; use `GET /v1/automations/runs` to read its status.
 
-The native loop and the browser worker use the same `Scheduler::pass` and
-SQLite generation 27 tables. The scheduler uses the clock port. It checks
-`every`, `once`, and five-field `cron` schedules. The cron parser supports UTC
-and fixed offsets, not named time zones or daylight saving time. The browser
-can make progress only while its service worker is active. The browser host
-does not yet bind a turn runtime.
+The native loop uses `Scheduler::pass` and the SQLite generation 27 tables. The scheduler uses the clock port. It checks
+`every`, `once`, and five-field `cron` schedules. The cron parser supports UTC,
+fixed offsets and named time zones with daylight saving time.
 
 The public hook checks the signature on the raw body before it can claim a
 run. `POST /v1/automations/:automation-id/secrets` rotates the webhook or

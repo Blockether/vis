@@ -31,7 +31,7 @@ Code under `cfg(target_os)` differs, so each OS has its own counts: `macos`, `li
 (`x86_64-pc-windows-gnullvm`). To write other counts on macOS, use a cross C compiler
 (for example `zig cc` through `CC_x86_64_unknown_linux_gnu`) and `--target <triple>`.
 
-A denied lint must pass for each target that `bin/check` lints: the host, wasm32 and
+A denied lint must pass for each target that `bin/check` lints: the host and
 Windows (`--all-features`). An intentional exception uses
 `#[expect(clippy::<lint>, reason = "...")]` at the site.
 
@@ -134,7 +134,7 @@ its `note`.
   Apache-2.0) load at run time; they are not crates, so cargo deny does not see them.
 - `cargo shear`: unused dependencies. `[package.metadata.cargo-shear]` lists the
   dependencies that only a feature or an example uses.
-- `cargo hack check --each-feature` for `vis-gateway` and `vis-wasm`: each feature
+- `cargo hack check --each-feature` for `vis-gateway`: each feature
   builds alone.
 
 CI runs these in the `deps` job. `bin/check` runs `cargo deny` and `cargo shear` when

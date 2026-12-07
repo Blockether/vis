@@ -9,8 +9,7 @@ The recorded wire captures are in `tests/providers/`.
 
 Use the small `vis-providers` crate with host ports. Do not link the Codex
 workspace crates. They do not give the other provider adapters or the Vis
-fleet and quota policy. The tested Codex dependency graph also did not build
-for the browser target. Use that code as protocol evidence, not as the
+fleet and quota policy. Use that code as protocol evidence, not as the
 source of gateway behavior.
 
 `vis-providers-native` has its own HTTP/1.1 client on rustls with ring.
@@ -30,13 +29,6 @@ header wins. Without the header, a repeated 43,000-token prefix had no cache
 hit; with it, 43,008 tokens were read from the cache. The Codex backend can
 send an SSE stream without a `Content-Type` header. The driver reads a
 requested stream as SSE unless the response says JSON.
-
-A browser host can implement `HttpPort` with Fetch. Do not send credentials
-to an origin that the host does not trust. Check CORS, required request
-headers and response header access first. Browser WebSockets cannot set the
-required Codex headers. Use a host that can set them, or use the authorized
-HTTP path. The browser relay supplies a Fetch transport. Stock OAuth and direct
-WebSocket authentication still require a trusted native host.
 
 ## Prompt cache keepalive
 
@@ -60,8 +52,8 @@ shows a separate `is_cache_warm` step. A warm does not emit turn events.
 ## Provider inventory
 
 `T`: implemented and tested offline for the behavior named. `Live`: an
-account, a subscription seat, a local model server, or a supported browser
-origin is necessary for the remaining check. `Gap`: not implemented or partial,
+account, a subscription seat, or a local model server
+is necessary for the remaining check. `Gap`: not implemented or partial,
 with the boundary named below. `—`: not applicable. IDs in
 this table are the 15 Vis picker registrations.
 
@@ -156,14 +148,14 @@ The stage also runs the pinned cancellation checks with no network. Rust
 uses the staged stream requests for all 18 preset and dialect pairs. It
 checks that the transport stays open until cancel, that cancel drops the
 pending request before headers, and that cancel closes the body after
-headers. This does not test a browser abort or a live server.
+headers. This does not test a live server.
 
 The Chat cases compare text and tool call deltas. The Messages case compares
 visible text, thinking progress, and settled usage. The last usage record
 wins, so an output-only record reports zero input tokens. When a reply has a
 thinking block but no thinking count, the model driver subtracts the visible
-output from the total with the release's `o200k_base` tokenizer. Native and
-browser hosts share that tokenizer with prompt inspection and load it only on
+output from the total with the release's `o200k_base` tokenizer. The native
+host shares that tokenizer with prompt inspection and load it only on
 demand. Without that sidecar, no estimate is available. The staged model test
 uses `VIS_TEST_O200K` set to the path of the pinned `o200k_base.tiktoken` file.
 The Gemini core case compares the complete signed replay request,
@@ -181,10 +173,7 @@ The router records `llm.routing/provider-fallback` after it spends its
 `llm.routing/model-fallback` when it excludes an unsupported model and tries
 another model. The recorded cases are 429 (`Retry-After: 1`), 503, 529, and
 400 (`model_not_supported`). Compare `tests/providers/routing.json`, then read
-`llm_routing_trace` on a settled native iteration. The browser uses the same
-trace fields, but a browser credential profile allows only one provider and
-model. It can record a serving-model fallback from that provider, not a
-router-initiated provider swap. A provider swap is not a `provider.retry` event.
+`llm_routing_trace` on a settled native iteration. A provider swap is not a `provider.retry` event.
 
 The OAuth stage runs the pinned refresh and error projection with an in-memory
 credential store and a refused grant. It checks the stored fixture
@@ -253,7 +242,7 @@ and feature. `N/A` means the pinned preset does not have that feature.
 | --- | --- |
 | Streaming | `T` Chat `choices[].delta` and tool fragments; Messages block, thinking signature and usage frames; Responses reasoning, output and terminal frames; native Gemini candidates and Cloud Code JSON. `T` headers, first bytes, first output, idle, semantic and total deadline paths; keepalive does not reset the semantic timeout. `Gap` exact event and error coverage. |
 | Tool history | `T` plain Chat function calls, Messages `tool_use`/`tool_result`, Responses `function_call`/`function_call_output`, Gemini `functionCall`/`functionResponse`. `Live` provider-specific schema acceptance. |
-| Media | `T` image codecs for Chat, Messages, Responses and Gemini; capability data is not proof of vendor access. `T` model-gated canonical audio (WAV/MP3 on Chat, selected Gemini audio) and PDF input. `T` native iteration attachments for complete inline PNG, JPEG, and WebP output. `T` browser restart and session isolation in `web/browser-turns.mjs`. No partial images or downloads. |
+| Media | `T` image codecs for Chat, Messages, Responses and Gemini; capability data is not proof of vendor access. `T` model-gated canonical audio (WAV/MP3 on Chat, selected Gemini audio) and PDF input. `T` native iteration attachments for complete inline PNG, JPEG, and WebP output. No partial images or downloads. |
 | Reasoning and cache | `T` common reasoning fields, Anthropic signed and redacted blocks and 1h beta, OpenAI cache key, Responses encrypted state and explicit breakpoints, Gemini thought signatures. `T` model and wire effort selection, Claude manual budgets and adaptive display, GLM toggle or effort, selected Gemini budgets, and rolling Anthropic cache placement. `T` Responses summary paragraph boundaries and native saved prefix continuity. `T` native prompt-cache keepalive. `Gap` complete provider-specific defaults. |
 | Accounting | `T` offline settled tokens and costs from declared rates, OpenRouter catalog rates, the fallback estimate, and Codex fast and ultrafast multipliers. `Gap` complete cost and pricing-source coverage across all billed tiers and public replay sets. |
 | Retries and limits | `T` loopback 429 and dropped connection, retry/refusal/error classifiers, OpenAI and Anthropic rate headers. `Live` vendor-specific response acceptance, refresh after credential rejection, and reset-credit side effects. `T` same-provider 429, network drop and overload retry before route fallback, and cooldown admission for `alternatives`. `Gap` exact retry telemetry and provider-error presentation. |
@@ -302,10 +291,8 @@ Clients read the descriptors from the artifacts route and read the bytes from
 the iteration attachment route. Provider data is not a trusted file link. The
 codec checks the base64 and the image signature, limits the number and size,
 and does not download a URL or keep a partial image. The binary data does not
-go in the replay message or the checkpoint. The browser stores the same raw
-bytes with the iteration in one OPFS SQLite transaction. After a restart,
-`tools/e2e/provider-image.py` (native) and `web/browser-turns.mjs` (browser)
-check the bytes and reject reads from other sessions.
+go in the replay message or the checkpoint. After a restart,
+`tools/e2e/provider-image.py` checks the bytes and rejects reads from other sessions.
 
 Native turn utilization includes the measured provider cache reads in a window
 of eight requests on the same session and route. Samples are fresh for five
@@ -612,5 +599,4 @@ probe_api GET "v1/sessions/$sid/turns/$tid/trace"
    quota updates do not cross accounts. Do not redeem a reset credit
    without approval to spend it.
 4. For Antigravity, check project discovery and onboarding, model filtering,
-   tool signatures, usage, and missing user info. For browser deployment,
-   verify the transport and credential boundary for each supported origin.
+   tool signatures, usage, and missing user info.
