@@ -457,12 +457,33 @@ pub fn render(
         ui.p.fill(0, y, area.width.into(), empty);
     }
     let mut y = usize::from(!tray.under_team);
+    // A short terminal cannot hold every row. Keep the frame, the notes and the focused
+    // row, and count the rest, so a queued message never leaves the screen in silence.
+    let room = height.saturating_sub(self::height(tray) - tray.rows.len());
+    if room == 0 && !tray.rows.is_empty() {
+        ui.band(height - 1);
+        return ui.hits;
+    }
     ui.border(y, Some(("┌", "┐")));
     y += 1;
     ui.band(y);
     y += 1;
-    for (i, row) in tray.rows.iter().enumerate() {
+    let shown = if room < tray.rows.len() {
+        room.saturating_sub(1).max(1).min(room)
+    } else {
+        tray.rows.len()
+    };
+    let focus = tray.focus.map_or(0, |f| f.index);
+    let start = (focus + 1)
+        .saturating_sub(shown)
+        .min(tray.rows.len() - shown);
+    for (i, row) in tray.rows.iter().enumerate().skip(start).take(shown) {
         ui.row(y, i, row);
+        y += 1;
+    }
+    if shown < room {
+        let hidden = tray.rows.len() - shown;
+        ui.note(y, &format!("… {hidden} more queued"));
         y += 1;
     }
     if let Some(pause) = tray.pause {

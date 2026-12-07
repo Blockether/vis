@@ -747,3 +747,57 @@ fn terminal_clipboard_protocols_keep_escaped_utf8_and_screen_chunks() {
         Some(76)
     );
 }
+
+// User report: on a short terminal the queue tray was cut at the bottom. Later rows and
+// the focused row left the screen with no sign that they were still queued.
+#[test]
+fn a_short_queue_tray_keeps_the_focused_row_and_counts_the_rest() {
+    let rows: Vec<_> = (1..=6)
+        .map(|n| queue::Row {
+            text: format!("row {n}"),
+            turn_id: Some(format!("t{n}")),
+            ..Default::default()
+        })
+        .collect();
+    let style = vis_tui_theme::Theme::by_id("vis-dark").unwrap();
+    let paint = |height: u16, focus: Option<&queue::Focus>| {
+        let area = Rect::new(0, 0, 80, height);
+        let mut buf = ratatui::buffer::Buffer::empty(area);
+        queue::render(
+            area,
+            &mut buf,
+            queue::Tray {
+                rows: &rows,
+                session_id: "s1",
+                focus,
+                ..Default::default()
+            },
+            style,
+            &BUILTIN,
+            style.color("terminal-bg"),
+        );
+        (0..height)
+            .map(|y| {
+                (0..80)
+                    .map(|x| buf[(x, y)].symbol().to_owned())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let short = paint(8, None);
+    assert!(
+        short.contains("row 3") && !short.contains("row 4"),
+        "{short}"
+    );
+    assert!(short.contains("… 3 more queued"), "{short}");
+    assert!(short.contains('└'), "{short}");
+    let last = queue::Focus {
+        index: 5,
+        ..Default::default()
+    };
+    let focused = paint(8, Some(&last));
+    assert!(focused.contains("row 6"), "{focused}");
+    let tiny = paint(2, None);
+    assert!(tiny.contains("QUEUED · 6"), "{tiny}");
+}
