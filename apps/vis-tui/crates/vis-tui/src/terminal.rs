@@ -129,6 +129,17 @@ impl Drop for Surface {
     }
 }
 
+/// The key report mode. Crossterm refuses the kitty flags on a native Windows
+/// console, so Windows always uses the win32 input mode, also outside Windows
+/// Terminal. Windows Terminal also gives the win32 mode to a WSL client.
+fn keyboard_mode(native_windows: bool, windows_terminal: bool) -> u8 {
+    if native_windows || windows_terminal {
+        WIN32
+    } else {
+        KITTY
+    }
+}
+
 impl Surface {
     pub fn enter() -> io::Result<(Self, Tui)> {
         INSTALL_HOOK.call_once(|| {
@@ -141,7 +152,10 @@ impl Surface {
         });
         let mut out = output()?;
         enable_raw_mode()?;
-        let windows = std::env::var_os("WT_SESSION").is_some_and(|s| !s.is_empty());
+        let windows = keyboard_mode(
+            cfg!(windows),
+            std::env::var_os("WT_SESSION").is_some_and(|s| !s.is_empty()),
+        ) == WIN32;
         ACTIVE.store(if windows { WIN32 } else { KITTY }, Ordering::Release);
         let guard = Self;
         execute!(
@@ -413,6 +427,14 @@ pub fn query_background(terminal: &mut Tui) -> io::Result<()> {
 mod tests {
     use super::*;
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+
+    #[test]
+    fn a_windows_console_outside_windows_terminal_uses_the_win32_mode() {
+        assert_eq!(keyboard_mode(true, false), WIN32);
+        assert_eq!(keyboard_mode(true, true), WIN32);
+        assert_eq!(keyboard_mode(false, true), WIN32);
+        assert_eq!(keyboard_mode(false, false), KITTY);
+    }
 
     #[test]
     fn cell_reports_prefer_direct_measurements_and_pair_fallback_in_any_order() {
