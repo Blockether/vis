@@ -680,6 +680,53 @@ fn append_trace_error_rows(rows: &mut Vec<Row>, lines: Vec<String>, cols: usize,
     }
 }
 
+/// Queued messages sent into the running turn with Send now. As in Companion, they paint
+/// above the step that took them, like the request, under one `Queued` header.
+fn delivered(rows: &mut Vec<Row>, step: &Value, index: usize, cols: usize, folds: &Disclosure) {
+    let messages = list(step, "user_input");
+    if messages.is_empty() {
+        return;
+    }
+    // The projection keeps the zero-based step place; the wire `iter` is one-based.
+    let iteration = step["position"].as_u64().unwrap_or(index as u64) + 1;
+    rows.push(Row::new());
+    let mut header = Row::new();
+    let hint = ink(PAPER, "dialog-hint");
+    let x = header.push(0, "You", bold(ink(PAPER, "user-role-fg")));
+    let x = header.push(x, " · ", hint);
+    let x = header.push(x, "Queued", bold(ink(PAPER, "header-active-tab-accent")));
+    header.push(x, format!(" · sent now · iter {iteration}"), hint);
+    rows.push(header);
+    let body = messages
+        .iter()
+        .map(|message| {
+            let words = nonblank(text(message, "display_request"))
+                .unwrap_or_else(|| text(message, "request"))
+                .trim_end();
+            let chips = list(message, "attachment_previews")
+                .iter()
+                .map(|chip| format!("🖼 {}", nonblank(text(chip, "filename")).unwrap_or("image")))
+                .collect::<Vec<_>>();
+            std::iter::once(words.to_owned())
+                .chain(chips)
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n\n")
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let id = format!("{}:input", text(step, "id"));
+    user_body(
+        rows,
+        &Bubble::user(id, body),
+        cols,
+        "user-role-fg",
+        false,
+        folds,
+        false,
+    );
+}
+
 fn iteration(
     rows: &mut Vec<Row>,
     bubble: &Bubble,
@@ -690,6 +737,7 @@ fn iteration(
     let Some(&(head, first)) = run.first() else {
         return;
     };
+    delivered(rows, first, head, cols, folds);
     let forms: Vec<&Value> = run.iter().flat_map(|(_, s)| list(s, "forms")).collect();
     let errors: Vec<&Value> = run.iter().flat_map(|(_, s)| list(s, "errors")).collect();
     let prose_text = text(first, "assistant_prose");

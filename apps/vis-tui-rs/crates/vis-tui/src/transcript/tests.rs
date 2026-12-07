@@ -883,3 +883,35 @@ fn steps_between_two_notes_share_one_digest() {
     assert_eq!(first.matches("CODE").count(), 4);
     assert_eq!(second.matches("CODE").count(), 0);
 }
+
+// User report: a queued message sent with Send now reached the running turn, but the
+// TUI never painted it. Companion shows it above the step that took it.
+#[test]
+fn a_message_sent_into_the_turn_paints_above_its_step() {
+    use serde_json::json;
+    let mut bubble = Bubble::assistant("sent", "Golden reply.");
+    bubble.iterations = vec![json!({
+        "position": 1,
+        "user_input": [
+            {"request": "Q two", "queued_turn_id": "t2"},
+            {"request": "raw", "display_request": "Look here",
+             "attachment_previews": [{"filename": "shot.png"}]}
+        ],
+        "forms": [{"code": "print(1)", "duration_ms": 5}]
+    })];
+    let lines: Vec<String> = bubble::layout(&bubble, 80, &Disclosure::default(), false, false)
+        .iter()
+        .map(Row::text)
+        .collect();
+    let at = |needle: &str| {
+        lines
+            .iter()
+            .position(|line| line.contains(needle))
+            .unwrap_or_else(|| panic!("{needle} missing in {lines:#?}"))
+    };
+    assert!(at("You · Queued · sent now · iter 2") < at("Q two"));
+    assert!(at("Q two") < at("Look here"));
+    assert!(at("Look here") < at("🖼 shot.png"));
+    assert!(at("🖼 shot.png") < at("RAW EXECUTION"));
+    assert!(!lines.iter().any(|line| line.contains("raw")));
+}
