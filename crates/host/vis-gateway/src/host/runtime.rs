@@ -1395,12 +1395,6 @@ impl LazyWorker {
         let sid = self.facts.session.id.clone();
         let files = files.clone();
         let pinned = self.facts.session.runtime_artifact_digest.as_deref();
-        let warm = migration.is_none()
-            && self
-                .prior
-                .borrow()
-                .as_ref()
-                .is_some_and(retained::Entry::live);
         {
             let package = self.package.clone();
             let store = self.home.join("runtimes");
@@ -1408,16 +1402,7 @@ impl LazyWorker {
             let migrate = migration.is_some();
             crate::host::spawn_blocking(move || {
                 if let Some(pin) = pin {
-                    let (_, expected) = pin
-                        .rsplit_once('/')
-                        .ok_or_else(|| io::Error::other("Invalid package pin."))?;
-                    if migrate {
-                        package.pin(&store, expected)?;
-                    } else if warm {
-                        package.verify_admission(&store, expected)?;
-                    } else {
-                        package.verify(&store, expected)?;
-                    }
+                    admit_pin(&package, &store, &pin, migrate)?;
                 } else {
                     package.review(&store)?;
                 }
@@ -1473,17 +1458,9 @@ impl LazyWorker {
                 }
             }
         }
-        let cold_package = self.package.clone();
-        let pin_on_miss = pinned.filter(|_| warm).map(str::to_owned);
         let runtime_id = self.facts.session.runtime_id.clone();
         let (jail, scope, authority, scratch, named_roots) =
             crate::host::spawn_blocking(move || {
-                if let Some(pin) = pin_on_miss {
-                    let (_, expected) = pin
-                        .rsplit_once('/')
-                        .ok_or_else(|| io::Error::other("Invalid package pin."))?;
-                    cold_package.verify(&home.join("runtimes"), expected)?;
-                }
                 let (jail, scope, mut authority, scratch) =
                     prepare(&home, workspace, sid, &resources, &global, &raw)?;
                 super::files::search_settings(&home, &scope.workspace, &raw);
@@ -1730,6 +1707,20 @@ impl LazyWorker {
             }),
             saved: false,
         })
+    }
+}
+
+/// Check the pinned package before a worker starts. A migration pins the new bytes.
+/// Otherwise the verified cache gives the digest while the file stamps are the same.
+/// A changed size, time or inode reads the whole package again.
+fn admit_pin(package: &Package, store: &Path, pin: &str, migrate: bool) -> io::Result<()> {
+    let (_, expected) = pin
+        .rsplit_once('/')
+        .ok_or_else(|| io::Error::other("Invalid package pin."))?;
+    if migrate {
+        package.pin(store, expected)
+    } else {
+        package.verify_admission(store, expected)
     }
 }
 
@@ -2537,5 +2528,63 @@ mod named_roots_tests {
             "a root the policy does not grant has no name: {rows:?}"
         );
         fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod admit_pin_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use vis_guest_native::{PackageDigestInput, Target};
+
+    static HASHES: AtomicUsize = AtomicUsize::new(0);
+
+    fn count(input: PackageDigestInput<'_>) -> io::Result<String> {
+        HASHES.fetch_add(1, Ordering::Relaxed);
+        digest::sha256(input)
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_new_worker_reuses_the_verified_digest_until_the_package_changes() {
+        let dir = env::temp_dir().join(format!("vis-admit-pin-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let store = canonicalize(&dir).unwrap().join("runtimes");
+        let root = store.join("example/1.0.0");
+        fs::create_dir_all(root.join("bin")).unwrap();
+        fs::write(root.join("bin/example"), b"original").unwrap();
+        let fixture = vis_testkit::load_fixture("runtime-package");
+        let descriptor = fixture
+            .pointer("/valid/An extension role with terminal grants/value")
+            .unwrap();
+        fs::write(
+            root.join("vis-runtime.json"),
+            serde_json::to_vec(descriptor).unwrap(),
+        )
+        .unwrap();
+        // The file stamps ignore entries that changed in the last second.
+        std::thread::sleep(Duration::from_millis(1100));
+        let package = Package::read_at(&root, Target::LinuxArm64)
+            .unwrap()
+            .with_sha256(count);
+        let digest = package.review_and_pin(&store).unwrap();
+        let pin = format!("1.0.0/{digest}");
+        let before = HASHES.load(Ordering::Relaxed);
+        for _ in 0..3 {
+            admit_pin(&package, &store, &pin, false).unwrap();
+        }
+        assert_eq!(
+            HASHES.load(Ordering::Relaxed),
+            before,
+            "a new worker reads no package bytes while the stamps are the same"
+        );
+        fs::write(root.join("bin/example"), b"changed!").unwrap();
+        assert!(
+            admit_pin(&package, &store, &pin, false).is_err(),
+            "changed bytes fail the pin"
+        );
+        assert!(HASHES.load(Ordering::Relaxed) > before);
+        let _ = fs::remove_dir_all(&dir);
     }
 }
