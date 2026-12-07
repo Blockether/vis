@@ -21,7 +21,7 @@
   "alias": "fixture",
   "category": "tools",
   "implementations": {
-    "babashka": "babashka/extension.bb#fixture.core"
+    "fixture-runtime": "extension.py"
   },
   "groups": [
     {

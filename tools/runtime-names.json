@@ -5,15 +5,6 @@
     "apps/vis-docs/python-api.mjs",
     "apps/vis-docs/python-api.test.js",
     "apps/vis-tui/crates/vis-tui-syntax/src/python.rs",
-    "apps/vis-tui/fixtures/syntax/inputs/python/bootstrap.py",
-    "apps/vis-tui/fixtures/syntax/inputs/python/definitions.py",
-    "apps/vis-tui/fixtures/syntax/inputs/python/matching.py",
-    "apps/vis-tui/fixtures/syntax/inputs/python/numbers.py",
-    "apps/vis-tui/fixtures/syntax/inputs/python/precolored.py.txt",
-    "apps/vis-tui/fixtures/syntax/inputs/python/release-checksums.py",
-    "apps/vis-tui/fixtures/syntax/inputs/python/streaming.py.txt",
-    "apps/vis-tui/fixtures/syntax/inputs/python/stress.py",
-    "apps/vis-tui/fixtures/syntax/inputs/python/strings.py",
     "apps/vis-tui/golden/syntax/inputs/python/bootstrap.py",
     "apps/vis-tui/golden/syntax/inputs/python/definitions.py",
     "apps/vis-tui/golden/syntax/inputs/python/matching.py",
@@ -57,9 +48,7 @@
     "crates/guest/vis-guest/src/babashka.rs",
     "examples/factory/pyproject.toml",
     "resources/vis-docs/python-sandbox.md",
-    "resources/vis-docs/python-sdk.md",
-    "tools/e2e/fixtures/extension/babashka/bb.edn",
-    "tools/e2e/fixtures/extension/babashka/extension.bb"
+    "resources/vis-docs/python-sdk.md"
   ],
   "neutral": {
     "contract/engine/resources/META-INF/vis/distribution.json": {
@@ -457,11 +446,6 @@
     "apps/vis-tui/e2e/worlds/turn-queued.json": 10,
     "apps/vis-tui/e2e/worlds/turn-stop.json": 9,
     "apps/vis-tui/e2e/worlds/turn-stream.json": 10,
-    "apps/vis-tui/fixtures/syntax/.gitattributes": 1,
-    "apps/vis-tui/fixtures/syntax/inputs/clojure/code-block-test.clj": 6,
-    "apps/vis-tui/fixtures/syntax/inputs/clojure/markdown-layout.clj": 9,
-    "apps/vis-tui/fixtures/syntax/inputs/clojure/wire.clj": 1,
-    "apps/vis-tui/fixtures/syntax/inputs/python/release-checksums.py": 1,
     "apps/vis-tui/fixtures/text/NOTES.md": 1,
     "apps/vis-tui/fixtures/text/inputs/syntax.md": 1,
     "apps/vis-tui/golden/gallery/blockether-dark/shell-closed.json": 1,

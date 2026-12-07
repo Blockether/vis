@@ -302,6 +302,7 @@ def main():
         shutil.copytree(FIXTURE, source)
         manifest_path = source / "vis-extension.json"
         manifest = json.loads(manifest_path.read_text())
+        manifest["implementations"] = {runtime_id: manifest["implementations"].pop("fixture-runtime")}
         manifest["executables"] = [{"name": "true", "reason": "Check host executable review."}]
         manifest_path.write_text(json.dumps(manifest))
 
@@ -321,8 +322,7 @@ def main():
         package = workspace / ".vis" / "extensions" / ".runtimes" / runtime_id / name
         snapshot = package / version
         assert os.readlink(package / "current") == version
-        assert json.loads((snapshot / "prepared.json").read_text())["classpath"]
-        assert (snapshot / "classpath.json").is_file()
+        assert (snapshot / "prepared.json").is_file()
         receipt, = (state / "extension-approvals").glob("*.json")
         identity = {"runtime_id": runtime_id, "runtime_version": runtime_version,
                     "path": str(snapshot), "runtime_digest": digest(installed, runtime=True)}
