@@ -1630,8 +1630,20 @@ export interface DeliveredUserInput {
   [key: string]: unknown;
 }
 
+/**
+ * The run of a step, from the gateway (`contract/fixtures/trace-runs.json`). Adjacent
+ * steps with the same `head` are one run. `error` is set on a run of kind `error`.
+ */
+export interface TraceRun {
+  head: number;
+  kind: 'steps' | 'error';
+  error?: Record<string, JsonValue>;
+}
+
 export interface TranscriptIteration {
   id?: string;
+  /** The gateway's run of this step. A step without it is a run of its own. */
+  run?: TraceRun;
   position?: number;
   thinking?: string;
   /** Some live data is unavailable until the stored step is ready. */

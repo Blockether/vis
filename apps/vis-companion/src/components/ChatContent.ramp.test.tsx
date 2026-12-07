@@ -258,6 +258,8 @@ describe('a mounted trace whose display mode changes', () => {
   const step = (position: number): TranscriptIteration => ({
     ...iteration(position),
     assistant_prose: position === 0 ? 'step 0' : '',
+    // The gateway puts all the steps after the first note into one run.
+    run: { head: 0, kind: 'steps' },
     forms: [{ source: `step_${position}()` }],
   });
   const steps = Array.from({ length: 300 }, (_, index) => step(index));

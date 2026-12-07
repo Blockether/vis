@@ -595,9 +595,9 @@ describe('a turn declares no size it has not measured', () => {
           status: 'completed',
           content: [{ id: 'answer', type: 'prose', markdown: 'Done.' }],
           iterations: [
-            { id: 'iteration-1', assistant_prose: 'Look first.', forms: [bash] },
-            { id: 'iteration-2', forms: [bash] },
-            { id: 'iteration-3', assistant_prose: 'Then check.', forms: [bash] },
+            { id: 'iteration-1', run: { head: 1, kind: 'steps' }, assistant_prose: 'Look first.', forms: [bash] },
+            { id: 'iteration-2', run: { head: 1, kind: 'steps' }, forms: [bash] },
+            { id: 'iteration-3', run: { head: 3, kind: 'steps' }, assistant_prose: 'Then check.', forms: [bash] },
           ],
         }}
         whole
@@ -1705,6 +1705,7 @@ describe('compact execution groups', () => {
         showCode={false}
         iterations={[1, 2, 3].map((position) => ({
           position,
+          run: { head: 1, kind: 'steps' },
           forms: [{ source: 'value = 42', success: true, duration_ms: 10, stdout: '' }],
         }))}
       />,
@@ -1787,18 +1788,21 @@ describe('steps between progress notes', () => {
     {
       id: 'step-1',
       position: 1,
+      run: { head: 1, kind: 'steps' as const },
       thinking: 'Read the sources first.',
       forms: [{ source: 'read_first()', duration_ms: 10 }],
     },
     {
       id: 'step-2',
       position: 2,
+      run: { head: 1, kind: 'steps' as const },
       thinking: 'One more source.',
       forms: [{ source: 'read_second()', duration_ms: 10 }],
     },
     {
       id: 'step-3',
       position: 3,
+      run: { head: 3, kind: 'steps' as const },
       assistant_prose: note,
       forms: [
         { source: 'check()', duration_ms: 10 },

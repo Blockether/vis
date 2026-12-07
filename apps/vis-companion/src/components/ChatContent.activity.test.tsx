@@ -218,6 +218,7 @@ it.each(['same form', 'next form', 'next iteration'] as const)(
       turn = apply(turn, {
         type: 'block.started',
         iteration: target === 'next iteration' ? 2 : 1,
+        run: { head: 1, kind: 'steps' },
         form_index: target === 'next form' ? 1 : 0,
         scope: 'python',
         code: 'patch_file()',
@@ -229,6 +230,7 @@ it.each(['same form', 'next form', 'next iteration'] as const)(
     turn = apply(turn, {
       type: 'block.activity',
       iteration: target === 'next iteration' ? 2 : 1,
+      run: { head: 1, kind: 'steps' },
       form_index: target === 'next form' ? 1 : 0,
       activity: next,
     });

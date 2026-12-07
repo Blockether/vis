@@ -21,6 +21,7 @@ import type {
   TranscriptForm,
   TranscriptIteration,
   TranscriptTurn,
+  TraceRun,
 } from './types';
 
 /**
@@ -321,7 +322,35 @@ export function withStoredSteps(turn: RunningTurn, row: TranscriptTurn | undefin
 }
 
 /** Fold one running-turn SSE frame into the transient turn snapshot. */
+/** The run that the gateway gave to the event's step, if any. */
+function eventRun(event: SseEvent): TraceRun | undefined {
+  const run = event.run as TraceRun | undefined;
+  return run && typeof run === 'object' && typeof run.head === 'number' ? run : undefined;
+}
+
+/**
+ * Apply one event to the running turn. The gateway puts each live step into a run
+ * (`run` on the event): the step keeps it, and the trace groups by it.
+ */
 export function reduceRunningTurnEvent(
+  turn: RunningTurn | null,
+  event: SseEvent,
+): RunningTurn | null {
+  const next = reduceStepEvent(turn, event);
+  const run = eventRun(event);
+  const position = eventIterationPosition(event);
+  if (!next || !run || position <= 0 || next.status !== 'running') return next;
+  if (event.turn_id && next.id && event.turn_id !== next.id) return next;
+  return withRun(next, position, run);
+}
+
+function withRun(turn: RunningTurn, position: number, run: TraceRun): RunningTurn {
+  const current = turn.iterations.find((iteration) => iteration.position === position);
+  if (current?.run?.head === run.head && current.run.kind === run.kind) return turn;
+  return updateRunningIteration(turn, position, (iteration) => ({ ...iteration, run }));
+}
+
+function reduceStepEvent(
   turn: RunningTurn | null,
   event: SseEvent,
 ): RunningTurn | null {

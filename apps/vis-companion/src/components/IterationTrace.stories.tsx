@@ -8,6 +8,8 @@ import {
 } from '../dev/story-data';
 import { AssistantMessage, IterationTrace, UserMessage } from './ChatContent';
 import { openStepDigests } from '../dev/story-steps';
+import traceRuns from '../../../../contract/fixtures/trace-runs.json';
+import type { TranscriptIteration } from '../lib/types';
 
 /**
  * A TURN, DRAWN AS JOINED EXECUTION BANDS.
@@ -84,6 +86,34 @@ export const Exchange: Story = {
     forkFromAnswer.mockClear();
     await userEvent.click(fork);
     await expect(forkFromAnswer).toHaveBeenCalledOnce();
+  },
+};
+
+/** The steps of a contract case with the runs that the gateway gave them. */
+function gatewayRunSteps(name: string): TranscriptIteration[] {
+  const found = traceRuns.cases.find((item) => item.name === name)!;
+  return found.steps.map((step, index) => ({
+    ...(step as TranscriptIteration),
+    forms: ((step as { forms?: Array<{ src?: string }> }).forms ?? []).map((form) => ({
+      ...form,
+      source: form.src,
+    })),
+    run: found.runs[index] as TranscriptIteration['run'],
+  }));
+}
+
+/**
+ * GATEWAY RUNS — the gateway puts the steps into runs (`contract/fixtures/trace-runs.json`).
+ *
+ * The first step is a run of its own. The note of step 2 opens the second run, and steps 3
+ * and 4 join it. Two digests, one per run: the Companion has no grouping rule of its own,
+ * and the terminal client paints the same runs.
+ */
+export const GatewayRuns: Story = {
+  args: { iterations: gatewayRunSteps('a note opens a run and later steps join it') },
+  play: async ({ canvasElement }) => {
+    const digests = canvasElement.querySelectorAll('button[data-step-digest]');
+    await expect(digests).toHaveLength(2);
   },
 };
 

@@ -2905,7 +2905,6 @@ type TraceSegmentData = {
   key: string;
   head: TraceEntry;
   items: TraceEntry[];
-  closed: boolean;
 };
 type Chunk =
   | {
@@ -2922,12 +2921,16 @@ function stepOf(iteration: TranscriptIteration, index: number): number {
   return iteration.position ?? index + 1;
 }
 
-// The steps between two progress notes are one run of work, not N bubbles. Mirrors the
-// TUI (`render/render-iteration-entries`): with steps summarized, only a progress note
-// opens a run, and later steps join it with their reasoning and attachments, which
-// render after the run's Activity. Otherwise reasoning opens a run too, and an iteration
-// that produced attachments closes its run, since those render last. A message the
-// human sent into the turn (`→`) always opens a run: it came before that step's work.
+/** The run of a step: the gateway's `run.head`, else the step alone (it heads its own run). */
+function runHead(entry: TraceEntry): string {
+  const head = entry.iteration.run?.head ?? entry.iteration.position;
+  return typeof head === 'number' ? `run:${head}` : `step:${entry.index}`;
+}
+
+// The gateway puts the steps of a turn into runs (`run` on each step,
+// `contract/fixtures/trace-runs.json`). Adjacent visible steps of one run are one
+// segment with one digest. The client has no grouping rule of its own. With Compact
+// mode turned off (`summarize` false), each step is its own segment.
 function buildSegments(
   iterations: TranscriptIteration[],
   answered: ReadonlySet<string> = NOTHING_ANSWERED,
@@ -2949,26 +2952,19 @@ function buildSegments(
     );
 
   const segments: TraceSegmentData[] = [];
+  let lastHead = '';
   visible.forEach((entry) => {
+    const head = summarize ? runHead(entry) : `step:${entry.index}`;
     const open = segments.at(-1);
-    const narrated =
-      entry.iteration.partial ||
-      entry.prose ||
-      entry.presentation.length > 0 ||
-      entry.userInput.length > 0 ||
-      (!summarize && entry.thinking);
-    // Regression: an artifact split its run into two Activities between the same notes.
-    const closing = !summarize && entry.attachments.length > 0;
-    if (open && !open.closed && !narrated && !closing) open.items.push(entry);
+    if (open && head === lastHead) open.items.push(entry);
     else {
       segments.push({
         key: String(entry.iteration.id ?? entry.iteration.position ?? entry.index),
         head: entry,
         items: [entry],
-        closed: false,
       });
     }
-    if (closing) segments[segments.length - 1].closed = true;
+    lastHead = head;
   });
   return segments;
 }
@@ -3030,7 +3026,6 @@ function sameTraceSegment(a: TraceSegmentProps, b: TraceSegmentProps): boolean {
   if (before === after) return true;
   return (
     before.key === after.key &&
-    before.closed === after.closed &&
     before.items.length === after.items.length &&
     sameTraceEntry(before.head, after.head) &&
     before.items.every((entry, index) => sameTraceEntry(entry, after.items[index]))

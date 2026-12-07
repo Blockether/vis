@@ -60,7 +60,8 @@ describe('execution grouping', () => {
   it.each([33, 116])('sums %s streamed executions in a collapsed group', (count) => {
     let turn = reduceRunningTurnEvent(null, { type: 'turn.started' } as SseEvent);
     for (let index = 0; index < count; index++) {
-      const owner = { iteration: index + 1, form_index: 0 };
+      // The gateway puts all these steps into one run.
+      const owner = { iteration: index + 1, form_index: 0, run: { head: 1, kind: 'steps' } };
       turn = reduceRunningTurnEvent(turn, {
         ...owner,
         type: 'block.started',
@@ -134,6 +135,7 @@ describe('execution grouping', () => {
               ? forms.map((form, index) => ({
                   id: String(index),
                   position: index + 1,
+                  run: { head: 1, kind: 'steps' as const },
                   forms: [form],
                 }))
               : iterations(forms)
@@ -283,6 +285,7 @@ describe('execution grouping', () => {
       const data = forms.map((form, index) => ({
         id: String(index),
         position: index + 1,
+        run: { head: 1, kind: 'steps' as const },
         forms: [form],
       }));
       const view = renderOpenSteps(<IterationTrace whole iterations={data} />);
