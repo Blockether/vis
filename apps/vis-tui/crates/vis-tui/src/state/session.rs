@@ -197,6 +197,8 @@ pub struct SessionState {
     pub provider_limits: BTreeMap<String, Value>,
     pub slashes: Value,
     pub workspace: Value,
+    /// The `session_vc` answer or event. Null until the first answer.
+    pub vc: Value,
     pub keybindings: Vec<Value>,
     pub notice: Option<String>,
     pub turns: Vec<Turn>,
@@ -276,6 +278,7 @@ impl SessionState {
             provider_limits: BTreeMap::new(),
             slashes: Value::Null,
             workspace: Value::Null,
+            vc: Value::Null,
             keybindings: Vec::new(),
             notice: None,
             turns: Vec::new(),
@@ -469,15 +472,9 @@ impl SessionState {
         }
         self.refresh_extensions(out);
         self.refresh_subagents(out);
-        // Create and open answer without Git facts. Read them after the first paint.
-        if self.workspace["root"].is_string() && !self.workspace["git"].is_object() {
-            self.send(
-                out,
-                SessionRequest::Workspace {
-                    before: self.workspace.clone(),
-                },
-            );
-        }
+        // Create and open answer without version-control facts. The gateway
+        // answers this read from its cache and sends session.vc on each change.
+        self.send(out, SessionRequest::Vc);
     }
 
     pub(crate) fn refresh_subagents(&mut self, out: &mut Update) {
@@ -1239,6 +1236,7 @@ impl SessionState {
                     );
                 }
             }
+            EventAction::Vc(vc) => self.vc = vc,
             EventAction::AgentName(name) => {
                 self.agent_name_changed = true;
                 self.summary.agent_name = name.unwrap_or_default();
@@ -2308,6 +2306,15 @@ impl SessionState {
     ) {
         match request {
             SessionRequest::Repair(base) => self.repair(base, result, now, out),
+            SessionRequest::Vc => {
+                // A session.vc event can be newer than this answer.
+                if let Ok(vc) = result
+                    && vc.is_object()
+                    && vc["computed_at"].as_u64() >= self.vc["computed_at"].as_u64()
+                {
+                    self.vc = vc;
+                }
+            }
             SessionRequest::Workspace { before } => {
                 if self.workspace == before
                     && let Ok(workspace) = result

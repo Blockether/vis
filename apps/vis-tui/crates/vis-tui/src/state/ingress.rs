@@ -54,6 +54,7 @@ pub enum EventAction {
     Deleted,
     Model(Value),
     AgentName(Option<String>),
+    Vc(Value),
     Goal(Option<String>),
     ProviderLimits(Option<String>),
     Reload(Option<String>),
@@ -187,6 +188,7 @@ fn action(raw: &Value, now_ms: u64) -> EventAction {
             EventAction::Model(json!({"provider":raw["provider"],"model":raw["model"]}))
         }
         "session.agent_name_updated" => EventAction::AgentName(string(&raw["agent_name"])),
+        "session.vc" => EventAction::Vc(raw.clone()),
         "session.goal_updated" => EventAction::Goal(string(&raw["goal"])),
         "session.team_updated" => EventAction::Team(raw.clone()),
         "task.started" | "task.updated" | "task.ended" => EventAction::Task {

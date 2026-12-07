@@ -26,6 +26,8 @@ pub struct Footer {
     pub thinking_summary: Option<bool>,
     pub speed: Option<String>,
     pub git: Option<Git>,
+    /// The version-control state is not read yet.
+    pub git_pending: bool,
     pub goal: Option<Goal>,
     pub limits: Option<Value>,
     pub zone_offset: i32,
@@ -158,7 +160,11 @@ fn model_row(s: &Footer, model_only: bool, keymap: &Keymap) -> Vec<Span> {
             .chip(Action::Background),
         );
     }
-    spans.push(git_span(s.git.as_ref()));
+    spans.push(if s.git_pending {
+        Span::new(" git …", Lane::Right, 2).ink("footer-fg-muted", false)
+    } else {
+        git_span(s.git.as_ref())
+    });
     if let Some(reasoning) = &s.reasoning {
         spans.push(
             Span::new(

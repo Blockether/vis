@@ -1344,6 +1344,7 @@ async fn read_or_write(
             retry_cancel(|| client.state_cancel_current(id, owner_key)).await
         }
         SessionRequest::Workspace { .. } => client.session_workspace(id).await,
+        SessionRequest::Vc => client.session_vc(id).await,
         SessionRequest::ProbeOwnedTurn { owner_key, .. } => {
             let answer = client.state_turns(id).await?;
             Ok(answer["turns"]

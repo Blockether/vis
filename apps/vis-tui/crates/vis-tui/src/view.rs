@@ -652,7 +652,15 @@ pub fn draw(
                 .or_else(|| supports("thinking_summary", false).then_some(true)),
             speed: setting_text("codex_fast_mode").or_else(|| model_text("speed")),
             limits,
-            git: session.and_then(|s| serde_json::from_value(s.workspace["git"].clone()).ok()),
+            git: session
+                .filter(|s| s.vc["kind"] == "git" && s.vc["computed_at"].is_u64())
+                .and_then(|s| serde_json::from_value(s.vc.clone()).ok())
+                .map(|git| crate::shell::footer::Git {
+                    is_workspace: true,
+                    ..git
+                }),
+            git_pending: session
+                .is_some_and(|s| s.vc["kind"] != "none" && !s.vc["computed_at"].is_u64()),
             background_tasks: runtime.background.rows.len(),
             apps_marker: (!session
                 .is_some_and(|s| runtime.live_panel && runtime.has_session_app_panel(&s.id)))

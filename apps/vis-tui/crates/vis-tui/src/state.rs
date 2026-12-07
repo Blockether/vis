@@ -225,6 +225,8 @@ pub enum SessionRequest {
     Workspace {
         before: Value,
     },
+    /// Read the cached version-control state after the session opens.
+    Vc,
     DrainIdle,
     Turn {
         turn_id: String,

@@ -2176,7 +2176,7 @@ fn bare_keybinding_command_sends_no_draft_attachments_or_pastes() {
 #[test]
 fn a_tab_holds_its_canonical_workspace_before_it_paints() {
     let mut app = App::new(None);
-    let workspace = json!({"id":"ws", "root":"/project", "git":{"is_workspace":false}});
+    let workspace = json!({"id":"ws", "root":"/project"});
     app.reduce(Message::OpenedAt {
         session: row("s"),
         data: json!({"workspace":workspace}),
@@ -2604,25 +2604,32 @@ fn a_route_change_reads_the_session_model_again() {
 }
 
 #[test]
-fn an_opened_session_reads_git_facts_after_it_opens() {
+fn an_opened_session_reads_version_control_after_it_opens() {
     let mut app = App::new(None);
     let stored = json!({"id":"w","root":"/repo","agent_name":"Vis","label":null});
     let update = app.reduce(Message::OpenedAt {
         session: row("s"),
         data: json!({"resume":{"cursor":0,"workspace":stored}}),
     });
-    let read = SessionRequest::Workspace {
-        before: stored.clone(),
-    };
-    assert!(
-        update
-            .effects
-            .iter()
-            .any(|effect| matches!(effect, Effect::Session { request, .. } if request == &read))
-    );
+    assert!(update.effects.iter().any(|effect| matches!(
+        effect,
+        Effect::Session {
+            request: SessionRequest::Vc,
+            ..
+        }
+    )));
     assert_eq!(session(&app).workspace, stored);
-    let mut fresh = stored;
-    fresh["git"] = json!({"is_workspace":true,"repo":"repo","branch":"main"});
-    reply(&mut app, read, Ok(fresh.clone()), 1);
-    assert_eq!(session(&app).workspace, fresh);
+    assert!(session(&app).vc.is_null());
+    let cold = json!({"kind":"git","computed_at":null,"stale":false,"computing":true});
+    reply(&mut app, SessionRequest::Vc, Ok(cold.clone()), 1);
+    assert_eq!(session(&app).vc, cold);
+    push(
+        &mut app,
+        json!({"type":"session.vc","seq":1,"kind":"git","repo":"repo","branch":"main","created":1,"computed_at":5,"stale":false,"computing":false}),
+        2,
+    );
+    assert_eq!(session(&app).vc["branch"], "main");
+    // A late answer with an older state does not replace the pushed state.
+    reply(&mut app, SessionRequest::Vc, Ok(cold), 3);
+    assert_eq!(session(&app).vc["branch"], "main");
 }
