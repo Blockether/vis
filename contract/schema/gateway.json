@@ -6761,6 +6761,66 @@
     {
       "audience": "sdk",
       "operations": {
+        "get": {
+          "request": "none",
+          "response": "json",
+          "response_schema": "session_vc",
+          "tag": "observation",
+          "summary": "Read the cached version-control state of the session",
+          "description": "Answer at once from the version-control cache of the session workspace. This request never waits for a version-control process. A cold cache answers computing: true with a null state and starts a status read in the background. The session then gets a session.vc event when the state changes. Sessions on the same workspace root share one cache. A session without a workspace returns 409.",
+          "section": "Workspace",
+          "statuses": {
+            "200": {
+              "description": "The cached version-control state."
+            }
+          }
+        }
+      },
+      "path": "/v1/sessions/:sid/vc"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "get": {
+          "request": "none",
+          "response": "json",
+          "response_schema": "session_workspace",
+          "tag": "observation",
+          "summary": "Read the session workspace",
+          "description": "Read the workspace information for the session.",
+          "section": "Workspace",
+          "statuses": {
+            "200": {
+              "description": "The session workspace information."
+            }
+          }
+        }
+      },
+      "path": "/v1/sessions/:sid/vc/branch"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "get": {
+          "request": "none",
+          "response": "json",
+          "response_schema": "session_workspace_branches",
+          "tag": "observation",
+          "summary": "List session workspace branches",
+          "description": "List local Git branches and the checked-out branch. A workspace without a Git repository returns an empty list. A session without a workspace returns 409.",
+          "section": "Workspace",
+          "statuses": {
+            "200": {
+              "description": "The current branch and the list of local branches."
+            }
+          }
+        }
+      },
+      "path": "/v1/sessions/:sid/vc/branches"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
         "post": {
           "request": "json",
           "response": "json",
@@ -13422,6 +13482,10 @@
           "x-vis-payload": "session_title_updated_payload"
         },
         {
+          "const": "session.vc",
+          "x-vis-payload": "session_vc"
+        },
+        {
           "const": "settings.changed",
           "description": "Live only, on the fleet feed. A setting changed. target names its owner and id names the setting, when one setting changed. A client reads its open settings again.",
           "x-vis-payload": "settings_changed_payload"
@@ -16278,9 +16342,6 @@
                   "type": "null"
                 }
               ]
-            },
-            "git": {
-              "type": "object"
             }
           },
           "required": [
@@ -16291,7 +16352,8 @@
       },
       "required": [
         "workspace"
-      ]
+      ],
+      "description": "The stored workspace of a session. It has no version-control facts: read GET /v1/sessions/:sid/vc."
     },
     "session_workspace_branch_request": {
       "type": "object",
@@ -23186,6 +23248,68 @@
         "tasks_seq",
         "agents",
         "team_clocks"
+      ]
+    },
+    "session_vc": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The cached version-control state of a session, and the payload of session.vc. The gateway answers at once and never waits for a version-control process. repo, branch and the counts are absent until the first status read ends. computed_at is the wall time in milliseconds of that read. stale is true when the work tree changed after computed_at. computing is true while a status read runs or waits to run.",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Open string: git or none today. none when the workspace has no known version control or the status read failed. The same value as session_workspace.vcs_kind in the session context, except after a failed read."
+        },
+        "repo": {
+          "type": "string",
+          "minLength": 1
+        },
+        "branch": {
+          "type": "string",
+          "minLength": 1
+        },
+        "modified": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "created": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "deleted": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "is_upstream": {
+          "type": "boolean"
+        },
+        "ahead": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "behind": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "computed_at": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "stale": {
+          "type": "boolean"
+        },
+        "computing": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "computed_at",
+        "stale",
+        "computing"
       ]
     }
   },

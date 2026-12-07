@@ -190,10 +190,15 @@ struct Inner {
     owner: vis_store_sqlite::PendingOwner,
     waiting_for_owner: Cell<bool>,
     titling: Rc<vis_engine::title::Titling>,
+    vc: Rc<crate::host::vc::VcWatch>,
 }
 #[derive(Clone)]
 pub(crate) struct NativeTurns(Rc<Inner>);
 impl NativeTurns {
+    pub(crate) fn vc(&self) -> &Rc<crate::host::vc::VcWatch> {
+        &self.0.vc
+    }
+
     pub(crate) fn with_factories(
         store: Rc<NativeStore>,
         events: Rc<NativeEvents>,
@@ -202,6 +207,7 @@ impl NativeTurns {
     ) -> Self {
         Self(Rc::new(Inner {
             store,
+            vc: crate::host::vc::VcWatch::new(events.clone()),
             events,
             owner: vis_store_sqlite::PendingOwner {
                 owner_pid: Some(i64::from(std::process::id())),
@@ -1604,7 +1610,15 @@ impl driver::Events for NativeTurns {
                         .terminal_content = Some(content.clone());
                 }
             }
+            let ended = matches!(
+                event.kind,
+                "turn.completed" | "turn.failed" | "turn.cancelled"
+            );
             self.publish(&run.session_id, event).await?;
+            if ended {
+                // Tools can change the work tree. The refresher waits for quiet time.
+                self.0.vc.turn_ended(&run.session_id);
+            }
             if start {
                 let seq = self
                     .0

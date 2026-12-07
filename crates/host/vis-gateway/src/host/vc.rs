@@ -1,0 +1,442 @@
+//! The version-control state of session workspaces.
+//!
+//! No route waits for a version-control process. `GET /v1/sessions/:sid/vc`
+//! answers from a cache. Each work tree root has one refresher: a local task
+//! that reads `git status` on a blocking thread, one process at a time. A file
+//! system watcher and each turn end start a new read after a short quiet time.
+//! When the state changes, each session that read the root gets `session.vc`.
+//! A refresher stops when no session used its root for [`IDLE`].
+
+use crate::events::NativeEvents;
+use serde_json::{Value, json};
+use std::{
+    cell::{Cell, RefCell},
+    collections::{BTreeSet, HashMap},
+    io::Read,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    rc::{Rc, Weak},
+    time::{Duration, Instant},
+};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use vis_events::{Fields, Kind};
+
+/// Quiet time after a file change before a new status read.
+const QUIET: Duration = Duration::from_millis(300);
+/// Longest wait for quiet time while files keep changing.
+const QUIET_LIMIT: Duration = Duration::from_secs(2);
+/// Age of a result that a root without a watcher reads again.
+const FRESH: Duration = Duration::from_secs(2);
+/// A refresher stops after this time without a read or turn end on its root.
+const IDLE: Duration = Duration::from_secs(600);
+/// Longest time for one git status.
+const LIMIT: Duration = Duration::from_secs(10);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Kick {
+    /// A client read a cold or old cache: read the status now.
+    Read,
+    /// A file or a turn changed the work tree: read after the quiet time.
+    Changed,
+}
+
+#[derive(Default)]
+struct Snapshot {
+    state: Option<Value>,
+    computed_at: Option<u64>,
+    at: Option<Instant>,
+    stale: bool,
+    computing: bool,
+}
+
+struct Root {
+    snapshot: RefCell<Snapshot>,
+    kick: UnboundedSender<Kick>,
+    sessions: RefCell<BTreeSet<String>>,
+    used: Cell<Instant>,
+    watched: Cell<bool>,
+}
+
+impl Root {
+    fn send(&self, kick: Kick) {
+        let mut snapshot = self.snapshot.borrow_mut();
+        snapshot.computing = true;
+        if kick == Kick::Changed {
+            snapshot.stale = true;
+        }
+        drop(snapshot);
+        let _ = self.kick.send(kick);
+    }
+}
+
+/// The shared version-control cache of one gateway.
+pub(crate) struct VcWatch {
+    events: Rc<NativeEvents>,
+    roots: RefCell<HashMap<PathBuf, Rc<Root>>>,
+    sessions: RefCell<HashMap<String, PathBuf>>,
+}
+
+impl VcWatch {
+    pub(crate) fn new(events: Rc<NativeEvents>) -> Rc<Self> {
+        Rc::new(Self {
+            events,
+            roots: RefCell::default(),
+            sessions: RefCell::default(),
+        })
+    }
+
+    /// Answer at once. Start a refresher on a cold root.
+    pub(crate) fn read(self: &Rc<Self>, sid: &str, root: &str) -> Value {
+        let Some(top) = work_tree(root) else {
+            return json!({"kind":"none","computed_at":null,"stale":false,"computing":false});
+        };
+        let entry = self.root(top);
+        entry.used.set(Instant::now());
+        entry.sessions.borrow_mut().insert(sid.to_owned());
+        self.sessions
+            .borrow_mut()
+            .insert(sid.to_owned(), top.to_path_buf());
+        let (cold, old) = {
+            let snapshot = entry.snapshot.borrow();
+            let old = !entry.watched.get() && snapshot.at.is_some_and(|at| at.elapsed() >= FRESH);
+            (snapshot.state.is_none(), old)
+        };
+        if (cold || old) && !entry.snapshot.borrow().computing {
+            entry.send(Kick::Read);
+        }
+        let snapshot = entry.snapshot.borrow();
+        wire(&snapshot)
+    }
+
+    /// A turn of the session ended: its tools can have changed the work tree.
+    pub(crate) fn turn_ended(&self, sid: &str) {
+        let Some(top) = self.sessions.borrow().get(sid).cloned() else {
+            return;
+        };
+        if let Some(entry) = self.roots.borrow().get(&top) {
+            entry.used.set(Instant::now());
+            entry.send(Kick::Changed);
+        }
+    }
+
+    fn root(self: &Rc<Self>, top: &Path) -> Rc<Root> {
+        if let Some(entry) = self.roots.borrow().get(top) {
+            return entry.clone();
+        }
+        let (kick, receive) = unbounded_channel();
+        let entry = Rc::new(Root {
+            snapshot: RefCell::default(),
+            kick: kick.clone(),
+            sessions: RefCell::default(),
+            used: Cell::new(Instant::now()),
+            watched: Cell::new(false),
+        });
+        self.roots
+            .borrow_mut()
+            .insert(top.to_path_buf(), entry.clone());
+        let watcher = watch(top, kick);
+        entry.watched.set(watcher.is_some());
+        crate::server::spawn_local(Box::pin(refresh(
+            Rc::downgrade(self),
+            top.to_path_buf(),
+            Rc::downgrade(&entry),
+            receive,
+            watcher,
+        )));
+        entry
+    }
+
+    fn forget(&self, top: &Path) {
+        self.roots.borrow_mut().remove(top);
+        self.sessions.borrow_mut().retain(|_, root| root != top);
+    }
+
+    async fn publish(&self, entry: &Root) {
+        let Value::Object(fields) = wire(&entry.snapshot.borrow()) else {
+            return;
+        };
+        let hub = self.events.hub();
+        let sessions: Vec<String> = entry
+            .sessions
+            .borrow()
+            .iter()
+            .filter(|sid| hub.head(sid).is_some())
+            .cloned()
+            .collect();
+        for sid in sessions {
+            let fields: Fields = fields.clone();
+            let _ = self
+                .events
+                .publish(&sid, Kind::SessionVc, fields, false, false)
+                .await;
+        }
+    }
+}
+
+use vis_core::services::Events as _;
+
+/// The `session_vc` answer: the facts of the last read, flat, with its age.
+/// `kind` is `none` when the last read failed.
+fn wire(snapshot: &Snapshot) -> Value {
+    let mut value = match &snapshot.state {
+        Some(Value::Object(facts)) if facts.get("is_workspace") == Some(&Value::Bool(true)) => {
+            let mut facts = facts.clone();
+            facts.remove("is_workspace");
+            facts.insert("kind".into(), json!("git"));
+            Value::Object(facts)
+        }
+        Some(_) => json!({"kind":"none"}),
+        None => json!({"kind":"git"}),
+    };
+    value["computed_at"] = json!(snapshot.computed_at);
+    value["stale"] = json!(snapshot.stale);
+    value["computing"] = json!(snapshot.computing);
+    value
+}
+
+async fn refresh(
+    watch: Weak<VcWatch>,
+    top: PathBuf,
+    entry: Weak<Root>,
+    mut receive: UnboundedReceiver<Kick>,
+    _watcher: Option<notify::RecommendedWatcher>,
+) {
+    loop {
+        let kick = match tokio::time::timeout(Duration::from_secs(60), receive.recv()).await {
+            Ok(Some(kick)) => kick,
+            Ok(None) => return,
+            Err(_) if idle(&entry) => {
+                watch.upgrade().inspect(|watch| watch.forget(&top));
+                return;
+            }
+            Err(_) => continue,
+        };
+        let Some(alive) = entry.upgrade() else { return };
+        let first = alive.snapshot.borrow().state.is_none();
+        drop(alive);
+        if kick == Kick::Changed && !first && !quiet(&mut receive).await {
+            return;
+        }
+        let dir = top.clone();
+        let state = crate::host::spawn_blocking(move || status(&dir))
+            .await
+            .unwrap_or_else(|_| json!({"is_workspace":false}));
+        let (Some(watch), Some(entry)) = (watch.upgrade(), entry.upgrade()) else {
+            return;
+        };
+        let changed = {
+            let mut snapshot = entry.snapshot.borrow_mut();
+            let changed = snapshot.state.as_ref() != Some(&state);
+            snapshot.state = Some(state);
+            snapshot.computed_at = Some(crate::server::wall_ms());
+            snapshot.at = Some(Instant::now());
+            // A kick that came during the read starts the next read.
+            let pending = !receive.is_empty();
+            snapshot.stale = pending;
+            snapshot.computing = pending;
+            changed
+        };
+        if changed {
+            watch.publish(&entry).await;
+        }
+    }
+}
+
+fn idle(entry: &Weak<Root>) -> bool {
+    entry
+        .upgrade()
+        .is_none_or(|e| e.used.get().elapsed() >= IDLE)
+}
+
+/// Wait for [`QUIET`] without a change, at most for [`QUIET_LIMIT`]. False when
+/// the channel closed.
+async fn quiet(receive: &mut UnboundedReceiver<Kick>) -> bool {
+    for _ in 0..QUIET_LIMIT.as_millis().div_ceil(QUIET.as_millis()) {
+        match tokio::time::timeout(QUIET, receive.recv()).await {
+            Ok(Some(_)) => {}
+            Ok(None) => return false,
+            Err(_) => return true,
+        }
+    }
+    true
+}
+
+/// Watch the work tree. Changes under `.git` count only for HEAD, the index and refs.
+fn watch(top: &Path, kick: UnboundedSender<Kick>) -> Option<notify::RecommendedWatcher> {
+    use notify::{EventKind, RecursiveMode, Watcher};
+    let git = top.join(".git");
+    let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+        let Ok(event) = event else { return };
+        if matches!(event.kind, EventKind::Access(_)) {
+            return;
+        }
+        if event.paths.iter().any(|path| counts(&git, path)) {
+            let _ = kick.send(Kick::Changed);
+        }
+    })
+    .ok()?;
+    watcher.watch(top, RecursiveMode::Recursive).ok()?;
+    Some(watcher)
+}
+
+fn counts(git: &Path, path: &Path) -> bool {
+    let Ok(inner) = path.strip_prefix(git) else {
+        return true;
+    };
+    let name = inner.to_string_lossy();
+    if name.ends_with(".lock") {
+        return false;
+    }
+    name == "HEAD" || name == "index" || name == "packed-refs" || inner.starts_with("refs")
+}
+
+/// The nearest folder at or above `root` that holds `.git`. It reads the file
+/// system only and starts no process.
+fn work_tree(root: &str) -> Option<&Path> {
+    Path::new(root)
+        .ancestors()
+        .find(|dir| dir.join(".git").exists())
+}
+
+/// `git` when the root is in a Git work tree, else `none`. It starts no process.
+pub(crate) fn vcs_kind(root: &str) -> &'static str {
+    if work_tree(root).is_some() {
+        "git"
+    } else {
+        "none"
+    }
+}
+
+/// Run one git status on this blocking thread. The repository configuration
+/// decides about core.fsmonitor: a repository with a file system monitor gets
+/// a fast status, others a plain status.
+fn status(top: &Path) -> Value {
+    let failed = || json!({"is_workspace":false});
+    let Some(repo) = top.file_name().and_then(|name| name.to_str()) else {
+        return failed();
+    };
+    let child = Command::new("git")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .arg("--no-optional-locks")
+        .arg("-C")
+        .arg(top)
+        .args(["status", "--porcelain=v2", "--branch", "-z"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn();
+    let Ok(mut child) = child else {
+        return failed();
+    };
+    let Some(mut stdout) = child.stdout.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return failed();
+    };
+    let reader = std::thread::spawn(move || {
+        let mut text = Vec::new();
+        stdout.read_to_end(&mut text).map(|_| text)
+    });
+    let started = Instant::now();
+    let success = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status.success(),
+            Ok(None) if started.elapsed() < LIMIT => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break false;
+            }
+        }
+    };
+    match reader.join() {
+        Ok(Ok(text)) if success => facts(repo, &String::from_utf8_lossy(&text)),
+        _ => failed(),
+    }
+}
+
+fn facts(repo: &str, status: &str) -> Value {
+    let (mut branch, mut oid) = ("unknown", "unknown");
+    let (mut upstream, mut ahead, mut behind) = (false, 0, 0);
+    let (mut modified, mut created, mut deleted) = (0, 0, 0);
+    let mut records = status.split('\0');
+    while let Some(record) = records.next() {
+        if let Some(head) = record.strip_prefix("# branch.head ") {
+            branch = head;
+        } else if let Some(head) = record.strip_prefix("# branch.oid ") {
+            oid = head;
+        } else if record.starts_with("# branch.upstream ") {
+            upstream = true;
+        } else if let Some(counts) = record.strip_prefix("# branch.ab ") {
+            let mut fields = counts.split_ascii_whitespace();
+            if let Some(value) = fields
+                .next()
+                .and_then(|s| s.strip_prefix('+'))
+                .and_then(|s| s.parse().ok())
+            {
+                ahead = value;
+            }
+            if let Some(value) = fields
+                .next()
+                .and_then(|s| s.strip_prefix('-'))
+                .and_then(|s| s.parse().ok())
+            {
+                behind = value;
+            }
+        } else {
+            match record.as_bytes() {
+                [b'?', b' ', ..] => created += 1,
+                [kind @ (b'1' | b'2'), b' ', x, y, ..] => {
+                    match x {
+                        b'A' => created += 1,
+                        b'D' => deleted += 1,
+                        b'.' => (),
+                        _ => modified += 1,
+                    }
+                    match y {
+                        b'D' => deleted += 1,
+                        b'.' => (),
+                        _ => modified += 1,
+                    }
+                    if *kind == b'2' {
+                        records.next(); // The original path follows a rename record.
+                    }
+                }
+                _ => (),
+            }
+        }
+    }
+    let label = if branch == "(detached)" {
+        format!("detached:{}", oid.get(..8).unwrap_or(oid))
+    } else {
+        branch.to_owned()
+    };
+    json!({"is_workspace":true,"repo":repo,"branch":label,
+        "modified":modified,"created":created,"deleted":deleted,
+        "is_upstream":upstream,"ahead":ahead,"behind":behind})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counts_staged_and_worktree_changes_without_parsing_paths() {
+        let text = concat!(
+            "# branch.oid fedcba9876543210\0# branch.head (detached)\0",
+            "# branch.upstream origin/main\0# branch.ab +4 -3\0",
+            "2 RM rename info\0? source\0",
+            "1 AD staged and missing\0? untracked\0"
+        );
+        assert_eq!(
+            facts("workspace", text),
+            json!({"is_workspace":true,"repo":"workspace",
+            "branch":"detached:fedcba98","modified":2,"created":2,"deleted":1,
+            "is_upstream":true,"ahead":4,"behind":3})
+        );
+    }
+}

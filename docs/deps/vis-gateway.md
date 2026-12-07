@@ -16,6 +16,7 @@
 | `ring` | Sign VAPID tokens, bind live voice tickets, encrypt browser push records, and sign MCP DPoP proofs and client assertions (ES256, RS256) | Already in the TLS graph; see the native Web Push row in [Size](../SIZE.md) |
 | `md5` | Make the stable UUID v3 presentation IDs of the recorded exchanges; not used for authentication | Not in `vis-micro`; part of the full voice size result in [Inference](../subsystems/inference.md) |
 | `vis-testkit` | Check route answers with the contract | No release cost |
+| `notify` | Watch each workspace root that a client reads with `GET /v1/sessions/:sid/vc`, so the version-control cache refreshes without polling | FSEvents on macOS, inotify on Linux, ReadDirectoryChanges on Windows; no default features except `macos_fsevent`; not measured alone |
 | `qrcode` | Encode the terminal QR code of the Companion pairing link, the same matrix as ZXing in the pinned gateway | No default features and no dependencies; not measured alone |
 | `serde_json` | Read and write the shared discovery record without a host-specific format | Shares the core's existing JSON dependency |
 | `libc` | Use POSIX record file locks, local PID checks, and interface addresses | POSIX calls only; already a Tokio dependency |

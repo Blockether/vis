@@ -37,7 +37,7 @@ mod providers;
 pub(crate) mod runtime;
 #[path = "host/runtime/tokenizer.rs"]
 mod tokenizer;
-pub(crate) mod workspace_git;
+pub(crate) mod vc;
 
 use crate::{
     config::NativeConfigFiles,

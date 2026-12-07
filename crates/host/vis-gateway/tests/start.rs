@@ -877,11 +877,11 @@ fn check_settings(port: u16, home: &std::path::Path) {
 }
 
 #[test]
-fn session_create_and_open_start_no_git_process() {
+fn version_control_never_blocks_a_session_route() {
     use serde_json::{Value, json};
     let mut test = TestHome {
         root: std::env::temp_dir().join(format!(
-            "vis-gateway-nogit-{}-{}",
+            "vis-gateway-vc-{}-{}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -890,22 +890,43 @@ fn session_create_and_open_start_no_git_process() {
         )),
         daemon: None,
     };
-    let workspace = test.root.join("repo");
-    fs::create_dir_all(workspace.join(".git")).unwrap();
-    // A `git` on PATH that records each call and prints a clean status.
+    let repos: Vec<PathBuf> = ["one", "two", "three"]
+        .iter()
+        .map(|name| test.root.join(name))
+        .collect();
+    for repo in &repos {
+        fs::create_dir_all(repo.join(".git")).unwrap();
+    }
+    // A slow `git` on PATH. It records each call and reports each file of the
+    // work tree as untracked.
     let shims = test.root.join("shims");
     let calls = test.root.join("git-calls");
+    // Each git call waits for this file, so that the cache stays cold.
+    let gate = test.root.join("git-gate");
     fs::create_dir_all(&shims).unwrap();
     let git = shims.join("git");
     fs::write(
         &git,
         format!(
-            "#!/bin/sh\necho \"$*\" >> '{}'\nprintf '# branch.oid abc\\0# branch.head main\\0'\n",
-            calls.display()
+            "#!/bin/sh\necho \"$*\" >> '{}'\nn=0\nwhile [ ! -e '{}' ] && [ $n -lt 200 ]; do /bin/sleep 0.05; n=$((n+1)); done\nprintf '# branch.oid abc\\0# branch.head main\\0'\nfor f in \"$3\"/*; do [ -e \"$f\" ] && printf '? %s\\0' \"${{f##*/}}\"; done\nexit 0\n",
+            calls.display(),
+            gate.display()
         ),
     )
     .unwrap();
     fs::set_permissions(&git, fs::Permissions::from_mode(0o700)).unwrap();
+    let calls_for = |repo: &std::path::Path| -> usize {
+        fs::read_to_string(&calls)
+            .unwrap_or_default()
+            .lines()
+            .filter(|line| {
+                line.contains(&format!(
+                    "/{} status ",
+                    repo.file_name().unwrap().to_string_lossy()
+                ))
+            })
+            .count()
+    };
     let state = test.root.join("vis-home");
     let manifest =
         vis_testkit::load_fixture("runtime-package")["valid"]["Session role only"]["value"].clone();
@@ -947,45 +968,129 @@ fn session_create_and_open_start_no_git_process() {
         }
         thread::sleep(Duration::from_millis(20));
     }
-    let created = send_json(
-        port,
-        "POST",
-        "/v1/sessions?include=resume",
-        json!({"root":workspace,"runtime_id":id}),
-        201,
-    );
-    vis_testkit::assert_schema("gateway", "session_created", &created);
-    assert!(created["resume"]["workspace"]["root"].is_string());
-    assert!(created["resume"]["workspace"].get("git").is_none());
-    let sid = created["id"].as_str().unwrap();
-    let opened = send_json(
-        port,
-        "GET",
-        &format!("/v1/sessions/{sid}?include=resume"),
-        Value::Null,
-        200,
-    );
-    assert!(opened["resume"]["workspace"].get("git").is_none());
-    send_json(
-        port,
-        "GET",
-        &format!("/v1/sessions/{sid}/context"),
-        Value::Null,
-        200,
-    );
+    let create = |root: &PathBuf| -> String {
+        let created = send_json(
+            port,
+            "POST",
+            "/v1/sessions?include=resume",
+            json!({"root":root,"runtime_id":id}),
+            201,
+        );
+        vis_testkit::assert_schema("gateway", "session_created", &created);
+        assert!(created["resume"]["workspace"]["root"].is_string());
+        assert!(created["resume"]["workspace"].get("git").is_none());
+        created["id"].as_str().unwrap().to_owned()
+    };
+    let sids: Vec<String> = repos.iter().map(create).collect();
+    for sid in &sids {
+        for path in [
+            format!("/v1/sessions/{sid}?include=resume"),
+            format!("/v1/sessions/{sid}/workspace"),
+            format!("/v1/sessions/{sid}/context"),
+        ] {
+            let answer = send_json(port, "GET", &path, Value::Null, 200);
+            assert!(answer["resume"]["workspace"].get("git").is_none());
+            assert!(answer["workspace"].get("git").is_none());
+        }
+    }
     thread::sleep(Duration::from_millis(200));
+    // Create, open, the workspace and the context start no git process.
     assert!(!calls.exists(), "{:?}", fs::read_to_string(&calls));
-    // The workspace route is the one place that reads Git. Two reads in a row
-    // share one Git status.
-    let path = format!("/v1/sessions/{sid}/workspace");
-    let first = send_json(port, "GET", &path, Value::Null, 200);
-    vis_testkit::assert_schema("gateway", "session_workspace", &first);
-    assert_eq!(first["workspace"]["git"]["branch"], "main");
-    send_json(port, "GET", &path, Value::Null, 200);
-    let calls = fs::read_to_string(&calls).unwrap();
-    let calls: Vec<_> = calls.lines().collect();
-    assert_eq!(calls.len(), 1, "{calls:?}");
-    assert!(calls[0].ends_with(" status --porcelain=v2 --branch -z"));
+
+    // A cold cache answers at once, while git still runs. Each read here is a
+    // read of a cold cache, because git waits for the gate.
+    let mut fastest = Duration::MAX;
+    for round in 0..20 {
+        let sid = &sids[round % sids.len()];
+        let started = std::time::Instant::now();
+        let cold = send_json(
+            port,
+            "GET",
+            &format!("/v1/sessions/{sid}/vc"),
+            Value::Null,
+            200,
+        );
+        fastest = fastest.min(started.elapsed());
+        vis_testkit::assert_schema("gateway", "session_vc", &cold);
+        assert_eq!(
+            cold,
+            json!({"kind":"git","computed_at":null,"stale":false,"computing":true})
+        );
+    }
+    assert!(fastest < Duration::from_millis(5), "{fastest:?}");
+
+    // A second session on the same root shares the one git process.
+    let twin = create(&repos[0]);
+    let read = |sid: &str| {
+        send_json(
+            port,
+            "GET",
+            &format!("/v1/sessions/{sid}/vc"),
+            Value::Null,
+            200,
+        )
+    };
+    // The twin reads while the first git process still waits at the gate.
+    assert_eq!(read(&twin)["computing"], true);
+    fs::write(&gate, "").unwrap();
+    let mut ready = Value::Null;
+    for _ in 0..200 {
+        ready = read(&twin);
+        if ready["computed_at"].is_u64() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    vis_testkit::assert_schema("gateway", "session_vc", &ready);
+    assert_eq!(ready["kind"], "git");
+    assert_eq!(ready["branch"], "main");
+    assert_eq!(ready["created"], 0);
+    assert_eq!(read(&sids[0]), ready);
+    // The branch routes of the session also live under /vc.
+    let wire = exchange(
+        port,
+        format!("GET /v1/sessions/{twin}/vc/branches HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nX-Vis-Protocol: 24\r\n\r\n").as_bytes(),
+    );
+    assert!(!wire.starts_with("HTTP/1.1 404 "), "{wire}");
+    assert_eq!(calls_for(&repos[0]), 1);
+
+    // A file change sends session.vc to each session on the root.
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    write!(
+        stream,
+        "GET /v1/events?sids={twin} HTTP/1.1\r\nHost: localhost\r\nX-Vis-Protocol: 24\r\nAccept: text/event-stream\r\n\r\n"
+    )
+    .unwrap();
+    let (send, receive) = mpsc::channel();
+    thread::spawn(move || {
+        for line in BufReader::new(stream).lines() {
+            let Ok(line) = line else { return };
+            if send.send(line).is_err() {
+                return;
+            }
+        }
+    });
+    thread::sleep(Duration::from_millis(300));
+    fs::write(repos[0].join("changed.txt"), "new").unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    let mut event = Value::Null;
+    while std::time::Instant::now() < deadline {
+        let Ok(line) = receive.recv_timeout(Duration::from_millis(100)) else {
+            continue;
+        };
+        if let Some(data) = line.strip_prefix("data: ")
+            && let Ok(value) = serde_json::from_str::<Value>(data)
+            && value["type"] == "session.vc"
+        {
+            event = value;
+            break;
+        }
+    }
+    assert_eq!(event["session_id"], twin.as_str(), "no session.vc event");
+    vis_testkit::assert_schema("gateway", "session_event", &event);
+    assert_eq!(event["kind"], "git");
+    assert_eq!(event["created"], 1);
+    assert_eq!(calls_for(&repos[0]), 2);
 }
 
 #[test]

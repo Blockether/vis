@@ -49,7 +49,7 @@ impl Facts {
         let vcs_kind = page
             .workspace
             .as_ref()
-            .map(|w| crate::host::workspace_git::vcs_kind(&w.root));
+            .map(|w| crate::host::vc::vcs_kind(&w.root));
         let home = std::env::var_os("HOME").map(PathBuf::from);
         let shown = page
             .workspace

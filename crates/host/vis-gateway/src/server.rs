@@ -316,8 +316,16 @@ impl SessionHost for NativeSessionHost {
         })
     }
 
-    fn workspace_git(&self, root: String) -> ApiFuture<'_, serde_json::Value> {
-        Box::pin(async move { Ok(crate::host::workspace_git::read(&root).await) })
+    fn session_vc(&self, session: String, root: String) -> ApiFuture<'_, serde_json::Value> {
+        Box::pin(async move {
+            Ok(self.turns.as_ref().map_or_else(
+                || {
+                    serde_json::json!({"kind":crate::host::vc::vcs_kind(&root),
+                        "computed_at":null,"stale":false,"computing":false})
+                },
+                |turns| turns.vc().read(&session, &root),
+            ))
+        })
     }
 
     fn preview_setting(&self, id: String, slot: String, value: String) -> ApiFuture<'_, bool> {

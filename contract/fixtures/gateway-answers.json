@@ -1919,15 +1919,33 @@
         }
       ]
     },
+    "GET /v1/sessions/:sid/vc": {
+      "kind": "git",
+      "repo": "vis",
+      "branch": "main",
+      "modified": 2,
+      "created": 1,
+      "deleted": 0,
+      "is_upstream": true,
+      "ahead": 0,
+      "behind": 1,
+      "computed_at": 1767225600000,
+      "stale": false,
+      "computing": false
+    },
+    "GET /v1/sessions/:sid/vc/branches": {
+      "branch": "main",
+      "branches": [
+        "main",
+        "feature"
+      ]
+    },
     "GET /v1/sessions/:sid/workspace": {
       "workspace": {
         "id": "335d4075-8512-4cb0-8062-fdce5a444441",
         "root": "/tmp/vis-test-ws8196025361195099359",
         "agent_name": "Vis",
-        "label": null,
-        "git": {
-          "is_workspace": false
-        }
+        "label": null
       }
     },
     "GET /v1/sessions/:sid/workspace/branches": {
@@ -2156,6 +2174,13 @@
       "model": null,
       "default": null
     },
+    "PATCH /v1/sessions/:sid/vc/branch": {
+      "branch": "feature",
+      "branches": [
+        "feature",
+        "main"
+      ]
+    },
     "PATCH /v1/sessions/:sid/workspace/branch": {
       "branch": "feature",
       "branches": [
@@ -2168,10 +2193,7 @@
         "id": "b2c02253-5aad-42a7-9058-c3720ae31610",
         "root": "/tmp/vis487/ws",
         "agent_name": "Vis",
-        "label": null,
-        "git": {
-          "is_workspace": false
-        }
+        "label": null
       }
     },
     "POST /v1/attach/:stream_id": {

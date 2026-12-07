@@ -50,6 +50,17 @@ pub(super) const ROUTES: super::Area = &[
         "/v1/sessions/:sid/workspace",
         workspace_handler,
     ),
+    (Method::Get, "/v1/sessions/:sid/vc", working_tree::vc),
+    (
+        Method::Get,
+        "/v1/sessions/:sid/vc/branches",
+        working_tree::branches,
+    ),
+    (
+        Method::Patch,
+        "/v1/sessions/:sid/vc/branch",
+        working_tree::switch,
+    ),
     (
         Method::Get,
         "/v1/sessions/:sid/workspace/branches",
@@ -79,24 +90,13 @@ pub(super) async fn lookup(g: &Gateway, id: &str) -> Result<Option<SessionFacts>
         .await?)
 }
 
-/// The stored workspace of a session. It has no Git facts, so that a session
-/// create or open does not wait for Git. Clients read Git facts from
-/// `GET /v1/sessions/:sid/workspace`.
+/// The stored workspace of a session. It has no version-control facts, so that
+/// no session route waits for Git. Clients read them from `GET /v1/sessions/:sid/vc`.
 fn stored_workspace(w: Option<&Workspace>) -> Value {
     w.map_or(
         Value::Null,
         |w| json!({"id":w.id, "root":w.root, "agent_name":"Vis", "label":w.label}),
     )
-}
-
-async fn workspace(g: &Gateway, w: Option<&Workspace>) -> Result<Value, ApiError> {
-    let mut value = stored_workspace(w);
-    let Some(w) = w else { return Ok(value) };
-    let git = g.services().sessions.workspace_git(w.root.clone()).await?;
-    if git.is_object() {
-        value["git"] = git;
-    }
-    Ok(value)
 }
 
 pub(super) fn soul(g: &Gateway, facts: &SessionFacts, include: Option<&str>) -> Value {
@@ -579,7 +579,7 @@ fn workspace_handler<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFu
         let s = lookup(g, &id).await?;
         answer(
             200,
-            json!({"workspace":workspace(g, s.as_ref().and_then(|s|s.workspace.as_ref())).await?}),
+            json!({"workspace":stored_workspace(s.as_ref().and_then(|s|s.workspace.as_ref()))}),
         )
     })
 }

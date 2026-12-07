@@ -212,8 +212,12 @@ pub trait SessionHost {
         self.canonical_root(root)
     }
 
-    fn workspace_git(&self, _root: String) -> ApiFuture<'_, Value> {
-        Box::pin(async { Ok(Value::Null) })
+    /// Answer at once from the version-control cache of the session root. Start
+    /// a background status read when the cache is cold or stale.
+    fn session_vc(&self, _session: String, _root: String) -> ApiFuture<'_, Value> {
+        Box::pin(async {
+            Ok(json!({"kind":"none","computed_at":null,"stale":false,"computing":false}))
+        })
     }
 
     fn prepare(&self, session: NewSession) -> ApiFuture<'_, NewSession> {

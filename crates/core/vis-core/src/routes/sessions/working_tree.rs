@@ -13,6 +13,19 @@ pub(super) fn branches<'a>(
     })
 }
 
+/// The cached version-control state. It never waits for a version-control process.
+pub(super) fn vc<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
+    Box::pin(async move {
+        let id = path_id(p, "sid");
+        let facts = facts(g, &id).await?;
+        let Some(sid) = facts.as_ref().map(|f| f.session.id.clone()) else {
+            return Err(not_found("session", &id));
+        };
+        let root = root_of(&facts)?;
+        answer(200, g.services().sessions.session_vc(sid, root).await?)
+    })
+}
+
 pub(super) fn switch<'a>(
     g: &'a Gateway,
     req: &'a Request,
@@ -82,7 +95,7 @@ pub(super) fn root<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFu
         g.services().sessions.release_session(id).await;
         answer(
             200,
-            json!({"workspace":workspace(g, next.as_ref().and_then(|f| f.workspace.as_ref())).await?}),
+            json!({"workspace":stored_workspace(next.as_ref().and_then(|f| f.workspace.as_ref()))}),
         )
     })
 }

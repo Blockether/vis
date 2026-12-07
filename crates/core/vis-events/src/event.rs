@@ -60,6 +60,7 @@ event_kinds! {
     SessionStatus => ("session.status", "session_status_payload", false, false),
     SessionTeamUpdated => ("session.team_updated", "team_update", false, false),
     SessionTitleUpdated => ("session.title_updated", "session_title_updated_payload", false, false),
+    SessionVc => ("session.vc", "session_vc", false, false),
     SettingsChanged => ("settings.changed", "settings_changed_payload", false, false),
     SpeechCommitted => ("speech.committed", "speech_committed_payload", false, false),
     SpeechInvalidated => ("speech.invalidated", "speech_invalidated_payload", false, false),

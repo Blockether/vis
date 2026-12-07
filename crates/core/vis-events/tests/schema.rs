@@ -74,6 +74,9 @@ fn sample(kind: Kind) -> Value {
         VoicePlayback => {
             json!({"voice_session_id":SID, "segment_id":1, "turn_id":"t", "output_epoch":1, "generated":1, "played":1, "reason":"completed"})
         }
+        SessionVc => {
+            json!({"kind":"git", "repo":"vis", "branch":"main", "modified":0, "computed_at":1, "stale":false, "computing":false})
+        }
         VoiceSpeech => {
             json!({"id":1, "epoch":1, "turn_id":"t", "source":"prose", "generated":1, "sent":1, "played":1, "finished":false})
         }
