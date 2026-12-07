@@ -1,13 +1,13 @@
 {
   "vis-agent": {
-    "files": 20,
-    "loc": 5242,
-    "branches": 1118
+    "files": 21,
+    "loc": 5689,
+    "branches": 1196
   },
   "vis-cli": {
-    "files": 3,
-    "loc": 3384,
-    "branches": 192
+    "files": 4,
+    "loc": 3932,
+    "branches": 296
   },
   "vis-codec": {
     "files": 8,
@@ -45,9 +45,9 @@
     "branches": 152
   },
   "vis-gateway": {
-    "files": 148,
-    "loc": 46299,
-    "branches": 9024
+    "files": 149,
+    "loc": 46923,
+    "branches": 9087
   },
   "vis-golden": {
     "files": 7,
