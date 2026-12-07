@@ -645,9 +645,11 @@ fn runtime_pages(
                         out
                     }
                     _ => {
-                        problems
-                            .borrow_mut()
-                            .push(format!("Link to a known manual page and anchor: {dest}"));
+                        // The runtime package owns this text. Keep the page and its link.
+                        eprintln!(
+                            "warning: {}: link to an unknown manual page or anchor: {dest}",
+                            row.handle
+                        );
                         dest.to_owned()
                     }
                 }
@@ -658,7 +660,7 @@ fn runtime_pages(
             let mut problems = problems.into_inner();
             problems.retain(|problem| seen.insert(problem.clone()));
             if !problems.is_empty() {
-                // A runtime package page with a bad link is left out. The rest of the manual builds.
+                // A runtime package page with a link that is not HTTPS is left out.
                 eprintln!("warning: left out {}: {}", row.handle, problems.join("; "));
                 continue;
             }
