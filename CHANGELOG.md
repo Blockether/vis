@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [v0.10.4] - 2026-12-07
+
+### Fixed
+
+- Companion: the folder picker does not show branch names.
+- Release: GitHub did not give a hosted macOS runner to one v0.10.3 release check, so v0.10.3 was not published. v0.10.4 has the same changes.
+
 ## [v0.10.3] - 2026-12-07
 
 ### Fixed
