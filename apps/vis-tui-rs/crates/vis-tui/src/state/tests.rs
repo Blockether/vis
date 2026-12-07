@@ -664,6 +664,31 @@ fn a_completed_reply_waits_for_saved_usage_and_keeps_the_live_trace() {
 }
 
 #[test]
+fn a_fleet_title_does_not_hide_the_next_session_frames() {
+    let mut app = open();
+    push(
+        &mut app,
+        json!({"type":"turn.started", "turn_id":"t1", "seq":1}),
+        10,
+    );
+    // The fleet stream numbers its frames on its own cursor.
+    let fleet = Message::fleet(
+        json!({"type":"session.title_updated", "scope":"fleet", "session_id":"s",
+               "title":"Named", "seq":40}),
+        11,
+    );
+    app.reduce(fleet.expect("a title frame"));
+    assert_eq!(session(&app).summary.title.as_deref(), Some("Named"));
+    push(
+        &mut app,
+        json!({"type":"turn.completed", "turn_id":"t1", "seq":3,
+               "content":[{"type":"prose", "markdown":"Done"}]}),
+        12,
+    );
+    assert!(!session(&app).is_loading());
+}
+
+#[test]
 fn terminal_uses_exact_correlation_and_does_not_clear_new_editor_text() {
     let mut app = open();
     draft(&mut app, "local request");

@@ -977,16 +977,11 @@ async fn serve(
                     }
                     Some(Signal::Fleet(event)) => {
                         refresh |= ingress::refresh_fleet(&event);
-                        match event["type"].as_str() {
-                            Some("event.elided") => {
-                                reads.push(read_effect(client, Effect::RefreshFleetApps, None));
-                                Some(Message::FleetGap)
-                            }
-                            Some("settings.changed") => Some(Message::SettingsChanged),
-                            Some("view.open" | "view.patch" | "view.close") => Some(Message::FleetAppFrame(event)),
-                            Some("session.deleted" | "session.title_updated" | "extensions.reloaded") => Some(Message::Gateway { event: ingress::decode(event, now_ms()), now_ms: now_ms() }),
-                            _ => None,
+                        let message = Message::fleet(event, now_ms());
+                        if matches!(message, Some(Message::FleetGap)) {
+                            reads.push(read_effect(client, Effect::RefreshFleetApps, None));
                         }
+                        message
                     }
                     Some(signal @ (Signal::Missing(_) | Signal::NotLive(_))) => {
                         let (tab, missing) = match signal {

@@ -111,6 +111,15 @@ pub fn decode(raw: Value, now_ms: u64) -> Event {
     }
 }
 
+/// A fleet frame counts on the fleet cursor, not on the session cursor. Its `seq`
+/// must not move the session cursor, or the session drops its next frames as old.
+pub fn decode_fleet(raw: Value, now_ms: u64) -> Event {
+    Event {
+        seq: None,
+        ..decode(raw, now_ms)
+    }
+}
+
 fn action(raw: &Value, now_ms: u64) -> EventAction {
     let turn_id = string(&raw["turn_id"]);
     let kind = raw["type"].as_str().unwrap_or_default();
