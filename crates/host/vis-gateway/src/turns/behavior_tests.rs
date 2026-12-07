@@ -582,7 +582,7 @@ fn a_restart_keeps_the_queued_times_and_the_pause_marker() {
 }
 
 #[test]
-fn a_queued_turn_that_cannot_be_saved_is_refused_as_in_vis() {
+fn a_queued_turn_that_cannot_be_saved_is_refused() {
     run(async {
         let home = Home::new();
         let script = Rc::new(Script::default());

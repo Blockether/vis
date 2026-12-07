@@ -1120,18 +1120,6 @@ pub fn requires_token(file: &Path) -> Result<bool> {
     Ok(load(file)?.require_token)
 }
 
-/// Load the required fixture names. Blank lines and lines that start with `#` are ignored.
-pub fn required(dir: &Path) -> Result<Vec<String>> {
-    let text = fs::read_to_string(dir.join("REQUIRED"))?;
-    let names = text
-        .lines()
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && !s.starts_with('#'));
-    names
-        .map(|s| fixture_path(dir, s).map(|_| s.into()))
-        .collect()
-}
-
 pub fn fixture_path(dir: &Path, name: &str) -> Result<PathBuf> {
     if name.is_empty()
         || !name

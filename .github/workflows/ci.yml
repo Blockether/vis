@@ -125,7 +125,7 @@ jobs:
           VIS_RELEASE_STD=stable VIS_BUILD_JOBS=2 bin/build --release -p vis-gateway --bin vis-micro --no-default-features
           VIS_RELEASE_STD=stable VIS_BUILD_JOBS=2 bin/build -p vis-golden
       - name: Replay the recorded golden exchanges
-        run: VIS_BUILD_JOBS=2 bin/golden check-required target/release/vis-micro
+        run: VIS_BUILD_JOBS=2 bin/golden test target/release/vis-micro
   tui:
     name: tui / ${{ matrix.name }}
     runs-on: ${{ matrix.host }}
@@ -214,7 +214,7 @@ jobs:
       VIS_GOLDEN_REQUIRE_RUNTIME: 1
       VIS_GOLDEN_REQUIRE_INFERENCE: 1
       VIS_GOLDEN_REQUIRE_MODELS: 1
-      # INT8 decision scores depend on the CPU kernels (tools/golden/compat.py).
+      # INT8 decision scores depend on the CPU kernels (tools/golden/replay.py).
       VIS_GOLDEN_CPU_SCORES: 1
       LLVM_MINGW: llvm-mingw-20261202-ucrt-ubuntu-22.04-aarch64
       LLVM_MINGW_SHA256: b2cf20bc5e8ca2a1c9a15b4d060ab8de51cde47df4c98dd3eb4e7fab755bf4b7

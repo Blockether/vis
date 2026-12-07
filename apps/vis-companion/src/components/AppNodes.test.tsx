@@ -142,7 +142,7 @@ describe('DiffNodeView', () => {
     expect(screen.getByText('Looks fine')).toBeInTheDocument();
   });
 
-  // The review parity report requires split mode to preserve comment anchors.
+  // Review mode must keep comment anchors in split mode.
   it('pairs changed lines in split mode and saves a comment on the old side', async () => {
     const app = actions();
     render(<DiffNodeView node={DIFF} actions={app} />);
@@ -228,7 +228,7 @@ describe('DiffNodeView', () => {
     expect(screen.getByRole('button', { name: 'Fold a.txt' })).toHaveAttribute('aria-expanded', 'true');
   });
 
-  // The review parity report requires the file tree to open folded files.
+  // Review mode must let the file tree open folded files.
   it('unfolds a file selected from the tree after Collapse all', () => {
     const { container } = render(<DiffNodeView node={DIFF} />);
     fireEvent.click(screen.getByRole('button', { name: 'Files' }));

@@ -153,7 +153,7 @@ def run_suite(stage, pin, name, binary, quick):
         ], cwd=home, env=test_env, pass_fds=(lease.fileno(),)).returncode
 
 
-def check_compat(report, status, pin):
+def check_results(report, status, pin):
     expected_failures = {}
     expected_cases = PINNED_SDK_TESTS
     if status != bool(expected_failures):
@@ -201,7 +201,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--stage-only", action="store_true", help="Prepare the pinned test inputs.")
     mode.add_argument("--quick", action="store_true", help="Test the owned engine with staged inputs.")
-    mode.add_argument("--check-compat", action="store_true", help="Require each SDK test to pass.")
+    mode.add_argument("--require-pass", action="store_true", help="Require each SDK test to pass.")
     args = parser.parse_args()
     clean_stale_suites(TEMP_ROOT, ROOT, time.time())
     pin = sdk_pin()
@@ -214,7 +214,7 @@ def main():
         stage_inputs(stage, pin)
     if args.stage_only:
         return 0
-    if args.check_compat:
+    if args.require_pass:
         subprocess.run([
             sys.executable, ROOT / "tools/e2e/sdk-services.py",
             "--packages", runtime_store(stage),
@@ -223,11 +223,11 @@ def main():
     for name, binary in binaries(args.quick):
         print(f"SDK suite: {name}", flush=True)
         report = stage / "results" / f"{name}.xml"
-        if args.check_compat:
+        if args.require_pass:
             report.unlink(missing_ok=True)
         result = run_suite(stage, pin, name, binary, args.quick)
-        if args.check_compat:
-            result = check_compat(report, result, pin)
+        if args.require_pass:
+            result = check_results(report, result, pin)
         status = result or status
     return status
 

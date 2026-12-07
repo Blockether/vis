@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
 import { STORY_SESSION_HEALTH, STORY_HEALTH_USAGE, STORY_SESSION_ROW } from '../dev/story-data';
-import healthParity from '../../../../contract/fixtures/session-health.json';
+import healthCases from '../../../../contract/fixtures/session-health.json';
 import type { SessionHealthData } from '../lib/types';
 import { SessionStatsPanel } from './SessionList';
 
@@ -20,12 +20,12 @@ function paint(health: SessionHealthData | undefined = STORY_SESSION_HEALTH) {
 
 describe('session health in metrics', () => {
   // #186: the gateway verifies these exact responses from persisted request facts.
-  it.each(healthParity.cases)('renders backend metrics: $name', async ({ health, expected }) => {
+  it.each(healthCases.cases)('renders backend metrics: $name', async ({ health, expected }) => {
     render(
       <SessionStatsPanel
         session={STORY_SESSION_ROW}
         usage={{
-          ...healthParity.usage,
+          ...healthCases.usage,
           health: (health ?? undefined) as SessionHealthData | undefined,
         }}
         phase="ready"

@@ -1,7 +1,7 @@
 # Turn stream checks
 
 The stream and stop checks use separate gateway recordings. Esc and Ctrl+C
-replay the same stopped turn. The recorded gateway used a test worker in place
+replay the same stopped turn. The recording used a test worker in place
 of the model call. The gateway still owned request admission, queue state, SSE
 encoding, storage, and cancellation. The terminal program runs without a test
 renderer. The replay does not need a provider or an API key.

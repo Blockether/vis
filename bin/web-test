@@ -89,5 +89,5 @@ while read -r name mode; do
         manual) "$have_manual" || continue ;;
     esac
     set -- "$@" "$name"
-done < web/REQUIRED
+done < web/GOLDEN
 node web/browser-golden.mjs --durable --stage-provider "$@"

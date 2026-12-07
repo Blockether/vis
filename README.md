@@ -74,7 +74,7 @@ Read [docs/RELEASE.md](docs/RELEASE.md#install-with-vis-agent) for the details.
 cargo check --locked -j2 -p vis-gateway   # quick check
 cargo test --locked -j2 -p vis-tui        # terminal client tests
 bin/check                                 # the final check: format, lints, tests, both editions, Wasm, sizes
-bin/golden check-required target/release/vis-micro   # replay the recorded golden exchanges
+bin/golden test target/release/vis-micro  # replay the recorded golden exchanges
 bin/release <target>                      # build and pack both editions for one target
 bin/web-package [--full]                  # browser editions in target/web and target/web-full
 ```

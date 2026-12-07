@@ -9,7 +9,7 @@ import time
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from compat import address
+from replay import address
 from provider import provider
 from harness import ROOT, isolated_home, ready, stop
 
@@ -89,10 +89,10 @@ def main():
                 env["VIS_TEST_PROVIDER_PORT"] = str(port)
                 with gateway(binary, home, token, env) as url:
                     run = subprocess.run([golden, "replay", url, "--shadow-home", home,
-                                          "--token-file", token, "--summary", name],
+                                          "--token-file", token, name],
                                          text=True, capture_output=True, check=True, timeout=30, cwd=ROOT)
                     print(run.stdout, end="")
-                    assert f"| {name} | {count} | 0 | 0 |" in run.stdout, run.stdout
+                    assert f"{name}: {count} match, 0 absent-backend, 0 diff, 0 unimplemented;" in run.stdout, run.stdout
     with isolated_home() as (home, token, env), provider(council=True) as port:
         env["VIS_TEST_PROVIDER_PORT"] = str(port)
         with gateway(binary, home, token, env) as url:

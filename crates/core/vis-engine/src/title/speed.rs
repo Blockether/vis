@@ -1,7 +1,7 @@
-//! The speed rank of a model, as svar `infer-model-metadata` gives it: the
+//! The speed rank of a model: the
 //! `KNOWN_MODEL_METADATA` table first, then a guess from the name.
 
-/// svar `KNOWN_MODEL_METADATA` `:speed`: 3 fast, 2 medium, 1 slow.
+/// Known model speeds: 3 fast, 2 medium, 1 slow.
 const KNOWN: [(&str, u8); 45] = [
     ("gpt-4o", 2),
     ("gpt-4.1", 2),
@@ -50,7 +50,7 @@ const KNOWN: [(&str, u8); 45] = [
     ("deepseek-reasoner", 1),
 ];
 
-/// Replace `from` between two digits with `to`, as svar `model-key-variants`.
+/// Replace `from` between two digits with `to`, to match model key variants.
 fn swap_separator(name: &str, from: char, to: char) -> String {
     let chars: Vec<char> = name.chars().collect();
     chars

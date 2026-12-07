@@ -16,7 +16,7 @@ recording is necessary.
 - `gemini-signatures.json` holds a Gemini thought-signature case.
 - `vis-anthropic-prompt.json` is the first `golden-chat` request captured
   by a loopback Messages server during a turn. The session used the locked
-  runtime, the user request `Run the prompt parity turn.`, and workspace
+  runtime, the user request `Run the prompt wire turn.`, and workspace
   `AGENTS.md` with `Fixture project instructions.` as its only line. The
   capture replaces only the generated Council group ID. It contains no
   headers, credentials, or request for the session title. Run

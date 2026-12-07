@@ -2,11 +2,11 @@ import XCTest
 
 @testable import VisShortcutsCore
 
-/// Check the structured response contract against the SDK parity fixture.
-final class StructuredOutputParityTests: XCTestCase {
+/// Check the structured response contract against the SDK contract fixture.
+final class StructuredOutputContractTests: XCTestCase {
   func fixture() throws -> VisJSON {
     let url = try XCTUnwrap(
-      Bundle.module.url(forResource: "sdk-parity", withExtension: "json", subdirectory: "Fixtures"))
+      Bundle.module.url(forResource: "sdk-contract", withExtension: "json", subdirectory: "Fixtures"))
     return try VisJSON.parse(String(contentsOf: url, encoding: .utf8))
   }
 

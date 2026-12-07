@@ -96,8 +96,7 @@ and the same public message. Both sets are required.
 
 The populated replays below use the default binary with the worker and
 jail staged. The local Chat provider uses a fixture key. They do not change
-the recordings or schemas. The `bin/golden compat`
-command does not stage these inputs; its table is in [COMPAT.md](COMPAT.md).
+the recordings or schemas. `bin/golden test` does not stage these inputs.
 
 `tools/e2e/council.py` uses the same pinned jailed worker with a scripted
 provider. A leader block starts two children with `council.run`, awaits both

@@ -1,6 +1,6 @@
 #![cfg(unix)]
-//! Run the terminal client in a pseudo terminal at several sizes against recorded gateway
-//! worlds. Compare each screen with its golden grid (`golden/e2e/sizes`), and check that
+//! Run the terminal client in a pseudo terminal at several sizes against recorded worlds
+//! of the gateway. Compare each screen with its golden grid (`golden/e2e/sizes`), and check that
 //! each frame is one synchronized update that changes the screen. `e2e/check-sizes.sh` does the work; see `docs/TUIDIFF.md`.
 
 use std::{

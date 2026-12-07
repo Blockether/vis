@@ -53,7 +53,7 @@ Only decisions that the code cannot show. Contracts live in code and schemas, in
 - Quick check -> `cargo check --locked -j2 -p vis-gateway` (or `-p vis-core`).
 - Terminal client -> `cargo test --locked -j2 -p vis-tui`; end-to-end replay: `apps/vis-tui/e2e/candidate.sh`.
 - Final word -> `VIS_BUILD_JOBS=2 bin/check`: format, Clippy, tests, both release binaries, Wasm, sizes.
-- Golden replay -> `bin/golden stage`, then `bin/golden check-required target/release/vis-micro`
+- Golden replay -> `bin/golden stage`, then `bin/golden test target/release/vis-micro`
   (`docs/GOLDEN.md`).
 - Manual -> `bin/golden stage-docs` renders `resources/vis-docs` into `target/manual/$(bin/manual-id)`.
 - Lint count -> `cargo run -p xtask -- lint-ratchet`: a strict lint count must not go up (`docs/LINT.md`).

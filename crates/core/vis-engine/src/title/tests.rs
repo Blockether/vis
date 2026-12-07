@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn sanitize_keeps_the_first_real_line_as_vis_does() {
+fn sanitize_keeps_the_first_real_line() {
     for (raw, want) in [
         ("```text\nRust gateway port\n```", Some("Rust gateway port")),
         ("Title: \"Fix the queue.\"", Some("Fix the queue")),
@@ -161,7 +161,7 @@ fn the_title_is_the_json_field_of_the_answer() {
 }
 
 #[test]
-fn the_title_model_is_the_cheapest_then_the_fastest_as_in_svar() {
+fn the_title_model_is_the_cheapest_then_the_fastest() {
     let model = |name: &str, price: Option<f64>| vis_providers::catalog::Model {
         name: name.into(),
         pricing: price.map(|p| json!({"input":p,"output":p})),

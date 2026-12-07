@@ -71,8 +71,8 @@ async function test(manifest) {
   const media = (await golden("cover-media-local")).exchanges;
   const modelSet = (await golden("cover-media-models")).exchanges;
   const sets = text => text.split("\n").filter(line => line && !line.startsWith("#"));
-  const required = sets(await readFile(new URL("REQUIRED-FULL", import.meta.url), "utf8")).map(line => line.split(/\s+/));
-  const nativeRequired = sets(await readFile(new URL("../tests/golden/REQUIRED-FULL", import.meta.url), "utf8"));
+  const required = sets(await readFile(new URL("GOLDEN-FULL", import.meta.url), "utf8")).map(line => line.split(/\s+/));
+  const nativeRequired = sets(await readFile(new URL("../tests/golden/FULL", import.meta.url), "utf8"));
   assert.deepEqual(required.map(([name]) => name).sort(), nativeRequired.sort());
   assert.deepEqual(required.filter(([, mode]) => mode === "body").map(([name]) => name).sort(), ["cover-media-local", "cover-media-models"]);
   assert.equal(required.find(([name]) => name === "cover-decision-local")?.[1], "ort-wasm");

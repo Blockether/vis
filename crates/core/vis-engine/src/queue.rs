@@ -213,7 +213,7 @@ pub enum HoldReason {
     TurnInterrupted,
 }
 
-/// The pause marker of a held queue, as Vis keeps it: the reason, a counter
+/// The pause marker of a held queue: the reason, a counter
 /// that goes up for each pause, and the pause time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Hold {
@@ -346,7 +346,7 @@ impl QueueError {
                 "not-owner",
                 "the running turn was submitted by another client",
             ),
-            // As in Vis: the turn stays queued.
+            // The turn stays queued.
             Self::NotSteerable => ApiError::new(
                 409,
                 "not-steerable",

@@ -150,7 +150,7 @@ new protocol or canonical workspace path. The checked-in worlds use
 default workspace. `TUIDIFF_WORKSPACE` can select a different path for
 a new recording and its replay.
 
-Use a new client state folder, the recorded gateway and `TZ=UTC` for every
+Use a new client state folder, the recorded world and `TZ=UTC` for every
 run. Session IDs, timestamps and elapsed times in the finished transcript come
 from the world. The scripts wait for visible markers before capture and let
 redraws finish.
@@ -170,7 +170,7 @@ snap thinking-later
 ```
 
 Use the gateway world's epoch when the screen shows elapsed time from a
-recorded gateway timestamp. A `sleep` or `wait-text` step does not advance this
+gateway timestamp in the world. A `sleep` or `wait-text` step does not advance this
 clock. Gateway replay delays, PTY deadlines, and network I/O still use real time.
 
 The harness sets `VIS_TUI_CLOCK` to a private directory. It publishes the

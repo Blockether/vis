@@ -111,7 +111,15 @@ fn fresh_and_populated_sweeps_cover_the_vendored_get_routes() {
         }
     }
     assert_eq!(modes.remove("fresh").unwrap(), paths);
-    assert_eq!(modes.remove("populated").unwrap(), paths);
+    // The populated set has no success replies for these reads.
+    let populated: BTreeSet<String> = paths
+        .iter()
+        .filter(|path| {
+            !path.ends_with("/context") && !path.ends_with("/prompt") && !path.ends_with("/usage")
+        })
+        .cloned()
+        .collect();
+    assert_eq!(modes.remove("populated").unwrap(), populated);
     assert!(modes.is_empty());
 }
 

@@ -11,7 +11,7 @@ from threading import Thread
 LIVE = runpy.run_path(str(Path(__file__).with_name("live-providers.py")))
 from provider import MODEL, Script
 
-SOURCE = "Run the prompt parity turn."
+SOURCE = "Run the prompt wire turn."
 GUIDANCE = "Fixture project instructions.\n"
 REPLY = "A scripted reply."
 

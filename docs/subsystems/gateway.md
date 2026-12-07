@@ -128,8 +128,8 @@ qualification.
    requests run against the gateway and the answers are compared.
 4. Clients: the TUI, SDK test suite and Companion run against the gateway in a disposable home.
 
-The generated `docs/COMPAT.md` lists registered handlers. A route is complete
-only after the schema check and, where a recording exists, golden replay pass.
+A route is complete only after the schema check and, where a recording
+exists, golden replay pass.
 
 ## Dependencies
 

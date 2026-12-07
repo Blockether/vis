@@ -351,7 +351,7 @@ fn copilot_uses_wire_specific_paths_and_transcript_headers() {
         assert_eq!(wire.headers["authorization"], "Bearer offline");
         assert_eq!(wire.headers["openai-intent"], "conversation-edits");
         assert_eq!(wire.headers["x-initiator"], "user");
-        // As in Vis, a call that Vis starts is billed as started by an agent.
+        // A call that Vis starts is billed as started by an agent.
         let background = CanonicalRequest {
             background: true,
             ..request.clone()

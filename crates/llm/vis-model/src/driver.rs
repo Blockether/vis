@@ -1450,8 +1450,7 @@ impl ModelDriver {
         }
     }
 
-    /// As in Vis (svar `:svar.llm/provider-unavailable`): the router sent nothing,
-    /// so the failure carries no HTTP status of its own.
+    /// The router sent nothing, so the failure carries no HTTP status of its own.
     fn cooling(&self) -> Failed {
         self.failed(
             Evidence {

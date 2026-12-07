@@ -1,9 +1,7 @@
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use vis_golden::{
-    Micro, Options, Result, Summary, fixture_path, record, replay, replay_micro, required,
-};
+use vis_golden::{Micro, Options, Result, Summary, fixture_path, record, replay, replay_micro};
 
 fn main() {
     match run() {
@@ -57,11 +55,9 @@ fn run() -> Result<bool> {
             let mut token_file = None;
             let mut home = None;
             let mut names = vec![];
-            let mut markdown = false;
             let mut micro = None;
             while let Some(arg) = args.next() {
                 match arg.as_str() {
-                    "--summary" => markdown = true,
                     "--micro" => micro = Some(Micro::load(&fixture_dir)?),
                     "--token-file" => token_file = Some(PathBuf::from(args.next().ok_or("missing token file path")?)),
                     "--shadow-home" => home = Some(PathBuf::from(args.next().ok_or("missing shadow home path")?)),
@@ -73,7 +69,6 @@ fn run() -> Result<bool> {
             let workspace = fs::canonicalize(home.join("workspace"))?;
             let home = fs::canonicalize(home)?;
             let options = Options { base_url: &base_url, shadow_home: &home, workspace: &workspace, token_file: token_file.as_deref() };
-            let must_match = required(&fixture_dir)?;
             if names.is_empty() {
                 for entry in fs::read_dir(&fixture_dir)? {
                     let entry = entry?;
@@ -86,15 +81,9 @@ fn run() -> Result<bool> {
             }
             let mut clean = true;
             let mut total = Summary::default();
-            if markdown {
-                println!("| Golden set | Match | Micro absent backend | Diff | Unimplemented | First diff |");
-                println!("| --- | ---: | ---: | ---: | ---: | --- |");
-            }
             for name in names {
                 let file = fixture_path(&fixture_dir, &name)?;
-                if !markdown {
-                    println!("[{name}]");
-                }
+                println!("[{name}]");
                 let mut log = Vec::new();
                 let summary = if let Some(micro) = &micro {
                     replay_micro(&file, &options, &mut log, micro)?
@@ -103,24 +92,15 @@ fn run() -> Result<bool> {
                 };
                 let log = String::from_utf8(log)?;
                 let first = log.lines().find(|line| line.starts_with("diff ")).unwrap_or("—");
-                if markdown {
-                    let first = first.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('|', "&#124;").replace('`', "&#96;");
-                    println!("| {name} | {} | {} | {} | {} | {first} |", summary.matched, summary.absent_backend, summary.diff, summary.unimplemented);
-                } else {
-                    print!("{log}");
-                    println!("{name}: {} match, {} absent-backend, {} diff, {} unimplemented; first diff: {first}", summary.matched, summary.absent_backend, summary.diff, summary.unimplemented);
-                }
-                clean &= !(must_match.contains(&name) || micro.as_ref().is_some_and(|m| m.requires(&name))) || summary.all_match();
+                print!("{log}");
+                println!("{name}: {} match, {} absent-backend, {} diff, {} unimplemented; first diff: {first}", summary.matched, summary.absent_backend, summary.diff, summary.unimplemented);
+                clean &= summary.all_match();
                 total += summary;
             }
-            if markdown {
-                println!("| Total | {} | {} | {} | {} | — |", total.matched, total.absent_backend, total.diff, total.unimplemented);
-            } else {
-                println!("summary: {} match, {} absent-backend, {} diff, {} unimplemented", total.matched, total.absent_backend, total.diff, total.unimplemented);
-            }
+            println!("summary: {} match, {} absent-backend, {} diff, {} unimplemented", total.matched, total.absent_backend, total.diff, total.unimplemented);
             Ok(clean)
         }
-        _ => Err("usage: bin/golden record [names...] | replay <base-url> [--token-file P] [--shadow-home P] [--micro] [--summary] [names...]".into()),
+        _ => Err("usage: bin/golden record [names...] | replay <base-url> [--token-file P] [--shadow-home P] [--micro] [names...]".into()),
     }
 }
 

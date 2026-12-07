@@ -77,28 +77,28 @@ build_native -p vis-gateway --bin vis-micro --no-default-features
 if [ -e tests/golden ]; then
     VIS_RELEASE_STD=stable VIS_BUILD_JOBS="$JOBS" bin/build -p vis-golden
 fi
-VIS_BUILD_JOBS="$JOBS" bin/golden check-required "$native_release/vis-micro"
+VIS_BUILD_JOBS="$JOBS" bin/golden test "$native_release/vis-micro"
 build_native -p vis-gateway --bin vis --features full
 # SDK inputs require downloads. This gate runs offline when they are staged.
 sdk_mode=--quick
 if [ "${VIS_CHECK_SDK:-0}" = 1 ]; then
-    sdk_mode=--check-compat
+    sdk_mode=--require-pass
 fi
 sdk_pin=$(awk '$1 ~ /\/vis-python-runtime$/ {print $2}' contract/engine/runtimes.lock)
 if [ -f "target/sdk-suite/$sdk_pin/ready" ]; then
     VIS_SDK_MICRO="$native_release/vis-micro" VIS_SDK_FULL="$native_release/vis" \
         tools/e2e/sdk-suite.sh "$sdk_mode"
-elif [ "$sdk_mode" = --check-compat ]; then
+elif [ "$sdk_mode" = --require-pass ]; then
     echo 'SDK inputs are missing: run tools/e2e/sdk-suite.sh --stage-only first.' >&2
     exit 1
 else
     echo 'SDK quick check skipped: run tools/e2e/sdk-suite.sh --stage-only first.'
 fi
-if [ -e tests/golden/REQUIRED-FULL ]; then
+if [ -e tests/golden/FULL ]; then
     inference_target=$(rustc -vV | sed -n 's/^host: //p')
     inference_dir="${VIS_INFERENCE_LIB_DIR:-target/inference/$inference_target/inference}"
     if [ -d "$inference_dir" ]; then
-        VIS_INFERENCE_LIB_DIR="$inference_dir" bin/golden check-required --full "$native_release/vis"
+        VIS_INFERENCE_LIB_DIR="$inference_dir" bin/golden test --full "$native_release/vis"
     elif [ "${VIS_GOLDEN_REQUIRE_INFERENCE:-0}" = 1 ]; then
         echo "Full golden replay requires bin/stage-inference $inference_target" >&2
         exit 1

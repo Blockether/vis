@@ -1,12 +1,12 @@
 //! One local turn owner per session. The store thread owns all SQLite calls.
 
 use vis_model::pricing as cost;
+#[cfg(test)]
+mod behavior_tests;
 #[cfg(feature = "golden-test")]
 pub(crate) mod fixture;
 pub(crate) mod goals;
 mod media;
-#[cfg(test)]
-mod parity_tests;
 mod restart;
 mod title;
 pub(crate) mod usage;
@@ -1411,7 +1411,7 @@ impl NativeTurns {
                 json!({"marked":sent.marked,"skipped":sent.skipped.into_iter().map(|(id,reason)|json!({"turn_id":id,"reason":reason})).collect::<Vec<_>>()})
             }
         };
-        // As in Vis: a queued turn that cannot be saved is not accepted.
+        // A queued turn that cannot be saved is not accepted.
         let queued = op == Operation::Submit
             && (value.get("status").and_then(Value::as_str) == Some("queued")
                 || self.0.draining.get());

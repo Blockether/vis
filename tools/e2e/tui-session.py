@@ -24,7 +24,7 @@ FOLD = "Fold the first settled turn."
 GIST = "The fixture first replied with a greeting."
 AFTER_FOLD = "Check the saved fold."
 GOAL = "Check one blue card."
-FILE = "tui-parity.txt"
+FILE = "tui-attach.txt"
 VIEW = "Open the guest input view."
 VIEW_TITLE = "Runtime proof name"
 VIEW_SOURCE = json.loads(Path(__file__).with_name("runtime-package-proof.json").read_text())["input"]
@@ -54,7 +54,7 @@ def chat(body):
         same_history = GREETING in folded_input
         return {"content": "Saved fold checked." if has_gist and not same_history else "Saved fold missing."}, "stop"
     if ATTACH in user:
-        code, proof = f"attach(b'parity attachment', filename={FILE!r})", "Attached the parity file."
+        code, proof = f"attach(b'tui attachment', filename={FILE!r})", "Attached the test file."
     elif VIEW in user:
         code = VIEW_SOURCE
         proof = "Answered the guest view." if "Answer: Robin" in json.dumps(messages[-1]) else "Guest view answer missing."
@@ -115,7 +115,7 @@ def exercise(case, *, create_through_tui, expect_fold_gap, receipt, args):
         health = case.await_value(terminal, "/readyz", lambda row: row.get("pid"))
         assert case.registry() == health["pid"]
         case.await_value(terminal, "/v1/admin/status", lambda row: row["client_leases"] > 0)
-        case.gateway.send("/v1/clients", {"name": "tui-parity-keepalive", "pid": os.getpid()})
+        case.gateway.send("/v1/clients", {"name": "tui-session-keepalive", "pid": os.getpid()})
         if create_through_tui:
             assert case.gateway.send("/v1/sessions")["sessions"] == []
             terminal.prompt(TEXT)
@@ -175,7 +175,7 @@ def exercise(case, *, create_through_tui, expect_fold_gap, receipt, args):
         artifact, = case.gateway.send(session + "/artifacts")["artifacts"]
         assert artifact["filename"] == FILE and artifact["turn_id"] == attach.rsplit("/", 1)[-1], artifact
         assert FILE in json.dumps(iteration["forms"]), iteration
-        screen(terminal, "Attached the parity file")
+        screen(terminal, "Attached the test file")
         print("TUI screen: attachment reply; gateway trace and artifact agree", flush=True)
         terminal.log = b""
         terminal.send(b"\x18ai")
@@ -188,7 +188,7 @@ def exercise(case, *, create_through_tui, expect_fold_gap, receipt, args):
             return receipt.is_file()
 
         MANAGED["until"]("TUI sends the attachment to the opener", opened)
-        assert receipt.read_bytes() == b"parity attachment"
+        assert receipt.read_bytes() == b"tui attachment"
         print("TUI attachment inspector: opened the exact guest bytes", flush=True)
         if not expect_fold_gap:
             terminal.prompt(VIEW)
@@ -257,7 +257,7 @@ def main():
             parser.error("The ASR fixture needs the macOS microphone guard.")
         if args.asr_models:
             args.asr_models = args.asr_models.resolve(strict=True)
-    with tempfile.TemporaryDirectory(prefix="vg-tui-parity-", dir="/tmp") as work, MANAGED["provider"](chat=chat) as port:
+    with tempfile.TemporaryDirectory(prefix="vg-tui-session-", dir="/tmp") as work, MANAGED["provider"](chat=chat) as port:
         assert port != 7890
         case = Case(args, port, Path(work).resolve())
         config = case.state / "config.yml"

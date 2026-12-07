@@ -98,7 +98,7 @@ The browser boot stayed at 1,486,677 bytes raw, 542,753 bytes gzip and
 match the base.
 
 On gateway `120755ff`, `read-fresh-media` matches all
-22 exchanges in both editions. It is in the micro `REQUIRED` list.
+22 exchanges in both editions. The micro golden replay runs it.
 `read-populated-media` matches 32 of 35 in both editions: two `tasks_seq`
 values and the second client registration count differ. In the full edition
 with staged sidecars, `read-fresh-gateway` matches 10 of 11. `/v1/capabilities`
@@ -475,9 +475,7 @@ example path in `VIS_WEB_PARAKEET_WAV` if it is staged elsewhere. Set
 run `bin/golden stage-models decision-register` if you use the default cache.
 Set
 `VIS_WEB_INFERENCE_TEST_MODEL=vibevoice` with `VIS_WEB_MODEL_FILES` to test
-the optional VibeVoice synthesis pack. See
-[BROWSER-COMPAT.md](../BROWSER-COMPAT.md#local-inference) for test results and
-what remains unavailable. Do not use the probe as a substitute for this check.
+the optional VibeVoice synthesis pack. Do not use the probe as a substitute for this check.
 
 ### Browser live voice
 

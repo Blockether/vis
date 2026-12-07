@@ -814,7 +814,7 @@
     },
     "clippy::print_stdout": {
       "vis-gateway": 2,
-      "vis-golden": 8,
+      "vis-golden": 4,
       "xtask": 6
     },
     "clippy::redundant_clone": {
@@ -908,7 +908,7 @@
       "vis-golden": 5,
       "vis-jail-native": 8,
       "vis-schema": 3,
-      "xtask": 29
+      "xtask": 28
     },
     "clippy::useless_let_if_seq": {
       "vis-core": 2,

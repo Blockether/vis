@@ -440,8 +440,7 @@ Add `--full` for the full edition. The base is `f476d86d`.
 Boot gzip decreases by 74 bytes in micro and 71 bytes in full. The added
 services are in the lazy turn Wasm, not the boot Wasm. The runtime archive
 is separate from both editions. Do not fetch it until the operator
-selects it. See [the SDK receipt](../tests/sdk/receipts/browser-pyweb2.json)
-for browser and edition results.
+selects it.
 
 ### Inline tool attachments
 
@@ -510,8 +509,7 @@ reports the current label but cannot change a browser filesystem root.
 `/reload` needs an approved extension relay. `/test` and `/net-probe` return
 typed unavailable replies because the browser has no native test or network
 filter host. The inline attachment and prompt inspection paths do not grant
-native runtime or file access. See [BROWSER-COMPAT.md](BROWSER-COMPAT.md) for
-the recorded route gaps.
+native runtime or file access.
 `bin/web-package` builds web `vis-micro`. The browser `vis` target is the
 same gateway with a model layer that loads on request. The isolated
 [engine probe](subsystems/inference.md#browser-engine-probe) does not enable local

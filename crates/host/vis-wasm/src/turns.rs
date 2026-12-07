@@ -306,7 +306,7 @@ impl BrowserTurns {
             if let Some(id) = &turn.input.model {
                 route.model.clone_from(id);
             }
-            // As in Vis: a normal model turn names an untitled session.
+            // A normal model turn names an untitled session.
             let model_turn = turn.council_entry_id.is_none()
                 && !vis_engine::queue::command_request(&turn.input.request);
             let title_request = turn.input.request.clone();

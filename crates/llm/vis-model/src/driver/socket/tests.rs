@@ -850,7 +850,7 @@ fn one_failing_call_does_not_cool_the_provider_for_later_calls() {
     let failed = scripted_frames(&driver, one("first")).unwrap_err();
     assert!(!failed.contains("cooldown"), "{failed}");
     assert_eq!(transport.calls.borrow().len(), 5);
-    // As in Vis, a later call still reaches the provider.
+    // A later call still reaches the provider.
     assert!(scripted_frames(&driver, one("second")).is_ok());
     assert_eq!(transport.calls.borrow().len(), 6);
 }

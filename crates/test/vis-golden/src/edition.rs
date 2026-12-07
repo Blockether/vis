@@ -32,7 +32,7 @@ struct Absent {
 impl Micro {
     /// Read the manifest and check that all named fixture files exist.
     pub fn load(dir: &Path) -> Result<Self> {
-        let micro: Self = serde_json::from_slice(&fs::read(dir.join("REQUIRED-MICRO"))?)?;
+        let micro: Self = serde_json::from_slice(&fs::read(dir.join("MICRO"))?)?;
         if micro.sets.is_empty()
             || !micro.voice.is_object()
             || !micro.speech.is_object()
@@ -47,17 +47,12 @@ impl Micro {
                         .any(|pair| pair[0].position >= pair[1].position)
             })
         {
-            return Err("invalid REQUIRED-MICRO expectations".into());
+            return Err("invalid MICRO expectations".into());
         }
         for name in micro.sets.keys().chain(micro.absent_backend.keys()) {
             fixture_path(dir, name)?;
         }
         Ok(micro)
-    }
-
-    /// Check only the sets with explicit edition expectations.
-    pub fn requires(&self, name: &str) -> bool {
-        self.sets.contains_key(name) || self.absent_backend.contains_key(name)
     }
 
     /// Replace the recorded replies with the micro expectations. Returns the
@@ -69,13 +64,14 @@ impl Micro {
             .unwrap_or_default();
         let mut absent = BTreeSet::new();
         for row in self.absent_backend.get(name).into_iter().flatten() {
-            let exchange = fixture.exchanges.get_mut(row.position - 1).ok_or_else(|| {
-                format!("REQUIRED-MICRO: {name} has no exchange {}", row.position)
-            })?;
+            let exchange = fixture
+                .exchanges
+                .get_mut(row.position - 1)
+                .ok_or_else(|| format!("MICRO: {name} has no exchange {}", row.position))?;
             let request = &exchange.step.request;
             if request.method != row.method || request.path != row.path {
                 return Err(format!(
-                    "REQUIRED-MICRO: {name} exchange {} is {} {}, expected {} {}",
+                    "MICRO: {name} exchange {} is {} {}, expected {} {}",
                     row.position, request.method, request.path, row.method, row.path
                 )
                 .into());
@@ -108,7 +104,7 @@ impl Micro {
         }
         if applied != *count {
             return Err(format!(
-                "REQUIRED-MICRO: {name} has {applied} capability replies, expected {count}"
+                "MICRO: {name} has {applied} capability replies, expected {count}"
             )
             .into());
         }

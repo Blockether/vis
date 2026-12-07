@@ -22,9 +22,9 @@ status=0
 # CASE -> mode world scenario workspace
 spec() {
   case "$1" in
-    session) echo "session e2e/worlds/session.json e2e/scenarios/parity-session.tuid /tmp/tuidiff-slice/project" ;;
-    resize) echo "session e2e/worlds/session.json e2e/scenarios/parity-resize.tuid /tmp/tuidiff-slice/project" ;;
-    empty) echo "empty e2e/worlds/empty.json e2e/scenarios/parity-empty.tuid /tmp/tuidiff-slice/project" ;;
+    session) echo "session e2e/worlds/session.json e2e/scenarios/sizes-session.tuid /tmp/tuidiff-slice/project" ;;
+    resize) echo "session e2e/worlds/session.json e2e/scenarios/sizes-resize.tuid /tmp/tuidiff-slice/project" ;;
+    empty) echo "empty e2e/worlds/empty.json e2e/scenarios/sizes-empty.tuid /tmp/tuidiff-slice/project" ;;
     ask) echo "session e2e/worlds/keys-ask.json e2e/scenarios/keys-ask.tuid /tmp/tuidiff-keys-ask/project" ;;
     activity) echo "session e2e/worlds/keys-shared-activity.json e2e/scenarios/keys-shared-activity.tuid /tmp/tuidiff-shared-activity/shared-activity-project" ;;
     model) echo "session e2e/worlds/keys-shared-model.json e2e/scenarios/keys-shared-model.tuid /tmp/tuidiff-shared-sessions/project" ;;

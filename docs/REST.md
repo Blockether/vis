@@ -1,8 +1,5 @@
 # Routes and command line
 
-The route table in [COMPAT.md](COMPAT.md) shows whether a route has a handler.
-It does not show full compatibility. The Golden table shows the measured result.
-
 ## Host connections
 
 - `SessionHost::runtimes` and `SessionHost::run_block` need the active guest

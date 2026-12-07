@@ -2526,7 +2526,7 @@ Set the two macOS arm64 limits to the measured host size plus 1%, rounded
 up (7,651,712 bytes). The explicit target was not rebuilt. Keep the other
 native limits and the browser limit unchanged.
 
-### Native compatibility on `731c0340`
+### Native features on `731c0340`
 
 | Stable release artifact | Original `ab4943e` | Combined | Change |
 | --- | ---: | ---: | ---: |
@@ -2535,7 +2535,7 @@ native limits and the browser limit unchanged.
 | macOS arm64 host `vis` | 8,639,200 | 8,706,352 | +67,152 |
 | Browser boot, gzip | 511,477 | 511,607 | +130 |
 
-The combined measurements include the provider and voice updates. On the same earlier base (`53e51699`), this compatibility slice
+The combined measurements include the provider and voice updates. On the same earlier base (`53e51699`), this feature slice
 adds 49,936 bytes to host `vis-micro` (7,509,440 to 7,559,376) and 49,920
 bytes to `vis` (8,622,896 to 8,672,816). Browser boot stays at 511,565 gzip
 bytes in that comparison.
@@ -3092,7 +3092,7 @@ newer host CPU is not a release target.
 Use the same Apple strip options for the four SDK probe rows. The SDK
 and strip choices differ from the shipping row. Both LLD outputs with
 safe ICF pass code-signature verification and start their version command.
-The safe ICF micro matches 318 staged REQUIRED exchanges. Six manual
+The safe ICF micro passes 318 staged golden exchanges. Six manual
 exchanges are not staged. Do not select this linker for releases. LLD 21
 cannot read the `arm64e.x1` TAPI entries in the current macOS 27 SDK, and
 the older SDK link is not verified on the minimum macOS version. This is
@@ -3184,7 +3184,7 @@ and background automation timers still run without that module.
 The native binaries also include the shared ATIF decoder and import plan.
 No dependency changed. The boot limit is 451,924 bytes: the measured gzip
 size plus 0.5%, rounded up to a whole byte.
-## SDK2 compatibility
+## SDK2 support
 
 These stripped stable macOS arm64 builds use the same release profile as the
 `475a581d` control. All sizes are bytes.
@@ -3875,14 +3875,14 @@ The boot Wasm file is 1,181,603 bytes raw and 440,357 bytes gzip. All
 boot files total 1,230,452 bytes raw, 454,590 bytes gzip and 368,806 bytes
 Brotli. The browser cap does not change.
 
-## Extension compatibility on `7480c49a`
+## Extension features on `7480c49a`
 
 These stripped macOS arm64 builds use `bin/build` with two jobs. The
 explicit target builds use `VIS_VERSION=0.0.1` and the base commit as
 `VIS_BUILD_ID`. The small build uses the pinned nightly and the Size8
 linker settings. The stable host build uses the normal `bin/check` flags.
 
-| `vis-micro` build | Size8 control | With extension compatibility | Change | Limit (+0.3%, rounded up) |
+| `vis-micro` build | Size8 control | With extension features | Change | Limit (+0.3%, rounded up) |
 | --- | ---: | ---: | ---: | ---: |
 | Stable host | 7,893,040 | 7,976,736 | +83,696 | 8,000,667 |
 | Explicit stable | 7,892,976 | 7,976,688 | +83,712 | 8,000,619 |
@@ -3895,7 +3895,7 @@ required replay covers extension callbacks, settings, Views, MCP and
 both SDK Bash sets. The table measures the combined change, not the
 cost of each feature. No browser limit changes. These are historical limits for this base.
 
-## Extension compatibility on `3447ddd9`
+## Extension features on `3447ddd9`
 
 Use the same arm64 macOS builds as above. The explicit builds use the new
 base commit as `VIS_BUILD_ID`.
@@ -3907,7 +3907,7 @@ base commit as `VIS_BUILD_ID`.
 | Small standard library | 7,119,232 | 6,956,407 | 7,140,590 |
 
 The builds retain jailed discovery, call-owned worker forms and the
-extension compatibility features above. The required replay also checks
+extension features above. The required replay also checks
 the Bash attach command and task states. These limits cover the combined
 change. No browser cap or cap on another platform changes.
 ## Full browser inference
@@ -4030,9 +4030,9 @@ runtime packages. The gateway no longer links the legacy session protocol
 or carries the legacy worker launch path. There is no new dependency or
 browser code. The other caps do not change.
 
-## Joined compatibility slices on `f729867c`
+## Joined feature slices on `f729867c`
 
-Three compatibility slices merged on the same base. Each one was below the
+Three feature slices merged on the same base. Each one was below the
 cap alone; together the stable macOS arm64 `vis-micro` is 8,109,968 bytes.
 The two macOS arm64 stable caps are the measured size plus 0.3%, rounded up.
 The next size slice measures all other caps again.
@@ -4696,7 +4696,7 @@ refusal as public. It adds no dependency, embedded model or asset.
 | Full web boot, gzip | 417,132 | 417,129 | -3 |
 
 After the layout, fork state and prompt joins, compare the `ebfd9004`
-host files with [the staged receipt](../tests/sdk/receipts/ea3b11da4708.json).
+host files of `ea3b11da4708`.
 
 | Artifact | `ebfd9004` | `ea3b11da4708` | Change |
 | --- | ---: | ---: | ---: |
@@ -4788,7 +4788,7 @@ bucket, plus inlined and shared code. Provider routes, TLS, the transport
 and the store stay in the native gateway. A link-map bucket does not name
 code we can safely remove.
 
-The smallest file that passes the native micro REQUIRED replay in this
+The smallest file that passes the native micro golden replay in this
 slice is the 7,219,584-byte macOS arm64 small-std build. The `dev` build
 matches all 754 exchanges. It is still 2,719,584 bytes above the
 4,500,000-byte target. This is a measured build, not a lower bound.
@@ -4904,7 +4904,7 @@ with versions `0.0.1-linux-check` and `0.0.2-linux-check` both measured
 8,903,896 bytes. These measurements do not set a size limit.
 ### Installed worker state and SDK Bash refusals
 
-[The staged receipt](../tests/sdk/receipts/525bb985111b.json) measures stripped
+The `525bb985111b` build measures stripped
 stable macOS arm64 host builds. The slice adds an installed-package state
 directory and its jail mount, a typed missing Bash working directory error,
 and exact public Bash refusals. It adds no dependency, model or asset.
@@ -4922,7 +4922,7 @@ host Micro and both web boots stayed below the caps at that revision.
 
 ### SDK service retest after the main join
 
-[The staged receipt](../tests/sdk/receipts/e8319fdc86fc.json) measures stripped
+The `e8319fdc86fc` build measures stripped
 stable macOS arm64 host files. The new base has other host and web changes.
 The difference between these columns is not the size of this slice alone.
 

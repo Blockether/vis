@@ -1,5 +1,5 @@
 # Native full cohorts. Only http entries match every exchange.
-# Other modes check a subset or a browser-specific behavior. See docs/BROWSER-COMPAT.md.
+# Other modes check a subset or a browser-specific behavior.
 clients open
 cover-decision-local ort-wasm
 cover-decision-register http

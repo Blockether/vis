@@ -26,7 +26,7 @@ impl Drop for Dir {
 const PNG_HEAD: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\x0aIDAT";
 
 #[test]
-fn request_paths_become_sniffed_chips_as_in_vis() {
+fn request_paths_become_sniffed_chips() {
     let dir = Dir::new();
     let shot = dir.write("My Shots/shot one.png", PNG_HEAD);
     dir.write("clip.mov", b"\x00\x00\x00\x14ftypqt  \x00\x00\x00\x00qt  ");

@@ -133,7 +133,7 @@ TLS, real OpenID Connect token validation, paid calls or account setup.
 
 For the browser-to-native check, build `vis-micro`, run `bin/golden stage`,
 and run `bin/web-test` (also called by `bin/check`). With the stage present it
-runs `node web/e2e-hosted.mjs` and the native-backed rows in `web/REQUIRED`.
+runs `node web/e2e-hosted.mjs` and the native-backed rows in `web/GOLDEN`.
 Set `VIS_BROWSER_REQUIRE_NATIVE=1` to make a missing stage fail the gate.
 Run `node web/e2e-hosted.mjs` directly after staging. To use a different
 private stage, set `VIS_BROWSER_RUNTIME_PACKAGES` to the home that contains

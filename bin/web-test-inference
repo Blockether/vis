@@ -42,12 +42,12 @@ case "$#:${1:-}" in
             set --
             while read -r name mode; do
                 if [ "$mode" = http ]; then set -- "$@" "$name"; fi
-            done < web/REQUIRED-FULL
+            done < web/GOLDEN-FULL
             # Both editions use the same staged manual and browser checks.
             if [ -f "${VIS_WEB_MANUAL_DIR:-target/manual/$(bin/manual-id)}/SOURCE" ]; then
                 while read -r name mode; do
                     if [ "$mode" = manual ]; then set -- "$@" "$name"; fi
-                done < web/REQUIRED
+                done < web/GOLDEN
             elif [ "${VIS_GOLDEN_REQUIRE_DOCS:-0}" = 1 ]; then
                 echo 'Browser manual replay needs the staged manual in target/manual.' >&2
                 exit 1

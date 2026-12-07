@@ -1,5 +1,4 @@
-//! Image, video and audio paths in a request, as Vis
-//! `attachment/scan-image-descriptors` finds them for the queued-row chips.
+//! Image, video and audio paths in a request, found for the queued-row chips.
 //! Only a small head of each file is read.
 
 use serde_json::{Value, json};
@@ -14,7 +13,7 @@ const EXTENSIONS: [&str; 28] = [
     "mov", "mp3", "m4a", "m4b", "wav", "ogg", "oga", "opus", "flac", "aac", "aif", "aiff", "aifc",
     "caf", "amr",
 ];
-/// The head that Vis reads for the sniff.
+/// The head that the sniff reads.
 const SNIFF_BYTES: u64 = 4100;
 
 /// The chips of the media files that `request` names: file name, sniffed
@@ -67,7 +66,7 @@ fn describe(file: &Path) -> Option<Value> {
     }))
 }
 
-/// Vis `path-candidates`: quoted spans first, then the tokens between white
+/// Path candidates: quoted spans first, then the tokens between white
 /// space with backslash escapes. A token with edge punctuation also gives its
 /// trimmed form.
 fn candidates(text: &str) -> Vec<String> {
@@ -118,7 +117,7 @@ fn candidates(text: &str) -> Vec<String> {
     out
 }
 
-/// `\s` of a regular expression in the previous Vis gateway: ASCII white space only.
+/// ASCII white space only, as `\s` matches it.
 fn regex_space(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n' | '\u{b}' | '\u{c}' | '\r')
 }
@@ -179,7 +178,7 @@ fn expand_home(s: String) -> String {
     }
 }
 
-/// Vis `resolve-candidate`: a readable regular file with a media extension.
+/// A readable regular file with a media extension.
 fn resolve(candidate: &str, root: Option<&str>) -> Option<PathBuf> {
     let s = expand_home(strip_file_url(candidate.trim()));
     let ext = Path::new(&s).extension()?.to_str()?.to_ascii_lowercase();
@@ -357,7 +356,7 @@ fn heif(b: &[u8]) -> Option<&'static str> {
     })
 }
 
-/// Vis `detect-image-mime`.
+/// The image media type from the file head.
 fn image(b: &[u8]) -> Option<&'static str> {
     if b.starts_with(b"\xff\xd8\xff") {
         return (b.get(3) != Some(&0xf7)).then_some("image/jpeg");
@@ -377,7 +376,7 @@ fn image(b: &[u8]) -> Option<&'static str> {
     heif(b).or_else(|| svg(b).then_some("image/svg+xml"))
 }
 
-/// Vis `detect-video-mime`.
+/// The video media type from the file head.
 fn video(b: &[u8]) -> Option<&'static str> {
     if b.len() < 12 || !ascii_at(b, 4, "ftyp") {
         return None;
@@ -406,7 +405,7 @@ fn mpeg_frame(b: &[u8]) -> bool {
         && b2 & 0x0c != 0x0c
 }
 
-/// Vis `detect-audio-mime`.
+/// The audio media type from the file head.
 fn audio(b: &[u8]) -> Option<&'static str> {
     let adts = b.first() == Some(&0xff) && b.get(1).is_some_and(|x| x & 0xf6 == 0xf0);
     Some(if b.starts_with(b"ID3") {
@@ -435,7 +434,7 @@ fn audio(b: &[u8]) -> Option<&'static str> {
 }
 
 /// The sniffed media type of a file head: a still image first, then audio,
-/// then video, as in Vis.
+/// then video.
 fn sniff(head: &[u8]) -> Option<&'static str> {
     image(head).or_else(|| audio(head)).or_else(|| video(head))
 }

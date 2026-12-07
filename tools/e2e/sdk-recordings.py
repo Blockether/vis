@@ -13,7 +13,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / "tools/golden"))
-from compat import address  # noqa: E402
+from replay import address  # noqa: E402
 from manual import staged_manual  # noqa: E402
 from harness import isolated_home, ready, stop  # noqa: E402
 import provider  # noqa: E402

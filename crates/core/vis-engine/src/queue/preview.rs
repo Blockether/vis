@@ -59,8 +59,8 @@ pub fn request_previews(request: &str) -> Previews {
     }
 }
 
-/// The byte-free chips of the inline uploads of one turn, as Vis builds them at
-/// submit time: file name, media type, size and size label. Vis does not
+/// The byte-free chips of the inline uploads of one turn, built at
+/// submit time: file name, media type, size and size label. The chips do not
 /// decode the bytes. It takes the size from the base64 length. A repeated file
 /// name is one chip, unless each row names a different image reference.
 ///
@@ -123,8 +123,8 @@ fn image_reference(text: &str) -> bool {
         })
 }
 
-/// Vis `format-bytes` with no separator: `441B`, `1.2KB`, `150KB`, `1.5MB`.
-/// Steps of 1024. One decimal under ten units. A half rounds up, as in the previous Vis gateway.
+/// A byte count with no separator: `441B`, `1.2KB`, `150KB`, `1.5MB`.
+/// Steps of 1024. One decimal under ten units. A half rounds up.
 pub fn format_bytes(n: u64) -> String {
     const KB: u128 = 1 << 10;
     const MB: u128 = 1 << 20;

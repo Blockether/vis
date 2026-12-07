@@ -1,4 +1,4 @@
-//! Automatic session titles, as in the previous Vis gateway.
+//! Automatic session titles.
 //!
 //! A normal model turn first writes a local title: the first sentence of the
 //! request. This title is provisional. When `titling.mode` is `llm` (the
@@ -27,7 +27,7 @@ const MAX_CHARS: usize = 80;
 /// The model call has a hard limit, also when the transport does not stop.
 const DEADLINE_MS: u64 = 45_000;
 const PLACEHOLDERS: [&str; 2] = ["untitled", "untitled session"];
-/// Flat-fee plans first, in their Vis `:title-rank` order.
+/// Flat-fee plans first, in their title rank order.
 const TITLE_PROVIDERS: [&str; 4] = [
     "zai-coding-plan",
     "alibaba-coding-plan",
@@ -93,7 +93,7 @@ pub struct Titler {
 }
 
 /// The titling state of one host: the sessions whose title is a local title
-/// that a model title can replace. As in Vis, it is kept in memory only.
+/// that a model title can replace. It is kept in memory only.
 #[derive(Debug, Default)]
 pub struct Titling {
     provisional: RefCell<HashSet<String>>,
@@ -219,7 +219,7 @@ impl Titling {
 fn title_route(titler: &Titler, settings: &Settings) -> (Option<Route>, bool) {
     let cheapest = |provider: &str| {
         let row = titler.fleet.iter().find(|p| p.id == provider)?;
-        // svar `:optimize [:cost :speed]`: the cheapest model, then the
+        // Cost first, then speed: the cheapest model, then the
         // fastest. A model with no price is last. Ties keep catalog order.
         let key = |m: &vis_providers::catalog::Model| {
             let cost = m.pricing.as_ref().map_or(f64::INFINITY, |p| {
@@ -268,7 +268,7 @@ fn title_route(titler: &Titler, settings: &Settings) -> (Option<Route>, bool) {
     (preferred, true)
 }
 
-/// The one model request of a title, as Vis `request-llm-title!` builds it.
+/// The one model request of a title.
 fn title_call(titler: &Titler, settings: &Settings, sid: &str, source: &str) -> CallRequest {
     let (route, fallback) = title_route(titler, settings);
     let mut features = serde_json::Map::new();
@@ -299,7 +299,7 @@ fn title_call(titler: &Titler, settings: &Settings, sid: &str, source: &str) -> 
                 ),
             ],
             stream: true,
-            // As in Vis (`agent-initiator-headers`): a title is not a request
+            // A title is not a request
             // of the person.
             background: true,
             ..CanonicalRequest::default()
@@ -365,7 +365,7 @@ async fn before_deadline<T>(gw: &Gateway, work: impl Future<Output = T>) -> Opti
 }
 
 /// The `title` field of the JSON object in a model answer. A fence round the
-/// object is allowed. As the svar parser, it also reads the loose object that
+/// object is allowed. It also reads the loose object that
 /// the schema prompt shows: an unquoted key, single quotes or a trailing comma.
 fn json_title(answer: &str) -> Option<String> {
     let start = answer.find('{')?;
@@ -419,7 +419,7 @@ fn loose_string(s: &str, end: impl Fn(char) -> bool) -> Option<(String, &str)> {
     None
 }
 
-/// White space that the previous Vis trim removes: Unicode white space and the
+/// White space that the title trim removes: Unicode white space and the
 /// separator controls.
 fn is_space(c: char) -> bool {
     vis_core::prompt::whitespace(c)
@@ -433,7 +433,7 @@ fn blank(s: &str) -> bool {
     s.chars().all(is_space)
 }
 
-/// `\s` of a regular expression in the previous Vis gateway: ASCII white space only.
+/// ASCII white space only, as `\s` matches it.
 fn regex_space(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n' | '\u{b}' | '\u{c}' | '\r')
 }
@@ -489,7 +489,7 @@ fn decoration(c: char) -> bool {
         )
 }
 
-/// Head-clip to `n` UTF-16 units, as Vis `util/truncate`. A cut never splits
+/// Head-clip to `n` UTF-16 units. A cut never splits
 /// a surrogate pair: it then keeps one unit less.
 fn truncate(s: &str, n: usize) -> &str {
     let mut units = 0_usize;
@@ -502,7 +502,7 @@ fn truncate(s: &str, n: usize) -> &str {
     s
 }
 
-/// Vis `sanitize-auto-title`: the first real line, without a label, quotes or
+/// The first real line, without a label, quotes or
 /// Markdown marks, at most 80 characters.
 pub fn sanitize(s: &str) -> Option<String> {
     let line = strip_code_fence(s)
@@ -562,7 +562,7 @@ fn without_uuids(s: &str) -> String {
     out
 }
 
-/// Vis `fallback-auto-title`: the first seven words.
+/// The fallback title: the first seven words.
 fn first_words(request: &str) -> Option<String> {
     let text = without_uuids(request);
     let mut words = Vec::new();
@@ -591,7 +591,7 @@ fn line_break(c: char) -> bool {
     )
 }
 
-/// Vis `first-sentence-title`: the text up to the first sentence end or line break.
+/// The text up to the first sentence end or line break.
 fn first_sentence(request: &str) -> Option<String> {
     let text = without_uuids(request);
     let text = trim_space(&text);
@@ -752,7 +752,7 @@ fn strip_leading_slash_command(request: &str) -> &str {
     if blank(tail) { request } else { tail }
 }
 
-/// Vis `title-source`: the person's prose without a leading slash command,
+/// The title source: the person's prose without a leading slash command,
 /// `vis-*` attachment fences and image tokens.
 pub fn title_source(request: &str) -> String {
     let text = strip_image_references(&strip_attachment_fences(request));

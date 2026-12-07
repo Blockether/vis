@@ -6,7 +6,7 @@
       "content": [
         {
           "type": "text",
-          "text": ";; -- TURN-SYSTEM-CONTEXT --\nsession[\"turn\"] = 1\nsession[\"utilization\"] = {\"auto_compress_above\": 5529, \"model_input_limit\": 6144, \"latest_measured_input_tokens\": 0}\n\n\n;; -- USER-REQUEST --\nRun the prompt parity turn.\n",
+          "text": ";; -- TURN-SYSTEM-CONTEXT --\nsession[\"turn\"] = 1\nsession[\"utilization\"] = {\"auto_compress_above\": 5529, \"model_input_limit\": 6144, \"latest_measured_input_tokens\": 0}\n\n\n;; -- USER-REQUEST --\nRun the prompt wire turn.\n",
           "cache_control": {
             "type": "ephemeral",
             "ttl": "1h"

@@ -1,4 +1,4 @@
-"""Write the SDK parity fixture for the Swift Shortcuts core.
+"""Write the SDK contract fixture for the Swift Shortcuts core.
 
 From the Vis root, run `uv run --with "$(bin/sdk-source)" python SCRIPT`.
 Use this file as SCRIPT.
@@ -16,7 +16,7 @@ def main():
     root = script.parents[5]
     sdk = Path(subprocess.check_output([root / "bin/sdk-source"], text=True).strip())
     helper = sdk / "tests/shortcuts_sdk_parity.py"
-    target = script.parents[1] / "Tests/VisShortcutsCoreTests/Fixtures/sdk-parity.json"
+    target = script.parents[1] / "Tests/VisShortcutsCoreTests/Fixtures/sdk-contract.json"
     target.write_text(run_path(str(helper))["fixture_json"](), encoding="utf-8")
     print(f"wrote {target}")
 

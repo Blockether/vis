@@ -40,19 +40,17 @@ if [ "${1:-}" = provider ]; then
     shift
     exec python3 tools/golden/provider.py "$@"
 fi
-if [ "${1:-}" = check-required ] && [ ! -e tests/golden ]; then
-    echo "golden check skipped: tests/golden is absent"
-    exit 0
+if [ "${1:-}" = test ]; then
+    if [ ! -e tests/golden ]; then
+        echo "golden replay skipped: tests/golden is absent"
+        exit 0
+    fi
+    # With no gateway path, build the debug micro gateway and the replay tool.
+    if [ "$#" -eq 1 ] || { [ "$2" = --full ] && [ "$#" -eq 2 ]; }; then
+        cargo build -q -j"${VIS_BUILD_JOBS:-2}" -p vis-golden
+        cargo build -q -j"${VIS_BUILD_JOBS:-2}" -p vis-gateway --bin vis-micro
+    fi
+    exec python3 tools/golden/replay.py "$@"
 fi
-if [ "${1:-}" != check-required ] && [ "${1:-}" != report ]; then
-    cargo build -q -j"${VIS_BUILD_JOBS:-2}" -p vis-golden
-fi
-case "${1:-}" in
-    compat|report|check-required)
-        if [ "$1" = compat ] && [ "$#" -eq 1 ]; then
-            cargo build -q -j"${VIS_BUILD_JOBS:-2}" -p vis-gateway --bin vis-micro
-        fi
-        exec python3 tools/golden/compat.py "$@"
-        ;;
-esac
+cargo build -q -j"${VIS_BUILD_JOBS:-2}" -p vis-golden
 exec target/debug/vis-golden "$@"
