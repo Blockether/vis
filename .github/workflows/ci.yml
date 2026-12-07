@@ -8,9 +8,11 @@ on:
     - cron: '21 3 * * *'
 permissions:
   contents: read
+# A run on main always finishes, so full-check can give a result. GitHub keeps
+# only the newest pending run of the group. Other refs cancel the older run.
 concurrency:
   group: ci-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 env:
   CARGO_TERM_COLOR: never
 jobs:
