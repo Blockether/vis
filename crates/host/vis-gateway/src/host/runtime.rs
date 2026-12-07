@@ -674,8 +674,12 @@ impl Installed {
         let mut active = self.active_prompts.borrow_mut();
         active.retain(|_, entry| entry.strong_count() != 0);
         active.insert(facts.session.id.clone(), Rc::downgrade(&live));
+        let lazy = Rc::new(lazy);
+        if lazy.live_turn {
+            lazy.prestart();
+        }
         Ok(Some((
-            Rc::new(lazy),
+            lazy,
             definition,
             source_key,
             language,
@@ -908,6 +912,28 @@ async fn display_with(
 }
 
 impl LazyWorker {
+    /// Start the session worker while the model writes its first reply, so the
+    /// first tool call does not wait for the start. The tool call takes the same
+    /// slot: it waits for a start in progress, and it starts the worker again
+    /// when this start failed or the file grants changed.
+    fn prestart(self: &Rc<Self>) {
+        let lazy = Rc::downgrade(self);
+        crate::server::spawn_local(Box::pin(async move {
+            let Some(lazy) = lazy.upgrade() else { return };
+            let mut slot = lazy.worker.lock().await;
+            if slot.is_some() {
+                return;
+            }
+            let Ok(files) = lazy.files().await else {
+                return;
+            };
+            lazy.live.replace(None);
+            if let Ok(worker) = lazy.start(&files, None).await {
+                *slot = Some((worker, files));
+            }
+        }));
+    }
+
     fn evaluate(
         &self,
         call: Invocation,
