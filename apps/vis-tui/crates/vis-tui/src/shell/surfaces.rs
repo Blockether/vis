@@ -1057,11 +1057,15 @@ impl Runtime {
                 ..
             })) => self.settings_input(*inventory),
             FeatureReply::Settings(Ok(settings::runtime::Reply::Editor(editor))) => {
-                self.settings_editor(*editor);
-                Input {
-                    repaint: true,
-                    ..Input::default()
-                }
+                self.close_settings_login();
+                self.settings_reply_editor(*editor)
+            }
+            FeatureReply::Settings(Ok(settings::runtime::Reply::Done { inventory, editor })) => {
+                self.close_settings_login();
+                let mut input = self.settings_input(*inventory);
+                let shown = self.settings_reply_editor(*editor);
+                input.requests.extend(shown.requests);
+                input
             }
             FeatureReply::RecordedView(sid, pane) => {
                 if let Some(mut pane) = pane {
@@ -1450,6 +1454,7 @@ impl Runtime {
                 ..Input::default()
             },
             FeatureReply::Written(Err(message)) | FeatureReply::Settings(Err(message)) => {
+                self.close_settings_login();
                 self.settings_editor(settings::Editor::Message {
                     title: "Gateway request failed".into(),
                     body: message,

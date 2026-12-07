@@ -1,13 +1,14 @@
 //! Open setting editors in the shared dialog host and submit by row ID.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::{
     dialogs::{
         self, Dialog, DialogResult, DialogsMsg, Item, Modal, Picker, PickerOptions, TextInput,
         TextView,
     },
-    settings::{Editor, Row, SettingsMsg},
+    network::Feature,
+    settings::{self, AuthOp, Editor, Effect, Owner, Role, Route, Row, SettingsMsg},
 };
 
 use super::runtime::{Input, Runtime};
@@ -19,6 +20,49 @@ pub(super) enum Intent {
     Choice(Row),
     Json(Row),
     Secret(Row),
+    Provider(Row, Vec<settings::provider::Verb>),
+    Mcp(Row, Vec<settings::mcp::Verb>),
+    Models(Row, Role),
+    Thinking(Row, String),
+    Confirm(Box<Effect>),
+    Auth {
+        owner: Owner,
+        flow_id: String,
+        redirect: bool,
+    },
+    /// Closing the instructions cancels the sign-in.
+    Login(tokio::sync::watch::Sender<bool>),
+}
+
+/// Commands in their groups. The value of each item is its position in the verb list.
+fn commands<'a>(actions: impl IntoIterator<Item = (&'a str, char, String)>) -> Dialog {
+    let mut items = Vec::new();
+    let mut group = "";
+    for (i, (name, key, label)) in actions.into_iter().enumerate() {
+        if name != group {
+            group = name;
+            items.push(Item {
+                label: name.into(),
+                section: true,
+                ..Item::default()
+            });
+        }
+        items.push(Item {
+            label,
+            hint: Some(key.to_string()),
+            key: Some(key),
+            value: json!(i),
+            ..Item::default()
+        });
+    }
+    Dialog::Picker(Picker::new(
+        items,
+        PickerOptions {
+            selected: 1,
+            content_height: true,
+            ..PickerOptions::default()
+        },
+    ))
 }
 
 fn choose(choices: impl IntoIterator<Item = (String, Value)>, selected: usize) -> Dialog {
@@ -96,13 +140,181 @@ impl Runtime {
                 details(body.lines().map(str::to_owned).collect()),
                 None,
             ),
-            _ => return,
+            Editor::ProviderActions { row, actions } => (
+                row.label.clone(),
+                commands(actions.iter().map(|a| (a.group, a.key, a.label.clone()))),
+                Some(Intent::Provider(
+                    row,
+                    actions.iter().map(|a| a.id).collect(),
+                )),
+            ),
+            Editor::McpActions { row, actions } => (
+                row.label.clone(),
+                commands(actions.iter().map(|a| (a.group, a.key, a.label.to_owned()))),
+                Some(Intent::Mcp(row, actions.iter().map(|a| a.id).collect())),
+            ),
+            Editor::Models {
+                row,
+                role,
+                models,
+                current,
+            } => {
+                let selected = models
+                    .iter()
+                    .position(|m| Some(m) == current.as_ref())
+                    .unwrap_or_default();
+                let title = format!(
+                    "{} {} model",
+                    row.label,
+                    if role == Role::Primary {
+                        "default"
+                    } else {
+                        "fallback"
+                    }
+                );
+                (
+                    title,
+                    choose(
+                        models.into_iter().map(|m| {
+                            let label = if Some(&m) == current.as_ref() {
+                                format!("{m} (current)")
+                            } else {
+                                m.clone()
+                            };
+                            (label, Value::String(m))
+                        }),
+                        selected,
+                    ),
+                    Some(Intent::Models(row, role)),
+                )
+            }
+            Editor::Thinking {
+                row,
+                setting,
+                choices,
+                current,
+            } => {
+                let selected = choices
+                    .iter()
+                    .position(|c| Some(c) == current.as_ref())
+                    .unwrap_or_default();
+                let items = choices
+                    .into_iter()
+                    .map(|c| {
+                        let label = if Some(&c) == current.as_ref() {
+                            format!("{c} (current)")
+                        } else {
+                            c.clone()
+                        };
+                        (label, Value::String(c))
+                    })
+                    .chain([("Use the built-in default".to_owned(), Value::Null)]);
+                (
+                    format!("{} thinking level", row.label),
+                    choose(items, selected),
+                    Some(Intent::Thinking(row, setting)),
+                )
+            }
+            Editor::Confirm {
+                title,
+                body,
+                yes,
+                no,
+                effect,
+            } => {
+                let mut picker = Picker::new(
+                    vec![
+                        Item {
+                            label: yes,
+                            description: Some(body),
+                            value: json!(true),
+                            ..Item::default()
+                        },
+                        Item {
+                            label: no,
+                            value: json!(false),
+                            ..Item::default()
+                        },
+                    ],
+                    PickerOptions {
+                        selected: 1,
+                        content_height: true,
+                        ..PickerOptions::default()
+                    },
+                );
+                picker.options.enter_label = Some("choose".into());
+                (title, Dialog::Picker(picker), Some(Intent::Confirm(effect)))
+            }
+            Editor::AuthInput {
+                owner,
+                flow_id,
+                redirect,
+                hint,
+            } => {
+                let label = if redirect { "Redirect URL" } else { "API key" };
+                let mut field = TextInput::new(label, String::new());
+                field.mask = (!redirect).then_some('•');
+                let title = if hint.is_empty() {
+                    label.to_owned()
+                } else {
+                    hint
+                };
+                (
+                    title,
+                    Dialog::Input(field),
+                    Some(Intent::Auth {
+                        owner,
+                        flow_id,
+                        redirect,
+                    }),
+                )
+            }
+            Editor::Login { .. } | Editor::Provider { .. } | Editor::Action { .. } => return,
         };
         self.settings_edit = intent;
         dialogs::update(
             &mut self.dialogs,
             DialogsMsg::Open(Modal::new(ID, title, dialog)),
         );
+    }
+
+    /// Open an editor that a gateway reply asked for. A sign-in also starts its wait.
+    pub(super) fn settings_reply_editor(&mut self, editor: Editor) -> Input {
+        let mut input = Input {
+            repaint: true,
+            ..Input::default()
+        };
+        if let Editor::Login { owner, title, flow } = editor {
+            let notice = settings::oauth::Flow::new(flow.clone())
+                .map(|f| f.notice(None))
+                .unwrap_or_default();
+            let (cancel, wait) = tokio::sync::watch::channel(false);
+            self.settings_edit = Some(Intent::Login(cancel));
+            dialogs::update(
+                &mut self.dialogs,
+                DialogsMsg::Open(Modal::new(ID, title, details(notice))),
+            );
+            input.requests.push(Feature::SettingsLogin {
+                target: self.settings.target.clone(),
+                session: self.settings.session.clone(),
+                owner,
+                flow,
+                cancel: wait,
+            });
+        } else {
+            self.settings_editor(editor);
+        }
+        input
+    }
+
+    /// Close a sign-in notice that is still open. Its result replaces it.
+    pub(super) fn close_settings_login(&mut self) {
+        if matches!(self.settings_edit, Some(Intent::Login(_)))
+            && self.dialogs.top().is_some_and(|m| m.id == ID)
+        {
+            self.settings_edit = None;
+            dialogs::update(&mut self.dialogs, DialogsMsg::Close(DialogResult::Closed));
+        }
     }
 
     pub(super) fn finish_settings_editor(&mut self, result: DialogResult) -> Input {
@@ -143,6 +355,86 @@ impl Runtime {
             }
             (Some(Intent::Secret(row)), DialogResult::Item(item)) if item.value == "inherit" => {
                 SettingsMsg::Inherit { row: Box::new(row) }
+            }
+            (Some(Intent::Provider(row, verbs)), DialogResult::Item(item)) => {
+                let Some(&verb) = item.value.as_u64().and_then(|i| verbs.get(i as usize)) else {
+                    return Input::default();
+                };
+                SettingsMsg::ProviderVerb {
+                    row: Box::new(row),
+                    verb,
+                }
+            }
+            (Some(Intent::Mcp(row, verbs)), DialogResult::Item(item)) => {
+                let Some(&verb) = item.value.as_u64().and_then(|i| verbs.get(i as usize)) else {
+                    return Input::default();
+                };
+                SettingsMsg::McpVerb {
+                    row: Box::new(row),
+                    verb,
+                }
+            }
+            (Some(Intent::Models(row, role)), DialogResult::Item(item)) => {
+                let Some(model) = item.value.as_str().map(str::to_owned) else {
+                    return Input::default();
+                };
+                SettingsMsg::Route {
+                    row: Box::new(row),
+                    route: if role == Role::Primary {
+                        Route::Primary(model)
+                    } else {
+                        Route::Fallback(Some(model))
+                    },
+                }
+            }
+            (Some(Intent::Thinking(row, setting)), DialogResult::Item(item)) => {
+                SettingsMsg::Route {
+                    row: Box::new(row),
+                    route: Route::Thinking {
+                        setting,
+                        value: item.value.as_str().map(str::to_owned),
+                    },
+                }
+            }
+            (Some(Intent::Confirm(effect)), DialogResult::Item(item)) if item.value == true => {
+                SettingsMsg::Run(effect)
+            }
+            (
+                Some(Intent::Auth {
+                    owner,
+                    flow_id,
+                    redirect,
+                }),
+                result,
+            ) => {
+                let target = self.settings.target.clone();
+                let text = match result {
+                    DialogResult::Text(text) if !text.trim().is_empty() => text.trim().to_owned(),
+                    // Tell the gateway to forget a sign-in that the user left.
+                    _ => {
+                        return Input {
+                            requests: vec![Feature::Settings(
+                                Effect::Auth {
+                                    target,
+                                    owner,
+                                    op: AuthOp::Cancel { flow_id },
+                                },
+                                self.settings.session.clone(),
+                            )],
+                            ..Input::default()
+                        };
+                    }
+                };
+                let op = if redirect {
+                    AuthOp::Redirect { flow_id, url: text }
+                } else {
+                    AuthOp::Key { flow_id, key: text }
+                };
+                SettingsMsg::Run(Box::new(Effect::Auth { target, owner, op }))
+            }
+            (Some(Intent::Login(cancel)), _) => {
+                let _ = cancel.send(true);
+                return Input::default();
             }
             _ => return Input::default(),
         };

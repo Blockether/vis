@@ -529,48 +529,43 @@ fn queue_controls_use_only_markable_gateway_rows() {
             style.zebra_bg(style.zebra_bg(style.color("terminal-bg"))),
         )
     };
-    let row_icon = |h: &queue::Hit| {
-        matches!(
-            h.action,
-            queue::Control::EditRow { .. } | queue::Control::Remove { .. }
-        )
-    };
-    let all = draw(&mut buf, &rows);
-    // Each gateway row has its edit and remove icons. The unsent row has none.
-    assert_eq!(all.iter().filter(|h| row_icon(h)).count(), 6);
-    let hits: Vec<_> = all.into_iter().filter(|h| !row_icon(h)).collect();
-    assert_eq!(hits.len(), 4);
-    assert_eq!(
+    let sends = |hits: &[queue::Hit]| {
         hits.iter()
-            .filter(|h| matches!(h.action, queue::Control::Send { .. }))
-            .map(|h| h.bounds.right())
-            .collect::<Vec<_>>(),
-        [128, 128]
-    );
+            .filter_map(|h| match &h.action {
+                queue::Control::Send {
+                    turn_id, deliver, ..
+                } => Some((h.bounds.x, turn_id.clone(), *deliver)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let hits = draw(&mut buf, &rows);
+    // The row number is the send-now key and button. A command row and an unsent row
+    // have none. The marked row sends back with its "next ▸" mark.
     assert_eq!(
-        hits[2].action,
-        queue::Control::Send {
-            session_id: "s1".to_owned(),
-            turn_id: "t1".to_owned(),
-            deliver: queue::Delivery::NextIteration
-        }
+        sends(&hits),
+        [
+            (3, "t1".to_owned(), queue::Delivery::NextIteration),
+            (3, "t3".to_owned(), queue::Delivery::TurnEnd),
+        ]
     );
-    assert_eq!(
-        hits[3].action,
-        queue::Control::Send {
-            session_id: "s1".to_owned(),
-            turn_id: "t3".to_owned(),
-            deliver: queue::Delivery::TurnEnd
-        }
+    // An unfocused queue has no per-row edit or remove control.
+    assert!(!hits.iter().any(|h| matches!(
+        h.action,
+        queue::Control::EditRow { .. } | queue::Control::Remove { .. }
+    )));
+    assert!(
+        hits.iter()
+            .any(|h| matches!(h.action, queue::Control::SendAll { .. }))
     );
     rows[0].deliver = queue::Delivery::NextIteration;
-    assert_eq!(
-        draw(&mut buf, &rows)
+    let hits = draw(&mut buf, &rows);
+    assert!(
+        !hits
             .iter()
-            .filter(|h| !row_icon(h))
-            .count(),
-        3
+            .any(|h| matches!(h.action, queue::Control::SendAll { .. }))
     );
+    assert_eq!(sends(&hits).len(), 2);
     assert_eq!(
         queue::preview(&queue::Row {
             text: "/tmp/drop.png\nLOOK AT THIS".to_owned(),
@@ -800,21 +795,21 @@ fn a_short_queue_tray_keeps_the_focused_row_and_counts_the_rest() {
             .collect::<Vec<_>>()
             .join("\n")
     };
-    let short = paint(8, None);
+    let short = paint(7, None);
     assert!(
         short.contains("row 3") && !short.contains("row 4"),
         "{short}"
     );
     assert!(short.contains("… 3 more queued"), "{short}");
-    assert!(short.contains('└'), "{short}");
+    assert!(short.contains('╰'), "{short}");
     let last = queue::Focus {
         index: 5,
         ..Default::default()
     };
-    let focused = paint(8, Some(&last));
+    let focused = paint(7, Some(&last));
     assert!(focused.contains("row 6"), "{focused}");
     let tiny = paint(2, None);
-    assert!(tiny.contains("QUEUED · 6"), "{tiny}");
+    assert!(tiny.contains("Queued · 6"), "{tiny}");
 }
 
 fn tray_text(tray: queue::Tray<'_>, cols: u16) -> (String, Vec<queue::Hit>) {
@@ -894,25 +889,64 @@ fn a_paused_queue_with_no_rows_still_offers_continue() {
     );
 }
 
-// Companion has a pencil and a trash button on each row. The TUI rows had no mouse
-// control for edit or remove.
+// User report: the queue tray had a big Send button on every row, an empty
+// "next iter" column, and bars that did not line up. Send, edit and remove now show
+// only on the focused row. A click on a row focuses it, so a mouse can reach them.
 #[test]
-fn each_queued_row_has_edit_and_remove_controls() {
-    let rows = [queue::Row {
-        text: "check the logs".into(),
-        turn_id: Some("t1".into()),
-        ..Default::default()
-    }];
-    let (text, hits) = tray_text(
-        queue::Tray {
-            rows: &rows,
-            session_id: "s1",
-            running: true,
+fn only_the_focused_row_shows_send_edit_and_remove() {
+    let rows = [
+        queue::Row {
+            text: "check the logs".into(),
+            turn_id: Some("t1".into()),
             ..Default::default()
         },
-        100,
+        queue::Row {
+            text: "then the README".into(),
+            turn_id: Some("t2".into()),
+            deliver: queue::Delivery::NextIteration,
+            ..Default::default()
+        },
+    ];
+    let tray = |focus| queue::Tray {
+        rows: &rows,
+        session_id: "s1",
+        running: true,
+        focus,
+        ..Default::default()
+    };
+    let (text, hits) = tray_text(tray(None), 100);
+    assert!(
+        !text.contains('✎') && !text.contains("Send") && !text.contains("next iter"),
+        "{text}"
     );
-    assert!(text.contains('✎') && text.contains('✕'), "{text}");
+    // The words of all rows start in one column, after the widest number or mark.
+    assert!(text.contains("1       check the logs"), "{text}");
+    assert!(text.contains("next ▸  then the README"), "{text}");
+    assert!(text.contains("C-x q <n> send now"), "{text}");
+    let focus_row = hits
+        .iter()
+        .find(|h| matches!(h.action, queue::Control::Focus { index: 0, .. }))
+        .expect("a click on the row focuses it");
+    assert!(focus_row.bounds.x > 3);
+    // Every frame line has its right edge in one column.
+    let edges: Vec<_> = text
+        .lines()
+        .filter(|l| l.trim().len() > 1)
+        .map(|l| l.chars().count() - l.chars().rev().position(|c| c != ' ').unwrap())
+        .collect();
+    assert!(edges.windows(2).all(|w| w[0] == w[1]), "{edges:?}\n{text}");
+    let focus = queue::Focus::default();
+    let (text, hits) = tray_text(tray(Some(&focus)), 100);
+    let line = text.lines().find(|l| l.contains("check the logs")).unwrap();
+    assert!(
+        line.contains(" Send ") && line.contains('✎') && line.contains('✕'),
+        "{line}"
+    );
+    let other = text
+        .lines()
+        .find(|l| l.contains("then the README"))
+        .unwrap();
+    assert!(!other.contains('✎'), "{other}");
     let edit = hits
         .iter()
         .find(|h| matches!(&h.action, queue::Control::EditRow { key, .. } if key == "t1"))
@@ -923,6 +957,4 @@ fn each_queued_row_has_edit_and_remove_controls() {
         .expect("remove control");
     assert_eq!(edit.bounds.y, remove.bounds.y);
     assert!(edit.bounds.x < remove.bounds.x);
-    let line = text.lines().nth(usize::from(edit.bounds.y)).unwrap();
-    assert!(line.contains("check the logs"), "{line}");
 }

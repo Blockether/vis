@@ -98,6 +98,13 @@ pub(crate) fn register_queue(hits: &mut HitMap, bounds: Rect, session: &str, con
             },
             None,
         ),
+        Control::Focus { session_id, index } => (
+            Action::QueueFocus {
+                session: session_id,
+                index,
+            },
+            None,
+        ),
         Control::EditRow { session_id, key } => (
             Action::QueueEditRow {
                 session: session_id,

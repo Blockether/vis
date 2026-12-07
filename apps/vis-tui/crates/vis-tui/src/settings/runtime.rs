@@ -1,12 +1,16 @@
 //! I/O for settings effects. The App runs this outside the reducer and paint loop.
 
-use super::{Editor, Effect, SettingsMsg, Target, config, extensions, provider};
-use serde_json::Value;
+use super::{
+    AuthOp, Editor, Effect, McpOp, Owner, ProviderOp, Route, SettingsMsg, Target, config,
+    extensions, oauth, provider,
+};
+use serde_json::{Value, json};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::sync::watch;
 use vis_tui_wire::{
     Client, Error,
-    settings::{ProviderRead, Scope, SettingWrite},
+    settings::{AuthOwner, AuthStep, McpChange, ProviderChange, ProviderRead, Scope, SettingWrite},
 };
 
 pub enum Reply {
@@ -19,7 +23,48 @@ pub enum Reply {
         theme: Option<String>,
     },
     Editor(Box<Editor>),
+    /// A command finished: reload the list, then show the result.
+    Done {
+        inventory: Box<SettingsMsg>,
+        editor: Box<Editor>,
+    },
     Close,
+}
+
+fn message(title: impl Into<String>, body: impl Into<String>) -> Box<Editor> {
+    Box::new(Editor::Message {
+        title: title.into(),
+        body: body.into(),
+    })
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+fn auth_owner(owner: &Owner) -> AuthOwner<'_> {
+    match owner {
+        Owner::Provider(id) => AuthOwner::Provider(id),
+        Owner::Mcp { name, target } => AuthOwner::Mcp(name, scope(target)),
+    }
+}
+
+fn owner_label(owner: &Owner) -> &str {
+    match owner {
+        Owner::Provider(id) | Owner::Mcp { name: id, .. } => id,
+    }
+}
+
+/// The text of a gateway answer that is not `ok`.
+fn refusal(answer: &Value) -> String {
+    answer["message"]
+        .as_str()
+        .or_else(|| answer["error"]["message"].as_str())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("Authorization failed.")
+        .to_owned()
 }
 
 /// Save the local preference or apply the gateway-owned option, then reload its catalog.
@@ -100,9 +145,7 @@ pub async fn run(
                 let read = |kind| client.provider_info(&row.id, session.as_deref(), kind);
                 let (status, limits) =
                     tokio::join!(read(ProviderRead::Status), read(ProviderRead::Limits));
-                let now = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .map_or(0, |d| d.as_millis() as u64);
+                let now = now_ms();
                 let lines = provider::report(
                     &row.data,
                     status.map_err(|e| e.to_string()),
@@ -116,7 +159,230 @@ pub async fn run(
             }
             editor => Ok(Reply::Editor(Box::new(editor))),
         },
+        Effect::Provider { target, id, op } => {
+            provider_op(client, home, target, session, &id, op).await
+        }
+        Effect::Mcp { target, name, op } => {
+            let change = match op {
+                McpOp::Start => McpChange::Start,
+                McpOp::Kill => McpChange::Kill,
+                McpOp::Enable(on) => McpChange::Enable(on),
+                McpOp::Remove => McpChange::Delete,
+            };
+            client.change_mcp(scope(&target), &name, change).await?;
+            Ok(load(client, target, session).await)
+        }
+        Effect::Auth { target, owner, op } => auth(client, target, session, owner, op).await,
         Effect::Close => Ok(Reply::Close),
+    }
+}
+
+async fn provider_op(
+    client: &Client,
+    home: &Path,
+    target: Target,
+    session: Option<String>,
+    id: &str,
+    op: ProviderOp,
+) -> Result<Reply, Error> {
+    match op {
+        ProviderOp::Route(route) => {
+            let value;
+            let change = match &route {
+                Route::Primary(model) => ProviderChange::Primary {
+                    provider: id,
+                    model,
+                },
+                Route::Fallback(Some(model)) => ProviderChange::Fallback(Some((id, model))),
+                Route::Fallback(None) => ProviderChange::Fallback(None),
+                Route::Thinking { setting, value: v } => {
+                    value = v.as_deref().map_or(Value::Null, |v| json!(v));
+                    ProviderChange::Thinking {
+                        provider: id,
+                        setting,
+                        value: &value,
+                    }
+                }
+            };
+            client.change_router(change).await?;
+            Ok(load(client, target, session).await)
+        }
+        ProviderOp::Remove => {
+            client.provider_remove(id).await?;
+            Ok(load(client, target, session).await)
+        }
+        ProviderOp::CheckReset => {
+            let report = client
+                .provider_info(id, session.as_deref(), ProviderRead::Limits)
+                .await?;
+            let credits = &report["dynamic"]["reset_credits"];
+            let account = credits["account_id"].as_str().unwrap_or_default();
+            let gateway = client.target().base_url();
+            let pending =
+                !account.is_empty() && provider::pending_reset(home, gateway, id, account);
+            let available = credits["available_count"].as_u64().unwrap_or(0);
+            if account.is_empty() || !(pending || (credits["status"] == "ok" && available > 0)) {
+                return Ok(Reply::Editor(message(
+                    "Limit resets",
+                    if account.is_empty() {
+                        "The provider did not report an account with resets.".to_owned()
+                    } else {
+                        format!("{available} resets available. No reset was used.")
+                    },
+                )));
+            }
+            Ok(Reply::Editor(Box::new(Editor::Confirm {
+                title: format!(
+                    "{} limits? Account: {account}",
+                    if pending {
+                        "Retry the reset of"
+                    } else {
+                        "Reset"
+                    }
+                ),
+                body: if pending {
+                    "This sends the same request again. It does not use a second reset.".into()
+                } else {
+                    "This uses 1 reset for all devices and sessions. You cannot undo it.".into()
+                },
+                yes: if pending {
+                    "Retry same request"
+                } else {
+                    "Use 1 reset"
+                }
+                .into(),
+                no: "Cancel".into(),
+                effect: Box::new(Effect::Provider {
+                    target,
+                    id: id.into(),
+                    op: ProviderOp::Reset {
+                        account: account.into(),
+                    },
+                }),
+            })))
+        }
+        ProviderOp::Reset { account } => {
+            let result = consume_reset(client, home, id, &account).await?;
+            Ok(Reply::Done {
+                inventory: Box::new(load_inventory(client, target, session).await),
+                editor: message(
+                    provider::reset_title(&result).unwrap_or("Limits reset"),
+                    "The provider limits were read again.",
+                ),
+            })
+        }
+    }
+}
+
+async fn auth(
+    client: &Client,
+    target: Target,
+    session: Option<String>,
+    owner: Owner,
+    op: AuthOp,
+) -> Result<Reply, Error> {
+    let who = auth_owner(&owner);
+    let label = owner_label(&owner).to_owned();
+    let step = match &op {
+        AuthOp::Start => AuthStep::Start {
+            session: session.as_deref(),
+        },
+        AuthOp::Logout => AuthStep::Logout {
+            session: session.as_deref(),
+        },
+        AuthOp::Key { flow_id, key } => AuthStep::ApiKey { flow_id, key },
+        AuthOp::Redirect { flow_id, url } => AuthStep::Redirect { flow_id, url },
+        AuthOp::Cancel { flow_id } => AuthStep::Cancel { flow_id },
+    };
+    let answer = client.settings_auth(who, step).await?;
+    match op {
+        AuthOp::Cancel { .. } => Ok(load(client, target, session).await),
+        AuthOp::Logout => Ok(Reply::Done {
+            inventory: Box::new(load_inventory(client, target, session).await),
+            editor: message(label, "Signed out."),
+        }),
+        AuthOp::Key { .. } | AuthOp::Redirect { .. } => {
+            if answer["status"] != "ok" {
+                return Ok(Reply::Editor(message(label, refusal(&answer))));
+            }
+            Ok(Reply::Done {
+                inventory: Box::new(load_inventory(client, target, session).await),
+                editor: message(label, "Signed in."),
+            })
+        }
+        AuthOp::Start => {
+            let Some(flow) = oauth::Flow::new(answer.clone()) else {
+                return Ok(Reply::Editor(message(
+                    label,
+                    "The gateway did not start a sign-in.",
+                )));
+            };
+            let flow_id = flow.id().to_owned();
+            if matches!(flow.kind, oauth::FlowKind::ApiKey) {
+                let hint = super::presets::list(&answer, "instructions")
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                return Ok(Reply::Editor(Box::new(Editor::AuthInput {
+                    owner,
+                    flow_id,
+                    redirect: false,
+                    hint,
+                })));
+            }
+            if flow.needs_manual_redirect() {
+                let url = flow.url().unwrap_or_default();
+                return Ok(Reply::Editor(Box::new(Editor::AuthInput {
+                    owner,
+                    flow_id,
+                    redirect: true,
+                    hint: format!("Open {url}, sign in, then paste the last URL here."),
+                })));
+            }
+            Ok(Reply::Editor(Box::new(Editor::Login {
+                owner,
+                title: format!("Sign in to {label}"),
+                flow: answer,
+            })))
+        }
+    }
+}
+
+/// Wait for a browser or device sign-in. The shell owns `open` and the cancel sender.
+pub async fn login(
+    client: &Client,
+    target: Target,
+    session: Option<String>,
+    owner: Owner,
+    flow: Value,
+    cancel: watch::Receiver<bool>,
+    open: impl FnOnce(&str) -> std::io::Result<()>,
+) -> Result<Reply, Error> {
+    let label = owner_label(&owner).to_owned();
+    let Some(flow) = oauth::Flow::new(flow) else {
+        return Ok(Reply::Editor(message(
+            label,
+            "The gateway did not start a sign-in.",
+        )));
+    };
+    let answer = oauth::Login {
+        client,
+        owner: auth_owner(&owner),
+        flow: &flow,
+        now_ms: now_ms(),
+        cancel,
+    }
+    .run(open, |_| ())
+    .await?;
+    match answer {
+        // Escape closed the instructions. Read the list again in case the sign-in finished.
+        None => Ok(load(client, target, session).await),
+        Some(answer) if answer["status"] == "ok" => Ok(Reply::Done {
+            inventory: Box::new(load_inventory(client, target, session).await),
+            editor: message(label, "Signed in."),
+        }),
+        Some(answer) => Ok(Reply::Editor(message(label, refusal(&answer)))),
     }
 }
 

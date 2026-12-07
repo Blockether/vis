@@ -1220,10 +1220,6 @@ impl Runtime {
                         );
                     } else {
                         self.fold_labels = Some(labels);
-                        self.global_info_notice(
-                            "Jump to fold: press a highlighted letter · Esc / C-g to cancel",
-                            4000,
-                        );
                     }
                 }
                 None
@@ -1325,6 +1321,9 @@ impl Runtime {
             }
             Action::QueueResume { session } => {
                 return super::queue::action(&session, crate::state::QueueMsg::Resume);
+            }
+            Action::QueueFocus { session, index } => {
+                return super::queue::action(&session, crate::state::QueueMsg::FocusAt(index));
             }
             Action::QueueEditRow { session, key } => {
                 return super::queue::action(&session, crate::state::QueueMsg::EditRow(key));

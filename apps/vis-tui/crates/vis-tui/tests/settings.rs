@@ -479,3 +479,231 @@ fn settings_say_loading_until_the_catalog_arrives() {
     );
     assert!(!paint(&state).contains("Loading settings…"));
 }
+
+fn fleet_settings() -> SettingsState {
+    let mut state = SettingsState::default();
+    let target = Target::default();
+    update(
+        &mut state,
+        SettingsMsg::Open {
+            target: target.clone(),
+            session: None,
+            focus: None,
+        },
+    );
+    update(
+        &mut state,
+        SettingsMsg::Resize {
+            width: 90,
+            height: 40,
+            indent: 2,
+        },
+    );
+    let ok = json!({"is_authenticated":true,"auth_state":"verified"});
+    update(
+        &mut state,
+        SettingsMsg::Loaded {
+            target,
+            session: None,
+            catalog: json!({"groups":[]}),
+            router: Some(Ok(json!({
+            "default_provider":"openai-codex","default_model":"gpt-5",
+            "fallback_provider":"zai","fallback_model":"glm-4.6",
+            "providers":[
+                {"id":"openai-codex","label":"OpenAI Codex","auth_kind":"oauth","is_managed":false,
+                 "models":["gpt-5","gpt-5-mini"],"status":ok,
+                 "limits":{"dynamic":{"reset_credits":{"available_count":2}}}},
+                {"id":"zai","label":"Zhipu","auth_kind":"api-key","models":["glm-4.6"],"status":ok}
+            ]}))),
+            mcp: Ok(
+                json!({"servers":[{"name":"docs","transport":"streamable_http",
+                "url":"https://mcp.test/","enabled":true,"is_managed":true,"is_connected":true,"tools":3}]}),
+            ),
+            agent: None,
+        },
+    );
+    state
+}
+
+fn enter_on(state: &mut SettingsState, label: &str) -> Editor {
+    for c in label.chars() {
+        update(state, SettingsMsg::Search(c));
+    }
+    for _ in 0..8 {
+        if state.selected().is_some_and(|r| r.label == label) {
+            break;
+        }
+        update(state, SettingsMsg::Down);
+    }
+    let [Effect::OpenEditor(editor)] = &update(state, SettingsMsg::Enter)[..] else {
+        panic!("Enter on {label} opened no editor")
+    };
+    *editor.clone()
+}
+
+fn row_of(state: &SettingsState, id: &str) -> Box<settings::Row> {
+    Box::new(state.rows.iter().find(|r| r.id == id).unwrap().clone())
+}
+
+// User report: Enter on a provider showed only its status and limits. Users expect
+// the provider commands there.
+#[test]
+fn enter_on_a_provider_offers_its_commands_and_each_command_reaches_the_gateway() {
+    use settings::{ProviderOp, Role, Route, provider::Verb};
+    let mut state = fleet_settings();
+    let Editor::ProviderActions { actions, .. } = enter_on(&mut state, "OpenAI Codex") else {
+        panic!("No provider commands")
+    };
+    let keys: String = actions.iter().map(|a| a.key).collect();
+    assert_eq!(
+        keys, "dtasrx",
+        "the default provider cannot be its own fallback"
+    );
+    assert!(
+        actions
+            .iter()
+            .any(|a| a.label == "Reset limits... (2 available)")
+    );
+
+    let codex = row_of(&state, "openai-codex");
+    let [Effect::OpenEditor(models)] = &update(
+        &mut state,
+        SettingsMsg::ProviderVerb {
+            row: codex.clone(),
+            verb: Verb::Default,
+        },
+    )[..] else {
+        panic!("Set as Default asks for no model")
+    };
+    let Editor::Models {
+        role,
+        models,
+        current,
+        ..
+    } = models.as_ref()
+    else {
+        panic!("No model picker")
+    };
+    assert_eq!(*role, Role::Primary);
+    assert_eq!(models, &["gpt-5", "gpt-5-mini"]);
+    assert_eq!(current.as_deref(), Some("gpt-5"));
+    assert!(matches!(
+        &update(&mut state, SettingsMsg::Route { row: codex.clone(), route: Route::Primary("gpt-5-mini".into()) })[..],
+        [Effect::Provider { id, op: ProviderOp::Route(Route::Primary(m)), .. }] if id == "openai-codex" && m == "gpt-5-mini"
+    ));
+
+    // Remove asks first. Only the confirmed answer sends the removal.
+    let [Effect::OpenEditor(confirm)] = &update(
+        &mut state,
+        SettingsMsg::ProviderVerb {
+            row: codex.clone(),
+            verb: Verb::Remove,
+        },
+    )[..] else {
+        panic!("Remove did not ask")
+    };
+    let Editor::Confirm { effect, .. } = confirm.as_ref() else {
+        panic!("No confirmation")
+    };
+    assert!(matches!(
+        &update(&mut state, SettingsMsg::Run(effect.clone()))[..],
+        [Effect::Provider { id, op: ProviderOp::Remove, .. }] if id == "openai-codex"
+    ));
+    assert!(matches!(
+        &update(
+            &mut state,
+            SettingsMsg::ProviderVerb {
+                row: codex.clone(),
+                verb: Verb::ResetLimits
+            }
+        )[..],
+        [Effect::Provider {
+            op: ProviderOp::CheckReset,
+            ..
+        }]
+    ));
+    assert!(matches!(
+        &update(&mut state, SettingsMsg::ProviderVerb { row: codex, verb: Verb::Authenticate })[..],
+        [Effect::Auth { owner: settings::Owner::Provider(id), op: settings::AuthOp::Start, .. }] if id == "openai-codex"
+    ));
+
+    let zai = row_of(&state, "zai");
+    let [Effect::OpenEditor(models)] = &update(
+        &mut state,
+        SettingsMsg::ProviderVerb {
+            row: zai.clone(),
+            verb: Verb::Fallback,
+        },
+    )[..] else {
+        panic!("Set as Fallback asks for no model")
+    };
+    assert!(
+        matches!(models.as_ref(), Editor::Models { role: Role::Fallback, current: Some(m), .. } if m == "glm-4.6")
+    );
+    assert!(matches!(
+        &update(
+            &mut state,
+            SettingsMsg::ProviderVerb {
+                row: zai,
+                verb: Verb::ClearFallback
+            }
+        )[..],
+        [Effect::Provider {
+            op: ProviderOp::Route(Route::Fallback(None)),
+            ..
+        }]
+    ));
+}
+
+// User report: Enter on an MCP server in Settings did nothing.
+#[test]
+fn enter_on_an_mcp_server_offers_its_commands() {
+    use settings::{McpOp, mcp::Verb};
+    let mut state = fleet_settings();
+    let Editor::McpActions { actions, .. } = enter_on(&mut state, "docs") else {
+        panic!("No MCP commands")
+    };
+    let keys: String = actions.iter().map(|a| a.key).collect();
+    assert_eq!(keys, "kdxav");
+    let docs = row_of(&state, "docs");
+    assert!(matches!(
+        &update(&mut state, SettingsMsg::McpVerb { row: docs.clone(), verb: Verb::Disable })[..],
+        [Effect::Mcp { name, op: McpOp::Enable(false), .. }] if name == "docs"
+    ));
+    let [Effect::OpenEditor(details)] = &update(
+        &mut state,
+        SettingsMsg::McpVerb {
+            row: docs,
+            verb: Verb::Details,
+        },
+    )[..] else {
+        panic!("No details")
+    };
+    assert!(
+        matches!(details.as_ref(), Editor::Message { body, .. } if body.contains("URL: https://mcp.test/"))
+    );
+}
+
+// Lab report: the Rust gateway tags the provider rows and sends no top-level routes.
+// Settings showed the first provider as the default after another one was chosen.
+#[test]
+fn provider_rows_follow_the_route_tags_of_the_gateway() {
+    let fleet = json!({"providers":[
+        {"id":"golden","models":["golden-chat"],"is_default":false,"is_fallback":true,"fallback_model":"golden-chat"},
+        {"id":"spare","models":["golden-chat","spare-small"],"is_default":true,"default_model":"spare-small"}
+    ]});
+    let rows = settings::provider::rows(&fleet);
+    assert!(
+        rows[0].description.starts_with("fallback → golden-chat"),
+        "{}",
+        rows[0].description
+    );
+    assert!(!rows[0].description.contains("default"));
+    assert!(
+        rows[1].description.starts_with("default → spare-small"),
+        "{}",
+        rows[1].description
+    );
+    assert_eq!(rows[1].data["is_default"], true);
+    assert_eq!(rows[0].data["is_fallback"], true);
+}

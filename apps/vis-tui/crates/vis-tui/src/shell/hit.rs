@@ -45,6 +45,10 @@ pub enum Action {
         session: String,
         key: String,
     },
+    QueueFocus {
+        session: String,
+        index: usize,
+    },
     QueueRemove {
         session: String,
         key: String,
