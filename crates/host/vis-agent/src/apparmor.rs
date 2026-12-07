@@ -137,6 +137,8 @@ fn ask(question: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    // The profile is for Linux paths.
+    #[cfg(unix)]
     #[test]
     fn the_profile_names_every_bundle_of_this_home() {
         let layout = Layout::at("/home/ann/.vis".into());

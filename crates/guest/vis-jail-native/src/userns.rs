@@ -156,34 +156,8 @@ mod linux {
             return Err(std::io::Error::last_os_error().to_string());
         }
         if pid == 0 {
-            // SAFETY: async-signal-safe calls on buffers made before fork.
-            unsafe {
-                if libc::unshare(libc::CLONE_NEWUSER | libc::CLONE_NEWNS) != 0 {
-                    libc::_exit(1);
-                }
-                let deny = b"deny";
-                let fd = libc::open(setgroups.as_ptr(), libc::O_WRONLY);
-                if fd >= 0 {
-                    libc::write(fd, deny.as_ptr().cast(), deny.len());
-                    libc::close(fd);
-                }
-                let fd = libc::open(uid_map.as_ptr(), libc::O_WRONLY);
-                if fd < 0 || libc::write(fd, map.as_ptr().cast(), map.len()) < 0 {
-                    libc::_exit(2);
-                }
-                libc::close(fd);
-                if libc::mount(
-                    std::ptr::null(),
-                    root.as_ptr(),
-                    std::ptr::null(),
-                    libc::MS_REC | libc::MS_PRIVATE,
-                    std::ptr::null(),
-                ) != 0
-                {
-                    libc::_exit(3);
-                }
-                libc::_exit(0);
-            }
+            // The child calls only async-signal-safe functions on buffers made before fork.
+            exit_child(in_namespace(&setgroups, &uid_map, map.as_bytes(), &root));
         }
         let mut status = 0;
         // SAFETY: pid is the child made above.
@@ -204,6 +178,48 @@ mod linux {
                 .into()),
             Err(_) => Err("the namespace test failed".into()),
         }
+    }
+
+    /// The step that failed in the child, or 0. Only async-signal-safe calls.
+    fn in_namespace(setgroups: &CString, uid_map: &CString, map: &[u8], root: &CString) -> i32 {
+        // SAFETY: unshare takes only flags.
+        if unsafe { libc::unshare(libc::CLONE_NEWUSER | libc::CLONE_NEWNS) } != 0 {
+            return 1;
+        }
+        // A kernel without the setgroups file still maps the user.
+        let _ = write_file(setgroups, b"deny");
+        if !write_file(uid_map, map) {
+            return 2;
+        }
+        // SAFETY: the target is a terminated path. The other pointers may be null.
+        let private = unsafe {
+            libc::mount(
+                std::ptr::null(),
+                root.as_ptr(),
+                std::ptr::null(),
+                libc::MS_REC | libc::MS_PRIVATE,
+                std::ptr::null(),
+            )
+        };
+        if private == 0 { 0 } else { 3 }
+    }
+
+    fn write_file(path: &CString, data: &[u8]) -> bool {
+        // SAFETY: path is a terminated string.
+        let fd = unsafe { libc::open(path.as_ptr(), libc::O_WRONLY) };
+        if fd < 0 {
+            return false;
+        }
+        // SAFETY: data is a live buffer of data.len() bytes.
+        let written = unsafe { libc::write(fd, data.as_ptr().cast(), data.len()) };
+        // SAFETY: fd is the descriptor opened above.
+        unsafe { libc::close(fd) };
+        usize::try_from(written).is_ok_and(|count| count == data.len())
+    }
+
+    fn exit_child(code: i32) -> ! {
+        // SAFETY: _exit ends the forked child without running parent destructors.
+        unsafe { libc::_exit(code) }
     }
 }
 
