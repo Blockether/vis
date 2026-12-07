@@ -1326,6 +1326,15 @@ impl Runtime {
             Action::QueueResume { session } => {
                 return super::queue::action(&session, crate::state::QueueMsg::Resume);
             }
+            Action::QueueEditRow { session, key } => {
+                return super::queue::action(&session, crate::state::QueueMsg::EditRow(key));
+            }
+            Action::QueueRemove { session, key } => {
+                return super::queue::action(
+                    &session,
+                    crate::state::QueueMsg::RemoveRow { key, now_ms: now },
+                );
+            }
             Action::QueueEdit { session } => {
                 return super::queue::action(&session, crate::state::QueueMsg::SelectNewest);
             }

@@ -1278,6 +1278,11 @@ async fn read_or_write(
             QueueCommand::Delete(turn) => {
                 queue_delete_result(client.state_queue_delete(id, turn).await)
             }
+            QueueCommand::FetchThenDelete(turn) => {
+                let read = client.state_turn_attachments(id, turn).await?;
+                let deleted = queue_delete_result(client.state_queue_delete(id, turn).await)?;
+                Ok(json!({"attachments": read["attachments"], "deleted": deleted}))
+            }
             QueueCommand::Move { turn_id, position } => {
                 client
                     .state_queue_edit(

@@ -639,10 +639,38 @@ impl SessionState {
                 | QueueMsg::SendNow
                 | QueueMsg::Edit(_)
                 | QueueMsg::EditSelected
+                | QueueMsg::EditRow(_)
                 | QueueMsg::DeleteSelected { .. }
+                | QueueMsg::RemoveRow { .. }
+        );
+        let edit = matches!(
+            msg,
+            QueueMsg::Edit(_) | QueueMsg::EditSelected | QueueMsg::EditRow(_)
         );
         let before = durable.then(|| self.queue.rows.clone());
-        let commands = self.queue.update(msg, &mut self.draft);
+        let composer = edit.then(|| self.draft.clone());
+        let mut commands = self.queue.update(msg, &mut self.draft);
+        if let (Some(before), Some(composer)) = (&before, composer)
+            && before.iter().any(QueueRow::needs_bytes)
+        {
+            // Nothing from a row without its bytes enters the composer before they arrive.
+            let position = self.draft.queue_edit_position;
+            self.draft = composer;
+            self.draft.queue_edit_position = position;
+            for command in &mut commands {
+                let QueueCommand::Delete(id) = command else {
+                    continue;
+                };
+                let Some(row) = before.iter().find(|row| row.turn_id.as_deref() == Some(id)) else {
+                    continue;
+                };
+                if row.needs_bytes() {
+                    *command = QueueCommand::FetchThenDelete(std::mem::take(id));
+                } else {
+                    self.draft.append_queued(row.draft.clone());
+                }
+            }
+        }
         if let Some(before) = before {
             self.remember_deletes(&before, &commands);
             for command in &commands {
@@ -661,7 +689,7 @@ impl SessionState {
 
     fn remember_deletes(&mut self, before: &[QueueRow], commands: &[QueueCommand]) {
         for command in commands {
-            if let QueueCommand::Delete(id) = command
+            if let QueueCommand::Delete(id) | QueueCommand::FetchThenDelete(id) = command
                 && let Some((index, row)) = before
                     .iter()
                     .enumerate()
@@ -2674,6 +2702,27 @@ impl SessionState {
         out: &mut Update,
     ) {
         let failed = !result.as_ref().is_ok_and(|data| data["accepted"] != false);
+        if let QueueCommand::FetchThenDelete(id) = &command {
+            if let Ok(data) = &result
+                && let Some((_, row)) = self.queue_deletes.get(id)
+            {
+                let mut restored = row.draft.clone();
+                restored.attachments = array(&data["attachments"])
+                    .into_iter()
+                    .filter(|a| a["base64"].as_str().is_some_and(|b| !b.is_empty()))
+                    .collect();
+                self.draft.append_queued(restored);
+            } else if result.is_err() {
+                self.notice =
+                    Some("The images of this message did not load. It stays queued.".into());
+            }
+            let id = id.clone();
+            return self.queue_response(
+                QueueCommand::Delete(id),
+                result.map(|d| d["deleted"].clone()),
+                out,
+            );
+        }
         match command {
             QueueCommand::Delete(id) => {
                 if let Some((position, row)) = self.queue_deletes.remove(&id)

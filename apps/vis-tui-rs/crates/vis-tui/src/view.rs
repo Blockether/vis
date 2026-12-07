@@ -704,6 +704,7 @@ pub fn draw(
                     client_id: row.client_id.clone(),
                     unsent: row.awaiting_ack,
                     deliver: queue::Delivery::from_wire(row.delivery.wire()),
+                    attachments: row.attachment_names(),
                 })
                 .collect(),
             starting_queue,

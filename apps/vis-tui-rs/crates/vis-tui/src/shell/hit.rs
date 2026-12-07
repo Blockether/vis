@@ -41,6 +41,14 @@ pub enum Action {
     QueueResume {
         session: String,
     },
+    QueueEditRow {
+        session: String,
+        key: String,
+    },
+    QueueRemove {
+        session: String,
+        key: String,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]

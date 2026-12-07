@@ -2482,3 +2482,96 @@ fn older_history_reads_from_the_oldest_offset_down_to_explicit_zero() {
 
 #[path = "attach_recovery_tests.rs"]
 mod attach_recovery;
+
+// User report: editing a row that another device queued with a picture brought back
+// only the text. The gateway holds the bytes; read them before the row is deleted.
+#[test]
+fn editing_another_devices_row_reads_its_images_before_it_deletes_the_row() {
+    let mut app = open();
+    push(
+        &mut app,
+        json!({"type":"turn.started","turn_id":"active"}),
+        0,
+    );
+    push(
+        &mut app,
+        json!({"type":"turn.queued","turn_id":"q","request":"look at this","attachment_previews":[{"filename":"shot.png","media_type":"image/png"}]}),
+        1,
+    );
+    let edit = scoped(&mut app, SessionMsg::Queue(QueueMsg::EditRow("q".into())));
+    let fetch = request(&edit);
+    assert_eq!(
+        fetch,
+        SessionRequest::Queue(QueueCommand::FetchThenDelete("q".into()))
+    );
+    assert_eq!(session(&app).draft.text, "", "no text before the bytes");
+    let image = json!({"filename":"shot.png","media_type":"image/png","base64":"iVBORw0KGgo="});
+    reply(
+        &mut app,
+        fetch,
+        Ok(json!({"attachments":[image.clone()],"deleted":{"accepted":true}})),
+        2,
+    );
+    assert_eq!(session(&app).draft.text, "look at this");
+    assert_eq!(session(&app).draft.attachments, [image]);
+    assert!(session(&app).queue.rows.is_empty());
+}
+
+#[test]
+fn a_failed_image_read_keeps_the_row_queued_and_the_composer_empty() {
+    let mut app = open();
+    push(
+        &mut app,
+        json!({"type":"turn.started","turn_id":"active"}),
+        0,
+    );
+    push(
+        &mut app,
+        json!({"type":"turn.queued","turn_id":"q","request":"look","attachment_previews":[{"filename":"a.png"}]}),
+        1,
+    );
+    let fetch = request(&scoped(
+        &mut app,
+        SessionMsg::Queue(QueueMsg::EditRow("q".into())),
+    ));
+    reply(&mut app, fetch, Err("offline".into()), 2);
+    assert_eq!(session(&app).draft.text, "");
+    assert_eq!(session(&app).queue.rows.len(), 1);
+}
+
+// The trash control on a row deletes that row, not the focused one.
+#[test]
+fn the_row_remove_control_deletes_that_row() {
+    let mut app = open();
+    push(
+        &mut app,
+        json!({"type":"turn.started","turn_id":"active"}),
+        0,
+    );
+    for id in ["a", "b"] {
+        push(
+            &mut app,
+            json!({"type":"turn.queued","turn_id":id,"request":id}),
+            1,
+        );
+    }
+    let update = scoped(
+        &mut app,
+        SessionMsg::Queue(QueueMsg::RemoveRow {
+            key: "b".into(),
+            now_ms: 2,
+        }),
+    );
+    assert_eq!(
+        request(&update),
+        SessionRequest::Queue(QueueCommand::Delete("b".into()))
+    );
+    assert_eq!(session(&app).draft.text, "");
+    let left: Vec<_> = session(&app)
+        .queue
+        .rows
+        .iter()
+        .map(|r| r.turn_id.clone().unwrap())
+        .collect();
+    assert_eq!(left, ["a"]);
+}

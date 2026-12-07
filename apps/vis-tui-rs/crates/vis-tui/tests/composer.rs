@@ -529,7 +529,16 @@ fn queue_controls_use_only_markable_gateway_rows() {
             style.zebra_bg(style.zebra_bg(style.color("terminal-bg"))),
         )
     };
-    let hits = draw(&mut buf, &rows);
+    let row_icon = |h: &queue::Hit| {
+        matches!(
+            h.action,
+            queue::Control::EditRow { .. } | queue::Control::Remove { .. }
+        )
+    };
+    let all = draw(&mut buf, &rows);
+    // Each gateway row has its edit and remove icons. The unsent row has none.
+    assert_eq!(all.iter().filter(|h| row_icon(h)).count(), 6);
+    let hits: Vec<_> = all.into_iter().filter(|h| !row_icon(h)).collect();
     assert_eq!(hits.len(), 4);
     assert_eq!(
         hits.iter()
@@ -555,7 +564,13 @@ fn queue_controls_use_only_markable_gateway_rows() {
         }
     );
     rows[0].deliver = queue::Delivery::NextIteration;
-    assert_eq!(draw(&mut buf, &rows).len(), 3);
+    assert_eq!(
+        draw(&mut buf, &rows)
+            .iter()
+            .filter(|h| !row_icon(h))
+            .count(),
+        3
+    );
     assert_eq!(
         queue::preview(&queue::Row {
             text: "/tmp/drop.png\nLOOK AT THIS".to_owned(),
@@ -800,4 +815,114 @@ fn a_short_queue_tray_keeps_the_focused_row_and_counts_the_rest() {
     assert!(focused.contains("row 6"), "{focused}");
     let tiny = paint(2, None);
     assert!(tiny.contains("QUEUED · 6"), "{tiny}");
+}
+
+fn tray_text(tray: queue::Tray<'_>, cols: u16) -> (String, Vec<queue::Hit>) {
+    let style = vis_tui_theme::Theme::by_id("vis-dark").unwrap();
+    let height = queue::height(tray) as u16;
+    let area = Rect::new(0, 0, cols, height.max(1));
+    let mut buf = ratatui::buffer::Buffer::empty(area);
+    let hits = queue::render(
+        area,
+        &mut buf,
+        tray,
+        style,
+        &BUILTIN,
+        style.color("terminal-bg"),
+    );
+    let text = (0..area.height)
+        .map(|y| {
+            (0..cols)
+                .map(|x| buf[(x, y)].symbol().to_owned())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    (text, hits)
+}
+
+// User report: a queued message with only a picture showed an empty row.
+#[test]
+fn a_queued_row_with_only_attachments_shows_their_names_as_in_companion() {
+    let rows = [
+        queue::Row {
+            turn_id: Some("t1".into()),
+            attachments: vec!["shot.png".into(), "plan.jpg".into()],
+            ..Default::default()
+        },
+        queue::Row {
+            turn_id: Some("t2".into()),
+            ..Default::default()
+        },
+    ];
+    let (text, _) = tray_text(
+        queue::Tray {
+            rows: &rows,
+            session_id: "s1",
+            ..Default::default()
+        },
+        80,
+    );
+    assert!(text.contains("shot.png, plan.jpg"), "{text}");
+    assert!(text.contains("(empty)"), "{text}");
+}
+
+// User report: a paused queue with no rows hid the pause and its Continue control.
+#[test]
+fn a_paused_queue_with_no_rows_still_offers_continue() {
+    let pause = queue::Pause {
+        held: Some(0),
+        reason: Some("turn_failed".into()),
+    };
+    let tray = queue::Tray {
+        rows: &[],
+        session_id: "s1",
+        pause: Some(&pause),
+        ..Default::default()
+    };
+    assert!(queue::height(tray) > 0);
+    let (text, hits) = tray_text(tray, 80);
+    assert!(
+        text.contains("Queue paused · 0 held · turn failed"),
+        "{text}"
+    );
+    assert!(
+        hits.iter().any(
+            |h| matches!(&h.action, queue::Control::Resume { session_id } if session_id == "s1")
+        ),
+        "{hits:?}"
+    );
+}
+
+// Companion has a pencil and a trash button on each row. The TUI rows had no mouse
+// control for edit or remove.
+#[test]
+fn each_queued_row_has_edit_and_remove_controls() {
+    let rows = [queue::Row {
+        text: "check the logs".into(),
+        turn_id: Some("t1".into()),
+        ..Default::default()
+    }];
+    let (text, hits) = tray_text(
+        queue::Tray {
+            rows: &rows,
+            session_id: "s1",
+            running: true,
+            ..Default::default()
+        },
+        100,
+    );
+    assert!(text.contains('✎') && text.contains('✕'), "{text}");
+    let edit = hits
+        .iter()
+        .find(|h| matches!(&h.action, queue::Control::EditRow { key, .. } if key == "t1"))
+        .expect("edit control");
+    let remove = hits
+        .iter()
+        .find(|h| matches!(&h.action, queue::Control::Remove { key, .. } if key == "t1"))
+        .expect("remove control");
+    assert_eq!(edit.bounds.y, remove.bounds.y);
+    assert!(edit.bounds.x < remove.bounds.x);
+    let line = text.lines().nth(usize::from(edit.bounds.y)).unwrap();
+    assert!(line.contains("check the logs"), "{line}");
 }
