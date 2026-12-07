@@ -247,8 +247,7 @@ in the jail.
 ### Project network filters
 
 Trusted extensions can register [`network_filters`](extension-api.md#registration) for HTTP requests
-and responses and SOCKS connections. Filter exceptions deny requests. `/net-probe` checks host
-policy and filters without a socket. In `py3`, `network_filter(...)` and `network_probe(...)` test
+and responses and SOCKS connections. Filter exceptions deny requests. In `py3`, `network_filter(...)` and `network_probe(...)` test
 session filters without changing gateway policy.
 
 ## Platform enforcement
@@ -320,8 +319,7 @@ jail:
 2. After editing `vis.yml`, run `/reload` and send a message in each session. Vis resolves paths
    and symlinks when building the session environment. The snapshot can reflect live root changes.
    To widen access after a YAML edit, reload.
-3. Check egress with `/net-probe METHOD URL` or `/net-probe host:port`.
-4. If the enforcer is missing, check the selected Python runtime for your platform's `libvisjail`
+3. If the enforcer is missing, check the selected Python runtime for your platform's `libvisjail`
    library.
 
 - [Configuration keys](configuration.md)

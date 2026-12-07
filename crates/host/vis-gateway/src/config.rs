@@ -130,7 +130,7 @@ pub(crate) async fn read_config(
 }
 
 /// A Windows session command has no network, inbound ports or keychain.
-const NO_NETWORK: &str = "Session commands on Windows have no network, so this rule does not apply to them. /net-probe and extension proxies use it.";
+const NO_NETWORK: &str = "Session commands on Windows have no network, so this rule does not apply to them. Extension proxies use it.";
 
 /// Keys that a Windows gateway reads but does not apply to session commands.
 /// On macOS and Linux, the jail applies each of them.

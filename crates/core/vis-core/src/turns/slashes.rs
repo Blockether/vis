@@ -7,17 +7,11 @@ use crate::{
 };
 use serde_json::{Value, json};
 
-// Keep the published command descriptions. They do not select a runtime.
-const TEST_HELP: &str = include_str!("../../assets/slash-test.txt").trim_ascii_end();
-const NET_PROBE_HELP: &str = include_str!("../../assets/slash-net-probe.txt").trim_ascii_end();
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Command {
     Cd,
     Rename,
     Reload,
-    Test,
-    NetProbe,
     Slashes,
     Usage,
 }
@@ -28,8 +22,6 @@ impl Command {
             Self::Cd => "/cd",
             Self::Rename => "/rename",
             Self::Reload => "/reload",
-            Self::Test => "/test",
-            Self::NetProbe => "/net-probe",
             Self::Slashes => "/slashes",
             Self::Usage => "/usage",
         }
@@ -44,8 +36,6 @@ pub fn parse(input: &str) -> Option<(Command, &str)> {
         "/cd" => Command::Cd,
         "/rename" => Command::Rename,
         "/reload" => Command::Reload,
-        "/test" => Command::Test,
-        "/net-probe" => Command::NetProbe,
         "/slashes" => Command::Slashes,
         "/usage" => Command::Usage,
         _ => return None,
@@ -77,8 +67,6 @@ pub async fn catalog(
             json!({"name":"/goal", "saveable":true,"doc":"Set an explicit goal with an optional iteration budget, or pause, resume, cancel or forget it. --clear forgets the goal."}),
             json!({"name":"/rename", "doc":"Rename this session's title."}),
             json!({"name":"/reload", "doc":"Reload configuration and context, and the extensions that changed; --all loads every extension again."}),
-            json!({"name":"/test", "doc":TEST_HELP}),
-            json!({"name":"/net-probe", "doc":NET_PROBE_HELP}),
         ]);
     }
     // A skill read fault must not hide the other commands.

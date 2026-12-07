@@ -4,9 +4,6 @@ use std::path::Path;
 use vis_core::turns::slashes::{self, Command};
 use vis_engine::reducer::Outcome;
 
-#[cfg(unix)]
-mod net_probe;
-
 pub(super) fn accepts(turn: &Turn) -> bool {
     turn.council_entry_id.is_none() && slashes::parse(&turn.presentation.request).is_some()
 }
@@ -70,10 +67,6 @@ pub(super) async fn run(
     let Some((command, args)) = slashes::parse(&turn.presentation.request) else {
         return Ok(None);
     };
-    #[cfg(unix)]
-    if command == Command::NetProbe {
-        return net_probe::run(host, run, turn, args).await;
-    }
     let Some(gateway) = host.gateway() else {
         return Ok(None);
     };
@@ -105,8 +98,6 @@ pub(super) async fn run(
         Command::Slashes | Command::Usage => slashes::read(&gateway, &facts, command, args)
             .await
             .map_err(api)?,
-        Command::Test => "**Extension tests are not available in this process**".into(),
-        Command::NetProbe => "**Network filter tests are not available in this process**".into(),
         Command::Cd => {
             let root = facts.root;
             let path = args;

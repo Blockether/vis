@@ -21,4 +21,4 @@
 
 `Config::notices` gives the file and key for every rejected or ignored value. `vis-agent -p` and `vis-agent tui` exit 2 on error. `vis-agent doctor` and the gateway log show all notices. The host warns about jail keys it skips for session commands.
 
-`jail.enabled: false` blocks session startup. The OS jail confines the worker and its `bash` children without network, inbound ports or keychain. `jail.network` and `jail.keychain` apply only to `/net-probe` and extension proxies. The worker cannot write Vis state, and its file tools cannot read it.
+`jail.enabled: false` blocks session startup. The OS jail confines the worker and its `bash` children without network, inbound ports or keychain. `jail.network` and `jail.keychain` apply only to extension proxies. The worker cannot write Vis state, and its file tools cannot read it.
