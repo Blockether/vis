@@ -23,16 +23,16 @@ runs, as [Runtime distributions](distributions.md#terminal-gateway-lifecycle) ex
 
 ## Install the runtime
 
-Install the native release on the computer that runs the agent. The Python SDK can download Vis
+Install a release on the computer that runs the agent. The Python SDK can download Vis
 for a private client, but a service needs its own installation:
 
 ```bash
-curl -fsSL https://github.com/Blockether/vis/releases/download/installer/install-vis-agent | bash
+python3 install.sh --edition vis-micro
 ```
 
 The installer puts `vis-agent` and its runtime in `~/.local/bin`. Add that directory to `PATH`
 if needed and run `vis-agent --version`. To check platform support,
-prerequisites, and tracks, read [Runtime distributions](distributions.md).
+prerequisites, and editions, read [Runtime distributions](distributions.md).
 
 Before you start a service, run Vis as the service account. Set up a
 [provider and model](configuration.md), sign in, and try a task in the project. Give the account
@@ -272,7 +272,7 @@ outside releases that you replace. Leave room for databases, attachments, logs, 
 home. Some engine settings still depend on the service account and its home. Use a separate OS
 account to give each service its own home and credentials.
 
-Before an update, check for active work and read [Updating and selecting a track](distributions.md#updating-and-selecting-a-track).
+Before an update, check for active work and read [Update Vis](distributions.md#update-vis).
 `vis-agent update --keep-gateway` leaves the running gateway alone. Start the new runtime in a
 maintenance window, not when each client connects.
 
@@ -319,13 +319,11 @@ or check that the client got the right gateway's token. Keep remote authenticati
 
 ## Collect evidence when work stops progressing
 
-Vis saves a JSON report before the gateway watchdog cancels a stalled turn or gives up on a
-cancellation. A running local CLI client can also capture JVM threads if the gateway stops
-answering.
+Vis saves a JSON report before it stops a session worker that stops answering.
 
-Reports go in `~/.vis/logs/YYYY-MM-DD/gateway-hang-<id>/`, under the UTC date of capture. Review
-reports before you share them. See [Hang reports](logging.md#hang-reports) for contents, limits,
-and client paths, and [Rotation and retention](logging.md#rotation-and-retention) for cleanup.
+Reports go under `~/.vis/logs/YYYY-MM-DD/`, under the UTC date of capture. Review reports before
+you share them. See [Hang reports](logging.md#hang-reports) for contents and paths, and
+[Rotation and retention](logging.md#rotation-and-retention) for cleanup.
 
 ## See also
 
@@ -334,5 +332,4 @@ and client paths, and [Rotation and retention](logging.md#rotation-and-retention
 - To change gateway settings, read [Configuration](configuration.md).
 - To connect a script or start a private local agent, read [Python SDK](python-sdk.md).
 - To build a client from the OpenAPI document, read [Build in any language](index.md#build-in-any-language).
-- To add Java or Clojure to the engine, read [Native builds for JVM extensions](jvm-native-image.md).
 - To limit what service tools can access, read [Process jail and network policy](jail.md).

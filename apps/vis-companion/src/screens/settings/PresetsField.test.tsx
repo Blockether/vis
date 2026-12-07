@@ -7,7 +7,7 @@ import { GatewayClient } from '../../lib/gateway';
 import { DEFAULT_SPEECH_PREFS } from '../../lib/storage';
 import type { Toggle } from '../../lib/types';
 import { MachineSettings } from './MachineSettings';
-import fixture from '../../../../../packages/vis-contract/resources/vis-contract/fixtures/setting-presets.json';
+import fixture from '../../../../../contract/fixtures/setting-presets.json';
 
 const row = fixture.row as unknown as Toggle;
 const gateway = { id: 'presets-test', url: 'http://127.0.0.1:7890', token: 'test' };

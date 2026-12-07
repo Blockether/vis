@@ -1,0 +1,2009 @@
+mod preflight;
+mod prompt_cache;
+#[cfg(any(test, feature = "websocket"))]
+mod socket;
+pub(crate) mod thread;
+mod warm;
+
+use crate::{
+    Configured, CredentialError, Credentials, Definition, Resolved,
+    transport::{Body, before},
+};
+use serde_json::Value;
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
+    future::{Future, poll_fn},
+    pin::Pin,
+    rc::Rc,
+    sync::Arc,
+    task::{Context, Poll},
+};
+use vis_engine::{
+    driver::{CallRequest, Provider, ProviderFrame, ProviderStream, Run},
+    provider_failure::{Failure, Recovery},
+};
+use vis_providers::{
+    canonical::{
+        CacheTtl, CanonicalRequest, Content, ExactInputCount, FinalResponse, FinishReason, Route,
+        StreamEvent, StreamFailure, TerminalKind,
+    },
+    catalog::{Catalog, Model},
+    codec::{ProviderFacts, StreamCodec, chat, cloud_code, gemini, messages, responses},
+    context::{self, ContextOverflow},
+    error::{Category, Classification, Evidence, FailureKind, Repair, classify, request_repair},
+    limits::{RateWindow, rate_windows},
+    ports::{ClockPort, Headers, HttpPort, HttpRequest, LocalFuture, TimerPort, TokenizerPort},
+    presets::{ApiStyle, CodexTier, prompt_cache_ttl},
+    router::{self, Admission, Health, Pick, ProbeCache, RoutePolicy},
+    sse::{Event, Reader},
+};
+
+const BACKOFF: [u64; 6] = [1000, 2000, 4000, 8000, 15000, 15000];
+const TRANSIENT_BUDGET: u64 = 180_000;
+
+#[cfg(test)]
+mod retry_tests {
+    use super::*;
+
+    #[test]
+    fn retry_after_replaces_the_ladder_delay_only_when_it_fits() {
+        let policy = RetryPolicy::default().overlay(&serde_json::json!({
+            "same_provider_delays_ms":[1000], "fallback_after_ms":2100,
+            "is_fallback_provider":false
+        }));
+        assert!(!policy.fallback_on_rate_limit);
+        for (index, elapsed, header, expected) in [
+            (0, 0, Some(100), Some(100)),
+            (0, 0, Some(0), Some(0)),
+            (0, 100, Some(2000), Some(2000)),
+            (0, 101, Some(2000), None),
+            (0, 2000, None, Some(100)),
+            (0, 2100, None, None),
+            (1, 0, Some(100), None),
+        ] {
+            assert_eq!(
+                policy.delay(&policy.delays_ms, index, elapsed, header),
+                expected
+            );
+        }
+        let policy = policy.overlay(&serde_json::json!({"is_respect_retry_after":false}));
+        assert_eq!(
+            policy.delay(&policy.delays_ms, 0, 0, Some(3000)),
+            Some(1000)
+        );
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct RetryPolicy {
+    pub delays_ms: Vec<u64>,
+    pub budget_ms: u64,
+    pub respect_retry_after: bool,
+    pub fallback_on_rate_limit: bool,
+}
+
+impl Default for RetryPolicy {
+    fn default() -> Self {
+        Self {
+            delays_ms: BACKOFF.into(),
+            budget_ms: TRANSIENT_BUDGET,
+            respect_retry_after: true,
+            fallback_on_rate_limit: true,
+        }
+    }
+}
+
+impl RetryPolicy {
+    /// Read the validated gateway router rate-limit block.
+    #[must_use]
+    pub fn overlay(mut self, config: &Value) -> Self {
+        if let Some(delays) = config["same_provider_delays_ms"].as_array() {
+            self.delays_ms = delays.iter().filter_map(Value::as_u64).collect();
+        }
+        if let Some(budget) = config["fallback_after_ms"].as_u64() {
+            self.budget_ms = budget;
+        }
+        if let Some(respect) = config["is_respect_retry_after"].as_bool() {
+            self.respect_retry_after = respect;
+        }
+        if let Some(fallback) = config["is_fallback_provider"].as_bool() {
+            self.fallback_on_rate_limit = fallback;
+        }
+        self
+    }
+
+    fn delay(
+        &self,
+        ladder: &[u64],
+        index: usize,
+        elapsed: u64,
+        retry_after: Option<u64>,
+    ) -> Option<u64> {
+        let configured = *ladder.get(index)?;
+        let remain = self.budget_ms.saturating_sub(elapsed);
+        if remain == 0 {
+            return None;
+        }
+        if self.respect_retry_after
+            && let Some(delay) = retry_after
+        {
+            (delay <= remain).then_some(delay)
+        } else {
+            Some(configured.min(remain))
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Timeouts {
+    pub wall: u64,
+    pub headers: u64,
+    pub first_byte: u64,
+    pub idle: u64,
+    pub semantic: u64,
+}
+
+impl Default for Timeouts {
+    fn default() -> Self {
+        Self {
+            wall: 300_000,
+            headers: 200_000,
+            first_byte: 120_000,
+            idle: 300_000,
+            semantic: 240_000,
+        }
+    }
+}
+
+impl Timeouts {
+    /// Apply only the timeout keys in a validated provider or router network entry.
+    #[must_use]
+    pub fn overlay(self, network: &Value) -> Self {
+        let get = |key: &str, fallback| {
+            network[key].as_u64().unwrap_or_else(|| {
+                network[key]
+                    .as_f64()
+                    .filter(|n| *n >= 0.0)
+                    .map_or(fallback, |n| n as u64)
+            })
+        };
+        Self {
+            wall: get("timeout_ms", self.wall),
+            headers: get("ttft_timeout_ms", self.headers),
+            first_byte: get("first_byte_timeout_ms", self.first_byte),
+            idle: get("idle_timeout_ms", self.idle),
+            semantic: get("semantic_timeout_ms", self.semantic),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Notice {
+    pub provider: String,
+    pub next_provider: String,
+    pub category: Category,
+    pub watchdog: Option<WatchdogNotice>,
+    pub attempt: usize,
+    pub delay_ms: u64,
+}
+
+#[derive(Clone, Debug)]
+pub struct WatchdogNotice {
+    pub reason: &'static str,
+    pub message: String,
+    pub model: String,
+    pub max_retries: usize,
+}
+
+/// The host maps these notices onto the current turn journal.
+pub trait Observer {
+    fn retry(&self, _run: &Run, _iteration: u64, _notice: Notice) {}
+}
+impl Observer for () {}
+
+/// Load the shared tokenizer only when a request or reply needs refinement.
+pub type TokenizerLoader =
+    Rc<dyn Fn() -> LocalFuture<'static, Option<Arc<dyn TokenizerPort + Send + Sync>>>>;
+
+#[derive(Clone)]
+pub struct ModelDriver(Rc<Driver>, Option<Rc<warm::Binding>>);
+
+impl core::fmt::Debug for ModelDriver {
+    fn fmt(&self, out: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        out.debug_struct("ModelDriver").finish_non_exhaustive()
+    }
+}
+
+struct Driver {
+    config: RefCell<Configured>,
+    live: RefCell<BTreeMap<String, Vec<Model>>>,
+    health: RefCell<Health>,
+    probes: RefCell<ProbeCache>,
+    windows: RefCell<BTreeMap<String, BTreeMap<&'static str, RateWindow>>>,
+    catalog: Catalog,
+    http: Rc<dyn HttpPort>,
+    clock: Rc<dyn ClockPort>,
+    timer: Rc<dyn TimerPort>,
+    credentials: Rc<dyn Credentials>,
+    tokenizer: Option<TokenizerLoader>,
+    #[cfg(any(test, feature = "websocket"))]
+    socket: Option<Rc<dyn vis_providers::ports::WebSocketPort>>,
+    #[cfg(any(test, feature = "websocket"))]
+    sockets: RefCell<socket::Pool>,
+    threads: RefCell<thread::Pool>,
+    observer: Rc<dyn Observer>,
+    timeouts: Timeouts,
+    retry: RetryPolicy,
+}
+
+/// The options of a driver that is not shared yet. Only `ModelDriverBuilder::build` makes a
+/// `ModelDriver`, and only a `ModelDriver` can be cloned into the services. Thus each option is set
+/// before the first clone. Before this type, an option set after a clone stopped the gateway.
+///
+/// ```
+/// fn shared(driver: vis_model::ModelDriverBuilder) -> vis_model::ModelDriver {
+///     driver.with_retry_policy(vis_model::RetryPolicy::default()).build()
+/// }
+/// ```
+///
+/// An option on a shared driver does not compile:
+///
+/// ```compile_fail,E0599
+/// fn late(driver: vis_model::ModelDriverBuilder) -> vis_model::ModelDriver {
+///     let shared = driver.build();
+///     let _service = shared.clone();
+///     shared.with_retry_policy(vis_model::RetryPolicy::default())
+/// }
+/// ```
+pub struct ModelDriverBuilder(Driver);
+
+impl core::fmt::Debug for ModelDriverBuilder {
+    fn fmt(&self, out: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        out.debug_struct("ModelDriverBuilder")
+            .finish_non_exhaustive()
+    }
+}
+
+impl ModelDriverBuilder {
+    /// Set the retry notices and the timeouts.
+    pub fn with_policy(mut self, observer: Rc<dyn Observer>, timeouts: Timeouts) -> Self {
+        self.0.observer = observer;
+        self.0.timeouts = timeouts;
+        self
+    }
+
+    pub fn with_retry_policy(mut self, policy: RetryPolicy) -> Self {
+        self.0.retry = policy;
+        self
+    }
+
+    /// Use the host's lazy tokenizer.
+    pub fn with_tokenizer(mut self, loader: Option<TokenizerLoader>) -> Self {
+        self.0.tokenizer = loader;
+        self
+    }
+
+    /// Install a native thread store.
+    pub fn with_thread_store(mut self, store: Rc<dyn thread::ThreadStore>) -> Self {
+        self.0.threads = thread::Pool::persistent(store, self.0.clock.clone()).into();
+        self
+    }
+
+    /// Only a host that can set the provider headers may use WebSockets.
+    #[cfg(any(test, feature = "websocket"))]
+    pub fn with_websocket(mut self, socket: Rc<dyn vis_providers::ports::WebSocketPort>) -> Self {
+        self.0.socket = Some(socket);
+        self
+    }
+
+    /// Share the driver. After this step the options cannot change.
+    pub fn build(self) -> ModelDriver {
+        ModelDriver(Rc::new(self.0), None)
+    }
+}
+
+impl ModelDriver {
+    /// Start a driver. Set its options on the builder, then call `build`.
+    pub fn builder(
+        config: Configured,
+        http: Rc<dyn HttpPort>,
+        clock: Rc<dyn ClockPort>,
+        timer: Rc<dyn TimerPort>,
+        credentials: Rc<dyn Credentials>,
+    ) -> ModelDriverBuilder {
+        ModelDriverBuilder(Driver {
+            config: config.without_duplicate_ids().into(),
+            live: RefCell::default(),
+            health: RefCell::default(),
+            probes: RefCell::default(),
+            windows: RefCell::default(),
+            catalog: Catalog::default(),
+            http,
+            clock,
+            timer,
+            credentials,
+            tokenizer: None,
+            #[cfg(any(test, feature = "websocket"))]
+            socket: None,
+            #[cfg(any(test, feature = "websocket"))]
+            sockets: RefCell::default(),
+            threads: RefCell::default(),
+            observer: Rc::new(()),
+            timeouts: Timeouts::default(),
+            retry: RetryPolicy::default(),
+        })
+    }
+
+    /// Overlay reviewed providers without sharing their health or credential state with the machine fleet.
+    pub fn scoped(&self, definitions: Vec<Definition>, project: Rc<dyn Credentials>) -> Self {
+        let ids = definitions
+            .iter()
+            .map(|def| def.id.clone())
+            .collect::<BTreeSet<_>>();
+        let mut config = self.config();
+        config.providers.retain(|def| !ids.contains(&def.id));
+        config.providers.extend(definitions);
+        let credentials = Rc::new(ScopedCredentials {
+            ids,
+            project,
+            machine: self.0.credentials.clone(),
+        });
+        let mut driver = Self::builder(
+            config,
+            self.0.http.clone(),
+            self.0.clock.clone(),
+            self.0.timer.clone(),
+            credentials,
+        )
+        .with_policy(self.0.observer.clone(), self.0.timeouts)
+        .with_retry_policy(self.0.retry.clone())
+        .with_tokenizer(self.0.tokenizer.clone());
+        #[cfg(any(test, feature = "websocket"))]
+        if let Some(socket) = &self.0.socket {
+            driver = driver.with_websocket(socket.clone());
+        }
+        if let Some(store) = self.0.threads.borrow().store() {
+            driver = driver.with_thread_store(store);
+        }
+        driver.build()
+    }
+
+    pub fn config(&self) -> Configured {
+        self.0.config.borrow().clone()
+    }
+    pub fn configure(&self, config: Configured) {
+        self.0.config.replace(config.without_duplicate_ids());
+    }
+    /// Return the current verdict without claiming a half-open provider.
+    pub fn route_available(&self, provider: &str) -> bool {
+        matches!(
+            self.0.health.borrow().admission(provider, self.now(), true),
+            Admission::Ready | Admission::Trial
+        )
+    }
+
+    pub fn fleet(&self) -> Vec<router::Provider> {
+        let live = self.0.live.borrow();
+        self.0
+            .config
+            .borrow()
+            .providers
+            .iter()
+            .map(|def| {
+                def.row(
+                    &self.0.catalog,
+                    live.get(&def.id).map(Vec::as_slice).unwrap_or_default(),
+                )
+            })
+            .collect()
+    }
+    pub fn live_models(&self, id: &str, models: Vec<Model>) {
+        self.0.live.borrow_mut().insert(id.into(), models);
+    }
+    pub fn invalidate(&self, id: &str) {
+        self.0.probes.borrow_mut().forget(id);
+        self.0.live.borrow_mut().remove(id);
+        self.0.windows.borrow_mut().remove(id);
+        #[cfg(any(test, feature = "websocket"))]
+        if id == "openai-codex" {
+            self.0.sockets.borrow_mut().clear();
+        }
+    }
+    pub fn rate_windows(&self, id: &str) -> BTreeMap<&'static str, RateWindow> {
+        self.0.windows.borrow().get(id).cloned().unwrap_or_default()
+    }
+    pub fn needs_probe(&self, id: &str, definition: &Value, mode: router::Probe) -> bool {
+        self.0.probes.borrow().needs_probe(id, definition, mode)
+    }
+    pub fn record_probe(&self, id: String, definition: Value, status: Value) {
+        self.0.probes.borrow_mut().record(id, definition, status);
+    }
+    pub fn probe_status(&self, id: &str) -> Option<Value> {
+        self.0.probes.borrow().cached(id).cloned()
+    }
+}
+
+struct ScopedCredentials {
+    ids: BTreeSet<String>,
+    project: Rc<dyn Credentials>,
+    machine: Rc<dyn Credentials>,
+}
+
+impl Credentials for ScopedCredentials {
+    fn resolve<'a>(
+        &'a self,
+        id: &'a str,
+        rejected: Option<&'a str>,
+    ) -> LocalFuture<'a, Result<Resolved, CredentialError>> {
+        if self.ids.contains(id) {
+            self.project.resolve(id, rejected)
+        } else {
+            self.machine.resolve(id, rejected)
+        }
+    }
+}
+
+#[derive(Default)]
+struct Slot {
+    frame: RefCell<Option<ProviderFrame>>,
+    warm_generation: Option<u64>,
+    silent: bool,
+}
+impl Slot {
+    fn silent() -> Self {
+        Self {
+            silent: true,
+            ..Self::default()
+        }
+    }
+
+    async fn emit(&self, frame: ProviderFrame) {
+        self.frame.replace(Some(frame));
+        // Stop reading until the caller consumes this frame.
+        poll_fn(|cx| {
+            if self.frame.borrow().is_none() {
+                Poll::Ready(())
+            } else {
+                cx.waker().wake_by_ref();
+                Poll::Pending
+            }
+        })
+        .await;
+    }
+}
+
+struct Frames {
+    slot: Rc<Slot>,
+    work: Option<LocalFuture<'static, Result<FinalResponse, Failed>>>,
+}
+impl ProviderStream for Frames {
+    fn poll_frame(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<ProviderFrame>> {
+        let Some(work) = &mut self.work else {
+            return Poll::Ready(None);
+        };
+        let result = work.as_mut().poll(cx);
+        match result {
+            Poll::Ready(result) => {
+                self.work = None;
+                Poll::Ready(Some(match result {
+                    Ok(reply) => ProviderFrame::Reply(Box::new(reply)),
+                    Err(error) => ProviderFrame::Classified(Box::new(error.into_failure())),
+                }))
+            }
+            Poll::Pending => self
+                .slot
+                .frame
+                .take()
+                .map_or(Poll::Pending, |frame| Poll::Ready(Some(frame))),
+        }
+    }
+}
+
+impl Provider for ModelDriver {
+    fn output_tokenizer(&self) -> LocalFuture<'_, Option<Arc<dyn TokenizerPort + Send + Sync>>> {
+        Box::pin(async { self.0.tokenizer.as_ref()?().await })
+    }
+
+    fn request(
+        &self,
+        call: CallRequest,
+    ) -> LocalFuture<'_, Result<Pin<Box<dyn ProviderStream>>, StreamFailure>> {
+        let driver = self.clone();
+        Box::pin(async move {
+            let slot = Rc::new(Slot {
+                warm_generation: driver.warm_generation(),
+                ..Slot::default()
+            });
+            let output = slot.clone();
+            let work = Box::pin(async move { driver.run(&call, &output).await });
+            Ok(Box::pin(Frames {
+                slot,
+                work: Some(work),
+            }) as Pin<Box<dyn ProviderStream>>)
+        })
+    }
+}
+
+struct Failed {
+    failure: StreamFailure,
+    class: Box<Classification>,
+    repair: Option<Repair>,
+    thread_repair: Option<thread::Repair>,
+    thread_refusal: bool,
+    overflow: Option<Box<ContextOverflow>>,
+}
+impl Failed {
+    fn into_failure(self) -> Failure {
+        let recovery = self
+            .overflow
+            .map_or_else(Recovery::default, |overflow| Recovery {
+                reported_input: Some(overflow.input.tokens),
+                reported_limit: Some(overflow.limit),
+                ..Recovery::default()
+            });
+        Failure {
+            stream: self.failure,
+            classification: *self.class,
+            recovery,
+        }
+    }
+
+    fn from_evidence(e: Evidence<'_>, code: &str, clock: &dyn ClockPort) -> Self {
+        let class = classify(&e, clock.wall_ms());
+        let raw = serde_json::from_str::<Value>(e.body).unwrap_or_default();
+        let message = raw
+            .pointer("/error/message")
+            .and_then(Value::as_str)
+            .or_else(|| raw["message"].as_str())
+            .unwrap_or(e.message);
+        let failure = StreamFailure {
+            code: Some(e.error_type.unwrap_or(code).into()),
+            message: message.chars().take(4000).collect(),
+            status: e.status,
+            reached_output: e.reached_output,
+        };
+        Self {
+            failure,
+            class: Box::new(class),
+            repair: request_repair(&e),
+            thread_refusal: false,
+            overflow: None,
+            thread_repair: raw
+                .pointer("/error/details/error_code")
+                .and_then(Value::as_str)
+                .or(e.error_type)
+                .and_then(thread::Repair::from_code),
+        }
+    }
+}
+
+fn fallback_event(
+    from: &Pick,
+    to: &Pick,
+    failed: &Failed,
+    now: i64,
+    elapsed: u64,
+) -> Option<Value> {
+    let (kind, reason, timed) = match failed.class.category {
+        Category::ModelUnavailable => ("llm.routing/model-fallback", "model-unsupported", false),
+        Category::RateLimited => (
+            "llm.routing/provider-fallback",
+            "rate-limit-budget-exhausted",
+            true,
+        ),
+        Category::Auth => ("llm.routing/provider-fallback", "authentication", false),
+        Category::QuotaExhausted => ("llm.routing/provider-fallback", "quota-exhausted", false),
+        Category::TransportDrop
+        | Category::ConnectTimeout
+        | Category::UpstreamTimeout
+        | Category::GatewayUnavailable
+        | Category::StreamInterrupted => ("llm.routing/provider-fallback", "transient-error", true),
+        _ => return None,
+    };
+    let mut event = serde_json::json!({"event/type":kind,"reason":reason,"status":failed.failure.status,
+        "from-provider":from.provider,"from-model":from.model,
+        "to-provider":to.provider,"to-model":to.model,
+        "at-ms":now,"error":failed.failure.message});
+    if timed {
+        event["elapsed-ms"] = elapsed.into();
+    }
+    Some(event)
+}
+
+struct Claim<'a> {
+    health: &'a RefCell<Health>,
+    provider: &'a str,
+    trial: bool,
+}
+impl Drop for Claim<'_> {
+    fn drop(&mut self) {
+        if self.trial {
+            self.health.borrow_mut().release(self.provider);
+        }
+    }
+}
+
+const fn deadline(now: u64, elapsed: u64) -> u64 {
+    if elapsed == 0 {
+        u64::MAX
+    } else {
+        now.saturating_add(elapsed)
+    }
+}
+#[derive(Clone, Copy)]
+enum Expired {
+    Headers,
+    FirstByte,
+    Idle,
+    Semantic,
+    Total,
+}
+
+struct StreamDeadline {
+    timeout: Timeouts,
+    wall: u64,
+    idle: u64,
+    semantic: u64,
+    received: bool,
+}
+
+impl StreamDeadline {
+    fn new(now: u64, wall: u64, timeout: Timeouts) -> Self {
+        Self {
+            timeout,
+            wall,
+            idle: deadline(now, timeout.first_byte).min(deadline(now, timeout.idle)),
+            semantic: deadline(now, timeout.semantic),
+            received: false,
+        }
+    }
+
+    fn next(&self) -> (u64, Expired) {
+        let first = !self.received && self.timeout.first_byte > 0;
+        let idle = if first {
+            Expired::FirstByte
+        } else {
+            Expired::Idle
+        };
+        if self.wall <= self.idle && (first || self.wall <= self.semantic) {
+            (self.wall, Expired::Total)
+        } else if first || self.idle <= self.semantic {
+            (self.idle, idle)
+        } else {
+            (self.semantic, Expired::Semantic)
+        }
+    }
+
+    fn received(&mut self, now: u64) {
+        self.received = true;
+        self.idle = deadline(now, self.timeout.idle);
+    }
+
+    fn event(&mut self, now: u64, event: &StreamEvent) {
+        let progresses = match event {
+            StreamEvent::TextDelta { text, .. } | StreamEvent::ThinkingDelta { text, .. } => {
+                !text.is_empty()
+            }
+            StreamEvent::ToolCallDelta { arguments, .. } => !arguments.is_empty(),
+            StreamEvent::Progress
+            | StreamEvent::ToolCallStart { .. }
+            | StreamEvent::ToolCallEnd { .. }
+            | StreamEvent::Finish { .. } => true,
+            _ => false,
+        };
+        if progresses {
+            self.semantic = deadline(now, self.timeout.semantic);
+        }
+    }
+}
+
+struct Attempt<'a> {
+    chat_history: Option<&'a chat::HistorySpan>,
+    session_id: &'a str,
+    turn_id: &'a str,
+    request: &'a CanonicalRequest,
+    facts: &'a ProviderFacts,
+    style: ApiStyle,
+    project: Option<&'a str>,
+    timeouts: Timeouts,
+    slot: &'a Slot,
+}
+
+impl ModelDriver {
+    fn now(&self) -> u64 {
+        self.0.clock.monotonic_ms()
+    }
+
+    fn timeouts(&self, def: &Definition) -> Timeouts {
+        let mut timeouts = self.0.timeouts;
+        if def.id == "github-copilot" {
+            let base = Timeouts::default();
+            if timeouts.wall == base.wall {
+                timeouts.wall = 900_000;
+            }
+            if timeouts.headers == base.headers {
+                timeouts.headers = 240_000;
+            }
+            if timeouts.first_byte == base.first_byte {
+                timeouts.first_byte = 240_000;
+            }
+            if timeouts.idle == base.idle {
+                timeouts.idle = 120_000;
+            }
+            if timeouts.semantic == base.semantic {
+                timeouts.semantic = 300_000;
+            }
+        }
+        timeouts.overlay(&def.network)
+    }
+
+    fn timeout(&self, phase: Expired, limits: Timeouts, reached_output: bool) -> Failed {
+        let (kind, code, label, millis, detail) = match phase {
+            Expired::Headers => (
+                FailureKind::Connect,
+                "stream_ttft_timeout",
+                "Stream TTFT timeout",
+                limits.headers,
+                " with no response headers",
+            ),
+            Expired::FirstByte => (
+                FailureKind::Watchdog,
+                "stream_first_byte_timeout",
+                "Stream first-byte timeout",
+                deadline(0, limits.first_byte).min(deadline(0, limits.idle)),
+                " with no stream bytes",
+            ),
+            Expired::Idle => (
+                FailureKind::Watchdog,
+                "stream_idle_timeout",
+                "Stream idle timeout",
+                limits.idle,
+                " with no bytes",
+            ),
+            Expired::Semantic => (
+                FailureKind::Watchdog,
+                "stream_semantic_timeout",
+                "Stream semantic timeout",
+                limits.semantic,
+                " without model/progress event",
+            ),
+            Expired::Total => (
+                FailureKind::TotalTimeout,
+                "request_timeout",
+                "Provider request timed out",
+                limits.wall,
+                "",
+            ),
+        };
+        let message = format!("{label} ({millis}ms{detail}).");
+        self.failed(
+            Evidence {
+                kind: Some(kind),
+                message: &message,
+                reached_output,
+                ..Evidence::default()
+            },
+            code,
+        )
+    }
+
+    async fn read_before<T>(&self, at: u64, read: impl Future<Output = T>) -> Result<T, ()> {
+        let now = self.now();
+        if at == u64::MAX {
+            return Ok(read.await);
+        }
+        if now >= at {
+            return Err(());
+        }
+        let data = before(&*self.0.timer, at - now, read).await?;
+        // A ready reader can win the timer race on every poll.
+        if self.now() >= at { Err(()) } else { Ok(data) }
+    }
+
+    async fn run(&self, call: &CallRequest, slot: &Slot) -> Result<FinalResponse, Failed> {
+        let config = self.config();
+        let mut fleet = self.fleet();
+        for p in &mut fleet {
+            // The fleet and the config come from the same configuration.
+            if let Some(route) = &call.route
+                && route.provider == p.id
+                && !p.models.iter().any(|m| m.name == route.model)
+                && let Some(def) = config.providers.iter().find(|d| d.id == p.id)
+            {
+                p.models.insert(
+                    0,
+                    self.0.catalog.lookup(def.preset_or_custom(), &route.model),
+                );
+            }
+        }
+        let pin = call.route.as_ref().map(|r| Pick {
+            provider: r.provider.clone(),
+            model: r.model.clone(),
+        });
+        let features = call.turn_features.as_ref();
+        let fallback = features
+            .and_then(|m| m.get("provider_fallback"))
+            .and_then(Value::as_bool);
+        let preferred: Vec<_> = features
+            .and_then(|m| m.get("prefer_providers"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        let excluded_models = self.media_exclusions(call, &config, &fleet);
+        let order = router::candidates(
+            &fleet,
+            config.tags.view(),
+            &RoutePolicy {
+                pin: pin.as_ref(),
+                fallback,
+                prefer_providers: &preferred,
+                excluded_models,
+                needs_tools: !call.request.tools.is_empty(),
+                needs_vision: call
+                    .request
+                    .messages
+                    .iter()
+                    .flat_map(|m| &m.parts)
+                    .any(|p| matches!(p.content, Content::Image { .. })),
+                ..RoutePolicy::default()
+            },
+        );
+        let mut last = None;
+        let mut pending = None;
+        let mut trace = Vec::new();
+        let mut tried = BTreeSet::new();
+        for (index, pick) in order.iter().enumerate() {
+            if tried.contains(&pick.provider) {
+                continue;
+            }
+            let (Some(def), Some(model)) = (
+                config.providers.iter().find(|def| def.id == pick.provider),
+                fleet
+                    .iter()
+                    .find(|p| p.id == pick.provider)
+                    .and_then(|p| p.models.iter().find(|m| m.name == pick.model)),
+            ) else {
+                continue;
+            };
+            let standby = order
+                .get(index + 1..)
+                .unwrap_or_default()
+                .iter()
+                .find(|p| p.provider != pick.provider && !tried.contains(&p.provider));
+            let standby = standby.filter(|p| self.route_available(&p.provider));
+            let start = self.now();
+            match self
+                .run_pick(call, slot, def, model, standby.is_some(), || {
+                    if let Some((from, elapsed)) = pending.take()
+                        && let Some(failed) = &last
+                        && let Some(event) =
+                            fallback_event(from, pick, failed, self.0.clock.wall_ms(), elapsed)
+                    {
+                        trace.push(event);
+                    }
+                })
+                .await
+            {
+                Ok(mut reply) => {
+                    reply.continuation.routing_trace = trace;
+                    return Ok(reply);
+                }
+                Err(failed) => {
+                    let class = &failed.class;
+                    if failed.failure.reached_output
+                        || (class.category == Category::RateLimited
+                            && !self.0.retry.fallback_on_rate_limit)
+                        || matches!(
+                            class.category,
+                            Category::ContentFiltered
+                                | Category::ContextLengthExceeded
+                                | Category::OutputBudgetExhausted
+                                | Category::InvalidRequest
+                                | Category::ToolSchemaUnsupported
+                        )
+                    {
+                        return Err(failed);
+                    }
+                    if class.category != Category::ModelUnavailable {
+                        tried.insert(pick.provider.clone());
+                    }
+                    if failed.failure.code.as_deref() != Some("rate-limited") {
+                        pending = Some((pick, self.now().saturating_sub(start)));
+                        last = Some(failed);
+                    } else if last.is_none() {
+                        last = Some(failed);
+                    }
+                }
+            }
+        }
+        Err(last.unwrap_or_else(|| {
+            self.failed(
+                Evidence {
+                    message: "No provider route is available.",
+                    ..Evidence::default()
+                },
+                "unroutable",
+            )
+        }))
+    }
+
+    fn media_exclusions(
+        &self,
+        call: &CallRequest,
+        config: &Configured,
+        fleet: &[router::Provider],
+    ) -> BTreeSet<Pick> {
+        let parts: Vec<_> = call
+            .request
+            .messages
+            .iter()
+            .flat_map(|m| {
+                m.parts.iter().filter_map(|p| match p.content {
+                    Content::Audio { .. } => Some((m.role, "audio", &p.content)),
+                    Content::Document { .. } => Some((m.role, "pdf", &p.content)),
+                    _ => None,
+                })
+            })
+            .collect();
+        let mut excluded = BTreeSet::new();
+        if !parts.is_empty() {
+            for provider in fleet {
+                let Some(def) = config.providers.iter().find(|def| def.id == provider.id) else {
+                    continue;
+                };
+                for model in &provider.models {
+                    let style = def.style_for(model);
+                    if parts.iter().any(|(role, kind, content)| {
+                        !(model.input_modalities.contains(*kind)
+                            || *kind == "pdf" && model.input_modalities.contains("file"))
+                            || !vis_providers::codec::accepts_input(style, *role, content)
+                    }) {
+                        excluded.insert(Pick {
+                            provider: provider.id.clone(),
+                            model: model.name.clone(),
+                        });
+                    }
+                }
+            }
+        }
+        excluded
+    }
+
+    fn notice(
+        &self,
+        call: &CallRequest,
+        provider: &str,
+        next: &str,
+        failed: &Failed,
+        attempt: usize,
+        delay_ms: u64,
+    ) {
+        self.0.observer.retry(
+            &call.run,
+            call.iteration,
+            Notice {
+                provider: provider.into(),
+                next_provider: next.into(),
+                category: failed.class.category,
+                watchdog: None,
+                attempt,
+                delay_ms,
+            },
+        );
+    }
+
+    async fn resolve(
+        &self,
+        id: &str,
+        rejected: Option<&str>,
+        headers_ms: u64,
+    ) -> Result<Resolved, Failed> {
+        let valid = before(
+            &*self.0.timer,
+            headers_ms,
+            self.0.credentials.resolve(id, rejected),
+        )
+        .await;
+        match valid {
+            Ok(Ok(resolved)) => Ok(resolved),
+            Ok(Err(CredentialError::ReauthenticationRequired)) => Err(self.failed(
+                Evidence {
+                    kind: Some(FailureKind::ReauthenticationRequired),
+                    message: CredentialError::REAUTHENTICATION_MESSAGE,
+                    ..Evidence::default()
+                },
+                "reauthentication_required",
+            )),
+            Ok(Err(CredentialError::Missing)) => Err(self.failed(
+                Evidence {
+                    kind: Some(FailureKind::ReauthenticationRequired),
+                    status: Some(401),
+                    message: "The provider has no usable credential.",
+                    ..Evidence::default()
+                },
+                "auth",
+            )),
+            _ => Err(self.failed(
+                Evidence {
+                    kind: Some(FailureKind::Connect),
+                    message: "Cannot resolve the provider credential.",
+                    ..Evidence::default()
+                },
+                "transport",
+            )),
+        }
+    }
+
+    async fn run_pick(
+        &self,
+        call: &CallRequest,
+        slot: &Slot,
+        def: &Definition,
+        model: &Model,
+        has_standby: bool,
+        admitted: impl FnOnce(),
+    ) -> Result<FinalResponse, Failed> {
+        let id = &def.id;
+        let start = self.now();
+        let admission = self.0.health.borrow_mut().claim(id, start, true);
+        let trial = match admission {
+            Admission::Ready => false,
+            Admission::Trial => true,
+            Admission::WaitUntil(time)
+                if !has_standby && time.saturating_sub(start) <= router::MAX_ROUTE_WAIT_MS =>
+            {
+                self.notice(call, id, id, &self.cooling(), 0, time.saturating_sub(start));
+                self.0.timer.sleep_ms(time.saturating_sub(start)).await;
+                match self.0.health.borrow_mut().claim(id, self.now(), true) {
+                    Admission::Ready => false,
+                    Admission::Trial => true,
+                    _ => return Err(self.cooling()),
+                }
+            }
+            _ => return Err(self.cooling()),
+        };
+        let _claim = Claim {
+            health: &self.0.health,
+            provider: id,
+            trial,
+        };
+        admitted();
+        let timeouts = self.timeouts(def);
+        let mut resolved = self.resolve(id, None, timeouts.headers).await?;
+        let style_for = |resolved: &Resolved| {
+            if def.project {
+                model
+                    .style
+                    .or(resolved.style)
+                    .unwrap_or_else(|| def.style_for(model))
+            } else {
+                def.style_for(model)
+            }
+        };
+        let mut style = style_for(&resolved);
+        let mut request = call.request.as_ref().clone();
+        request.model.clone_from(&model.name);
+        request.cache_account = resolved.account.clone().or(request.cache_account);
+        // The Anthropic plan inherits the one-hour cache policy. Do not send
+        // that policy to compatible Messages servers. An explicit marker wins.
+        if style == ApiStyle::Messages
+            && prompt_cache_ttl(id) == Some(CacheTtl::OneHour)
+            && request
+                .messages
+                .iter()
+                .all(|m| m.parts.iter().all(|p| p.cache.is_none()))
+        {
+            vis_engine::prompt::mark_cache(
+                &mut request.messages,
+                CacheTtl::OneHour,
+                call.standing_context.as_deref(),
+            );
+        }
+        let effort = request.reasoning_effort.take();
+        request
+            .max_tokens
+            .get_or_insert_with(|| model.output_budget());
+        let display = call
+            .turn_features
+            .as_ref()
+            .and_then(|features| features.get("thinking_display"))
+            .and_then(Value::as_str);
+        let facts_for = |style, resolved: &Resolved| {
+            let controls = vis_providers::reasoning::controls(
+                id,
+                style,
+                model,
+                call.reasoning_default
+                    .as_str()
+                    .or(def.reasoning_level.as_deref()),
+                effort.as_deref().or(def.reasoning_effort.as_deref()),
+                display,
+            );
+            let mut facts = def.facts(style, resolved);
+            if !def.project
+                && style == ApiStyle::Messages
+                && messages::supports_server_fallback(id, &model.name)
+                && !call.turn_features.as_ref().is_some_and(|features| {
+                    features.get("refusal_fallback").and_then(Value::as_bool) == Some(false)
+                })
+            {
+                facts
+                    .extra_body
+                    .entry("fallbacks")
+                    .or_insert_with(|| Value::from("default"));
+            }
+            for (key, value) in &controls {
+                facts
+                    .extra_body
+                    .entry(key.clone())
+                    .or_insert_with(|| value.clone());
+            }
+            CodexTier::merge_caller(
+                id,
+                call.extra_body.as_ref(),
+                call.turn_features.as_ref(),
+                &mut facts.extra_body,
+            );
+            facts
+        };
+        let mut facts = facts_for(style, &resolved);
+        let mut retried = 0;
+        let mut auth_retries = 0;
+        let mut repaired = false;
+        let mut needs_preflight = true;
+        let mut exact_count = None;
+        loop {
+            if id == "opencode-go" && !call.run.session_id.is_empty() {
+                facts
+                    .headers
+                    .insert("x-opencode-session".into(), call.run.session_id.clone());
+            }
+            // The pinned shape covers only the stock Messages API-key path.
+            let pinned_api_key = (!def.project
+                && !repaired
+                && model.tokenizer.is_none()
+                && def.extra_headers.is_empty()
+                && def.extra_body.is_empty()
+                && call.extra_body.is_none())
+            .then_some(resolved.credential.as_deref())
+            .flatten();
+            let prepared = prompt_cache::prepare(
+                call,
+                &request,
+                &facts,
+                style,
+                self.0.clock.wall_ms(),
+                pinned_api_key,
+            );
+            let sent = prepared.as_ref().map_or(&request, |cache| &*cache.request);
+            let history = call
+                .history
+                .as_ref()
+                .filter(|_| std::ptr::eq(sent, &request));
+            if needs_preflight {
+                let estimate = history.map(|history| &history.estimate);
+                exact_count = self.preflight(sent, &facts, style, model, estimate).await?;
+                needs_preflight = false;
+            }
+            #[cfg(any(test, feature = "websocket"))]
+            let socket = if style == ApiStyle::Responses && !facts.stateless_items {
+                self.try_socket(call, sent, &facts, slot, timeouts).await
+            } else {
+                None
+            };
+            #[cfg(not(any(test, feature = "websocket")))]
+            let socket: Option<Result<FinalResponse, Failed>> = None;
+            let result = match socket {
+                Some(result) => result.map(|reply| (reply, false)),
+                None => {
+                    self.attempt(Attempt {
+                        chat_history: history.and_then(|history| history.chat.as_ref()),
+                        turn_id: &call.run.turn_id,
+                        session_id: &call.run.session_id,
+                        request: sent,
+                        facts: &facts,
+                        style,
+                        project: resolved.cloud_project.as_deref(),
+                        timeouts,
+                        slot,
+                    })
+                    .await
+                }
+            };
+            let failed = match result {
+                Ok((mut reply, can_replay)) => {
+                    reply.continuation.exact_input_count = exact_count;
+                    self.0.health.borrow_mut().accepted(id);
+                    if can_replay {
+                        self.plan_warm(
+                            slot.warm_generation,
+                            warm::Source {
+                                def,
+                                model,
+                                resolved: &resolved,
+                                request: sent,
+                                turn_id: &call.run.turn_id,
+                                facts: &facts,
+                                reply: &reply,
+                                style,
+                                timeouts,
+                            },
+                        );
+                    }
+                    if let Some(checkpoint) = prepared.and_then(|cache| cache.confirm(&reply)) {
+                        slot.emit(ProviderFrame::Cache(Box::new(checkpoint))).await;
+                    }
+                    return Ok(reply);
+                }
+                Err(failed) => failed,
+            };
+            let now = self.now();
+            let category = failed.class.category;
+            if !repaired
+                && !failed.failure.reached_output
+                && let Some(repair) = failed.repair
+            {
+                repaired = true;
+                needs_preflight = true;
+                match repair {
+                    Repair::StatelessItems => facts.stateless_items = true,
+                    Repair::DisableExplicitCache => facts.disable_explicit_cache = true,
+                    Repair::StripAdditionalProperties => facts.strip_additional_properties = true,
+                }
+                self.notice(call, id, id, &failed, 1, 0);
+                continue;
+            }
+            if category == Category::Auth && !failed.failure.reached_output {
+                let delay = [0, 2400, 3600, 4800].get(auth_retries).copied();
+                if auth_retries == 0 && self.0.health.borrow_mut().grant_forced_refresh(id, now) {
+                    let previous = resolved.credential.as_deref();
+                    if previous.is_some()
+                        && let Ok(next) = self.resolve(id, previous, timeouts.headers).await
+                        && next.credential.as_deref() != previous
+                    {
+                        resolved = next;
+                        style = style_for(&resolved);
+                        facts = facts_for(style, &resolved);
+                        request.cache_account.clone_from(&resolved.account);
+                        needs_preflight = true;
+                        self.0.health.borrow_mut().refreshed(id, now);
+                    } else {
+                        self.0.health.borrow_mut().auth_failure(id, now);
+                        return Err(failed);
+                    }
+                }
+                if let Some(delay) = delay
+                    && self.0.health.borrow().propagation(id, now)
+                {
+                    auth_retries += 1;
+                    self.notice(call, id, id, &failed, auth_retries, delay);
+                    if delay > 0 {
+                        self.0.timer.sleep_ms(delay).await;
+                    }
+                    continue;
+                }
+                self.0.health.borrow_mut().auth_failure(id, now);
+                return Err(failed);
+            }
+            if category == Category::RateLimited {
+                self.0.health.borrow_mut().rate_limited(
+                    id,
+                    now,
+                    failed.class.retry_after_ms.unwrap_or(1000),
+                );
+            } else if matches!(
+                category,
+                Category::TransportDrop
+                    | Category::ConnectTimeout
+                    | Category::UpstreamTimeout
+                    | Category::GatewayUnavailable
+                    | Category::StreamInterrupted
+            ) {
+                self.0.health.borrow_mut().transient_failure(id, now);
+            }
+            if !failed.class.retryable || call.attempt > 0 {
+                return Err(failed);
+            }
+            let code = failed.failure.code.as_deref();
+            let watchdog = vis_providers::error::watchdog_reason(code);
+            let stream_failure = category == Category::StreamInterrupted || watchdog.is_some();
+            let ladder = if !stream_failure {
+                &self.0.retry.delays_ms[..]
+            } else if !has_standby {
+                &[1000, 3000][..]
+            } else if watchdog.is_some() && code != Some("stream_ttft_timeout") {
+                &[1000][..]
+            } else {
+                &[]
+            };
+            let retry_after = (!stream_failure)
+                .then_some(failed.class.retry_after_ms)
+                .flatten();
+            let Some(delay) =
+                self.0
+                    .retry
+                    .delay(ladder, retried, now.saturating_sub(start), retry_after)
+            else {
+                return Err(failed);
+            };
+            retried += 1;
+            self.0.observer.retry(
+                &call.run,
+                call.iteration,
+                Notice {
+                    provider: id.into(),
+                    next_provider: id.into(),
+                    category,
+                    watchdog: watchdog.map(|reason| WatchdogNotice {
+                        reason,
+                        message: failed.failure.message.clone(),
+                        model: request.model.clone(),
+                        max_retries: ladder.len(),
+                    }),
+                    attempt: retried,
+                    delay_ms: delay,
+                },
+            );
+            if delay > 0 {
+                self.0.timer.sleep_ms(delay).await;
+            }
+        }
+    }
+
+    fn cooling(&self) -> Failed {
+        self.failed(
+            Evidence {
+                status: Some(429),
+                message: "The provider is in cooldown.",
+                ..Evidence::default()
+            },
+            "rate-limited",
+        )
+    }
+
+    fn failed(&self, evidence: Evidence<'_>, code: &str) -> Failed {
+        Failed::from_evidence(evidence, code, &*self.0.clock)
+    }
+}
+
+impl ModelDriver {
+    async fn attempt(&self, attempt: Attempt<'_>) -> Result<(FinalResponse, bool), Failed> {
+        let Attempt {
+            chat_history,
+            turn_id,
+            session_id,
+            request,
+            facts,
+            style,
+            project,
+            timeouts,
+            slot,
+        } = attempt;
+        let make = |kind, msg, code, reached_output| {
+            self.failed(
+                Evidence {
+                    kind,
+                    message: msg,
+                    reached_output,
+                    ..Evidence::default()
+                },
+                code,
+            )
+        };
+        let wire = match style {
+            ApiStyle::Chat => chat::build_request_with_history(request, facts, chat_history),
+            ApiStyle::Messages => messages::build_request(request, facts),
+            ApiStyle::Responses => responses::build_request(request, facts),
+            ApiStyle::Gemini => gemini::build_request(request, facts),
+            ApiStyle::CloudCode => {
+                let project = project.ok_or_else(|| {
+                    make(
+                        Some(FailureKind::MetadataUnavailable),
+                        "Cloud Code has no project.",
+                        "model-unavailable",
+                        false,
+                    )
+                })?;
+                cloud_code::build_request(request, facts, project, turn_id)
+            }
+        };
+        let plan = if style == ApiStyle::Messages
+            && facts.provider == "anthropic"
+            && facts.anthropic_identity.is_none()
+            && !session_id.is_empty()
+        {
+            self.0
+                .threads
+                .borrow_mut()
+                .plan(session_id, &wire, self.now())
+        } else {
+            None
+        };
+        let Some(mut pending) = plan else {
+            return self
+                .send_wire(wire, style, request, facts, slot, timeouts)
+                .await
+                .map(|reply| (reply, true));
+        };
+        if pending.invalid_input() {
+            return Err(make(
+                Some(FailureKind::MetadataUnavailable),
+                "An empty thread turn requires pause_turn; a paused turn requires empty input.",
+                "invalid-thread-input",
+                false,
+            ));
+        }
+        let result = loop {
+            let result = self
+                .send_wire(pending.wire(&wire), style, request, facts, slot, timeouts)
+                .await;
+            if let Err(failed) = &result
+                && !failed.failure.reached_output
+                && let Some(repair) = failed.thread_repair
+                && pending.recover(repair)
+            {
+                continue;
+            }
+            break result;
+        };
+        let can_replay = pending.can_replay();
+        self.0.threads.borrow_mut().accept(
+            session_id,
+            pending,
+            result.as_ref().ok(),
+            result.as_ref().is_err_and(|error| error.thread_refusal),
+            self.now(),
+        );
+        result.map(|reply| (reply, can_replay))
+    }
+
+    async fn send_wire(
+        &self,
+        wire: HttpRequest,
+        style: ApiStyle,
+        request: &CanonicalRequest,
+        facts: &ProviderFacts,
+        slot: &Slot,
+        timeout: Timeouts,
+    ) -> Result<FinalResponse, Failed> {
+        let make = |kind, msg, code, reached_output| {
+            self.failed(
+                Evidence {
+                    kind,
+                    message: msg,
+                    reached_output,
+                    ..Evidence::default()
+                },
+                code,
+            )
+        };
+        let decoder: Box<dyn StreamCodec> = match style {
+            ApiStyle::Chat => Box::new(chat::Stream::new(request, facts)),
+            ApiStyle::Messages => Box::new(messages::Stream::new(request, facts)),
+            ApiStyle::Responses => Box::new(responses::Stream::new(request, facts)),
+            ApiStyle::Gemini | ApiStyle::CloudCode => Box::new(gemini::Stream::new(request, facts)),
+        };
+        // Read a requested stream as SSE. Codex can omit the content type.
+        let streamed = wire
+            .headers
+            .get("accept")
+            .is_some_and(|s| s.contains("text/event-stream"));
+        let now = self.now();
+        let wall = deadline(now, timeout.wall);
+        let headers = deadline(now, timeout.headers);
+        let mut body = self
+            .read_before(wall.min(headers), async {
+                self.0.http.send(wire).await.map(Body)
+            })
+            .await
+            .map_err(|()| {
+                let phase = if wall <= headers {
+                    Expired::Total
+                } else {
+                    Expired::Headers
+                };
+                self.timeout(phase, timeout, false)
+            })?
+            .map_err(|_| {
+                make(
+                    Some(FailureKind::TransportDrop),
+                    "Provider connection dropped.",
+                    "transport_drop",
+                    false,
+                )
+            })?;
+        let status = body.0.status;
+        let headers = body.0.headers.clone();
+        let windows = rate_windows(&headers, self.0.clock.wall_ms());
+        if !windows.is_empty() {
+            self.0
+                .windows
+                .borrow_mut()
+                .insert(facts.provider.clone(), windows);
+        }
+        if !(200..300).contains(&status) {
+            let raw = self
+                .read_before(
+                    wall.min(deadline(self.now(), timeout.first_byte)),
+                    body.bytes(),
+                )
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .unwrap_or_default();
+            let text = String::from_utf8_lossy(&raw);
+            let json = serde_json::from_slice::<Value>(&raw).unwrap_or_default();
+            let error_type = json
+                .pointer("/error/code")
+                .and_then(Value::as_str)
+                .or_else(|| json.pointer("/error/type").and_then(Value::as_str));
+            return Err(self.failed(
+                Evidence {
+                    status: Some(status),
+                    headers: Some(&headers),
+                    body: &text,
+                    message: "Provider HTTP request failed.",
+                    error_type,
+                    ..Evidence::default()
+                },
+                "provider_http",
+            ));
+        }
+        let content_type = headers.get("content-type").map(|s| s.to_ascii_lowercase());
+        let sse = style != ApiStyle::CloudCode
+            && content_type.as_deref().map_or(streamed, |s| {
+                s.contains("text/event-stream") || (streamed && !s.contains("json"))
+            });
+        self.reduce(Reduction {
+            body,
+            decoder,
+            slot,
+            timeout,
+            wall,
+            sse,
+            route: Route {
+                provider: facts.provider.clone(),
+                model: request.model.clone(),
+            },
+        })
+        .await
+    }
+
+    async fn reduce(&self, stream: Reduction<'_>) -> Result<FinalResponse, Failed> {
+        let Reduction {
+            mut body,
+            mut decoder,
+            slot,
+            timeout,
+            wall,
+            sse,
+            route,
+        } = stream;
+        decoder.set_http_facts(body.0.status, &body.0.headers);
+        let mut watchdog = StreamDeadline::new(self.now(), wall, timeout);
+        let mut reader = Reader::default();
+        let mut bytes = Vec::new();
+        let mut reached = false;
+        let reply = loop {
+            let (at, phase) = watchdog.next();
+            let result = self.read_before(at, body.next()).await;
+            let failure = |kind, code, message, reached_output| {
+                self.failed(
+                    Evidence {
+                        kind,
+                        message,
+                        reached_output,
+                        ..Evidence::default()
+                    },
+                    code,
+                )
+            };
+            let mut events = Vec::new();
+            match result {
+                Err(()) => return Err(self.timeout(phase, timeout, reached)),
+                Ok(Some(Err(_))) => {
+                    return Err(failure(
+                        Some(FailureKind::Truncated),
+                        "stream_truncated",
+                        "Provider connection dropped during the response.",
+                        reached,
+                    ));
+                }
+                Ok(Some(Ok(chunk))) if !chunk.is_empty() => {
+                    watchdog.received(self.now());
+                    if sse {
+                        let framed =
+                            reader.feed(&chunk, |event| events.extend(decoder.feed(event)));
+                        if framed.is_err() {
+                            // Events decoded before the bad frame still reach the
+                            // caller, so `reached` shows the output it already saw.
+                            for event in events.drain(..) {
+                                self.emit_event(slot, event, &body.0.headers, &mut reached)
+                                    .await?;
+                            }
+                            return Err(failure(
+                                Some(FailureKind::Truncated),
+                                "stream_truncated",
+                                "Provider stream does not use valid SSE framing.",
+                                reached,
+                            ));
+                        }
+                    } else {
+                        if bytes.len().saturating_add(chunk.len())
+                            > vis_providers::sse::MAX_EVENT_BYTES
+                        {
+                            return Err(failure(
+                                None,
+                                "response_limit",
+                                "Provider response is too large.",
+                                reached,
+                            ));
+                        }
+                        bytes.extend_from_slice(&chunk);
+                    }
+                }
+                Ok(Some(Ok(_))) => continue,
+                Ok(None) => {
+                    if !sse {
+                        let data = serde_json::from_slice(&bytes).map_err(|_| {
+                            failure(
+                                Some(FailureKind::Truncated),
+                                "stream_truncated",
+                                "Provider response does not use valid JSON.",
+                                reached,
+                            )
+                        })?;
+                        events.extend(decoder.feed(Event::Json { name: None, data }));
+                    }
+                    events.extend(decoder.eof());
+                    for event in events {
+                        self.emit_event(slot, event, &body.0.headers, &mut reached)
+                            .await?;
+                    }
+                    break decoder.response();
+                }
+            }
+            for event in events {
+                watchdog.event(self.now(), &event);
+                self.emit_event(slot, event, &body.0.headers, &mut reached)
+                    .await?;
+            }
+            // Per-chunk work stays proportional to the chunk: the decoder is
+            // read once, by value, only after it reaches its terminal event.
+            if decoder.ended() {
+                break decoder.response();
+            }
+        };
+        let mut reply = self.finish(reply, route, &body.0.headers, reached)?;
+        drop(body);
+        if decoder.needs_reasoning_estimate(&reply)
+            && let Some(load) = &self.0.tokenizer
+            && let Some(tokenizer) = load().await
+        {
+            messages::estimate_reasoning(&mut reply, &*tokenizer);
+        }
+        Ok(reply)
+    }
+
+    async fn emit_event(
+        &self,
+        slot: &Slot,
+        event: StreamEvent,
+        headers: &Headers,
+        reached: &mut bool,
+    ) -> Result<(), Failed> {
+        match &event {
+            StreamEvent::Error { failure } => {
+                let evidence = Evidence {
+                    headers: Some(headers),
+                    reached_output: *reached || failure.reached_output,
+                    ..Evidence::from(failure)
+                };
+                return Err(self.failed(evidence, "provider_stream"));
+            }
+            StreamEvent::TextDelta { text, .. } => *reached |= !text.is_empty(),
+            StreamEvent::ToolCallDelta { arguments, .. } => *reached |= !arguments.is_empty(),
+            StreamEvent::ToolCallStart { .. } | StreamEvent::ToolCallEnd { .. } => *reached = true,
+            _ => {}
+        }
+        if !slot.silent {
+            slot.emit(ProviderFrame::Event(event)).await;
+        }
+        Ok(())
+    }
+
+    fn finish(
+        &self,
+        mut reply: FinalResponse,
+        route: Route,
+        headers: &Headers,
+        reached: bool,
+    ) -> Result<FinalResponse, Failed> {
+        if let Some(selected) = &mut reply.route {
+            selected.provider = route.provider;
+        } else {
+            reply.route = Some(route);
+        }
+        if matches!(
+            reply.continuation.terminal_kind,
+            Some(TerminalKind::Truncated | TerminalKind::Failed) | None
+        ) {
+            return Err(self.failed(
+                Evidence {
+                    kind: Some(FailureKind::Truncated),
+                    headers: Some(headers),
+                    message: "Provider stream ended without a terminal answer.",
+                    reached_output: reached,
+                    ..Evidence::default()
+                },
+                "stream_truncated",
+            ));
+        }
+        if matches!(
+            reply.finish,
+            Some(FinishReason::Refusal | FinishReason::ContentFilter)
+        ) {
+            let mut failure = self.failed(
+                Evidence {
+                    kind: Some(FailureKind::Refusal),
+                    headers: Some(headers),
+                    stop_details: reply.continuation.stop_details.as_ref(),
+                    message: "The provider refused this request.",
+                    reached_output: reached,
+                    ..Evidence::default()
+                },
+                "refusal",
+            );
+            failure.thread_refusal = reply.finish == Some(FinishReason::Refusal);
+            return Err(failure);
+        }
+        Ok(reply)
+    }
+}
+
+struct Reduction<'a> {
+    body: Body,
+    decoder: Box<dyn StreamCodec>,
+    slot: &'a Slot,
+    timeout: Timeouts,
+    wall: u64,
+    sse: bool,
+    route: Route,
+}
+
+#[cfg(test)]
+mod duplicate_tests {
+    use super::*;
+    use crate::Resolved;
+    use std::cell::Cell;
+    use std::collections::VecDeque;
+    use vis_engine::transcript::text_message;
+    use vis_providers::{
+        canonical::Role,
+        ports::{Abort, ByteStream, HttpResponse, PortError},
+    };
+
+    #[derive(Default)]
+    struct Time(Cell<u64>);
+    impl ClockPort for Time {
+        fn wall_ms(&self) -> i64 {
+            0
+        }
+        fn monotonic_ms(&self) -> u64 {
+            self.0.get()
+        }
+    }
+    impl TimerPort for Time {
+        fn sleep_ms(&self, _: u64) -> LocalFuture<'_, ()> {
+            Box::pin(async {})
+        }
+    }
+    struct Chunks(Rc<RefCell<VecDeque<Vec<u8>>>>);
+    impl ByteStream for Chunks {
+        fn poll_chunk(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+        ) -> Poll<Option<Result<Vec<u8>, PortError>>> {
+            Poll::Ready(self.0.borrow_mut().pop_front().map(Ok))
+        }
+    }
+    struct NoAbort;
+    impl Abort for NoAbort {
+        fn abort(&self) {}
+    }
+    struct Http;
+    impl HttpPort for Http {
+        fn send(&self, _: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
+            let body = br#"{"choices":[{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}]}"#.to_vec();
+            Box::pin(async move {
+                Ok(HttpResponse {
+                    status: 200,
+                    headers: Headers::from([("content-type".into(), "application/json".into())]),
+                    chunks: Box::pin(Chunks(Rc::new(RefCell::new(VecDeque::from([body]))))),
+                    abort: Box::new(NoAbort),
+                })
+            })
+        }
+    }
+    impl Credentials for Http {
+        fn resolve<'a>(
+            &'a self,
+            _: &'a str,
+            _: Option<&'a str>,
+        ) -> LocalFuture<'a, Result<Resolved, CredentialError>> {
+            Box::pin(async {
+                Ok(Resolved {
+                    credential: Some("k".into()),
+                    ..Resolved::default()
+                })
+            })
+        }
+    }
+    fn ready<T>(work: impl Future<Output = T>) -> T {
+        let mut work = std::pin::pin!(work);
+        match work
+            .as_mut()
+            .poll(&mut Context::from_waker(std::task::Waker::noop()))
+        {
+            Poll::Ready(result) => result,
+            Poll::Pending => panic!("expected a scripted result"),
+        }
+    }
+
+    #[test]
+    fn a_repeated_provider_id_routes_once() {
+        let http = Rc::new(Http);
+        let time = Rc::new(Time::default());
+        let config = Configured {
+            providers: vec![
+                Definition {
+                    id: "dup".into(),
+                    models: vec![Model::from_name("one")],
+                    ..Definition::default()
+                },
+                Definition {
+                    id: "dup".into(),
+                    models: vec![Model::from_name("two")],
+                    ..Definition::default()
+                },
+            ],
+            ..Configured::default()
+        };
+        let driver =
+            ModelDriver::builder(config, http.clone(), time.clone(), time, http.clone()).build();
+        let call = CallRequest {
+            run: Run {
+                run_id: "run".into(),
+                session_id: "session".into(),
+                turn_id: "turn".into(),
+            },
+            iteration: 0,
+            route: None,
+            attempt: 0,
+            request: CanonicalRequest {
+                model: "one".into(),
+                messages: vec![text_message(Role::User, "hi")],
+                stream: false,
+                ..CanonicalRequest::default()
+            }
+            .into(),
+            extra_body: None,
+            reasoning_default: Value::Null,
+            standing_context: None,
+            turn_features: None,
+            cache: None,
+            history: None,
+        };
+        assert_eq!(
+            driver
+                .fleet()
+                .iter()
+                .map(|p| p.id.as_str())
+                .collect::<Vec<_>>(),
+            ["dup"],
+            "a repeated provider ID must reach the fleet once"
+        );
+        let mut frames = ready(driver.request(call)).unwrap();
+        loop {
+            match ready(poll_fn(|cx| frames.as_mut().poll_frame(cx))).expect("frame") {
+                ProviderFrame::Reply(reply) => {
+                    assert_eq!(reply.parts.len(), 1);
+                    assert!(
+                        matches!(&reply.parts[0].content, Content::Text { text } if text == "hi")
+                    );
+                    return;
+                }
+                ProviderFrame::Failure(error) => panic!("{error:?}"),
+                ProviderFrame::Classified(error) => panic!("{error:?}"),
+                ProviderFrame::Retry { .. } => panic!("unexpected retry frame"),
+                ProviderFrame::Event(_) => {}
+                ProviderFrame::Cache(_) => {}
+            }
+        }
+    }
+
+    /// Streams one text delta, then a frame that is not valid SSE JSON.
+    struct BadFrame(Cell<u32>);
+    impl HttpPort for BadFrame {
+        fn send(&self, _: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
+            self.0.set(self.0.get() + 1);
+            // One chunk: the good event and the bad frame arrive together.
+            let chunks = VecDeque::from([
+                b"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\ndata: {not json\n\n".to_vec(),
+            ]);
+            Box::pin(async move {
+                Ok(HttpResponse {
+                    status: 200,
+                    headers: Headers::from([("content-type".into(), "text/event-stream".into())]),
+                    chunks: Box::pin(Chunks(Rc::new(RefCell::new(chunks)))),
+                    abort: Box::new(NoAbort),
+                })
+            })
+        }
+    }
+
+    #[test]
+    fn a_bad_sse_frame_after_output_keeps_the_output_and_does_not_retry() {
+        let http = Rc::new(BadFrame(Cell::new(0)));
+        let time = Rc::new(Time::default());
+        let config = Configured {
+            providers: vec![Definition {
+                id: "p".into(),
+                models: vec![Model::from_name("one")],
+                ..Definition::default()
+            }],
+            ..Configured::default()
+        };
+        let driver =
+            ModelDriver::builder(config, http.clone(), time.clone(), time, Rc::new(Http)).build();
+        let call = CallRequest {
+            run: Run {
+                run_id: "run".into(),
+                session_id: "session".into(),
+                turn_id: "turn".into(),
+            },
+            iteration: 0,
+            route: None,
+            attempt: 0,
+            request: CanonicalRequest {
+                model: "one".into(),
+                messages: vec![text_message(Role::User, "hi")],
+                stream: true,
+                ..CanonicalRequest::default()
+            }
+            .into(),
+            extra_body: None,
+            reasoning_default: Value::Null,
+            standing_context: None,
+            turn_features: None,
+            cache: None,
+            history: None,
+        };
+        let mut frames = ready(driver.request(call)).unwrap();
+        let mut text = String::new();
+        let failure = loop {
+            match ready(poll_fn(|cx| frames.as_mut().poll_frame(cx))).expect("frame") {
+                ProviderFrame::Event(StreamEvent::TextDelta { text: delta, .. }) => {
+                    text.push_str(&delta)
+                }
+                ProviderFrame::Event(_) | ProviderFrame::Cache(_) => {}
+                ProviderFrame::Classified(failure) => break failure,
+                other => panic!("unexpected frame {other:?}"),
+            }
+        };
+        assert_eq!(
+            text, "hi",
+            "the delta decoded before the bad frame must arrive"
+        );
+        assert_eq!(failure.stream.code.as_deref(), Some("stream_truncated"));
+        assert!(failure.stream.reached_output);
+        assert_eq!(
+            http.0.get(),
+            1,
+            "a reply that reached output must not be sent again"
+        );
+    }
+}

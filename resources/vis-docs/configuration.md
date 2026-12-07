@@ -698,8 +698,7 @@ jail:
 paths in the allow list.
 
 Vis can jail only processes it starts. Attaching to a process cannot add a jail, and a running
-process keeps its original profile. After an upgrade, restart Vis if a native tool such as `bb` or
-`clj-kondo` reports `CSunMiscSignal.open() failed`. For network rules and help with denied
+process keeps its original profile. For network rules and help with denied
 operations, read [Process jail and network policy](jail.md).
 
 Shared Python packages live in `~/.vis/python/packages` unless you set `VIS_PYTHON_PACKAGES`.
@@ -736,7 +735,7 @@ without verification.
 The merged setting applies to `py3`, trusted Python extensions, and `vis-agent python` with or
 without `--shared`. It also applies to language extension REPLs that use `vis-agent python`. Python
 `ssl` contexts honor it, including those that the standard library and libraries create with
-`ssl.SSLContext`. JVM TLS, `gh`, `curl`, uv, external Python processes, and other TLS
+`ssl.SSLContext`. `gh`, `curl`, uv, external Python processes, and other TLS
 implementations do not.
 
 Vis sets `VIS_PYTHON_TLS_STRICT` to `true` or `false` for that Python process. After a change, run

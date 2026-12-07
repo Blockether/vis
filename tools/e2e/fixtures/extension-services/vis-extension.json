@@ -1,0 +1,20 @@
+{
+  "contract_version": 2,
+  "name": "fixture-services",
+  "version": "1.0.0",
+  "description": "Check extension state and attachments.",
+  "category": "tools",
+  "implementations": {"fixture-runtime": "extension.py"},
+  "grants": [{"path": "${workspace}/notes.txt", "mode": "read", "reason": "Read the test notes."}],
+  "settings": [
+    {"id": "fixture_service_mode", "label": "Fixture mode", "type": "string", "default": "default mode"},
+    {"id": "fixture_service_external", "label": "Fixture external", "default": false, "read": "read_local", "write": "write_local"}
+  ],
+  "tools": [
+    {"id": "write", "doc": "Save and attach a message.", "parameters": [], "result": {"type": "object"}},
+    {"id": "read", "doc": "Read the saved message.", "parameters": [], "result": {"type": "object"}},
+    {"id": "upload", "doc": "Stage a file for a later turn.", "parameters": [], "result": {"type": "object"}},
+    {"id": "open-signal", "doc": "Read a signal from this call.", "parameters": [], "result": {"type": "object"}},
+    {"id": "check-signal", "doc": "Check that an old signal stream ended.", "parameters": [], "result": {"type": "object"}}
+  ]
+}

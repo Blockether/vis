@@ -1,0 +1,589 @@
+//! Compose shell chrome with application surfaces.
+
+use crate::{
+    agent_team::{self, dock, model as team_model},
+    composer::{self, keymap::Keymap, queue},
+    dialogs, live_views, media, navigator, settings,
+    shell::viewport,
+    shell::{
+        self, Features, FrameMeta, Model, ShellState,
+        footer::{Footer, Usage},
+        header::{ChannelStatus, Header},
+        hit::{Action, HitMap},
+        layout::Slot,
+        runtime::Runtime,
+    },
+    state::{App, Turn},
+    transcript::{self, TranscriptMsg},
+    voice::Level,
+};
+use ratatui::{
+    Frame,
+    buffer::Buffer,
+    layout::{Position, Rect},
+};
+use vis_tui_theme::Palette;
+
+/// Keep gateway text in a screen cell. It must not issue terminal commands.
+pub fn label(text: &str) -> String {
+    text.chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect()
+}
+
+struct PromptView<'a> {
+    runtime: &'a mut Runtime,
+    app: &'a App,
+    now_ms: u64,
+    pointer: Option<Position>,
+    panel_focused: bool,
+    shown: bool,
+    queued: Vec<queue::Row>,
+}
+
+impl PromptView<'_> {
+    fn queue_tray(&self) -> queue::Tray<'_> {
+        let session = self.app.active_session();
+        queue::Tray {
+            rows: &self.queued,
+            session_id: session.map_or("", |s| s.id.as_str()),
+            running: session.is_some_and(|s| s.is_loading()),
+            under_team: self.shows(Slot::Dock),
+            ..queue::Tray::default()
+        }
+    }
+}
+
+impl Features for PromptView<'_> {
+    fn keymap(&self) -> &Keymap {
+        self.runtime.prompt.editor.keymap()
+    }
+    fn size(&self, slot: Slot, area: Rect) -> u16 {
+        match slot {
+            Slot::Sidebar => {
+                navigator::geometry(area, &self.runtime.navigator).map_or(0, |g| g.rail.width)
+            }
+            Slot::Panel => live_views::panel_geometry(area.width).width,
+            Slot::Composer => composer::height(
+                area.width,
+                (area.height / 3).max(1),
+                &self.runtime.prompt.editor,
+            ),
+            Slot::Dock => {
+                let Some(session) = self.app.active_session() else {
+                    return 0;
+                };
+                let Some(state) = self.runtime.team.docks.get(&session.id) else {
+                    return 0;
+                };
+                let chords = self.runtime.chords();
+                let input = self.runtime.team_input(
+                    &session.id,
+                    session
+                        .active_turn
+                        .as_ref()
+                        .and_then(|a| a.turn.id.as_deref()),
+                    &chords,
+                    self.now_ms,
+                );
+                dock::height(area.width, state, &input.dock) as u16
+            }
+            Slot::Queue => queue::height(self.queue_tray()).min(area.height.into()) as u16,
+            Slot::Attachments => {
+                composer::attachment_height(self.runtime.prompt.editor.attachments.len()) as u16
+            }
+            _ => 0,
+        }
+    }
+    fn shows(&self, slot: Slot) -> bool {
+        match slot {
+            Slot::Overlay => {
+                self.runtime.dialogs.is_active() || self.runtime.global_app.view.is_some()
+            }
+            Slot::Sidebar => self.runtime.navigator.open,
+            Slot::Panel => self.runtime.live_panel,
+            Slot::Dock => self
+                .app
+                .active_session()
+                .is_some_and(|s| self.runtime.team.docks.contains_key(&s.id)),
+            Slot::Composer => self.shown,
+            Slot::Queue => self.shown && !self.queued.is_empty(),
+            Slot::Attachments => self.shown && !self.runtime.prompt.editor.attachments.is_empty(),
+            _ => false,
+        }
+    }
+    fn foreground(
+        &mut self,
+        layout: &shell::layout::Layout,
+        buf: &mut Buffer,
+        hits: &mut HitMap,
+        palette: &dyn Palette,
+    ) -> Option<Position> {
+        self.runtime
+            .paint_layers(self.app, layout, buf, hits, palette, self.now_ms)
+    }
+    fn paint(
+        &mut self,
+        slot: Slot,
+        area: Rect,
+        buf: &mut Buffer,
+        hits: &mut HitMap,
+        palette: &dyn Palette,
+    ) -> Option<Position> {
+        match slot {
+            Slot::Sidebar => {
+                navigator::render(area, buf, &self.runtime.navigator, palette);
+                navigator::cursor(area, &self.runtime.navigator).map(|(x, y)| Position::new(x, y))
+            }
+            Slot::Panel => {
+                let session = self.app.active_session()?;
+                let state = self.runtime.live.get_mut(&session.id)?;
+                state.panel.focused = self.panel_focused;
+                let painted = live_views::paint::panel(
+                    area,
+                    buf,
+                    &state.panes,
+                    &state.panel,
+                    palette,
+                    self.now_ms as i64,
+                );
+                shell::layers::apply_live_paint(state, hits, painted);
+                None
+            }
+            Slot::Transcript => {
+                let session = self.app.active_session()?;
+                let state = self.runtime.transcript.get_mut(&session.id)?;
+                let content = viewport::content(area);
+                transcript::update(
+                    state,
+                    TranscriptMsg::Resize {
+                        columns: content.width.into(),
+                        rows: content.height.into(),
+                        answer_band: palette.color("answer-bg") != palette.color("terminal-bg"),
+                    },
+                );
+                transcript::render_body(content, buf, state, palette);
+                if let Some(bar) = viewport::Bar::new(area, state) {
+                    bar.paint(buf, palette);
+                }
+                for hit in transcript::body_hits(content, state) {
+                    hits.register(hit.bounds, Action::Transcript(hit.target));
+                }
+                if let Some(count) = state.remaining_message_count() {
+                    let keymap = self.runtime.prompt.editor.keymap();
+                    viewport::jump(
+                        area,
+                        buf,
+                        count,
+                        &mut shell::paint::Chrome {
+                            hits,
+                            pointer: self.pointer,
+                            palette,
+                            keymap,
+                        },
+                    );
+                }
+                transcript::find_cursor(content, state)
+            }
+            Slot::Dock => {
+                let session = self.app.active_session()?;
+                let chords = self.runtime.chords();
+                let mut input = self.runtime.team_input(
+                    &session.id,
+                    session
+                        .active_turn
+                        .as_ref()
+                        .and_then(|a| a.turn.id.as_deref()),
+                    &chords,
+                    self.now_ms,
+                );
+                input.dock.max_lines = Some(usize::from(area.height));
+                for hit in agent_team::render(area, buf, &self.runtime.team, &input, palette) {
+                    hits.register(hit.bounds, Action::Dock(hit.action));
+                }
+                None
+            }
+            Slot::Overlay => {
+                let runtime = &mut self.runtime;
+                let metrics = runtime.dialogs.metrics;
+                if runtime.global_app.view.is_some() && !runtime.dialogs.is_active() {
+                    use crate::apps::{self, AppsMsg};
+                    apps::update(&mut runtime.global_app, AppsMsg::Resize { area, metrics });
+                    apps::render(area, buf, &runtime.global_app, palette);
+                    return apps::cursor(area, &runtime.global_app);
+                }
+                let help_on_top = runtime.dialogs.top().is_some_and(|m| m.id == "help");
+                let painted = if help_on_top {
+                    let sections = shell::help::sections(runtime.prompt.editor.keymap());
+                    let hovered = self
+                        .pointer
+                        .is_some_and(|p| runtime.painted.close.contains(p));
+                    // The help host changes the paper without resetting the
+                    // graphics ink left by the jump control painted before it.
+                    let jump_visible = self
+                        .app
+                        .active_session()
+                        .and_then(|session| runtime.transcript.get(&session.id))
+                        .and_then(|state| state.remaining_message_count())
+                        .is_some();
+                    let ink = if jump_visible { "button-fg" } else { "text-fg" };
+                    let (layout, scroll) = dialogs::components::render_help(
+                        area,
+                        buf,
+                        &sections,
+                        runtime.help_scroll,
+                        dialogs::components::HelpChrome {
+                            hovered,
+                            metrics,
+                            paper_ink: palette.color(ink).unwrap_or_default(),
+                        },
+                        palette,
+                    );
+                    runtime.help_max = scroll.maximum;
+                    Some(dialogs::Painted::with(layout, None))
+                } else {
+                    dialogs::render_with(
+                        area,
+                        buf,
+                        &runtime.dialogs,
+                        palette,
+                        |modal, layout, buf, palette| match modal.id.as_str() {
+                            navigator::modal::BROWSER_ID => {
+                                let cursor = navigator::modal::paint_browser(
+                                    layout,
+                                    buf,
+                                    &runtime.browser,
+                                    palette,
+                                );
+                                dialogs::render_hint_bar(
+                                    layout,
+                                    buf,
+                                    palette,
+                                    &runtime.browser.hints(),
+                                );
+                                cursor
+                            }
+                            settings::dialog::SETTINGS_ID => {
+                                settings::dialog::paint(layout, buf, &runtime.settings, palette)
+                            }
+                            "media" => {
+                                media::render(layout.content, buf, &runtime.media, palette);
+                                None
+                            }
+                            _ => None,
+                        },
+                    )
+                };
+                runtime.painted = painted.unwrap_or_default();
+                runtime.painted.cursor
+            }
+
+            Slot::Queue => {
+                queue::render(
+                    area,
+                    buf,
+                    self.queue_tray(),
+                    palette,
+                    self.keymap(),
+                    vis_tui_theme::mix_color(
+                        vis_tui_theme::mix_color(
+                            palette.color("terminal-bg").unwrap_or_default(),
+                            palette.color("text-fg").unwrap_or_default(),
+                            0.1,
+                        ),
+                        palette.color("text-fg").unwrap_or_default(),
+                        0.1,
+                    ),
+                );
+                None
+            }
+            Slot::Composer => {
+                composer::render(area, buf, &self.runtime.prompt.editor, palette);
+                composer::cursor_position(area, &self.runtime.prompt.editor)
+            }
+            Slot::Attachments => {
+                for hit in
+                    composer::render_attachments(area, buf, &self.runtime.prompt.editor, palette)
+                {
+                    let action = match hit.action {
+                        composer::AttachmentAction::Inspect => Action::InspectAttachment(hit.id),
+                        composer::AttachmentAction::Remove => Action::RemoveAttachment(hit.id),
+                    };
+                    hits.register(hit.bounds, action);
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+}
+
+/// The view adapters supply data and paint. The shell owns placement and input.
+fn session_usage(turns: &[Turn]) -> Usage {
+    turns.iter().fold(Usage::default(), |mut usage, turn| {
+        let row = &turn.wire;
+        let n = |persisted: &str, live: &str| {
+            row[persisted]
+                .as_i64()
+                .or_else(|| row["tokens"][live].as_i64())
+                .unwrap_or_default()
+        };
+        usage.input = usage.input.saturating_add(n("input_tokens", "input"));
+        usage.output = usage.output.saturating_add(n("output_tokens", "output"));
+        usage.cached = usage
+            .cached
+            .saturating_add(n("input_cache_read_tokens", "cached"));
+        usage.cost += row["cost"]["total_cost"]
+            .as_f64()
+            .or_else(|| row["cost"].as_f64())
+            .unwrap_or_default();
+        usage
+    })
+}
+
+pub fn draw(
+    frame: &mut Frame<'_>,
+    app: &App,
+    host: &ShellState,
+    runtime: &mut Runtime,
+    now_ms: u64,
+) -> FrameMeta {
+    let theme = app.theme();
+    runtime.dialogs.metrics = dialogs::Metrics::from(theme);
+    dialogs::update(
+        &mut runtime.dialogs,
+        dialogs::DialogsMsg::Resize(frame.area()),
+    );
+    runtime.resize_surfaces(frame.area());
+    let breadcrumb = app
+        .active_session()
+        .and_then(|s| team_model::breadcrumb(&s.id, &runtime.agents));
+    let session = app.active_session();
+    let model_row = session.and_then(|session| session.model.as_ref());
+    let model_text = |field: &str| {
+        model_row
+            .and_then(|model| model[field].as_str())
+            .map(str::to_owned)
+    };
+    let provider = model_text("provider");
+    let limits = session
+        .zip(provider.as_deref())
+        .and_then(|(session, provider)| session.provider_limits.get(provider))
+        .cloned();
+    let model = Model {
+        header: Header {
+            title: app
+                .opened
+                .as_ref()
+                .and_then(|s| s.title.as_deref())
+                .map(label)
+                .or_else(|| runtime.attempted_startup.then(|| "Untitled session".into())),
+            session_id: app.opened.as_ref().map(|s| s.id.clone()),
+            breadcrumb: breadcrumb.as_ref().map(|b| shell::header::Breadcrumb {
+                text: b.text.clone(),
+                parent_id: b.parent_id.clone(),
+            }),
+            channel_status: app
+                .voice
+                .notification()
+                .or_else(|| app.voice.status())
+                .map(|status| ChannelStatus {
+                    text: status.text.clone(),
+                    level: match status.level {
+                        Level::Info => "info",
+                        Level::Warn => "warn",
+                        Level::Error => "error",
+                        Level::Success => "success",
+                    }
+                    .into(),
+                    ..ChannelStatus::default()
+                })
+                .into_iter()
+                .collect(),
+        },
+        footer: Footer {
+            provider,
+            model: model_text("model"),
+            reasoning: model_text("reasoning_level").or_else(|| Some("balanced".into())),
+            verbosity: model_text("verbosity"),
+            thinking_summary: model_row.and_then(|row| row["thinking_summary"].as_bool()),
+            speed: model_text("speed"),
+            limits,
+            git: session.and_then(|s| serde_json::from_value(s.workspace["git"].clone()).ok()),
+            background_tasks: runtime.background.rows.len(),
+            apps_marker: app.fleet_apps.marker(),
+            usage: session.map_or_else(Usage::default, |session| session_usage(&session.turns)),
+            ..Footer::default()
+        },
+        empty: app.opened.as_ref().is_some_and(|s| s.turn_count == 0)
+            && session.is_none_or(|s| s.latest_turn().is_none()),
+        subagent: breadcrumb.is_some(),
+        building: app.opened.is_none() && runtime.attempted_startup,
+        loading: session.is_some_and(|session| session.is_loading()),
+        cancelling: session.is_some_and(|session| session.cancelling()),
+        zen: runtime.zen,
+        now_ms,
+        ..Model::default()
+    };
+    let mut geometry = shell::render(
+        frame.area(),
+        frame.buffer_mut(),
+        host,
+        &model,
+        &mut PromptView {
+            runtime,
+            app,
+            now_ms,
+            pointer: host.pointer,
+            panel_focused: host.focus == shell::Focus::Panel,
+            shown: app.opened.is_some() && !host.session_picker,
+            queued: session
+                .into_iter()
+                .flat_map(|s| &s.queue.rows)
+                .map(|row| queue::Row {
+                    text: row.draft.text.clone(),
+                    preview: row.preview.clone(),
+                    turn_id: row.turn_id.clone(),
+                    client_id: row.client_id.clone(),
+                    unsent: row.awaiting_ack,
+                    deliver: queue::Delivery::from_wire(row.delivery.wire()),
+                })
+                .collect(),
+        },
+        theme,
+    );
+    geometry.dialog = runtime.dialogs.is_active().then_some(runtime.painted);
+    let body = geometry.layout.area(Slot::Transcript);
+    if (host.session_picker || app.opened.is_none())
+        && !runtime.dialogs.is_active()
+        && runtime.global_app.view.is_none()
+    {
+        navigator::draw(frame, body, app);
+    }
+    if let Some(cursor) = geometry.cursor {
+        frame.set_cursor_position(cursor);
+    }
+    geometry
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn footer_sums_live_and_saved_usage_without_double_counting() {
+        use crate::state::TurnStatus;
+        use serde_json::json;
+        let usage = session_usage(&[
+            Turn::from_wire(
+                &json!({"tokens":{"input":2,"output":3,"cached":1},"cost":{"total_cost":0.125}}),
+                TurnStatus::Completed,
+            ),
+            Turn::from_wire(
+                &json!({"input_tokens":10,"output_tokens":20,"tokens":{"input":10,"output":20},"cost":0.25}),
+                TurnStatus::Completed,
+            ),
+        ]);
+        assert_eq!((usage.input, usage.output, usage.cached), (12, 23, 1));
+        assert_eq!(usage.cost, 0.375);
+    }
+
+    #[test]
+    fn first_frame_has_connection_status_before_network() {
+        use ratatui::{Terminal, backend::TestBackend};
+        let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
+        terminal
+            .draw(|frame| {
+                draw(
+                    frame,
+                    &App::new(None),
+                    &ShellState::default(),
+                    &mut Runtime::default(),
+                    0,
+                );
+            })
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let row: String = (0..60).map(|x| buffer[(x, 4)].symbol()).collect();
+        assert!(row.starts_with("Connecting to the gateway"));
+    }
+}
+
+#[cfg(test)]
+mod voice_tests {
+    use super::*;
+    use crate::{state::Message, voice};
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    use ratatui::{Terminal, backend::TestBackend};
+    use serde_json::json;
+    use vis_tui_wire::model::Session;
+
+    #[test]
+    fn voice_picker_owns_the_screen_until_its_cancel_key() {
+        let mut app = App::new(None);
+        app.reduce(Message::Opened(Session {
+            id: "dialog-test".into(),
+            channel: Some("tui".into()),
+            title: Some("Voice Session".into()),
+            agent_name: String::new(),
+            turn_count: 0,
+            status: "idle".into(),
+            live: false,
+            modified_at: None,
+            runtime_id: None,
+        }));
+        let mut runtime = Runtime::default();
+        runtime.sync(&app, 0);
+        for (symbol, mods) in [('x', KeyModifiers::CONTROL), ('a', KeyModifiers::NONE)] {
+            let key = Event::Key(KeyEvent::new(KeyCode::Char(symbol), mods));
+            assert!(runtime.prompt.input(key, 0).action.is_none());
+        }
+        let key = Event::Key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE));
+        assert_eq!(
+            runtime.prompt.input(key, 0).action,
+            Some(crate::composer::keymap::Action::Verb(
+                "play-recording".into()
+            ))
+        );
+        let rows = [
+            json!({"id":"m1", "source":"user", "media_type":"audio/wav", "filename":"memo.wav"}),
+            json!({"id":"m2", "source":"user", "media_type":"audio/wav", "filename":"answer.wav"}),
+        ];
+        app.reduce(Message::Voice(voice::VoiceMsg::PlayRecordings {
+            session_id: "dialog-test".into(),
+            oldest_first: voice::recordings::recording_descriptors(Some("turn"), &rows).collect(),
+            binding: "C-x a p".into(),
+        }));
+        let host = ShellState::default();
+        let mut terminal = Terminal::new(TestBackend::new(92, 20)).unwrap();
+        dialogs::update(
+            &mut runtime.dialogs,
+            dialogs::DialogsMsg::Resize(Rect::new(0, 0, 92, 20)),
+        );
+        assert!(voice::sync_recording_modal(
+            &mut runtime.dialogs,
+            app.voice.picker()
+        ));
+        let mut paint = None;
+        terminal
+            .draw(|frame| {
+                paint = draw(frame, &app, &host, &mut runtime, 0).dialog;
+            })
+            .unwrap();
+        assert!(paint.is_some());
+        let buffer = terminal.backend().buffer();
+        assert!((0..20).any(|y| {
+            let row: String = (0..92).map(|x| buffer[(x, y)].symbol()).collect();
+            row.contains("Recordings")
+        }));
+        let key = Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        let messages =
+            voice::recording_input(&mut runtime.dialogs, paint, &key, String::new).unwrap();
+        assert_eq!(messages.len(), 1);
+        for message in messages {
+            app.reduce(Message::Voice(message));
+        }
+        assert!(!runtime.dialogs.is_active());
+        assert!(app.voice.picker().is_none());
+    }
+}

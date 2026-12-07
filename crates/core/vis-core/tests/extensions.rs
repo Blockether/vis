@@ -1,0 +1,353 @@
+use serde_json::{Value, json};
+use std::rc::Rc;
+use vis_core::{
+    Body, Config, Gateway, Ports, Request,
+    extensions::{Channel, Host, Keybinding, Reload},
+    ports::Readiness,
+    services::{ApiFuture, Services},
+    store::{Session, SessionFacts, Store, StoreFuture},
+    testing::{CountedIds, InlineSpawner, ManualClock, ready},
+};
+use vis_testkit::assert_schema;
+
+const SID: &str = "00000000-0000-4000-8000-000000000033";
+const CALL: &str = "00000000-0000-4000-8000-000000000034";
+
+struct Sessions;
+impl Store for Sessions {
+    fn session_get(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
+        Box::pin(async move {
+            Ok((id == SID).then(|| SessionFacts {
+                session: Session {
+                    id,
+                    kind: "main".into(),
+                    channel: "tui".into(),
+                    runtime_id: "future-runtime".into(),
+                    runtime_artifact_digest: None,
+                    external_id: None,
+                    title: None,
+                    goal: None,
+                    model: None,
+                    version: 1,
+                    created_at: 0,
+                    owner_id: None,
+                    project_id: None,
+                    project_position: 0,
+                    group_id: None,
+                    favorite_rank: None,
+                    archived_at: None,
+                    origin: None,
+                    imported_from: None,
+                    provider: None,
+                    project_name: None,
+                    model_pref: None,
+                    forked_from: None,
+                },
+                workspace: None,
+                last_activity_ms: 0,
+                answer_count: 0,
+                turn_count: 0,
+                is_claimed: false,
+                was_failed: false,
+                was_interrupted: false,
+                is_routing_locked: false,
+            }))
+        })
+    }
+}
+
+struct Extensions;
+impl Host for Extensions {
+    fn commands<'a>(&'a self, facts: &'a SessionFacts, _: Channel) -> ApiFuture<'a, Vec<Value>> {
+        Box::pin(async move {
+            assert_eq!(facts.session.runtime_id, "future-runtime");
+            Ok(vec![json!({"name":"/echo","doc":"Echo text."})])
+        })
+    }
+    fn keybinding<'a>(
+        &'a self,
+        _: &'a SessionFacts,
+        b: &'a Keybinding,
+    ) -> ApiFuture<'a, Option<Value>> {
+        Box::pin(async move {
+            Ok(
+                (b.extension == "fixture" && b.group == "Extensions" && b.key == "x")
+                    .then(|| json!({"status":"ok","title":"Echo"})),
+            )
+        })
+    }
+    fn reload(&self, workspace: Option<String>) -> ApiFuture<'_, Reload> {
+        Box::pin(async move {
+            assert!(workspace.is_none());
+            Ok(Reload::default())
+        })
+    }
+}
+
+fn setup() -> Gateway {
+    Gateway::with_services(
+        Config {
+            token: "test-token".into(),
+            ..Config::default()
+        },
+        Ports {
+            clock: Rc::new(ManualClock::default()),
+            random: Rc::new(CountedIds::default()),
+            spawner: Rc::new(InlineSpawner),
+        },
+        Readiness::Ready,
+        Services {
+            store: Rc::new(Sessions),
+            extensions: Rc::new(Extensions),
+            ..Services::default()
+        },
+    )
+}
+
+fn call(g: &Gateway, method: &str, path: &str, lease: &str, body: Value, status: u16) -> Value {
+    let mut r = Request::new(method, path);
+    if !body.is_null() {
+        r = r.with_body(serde_json::to_vec(&body).unwrap());
+    }
+    r.headers.insert("x-vis-protocol", "23");
+    r.headers.insert("authorization", "Bearer test-token");
+    if !lease.is_empty() {
+        r.headers.insert("x-vis-client-id", lease);
+    }
+    let reply = ready(g.handle(r));
+    let Body::Bytes(bytes) = reply.body else {
+        panic!("expected a finite body")
+    };
+    let payload: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(reply.status, status, "{payload}");
+    if status >= 400 {
+        assert_schema("gateway", "error_response", &payload);
+    }
+    payload
+}
+
+fn lease(g: &Gateway, name: &str) -> String {
+    call(
+        g,
+        "POST",
+        "/v1/clients",
+        "",
+        json!({"kind":"python-sdk","name":name}),
+        200,
+    )["client_id"]
+        .as_str()
+        .unwrap()
+        .into()
+}
+
+fn declaration() -> Value {
+    json!({"extensions":[{"name":"fixture","description":"Fixture extension.","alias":"fixture","symbols":[{"name":"fixture.echo","tag":"observation","hidden":false,"doc":"Echo text.","params":["text"],"contract":{"version":1,"name":"fixture.echo","tag":"observation","description":"Echo text.","signature":"(text)","parameters":[],"returns":{"kind":"any","name":"Any"}},"varargs":false}]}]})
+}
+
+#[test]
+fn session_runtime_cannot_change_with_a_title_update() {
+    let g = setup();
+    let payload = call(
+        &g,
+        "PATCH",
+        &format!("/v1/sessions/{SID}"),
+        "",
+        json!({"title":"Changed","runtime_id":"other"}),
+        400,
+    );
+    assert_eq!(
+        payload,
+        json!({"error":{"message":"A session's runtime cannot change","is_public":true,"type":"immutable-runtime"}})
+    );
+}
+
+#[test]
+fn lease_owns_manifest_and_result_and_disconnect_wakes_pending_call() {
+    let g = setup();
+    let (a, b) = (lease(&g, "a"), lease(&g, "b"));
+    let register = format!("/v1/sessions/{SID}/client-extensions");
+    let calls = format!("/v1/sessions/{SID}/client-calls");
+    let mut d = declaration();
+    assert_schema("gateway", "client_extensions", &d);
+    assert_schema(
+        "symbol",
+        "callable",
+        &d["extensions"][0]["symbols"][0]["contract"],
+    );
+    assert_eq!(
+        call(&g, "GET", &calls, "", Value::Null, 403)["error"]["message"],
+        "A live client lease is required"
+    );
+    call(&g, "PUT", &register, &a, d.clone(), 200);
+    d["extensions"][0]["prompt"] = json!("Echo.");
+    call(&g, "PUT", &register, &a, d.clone(), 200);
+    d["extensions"][0]["alias"] = json!("renamed");
+    call(&g, "PUT", &register, &a, d, 409);
+    call(&g, "DELETE", &register, &b, Value::Null, 403);
+    let registry = &g.services().client_extensions;
+    let binding = registry.binding(SID).unwrap();
+    let pending = registry
+        .invoke(
+            &binding,
+            CALL.into(),
+            "fixture.echo",
+            vec![json!("hello")],
+            json!({}),
+        )
+        .unwrap();
+    let listing = call(&g, "GET", &calls, &a, Value::Null, 200);
+    assert_schema("gateway", "client_calls", &listing);
+    assert_eq!(listing["calls"][0]["args"], json!(["hello"]));
+    let activity =
+        json!({"headline":"Echo","summary":"","content":[{"type":"text","text":"Hello"}]});
+    assert_schema("activity", "presentation", &activity);
+    call(
+        &g,
+        "POST",
+        &format!("{calls}/{CALL}/activity"),
+        &a,
+        activity.clone(),
+        200,
+    );
+    assert_eq!(pending.take_activity(), Some(activity));
+    let result = format!("{calls}/{CALL}/result");
+    let ok = json!({"status":"success","result":"hello"});
+    assert_schema("gateway", "client_call_result", &ok);
+    call(&g, "POST", &result, &b, ok.clone(), 403);
+    call(&g, "POST", &result, &a, ok.clone(), 200);
+    call(&g, "POST", &result, &a, ok.clone(), 200);
+    assert_eq!(ready(pending).unwrap().payload, ok);
+    call(
+        &g,
+        "POST",
+        &result,
+        &a,
+        json!({"status":"success","result":"other"}),
+        409,
+    );
+    let lost = registry
+        .invoke(
+            &binding,
+            "new-call".into(),
+            "fixture.echo",
+            vec![],
+            json!({}),
+        )
+        .unwrap();
+    ready(g.release_lease_resources(vec![a]));
+    assert_eq!(ready(lost).unwrap_err().status, 410);
+    assert!(registry.declarations(SID).is_empty());
+}
+
+#[test]
+fn invalid_bash_log_options_are_public() {
+    let g = setup();
+    let a = lease(&g, "bash-owner");
+    let path = format!("/v1/sessions/{SID}/bash/t1/log?start=0&max_pages=0");
+    let error = call(&g, "GET", &path, &a, Value::Null, 400);
+    assert_eq!(
+        error,
+        json!({"error": {
+            "message":"Check the SDK request arguments.",
+            "is_public":true,
+            "type":"invalid-request"
+        }})
+    );
+}
+
+#[test]
+fn manifest_refusals_do_not_echo_input() {
+    let g = setup();
+    let a = lease(&g, "owner");
+    let path = format!("/v1/sessions/{SID}/client-extensions");
+    let mut manifest = declaration();
+    manifest["extensions"][0]["symbols"][0]["contract"]["name"] = json!("private-value");
+    let bad = call(&g, "PUT", &path, &a, manifest, 400);
+    assert_eq!(
+        bad["error"]["message"],
+        "Check the client extension declaration."
+    );
+    assert!(!bad.to_string().contains("private-value"));
+    let mut manifest = declaration();
+    manifest["extensions"][0]["grants"] = json!(["private-value"]);
+    let bad = call(&g, "PUT", &path, &a, manifest, 400);
+    assert_eq!(bad["error"]["manifest_field"], "grants");
+    assert!(!bad.to_string().contains("private-value"));
+    let mut manifest = declaration();
+    manifest["extensions"][0]["gates"] = json!([{"op":"*","symbol":"gate"}]);
+    let bad = call(&g, "PUT", &path, &a, manifest, 400);
+    assert_eq!(bad["error"]["type"], "client_gate_too_broad");
+}
+
+#[test]
+fn catalogs_use_open_runtime_id_and_reload_returns_event_id() {
+    let g = setup();
+    let commands = call(
+        &g,
+        "GET",
+        &format!("/v1/sessions/{SID}/slashes?channel=tui"),
+        "",
+        Value::Null,
+        200,
+    );
+    assert_schema("gateway", "session_slashes", &commands);
+    assert_eq!(commands["commands"][0]["name"], "/echo");
+    let route = format!("/v1/sessions/{SID}/keybindings");
+    let key = call(
+        &g,
+        "POST",
+        &format!("{route}/run"),
+        "",
+        json!({"extension":"fixture","key":"x"}),
+        200,
+    );
+    assert_schema("gateway", "keybinding_run_result", &key);
+    let reply = call(
+        &g,
+        "POST",
+        "/v1/extensions/reload",
+        "",
+        json!({"scope":"global"}),
+        200,
+    );
+    assert_schema("gateway", "extension_reload", &reply);
+}
+
+#[test]
+fn extension_callbacks_match_pinned_bodies_after_session_admission() {
+    let g = setup();
+    let (a, b) = (lease(&g, "a"), lease(&g, "b"));
+    let recording: Value = serde_json::from_str(include_str!(
+        "../../../../tests/golden/extension-callbacks.json"
+    ))
+    .unwrap();
+    for exchange in recording["exchanges"].as_array().unwrap() {
+        let request = &exchange["request"];
+        let route = request["path"].as_str().unwrap();
+        if matches!(route, "/v1/sessions" | "/v1/clients") {
+            continue;
+        }
+        let mut path = route.replace("${session}", SID);
+        if let Some(query) = request["query"].as_str() {
+            path.push('?');
+            path.push_str(query);
+        }
+        let owner = match request["headers"]["x-vis-client-id"].as_str() {
+            Some("${sdk}") => &a,
+            Some("${other_sdk}") => &b,
+            None => "",
+            Some(value) => panic!("unexpected client lease: {value}"),
+        };
+        let response = &exchange["response"];
+        let method = request["method"].as_str().unwrap();
+        let payload = call(
+            &g,
+            method,
+            &path,
+            owner,
+            request["body"].clone(),
+            response["status"].as_u64().unwrap().try_into().unwrap(),
+        );
+        assert_eq!(payload, response["body"]["json"], "{method} {path}");
+    }
+}

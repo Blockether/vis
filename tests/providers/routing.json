@@ -1,0 +1,123 @@
+[
+  {
+    "status": 429,
+    "message": "HTTP 429",
+    "body": "{\"error\":{\"message\":\"HTTP 429\"}}",
+    "headers": {
+      "retry-after": "1"
+    },
+    "calls": [
+      [
+        "p1",
+        "m1"
+      ],
+      [
+        "p2",
+        "m2"
+      ]
+    ],
+    "trace": [
+      {
+        "to-model": "m2",
+        "from-model": "m1",
+        "from-provider": "p1",
+        "to-provider": "p2",
+        "reason": "rate-limit-budget-exhausted",
+        "status": 429,
+        "event/type": "llm.routing/provider-fallback",
+        "at-ms": 0,
+        "error": "HTTP 429",
+        "elapsed-ms": 0
+      }
+    ]
+  },
+  {
+    "status": 503,
+    "message": "HTTP 503",
+    "body": "{\"error\":{\"message\":\"HTTP 503\"}}",
+    "headers": null,
+    "calls": [
+      [
+        "p1",
+        "m1"
+      ],
+      [
+        "p2",
+        "m2"
+      ]
+    ],
+    "trace": [
+      {
+        "to-model": "m2",
+        "from-model": "m1",
+        "from-provider": "p1",
+        "to-provider": "p2",
+        "reason": "transient-error",
+        "status": 503,
+        "event/type": "llm.routing/provider-fallback",
+        "at-ms": 0,
+        "error": "HTTP 503",
+        "elapsed-ms": 0
+      }
+    ]
+  },
+  {
+    "status": 529,
+    "message": "HTTP 529",
+    "body": "{\"error\":{\"message\":\"HTTP 529\"}}",
+    "headers": null,
+    "calls": [
+      [
+        "p1",
+        "m1"
+      ],
+      [
+        "p2",
+        "m2"
+      ]
+    ],
+    "trace": [
+      {
+        "to-model": "m2",
+        "from-model": "m1",
+        "from-provider": "p1",
+        "to-provider": "p2",
+        "reason": "transient-error",
+        "status": 529,
+        "event/type": "llm.routing/provider-fallback",
+        "at-ms": 0,
+        "error": "HTTP 529",
+        "elapsed-ms": 0
+      }
+    ]
+  },
+  {
+    "status": 400,
+    "message": "HTTP 400",
+    "body": "{\"error\":{\"message\":\"HTTP 400\",\"code\":\"model_not_supported\"}}",
+    "headers": null,
+    "calls": [
+      [
+        "p1",
+        "m1"
+      ],
+      [
+        "p1",
+        "m2"
+      ]
+    ],
+    "trace": [
+      {
+        "to-model": "m2",
+        "from-model": "m1",
+        "from-provider": "p1",
+        "to-provider": "p1",
+        "reason": "model-unsupported",
+        "status": 400,
+        "event/type": "llm.routing/model-fallback",
+        "at-ms": 0,
+        "error": "HTTP 400"
+      }
+    ]
+  }
+]

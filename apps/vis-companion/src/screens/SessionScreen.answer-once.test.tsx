@@ -132,7 +132,7 @@ describe('an answer that arrives more than once', () => {
 // that restates the CODE) and once as the turn's answer block. The trace and the
 // answer band would then paint one answer twice, at two different widths.
 describe('an answer its own trace repeats', () => {
-  const ANSWER = 'The change is in state.clj and the suite is green.';
+  const ANSWER = 'The change is in state.rs and the suite is green.';
   const narratedRow = {
     turn_id: 'engine-row-2',
     request: 'summarize the fix',

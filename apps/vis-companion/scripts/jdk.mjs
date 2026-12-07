@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 
 // Three separate failures live here, and all three only bite the RELEASE build,
 // long after a debug run looked fine:
-//   • JDK 25 (the repo-wide GraalVM pin, so usually this machine's default):
+//   • JDK 25:
 //     Gradle 8.14 dies parsing the build script, "Unsupported class file major
 //     version 69".
 //   • JDK 17: Capacitor 8 compiles with `source 21` — "invalid source release: 21".

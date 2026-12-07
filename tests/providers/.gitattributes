@@ -1,0 +1,2 @@
+# An empty line closes the final event in each SSE fixture.
+*.sse whitespace=-blank-at-eof

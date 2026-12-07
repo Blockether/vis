@@ -62,8 +62,8 @@ export const Extensions: Story = {
       ...settings,
       groups: [
         ...settings.groups,
-        { id: 'extension:language-clojure', title: 'language-clojure',
-          extension: { name: 'language-clojure', origin: 'built_in', status: 'loaded' }, toggles: [engine('language-clojure')] },
+        { id: 'extension:language-rust', title: 'language-rust',
+          extension: { name: 'language-rust', origin: 'built_in', status: 'loaded' }, toggles: [engine('language-rust')] },
         { id: 'extension:vis-optmem', title: 'vis-optmem',
           extension: { name: 'vis-optmem', origin: 'global', path: '~/.vis/extensions/vis-optmem/0.1.0/extension.py', status: 'loaded' },
           toggles: [engine('vis-optmem')] },

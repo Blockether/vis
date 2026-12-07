@@ -1,4 +1,4 @@
-import schema from '../../../../packages/vis-contract/resources/vis-contract/schema/diff.json';
+import schema from '../../../../contract/schema/diff.json';
 
 /** A stored patch snapshot. Older envelopes may also carry `comments`; the reader ignores them. */
 export interface DiffEnvelope {

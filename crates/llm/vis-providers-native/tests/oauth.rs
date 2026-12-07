@@ -1,0 +1,990 @@
+use serde_json::{Value, json};
+use std::{cell::RefCell, collections::VecDeque, rc::Rc, time::Duration};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+    task::LocalSet,
+    time::timeout,
+};
+use vis_core::{
+    Body, Config, Gateway, Ports, Request,
+    extensions::{ProviderBindings, ProviderCallback},
+    ports::Readiness,
+    services::{ApiFuture, Probe, ProviderOp, ProviderRoutes, Services},
+    testing::{CountedIds, InlineSpawner, ManualClock},
+};
+use vis_providers::ports::{HttpPort, HttpRequest, HttpResponse, LocalFuture, PortError};
+use vis_providers_native::{
+    ConfiguredModel, ConfiguredProvider, HostHooks, NativeHttp, NativeOptions, OAuthClient,
+    ProjectProviderRow, ProviderConfig, native_providers_with_http,
+};
+use vis_testkit::assert_schema;
+
+// This test port forwards only scripted, expected URLs to the loopback server.
+// A request to any other URL fails without opening a socket.
+struct Script {
+    root: String,
+    urls: RefCell<VecDeque<&'static str>>,
+    sent: RefCell<Vec<HttpRequest>>,
+    http: NativeHttp,
+}
+impl HttpPort for Script {
+    fn send(&self, mut req: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
+        let expected = self.urls.borrow_mut().pop_front();
+        assert_eq!(expected, Some(req.url.as_str()));
+        let path = req
+            .url
+            .split_once("://")
+            .unwrap()
+            .1
+            .split_once('/')
+            .unwrap()
+            .1;
+        let url = format!("{}/{}", self.root, path);
+        self.sent.borrow_mut().push(req.clone());
+        req.url = url;
+        self.http.send(req)
+    }
+}
+
+const ANTHROPIC: &str = "anthropic-coding-plan";
+const CODEX: &str = "openai-codex";
+const COPILOT: &str = "github-copilot";
+const ANTIGRAVITY: &str = "antigravity";
+const COPILOT_START: &str = "https://github.com/login/device/code";
+const COPILOT_POLL: &str = "https://github.com/login/oauth/access_token";
+const COPILOT_LEASE: &str = "https://api.github.com/copilot_internal/v2/token";
+const COPILOT_MODELS: &str = "https://api.individual.githubcopilot.com/models";
+const ANTIGRAVITY_TOKEN: &str = "https://oauth2.googleapis.com/token";
+const ANTIGRAVITY_USER: &str = "https://www.googleapis.com/oauth2/v1/userinfo?alt=json";
+const ANTHROPIC_TOKEN: &str = "https://platform.claude.com/v1/oauth/token";
+const CODEX_START: &str = "https://auth.openai.com/api/accounts/deviceauth/usercode";
+const CODEX_POLL: &str = "https://auth.openai.com/api/accounts/deviceauth/token";
+const CODEX_TOKEN: &str = "https://auth.openai.com/oauth/token";
+const JWT: &str =
+    "p.eyJodHRwczovL2FwaS5vcGVuYWkuY29tL2F1dGgiOnsiY2hhdGdwdF9hY2NvdW50X2lkIjoic2FtcGxlIn19.s";
+
+async fn read_head(socket: &mut TcpStream) -> String {
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        assert!(head.len() < 8192);
+        head.push(socket.read_u8().await.unwrap());
+    }
+    String::from_utf8(head).unwrap()
+}
+
+async fn scripted(
+    replies: Vec<(&'static str, u16, Value)>,
+) -> (Rc<Script>, tokio::task::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let root = format!("http://{}", listener.local_addr().unwrap());
+    let urls = replies.iter().map(|(url, _, _)| *url).collect();
+    let task = tokio::spawn(async move {
+        for (url, status, value) in replies {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let head = read_head(&mut socket).await;
+            let path = url.split_once("://").unwrap().1.split_once('/').unwrap().1;
+            assert!(
+                head.split_once("\r\n")
+                    .unwrap()
+                    .0
+                    .ends_with(&format!(" /{path} HTTP/1.1"))
+            );
+            let length = head
+                .lines()
+                .filter_map(|line| line.split_once(':'))
+                .find_map(|(name, value)| {
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse::<usize>().unwrap())
+                })
+                .unwrap_or(0);
+            let mut input = vec![0; length];
+            socket.read_exact(&mut input).await.unwrap();
+            let (content_type, body) = match value {
+                Value::String(sse) => ("text/event-stream", sse),
+                other => ("application/json", other.to_string()),
+            };
+            let response = format!(
+                "HTTP/1.1 {status} Fixture\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            socket.write_all(response.as_bytes()).await.unwrap();
+        }
+    });
+    (
+        Rc::new(Script {
+            root,
+            urls: RefCell::new(urls),
+            sent: RefCell::default(),
+            http: NativeHttp::default(),
+        }),
+        task,
+    )
+}
+
+fn gateway(home: &std::path::Path, http: Rc<Script>, callback: Option<TcpListener>) -> Gateway {
+    gateway_with_callback(home, http, callback, false)
+}
+
+fn gateway_with_callback(
+    home: &std::path::Path,
+    http: Rc<Script>,
+    callback: Option<TcpListener>,
+    app: bool,
+) -> Gateway {
+    let mut options = NativeOptions::new(home.into());
+    if app {
+        options.app_callbacks.insert(ANTHROPIC.into());
+    }
+    let callback = RefCell::new(callback);
+    options.bind_callback = Rc::new(move |_| {
+        assert!(!app, "App callbacks do not allocate a loopback listener.");
+        let callback = callback.take();
+        Box::pin(async move { callback })
+    });
+    for id in [ANTHROPIC, CODEX, COPILOT, ANTIGRAVITY] {
+        options.oauth_clients.insert(
+            id.into(),
+            OAuthClient {
+                id: "fixture-client".into(),
+                secret: (id == ANTIGRAVITY).then(|| "fixture-secret".into()),
+            },
+        );
+    }
+    provider_gateway(options, http)
+}
+
+fn provider_gateway(options: NativeOptions, http: Rc<Script>) -> Gateway {
+    gateway_for_host(native_providers_with_http(
+        ProviderConfig::default(),
+        options,
+        http,
+    ))
+}
+
+fn gateway_for_host(host: vis_providers_native::NativeProviders) -> Gateway {
+    Gateway::with_services(
+        Config {
+            token: "fixture-gateway".into(),
+            ..Config::default()
+        },
+        Ports {
+            clock: Rc::new(ManualClock::default()),
+            random: Rc::new(CountedIds::default()),
+            spawner: Rc::new(InlineSpawner),
+        },
+        Readiness::Ready,
+        Services {
+            providers: host.routes,
+            routing: host.routing,
+            ..Services::default()
+        },
+    )
+}
+
+async fn send(g: &Gateway, method: &str, path: String, body: Value, status: u16) -> Value {
+    let mut request = Request::new(method, &path).with_body(body.to_string().into_bytes());
+    request.headers.insert("x-vis-protocol", "23");
+    request
+        .headers
+        .insert("authorization", "Bearer fixture-gateway");
+    let res = g.handle(request).await;
+    let Body::Bytes(bytes) = res.body else {
+        panic!("expected JSON bytes")
+    };
+    let out: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(res.status, status, "{path}: {out}");
+    out
+}
+
+async fn auth(g: &Gateway, id: &str, op: &str, body: Value) -> Value {
+    let out = send(
+        g,
+        "POST",
+        format!("/v1/providers/{id}/auth/{op}"),
+        body,
+        200,
+    )
+    .await;
+    assert_schema("gateway", "provider_auth", &out);
+    out
+}
+
+#[tokio::test]
+async fn project_binding_only_exposes_public_callback_results() {
+    struct Bindings(Value, RefCell<Vec<ProviderCallback>>);
+    impl ProviderBindings for Bindings {
+        fn provider(&self, id: &str) -> Option<&Value> {
+            (id == "fixture").then_some(&self.0)
+        }
+        fn call<'a>(&'a self, id: &'a str, callback: ProviderCallback) -> ApiFuture<'a, Value> {
+            assert_eq!(id, "fixture");
+            self.1.borrow_mut().push(callback);
+            Box::pin(async { Ok(json!({"is_authenticated":true,"token":"private-fixture"})) })
+        }
+    }
+    struct Hooks(Rc<Bindings>);
+    impl HostHooks for Hooks {
+        fn project_bindings<'a>(
+            &'a self,
+            session: &'a str,
+        ) -> ApiFuture<'a, Option<Rc<dyn ProviderBindings>>> {
+            Box::pin(async move {
+                Ok((session == "admitted").then(|| self.0.clone() as Rc<dyn ProviderBindings>))
+            })
+        }
+    }
+    let hooks = Hooks(Rc::new(Bindings(
+        json!({"id":"fixture","label":"Fixture",
+        "callbacks":{"get_token_fn":"private","status_fn":"check","logout_fn":"forget"},
+        "preset":{"default_models":["test-model"]}}),
+        RefCell::default(),
+    )));
+    assert!(
+        hooks
+            .project_provider("unknown", "fixture")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let bound = hooks
+        .project_provider("admitted", "fixture")
+        .await
+        .unwrap()
+        .unwrap();
+    let status = bound
+        .provider(ProviderOp::Status, None, None, Value::Null)
+        .await
+        .unwrap();
+    assert_schema("gateway", "provider_status", &status);
+    assert_eq!(
+        status,
+        json!({"status":{"auth_state":"unverified","is_authenticated":true}})
+    );
+    let models = bound
+        .provider(ProviderOp::Models, None, None, Value::Null)
+        .await
+        .unwrap();
+    assert_schema("gateway", "provider_models", &models);
+    assert_eq!(models["models"], json!(["test-model"]));
+    assert!(
+        bound
+            .provider(ProviderOp::AuthStart, None, None, Value::Null)
+            .await
+            .is_err()
+    );
+    let logout = bound
+        .provider(ProviderOp::Logout, None, None, Value::Null)
+        .await
+        .unwrap();
+    assert_schema("gateway", "provider_auth", &logout);
+    assert_eq!(logout, json!({"status":"logged-out"}));
+    assert_eq!(
+        *hooks.0.1.borrow(),
+        [ProviderCallback::Status, ProviderCallback::Logout]
+    );
+}
+
+#[tokio::test]
+async fn project_auth_uses_the_starting_registration_even_without_context() {
+    #[derive(Default)]
+    struct Project(RefCell<Vec<ProviderOp>>);
+    impl ProviderRoutes for Project {
+        fn provider(
+            &self,
+            op: ProviderOp,
+            id: Option<String>,
+            context: Option<String>,
+            input: Value,
+        ) -> ApiFuture<'_, Value> {
+            assert_eq!(id.as_deref(), Some("openai"));
+            assert!(context.is_none());
+            self.0.borrow_mut().push(op);
+            Box::pin(async move {
+                Ok(match op {
+                    ProviderOp::AuthStart => json!({
+                        "flow_id":"same-in-both-registrations", "provider_id":"openai",
+                        "kind":"api-key", "expires_at":4_000_000_000_000_i64
+                    }),
+                    ProviderOp::AuthComplete => {
+                        assert_eq!(input["flow_id"], "same-in-both-registrations");
+                        assert_eq!(input["input"], "fixture-input");
+                        json!({"status":"ok"})
+                    }
+                    ProviderOp::AuthPoll => {
+                        assert_eq!(input["flow_id"], "same-in-both-registrations");
+                        json!({"status":"pending"})
+                    }
+                    ProviderOp::AuthCancel => json!({"status":"cancelled"}),
+                    ProviderOp::Status => {
+                        json!({"status":{"auth_state":"verified","is_authenticated":true}})
+                    }
+                    _ => unreachable!("Unexpected provider operation"),
+                })
+            })
+        }
+    }
+    struct Projects(Rc<Project>, Rc<Project>);
+    impl HostHooks for Projects {
+        fn project_fleet<'a>(
+            &'a self,
+            session: &'a str,
+            probe: Probe,
+        ) -> ApiFuture<'a, Vec<ProjectProviderRow>> {
+            Box::pin(async move {
+                assert_eq!(probe, Probe::Changed);
+                if !matches!(session, "one" | "two") {
+                    return Ok(Vec::new());
+                }
+                Ok(vec![ProjectProviderRow {
+                    provider: vis_providers::router::Provider {
+                        id: "fixture-provider".into(),
+                        label: format!("Project {session}"),
+                        managed: true,
+                        models: vec![vis_providers::catalog::Model {
+                            name: "fixture".into(),
+                            ..Default::default()
+                        }],
+                        ..Default::default()
+                    },
+                    auth: Some(vis_providers::presets::AuthKind::OAuth),
+                    status: json!({"auth_state":"verified","is_authenticated":true}),
+                    limits: vis_providers::limits::empty_report(
+                        "fixture-provider",
+                        "unsupported",
+                        0,
+                    ),
+                }])
+            })
+        }
+        fn project_provider<'a>(
+            &'a self,
+            session: &'a str,
+            id: &'a str,
+        ) -> ApiFuture<'a, Option<Rc<dyn ProviderRoutes>>> {
+            assert_eq!(id, "openai");
+            Box::pin(async move {
+                let selected: Option<Rc<dyn ProviderRoutes>> = match session {
+                    "one" => Some(self.0.clone()),
+                    "two" => Some(self.1.clone()),
+                    _ => None,
+                };
+                Ok(selected)
+            })
+        }
+    }
+    let home = tempfile::tempdir().unwrap();
+    let first = Rc::new(Project::default());
+    let second = Rc::new(Project::default());
+    let mut options = NativeOptions::new(home.path().into());
+    options.hooks = Rc::new(Projects(first.clone(), second.clone()));
+    let http = Rc::new(Script {
+        root: String::new(),
+        urls: RefCell::default(),
+        sent: RefCell::default(),
+        http: NativeHttp::default(),
+    });
+    let config = ProviderConfig {
+        providers: vec![ConfiguredProvider {
+            id: "fixture-provider".into(),
+            models: vec![ConfiguredModel {
+                name: "machine-model".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }],
+        suppressed: vis_providers::presets::PRESETS
+            .iter()
+            .map(|p| p.id.into())
+            .collect(),
+        ..Default::default()
+    };
+    let host = native_providers_with_http(config, options, http);
+    let g = Gateway::with_services(
+        Config {
+            token: "fixture-gateway".into(),
+            ..Config::default()
+        },
+        Ports {
+            clock: Rc::new(ManualClock::default()),
+            random: Rc::new(CountedIds::default()),
+            spawner: Rc::new(InlineSpawner),
+        },
+        Readiness::Ready,
+        Services {
+            providers: host.routes,
+            routing: host.routing,
+            ..Services::default()
+        },
+    );
+    let mut machine_fleet = Value::Null;
+    for (context, label) in [
+        ("", None),
+        ("missing", None),
+        ("%6Fne", Some("Project one")),
+        ("two", Some("Project two")),
+    ] {
+        let mut fleet = send(
+            &g,
+            "GET",
+            format!("/v1/router?probe=changed&context_session_id={context}"),
+            Value::Null,
+            200,
+        )
+        .await;
+        assert_schema("gateway", "router_fleet", &fleet);
+        // The native clock stamps every machine report.
+        fleet["providers"][0]["limits"]
+            .as_object_mut()
+            .unwrap()
+            .remove("fetched_at_ms");
+        if let Some(label) = label {
+            let row = fleet["providers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["id"] == "fixture-provider")
+                .unwrap();
+            assert_eq!(row["label"], label);
+            assert_eq!(fleet["providers"].as_array().unwrap().len(), 1);
+            assert_eq!(row["models"], json!(["fixture"]));
+            assert_eq!(row["default_model"], "fixture");
+            assert_eq!(row["auth_kind"], "oauth");
+            assert_eq!(row["status"]["is_authenticated"], true);
+        } else if context.is_empty() {
+            assert_eq!(fleet["providers"][0]["models"], json!(["machine-model"]));
+            machine_fleet = fleet;
+        } else {
+            assert_eq!(fleet, machine_fleet);
+        }
+    }
+    let mut keys = Vec::new();
+    for scope in ["one", "two", "missing"] {
+        let result = send(
+            &g,
+            "POST",
+            format!("/v1/providers/openai/auth/start?context_session_id={scope}"),
+            Value::Null,
+            200,
+        )
+        .await;
+        assert_schema("gateway", "provider_auth", &result);
+        assert_ne!(result["flow_id"], "same-in-both-registrations");
+        keys.push(result["flow_id"].clone());
+    }
+    assert_ne!(keys[0], keys[1]);
+    let status = send(
+        &g,
+        "GET",
+        "/v1/providers/openai/status?context_session_id=two".into(),
+        Value::Null,
+        200,
+    )
+    .await;
+    assert_schema("gateway", "provider_status", &status);
+    assert_eq!(status["status"]["is_authenticated"], true);
+    let result = send(
+        &g,
+        "POST",
+        "/v1/providers/openai/auth/complete?context_session_id=two".into(),
+        json!({"flow_id":keys[0],"api_key":"fixture-input"}),
+        200,
+    )
+    .await;
+    assert_eq!(result["status"], "ok");
+    assert_eq!(
+        auth(&g, "openai", "poll", json!({"flow_id":keys[1]})).await["status"],
+        "pending"
+    );
+    assert_eq!(
+        auth(&g, "openai", "cancel", json!({"flow_id":keys[1]})).await["status"],
+        "cancelled"
+    );
+    send(
+        &g,
+        "POST",
+        "/v1/providers/openai/auth/poll".into(),
+        json!({"flow_id":keys[1]}),
+        404,
+    )
+    .await;
+    assert_eq!(
+        *first.0.borrow(),
+        [ProviderOp::AuthStart, ProviderOp::AuthComplete]
+    );
+    assert_eq!(
+        *second.0.borrow(),
+        [
+            ProviderOp::AuthStart,
+            ProviderOp::Status,
+            ProviderOp::AuthPoll,
+            ProviderOp::AuthCancel
+        ]
+    );
+}
+
+async fn redirect(port: u16, url: &str, query: &str) -> String {
+    let rest = url.strip_prefix("http://localhost:").unwrap();
+    let (_, path) = rest.split_once('/').unwrap();
+    let mut socket = TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port))
+        .await
+        .unwrap();
+    socket
+        .write_all(
+            format!("GET /{path}?{query} HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n").as_bytes(),
+        )
+        .await
+        .unwrap();
+    let mut response = Vec::new();
+    socket.read_to_end(&mut response).await.unwrap();
+    String::from_utf8(response).unwrap()
+}
+
+#[tokio::test]
+async fn pkce_callback_validates_state_and_status_refreshes_the_saved_token() {
+    LocalSet::new().run_until(timeout(Duration::from_secs(8), async {
+        let home = tempfile::tempdir().unwrap();
+        let (script, server) = scripted(vec![
+            (ANTHROPIC_TOKEN, 200, json!({"access_token":"sk-ant-oat-fixture","refresh_token":"fixture-refresh","expires_in":120,"account":{"uuid":"fixture-account"}})),
+            (ANTHROPIC_TOKEN, 200, json!({"access_token":"sk-ant-oat-next","refresh_token":"fixture-next","expires_in":3600})),
+            ("https://api.anthropic.com/v1/models", 200, json!({"data":[{"id":"claude-sonnet-5-5"}]})),
+        ]).await;
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let g = gateway(home.path(), script.clone(), Some(listener));
+        let flow = auth(&g, ANTHROPIC, "start", Value::Null).await;
+        assert_eq!(flow["kind"], "pkce");
+        assert_eq!(flow["callback_mode"], "loopback");
+        let redirect_uri = flow["redirect_uri"].as_str().unwrap();
+        let url = flow["url"].as_str().unwrap();
+        let state = url.split('&').find_map(|pair| pair.strip_prefix("state=")).unwrap();
+        let challenge = url.split('&').find_map(|pair| pair.strip_prefix("code_challenge=")).unwrap();
+        assert!(redirect(port, redirect_uri, "code=pasted%2Bcode&state=wrong").await.starts_with("HTTP/1.1 400"));
+        let input = json!({"flow_id":flow["flow_id"]});
+        assert_eq!(auth(&g, ANTHROPIC, "poll", input.clone()).await["status"], "pending");
+        assert!(script.sent.borrow().is_empty());
+        assert!(redirect(port, redirect_uri, &format!("code=pasted%2Bcode&state={state}")).await.starts_with("HTTP/1.1 200"));
+        assert_eq!(auth(&g, ANTHROPIC, "poll", input).await["status"], "ok");
+        let token_path = home.path().join("anthropic-auth.json");
+        let status = send(&g, "GET", format!("/v1/providers/{ANTHROPIC}/status"), Value::Null, 200).await;
+        assert_schema("gateway", "provider_status", &status);
+        assert_eq!(status["status"]["is_authenticated"], true);
+        let saved: Value = serde_json::from_slice(&std::fs::read(&token_path).unwrap()).unwrap();
+        assert_eq!(saved["refresh_token"], "fixture-next");
+        assert_eq!(saved["account_uuid"], "fixture-account");
+        {
+            let requests = script.sent.borrow();
+            let exchange: Value = serde_json::from_slice(&requests[0].body).unwrap();
+            assert_eq!(exchange["grant_type"], "authorization_code");
+            assert_eq!(exchange["client_id"], "fixture-client");
+            assert_eq!(exchange["code"], "pasted+code");
+            assert_eq!(exchange["state"], state);
+            assert_eq!(exchange["redirect_uri"], redirect_uri);
+            let verifier = exchange["code_verifier"].as_str().unwrap();
+            assert_eq!(verifier.len(), 43);
+            assert_ne!(verifier, challenge);
+            assert!(!url.contains(verifier));
+            assert_eq!(serde_json::from_slice::<Value>(&requests[1].body).unwrap(), json!({"grant_type":"refresh_token","client_id":"fixture-client","refresh_token":"fixture-refresh"}));
+            assert_eq!(requests[2].headers["authorization"], "Bearer sk-ant-oat-next");
+        }
+        let logout = send(&g, "POST", format!("/v1/providers/{ANTHROPIC}/logout"), Value::Null, 200).await;
+        assert_eq!(logout["status"], "logged-out");
+        assert!(!token_path.exists());
+        server.await.unwrap();
+    })).await.unwrap();
+}
+
+#[tokio::test]
+async fn app_callback_binds_the_uri_and_state_to_the_exchange() {
+    LocalSet::new().run_until(timeout(Duration::from_secs(8), async {
+        let home = tempfile::tempdir().unwrap();
+        let (script, server) = scripted(vec![(ANTHROPIC_TOKEN, 200,
+            json!({"access_token":"sk-ant-oat-app","refresh_token":"fixture-refresh","expires_in":3600}))]).await;
+        let g = gateway_with_callback(home.path(), script.clone(), None, true);
+        let flow = auth(&g, ANTHROPIC, "start", Value::Null).await;
+        let callback = "com.blockether.viscompanion://oauth/callback";
+        assert_eq!(flow["callback_mode"], "app");
+        assert_eq!(flow["redirect_uri"], callback);
+        let url = flow["url"].as_str().unwrap();
+        assert!(url.contains("redirect_uri=com.blockether.viscompanion%3A%2F%2Foauth%2Fcallback"));
+        let state = url.split('&').find_map(|pair| pair.strip_prefix("state=")).unwrap();
+        for input in ["code".into(), format!("code#{state}"), format!("{callback}?code=code"),
+            format!("{callback}?code=code&state=wrong"),
+            format!("http://localhost:53692/callback?code=code&state={state}")] {
+            send(&g, "POST", format!("/v1/providers/{ANTHROPIC}/auth/complete"),
+                json!({"flow_id":flow["flow_id"],"redirect_url":input}), 400).await;
+        }
+        assert!(script.sent.borrow().is_empty());
+        let body = json!({"flow_id":flow["flow_id"],"redirect_url":format!("{callback}?code=code&state={state}")});
+        assert_eq!(auth(&g, ANTHROPIC, "complete", body.clone()).await["status"], "ok");
+        assert_eq!(auth(&g, ANTHROPIC, "complete", body).await["status"], "ok");
+        {
+            let requests = script.sent.borrow();
+            assert_eq!(requests.len(), 1);
+            let exchange: Value = serde_json::from_slice(&requests[0].body).unwrap();
+            assert_eq!(exchange["redirect_uri"], callback);
+            assert_eq!(exchange["state"], state);
+        }
+        server.await.unwrap();
+    })).await.unwrap();
+}
+
+#[tokio::test]
+async fn codex_device_worker_retains_verdict_and_does_not_need_client_polling() {
+    LocalSet::new().run_until(timeout(Duration::from_secs(8), async {
+        let home = tempfile::tempdir().unwrap();
+        let (script, server) = scripted(vec![
+            (CODEX_START, 200, json!({"user_code":"FIXTURE","device_auth_id":"internal-device","interval":1})),
+            (CODEX_POLL, 403, json!({})),
+            (CODEX_POLL, 200, json!({"authorization_code":"internal-code","code_verifier":"internal-verifier"})),
+            (CODEX_TOKEN, 200, json!({"access_token":JWT,"refresh_token":"test-refresh","expires_in":3600})),
+        ]).await;
+        let g = gateway(home.path(), script.clone(), None);
+        let flow = auth(&g, CODEX, "start", Value::Null).await;
+        assert_eq!(flow["kind"], "device");
+        assert_eq!(flow["user_code"], "FIXTURE");
+        assert!(!flow.to_string().contains("internal-device"));
+        let input = json!({"flow_id":flow["flow_id"]});
+        assert_eq!(auth(&g, CODEX, "poll", input.clone()).await["status"], "pending");
+        server.await.unwrap();
+        let saved = home.path().join("openai-codex-auth.json");
+        while !saved.exists() { tokio::time::sleep(Duration::from_millis(10)).await; }
+        assert_eq!(auth(&g, CODEX, "poll", input.clone()).await["status"], "ok");
+        let credentials: Value = serde_json::from_slice(&std::fs::read(&saved).unwrap()).unwrap();
+        assert_eq!(credentials["account_id"], "sample");
+        assert_eq!(credentials["refresh_token"], "test-refresh");
+        {
+            let requests = script.sent.borrow();
+            assert_eq!(serde_json::from_slice::<Value>(&requests[0].body).unwrap(), json!({"client_id":"fixture-client"}));
+            assert_eq!(serde_json::from_slice::<Value>(&requests[1].body).unwrap(), json!({"device_auth_id":"internal-device","user_code":"FIXTURE"}));
+            assert_eq!(requests[1].body, requests[2].body);
+            let exchange = std::str::from_utf8(&requests[3].body).unwrap();
+            assert!(exchange.contains("code_verifier=internal-verifier"));
+            assert!(exchange.contains("redirect_uri=https%3A%2F%2Fauth.openai.com%2Fdeviceauth%2Fcallback"));
+        }
+        assert_eq!(auth(&g, CODEX, "cancel", input.clone()).await["status"], "cancelled");
+        send(&g, "POST", format!("/v1/providers/{CODEX}/auth/poll"), input, 404).await;
+    })).await.unwrap();
+}
+
+#[tokio::test]
+async fn copilot_device_login_exchanges_the_saved_github_token_for_a_lease() {
+    LocalSet::new().run_until(timeout(Duration::from_secs(15), async {
+        let home = tempfile::tempdir().unwrap();
+        let (script, server) = scripted(vec![
+            (COPILOT_START, 200, json!({"user_code":"FIXTURE","device_code":"private-device","verification_uri":"https://github.com/login/device","interval":5,"expires_in":120})),
+            (COPILOT_POLL, 200, json!({"access_token":"fixture-github"})),
+            (COPILOT_LEASE, 200, json!({"token":"fixture-lease","expires_at":4_000_000_000_i64,"refresh_in":3600,"endpoints":{"api":"https://api.individual.githubcopilot.com"}})),
+            (COPILOT_MODELS, 200, json!({"data":[]})),
+            (COPILOT_MODELS, 200, json!({"data":[]})),
+        ]).await;
+        let g = gateway(home.path(), script.clone(), None);
+        let flow = auth(&g, COPILOT, "start", Value::Null).await;
+        assert_eq!(flow["kind"], "device");
+        assert_eq!(flow["user_code"], "FIXTURE");
+        assert!(!flow.to_string().contains("private-device"));
+        let input = json!({"flow_id":flow["flow_id"]});
+        let saved = home.path().join("github-copilot-auth.json");
+        while !saved.exists() { tokio::time::sleep(Duration::from_millis(20)).await; }
+        assert_eq!(auth(&g, COPILOT, "poll", input).await["status"], "ok");
+        for _ in 0..2 {
+            let status = send(&g, "GET", format!("/v1/providers/{COPILOT}/status"), Value::Null, 200).await;
+            assert_eq!(status["status"]["is_authenticated"], true);
+        }
+        {
+            let requests = script.sent.borrow();
+            let form = std::str::from_utf8(&requests[1].body).unwrap();
+            assert!(form.contains("device_code=private-device"));
+            assert_eq!(requests[2].headers["authorization"], "Bearer fixture-github");
+            assert_eq!(requests[3].headers["authorization"], "Bearer fixture-lease");
+            assert_eq!(requests[4].headers["authorization"], "Bearer fixture-lease");
+        }
+        let secret: Value = serde_json::from_slice(&std::fs::read(&saved).unwrap()).unwrap();
+        assert_eq!(secret["oauth_token"], "fixture-github");
+        assert!(!secret.to_string().contains("fixture-lease"));
+        let logout = send(&g, "POST", format!("/v1/providers/{COPILOT}/logout"), Value::Null, 200).await;
+        assert_eq!(logout["status"], "logged-out");
+        assert!(!saved.exists());
+        server.await.unwrap();
+    })).await.unwrap();
+}
+
+#[tokio::test]
+async fn copilot_enterprise_uses_only_the_configured_realm_and_its_credential() {
+    LocalSet::new().run_until(timeout(Duration::from_secs(12), async {
+        let home = tempfile::tempdir().unwrap();
+        let public_file = home.path().join("github-copilot-auth.json");
+        let public = br#"{"oauth_token":"fixture-public","account_type":"individual","created_at":0}"#;
+        std::fs::write(&public_file, public).unwrap();
+        let (script, server) = scripted(vec![
+            ("https://git.example.test/login/device/code", 200, json!({"user_code":"FIXTURE","device_code":"private-device","verification_uri":"https://git.example.test/login/device","expires_in":120})),
+            ("https://git.example.test/login/oauth/access_token", 200, json!({"access_token":"fixture-enterprise"})),
+            ("https://api.git.example.test/copilot_internal/v2/token", 200, json!({"token":"fixture-lease","expires_at":4_000_000_000_i64,"refresh_in":3600,"endpoints":{"api":"https://api.individual.githubcopilot.com"}})),
+            ("https://copilot-api.git.example.test/models", 200, json!({"data":[]})),
+        ]).await;
+        let mut options = NativeOptions::new(home.path().into());
+        options.copilot_enterprise_domain = Some("git.example.test".into());
+        options.copilot_keychain = Some(Rc::new(|| panic!("Enterprise must not use a public Keychain token")));
+        options.oauth_clients.insert(COPILOT.into(), OAuthClient { id: "fixture-client".into(), secret: None });
+        let g = provider_gateway(options, script.clone());
+        let flow = auth(&g, COPILOT, "start", Value::Null).await;
+        assert_eq!(flow["url"], "https://git.example.test/login/device");
+        let input = json!({"flow_id":flow["flow_id"]});
+        while auth(&g, COPILOT, "poll", input.clone()).await["status"] == "pending" {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let status = send(&g, "GET", format!("/v1/providers/{COPILOT}/status"), Value::Null, 200).await;
+        assert_eq!(status["status"]["is_authenticated"], true);
+        assert_eq!(script.sent.borrow()[2].headers["authorization"], "Bearer fixture-enterprise");
+        assert_eq!(script.sent.borrow()[3].headers["authorization"], "Bearer fixture-lease");
+        let limits = send(&g, "GET", format!("/v1/providers/{COPILOT}/limits"), Value::Null, 200).await;
+        assert_eq!(limits["report"]["status"], "unsupported");
+        assert_eq!(script.sent.borrow().len(), 4, "no public GitHub quota request");
+        let logout = send(&g, "POST", format!("/v1/providers/{COPILOT}/logout"), Value::Null, 200).await;
+        assert_eq!(logout["status"], "logged-out");
+        assert_eq!(std::fs::read(public_file).unwrap(), public);
+        server.await.unwrap();
+    })).await.unwrap();
+}
+
+#[tokio::test]
+async fn antigravity_manual_callback_saves_user_info_without_exposing_the_client_secret() {
+    LocalSet::new().run_until(timeout(Duration::from_secs(8), async {
+        let home = tempfile::tempdir().unwrap();
+        let (script, server) = scripted(vec![
+            (ANTIGRAVITY_TOKEN, 200, json!({"access_token":"fixture-access","refresh_token":"fixture-refresh","expires_in":3600})),
+            (ANTIGRAVITY_USER, 200, json!({"email":"fixture@example.invalid"})),
+        ]).await;
+        let g = gateway(home.path(), script.clone(), None);
+        let flow = auth(&g, ANTIGRAVITY, "start", Value::Null).await;
+        assert_eq!(flow["kind"], "pkce");
+        assert!(!flow.to_string().contains("fixture-secret"));
+        let url = flow["url"].as_str().unwrap();
+        let state = url.split('&').find_map(|pair| pair.strip_prefix("state=")).unwrap();
+        let redirect = flow["redirect_uri"].as_str().unwrap();
+        let input = json!({"flow_id":flow["flow_id"],"redirect_url":format!("{redirect}?code=pasted%2Bcode&state={state}")});
+        assert_eq!(auth(&g, ANTIGRAVITY, "complete", input).await["status"], "ok");
+        assert_eq!(auth(&g, ANTIGRAVITY, "poll", json!({"flow_id":flow["flow_id"]})).await["status"], "ok");
+        {
+            let requests = script.sent.borrow();
+            let form = std::str::from_utf8(&requests[0].body).unwrap();
+            assert!(form.contains("code=pasted%2Bcode"));
+            assert!(form.contains("code_verifier="));
+            assert!(form.contains("client_secret=fixture-secret"));
+            assert_eq!(requests[1].headers["authorization"], "Bearer fixture-access");
+        }
+        let saved = home.path().join("antigravity-auth.json");
+        let credentials: Value = serde_json::from_slice(&std::fs::read(&saved).unwrap()).unwrap();
+        assert_eq!(credentials["email"], "fixture@example.invalid");
+        assert_eq!(credentials["refresh_token"], "fixture-refresh");
+        assert!(!credentials.to_string().contains("fixture-secret"));
+        let logout = send(&g, "POST", format!("/v1/providers/{ANTIGRAVITY}/logout"), Value::Null, 200).await;
+        assert_eq!(logout["status"], "logged-out");
+        assert!(!saved.exists());
+        server.await.unwrap();
+    })).await.unwrap();
+}
+
+#[tokio::test]
+async fn expiry_during_stream_does_not_replay_and_new_login_replaces_rejected_account() {
+    use std::future::poll_fn;
+    use vis_engine::{
+        driver::{CallRequest, Provider, ProviderFrame, Run},
+        transcript::text_message,
+    };
+    use vis_providers::{
+        canonical::{CanonicalRequest, Role, Route, StreamEvent},
+        error::Category,
+    };
+
+    const MESSAGES: &str = "https://api.anthropic.com/v1/messages";
+    const MODEL: &str = "claude-sonnet-5-5";
+    const START: &str = concat!(
+        "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_fixture\",\"role\":\"assistant\",\"content\":[]}}\n\n",
+        "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\n",
+    );
+    const REFUSED: &str = "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"authentication_error\",\"message\":\"Fixture token expired.\"}}\n\n";
+    const DONE: &str = concat!(
+        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+        "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n",
+        "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+    );
+    LocalSet::new()
+        .run_until(timeout(Duration::from_secs(8), async {
+            let home = tempfile::tempdir().unwrap();
+            let token = home.path().join("anthropic-auth.json");
+            let seed = |expiry: i64| {
+                std::fs::write(
+                    &token,
+                    json!({
+                        "access_token":"sk-ant-oat-a","refresh_token":"fixture-refresh-a",
+                        "account_uuid":"fixture-a","expires_at_ms":expiry,
+                    })
+                    .to_string(),
+                )
+                .unwrap()
+            };
+            seed(4_000_000_000_000);
+            let (script, server) = scripted(vec![
+                (MESSAGES, 200, json!(format!("{START}{REFUSED}"))),
+                (ANTHROPIC_TOKEN, 400, json!({"error":"invalid_grant"})),
+                (
+                    ANTHROPIC_TOKEN,
+                    200,
+                    json!({"access_token":"sk-ant-oat-b","refresh_token":"fixture-refresh-b",
+                "expires_in":3600,"account":{"uuid":"fixture-b"}}),
+                ),
+                (MESSAGES, 200, json!(format!("{START}{DONE}"))),
+            ])
+            .await;
+            let mut options = NativeOptions::new(home.path().to_owned());
+            options.app_callbacks.insert(ANTHROPIC.into());
+            options.oauth_clients.insert(
+                ANTHROPIC.into(),
+                OAuthClient {
+                    id: "fixture-client".into(),
+                    secret: None,
+                },
+            );
+            let hub =
+                native_providers_with_http(ProviderConfig::default(), options, script.clone());
+            let g = gateway_for_host(hub.clone());
+            let call = || CallRequest {
+                run: Run {
+                    session_id: "fixture-session".into(),
+                    turn_id: "fixture-turn".into(),
+                    run_id: "fixture-run".into(),
+                },
+                iteration: 1,
+                attempt: 0,
+                route: Some(Route {
+                    provider: ANTHROPIC.into(),
+                    model: MODEL.into(),
+                }),
+                request: CanonicalRequest {
+                    model: MODEL.into(),
+                    stream: true,
+                    messages: vec![text_message(Role::User, "test")],
+                    ..Default::default()
+                }
+                .into(),
+                reasoning_default: Value::Null,
+                standing_context: None,
+                extra_body: None,
+                turn_features: json!({"provider_fallback":false}).as_object().cloned(),
+                cache: None,
+                history: None,
+            };
+            let mut a = hub.driver.request(call()).await.unwrap();
+            let mut emitted = false;
+            loop {
+                match poll_fn(|cx| a.as_mut().poll_frame(cx)).await.unwrap() {
+                    ProviderFrame::Event(StreamEvent::TextDelta { text, .. }) => {
+                        assert_eq!(text, "ok");
+                        emitted = true;
+                        seed(0);
+                    }
+                    ProviderFrame::Classified(failure) => {
+                        assert!(emitted && failure.stream.reached_output);
+                        assert_eq!(failure.classification.category, Category::Auth);
+                        assert_eq!(failure.stream.message, "Fixture token expired.");
+                        break;
+                    }
+                    ProviderFrame::Reply(_) | ProviderFrame::Failure(_) => {
+                        panic!("expected stream rejection")
+                    }
+                    _ => {}
+                }
+            }
+            assert_eq!(script.sent.borrow().len(), 1);
+            let mut expired = hub.driver.request(call()).await.unwrap();
+            let ProviderFrame::Classified(failure) =
+                poll_fn(|cx| expired.as_mut().poll_frame(cx)).await.unwrap()
+            else {
+                panic!("expected refusal before any model request")
+            };
+            let recorded: Value = serde_json::from_str(include_str!(
+                "../../../../tests/providers/reauthentication.json"
+            ))
+            .unwrap();
+            assert_eq!(
+                failure.stream.code.as_deref(),
+                Some("reauthentication_required")
+            );
+            assert_eq!(
+                failure.stream.message,
+                recorded["failure"]["message"].as_str().unwrap()
+            );
+            assert_eq!(failure.stream.status, None);
+            assert_eq!(failure.classification.category, Category::Auth);
+            assert!(!failure.classification.retryable);
+            let status = send(
+                &g,
+                "GET",
+                format!("/v1/providers/{ANTHROPIC}/status"),
+                Value::Null,
+                200,
+            )
+            .await;
+            assert_schema("gateway", "provider_status", &status);
+            assert_eq!(status["status"], recorded["status"]);
+            assert_eq!(script.sent.borrow().len(), 2);
+
+            let flow = auth(&g, ANTHROPIC, "start", Value::Null).await;
+            let state = flow["url"]
+                .as_str()
+                .unwrap()
+                .split('&')
+                .find_map(|pair| pair.strip_prefix("state="))
+                .unwrap();
+            let redirect = format!(
+                "{}?code=b&state={state}",
+                flow["redirect_uri"].as_str().unwrap()
+            );
+            assert_eq!(
+                auth(
+                    &g,
+                    ANTHROPIC,
+                    "complete",
+                    json!({"flow_id":flow["flow_id"],"redirect_url":redirect})
+                )
+                .await["status"],
+                "ok"
+            );
+            let saved: Value = serde_json::from_slice(&std::fs::read(&token).unwrap()).unwrap();
+            assert_eq!(saved["account_uuid"], "fixture-b");
+            assert!(saved.get("reauth_required").is_none());
+            let mut b = hub.driver.request(call()).await.unwrap();
+            loop {
+                match poll_fn(|cx| b.as_mut().poll_frame(cx)).await.unwrap() {
+                    ProviderFrame::Reply(reply) => {
+                        assert_eq!(reply.route.unwrap().provider, ANTHROPIC);
+                        break;
+                    }
+                    ProviderFrame::Classified(failure) => panic!("{:?}", failure.stream),
+                    _ => {}
+                }
+            }
+            {
+                let sent = script.sent.borrow();
+                assert_eq!(sent[0].headers["authorization"], "Bearer sk-ant-oat-a");
+                assert_eq!(sent[3].headers["authorization"], "Bearer sk-ant-oat-b");
+                let refresh: Value = serde_json::from_slice(&sent[1].body).unwrap();
+                assert_eq!(refresh["refresh_token"], "fixture-refresh-a");
+            }
+            let logout = send(
+                &g,
+                "POST",
+                format!("/v1/providers/{ANTHROPIC}/logout"),
+                Value::Null,
+                200,
+            )
+            .await;
+            assert_eq!(logout["status"], "logged-out");
+            assert!(!token.exists());
+            server.await.unwrap();
+        }))
+        .await
+        .unwrap();
+}

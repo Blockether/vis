@@ -1,0 +1,682 @@
+//! Settled turn items and their model replay.
+
+use crate::{
+    fold::{Intent, Scope, fold_owner},
+    queue::{Status, Turn, blank},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use vis_providers::canonical::{
+    Content, FinishReason, GeneratedImage, Message, ModelFallback, Part, Role, Route, ToolCall,
+    Usage,
+};
+
+pub fn text_message(role: Role, text: impl Into<String>) -> Message {
+    Message::new(role, vec![Content::Text { text: text.into() }.into()])
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ToolResult {
+    pub stdout: Option<String>,
+    /// A bounded display projection for an output priced with the host tokenizer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stdout_preview: Option<String>,
+    /// A tool error is model input. A fatal error also ends the turn.
+    pub error: Option<String>,
+    pub fatal: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_timeout: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_repaired: bool,
+    /// Formatted display source from the runtime, not the execution source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_code: Option<String>,
+    pub attachments: Vec<Value>,
+    /// The final form snapshot for replay. Live row changes belong to the Activity port.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<Value>,
+    /// An owner-supplied model projection when raw stdout is not the replay text.
+    pub model_text: Option<String>,
+    /// Folds that the block completed. Session usage counts them.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub fold_count: u64,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
+}
+
+impl ToolResult {
+    pub(crate) fn display_fields(&self, row: &mut Value) {
+        row["is_timeout"] = json!(self.is_timeout);
+        row["is_repaired"] = json!(self.is_repaired);
+        if let Some(code) = &self.display_code {
+            row["display_code"] = json!(code);
+        }
+    }
+
+    pub(crate) fn display_stdout(&self) -> Option<std::borrow::Cow<'_, str>> {
+        self.stdout_preview
+            .as_deref()
+            .map(std::borrow::Cow::Borrowed)
+            .or_else(|| {
+                self.stdout
+                    .as_deref()
+                    .map(|raw| crate::stdout::preview(raw, |_| None))
+            })
+            .filter(|text| !crate::queue::blank(text))
+    }
+
+    fn replay_text(&self) -> String {
+        if let Some(text) = &self.model_text {
+            return text.clone();
+        }
+        let table = self
+            .stdout
+            .as_deref()
+            .and_then(crate::stdout::without_tables);
+        let stdout = if let Some(text) = &table {
+            Some(crate::stdout::preview(text, |_| None))
+        } else {
+            self.display_stdout()
+        };
+        match (stdout, &self.error) {
+            (Some(out), Some(err)) => format!("{out}\n{err}"),
+            (_, Some(err)) => err.clone(),
+            (Some(out), None) => out.into_owned(),
+            _ => String::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Form {
+    pub call: ToolCall,
+    pub code: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_language: Option<String>,
+    pub started_at_ms: Option<u64>,
+    pub finished_at_ms: u64,
+    pub result: ToolResult,
+}
+
+impl Form {
+    pub fn to_wire(&self, form_index: usize) -> Value {
+        let mut row = json!({"position": form_index, "code": self.code, "svar_tool_call_id": self.call.id,
+                             "tool_name": self.call.name});
+        block_display(&mut row, &self.code, self.display_language.as_deref());
+        self.result.display_fields(&mut row);
+        if let Some(stdout) = &self.result.stdout {
+            row["stdout"] = json!(stdout);
+        }
+        if let Some(err) = &self.result.error {
+            row["error"] = json!(err);
+        }
+        if let Some(start) = self.started_at_ms {
+            row["started_at_ms"] = json!(start);
+            row["duration_ms"] = json!(self.finished_at_ms.saturating_sub(start));
+        }
+        row
+    }
+}
+
+pub(crate) fn block_display(payload: &mut Value, source: &str, language: Option<&str>) {
+    payload["block_kind"] = json!("code");
+    let source = source.trim_end();
+    payload["render_segments"] = if crate::queue::blank(source) {
+        json!([])
+    } else {
+        json!([{"kind":"code","source":source}])
+    };
+    if let Some(language) = language.filter(|value| !crate::queue::blank(value)) {
+        payload["display_language"] = json!(language);
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Step {
+    pub position: u64,
+    pub turn_position: Option<u64>,
+    pub result_delta: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_duration_ms: Option<u64>,
+    pub no_output_text: Option<String>,
+    pub assistant: Message,
+    /// A native host stores these separately in the iteration transaction.
+    #[serde(skip)]
+    pub generated_images: Vec<GeneratedImage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assistant_prose: Option<String>,
+    pub forms: Vec<Form>,
+    pub usage: Option<Usage>,
+    pub selected_route: Option<Route>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_fallback: Option<ModelFallback>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub routing_trace: Vec<Value>,
+    pub input: Vec<Message>,
+    pub follow_up: Vec<Message>,
+    pub answer: Option<Vec<Value>>,
+    /// A typed presentation selected by the policy, not the final answer itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub presentation: Option<Vec<Value>>,
+    pub error: Option<String>,
+}
+
+impl Step {
+    pub fn is_llm_fallback(&self) -> bool {
+        self.model_fallback.is_some()
+            || !self.routing_trace.is_empty()
+            || self
+                .selected_route
+                .as_ref()
+                .zip(self.assistant.origin.as_ref())
+                .is_some_and(|(selected, actual)| selected != actual)
+    }
+
+    /// Combine gateway routing with a fallback reported by the provider.
+    pub fn routing_events(&self) -> Vec<Value> {
+        let mut events = self.routing_trace.clone();
+        if let Some(fallback) = &self.model_fallback {
+            let mut event = json!({"event/type":"llm.routing/model-fallback","reason":"refusal",
+                "from-model":fallback.from,"to-model":fallback.to});
+            if let Some(category) = &fallback.category {
+                event["category"] = json!(category);
+            }
+            events.push(event);
+        }
+        events
+    }
+
+    /// Form envelopes for the transcript store. Live block events use `Form::to_wire`.
+    pub fn stored_forms(&self) -> Vec<Value> {
+        let scope = self.turn_position.map(|turn| {
+            Scope {
+                turn,
+                iteration: self.position,
+            }
+            .to_string()
+        });
+        let route = self
+            .assistant
+            .origin
+            .as_ref()
+            .or(self.selected_route.as_ref());
+        self.forms
+            .iter()
+            .map(|form| {
+                let mut row = json!({"src":form.code,"tag":"observation","block_kind":"code",
+                "tool_call_id":form.call.id,"tool_name":form.call.name});
+                if let Some(scope) = &scope {
+                    row["scope"] = json!(scope);
+                }
+                if let Some(route) = route {
+                    row["llm_model"] = json!(route.model);
+                }
+                if let Some(started) = form.started_at_ms {
+                    row["duration_ms"] = json!(form.finished_at_ms.saturating_sub(started));
+                }
+                if let Some(display) = form.display_language.as_ref().filter(|s| !blank(s)) {
+                    row["display_language"] = json!(display);
+                }
+                let result = &form.result;
+                for (field, value) in [
+                    ("stdout", &result.stdout),
+                    ("stdout_preview", &result.stdout_preview),
+                    ("model_text", &result.model_text),
+                    ("error", &result.error),
+                    ("display_code", &result.display_code),
+                ] {
+                    if let Some(value) = value
+                        && let Some(row) = row.as_object_mut()
+                    {
+                        row.insert(field.into(), json!(value));
+                    }
+                }
+                if result.is_timeout {
+                    row["is_timeout"] = json!(true);
+                }
+                if result.fold_count > 0 {
+                    row["vis/fold-count"] = json!(result.fold_count);
+                }
+                if let Some(activity) = &result.activity {
+                    row["activity"] = activity.clone();
+                }
+                row
+            })
+            .collect()
+    }
+
+    pub fn to_wire(&self) -> Value {
+        let blocks: Vec<_> = self
+            .forms
+            .iter()
+            .enumerate()
+            .map(|(i, f)| f.to_wire(i))
+            .collect();
+        let mut row =
+            json!({"position": self.position, "blocks": blocks, "thinking": self.thinking()});
+        if let Some(route) = &self.assistant.origin {
+            row["llm_provider"] = json!(route.provider);
+            row["llm_model"] = json!(route.model);
+        }
+        if let Some(usage) = &self.usage {
+            row["api_usage"] = token_wire(usage);
+        }
+        if let Some(err) = &self.error {
+            row["error"] = json!(err);
+        }
+        row
+    }
+
+    pub fn thinking(&self) -> Option<String> {
+        let text: String = self
+            .assistant
+            .parts
+            .iter()
+            .filter_map(|p| match &p.content {
+                Content::Thinking {
+                    text,
+                    redacted: false,
+                    ..
+                } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        trim_nonblank(&text).map(str::to_owned)
+    }
+
+    /// Across turns, use stable call IDs and do not replay opaque thinking.
+    pub fn replay(&self, target: Option<&Route>, old_turn: Option<u64>) -> Vec<Message> {
+        let mut out = self.input.clone();
+        let mut assistant = self.assistant.clone();
+        let same_route = target.is_some() && assistant.origin.as_ref() == target;
+        let failed = self.forms.iter().any(|f| f.result.error.is_some());
+        let paired = !failed
+            && assistant
+                .parts
+                .iter()
+                .filter(|p| matches!(p.content, Content::ToolCall(_)))
+                .count()
+                == self.forms.len();
+        let mut ordinal = 0;
+        let mut results = Vec::new();
+        assistant.parts.retain_mut(|p| match &mut p.content {
+            Content::Thinking { .. } => old_turn.is_none() && same_route && !failed,
+            Content::ToolCall(call) if paired => {
+                let Some(form) = self.forms.get(ordinal) else {
+                    return false;
+                };
+                if let Some(turn) = old_turn {
+                    call.id = format!("vis_t{turn}_i{}_{ordinal}", self.position);
+                }
+                ordinal += 1;
+                let mut text = form.result.replay_text();
+                if blank(&text) {
+                    text = self.no_output_text.clone().unwrap_or_default();
+                } else if let Some(turn) = old_turn.or(self.turn_position) {
+                    text = format!("# t{turn}/i{}\n{text}", self.position);
+                }
+                if ordinal == 1
+                    && let Some(delta) = &self.result_delta
+                {
+                    if !text.is_empty() {
+                        text.push_str("\n\n");
+                    }
+                    text.push_str(delta);
+                }
+                results.push(
+                    Content::ToolResult {
+                        id: call.id.clone(),
+                        text,
+                        is_error: false,
+                    }
+                    .into(),
+                );
+                true
+            }
+            Content::ToolCall(_) => false,
+            Content::Text { text } => !blank(text),
+            _ => true,
+        });
+        let meaningful = assistant
+            .parts
+            .iter()
+            .any(|p| !matches!(p.content, Content::Thinking { .. }));
+        if meaningful {
+            out.push(assistant);
+        }
+        if !results.is_empty() {
+            out.push(Message::new(Role::User, results));
+        } else if !self.forms.is_empty() {
+            let text = self
+                .forms
+                .iter()
+                .map(|f| {
+                    let source: String = f
+                        .code
+                        .chars()
+                        .take(if f.result.error.is_some() {
+                            2000
+                        } else {
+                            usize::MAX
+                        })
+                        .collect();
+                    let result = f.result.replay_text();
+                    if source.is_empty() {
+                        result
+                    } else {
+                        format!("```\n{source}\n```\n{result}")
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            let header = old_turn
+                .or(self.turn_position)
+                .map_or_else(String::new, |turn| {
+                    format!("# t{turn}/i{}\n", self.position)
+                });
+            let delta = self
+                .result_delta
+                .as_ref()
+                .map_or_else(String::new, |s| format!("\n\n{s}"));
+            out.push(text_message(Role::User, format!("{header}{text}{delta}")));
+        } else if let Some(delta) = &self.result_delta {
+            out.push(text_message(Role::User, delta));
+        }
+        out.extend(self.follow_up.clone());
+        out
+    }
+}
+
+pub fn token_wire(usage: &Usage) -> Value {
+    json!({"input":usage.input,"input_regular":usage.regular_input(),"cached":usage.cache_read,
+        "cache_created":usage.cache_write,"output":usage.output,"reasoning":usage.reasoning})
+}
+
+pub fn trace_wire(steps: &[Step]) -> Value {
+    json!({"iterations": steps.iter().map(Step::to_wire).collect::<Vec<_>>()})
+}
+
+/// The supplied history must be a settled store snapshot. The current turn is not replayed.
+pub fn prior_turn(
+    turn: &Turn,
+    steps: &[Step],
+    current_position: u64,
+    target: Option<&Route>,
+) -> Vec<Message> {
+    project_history(&[(turn, steps)], &[], current_position, target, &[])
+}
+
+/// Rebuild prior boundaries and current steps in send order. A newer gist that
+/// covers an older one takes its place. A fold never changes saved history.
+pub fn project_history(
+    history: &[(&Turn, &[Step])],
+    current_steps: &[Step],
+    current_position: u64,
+    target: Option<&Route>,
+    ledger: &[Intent],
+) -> Vec<Message> {
+    let mut messages = Vec::new();
+    let mut shown = Vec::new();
+    for (turn, steps) in history {
+        let Some(pos) = turn.position.filter(|p| *p < current_position) else {
+            continue;
+        };
+        if matches!(
+            turn.status,
+            Status::Streaming | Status::Queued | Status::Sent
+        ) || turn.request_kind == "user-slash"
+        {
+            continue;
+        }
+        if let Some(owner) = fold_owner(ledger, pos, None) {
+            push_gist(&mut messages, &mut shown, owner);
+            // A newer step-level fold can retain its own new gist.
+            for step in *steps {
+                if let Some(owner) = fold_owner(
+                    ledger,
+                    pos,
+                    Some(Scope {
+                        turn: pos,
+                        iteration: step.position,
+                    }),
+                ) {
+                    push_gist(&mut messages, &mut shown, owner);
+                }
+            }
+            continue;
+        }
+        messages.push(text_message(Role::User, &turn.presentation.request));
+        for step in *steps {
+            if let Some(owner) = fold_owner(
+                ledger,
+                pos,
+                Some(Scope {
+                    turn: pos,
+                    iteration: step.position,
+                }),
+            ) {
+                push_gist(&mut messages, &mut shown, owner);
+            } else if step.answer.is_none() {
+                messages.extend(step.replay(target, Some(pos)));
+            }
+        }
+        messages.extend(turn_ending(turn));
+    }
+    push_current(
+        &mut messages,
+        &mut shown,
+        current_steps,
+        current_position,
+        target,
+        ledger,
+    );
+    messages
+}
+
+pub(crate) fn push_current<'a>(
+    messages: &mut Vec<Message>,
+    shown: &mut Vec<&'a Intent>,
+    steps: &[Step],
+    position: u64,
+    target: Option<&Route>,
+    ledger: &'a [Intent],
+) {
+    for step in steps {
+        if let Some(owner) = fold_owner(
+            ledger,
+            position,
+            Some(Scope {
+                turn: position,
+                iteration: step.position,
+            }),
+        ) {
+            push_gist(messages, shown, owner);
+        } else {
+            messages.extend(step.replay(target, None));
+        }
+    }
+}
+
+fn push_gist<'a>(messages: &mut Vec<Message>, shown: &mut Vec<&'a Intent>, owner: &'a Intent) {
+    if !shown.iter().any(|other| std::ptr::eq(*other, owner))
+        && let Some(message) = fold_message(owner)
+    {
+        shown.push(owner);
+        messages.push(message);
+    }
+}
+
+/// The provider breadcrumb for one committed semantic fold.
+pub fn fold_message(owner: &Intent) -> Option<Message> {
+    let gist = owner.gist.as_ref()?;
+    let keys = owner
+        .turns
+        .iter()
+        .map(|t| format!("t{t}/*"))
+        .chain(
+            owner
+                .scopes
+                .iter()
+                .filter(|s| Scope::parse(s).is_none_or(|s| !owner.turns.contains(&s.turn)))
+                .cloned(),
+        )
+        .collect::<Vec<_>>();
+    Some(text_message(
+        Role::User,
+        format!("# ⋯ folded {} · {gist}", keys.join(",")),
+    ))
+}
+
+fn turn_ending(turn: &Turn) -> Vec<Message> {
+    let mut messages = Vec::new();
+    if let Some(text) = turn
+        .content
+        .as_ref()
+        .map(|blocks| {
+            blocks
+                .iter()
+                .filter_map(|b| match b["type"].as_str() {
+                    Some("prose" | "visual") => b["markdown"].as_str(),
+                    Some("speech" | "conversation") => b["text"].as_str(),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join("\n\n")
+        })
+        .filter(|s| !blank(s))
+    {
+        messages.push(text_message(Role::Assistant, text));
+    }
+    if turn.status == Status::Cancelled {
+        messages.push(text_message(
+            Role::User,
+            "The previous turn was interrupted.",
+        ));
+    }
+    messages
+}
+
+pub fn normalize_calls(parts: &mut [Part]) {
+    for part in parts {
+        if let Content::ToolCall(call) = &mut part.content {
+            if call.input.is_object() {
+                normalize_value(&mut call.input);
+            } else {
+                call.input = json!({});
+            }
+        }
+    }
+}
+
+fn normalize_value(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            *map = std::mem::take(map)
+                .into_iter()
+                .filter_map(|(key, mut value)| {
+                    if value.as_str().is_some_and(protocol_leak) {
+                        return None;
+                    }
+                    normalize_value(&mut value);
+                    let key = key
+                        .strip_prefix(':')
+                        .filter(|s| {
+                            s.chars()
+                                .next()
+                                .is_some_and(|c| c.is_alphabetic() || c == '_')
+                        })
+                        .unwrap_or(&key)
+                        .to_owned();
+                    Some((key, value))
+                })
+                .collect();
+        }
+        Value::Array(values) => values.iter_mut().for_each(normalize_value),
+        _ => {}
+    }
+}
+
+fn protocol_leak(s: &str) -> bool {
+    s.trim_matches(|c: char| c.is_ascii_whitespace())
+        .strip_prefix("</")
+        .and_then(|s| s.strip_suffix('>'))
+        .is_some_and(|tag| {
+            ["invoke", "parameter", "function_calls", "function_results"]
+                .iter()
+                .any(|end| {
+                    tag.strip_suffix(end).is_some_and(|prefix| {
+                        prefix
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"_:.-".contains(&b))
+                    })
+                })
+        })
+}
+
+pub(crate) fn trim_nonblank(s: &str) -> Option<&str> {
+    let s = s.trim_matches(|c| c <= ' ');
+    (!blank(s)).then_some(s)
+}
+
+pub fn answer_text(message: &Message) -> Option<String> {
+    if message.finish != Some(FinishReason::Stop)
+        || message
+            .parts
+            .iter()
+            .any(|p| matches!(p.content, Content::ToolCall(_)))
+    {
+        return None;
+    }
+    let text = message
+        .parts
+        .iter()
+        .filter_map(|p| match &p.content {
+            Content::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<String>();
+    trim_nonblank(&text).map(str::to_owned)
+}
+
+pub(crate) fn progress_prose(
+    assistant: &Message,
+    sources: impl Iterator<Item = String>,
+) -> Option<String> {
+    let text: String = assistant
+        .parts
+        .iter()
+        .filter_map(|p| match &p.content {
+            Content::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    let text = trim_nonblank(&text)?;
+    let source = sources.collect::<Vec<_>>().join("\n");
+    if text
+        .chars()
+        .filter(|c| !c.is_ascii_whitespace())
+        .eq(source.chars().filter(|c| !c.is_ascii_whitespace()))
+    {
+        return None;
+    }
+    let mut remainder = text;
+    while let Some((before, after)) = remainder.split_once("```") {
+        if !blank(before) {
+            return Some(text.into());
+        }
+        if let Some((_, rest)) = after.split_once("```") {
+            remainder = rest;
+        } else {
+            return Some(text.into());
+        }
+    }
+    (!blank(remainder)).then(|| text.into())
+}

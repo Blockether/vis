@@ -25,7 +25,7 @@ import {
 
 it('reads the canonical SDK input View and its field values', async () => {
   const { default: canonical } = await import(
-    '../../../../packages/vis-contract/resources/vis-contract/fixtures/view.json'
+    '../../../../contract/fixtures/view.json'
   );
   const request = humanInputRequestFromWire(canonical.input);
   expect(request?.id).toBe(canonical.answer.request_id);
@@ -37,7 +37,7 @@ it('reads the canonical SDK input View and its field values', async () => {
   });
 });
 
-/** Engine `view/request->view` output; `gateway.view-test` pins these bytes. */
+/** The view that the gateway makes from a human-input request. */
 const WIRE = fixture as unknown;
 
 function requested(view: unknown = WIRE): SseEvent {

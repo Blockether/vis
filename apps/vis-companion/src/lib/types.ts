@@ -1,10 +1,9 @@
-// Wire shapes served by the vis gateway (see
-// src/com/blockether/vis/internal/gateway/server/). Only the fields the
+// Wire shapes served by the vis gateway (see `contract/schema/`). Only the fields the
 // companion reads are typed; unknown fields are preserved but ignored.
 
 // Type-only, so it is erased at compile time and the `activity` -> `types`
 // import stays the one real edge between these two modules.
-import type gatewayAnswers from '../../../../packages/vis-contract/resources/vis-contract/fixtures/gateway-answers.json';
+import type gatewayAnswers from '../../../../contract/fixtures/gateway-answers.json';
 import type { ActivityProjection } from './activity';
 import type { LiveViewOwner } from './live-view';
 
@@ -94,7 +93,7 @@ export interface Subagent {
   budget_request?: { iterations?: number; reason?: string };
   /** An open request for file access. The parent answers it with grant or deny. */
   files_request?: { files?: AgentFiles; reason?: string };
-  /** The latest Activity line of a queued or running agent, such as `Patched ~/src/a.clj`. */
+  /** The latest Activity line of a queued or running agent, such as `Patched ~/src/a.rs`. */
   activity?: string;
   /** The newest progress note of a queued or running agent, as its leader reads it. */
   note?: string;
@@ -300,7 +299,7 @@ export interface BrowseListing {
 
 /**
  * `GET /v1/sessions/:sid/alert` — the two lines a system notification shows, worded by the
- * gateway. `gateway/push.clj` words every alert, whether it is pushed to a phone or raised
+ * gateway. The gateway push service words every alert, whether it is pushed to a phone or raised
  * locally by the desktop app (`lib/desktop-notify.ts`), so a banner reads the same anywhere.
  */
 export interface SessionAlert {
@@ -1069,7 +1068,7 @@ export interface SessionArtifactRow extends IterationAttachment {
 
 /**
  * The gateway's version contract, mirrored from
- * `com.blockether.vis.contract.gateway`. `protocol` is the wire
+ * `contract/schema/gateway.json`. `protocol` is the wire
  * number it speaks; `min_client` / `min_gateway` are the oldest counterparts it
  * still serves; `version` is the human Vis release.
  */
@@ -1128,7 +1127,7 @@ export interface ProjectOverview {
  * as `GET /v1/session-groups` answers it.
  *
  * `color` is a palette TOKEN out of a closed set the gateway keeps
- * (`com.blockether.vis.contract.gateway/session-group-colors`), never a hex
+ * (the session group colors in `contract/schema/gateway.json`), never a hex
  * string: the TUI inks a terminal cell and this app fills a theme colour from the
  * same value. `session_count` is the gateway's own tally for the whole group, not
  * the part of it a page happens to show.
@@ -1497,6 +1496,8 @@ export interface PushDeviceInput {
   bundle_id?: string;
 }
 
+/** One SSE event as delivered by GET /v1/events?sids=… */
+
 export type JsonValue =
   | string
   | number
@@ -1608,8 +1609,6 @@ export interface TranscriptIteration {
   id?: string;
   position?: number;
   thinking?: string;
-  /** Some live data is unavailable until the stored step is ready. */
-  partial?: boolean;
   assistant_prose?: string;
   presentation_content?: ContentBlock[];
   answer?: string;
@@ -1681,7 +1680,7 @@ export interface TranscriptTurn {
   iterations_offset?: number;
   iterations_total?: number;
   trace_revision?: string;
-  /** The subagents that this turn started, in the row shape of the session detail agents. Absent without subagents. */
+  /** The subagents that this turn started, in the row shape of the `subscription.ready` agents. Absent without subagents. */
   agents?: Subagent[];
   /** The stored clock of the team of this turn. Absent without subagents. */
   team_clock?: TeamClock;
@@ -1797,6 +1796,8 @@ export interface SseEvent {
   reason?: string;
   /** `turn.queued.moved` only: queued turn IDs in their new order. */
   queue?: string[];
+  /** The ready snapshot was read after a stream gap, not after a new subscription. */
+  is_repair?: boolean;
   extension_wait?: ExtensionWait;
   transcription?: RecordingTranscription;
   type: string;
@@ -1807,31 +1808,25 @@ export interface SseEvent {
   seq?: number;
   /** Gateway epoch sampled when this event was emitted. */
   ts?: number;
+  /**
+   * The turn the daemon is running for this session, and its required liveness verdict.
+   *
+   * On `subscription.ready` this is the state at the moment the daemon accepted the
+   * (re)subscribe, before any replay: it lets a reconnecting screen decide whether the
+   * turn it paints is still real without a round trip. On a fleet `session.status` frame
+   * it is the same verdict for a session nobody has opened.
+   */
   current_turn_id?: string | null;
   is_live?: boolean;
   /** `session.status` only: the run is PARKED on an unanswered human-input request. */
   is_awaiting_input?: boolean;
   /** `session.status` only: HOW MANY requests are open, so a badge can count down. */
   awaiting_input_count?: number;
+  /**
+   * `subscription.ready` only: newest 1-based iteration in the replay that
+   * follows this control frame. The UI paints this head before backfilling.
+   */
+  latest_iteration?: number;
+  audit_after_ms?: number;
   [k: string]: unknown;
-}
-
-export interface AttachedTurn {
-  turn_id: string;
-  iteration: number;
-  is_truncated: boolean;
-  frames: SseEvent[];
-}
-
-export interface SessionAttached extends SseEvent {
-  type: 'session.attached';
-  session_id: string;
-  attach_id: number;
-  epoch: string;
-  seq: number;
-  reset: boolean;
-  server_time_ms?: number;
-  is_live: boolean;
-  missed?: SseEvent[];
-  turn: AttachedTurn | null;
 }

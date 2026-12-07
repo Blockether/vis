@@ -231,7 +231,7 @@ function readPathCaption(id: string, caption: string): { id: string; note: strin
  * A PATH THAT KEEPS ITS NAME.
  *
  * `truncate` eats the END of a string, which in a monorepo is the only part
- * that differs: eight rows of `src/com/blockether/vis/internal/…` are eight
+ * that differs: eight rows of `crates/core/vis-core/src/routes/…` are eight
  * identical rows. Truncate the directory first; truncate the file name only
  * when it exceeds the available width. Keep the complete path in the title.
  *

@@ -1,0 +1,23 @@
+[package]
+name = "vis-tui-mermaid"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ratatui.workspace = true
+regex.workspace = true
+time.workspace = true
+vis-tui-width.workspace = true
+
+[dev-dependencies]
+vis-tui-grid.workspace = true
+serde_json.workspace = true
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

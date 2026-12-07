@@ -3,7 +3,7 @@
  * words for the compiler. The lists and the defaults come from the schema.
  */
 
-import viewSchema from '../../../../packages/vis-contract/resources/vis-contract/schema/view.json';
+import viewSchema from '../../../../contract/schema/view.json';
 
 export type CanvasKind = 'card' | 'shape' | 'note' | 'frame' | 'text';
 export type CanvasShape =

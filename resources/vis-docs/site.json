@@ -72,7 +72,7 @@
           "group": "Run Vis",
           "pages": [
             {
-              "blurb": "Install or update Vis, choose a release track, and compare native releases with JVM source builds.",
+              "blurb": "Install or update Vis, choose the vis-micro or vis edition, and verify what you download.",
               "page": "distributions",
               "title": "Runtime distributions"
             },
@@ -160,11 +160,6 @@
               "blurb": "Show progress and controls while an extension watches a build or other ongoing work.",
               "page": "live-views",
               "title": "Live views"
-            },
-            {
-              "blurb": "Add Java or Clojure capabilities to Vis, then build, test, and package a native engine that contains your code.",
-              "page": "jvm-native-image",
-              "title": "Native builds for Java and Clojure extensions"
             },
             {
               "blurb": "Find why your extension does not load, why a tool is missing, or why old code still runs after an edit.",

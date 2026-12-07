@@ -3,7 +3,7 @@
  * One command: web bundle -> Capacitor sync -> signed .aab -> Google Play track.
  * The Android mirror of scripts/ios-release.mjs, down to the versioning rule:
  *
- *   versionName = repo-root VIS_VERSION              (the release users see)
+ *   versionName = repo-root Cargo.toml version              (the release users see)
  *   versionCode = `git rev-list --count HEAD`         (strictly monotonic, shared with iOS)
  *
  * Both are passed to Gradle as project properties AND stamped into build.gradle by
@@ -112,7 +112,7 @@ if (has('tracks')) {
 
 // ── versions ──────────────────────────────────────────────────────────────────────────
 
-// Repo-root VIS_VERSION is the source of truth; npm metadata mirrors it.
+// The repo-root Cargo.toml workspace version is the source of truth; npm metadata mirrors it.
 const versionName = syncPackageVersion();
 const versionCode = flag('build') ?? capture('git', ['rev-list', '--count', 'HEAD']);
 if (!/^\d+$/.test(versionCode))

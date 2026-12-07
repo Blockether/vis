@@ -56,10 +56,8 @@ describe('bounded reads during session switches', () => {
     vi.stubGlobal('fetch', fetched);
     const { GatewayClient } = await import('./gateway');
     const client = new GatewayClient({ url: 'http://gateway.example.com' });
-    // A flush from another test can write its transcript after storage is cleared.
-    const sid = 'retry-shared-read';
-    await expect(client.transcript(sid)).rejects.toThrow();
-    await expect(client.transcript(sid)).resolves.toEqual([]);
+    await expect(client.transcript('s1')).rejects.toThrow();
+    await expect(client.transcript('s1')).resolves.toEqual([]);
     expect(fetched).toHaveBeenCalledTimes(2);
   });
 

@@ -510,7 +510,7 @@ function pinnedContents(project, revision, paths) {
 test('review replays the shipped publication fixtures at the pinned release', async () => {
   const project = 'plugins/greeting';
   const single = JSON.parse(readFileSync(
-    '../../packages/vis-contract/resources/vis-contract/fixtures/extension-v2.json', 'utf8',
+    '../../contract/fixtures/extension-v2.json', 'utf8',
   ));
   fixture.controls.contents.set(project + '/sample', [{ name: 'entry.alpha', type: 'file' }]);
   for (const contract of [fixture.controls.contract, single]) {

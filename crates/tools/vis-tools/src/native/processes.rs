@@ -1,0 +1,494 @@
+use super::{
+    bridge::Bridge,
+    process_usage::{self, Sample},
+};
+use crate::{Caller, Error, ProcessSnapshot, ProcessState, Processes, ShellRequest, Started};
+#[cfg(unix)]
+use rustix::process::{Pid, Signal, getpgid, kill_process_group};
+use std::{
+    collections::BTreeMap,
+    fmt,
+    fs::File,
+    io::{Read, Write},
+    path::PathBuf,
+    process::{Child, ExitStatus},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    thread::{self, JoinHandle},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+#[cfg(unix)]
+use std::{
+    fs::OpenOptions,
+    os::unix::{fs::OpenOptionsExt, process::ExitStatusExt},
+};
+
+const MAX_SNAPSHOT_BYTES: u64 = 48 * 1024 * 1024;
+const GRACE: Duration = Duration::from_secs(2);
+const USAGE_TTL: Duration = Duration::from_secs(2);
+static IDS: AtomicU64 = AtomicU64::new(0);
+
+/// Start one child in a new process group after applying live jail policy.
+/// Treat `jail_requests` as untrusted requests, never as grants.
+/// The launcher must use the supplied output for one merged log stream, use
+/// the requested `cwd` and resolve environment sources before launch. The
+/// child must own a private process group. The adapter will reap the child.
+pub trait Launcher {
+    fn launch(
+        &self,
+        caller: &Caller,
+        request: &ShellRequest,
+        output: File,
+    ) -> Result<ShellChild, Error>;
+}
+
+/// The launcher holds enough authority to stop the whole owned process group.
+pub trait OwnedShell: Send {
+    fn id(&self) -> u32;
+    fn signal_tree(&mut self, force: bool) -> std::io::Result<()>;
+    fn wait(&mut self) -> std::io::Result<ExitStatus>;
+    fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>>;
+}
+
+#[allow(missing_debug_implementations)]
+pub struct ShellChild {
+    pub child: Box<dyn OwnedShell>,
+    /// A bounded, non-blocking input writer when the terminal accepts input.
+    pub stdin: Option<Box<dyn Write + Send>>,
+}
+
+#[cfg(unix)]
+struct GroupChild(Child, Pid);
+#[cfg(unix)]
+impl OwnedShell for GroupChild {
+    fn id(&self) -> u32 {
+        self.0.id()
+    }
+    fn signal_tree(&mut self, force: bool) -> std::io::Result<()> {
+        kill_process_group(self.1, if force { Signal::KILL } else { Signal::TERM })
+            .map_err(Into::into)
+    }
+    fn wait(&mut self) -> std::io::Result<ExitStatus> {
+        self.0.wait()
+    }
+    fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>> {
+        self.0.try_wait()
+    }
+}
+
+#[cfg(unix)]
+impl ShellChild {
+    /// For a host launcher that can return a standard child. Check the group
+    /// before accepting it; the standard child does not own detached children.
+    pub fn from_group(mut child: Child) -> Result<Self, Error> {
+        let Some(group) =
+            Pid::from_raw(child.id() as i32).filter(|id| getpgid(Some(*id)) == Ok(*id))
+        else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(Error::tool(
+                "The bash launcher did not supply a private process group.",
+            ));
+        };
+        let stdin = child
+            .stdin
+            .take()
+            .map(|input| Box::new(input) as Box<dyn Write + Send>);
+        Ok(Self {
+            child: Box::new(GroupChild(child, group)),
+            stdin,
+        })
+    }
+}
+
+#[cfg(windows)]
+impl ShellChild {
+    /// A standard child does not own a job. Use a launcher that owns its job.
+    pub fn from_group(mut child: Child) -> Result<Self, Error> {
+        let _ = child.kill();
+        let _ = child.wait();
+        Err(Error::tool(
+            "The PowerShell launcher did not supply a private job.",
+        ))
+    }
+}
+
+#[derive(Clone, Debug)]
+enum Life {
+    Running,
+    StopRequested,
+    Settled(ProcessState),
+}
+type Input = Arc<Mutex<Box<dyn Write + Send>>>;
+type UsageCache = Mutex<Option<(Instant, Option<Sample>)>>;
+
+struct Active {
+    state: Arc<Mutex<Life>>,
+    pid: u32,
+    tty: bool,
+    usage: Arc<UsageCache>,
+    stdin: Option<Input>,
+    log: PathBuf,
+    thread: JoinHandle<()>,
+}
+
+/// Allocate the output file for a host-owned Bash generation.
+pub type ProcessLog = dyn Fn(&Caller, &str, u64) -> std::io::Result<(PathBuf, File)> + Send;
+
+pub struct NativeProcesses<'a> {
+    launcher: &'a dyn Launcher,
+    logs: PathBuf,
+    log_files: Option<&'a ProcessLog>,
+    bridge: Option<PathBuf>,
+    active: Mutex<BTreeMap<String, Active>>,
+}
+
+impl fmt::Debug for NativeProcesses<'_> {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.debug_struct("NativeProcesses").finish_non_exhaustive()
+    }
+}
+
+impl<'a> NativeProcesses<'a> {
+    /// `logs` is a private directory managed by the host. The adapter leaves
+    /// completed logs there for the host's retention policy.
+    pub fn new(launcher: &'a dyn Launcher, logs: PathBuf) -> Self {
+        Self {
+            launcher,
+            logs,
+            log_files: None,
+            bridge: None,
+            active: Mutex::new(BTreeMap::new()),
+        }
+    }
+
+    pub fn with_log_files(mut self, files: Option<&'a ProcessLog>) -> Self {
+        self.log_files = files;
+        self
+    }
+
+    pub fn with_bridge(mut self, directory: Option<PathBuf>) -> Self {
+        self.bridge = directory;
+        self
+    }
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+#[cfg(unix)]
+fn exit(status: ExitStatus) -> i32 {
+    status
+        .code()
+        .or_else(|| status.signal().map(|n| 128 + n))
+        .unwrap_or(1)
+}
+#[cfg(windows)]
+fn exit(status: ExitStatus) -> i32 {
+    status.code().unwrap_or(1)
+}
+fn missing() -> Error {
+    Error::tool("This bash handle has no process generation.")
+}
+fn unavailable() -> Error {
+    Error::tool("The process registry is not available.")
+}
+fn log_error(e: std::io::Error) -> Error {
+    Error::tool(format!("Bash log is not available: {e}"))
+}
+
+fn stop(child: &mut dyn OwnedShell, timed_out: bool) -> ProcessState {
+    if child.signal_tree(false).is_ok() {
+        thread::sleep(GRACE);
+    }
+    // Do not reap the leader before the group signals. Its PID still owns the
+    // group identity even if the leader exited while its children were live.
+    let _ = child.signal_tree(true);
+    let status = child.wait().ok();
+    ProcessState::Stopped {
+        exit: status.map(exit),
+        finished_at: now(),
+        timed_out,
+    }
+}
+
+fn supervise(
+    mut child: Box<dyn OwnedShell>,
+    state: &Mutex<Life>,
+    timeout_ms: Option<u64>,
+    mut bridge: Option<(Bridge, Input)>,
+) {
+    let started = Instant::now();
+    loop {
+        {
+            let Ok(mut current) = state.lock() else {
+                let _ = stop(child.as_mut(), false);
+                return;
+            };
+            let cancelled = matches!(*current, Life::StopRequested);
+            let timed = !cancelled
+                && timeout_ms.is_some_and(|ms| started.elapsed() >= Duration::from_millis(ms));
+            if timed || cancelled {
+                *current = Life::StopRequested;
+                drop(current);
+                let settled = stop(child.as_mut(), timed);
+                if let Ok(mut current) = state.lock() {
+                    *current = Life::Settled(settled);
+                }
+                return;
+            }
+            match child.try_wait() {
+                Ok(None) => {}
+                Ok(Some(status)) => {
+                    *current = Life::Settled(ProcessState::Exited {
+                        exit: exit(status),
+                        finished_at: now(),
+                    });
+                    return;
+                }
+                Err(error) => {
+                    *current = Life::StopRequested;
+                    drop(current);
+                    let _ = stop(child.as_mut(), false);
+                    if let Ok(mut current) = state.lock() {
+                        *current = Life::Settled(ProcessState::Failed {
+                            message: error.to_string(),
+                            finished_at: now(),
+                        });
+                    }
+                    return;
+                }
+            }
+        }
+        if let Some((bridge, input)) = &mut bridge
+            && let Ok(mut input) = input.lock()
+        {
+            bridge.tick(input.as_mut());
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn request_stop(state: &Mutex<Life>) -> Result<bool, Error> {
+    let mut life = state.lock().map_err(|_| unavailable())?;
+    if matches!(*life, Life::Running) {
+        *life = Life::StopRequested;
+        Ok(true)
+    } else {
+        Ok(false)
+    }
+}
+
+fn retire(entry: Active) {
+    let _ = request_stop(&entry.state);
+    let _ = entry.thread.join();
+}
+
+impl Processes for NativeProcesses<'_> {
+    fn start(&self, caller: &Caller, request: &ShellRequest) -> Result<Started, Error> {
+        let mut active = self.active.lock().map_err(|_| unavailable())?;
+        let n = IDS.fetch_add(1, Ordering::Relaxed);
+        let id = format!("{}-{n}", std::process::id());
+        let (path, output) = if let Some(files) = self.log_files {
+            files(caller, &request.id, now()).map_err(log_error)?
+        } else {
+            #[cfg(unix)]
+            {
+                let path = self.logs.join(format!("bash-{id}.log"));
+                let output = OpenOptions::new()
+                    .create_new(true)
+                    .write(true)
+                    .mode(0o600)
+                    .open(&path)
+                    .map_err(log_error)?;
+                (path, output)
+            }
+            #[cfg(windows)]
+            {
+                super::open_process_log(&self.logs, &[], &format!("bash-{id}.log"))
+                    .map_err(log_error)?
+            }
+        };
+        let ShellChild { child, stdin } = match self.launcher.launch(caller, request, output) {
+            Ok(child) => child,
+            Err(error) => {
+                let _ = std::fs::remove_file(&path);
+                return Err(error);
+            }
+        };
+        let stdin = stdin.map(|input| Arc::new(Mutex::new(input)));
+        let bridge = self
+            .bridge
+            .as_deref()
+            .zip(stdin.as_ref())
+            .and_then(|(dir, input)| {
+                Bridge::start(dir, &id, &request.id, &path)
+                    .map(|bridge| (bridge, Arc::clone(input)))
+            });
+        let has_bridge = bridge.is_some();
+        let pid = child.id();
+        let state = Arc::new(Mutex::new(Life::Running));
+        let worker = Arc::clone(&state);
+        let started_at = now();
+        let timeout = request.timeout_ms;
+        // Keep ownership if a process cannot create its supervisor thread.
+        let slot = Arc::new(Mutex::new(Some(child)));
+        let thread_slot = Arc::clone(&slot);
+        let thread = thread::Builder::new()
+            .name("vis-bash-watch".into())
+            .spawn(move || {
+                let child = thread_slot.lock().ok().and_then(|mut slot| slot.take());
+                if let Some(child) = child {
+                    supervise(child, &worker, timeout, bridge);
+                }
+            });
+        let thread = match thread {
+            Ok(thread) => thread,
+            Err(error) => {
+                if let Ok(mut slot) = slot.lock()
+                    && let Some(mut child) = slot.take()
+                {
+                    let _ = stop(child.as_mut(), false);
+                }
+                let _ = std::fs::remove_file(&path);
+                return Err(Error::tool(format!(
+                    "Could not start the bash supervisor: {error}"
+                )));
+            }
+        };
+        let log_path = path.to_str().map(str::to_owned);
+        active.insert(
+            id.clone(),
+            Active {
+                state,
+                pid,
+                tty: request.tty,
+                usage: Arc::new(Mutex::new(None)),
+                stdin,
+                log: path,
+                thread,
+            },
+        );
+        Ok(Started {
+            process: id,
+            pid,
+            log_path,
+            started_at,
+            has_bridge,
+        })
+    }
+
+    fn snapshot(&self, process: &str) -> Result<ProcessSnapshot, Error> {
+        let (log, state, pid, tty, usage) = {
+            let active = self.active.lock().map_err(|_| unavailable())?;
+            let found = active.get(process).ok_or_else(missing)?;
+            (
+                found.log.clone(),
+                Arc::clone(&found.state),
+                found.pid,
+                found.tty,
+                Arc::clone(&found.usage),
+            )
+        };
+        let mut usage = usage.lock().map_err(|_| unavailable())?;
+        let live = matches!(*state.lock().map_err(|_| unavailable())?, Life::Running);
+        if live
+            && usage
+                .as_ref()
+                .is_none_or(|(sampled, _)| sampled.elapsed() >= USAGE_TTL)
+        {
+            *usage = Some((Instant::now(), process_usage::sample(pid, tty)));
+        }
+        // The supervisor can reap during ps. Never expose a sample from a PID
+        // that is no longer owned by this generation.
+        let (state, sample) = match &*state.lock().map_err(|_| unavailable())? {
+            Life::Settled(state) => (state.clone(), None),
+            Life::StopRequested if live => (ProcessState::Running, None),
+            _ => (
+                ProcessState::Running,
+                usage.as_ref().and_then(|(_, sample)| sample.as_ref()),
+            ),
+        };
+        let waiting_for_input = live && sample.is_some_and(Sample::waiting_for_input);
+        let usage = sample.map(|sample| sample.usage);
+        #[cfg(unix)]
+        let file = File::open(log).map_err(log_error)?;
+        #[cfg(windows)]
+        let file = super::windows::read_regular(&log).map_err(log_error)?;
+        let mut log = Vec::new();
+        file.take(MAX_SNAPSHOT_BYTES + 1)
+            .read_to_end(&mut log)
+            .map_err(log_error)?;
+        if log.len() as u64 > MAX_SNAPSHOT_BYTES {
+            return Err(Error::tool(
+                "The raw bash log is too large for this host to read.",
+            ));
+        }
+        Ok(ProcessSnapshot {
+            state,
+            log,
+            cpu_ms: usage.map(|s| s.cpu_ms),
+            cpu_percent: usage.map(|s| s.cpu_percent),
+            rss_bytes: usage.map(|s| s.rss_bytes),
+            waiting_for_input,
+        })
+    }
+
+    fn cancel(&self, process: &str) -> Result<bool, Error> {
+        let active = self.active.lock().map_err(|_| unavailable())?;
+        request_stop(&active.get(process).ok_or_else(missing)?.state)
+    }
+
+    fn send(&self, process: &str, data: &[u8]) -> Result<(), Error> {
+        let input = self
+            .active
+            .lock()
+            .map_err(|_| unavailable())?
+            .get(process)
+            .ok_or_else(missing)?
+            .stdin
+            .clone()
+            .ok_or_else(|| Error::tool("Bash process does not have a terminal stdin."))?;
+        let mut input = input.lock().map_err(|_| unavailable())?;
+        input
+            .write_all(data)
+            .and_then(|_| input.flush())
+            .map_err(|e| Error::tool(format!("Could not write bash input: {e}")))
+    }
+
+    fn pause(&self, millis: u64) {
+        thread::sleep(Duration::from_millis(millis.min(20)));
+    }
+
+    fn retire(&self, process: &str) {
+        let entry = self
+            .active
+            .lock()
+            .ok()
+            .and_then(|mut active| active.remove(process));
+        if let Some(entry) = entry {
+            retire(entry);
+        }
+    }
+}
+
+impl Drop for NativeProcesses<'_> {
+    fn drop(&mut self) {
+        let active = self
+            .active
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for entry in active.values() {
+            let _ = request_stop(&entry.state);
+        }
+        for entry in std::mem::take(active).into_values() {
+            retire(entry);
+        }
+    }
+}

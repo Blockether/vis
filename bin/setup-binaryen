@@ -1,0 +1,40 @@
+#!/bin/sh
+# Print the path to the checked Binaryen release. Keep it under target/.
+set -eu
+cd "$(dirname "$0")/.."
+version=130
+case "$(uname -s):$(uname -m)" in
+    Darwin:arm64) platform=arm64-macos; sha=79d3ab9f417d9e215f15f598f523d001a7d9ac1e59367e5c869fbdabd1cba72e ;;
+    Darwin:x86_64) platform=x86_64-macos; sha=d3e2d1235b70c93c54b52eabc1625ea960965152218754f1f4eeb0f873c48e03 ;;
+    Linux:aarch64) platform=aarch64-linux; sha=e6ae6e09ac40f4e14bc5be6f687c58e2995c84170013975fa641809dd3b480a0 ;;
+    Linux:x86_64) platform=x86_64-linux; sha=0a18362361ad05465118cd8eeb72edaeec89de6894bc283576ef4e07aa3babcc ;;
+    MINGW*:aarch64|MSYS*:aarch64) platform=arm64-windows; sha=b18c9cbe000562b1ee5d9cb60146616a949aca504903ad63f27fd9fd679898a7 ;;
+    MINGW*:x86_64|MSYS*:x86_64) platform=x86_64-windows; sha=cc09c874f4332d00aa32ab72745a9b98c9a172f795762f21d03e70638a3f7f4c ;;
+    *) echo "Binaryen is not available for this host." >&2; exit 1 ;;
+esac
+bundle=binaryen-version_$version
+exe="$PWD/target/$bundle/bin/wasm-opt"
+case "$platform" in *-windows) exe="$exe.exe" ;; esac
+if ! "$exe" --version 2>/dev/null | grep -Eq "^wasm-opt version $version( |$)"; then
+    mkdir -p target
+    tmp=$(mktemp -d target/binaryen.XXXXXXXX)
+    trap 'rm -rf "$tmp"' EXIT
+    archive="$tmp/binaryen.tar.gz"
+    curl --fail --silent --show-error --location --retry 2 \
+      "https://github.com/WebAssembly/binaryen/releases/download/version_$version/$bundle-$platform.tar.gz" \
+      -o "$archive"
+    if command -v sha256sum >/dev/null 2>&1; then
+        actual=$(sha256sum "$archive")
+    else
+        actual=$(shasum -a256 "$archive")
+    fi
+    [ "${actual%% *}" = "$sha" ] || { echo "Bad Binaryen archive checksum." >&2; exit 1; }
+    # On macOS the Binaryen tools load lib/libbinaryen.dylib. Keep bin and lib.
+    tar -xzf "$archive" -C "$tmp"
+    rm -rf "target/$bundle"
+    mkdir -p "target/$bundle"
+    mv "$tmp/$bundle/bin" "target/$bundle/bin"
+    if [ -d "$tmp/$bundle/lib" ]; then mv "$tmp/$bundle/lib" "target/$bundle/lib"; fi
+fi
+"$exe" --version >&2
+printf '%s\n' "$exe"

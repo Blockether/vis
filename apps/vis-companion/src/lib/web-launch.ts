@@ -1,5 +1,4 @@
-// One-time web launch. `vis-agent web` asks its gateway for a launch code
-// (src/com/blockether/vis/internal/gateway/server/web.clj) and opens
+// One-time web launch. `vis-agent web` asks its gateway for a launch code and opens
 //
 //   http://127.0.0.1:7890/#launch=<code>&gw=<gateway id>
 //

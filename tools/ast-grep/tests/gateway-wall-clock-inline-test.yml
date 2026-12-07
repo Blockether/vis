@@ -1,0 +1,6 @@
+id: gateway-wall-clock-inline
+valid:
+  - "fn f() -> u64 { crate::server::wall_ms() }"
+  - "fn f() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() }"
+invalid:
+  - "fn f() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64 }"

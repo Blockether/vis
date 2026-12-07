@@ -1,0 +1,17 @@
+event: response.output_item.added
+data: {"output_index":0,"item":{"type":"reasoning","id":"rs_1","summary":[]}}
+
+data: {"type":"response.reasoning_summary_text.delta","output_index":0,"delta":"Plan."}
+
+data: {"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"Plan."}],"encrypted_content":"fixture"}}
+
+data: {"type":"response.output_text.delta","output_index":1,"content_index":0,"delta":"π"}
+
+data: {"type":"response.output_item.added","output_index":2,"item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"py3","arguments":""}}
+
+data: {"type":"response.function_call_arguments.delta","item_id":"fc_1","delta":"{\"code\":\"print(1)\"}"}
+
+data: {"type":"response.output_item.done","output_index":2,"item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"py3","arguments":"{\"code\":\"print(1)\"}"}}
+
+data: {"type":"response.completed","response":{"id":"resp_1","status":"completed","output":[{"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"Plan."}],"encrypted_content":"fixture"},{"type":"message","content":[{"type":"output_text","text":"π"}]},{"type":"function_call","id":"fc_1","call_id":"call_1","name":"py3","arguments":"{\"code\":\"print(1)\"}"}],"usage":{"input_tokens":200,"output_tokens":20,"input_tokens_details":{"cached_tokens":120},"output_tokens_details":{"reasoning_tokens":5}}}}
+

@@ -1,0 +1,63 @@
+use std::process::{Command, Output};
+
+fn run(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_vis-tui"))
+        .args(args)
+        .env_remove("VIS_RUNTIME")
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn help_aliases_emit_the_golden_bytes_to_stdout() {
+    let want = include_bytes!("../../../golden/cli/help.txt");
+    for arg in ["--help", "-h", "help"] {
+        let output = run(&["--ignored-by-help", arg]);
+        assert_eq!(output.status.code(), Some(0));
+        assert!(output.stderr.is_empty());
+        assert_eq!(output.stdout, want);
+    }
+}
+
+#[test]
+fn version_aliases_work_without_a_tty() {
+    let version = option_env!("VIS_TUI_RELEASE")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("dev");
+    for arg in ["--version", "-V", "version"] {
+        let output = run(&[arg]);
+        assert!(output.status.success());
+        assert_eq!(output.stdout, format!("{version}\n").into_bytes());
+        assert!(output.stderr.is_empty());
+    }
+}
+
+#[test]
+fn usage_errors_use_the_golden_prefix_and_status() {
+    for (args, first) in [
+        (
+            &["--gateway", "--help"][..],
+            "vis-agent tui: --gateway requires a value",
+        ),
+        (&["--unknown"][..], "vis-agent: unknown flag: --unknown"),
+        (
+            &["--session-id"][..],
+            "vis-agent: --session-id requires a value",
+        ),
+        (
+            &["-r", "--vanilla"][..],
+            "vis-agent: --no-global, --no-project, --vanilla and --extensions apply only to a new session. Do not use them with --session-id, --resume or --continue.",
+        ),
+    ] {
+        let output = run(args);
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stderr.is_empty());
+        let text = std::str::from_utf8(&output.stdout).unwrap();
+        assert_eq!(text.lines().next(), Some(first));
+        assert!(
+            text.contains("\nUsage: vis-agent [--runtime ID] tui "),
+            "{text}"
+        );
+    }
+}

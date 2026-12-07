@@ -1,0 +1,23 @@
+[package]
+name = "vis-providers"
+description = "Model provider codecs and local transport ports. No I/O."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+vis-codec = { path = "../../core/vis-codec" }
+base64 = "0.22"
+sha2 = "0.10"
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+
+[dev-dependencies]
+vis-testkit = { path = "../../test/vis-testkit" }
+
+[package.metadata.vis]
+wasm = true
+
+[lints]
+workspace = true

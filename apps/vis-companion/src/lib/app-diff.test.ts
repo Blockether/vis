@@ -18,15 +18,15 @@ import {
 } from './app-diff';
 
 const PATCH = [
-  'diff --git a/src/core.clj b/src/core.clj',
-  '--- a/src/core.clj',
-  '+++ b/src/core.clj',
-  '@@ -10,3 +10,4 @@ (ns core)',
-  ' (defn a [])',
-  '-(defn b [])',
-  '+(defn b [x])',
-  '+(defn c [])',
-  ' (defn d [])',
+  'diff --git a/src/core.rs b/src/core.rs',
+  '--- a/src/core.rs',
+  '+++ b/src/core.rs',
+  '@@ -10,3 +10,4 @@ mod core',
+  ' fn a() {}',
+  '-fn b() {}',
+  '+fn b(x) {}',
+  '+fn c() {}',
+  ' fn d() {}',
   'diff --git a/old.txt b/old.txt',
   'deleted file mode 100644',
   '--- a/old.txt',
@@ -38,7 +38,7 @@ const PATCH = [
 describe('parseUnifiedDiff', () => {
   it('numbers old and new lines and anchors each line on its own side', () => {
     const [core] = parseUnifiedDiff(PATCH);
-    expect(core.path).toBe('src/core.clj');
+    expect(core.path).toBe('src/core.rs');
     const lines = core.hunks[0].lines;
     expect(lines.map((line) => [line.kind, line.old_line, line.new_line])).toEqual([
       ['context', 10, 10],
@@ -48,17 +48,17 @@ describe('parseUnifiedDiff', () => {
       ['context', 12, 13],
     ]);
     expect(lines[1].anchor).toEqual({
-      path: 'src/core.clj',
+      path: 'src/core.rs',
       side: 'old',
       line: 11,
     });
     expect(lines[2].anchor).toEqual({
-      path: 'src/core.clj',
+      path: 'src/core.rs',
       side: 'new',
       line: 11,
     });
     expect(lines[4].anchor).toEqual({
-      path: 'src/core.clj',
+      path: 'src/core.rs',
       side: 'new',
       line: 13,
     });
@@ -101,15 +101,15 @@ describe('the diff look', () => {
   });
 
   it('tints only the words between the common start and end of a changed line', () => {
-    expect(changedWords('(defn b [])', '(defn b [x])')).toEqual({
+    expect(changedWords('fn b() {}', 'fn b(x) {}')).toEqual({
       old: [
-        { text: '(defn b [', isChanged: false },
-        { text: '])', isChanged: false },
+        { text: 'fn b(', isChanged: false },
+        { text: ') {}', isChanged: false },
       ],
       new: [
-        { text: '(defn b [', isChanged: false },
+        { text: 'fn b(', isChanged: false },
         { text: 'x', isChanged: true },
-        { text: '])', isChanged: false },
+        { text: ') {}', isChanged: false },
       ],
     });
     expect(changedWords('alpha', 'beta')).toBeNull();
@@ -118,13 +118,13 @@ describe('the diff look', () => {
   it('pairs removed lines with the added lines after them, in order', () => {
     const [core] = parseUnifiedDiff(PATCH);
     const parts = hunkWordSpans(core.hunks[0].lines);
-    expect([...parts.keys()]).toEqual(['old:11:src/core.clj', 'new:11:src/core.clj']);
+    expect([...parts.keys()]).toEqual(['old:11:src/core.rs', 'new:11:src/core.rs']);
   });
 });
 
 describe('the diff model', () => {
   it('sums every file and keeps the threads that no shown line holds', () => {
-    const on = (side: 'old' | 'new', line: number, path = 'src/core.clj') => ({
+    const on = (side: 'old' | 'new', line: number, path = 'src/core.rs') => ({
       anchor: { path, side, line },
     });
     const shape = diffShape(PATCH);
@@ -134,7 +134,7 @@ describe('the diff model', () => {
       on('new', 1, 'other.txt'),
       {},
     ]);
-    expect(shape.digits.get('src/core.clj')).toBe(2);
+    expect(shape.digits.get('src/core.rs')).toBe(2);
     expect(shape.digits.get('old.txt')).toBe(1);
   });
 

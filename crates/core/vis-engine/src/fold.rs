@@ -1,0 +1,457 @@
+//! Semantic fold selections. These change model replay, not saved transcript rows.
+
+use crate::{queue::blank, transcript::trim_nonblank};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+};
+
+pub const REBASE_TOKENS: u64 = 200_000;
+const GRAMMAR: &str = r#"the key is a string — "t2/i5" one step · "t2" a whole turn · "t2-t5" whole turns · "t2/i1-i56" a range · "-t2/i56" everything through it · "t2/i5-" everything since it · ".." works like "-" · comma-separate several"#;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Scope {
+    pub turn: u64,
+    pub iteration: u64,
+}
+
+impl Scope {
+    pub fn parse(raw: &str) -> Option<Self> {
+        let Endpoint { turn, iteration } = Endpoint::parse(raw, None)?;
+        Some(Self {
+            turn,
+            iteration: iteration?,
+        })
+    }
+}
+
+impl fmt::Display for Scope {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "t{}/i{}", self.turn, self.iteration)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Endpoint {
+    turn: u64,
+    iteration: Option<u64>,
+}
+
+impl Endpoint {
+    fn parse(raw: &str, inherits: Option<u64>) -> Option<Self> {
+        let s = raw.trim_matches(|c| c <= ' ');
+        if let Some(turn) = s.strip_prefix('t') {
+            if let Some((turn, rest)) = turn.split_once("/i") {
+                let iter = if let Some((iter, form)) = rest.split_once("/f") {
+                    number(form)?;
+                    iter
+                } else {
+                    rest
+                };
+                return Some(Self {
+                    turn: number(turn)?,
+                    iteration: Some(number(iter)?),
+                });
+            }
+            return Some(Self {
+                turn: number(turn)?,
+                iteration: None,
+            });
+        }
+        Some(Self {
+            turn: inherits?,
+            iteration: Some(number(s.strip_prefix('i').unwrap_or(s))?),
+        })
+    }
+
+    fn lower(self) -> (u64, u64) {
+        (self.turn, self.iteration.unwrap_or(0))
+    }
+    fn upper(self) -> (u64, u64) {
+        (self.turn, self.iteration.unwrap_or(u64::MAX))
+    }
+}
+
+impl fmt::Display for Endpoint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "t{}", self.turn)?;
+        if let Some(i) = self.iteration {
+            write!(f, "/i{i}")?;
+        }
+        Ok(())
+    }
+}
+
+fn number(s: &str) -> Option<u64> {
+    (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| s.parse::<i64>().ok())
+        .flatten()
+        .map(|n| n as u64)
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Range {
+    from: Option<Endpoint>,
+    to: Option<Endpoint>,
+}
+impl Range {
+    fn includes(&self, k: (u64, u64)) -> bool {
+        self.from.is_none_or(|a| a.lower() <= k) && self.to.is_none_or(|b| b.upper() >= k)
+    }
+    fn label(&self) -> String {
+        match (self.from, self.to) {
+            (Some(a), Some(b)) => format!("{a}-{b}"),
+            (Some(a), None) => format!("since {a}"),
+            (None, Some(b)) => format!("through {b}"),
+            (None, None) => String::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Intent {
+    pub issued_turn: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gist: Option<String>,
+    pub scopes: BTreeSet<String>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub turns: BTreeSet<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fold {
+    pub intent: Intent,
+    pub label: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FoldError {
+    pub code: &'static str,
+    pub message: String,
+    pub suggested_key: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Universe {
+    pub current_turn: Option<u64>,
+    pub steps: BTreeSet<Scope>,
+    pub prior_turns: BTreeSet<u64>,
+}
+
+/// Resolve against a snapshot. Commit the intent under the active run before replying.
+/// Every selector is frozen here so work that settles later cannot disappear.
+pub fn select(
+    universe: &Universe,
+    key: &Value,
+    gist: Option<&Value>,
+) -> Result<Option<Fold>, FoldError> {
+    let (keys, gist) = arguments(key, gist);
+    let (points, ranges, label) = parse(&keys)?;
+    if points.is_empty() && ranges.is_empty() {
+        return Ok(None);
+    }
+    let turn = universe.current_turn.ok_or_else(|| {
+        error(
+            "vis/fold-session-turn-unknown",
+            "fold_session cannot prove the current turn; folding is blocked.".into(),
+        )
+    })?;
+    validate(universe, turn, &points, &ranges)?;
+    let mut scopes = BTreeSet::new();
+    let mut turns = BTreeSet::new();
+    let mut observed = BTreeMap::<u64, (usize, usize)>::new();
+    for scope in &universe.steps {
+        let Scope { turn, iteration } = *scope;
+        let ranged = ranges.iter().any(|r| r.includes((turn, iteration)));
+        let counts = observed.entry(turn).or_default();
+        counts.0 += 1;
+        counts.1 += usize::from(ranged);
+        if ranged
+            || points.contains(&Endpoint {
+                turn,
+                iteration: None,
+            })
+            || points.contains(&Endpoint {
+                turn,
+                iteration: Some(iteration),
+            })
+        {
+            scopes.insert(scope.to_string());
+        }
+    }
+    for prior in universe
+        .prior_turns
+        .iter()
+        .copied()
+        .chain(observed.keys().copied())
+        .filter(|t| *t < turn)
+    {
+        let entire = if let Some((all, covered)) = observed.get(&prior) {
+            all == covered
+        } else {
+            ranges
+                .iter()
+                .any(|r| r.includes((prior, 0)) && r.includes((prior, u64::MAX)))
+        };
+        if entire
+            || points.contains(&Endpoint {
+                turn: prior,
+                iteration: None,
+            })
+        {
+            turns.insert(prior);
+        }
+    }
+    if scopes.is_empty() && turns.is_empty() {
+        let window = universe
+            .steps
+            .first()
+            .zip(universe.steps.last())
+            .map_or_else(|| "no completed step".into(), |(a, b)| format!("{a} … {b}"));
+        return Err(error(
+            "vis/fold-session-unknown-key",
+            format!(
+                "fold_session: {label} matches no settled step — this session's wire holds {window}. {GRAMMAR}"
+            ),
+        ));
+    }
+    let gist = gist
+        .as_ref()
+        .and_then(|v| match v {
+            Value::Null => None,
+            Value::String(s) => Some(s.clone()),
+            other => Some(other.to_string()),
+        })
+        .and_then(|s| trim_nonblank(&s).map(str::to_owned));
+    Ok(Some(Fold {
+        intent: Intent {
+            issued_turn: turn,
+            gist,
+            scopes,
+            turns,
+        },
+        label,
+    }))
+}
+
+fn arguments(key: &Value, gist: Option<&Value>) -> (Value, Option<Value>) {
+    let is_kwargs = |m: &Value| m.get("key").is_some() || m.get("gist").is_some();
+    let (mut key, gist) = if let Some(kwargs) = gist.filter(|v| is_kwargs(v)) {
+        (
+            kwargs.get("key").unwrap_or(key).clone(),
+            kwargs.get("gist").cloned(),
+        )
+    } else if gist.is_none_or(Value::is_null) && is_kwargs(key) {
+        (
+            key.get("key").cloned().unwrap_or(Value::Null),
+            key.get("gist").cloned(),
+        )
+    } else {
+        (key.clone(), gist.cloned())
+    };
+    if let Some(legacy) = key
+        .as_str()
+        .filter(|s| s.trim_start().starts_with('['))
+        .and_then(|s| serde_json::from_str::<Value>(s).ok())
+        .filter(Value::is_array)
+    {
+        key = legacy;
+    }
+    (key, gist)
+}
+
+type Selection = (BTreeSet<Endpoint>, Vec<Range>, String);
+fn parse(key: &Value) -> Result<Selection, FoldError> {
+    let mut points = BTreeSet::new();
+    let mut ranges = Vec::new();
+    if key.is_object() {
+        return Err(error(
+            "vis/fold-session-key",
+            format!("fold_session takes a key and a gist: {GRAMMAR}"),
+        ));
+    }
+    let values = key
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_else(|| std::slice::from_ref(key));
+    let mut bad = Vec::new();
+    for value in values.iter().filter(|v| !v.is_null()) {
+        let text = value
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| value.to_string());
+        for token in text
+            .split(|c: char| c == ',' || c.is_ascii_whitespace())
+            .filter(|s| !blank(s))
+        {
+            let canonical = token.replace("..", "-");
+            if let Some((a, b)) = canonical.split_once('-') {
+                let from = Endpoint::parse(a, None);
+                let to = Endpoint::parse(b, from.map(|p| p.turn));
+                if (from.is_none() && !a.is_empty())
+                    || (to.is_none() && !b.is_empty())
+                    || (from.is_none() && to.is_none())
+                {
+                    let mut message = Value::String(token.into()).to_string();
+                    if let Some((a, b)) =
+                        canonical.strip_prefix('-').and_then(|s| s.split_once('-'))
+                        && let Some(a) = Endpoint::parse(a, None)
+                        && let Some(b) = Endpoint::parse(b, Some(a.turn))
+                    {
+                        message.push_str(&format!(" (one separator per key: \"{a}-{b}\" one window, \"-{b}\" everything through it)"));
+                    }
+                    bad.push(message);
+                } else {
+                    ranges.push(Range { from, to });
+                }
+            } else if let Some(point) = Endpoint::parse(token, None) {
+                points.insert(point);
+            } else {
+                bad.push(Value::String(token.into()).to_string());
+            }
+        }
+    }
+    if !bad.is_empty() {
+        return Err(error(
+            "vis/fold-session-key",
+            format!(
+                "fold_session: not a step key: {} — {GRAMMAR}",
+                bad.join(", ")
+            ),
+        ));
+    }
+    let mut labels: Vec<_> = points.iter().map(ToString::to_string).collect();
+    labels.sort();
+    labels.extend(ranges.iter().map(Range::label));
+    Ok((points, ranges, labels.join(", ")))
+}
+
+fn validate(
+    universe: &Universe,
+    current: u64,
+    points: &BTreeSet<Endpoint>,
+    ranges: &[Range],
+) -> Result<(), FoldError> {
+    let endpoints = points.iter().copied().chain(
+        ranges
+            .iter()
+            .flat_map(|r| [r.from, r.to].into_iter().flatten()),
+    );
+    let mut live = BTreeSet::new();
+    let mut unknown = BTreeSet::new();
+    for end in endpoints {
+        if let Some(iteration) = end.iteration {
+            let scope = Scope {
+                turn: end.turn,
+                iteration,
+            };
+            if !universe.steps.contains(&scope) {
+                if end.turn >= current {
+                    live.insert(scope.to_string());
+                } else {
+                    unknown.insert(scope.to_string());
+                }
+            }
+        } else if end.turn > current
+            || (end.turn < current
+                && !universe.prior_turns.contains(&end.turn)
+                && !universe.steps.iter().any(|s| s.turn == end.turn))
+        {
+            unknown.insert(end.to_string());
+        }
+    }
+    if !live.is_empty() {
+        let last = universe
+            .steps
+            .iter()
+            .rev()
+            .find(|s| s.turn == current)
+            .map(|s| format!("-{s}"))
+            .or_else(|| (current > 1).then(|| format!("-t{}", current - 1)));
+        let suggested = last.as_ref().map_or_else(
+            || "No step of this turn is complete yet. ".into(),
+            |s| format!("The last completed step is \"{s}\". "),
+        );
+        return Err(FoldError {
+            code: "vis/fold-session-active-turn",
+            message: format!(
+                "fold_session blocked: {} is not a completed step. {suggested}Fold only completed steps: every prior turn and the finished steps of the current turn. Do not retry these scopes this turn.",
+                live.into_iter().collect::<Vec<_>>().join(", ")
+            ),
+            suggested_key: last,
+        });
+    }
+    if !unknown.is_empty() {
+        return Err(error(
+            "vis/fold-session-unknown-key",
+            format!(
+                "fold_session: {} matches no settled step. {GRAMMAR}",
+                unknown.into_iter().collect::<Vec<_>>().join(", ")
+            ),
+        ));
+    }
+    Ok(())
+}
+
+fn error(code: &'static str, message: String) -> FoldError {
+    FoldError {
+        code,
+        message,
+        suggested_key: None,
+    }
+}
+
+/// Newer summaries own their covered scopes. This also anchors a gist once.
+pub fn fold_owner(ledger: &[Intent], turn: u64, scope: Option<Scope>) -> Option<&Intent> {
+    ledger.iter().rev().find(|fold| {
+        (turn != fold.issued_turn && fold.turns.contains(&turn))
+            || scope.is_some_and(|s| fold.scopes.contains(&s.to_string()))
+    })
+}
+
+pub fn folded_turn_prefix(ledger: &[Intent]) -> u64 {
+    let turns: BTreeSet<_> = ledger
+        .iter()
+        .flat_map(|f| f.turns.iter())
+        .copied()
+        .collect();
+    (1..)
+        .zip(turns)
+        .take_while(|(a, b)| a == b)
+        .last()
+        .map_or(0, |(n, _)| n)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TransportReason {
+    OperatingBudget,
+    Overflow,
+}
+
+/// Mechanical summary for a transport-only fold. Never store this in the semantic ledger.
+pub fn transport_gist(
+    reason: TransportReason,
+    turns: usize,
+    scopes: usize,
+    calls: usize,
+) -> String {
+    let (kind, why) = match reason {
+        TransportReason::OperatingBudget => ("Proactive", "at the operating context budget"),
+        TransportReason::Overflow => ("Emergency", "after context overflow"),
+    };
+    let turns = if turns == 0 {
+        String::new()
+    } else {
+        format!("{turns} earlier turn(s) with their messages and ")
+    };
+    let activity = if calls == 0 {
+        String::new()
+    } else {
+        format!(" ({calls} tool call{})", if calls == 1 { "" } else { "s" })
+    };
+    format!(
+        "{kind} transport fold omitted {turns}{scopes} settled iteration(s){activity} {why}; canonical session history remains intact."
+    )
+}

@@ -1,0 +1,99 @@
+{
+  "headers": {
+    "x-vis-min-gateway-protocol": "22",
+    "x-vis-protocol": "23"
+  },
+  "steps": [
+    {
+      "kind": "setup",
+      "status": 200,
+      "request": {
+        "method": "POST",
+        "path": "/v1/clients",
+        "body": {
+          "name": "a",
+          "kind": "test"
+        },
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "authenticate": true,
+      "bind": {
+        "${a}": "/body/json/client_id"
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 201,
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions",
+        "body": {
+          "root": "${workspace}",
+          "title": "File content"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "${a}"
+        }
+      },
+      "bind": {
+        "d536af21-a8e8-4439-88fb-674b0dae223b": "/body/json/id"
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 200,
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions/d536af21-a8e8-4439-88fb-674b0dae223b/fs/actions/write",
+        "body": {
+          "path": "example.txt",
+          "data": "Ready.\n"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "${a}"
+        }
+      }
+    },
+    {
+      "kind": "exchange",
+      "route": "GET /v1/sessions/:sid/fs/file",
+      "index": 1,
+      "client": "${a}"
+    },
+    {
+      "kind": "exchange",
+      "route": "POST /v1/sessions/:sid/fs/actions/open",
+      "index": 1,
+      "client": "${a}"
+    },
+    {
+      "kind": "setup",
+      "status": 201,
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions",
+        "body": {
+          "root": "${workspace}",
+          "title": "Attachment upload"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "${a}"
+        }
+      },
+      "bind": {
+        "e90ac360-aa8d-4304-ae55-00585da64a9f": "/body/json/id"
+      }
+    },
+    {
+      "kind": "exchange",
+      "route": "POST /v1/sessions/:sid/attachments",
+      "index": 1,
+      "client": "${a}"
+    }
+  ]
+}

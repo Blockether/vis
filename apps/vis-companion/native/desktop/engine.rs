@@ -176,7 +176,7 @@ const LOGIN_ENV_TIMEOUT: Duration = Duration::from_secs(10);
 const SHELL_STATE: [&str; 4] = ["_", "PWD", "OLDPWD", "SHLVL"];
 
 /// The variables of the person's login shell. An app that Finder or a desktop entry
-/// opens does not have them: no JDK from SDKMAN, no Node from nvm, no JAVA_HOME.
+/// opens does not have them: no Node from nvm, no Cargo from rustup, no NVM_BIN.
 /// The gateway and each tool that it starts get only what this app gives them.
 fn login_env() -> &'static [(OsString, OsString)] {
     static ENV: OnceLock<Vec<(OsString, OsString)>> = OnceLock::new();
@@ -592,18 +592,18 @@ mod tests {
     fn reads_the_variables_that_the_profile_sets() {
         let scratch = Scratch::new("profile");
         let shell = scratch.shell(
-            "echo 'Using java version 25 in this shell.'\n\
-             export JAVA_HOME=/sdkman/java/current\n\
-             export PATH=/sdkman/java/current/bin:$PATH",
+            "echo 'Using node version 22 in this shell.'\n\
+             export NVM_BIN=/nvm/versions/node/current/bin\n\
+             export PATH=/nvm/versions/node/current/bin:$PATH",
         );
         let env = read_login_env(&shell, Duration::from_secs(10));
         assert_eq!(
-            value(&env, "JAVA_HOME").as_deref(),
-            Some("/sdkman/java/current")
+            value(&env, "NVM_BIN").as_deref(),
+            Some("/nvm/versions/node/current/bin")
         );
         assert!(value(&env, "PATH")
             .unwrap()
-            .starts_with("/sdkman/java/current/bin:"));
+            .starts_with("/nvm/versions/node/current/bin:"));
         assert_eq!(value(&env, "PWD"), None);
     }
 

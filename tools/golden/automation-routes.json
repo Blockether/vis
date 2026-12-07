@@ -1,0 +1,179 @@
+{
+  "require_token": true,
+  "headers": {
+    "accept": "application/json",
+    "accept-encoding": "identity",
+    "x-vis-protocol": "23",
+    "x-vis-min-gateway-protocol": "22",
+    "x-vis-client": "vis-tui",
+    "x-vis-client-version": "0.8.8",
+    "x-vis-client-pid": "${client_pid}"
+  },
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/automations",
+        "headers": {
+          "authorization": "Bearer ${token}"
+        }
+      },
+      "expect": {
+        "/status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/automations",
+        "headers": {
+          "authorization": "Bearer ${token}",
+          "content-type": "application/json"
+        },
+        "body": {
+          "name": "  Golden automation  ",
+          "prompt": "An offline recording",
+          "target": {
+            "mode": "session",
+            "session_id": "00000000-0000-4000-8000-000000000033"
+          },
+          "triggers": [
+            {
+              "kind": "webhook",
+              "signature": "token"
+            },
+            {
+              "kind": "once",
+              "at": 1
+            }
+          ]
+        }
+      },
+      "capture": {
+        "automation": "/body/json/id"
+      },
+      "expect": {
+        "/status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/automations/${automation}",
+        "headers": {
+          "authorization": "Bearer ${token}"
+        }
+      },
+      "expect": {
+        "/status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "PATCH",
+        "path": "/v1/automations/${automation}",
+        "headers": {
+          "authorization": "Bearer ${token}",
+          "content-type": "application/json"
+        },
+        "body": {
+          "enabled": false
+        }
+      },
+      "expect": {
+        "/status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/automations/runs",
+        "headers": {
+          "authorization": "Bearer ${token}"
+        }
+      },
+      "expect": {
+        "/status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/automations/runs/00000000-0000-4000-8000-000000000033",
+        "headers": {
+          "authorization": "Bearer ${token}"
+        }
+      },
+      "expect": {
+        "/status": 404
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/automations/00000000-0000-4000-8000-000000000033/run",
+        "headers": {
+          "authorization": "Bearer ${token}"
+        }
+      },
+      "expect": {
+        "/status": 404
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/automations/00000000-0000-4000-8000-000000000033/secrets",
+        "headers": {
+          "authorization": "Bearer ${token}",
+          "content-type": "application/json"
+        },
+        "body": {
+          "kind": "webhook"
+        }
+      },
+      "expect": {
+        "/status": 404
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/hooks/${automation}",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "type": "example"
+        }
+      },
+      "expect": {
+        "/status": 401
+      }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "path": "/v1/automations/${automation}",
+        "headers": {
+          "authorization": "Bearer ${token}"
+        }
+      },
+      "expect": {
+        "/status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/automations",
+        "headers": {
+          "authorization": "Bearer ${token}"
+        }
+      },
+      "expect": {
+        "/status": 200
+      }
+    }
+  ]
+}

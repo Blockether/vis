@@ -1,0 +1,453 @@
+use crate::{NativeHttp, credentials::NativeCredentials, routes::Routes};
+use serde_json::Value;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+    rc::Rc,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+use tokio::net::TcpListener;
+use vis_core::{
+    ApiError,
+    extensions::ProviderBindings,
+    services::{ApiFuture, Probe, ProviderRoutes, Routing},
+    store::{ModelPin, SessionFacts},
+};
+use vis_model::{
+    Configured, Definition, ModelDriver, Observer, RetryPolicy, TagsOwned, Timeouts,
+    TokenizerLoader,
+};
+use vis_providers::{
+    catalog::Model,
+    ports::{ClockPort, EntropyPort, HttpPort, LocalFuture, PortError, TimerPort},
+    presets::{ApiStyle, AuthKind, effective_style, preset},
+    router::Provider,
+};
+
+#[derive(Clone, Debug, Default)]
+pub struct ProviderConfig {
+    pub providers: Vec<ConfiguredProvider>,
+    pub tags: TagsOwned,
+    pub suppressed: Vec<String>,
+}
+
+#[derive(Clone, Default)]
+pub struct ConfiguredProvider {
+    pub id: String,
+    pub base_url: Option<String>,
+    pub api_style: Option<String>,
+    pub compatibility: Option<String>,
+    pub api_key: Option<String>,
+    pub api_key_command: Option<Vec<String>>,
+    pub models: Vec<ConfiguredModel>,
+    pub reasoning_level: Option<String>,
+    pub reasoning_effort: Option<String>,
+    pub options: BTreeMap<String, Value>,
+}
+
+impl std::fmt::Debug for ConfiguredProvider {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.debug_struct("ConfiguredProvider")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ConfiguredModel {
+    pub name: String,
+    pub api_style: Option<String>,
+    pub context: Option<u64>,
+    pub input_limit: Option<u64>,
+    pub output_limit: Option<u64>,
+    pub options: BTreeMap<String, Value>,
+}
+
+#[derive(Clone, Default)]
+pub struct OAuthClient {
+    pub id: String,
+    pub secret: Option<String>,
+}
+
+impl std::fmt::Debug for OAuthClient {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.debug_struct("OAuthClient").finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone)]
+pub enum ConfigChange {
+    Add(ConfiguredProvider),
+    Remove(String),
+    Key(String, Option<String>),
+    Tags(TagsOwned),
+    Reasoning(String, String, Option<String>),
+}
+impl std::fmt::Debug for ConfigChange {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.debug_struct("ConfigChange").finish_non_exhaustive()
+    }
+}
+
+/// Public metadata from an installed registration. Do not include credentials.
+#[derive(Debug)]
+pub struct ProjectProviderRow {
+    pub provider: Provider,
+    pub auth: Option<AuthKind>,
+    pub status: Value,
+    pub limits: Value,
+}
+
+/// The config owner keeps file keys and the store owner commits model pins.
+/// The SDK view owner supplies opaque vault handles, not environment names.
+pub trait HostHooks {
+    fn change(&self, _change: ConfigChange) -> ApiFuture<'_, ()> {
+        Box::pin(async {
+            Err(ApiError::new(
+                503,
+                "configuration-unavailable",
+                "The provider configuration cannot be saved.",
+            ))
+        })
+    }
+    /// Read the effective fleet after a machine-config write. In-memory hosts
+    /// leave this absent and keep the route's change.
+    fn configured_fleet(&self) -> ApiFuture<'_, Option<ProviderConfig>> {
+        Box::pin(async { Ok(None) })
+    }
+    fn session_pin(&self, _id: String, _pin: Option<ModelPin>) -> ApiFuture<'_, ()> {
+        Box::pin(async {
+            Err(ApiError::new(
+                503,
+                "store-unavailable",
+                "The session model cannot be saved.",
+            ))
+        })
+    }
+    fn session_default(
+        &self,
+        _session: &SessionFacts,
+        global: Option<ModelPin>,
+    ) -> ApiFuture<'_, Option<ModelPin>> {
+        Box::pin(async { Ok(global) })
+    }
+    /// Project rows may replace machine rows with the same ID. Unknown sessions
+    /// return no rows. The host owns probe and cache state for each registration.
+    fn project_fleet<'a>(
+        &'a self,
+        _session: &'a str,
+        _probe: Probe,
+    ) -> ApiFuture<'a, Vec<ProjectProviderRow>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    /// Lease the reviewed registry of one live session. Unknown sessions have none.
+    fn project_bindings<'a>(
+        &'a self,
+        _session: &'a str,
+    ) -> ApiFuture<'a, Option<Rc<dyn ProviderBindings>>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    /// Resolve a live session to an installed provider registration in its project.
+    /// A returned adapter owns its authorization state and must use machine storage.
+    /// Do not construct this adapter from a URL or command in workspace config.
+    fn project_provider<'a>(
+        &'a self,
+        session: &'a str,
+        id: &'a str,
+    ) -> ApiFuture<'a, Option<Rc<dyn ProviderRoutes>>> {
+        Box::pin(async move {
+            let Some(bindings) = self.project_bindings(session).await? else {
+                return Ok(None);
+            };
+            Ok(crate::routes::bound_provider(bindings, id))
+        })
+    }
+    fn reveal_secret(&self, _handle: String) -> ApiFuture<'_, Option<String>> {
+        Box::pin(async { Ok(None) })
+    }
+    fn forget_secret(&self, _handle: String) -> ApiFuture<'_, bool> {
+        Box::pin(async { Ok(false) })
+    }
+}
+impl HostHooks for () {}
+
+/// Supplies an IPv4 loopback listener for a registered callback port.
+pub type BindCallback = Rc<dyn Fn(u16) -> LocalFuture<'static, Option<TcpListener>>>;
+
+/// Read an existing Copilot CLI sign-in. This port never writes it.
+pub type CopilotKeychain = Rc<dyn Fn() -> LocalFuture<'static, Option<String>>>;
+
+#[derive(Clone)]
+pub struct NativeOptions {
+    pub vis_home: PathBuf,
+    pub oauth_clients: BTreeMap<String, OAuthClient>,
+    pub hooks: Rc<dyn HostHooks>,
+    pub observer: Rc<dyn Observer>,
+    pub timeouts: Timeouts,
+    pub retry: RetryPolicy,
+    pub bind_callback: BindCallback,
+    /// PKCE provider IDs whose configured OAuth clients register the Vis app URI.
+    pub app_callbacks: BTreeSet<String>,
+    /// A machine-selected GitHub Enterprise Server domain, not a provider URL.
+    pub copilot_enterprise_domain: Option<String>,
+    pub copilot_keychain: Option<CopilotKeychain>,
+    pub tokenizer: Option<TokenizerLoader>,
+}
+impl NativeOptions {
+    pub fn new(vis_home: PathBuf) -> Self {
+        Self {
+            vis_home,
+            oauth_clients: BTreeMap::new(),
+            hooks: Rc::new(()),
+            observer: Rc::new(()),
+            timeouts: Timeouts::default(),
+            retry: RetryPolicy::default(),
+            app_callbacks: BTreeSet::new(),
+            copilot_enterprise_domain: None,
+            copilot_keychain: None,
+            tokenizer: None,
+            bind_callback: Rc::new(|port| {
+                Box::pin(async move {
+                    TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port))
+                        .await
+                        .ok()
+                })
+            }),
+        }
+    }
+}
+impl std::fmt::Debug for NativeOptions {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.debug_struct("NativeOptions").finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone)]
+pub struct NativeProviders {
+    pub driver: ModelDriver,
+    pub routing: Rc<dyn Routing>,
+    pub routes: Rc<dyn ProviderRoutes>,
+}
+impl std::fmt::Debug for NativeProviders {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.debug_struct("NativeProviders").finish_non_exhaustive()
+    }
+}
+
+pub fn native_providers(config: ProviderConfig, options: NativeOptions) -> NativeProviders {
+    native_providers_with_http(config, options, Rc::new(NativeHttp::default()))
+}
+
+/// Share the outbound transport with the other services that the host installs.
+pub fn native_providers_with_http(
+    config: ProviderConfig,
+    options: NativeOptions,
+    http: Rc<dyn HttpPort>,
+) -> NativeProviders {
+    let (driver, routes) = native_routes(config, options, http);
+    NativeProviders {
+        driver,
+        routing: routes.clone(),
+        routes,
+    }
+}
+
+/// The driver and the routes, typed, so tests in this crate can read the route state.
+pub(crate) fn native_routes(
+    config: ProviderConfig,
+    options: NativeOptions,
+    http: Rc<dyn HttpPort>,
+) -> (ModelDriver, Rc<Routes>) {
+    let time = Rc::new(NativeTime(Instant::now()));
+    let threads = Rc::new(crate::threads::ThreadFiles::new(&options.vis_home));
+    let credentials = Rc::new(NativeCredentials::new(
+        options.vis_home,
+        options.oauth_clients,
+        options.copilot_enterprise_domain,
+        options.copilot_keychain,
+        http.clone(),
+        time.clone(),
+    ));
+    credentials.configure(config);
+    let driver = ModelDriver::builder(
+        credentials.fleet(),
+        http.clone(),
+        time.clone(),
+        time.clone(),
+        credentials.clone(),
+    )
+    .with_policy(options.observer, options.timeouts)
+    .with_retry_policy(options.retry)
+    .with_tokenizer(options.tokenizer)
+    .with_thread_store(threads);
+    #[cfg(feature = "ws")]
+    let driver = driver.with_websocket(Rc::new(crate::NativeWebSocket::default()));
+    let driver = driver.build();
+    let routes = Routes::new(
+        driver.clone(),
+        credentials,
+        http,
+        time,
+        options.hooks,
+        options.bind_callback,
+        options.app_callbacks,
+    );
+    (driver, routes)
+}
+
+#[derive(Debug)]
+pub(crate) struct NativeTime(pub(crate) Instant);
+impl ClockPort for NativeTime {
+    fn wall_ms(&self) -> i64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .and_then(|d| d.as_millis().try_into().ok())
+            .unwrap_or_default()
+    }
+    fn monotonic_ms(&self) -> u64 {
+        self.0.elapsed().as_millis().try_into().unwrap_or(u64::MAX)
+    }
+}
+impl TimerPort for NativeTime {
+    fn sleep_ms(&self, duration: u64) -> LocalFuture<'_, ()> {
+        Box::pin(tokio::time::sleep(Duration::from_millis(duration)))
+    }
+}
+impl EntropyPort for NativeTime {
+    fn fill(&self, bytes: &mut [u8]) -> Result<(), PortError> {
+        getrandom::fill(bytes).map_err(|_| PortError::Unavailable)
+    }
+}
+
+fn style(value: Option<&str>) -> Option<ApiStyle> {
+    Some(match value? {
+        "openai-compatible-chat" | "chat" | "openai" => ApiStyle::Chat,
+        "openai-compatible-responses" | "responses" => ApiStyle::Responses,
+        "anthropic" | "messages" => ApiStyle::Messages,
+        "gemini" => ApiStyle::Gemini,
+        "cloud-code" | "cloud_code" => ApiStyle::CloudCode,
+        _ => return None,
+    })
+}
+
+impl ConfiguredProvider {
+    pub fn definition(&self) -> Definition {
+        let option = |key: &str| self.options.get(key).and_then(Value::as_str);
+        let object = |key: &str| {
+            self.options
+                .get(key)
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default()
+        };
+        let responses_path = option("responses_path").map(str::to_owned);
+        Definition {
+            id: self.id.clone(),
+            project: false,
+            base_url: self.base_url.clone(),
+            style: if self.api_style.is_some()
+                || self.compatibility.is_some()
+                || responses_path.is_some()
+            {
+                Some(effective_style(
+                    style(self.api_style.as_deref()),
+                    style(self.compatibility.as_deref()),
+                    None,
+                    preset(&self.id).map(|p| p.style),
+                    responses_path.as_deref(),
+                ))
+            } else {
+                None
+            },
+            models: self.models.iter().map(ConfiguredModel::model).collect(),
+            responses_path,
+            extra_body: object("extra_body"),
+            extra_headers: object("headers")
+                .into_iter()
+                .filter_map(|(k, v)| v.as_str().map(|s| (k.to_ascii_lowercase(), s.into())))
+                .collect(),
+            reasoning_level: self.reasoning_level.clone(),
+            reasoning_effort: self.reasoning_effort.clone(),
+            network: self.options.get("network").cloned().unwrap_or_default(),
+        }
+    }
+}
+
+impl ConfiguredModel {
+    fn model(&self) -> Model {
+        let flag = |names: &[&str]| {
+            names
+                .iter()
+                .find_map(|name| self.options.get(*name).and_then(Value::as_bool))
+        };
+        let text = |name: &str| {
+            self.options
+                .get(name)
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        };
+        let pricing = self.options.get("pricing").filter(|p| {
+            ["input", "output"]
+                .iter()
+                .all(|key| p[*key].as_f64().is_some_and(|n| n.is_finite() && n >= 0.0))
+        });
+        Model {
+            name: self.name.clone(),
+            label: text("label"),
+            style: style(self.api_style.as_deref()),
+            context: self.context,
+            input_limit: self.input_limit,
+            output_limit: self.output_limit,
+            reasoning: flag(&["is_reasoning", "reasoning"]),
+            tool_call: flag(&["is_tool_calls_supported", "is_tool_call", "tool_call"]),
+            parallel_tools: flag(&["is_parallel_tool_calls", "parallel_tools"]),
+            vision: flag(&["is_vision_supported", "is_image_input", "vision"]),
+            tokenizer: text("tokenizer"),
+            pricing: pricing.cloned(),
+            pricing_source: pricing.map(|_| "provider"),
+            ..Model::default()
+        }
+    }
+}
+
+pub(crate) fn configured(config: &ProviderConfig) -> Configured {
+    Configured {
+        providers: config
+            .providers
+            .iter()
+            .map(ConfiguredProvider::definition)
+            .collect(),
+        tags: config.tags.clone(),
+    }
+}
+
+pub(crate) fn sdk_error(code: &'static str, text: &str) -> ApiError {
+    ApiError::new(400, code, text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uses_valid_config_model_capability_keys() {
+        let config = ConfiguredModel {
+            name: "example".into(),
+            options: BTreeMap::from([
+                ("is_reasoning".into(), true.into()),
+                ("is_tool_calls_supported".into(), true.into()),
+                ("is_image_input".into(), true.into()),
+                ("is_parallel_tool_calls".into(), false.into()),
+            ]),
+            ..ConfiguredModel::default()
+        };
+        let model = config.model();
+        assert_eq!(model.reasoning, Some(true));
+        assert_eq!(model.tool_call, Some(true));
+        assert_eq!(model.vision, Some(true));
+        assert_eq!(model.parallel_tools, Some(false));
+    }
+}

@@ -1,6 +1,6 @@
 /**
  * Native push notifications — the device half of
- * `com.blockether.vis.internal.gateway.push`.
+ * the gateway push service.
  *
  * The gateway pushes exactly once per terminal turn event, to every device
  * token registered with it. This module owns the OS side of that contract:

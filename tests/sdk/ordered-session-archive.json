@@ -1,0 +1,100 @@
+{
+  "headers": {
+    "x-vis-min-gateway-protocol": "22",
+    "x-vis-protocol": "23"
+  },
+  "steps": [
+    {
+      "kind": "setup",
+      "status": 200,
+      "request": {
+        "method": "POST",
+        "path": "/v1/clients",
+        "body": {
+          "pid": 1,
+          "kind": "test"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "fixture"
+        }
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 201,
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions",
+        "body": {
+          "root": "${workspace}",
+          "title": "SDK fixture"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "fixture"
+        }
+      },
+      "bind": {
+        "e90ac360-aa8d-4304-ae55-00585da64a9f": "/body/json/id"
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 200,
+      "request": {
+        "method": "POST",
+        "path": "/v1/projects/actions/ensure",
+        "body": {
+          "root": "${workspace}"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "fixture"
+        }
+      },
+      "bind": {
+        "0784b43f-884c-4875-ac9a-c13db7476a1f": "/body/json/id"
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 201,
+      "request": {
+        "method": "POST",
+        "path": "/v1/session-groups",
+        "body": {
+          "project_id": "0784b43f-884c-4875-ac9a-c13db7476a1f",
+          "name": "Example"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "fixture"
+        }
+      },
+      "bind": {
+        "04b1807c-8847-4792-b43c-2fd8334b994d": "/body/json/id"
+      }
+    },
+    {
+      "kind": "exchange",
+      "route": "PUT /v1/sessions/:sid/group",
+      "index": 1
+    },
+    {
+      "kind": "exchange",
+      "route": "POST /v1/sessions/:sid/apps",
+      "index": 1
+    },
+    {
+      "kind": "exchange",
+      "route": "POST /v1/sessions/:sid/release",
+      "index": 1
+    },
+    {
+      "kind": "exchange",
+      "route": "POST /v1/sessions/actions/archive",
+      "index": 1
+    }
+  ]
+}

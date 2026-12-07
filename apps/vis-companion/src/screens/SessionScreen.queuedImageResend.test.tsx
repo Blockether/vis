@@ -1,11 +1,9 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { GatewayClient, type TurnCancelOutcome } from "../lib/gateway";
-import { attached } from "../lib/attach-test-fixture";
-import type { Session } from "../lib/types";
+import { GatewayClient } from "../lib/gateway";
 import { clearDraftMessage, draftMessageKey } from "../lib/draft-messages";
-import { renderSessionScreen, sessionFixture, subscriptionHub } from "./session-screen-harness";
+import { renderSessionScreen, subscriptionHub } from "./session-screen-harness";
 
 // The first bytes of a real PNG: signature, then the IHDR chunk header.
 const PNG = Uint8Array.from([
@@ -70,8 +68,7 @@ function recordingGateway() {
 it("re-sends the original image bytes after Esc when the screen was opened again", async () => {
   const events = subscriptionHub();
   const gateway = recordingGateway();
-  let acceptStop!: (outcome: TurnCancelOutcome) => void;
-  const cancelTurn = vi.fn(() => new Promise<TurnCancelOutcome>((resolve) => { acceptStop = resolve; }));
+  const cancelTurn = vi.fn(() => Promise.resolve(null));
   const client = { cachedRunningTurn: runningTurn, cancelTurn, ...gateway };
   const first = renderSessionScreen({ client, subscriptions: events });
   const editor = () => screen.getByLabelText("Message Vis") as HTMLTextAreaElement;
@@ -80,8 +77,8 @@ it("re-sends the original image bytes after Esc when the screen was opened again
   });
   await waitFor(() => expect(editor().value).toBe("[IMAGE #1]"));
   fireEvent.click(screen.getByRole("button", { name: "Queue message" }));
-  // The upload starts before the turn is queued. Wait until the client has the bytes under its turn ID.
-  await waitFor(() => expect(gateway.cachedSentAttachments("s1", "queued-1")).toHaveLength(1));
+  await waitFor(() => expect(gateway.uploads).toHaveLength(1));
+  await act(async () => {});
   first.unmount();
 
   const row = {
@@ -90,40 +87,18 @@ it("re-sends the original image bytes after Esc when the screen was opened again
     preview: "[IMAGE #1]",
     attachments: [{ filename: "shot.png", mediaType: "image/png", sizeLabel: "36 B" }],
   };
-  const session = sessionFixture();
-  let readColdAfterStop = false;
-  let sendCold!: (row: Session) => void;
-  let sendRequest!: (row: { status: string; request: string }) => void;
-  const turnStatus = vi.fn(() => new Promise<{ status: string; request: string }>((resolve) => { sendRequest = resolve; }));
-  const readSession = vi.fn((_sid: string, _signal?: AbortSignal, includeQueued?: boolean) =>
-    readColdAfterStop && includeQueued
-      ? new Promise<Session>((resolve) => { sendCold = resolve; })
-      : Promise.resolve(session));
   renderSessionScreen({
-    client: { ...client, cachedQueuedTurns: () => [row], session: readSession, turnStatus },
-    session,
+    client: {
+      ...client,
+      cachedQueuedTurns: () => [row],
+      queuedTurns: () => Promise.resolve({ turns: [row], paused: null }),
+    },
     subscriptions: events,
   });
   expect(await screen.findByRole("region", { name: "Queued messages" })).toBeInTheDocument();
   fireEvent.keyDown(document.body, { key: "Escape" });
-  expect(cancelTurn).toHaveBeenCalledWith("s1", "turn-1");
-
-  // The attach resets the tray while the stop is pending. Its reads must not replace the draft.
-  readColdAfterStop = true;
-  await act(async () => events.emit(attached("s1", { attach_id: 2, turn: {
-    turn_id: "turn-1", iteration: 0, is_truncated: true,
-    frames: [{ type: "turn.started", turn_id: "turn-1", request: "Check" }],
-  } })));
-  expect(screen.queryByRole("region", { name: "Queued messages" })).toBeNull();
-  await act(async () => acceptStop({ status: "cancelling", also_cancelled: [row.turnId] }));
-  expect(editor().value).toBe("[IMAGE #1]");
-  await act(async () => {
-    sendCold(session);
-    sendRequest({ status: "streaming", request: "Check the stored logs" });
-  });
-  expect(screen.getByText("Check the stored logs")).toBeVisible();
-  expect(screen.queryByRole("region", { name: "Queued messages" })).toBeNull();
-  expect(editor().value).toBe("[IMAGE #1]");
+  await waitFor(() => expect(cancelTurn).toHaveBeenCalled());
+  await waitFor(() => expect(editor().value).toBe("[IMAGE #1]"));
   expect(await screen.findByRole("button", { name: "Remove shot.png" })).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: /^(Send|Queue) message$/ }));
@@ -134,7 +109,7 @@ it("re-sends the original image bytes after Esc when the screen was opened again
 
 // The same report from the other side: another device queued the image and the stop came
 // from any channel. This client never held the bytes; only the gateway frame carries them.
-it("re-sends the image bytes from a cancelled frame received just before an attach reset", async () => {
+it("re-sends the image bytes that a cancelled frame carries for another device's row", async () => {
   const events = subscriptionHub();
   const gateway = recordingGateway();
   const row = {
@@ -170,7 +145,6 @@ it("re-sends the image bytes from a cancelled frame received just before an atta
         },
       ],
     });
-    events.emit(attached("s1", { attach_id: 2, seq: 100 }));
   });
   await waitFor(() => expect(editor().value).toBe("[IMAGE #1] what is this"));
   expect(await screen.findByRole("button", { name: "Remove shot.png" })).toBeInTheDocument();

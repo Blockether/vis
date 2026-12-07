@@ -1,0 +1,7 @@
+id: shared-get-mut-panic
+valid:
+  - "fn f(x: &mut Rc<u8>) { if let Some(v) = Rc::get_mut(x) { *v = 1; } }"
+  - "fn f(b: Builder) -> Driver { b.build() }"
+invalid:
+  - "fn f(x: &mut Rc<u8>) { *Rc::get_mut(x).expect(\"set before cloning\") = 1; }"
+  - "fn f(x: &mut Arc<u8>) { *Arc::get_mut(x).unwrap() = 1; }"

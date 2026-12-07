@@ -1,0 +1,993 @@
+use serde_json::{Value, json};
+use std::{
+    future::Future,
+    rc::Rc,
+    task::{Context, Waker},
+};
+use vis_core::{
+    Body, Config, Gateway, Ports, Request, Response,
+    ports::Readiness,
+    services::Services,
+    store::{SessionFacts, Store, StoreFuture},
+    testing::{CountedIds, InlineSpawner, ManualClock, ready},
+    views::{Owner, WorkerViews},
+};
+use vis_testkit::{assert_schema, load_fixture};
+
+fn setup() -> Gateway {
+    setup_clock(Rc::new(ManualClock::new(10_000)))
+}
+
+struct EmptyStore;
+impl Store for EmptyStore {
+    fn session_get(&self, _: String) -> StoreFuture<'_, Option<SessionFacts>> {
+        Box::pin(async { Ok(None) })
+    }
+}
+
+fn setup_clock(clock: Rc<ManualClock>) -> Gateway {
+    Gateway::with_services(
+        Config {
+            token: "test-token".into(),
+            ..Config::default()
+        },
+        Ports {
+            clock,
+            random: Rc::new(CountedIds::default()),
+            spawner: Rc::new(InlineSpawner),
+        },
+        Readiness::Ready,
+        Services {
+            store: Rc::new(EmptyStore),
+            ..Services::default()
+        },
+    )
+}
+
+fn request(method: &str, path: &str, lease: &str, body: Value) -> Request {
+    let mut req = Request::new(method, path).with_body(serde_json::to_vec(&body).unwrap());
+    req.headers.insert("x-vis-protocol", "23");
+    req.headers.insert("authorization", "Bearer test-token");
+    if !lease.is_empty() {
+        req.headers.insert("x-vis-client-id", lease);
+    }
+    req
+}
+
+fn body(response: Response, status: u16) -> Value {
+    let Body::Bytes(bytes) = response.body else {
+        panic!("expected a finite reply")
+    };
+    let value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(response.status, status, "{value}");
+    if status >= 400 {
+        assert_schema("gateway", "error_response", &value);
+    }
+    value
+}
+
+fn call(gw: &Gateway, method: &str, path: &str, lease: &str, value: Value, status: u16) -> Value {
+    body(
+        ready(gw.handle(request(method, path, lease, value))),
+        status,
+    )
+}
+
+fn lease(g: &Gateway) -> String {
+    call(
+        g,
+        "POST",
+        "/v1/clients",
+        "",
+        json!({"name":"views-test"}),
+        200,
+    )["client_id"]
+        .as_str()
+        .unwrap()
+        .into()
+}
+
+fn open(g: &Gateway, lease: &str, nodes: &Value, validators: &[&str]) -> (Value, String) {
+    let opened = call(
+        g,
+        "POST",
+        "/v1/apps",
+        lease,
+        json!({"title":"App", "nodes":nodes, "validators":validators}),
+        201,
+    );
+    assert_schema("gateway", "sdk_view_result", &opened);
+    assert_schema("view", "live_view", &opened["view"]);
+    let path = format!("/v1/apps/{}", opened["view_id"].as_str().unwrap());
+    (opened, path)
+}
+
+#[test]
+fn shortcut_patch_checks_the_label_and_keeps_the_last_valid_picture() {
+    let g = setup();
+    let a = lease(&g);
+    let fixture = load_fixture("view");
+    let (opened, route) = open(&g, &a, &fixture["live"]["nodes"], &[]);
+    let shortcuts = json!([{"key":"r","action":"refresh"}]);
+    let valid = json!({"ops":[{"op":"shortcuts","shortcuts":shortcuts}]});
+    assert_schema("view", "live_op", &valid["ops"][0]);
+    let patched = call(&g, "PATCH", &route, &a, valid, 200);
+    assert_eq!(patched["seq"], opened["view"]["seq"].as_u64().unwrap() + 1);
+    let error = call(
+        &g,
+        "PATCH",
+        &route,
+        &a,
+        json!({"ops":[{"op":"shortcuts","shortcuts":[{"key":"r","action":"refresh","label":3}]}]}),
+        400,
+    );
+    assert_eq!(error["error"]["type"], "invalid-request");
+    let state = call(&g, "GET", &format!("{route}/state"), &a, Value::Null, 200);
+    assert_eq!(state["view"]["shortcuts"], shortcuts);
+    assert_eq!(state["view"]["seq"], patched["seq"]);
+}
+
+// SDK producer routes and the producer watch.
+#[test]
+fn producer_can_patch_while_operator_listens_and_watch_keeps_the_first_transition() {
+    let g = setup();
+    let (a, b) = (lease(&g), lease(&g));
+    let fixture = load_fixture("view");
+    let mut nodes = fixture["live"]["nodes"].clone();
+    nodes.as_array_mut().unwrap().push(
+        json!({"id":"go", "type":"button", "label":"Go", "action":"activate", "is_disabled":false}),
+    );
+    let (opened, route) = open(&g, &a, &nodes, &[]);
+    let watch = |seq| {
+        let answer = call(
+            &g,
+            "POST",
+            &format!("{route}/watch"),
+            &a,
+            json!({"after":0,"after_seq":seq}),
+            200,
+        );
+        assert_schema("gateway", "sdk_view_watch_reply", &answer);
+        format!("{route}/watch/{}", answer["watch_id"].as_str().unwrap())
+    };
+    let changed = watch(opened["view"]["seq"].clone());
+    let cancelled = watch(opened["view"]["seq"].clone());
+    assert_eq!(call(&g, "GET", &cancelled, &a, Value::Null, 200), json!({}));
+    call(&g, "DELETE", &cancelled, &b, Value::Null, 404);
+    assert_eq!(
+        call(&g, "DELETE", &cancelled, &a, Value::Null, 200),
+        json!({"readiness":"cancelled"})
+    );
+    let ops = &fixture["patch"]["ops"];
+    let refused = call(&g, "PATCH", &route, &b, json!({"ops":ops}), 404);
+    assert_eq!(
+        refused["error"],
+        json!({"type":"view-not-found","message":"No such view for this caller.","is_public":true})
+    );
+    call(
+        &g,
+        "PATCH",
+        &route,
+        &a,
+        json!({"ops":ops,"nodes":nodes}),
+        400,
+    );
+    let patched = call(&g, "PATCH", &route, &a, json!({"ops":ops}), 200);
+    assert_schema("gateway", "sdk_view_status", &patched);
+    let state = call(&g, "GET", &format!("{route}/state"), &a, Value::Null, 200);
+    assert_schema("gateway", "sdk_view_state", &state);
+    assert_eq!(state["view"]["nodes"][0]["text"], "Done");
+    let answer = call(
+        &g,
+        "POST",
+        &format!("{route}/actions"),
+        "",
+        json!({"action":"activate","node_id":"go"}),
+        200,
+    );
+    assert_schema("gateway", "view_outcome", &answer);
+    assert_eq!(answer["is_accepted"], true);
+    let page = call(
+        &g,
+        "GET",
+        &format!("{route}/events?after=0"),
+        &a,
+        Value::Null,
+        200,
+    );
+    assert_schema("gateway", "sdk_view_events", &page);
+    assert_eq!(page["events"][0]["type"], "activate");
+    call(
+        &g,
+        "GET",
+        &format!("{route}/events?after=bad"),
+        &a,
+        Value::Null,
+        400,
+    );
+    call(
+        &g,
+        "GET",
+        &format!("{route}/events?after=bad"),
+        &b,
+        Value::Null,
+        404,
+    );
+    let closed = call(
+        &g,
+        "POST",
+        &format!("{route}/close"),
+        &a,
+        json!({"summary":"Finished"}),
+        200,
+    );
+    assert_schema("gateway", "sdk_view_status", &closed);
+    assert_schema("view", "live_result", &closed["result"]);
+    assert_eq!(
+        closed,
+        call(
+            &g,
+            "POST",
+            &format!("{route}/close"),
+            &a,
+            json!({"summary":"Different"}),
+            200
+        )
+    );
+    assert_eq!(
+        call(&g, "GET", &changed, &a, Value::Null, 200),
+        json!({"readiness":"changed"})
+    );
+    let listed = call(&g, "GET", "/v1/apps?summary=true", "", Value::Null, 200);
+    assert_schema("gateway", "app_list", &listed);
+    assert_schema("view", "live_view_summary", &listed["views"][0]);
+    assert_eq!(listed["views"][0]["is_closed"], true);
+}
+
+#[test]
+fn a_validation_cannot_cross_a_form_change_close_or_adoption() {
+    for (change, reason) in [("patch", "stale"), ("close", "closed"), ("adopt", "stale")] {
+        let g = setup();
+        let owner = lease(&g);
+        let form = json!({"title":"App","key":"stable-app","validators":["port"],"nodes":[
+            {"id":"port","type":"plaintext","label":"Port"},
+            {"id":"send","type":"button","label":"Send","action":"submit"}
+        ]});
+        let open = || call(&g, "POST", "/v1/apps", &owner, form.clone(), 201);
+        let first = open();
+        let route = format!("/v1/apps/{}", first["view_id"].as_str().unwrap());
+        let mut submit = Box::pin(g.handle(request("POST", &format!("{route}/actions"), "", json!({
+            "action":"submit","node_id":"send","values":{"port":"80"},"idempotency_key":"validation-one"
+        }))));
+        assert!(
+            submit
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()))
+                .is_pending()
+        );
+        let events = format!("{route}/events?include_validations=true");
+        let page = call(&g, "GET", &events, &owner, Value::Null, 200);
+        let request_id = page["events"][0]["request_id"].as_str().unwrap();
+        match change {
+            "patch" => {
+                call(
+                    &g,
+                    "PATCH",
+                    &route,
+                    &owner,
+                    json!({"ops":[{"op":"set-value","node_id":"port","value":"81"}]}),
+                    200,
+                );
+            }
+            "close" => {
+                call(
+                    &g,
+                    "POST",
+                    &format!("{route}/close"),
+                    &owner,
+                    json!({"reason":"completed"}),
+                    200,
+                );
+            }
+            "adopt" => assert_eq!(open()["view_id"], first["view_id"]),
+            _ => unreachable!(),
+        }
+        let reply = call(
+            &g,
+            "POST",
+            &format!("{route}/validated"),
+            &owner,
+            json!({"request_id":request_id,"errors":{}}),
+            200,
+        );
+        assert_eq!(reply["is_accepted"], false, "{change}");
+        let result = body(ready(submit), 200);
+        assert_eq!(result["reason"], reason, "{change}");
+        assert_eq!(result["is_accepted"], false);
+        let page = call(&g, "GET", &events, &owner, Value::Null, 200);
+        assert!(
+            page["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|e| e["type"] != "validate")
+        );
+    }
+}
+
+// Port sdk-producer-validation, including private queue filtering and late answers.
+#[test]
+fn validation_delivers_one_private_answer_to_the_waiting_submit() {
+    let g = setup();
+    let (a, b) = (lease(&g), lease(&g));
+    let (opened, route) = open(
+        &g,
+        &a,
+        &json!([
+            {"id":"port","type":"plaintext","label":"Port"},
+            {"id":"send","type":"button","label":"Send","action":"submit"},
+            {"id":"general","type":"thread","messages":[]}
+        ]),
+        &["port"],
+    );
+    assert_eq!(opened["view"]["nodes"][0]["is_secret"], false);
+    assert!(opened["view"]["nodes"][1].get("variant").is_none());
+    let action_path = format!("{route}/actions");
+    let events_path = format!("{route}/events");
+    let verdict_path = format!("{route}/validated");
+    let submit = |value, key| {
+        request(
+            "POST",
+            &action_path,
+            "",
+            json!({"action":"submit","node_id":"send","values":{"port":value},"idempotency_key":key}),
+        )
+    };
+    let validation = |value, key, errors| {
+        let mut submit = Box::pin(g.handle(submit(value, key)));
+        assert!(
+            submit
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()))
+                .is_pending()
+        );
+        let hidden = call(&g, "GET", &events_path, &a, Value::Null, 200);
+        assert!(hidden["events"].as_array().unwrap().is_empty());
+        let page = call(
+            &g,
+            "GET",
+            &format!("{events_path}?include_validations=true"),
+            &a,
+            Value::Null,
+            200,
+        );
+        assert_schema("gateway", "sdk_view_events", &page);
+        let event = &page["events"][0];
+        assert_eq!(event["type"], "validate");
+        assert_eq!(event["values"]["port"], value);
+        let verdict = json!({"request_id":event["request_id"],"errors":errors});
+        call(&g, "POST", &verdict_path, &b, verdict.clone(), 404);
+        assert_eq!(
+            call(&g, "POST", &verdict_path, &a, verdict.clone(), 200)["is_accepted"],
+            true
+        );
+        assert_eq!(
+            call(&g, "POST", &verdict_path, &a, verdict, 200)["is_accepted"],
+            false
+        );
+        body(ready(submit), 200)
+    };
+    let refused = validation(
+        "abc",
+        "invalid-port",
+        json!({"port":"Use digits","other":"Not asked"}),
+    );
+    assert_eq!(refused["errors"], json!({"port":"Use digits"}));
+    let accepted = validation("80", "valid-port", json!({}));
+    assert_eq!(accepted["is_accepted"], true);
+    let receipt = &accepted["submission"];
+    assert_schema("view", "submission", receipt);
+    let retry = body(ready(g.handle(submit("80", "valid-port"))), 200);
+    assert_eq!(&retry["submission"], receipt);
+    let delivered = call(
+        &g,
+        "POST",
+        &format!("{route}/submission"),
+        &a,
+        json!({"submission_id":receipt["id"],"status":"delivered"}),
+        200,
+    );
+    assert_eq!(delivered["submission"]["status"], "delivered");
+    let replied = call(
+        &g,
+        "POST",
+        &format!("{route}/reply"),
+        &a,
+        json!({"node_id":"general","body":"Accepted.","submission_id":receipt["id"]}),
+        200,
+    );
+    assert!(replied["message_id"].is_string());
+    let archived = call(
+        &g,
+        "POST",
+        &format!("{route}/archive"),
+        &a,
+        Value::Null,
+        200,
+    );
+    assert_eq!(archived["is_archived"], true);
+    assert_eq!(
+        archived,
+        call(
+            &g,
+            "POST",
+            &format!("{route}/archive"),
+            &a,
+            Value::Null,
+            200
+        )
+    );
+}
+
+// Canvas operations on a live view.
+#[test]
+fn canvas_patches_apply_in_order_and_refuse_invalid_references() {
+    let g = setup();
+    let lease = lease(&g);
+    let fixture = load_fixture("live-view-checks");
+    let cases = fixture["applies"].as_array().unwrap();
+    for (name, accepted) in [
+        ("an append replaces a whole canvas card", true),
+        (
+            "a remove of a canvas card drops it from the selection",
+            true,
+        ),
+        ("a set moves the camera of a canvas", true),
+        ("a selection of a card that the canvas does not hold", false),
+        (
+            "a canvas remove drops the threads of the removed item",
+            true,
+        ),
+        (
+            "a canvas cannot append a card with an existing thread id",
+            false,
+        ),
+        (
+            "a canvas cannot append two arrows from the same source",
+            false,
+        ),
+        ("a patch selects cards after adding their canvas", true),
+        ("a patch removes a card after adding its canvas", true),
+        ("canvas references use the same ids as their targets", true),
+    ] {
+        let case = cases
+            .iter()
+            .find(|row| row["name"].as_str().unwrap().starts_with(name))
+            .unwrap();
+        let (opened, route) = open(&g, &lease, &case["view"]["nodes"], &[]);
+        let patched = call(
+            &g,
+            "PATCH",
+            &route,
+            &lease,
+            json!({"ops":case["ops"]}),
+            if accepted { 200 } else { 400 },
+        );
+        let state = call(
+            &g,
+            "GET",
+            &format!("{route}/state"),
+            &lease,
+            Value::Null,
+            200,
+        );
+        assert_schema("view", "live_view", &state["view"]);
+        if accepted {
+            assert_eq!(patched["seq"], 1, "{name}");
+            let path = case["expect"]["at"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|part| {
+                    part.as_str()
+                        .map_or_else(|| part.to_string(), str::to_owned)
+                })
+                .collect::<Vec<_>>()
+                .join("/");
+            assert_eq!(
+                state["view"].pointer(&format!("/{path}")).unwrap(),
+                &case["expect"]["value"],
+                "{name}"
+            );
+        } else {
+            assert_eq!(state["view"], opened["view"], "{name}");
+        }
+    }
+}
+
+#[test]
+fn extension_producer_checks_both_session_and_package_owner() {
+    let gw = setup();
+    let sid = "00000000-0000-4000-8000-000000000001";
+    let nodes = load_fixture("view")["live"]["nodes"].clone();
+    let binding = Rc::new(ExtensionGeneration::default());
+    binding.active.set(true);
+    let open = |body: Value| {
+        ready(
+            gw.views()
+                .extension_live(&gw, Some(sid), "sample", binding.clone(), body),
+        )
+    };
+    assert!(
+        open(json!({"op":"open","view":{"session_id":"other","title":"Denied","nodes":nodes}}))
+            .is_err()
+    );
+    assert!(
+        open(json!({"op":"open","view":{"title":"Denied","nodes":nodes},"validators":["test"]}))
+            .is_err()
+    );
+    let opened =
+        open(json!({"op":"open","view":{"session_id":sid,"title":"Note","nodes":nodes}})).unwrap();
+    assert_schema("gateway", "sdk_view_result", &opened);
+    let request = json!({"op":"patch","view_id":opened["view_id"],"nodes":nodes});
+    assert_eq!(
+        ready(
+            gw.views()
+                .extension_live(&gw, Some(sid), "other", binding.clone(), request.clone())
+        )
+        .unwrap_err()
+        .status,
+        404
+    );
+    assert!(
+        ready(gw.views().extension_live(
+            &gw,
+            Some("other"),
+            "sample",
+            binding.clone(),
+            request.clone()
+        ))
+        .is_err()
+    );
+    assert_schema("gateway", "sdk_view_status", &open(request).unwrap());
+    let status = open(json!({"op":"state","view_id":opened["view_id"]})).unwrap();
+    assert_schema("gateway", "sdk_view_state", &status);
+    assert_eq!(status["view"]["session_id"], sid);
+}
+
+#[test]
+fn a_worker_owns_its_inline_handle_and_events_stay_in_order_until_replaced() {
+    let g = setup();
+    let sid = "00000000-0000-4000-8000-000000000001";
+    let first = Rc::new(());
+    let second = Rc::new(());
+    let worker = WorkerViews::new(&first, true);
+    let other = WorkerViews::new(&second, true);
+    let legacy = WorkerViews::new(&first, false);
+    let nodes = json!([
+        {"id":"first","type":"button","label":"First","action":"activate"},
+        {"id":"second","type":"button","label":"Second","action":"activate"}
+    ]);
+    let inline = json!({"op":"open","view":{"title":"Inline","placement":"inline","nodes":nodes}});
+    let mut invalid = inline.clone();
+    invalid["is_worker_listener"] = true.into();
+    assert!(ready(worker.live(&g, sid, "sample", invalid)).is_err());
+    let (opened, listener) = ready(worker.live(&g, sid, "sample", inline)).unwrap();
+    assert!(listener.is_none());
+    let state = json!({"op":"state","view_id":opened["view_id"]});
+    assert_eq!(
+        ready(other.live(&g, sid, "sample", state.clone()))
+            .unwrap_err()
+            .status,
+        404
+    );
+    assert_eq!(
+        ready(worker.live(&g, "wrong-session", "sample", state.clone()))
+            .unwrap_err()
+            .status,
+        404
+    );
+    ready(worker.live(
+        &g,
+        sid,
+        "sample",
+        json!({"op":"close","view_id":opened["view_id"]}),
+    ))
+    .unwrap();
+    assert!(ready(worker.live(&g, sid, "sample", state.clone())).is_ok());
+    assert_eq!(
+        ready(other.live(&g, sid, "sample", state))
+            .unwrap_err()
+            .status,
+        404
+    );
+
+    let panel = json!({"op":"open","is_worker_listener":true,
+        "view":{"title":"Panel","key":"tools","placement":"attachment","nodes":nodes}});
+    assert!(ready(legacy.live(&g, sid, "sample", panel.clone())).is_err());
+    let mut mixed = panel.clone();
+    mixed["on_event"] = "local-callback".into();
+    assert!(ready(worker.live(&g, sid, "sample", mixed)).is_err());
+    let (opened, listener) = ready(worker.live(&g, sid, "sample", panel.clone())).unwrap();
+    let listener = listener.unwrap();
+    let id = opened["view_id"].as_str().unwrap();
+    for node in ["second", "first"] {
+        let answer = call(
+            &g,
+            "POST",
+            &format!("/v1/sessions/{sid}/views/{id}/actions"),
+            "",
+            json!({"action":"activate","node_id":node}),
+            200,
+        );
+        assert_eq!(answer["is_accepted"], true);
+    }
+    let (_, events) = ready(listener.next(0, &*g.ports().clock)).unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .map(|event| event["node_id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["second", "first"]
+    );
+    assert!(events.iter().all(|event| event["view_id"] == id));
+    assert!(listener.is_current(g.views()));
+    let (_, replacement) = ready(other.live(&g, sid, "sample", panel)).unwrap();
+    assert!(!listener.is_current(g.views()));
+    assert!(replacement.unwrap().is_current(g.views()));
+}
+
+#[test]
+fn a_retired_worker_closes_only_its_inline_views() {
+    let g = setup();
+    let sid = "00000000-0000-4000-8000-000000000001";
+    let first = Rc::new(());
+    let second = Rc::new(());
+    let worker = WorkerViews::new(&first, true);
+    let other = WorkerViews::new(&second, true);
+    let view = |placement: &str| {
+        let mut open = json!({"op":"open","view":{"title":"View", "placement":placement,
+            "nodes":[{"id":"title","type":"heading","text":"Test"}]}});
+        if placement == "panel" {
+            open["view"]["key"] = json!("test-panel");
+        }
+        open
+    };
+    let (owned, _) = ready(worker.live(&g, sid, "sample", view("inline"))).unwrap();
+    let (different, _) = ready(other.live(&g, sid, "sample", view("inline"))).unwrap();
+    let (panel, _) = ready(worker.live(&g, sid, "sample", view("panel"))).unwrap();
+    let cursor = g.services().events.cursor(sid);
+    drop(first);
+    ready(worker.close_inline(&g, sid)).unwrap();
+    ready(worker.close_inline(&g, sid)).unwrap();
+    let page = g
+        .services()
+        .events
+        .hub()
+        .since(sid, cursor, vis_events::Replay::Full, 1)
+        .unwrap();
+    let closes: Vec<_> = page
+        .events
+        .iter()
+        .filter(|e| e["type"] == "view.close")
+        .collect();
+    assert_eq!(closes.len(), 1);
+    assert_eq!(closes[0]["view_id"], owned["view_id"]);
+    assert_eq!(closes[0]["result"]["reason"], "interrupted");
+    for id in [&different["view_id"], &panel["view_id"]] {
+        let (state, _) =
+            ready(other.live(&g, sid, "sample", json!({"op":"state","view_id":id}))).unwrap();
+        assert_eq!(state["is_open"], true);
+    }
+}
+
+#[test]
+fn a_worker_input_delivers_each_verdict_once_and_leaves_no_public_secret() {
+    let clock = Rc::new(ManualClock::new(10_000));
+    let g = setup_clock(clock.clone());
+    let sid = "00000000-0000-4000-8000-000000000001";
+    let owner = Owner::Extension("sample".into());
+    let form = json!({"title":"Code","timeout_ms":0,"nodes":[
+        {"id":"code","type":"otp","label":"Code"},
+        {"id":"check","type":"checkbox","label":"Check"}
+    ]});
+    let open = |spec: Value| {
+        ready(
+            g.views()
+                .open_worker_input(&g, sid, owner.clone(), form.clone(), &spec),
+        )
+    };
+    for spec in [
+        json!({}),
+        json!({"code":0}),
+        json!({"code":9}),
+        json!({"code":1.5}),
+        json!({"missing":1}),
+    ] {
+        assert!(open(spec).is_err());
+    }
+    let receipt = open(json!({"code":2,"check":1})).unwrap();
+    let wrong = open(json!({"code":1})).unwrap();
+    let action_path = format!("/v1/sessions/{sid}/views/{}/actions", receipt.id());
+    let submit = || {
+        g.handle(request(
+            "POST",
+            &action_path,
+            "",
+            json!({
+                "action":"submit","values":{"code":"123-456","check":"1"}
+            }),
+        ))
+    };
+    let receive = |receipt: &vis_core::views::WorkerReceipt| ready(receipt.poll(&*clock, 0));
+    let mut rejected = Box::pin(submit());
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(rejected.as_mut().poll(&mut cx).is_pending());
+    let validation = receive(&receipt);
+    let id = validation.value["validation"]["id"].as_str().unwrap();
+    assert_eq!(
+        validation.value["validation"]["values"],
+        json!({"code":"123456","check":true})
+    );
+    assert_eq!(validation.masked, ["123456"]);
+    assert!(receive(&receipt).value.is_null());
+    assert!(wrong.validate(&*clock, id, &json!(true)).is_err());
+    assert!(
+        receipt
+            .validate(&*clock, id, &json!("x".repeat(4097)))
+            .is_err()
+    );
+    assert_eq!(
+        receipt.validate(&*clock, id, &json!("not 123456")).unwrap(),
+        json!({"is_validated":true})
+    );
+    assert!(receipt.validate(&*clock, id, &json!(true)).is_err());
+    // The checkbox has a validator even when the code does not pass.
+    assert!(rejected.as_mut().poll(&mut cx).is_pending());
+    let pending = receive(&receipt).value;
+    assert_eq!(pending["validation"]["field"], "check");
+    receipt
+        .validate(
+            &*clock,
+            pending["validation"]["id"].as_str().unwrap(),
+            &Value::Null,
+        )
+        .unwrap();
+    let result = body(ready(rejected), 200);
+    assert_eq!(result["is_accepted"], false);
+    assert_eq!(result["errors"]["code"], "The answer is not valid.");
+    assert!(!result.to_string().contains("123456"));
+
+    let mut expired = Box::pin(submit());
+    assert!(expired.as_mut().poll(&mut cx).is_pending());
+    let first = receive(&receipt).value;
+    clock.advance(10_000);
+    assert!(
+        receipt
+            .validate(
+                &*clock,
+                first["validation"]["id"].as_str().unwrap(),
+                &json!(true)
+            )
+            .is_err()
+    );
+    let result = body(ready(expired), 200);
+    assert_eq!(result["is_accepted"], false);
+    assert!(result["errors"]["code"].as_str().unwrap().contains("time"));
+    assert!(receive(&receipt).value.is_null());
+
+    let mut accepted = Box::pin(submit());
+    for (field, index) in [("code", 0), ("code", 1), ("check", 0)] {
+        assert!(accepted.as_mut().poll(&mut cx).is_pending());
+        let answer = receive(&receipt);
+        let v = answer.value["validation"].as_object().unwrap();
+        assert_eq!(v["field"], field);
+        assert_eq!(v["index"], index);
+        receipt
+            .validate(&*clock, v["id"].as_str().unwrap(), &json!(true))
+            .unwrap();
+    }
+    assert_eq!(body(ready(accepted), 200)["is_accepted"], true);
+    let answer = receive(&receipt);
+    assert!(!answer.value.to_string().contains("123456"));
+    assert_eq!(answer.handles.len(), 1);
+    assert_eq!(answer.handles[0].1, "123456");
+    assert!(receive(&receipt).handles.is_empty());
+    ready(wrong.close(&g, true)).unwrap();
+    assert_eq!(receive(&wrong).value["reason"], "interrupted");
+}
+
+#[derive(Debug, Default)]
+struct ExtensionGeneration {
+    active: std::cell::Cell<bool>,
+    seen: std::cell::RefCell<Vec<Value>>,
+}
+
+impl vis_core::views::ExtensionViewBinding for ExtensionGeneration {
+    fn is_active(&self) -> bool {
+        self.active.get()
+    }
+
+    fn has_callback(&self, target: &str) -> bool {
+        matches!(target, "apps/fixture" | "app_actions/act")
+    }
+
+    fn event(&self, target: &str, event: Value) {
+        assert_eq!(target, "app_actions/act");
+        self.seen.borrow_mut().push(event);
+    }
+}
+
+#[test]
+fn a_view_validates_only_with_its_own_extension_generation() {
+    let g = setup();
+    let first = Rc::new(ExtensionGeneration::default());
+    let second = Rc::new(ExtensionGeneration::default());
+    first.active.set(true);
+    second.active.set(true);
+    let open = |generation: Rc<ExtensionGeneration>, action: &str| {
+        ready(g.views().extension_live(
+            &g,
+            None,
+            "build",
+            generation,
+            json!({
+                "op":"open", "on_event":action, "validators":["port"],
+                "hooks":{"reload":"apps/fixture"},
+                "view":{"title":"App","key":"fixture","placement":"attachment","nodes":[
+                    {"id":"port","type":"plaintext","label":"Port"},
+                    {"id":"send","type":"button","label":"Send","action":"submit"}
+                ]}
+            }),
+        ))
+    };
+    assert_eq!(
+        open(first.clone(), "undeclared").unwrap_err().envelope()["error"]["message"],
+        "Use an app action ID declared by this extension."
+    );
+    let opened = open(first.clone(), "act").unwrap();
+    assert_schema("view", "live_view", &opened["view"]);
+    let view = &opened["view_id"];
+    let route = format!("/v1/apps/{}", view.as_str().unwrap());
+    let actions = format!("{route}/actions");
+    let mut submit = Box::pin(g.handle(request("POST", &actions, "", json!({
+        "action":"submit","node_id":"send","values":{"port":"80"},"idempotency_key":"validation-one"
+    }))));
+    assert!(
+        submit
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+            .is_pending()
+    );
+    let event = first.seen.borrow()[0].clone();
+    assert_eq!(event["view_id"], *view);
+    assert_eq!(event["type"], "validate");
+    let validation = json!({"op":"validated","view_id":view,"request_id":event["request_id"],"errors":{"port":"Use port 443."}});
+    let send = |generation: Rc<ExtensionGeneration>, envelope| {
+        ready(
+            g.views()
+                .extension_live(&g, None, "build", generation, envelope),
+        )
+    };
+    let stale = "The extension view owner is no longer active.";
+    assert_eq!(
+        send(second.clone(), validation.clone())
+            .unwrap_err()
+            .envelope()["error"]["message"],
+        stale
+    );
+    assert_eq!(
+        send(first.clone(), validation.clone()).unwrap()["is_accepted"],
+        true
+    );
+    let rejected = body(ready(submit), 200);
+    assert_schema("gateway", "view_outcome", &rejected);
+    assert_eq!(rejected["errors"]["port"], "Use port 443.");
+    let patched = send(
+        first.clone(),
+        json!({
+            "op":"patch","view_id":view,"validators":["port"],"nodes":[
+                {"type":"paragraph","id":"result","text":"Keep this draft."},
+                {"type":"plaintext","id":"port","label":"New port label"},
+                {"type":"button","id":"send","label":"Send","action":"submit"}
+            ]
+        }),
+    )
+    .unwrap();
+    first.active.set(false);
+    ready(g.views().retire_extension_views(&g, None));
+    let disconnected = call(
+        &g,
+        "POST",
+        &actions,
+        "",
+        json!({"action":"change","node_id":"port","value":"443"}),
+        200,
+    );
+    assert_eq!(disconnected["reason"], "disconnected");
+    let adopted = open(second, "act").unwrap();
+    assert_eq!(adopted["view_id"], *view);
+    assert_eq!(adopted["view"]["seq"], patched["seq"]);
+    assert_eq!(adopted["view"]["created_at"], opened["view"]["created_at"]);
+    assert_eq!(adopted["view"]["nodes"][0]["text"], "Keep this draft.");
+    assert_schema("view", "live_view", &adopted["view"]);
+    assert_eq!(
+        send(first, validation).unwrap_err().envelope()["error"]["message"],
+        stale
+    );
+}
+
+// A view file on disk can be corrupt. Loading it must not stop the gateway.
+struct CorruptViewStore(std::cell::RefCell<Option<vis_core::views::ViewRecord>>);
+impl Store for CorruptViewStore {
+    fn session_get(&self, _: String) -> StoreFuture<'_, Option<SessionFacts>> {
+        Box::pin(async { Ok(None) })
+    }
+    fn view_get(
+        &self,
+        _: Option<String>,
+        id: String,
+    ) -> StoreFuture<'_, Option<vis_core::views::ViewRecord>> {
+        let row = self.0.borrow().clone().filter(|row| row.view["id"] == id);
+        Box::pin(async move { Ok(row) })
+    }
+}
+
+#[test]
+fn a_corrupt_stored_view_cannot_stop_a_patch_or_an_action() {
+    let nodes = load_fixture("view")["live"]["nodes"].clone();
+    let node = nodes[0].clone();
+    // A valid stored picture still loads.
+    let source = setup();
+    let source_lease = lease(&source);
+    let (opened, _) = open(&source, &source_lease, &nodes, &[]);
+    let mut good = opened["view"].clone();
+    good["id"] = json!("bad");
+    for view in [
+        good,
+        json!({"id":"bad","title":"App","nodes":"none"}),
+        json!({"id":"bad","title":"App"}),
+        json!({"id":"bad","title":"App","nodes":[{"type":node["type"],"text":"x"}]}),
+        json!({"id":"bad","title":"App","nodes":[{"type":node["type"],"id":7}]}),
+    ] {
+        let store = Rc::new(CorruptViewStore(Default::default()));
+        let g = Gateway::with_services(
+            Config {
+                token: "test-token".into(),
+                ..Config::default()
+            },
+            Ports {
+                clock: Rc::new(ManualClock::new(10_000)),
+                random: Rc::new(CountedIds::default()),
+                spawner: Rc::new(InlineSpawner),
+            },
+            Readiness::Ready,
+            Services {
+                store: store.clone(),
+                ..Services::default()
+            },
+        );
+        let a = lease(&g);
+        *store.0.borrow_mut() = Some(vis_core::views::ViewRecord {
+            owner: Owner::Lease(a.clone()),
+            view: view.clone(),
+            result: None,
+            reload: None,
+            logs: Default::default(),
+        });
+        let replace = json!({"nodes":nodes});
+        let ops = json!({"ops":[{"op":"shortcuts","shortcuts":[{"key":"r","action":"refresh"}]}]});
+        let valid = view["channel_ids"].is_array();
+        let reply = ready(g.handle(request("PATCH", "/v1/apps/bad", &a, ops)));
+        assert_eq!(reply.status == 200, valid, "{view}");
+        let reply = ready(g.handle(request("PATCH", "/v1/apps/bad", &a, replace)));
+        assert!(valid || reply.status >= 400, "{view}");
+        let reply = ready(g.handle(request(
+            "POST",
+            "/v1/apps/bad/actions",
+            &a,
+            json!({"values":{}}),
+        )));
+        assert!(valid || reply.status >= 400, "{view}");
+    }
+}

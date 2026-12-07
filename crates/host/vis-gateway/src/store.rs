@@ -1,0 +1,1259 @@
+//! One native worker owns the store handle. A dropped caller never blocks it.
+
+use crate::view_store::ViewStore;
+use serde_json::{Value, json};
+use std::{
+    any::Any,
+    collections::BTreeMap,
+    fs, io,
+    path::{Path, PathBuf},
+    thread,
+    time::{Duration, Instant},
+};
+use tokio::sync::{mpsc, oneshot};
+use vis_core::automation::{Automation as Auto, Delivery, Run, RunFilter};
+use vis_core::{ports::LocalBoxFuture, store::*, views::ViewRecord};
+use vis_store_sqlite as db;
+
+mod activity;
+mod agents;
+mod automation;
+mod context;
+mod council;
+pub(crate) mod devices;
+pub(crate) mod folds;
+#[cfg(any(
+    all(
+        any(target_os = "macos", target_os = "linux"),
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(windows, target_arch = "x86_64")
+))]
+pub(crate) mod guest_files;
+pub(crate) mod restart;
+mod snapshots;
+mod transcript;
+mod turns;
+#[cfg(feature = "inference")]
+mod voice;
+
+pub(crate) const LEGACY_STATE_SUFFIXES: &[&str] = &["py.snapshot", "py", "spill", "turns"];
+
+fn remove_checkpoints(home: &Path, id: &str) -> io::Result<()> {
+    if id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+        return Err(io::Error::other("Invalid checkpoint session ID."));
+    }
+    let dir = home.join("runtime-state");
+    match fs::symlink_metadata(&dir) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Ok(info) if info.is_dir() => (),
+        Ok(_) => return Err(io::Error::other("Use a regular checkpoint directory.")),
+        Err(error) => return Err(error),
+    }
+    let path = dir.join(id);
+    let missing_ok = |result: io::Result<()>| match result {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    };
+    let single = missing_ok(fs::remove_file(&path));
+    let history = missing_ok(fs::remove_dir_all(path.with_extension("history")));
+    single.and(history)
+}
+
+#[cfg(any(
+    all(
+        any(target_os = "macos", target_os = "linux"),
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(windows, target_arch = "x86_64")
+))]
+fn finish_fork(
+    w: &Worker,
+    id: &str,
+    through: &str,
+    runtime: &str,
+    workspace: &db::NewWorkspace,
+) -> db::Result<String> {
+    use crate::host::runtime::checkpoint::{ForkState, fork_state};
+    let mut staged: Option<ForkState> = None;
+    let created =
+        w.db.session_fork_with_state(id, through, workspace, &mut |dest, turns, whole| {
+            drop(staged.take());
+            staged = Some(fork_state(&w.home, id, dest, runtime, turns, whole)?);
+            Ok(())
+        })?
+        .ok_or(db::Error::Invalid("Missing forked session."))?;
+    if let Some(state) = staged {
+        state.committed();
+    }
+    Ok(created)
+}
+
+#[cfg(not(any(
+    all(
+        any(target_os = "macos", target_os = "linux"),
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(windows, target_arch = "x86_64")
+)))]
+fn finish_fork(
+    w: &Worker,
+    id: &str,
+    through: &str,
+    _runtime: &str,
+    workspace: &db::NewWorkspace,
+) -> db::Result<String> {
+    check_fork_state(&w.home, id)?;
+    w.db.session_fork_with_state(id, through, workspace, &mut |_, _, _| Ok(()))?
+        .ok_or(db::Error::Invalid("Missing forked session."))
+}
+
+#[cfg(not(any(
+    all(
+        any(target_os = "macos", target_os = "linux"),
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(windows, target_arch = "x86_64")
+)))]
+fn check_fork_state(home: &std::path::Path, id: &str) -> db::Result<()> {
+    let legacy = home.join("sandbox").join(id);
+    let native = home.join("runtime-state").join(id);
+    for path in std::iter::once(native).chain(
+        LEGACY_STATE_SUFFIXES
+            .iter()
+            .map(|suffix| legacy.with_extension(suffix)),
+    ) {
+        match std::fs::symlink_metadata(path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+            Err(error) => return Err(db::Error::Io(error)),
+            Ok(_) => return Err(db::Error::Invalid("Cannot copy the saved runtime state.")),
+        }
+    }
+    Ok(())
+}
+
+struct Worker {
+    db: db::SqliteStore,
+    creates: BTreeMap<String, (Instant, SessionFacts)>,
+    replay_history: BTreeMap<String, turns::ReplayHistory>,
+    views: ViewStore,
+    home: PathBuf,
+    council_publications: BTreeMap<(String, u64), Vec<Value>>,
+    #[cfg(any(
+        all(
+            any(target_os = "macos", target_os = "linux"),
+            any(target_arch = "aarch64", target_arch = "x86_64")
+        ),
+        all(windows, target_arch = "x86_64")
+    ))]
+    guest_attachments: Vec<guest_files::Pending>,
+}
+
+impl Worker {
+    fn replay(&mut self, key: &str) -> Option<SessionFacts> {
+        const TTL: Duration = Duration::from_secs(600);
+        self.creates.retain(|_, (at, _)| at.elapsed() < TTL);
+        self.creates.get(key).map(|(_, facts)| facts.clone())
+    }
+
+    fn delete_session_tree(&self, id: &str) -> db::Result<Vec<String>> {
+        let deleted = self.db.session_delete_tree(id)?.deleted_session_ids;
+        // The store writer also publishes checkpoints and copies fork state.
+        for id in &deleted {
+            if let Err(error) = remove_checkpoints(&self.home, id) {
+                eprintln!("Cannot remove a deleted session checkpoint: {error}");
+            }
+        }
+        Ok(deleted)
+    }
+}
+
+type Opened = oneshot::Receiver<Result<(), String>>;
+type Reply = StoreResult<Box<dyn Any + Send>>;
+type Work = Box<dyn FnOnce(&mut Worker) -> Reply + Send>;
+type Job = (Work, oneshot::Sender<Reply>);
+
+#[derive(Clone)]
+pub(crate) struct NativeStore {
+    jobs: mpsc::Sender<Job>,
+}
+
+impl NativeStore {
+    pub(crate) fn start(
+        path: String,
+        home: PathBuf,
+    ) -> io::Result<(Self, Opened, thread::JoinHandle<()>)> {
+        let (jobs, mut inbox) = mpsc::channel::<Job>(64);
+        let (opened, ready) = oneshot::channel();
+        let worker = thread::Builder::new()
+            .name("vis-store".into())
+            .spawn(move || {
+                let mut worker = match if matches!(path.as_str(), ":memory:" | "memory") {
+                    db::SqliteStore::memory()
+                } else {
+                    db::SqliteStore::open(&path)
+                } {
+                    Ok(db) => Worker {
+                        db,
+                        creates: BTreeMap::new(),
+                        replay_history: BTreeMap::new(),
+                        views: ViewStore::new(&home),
+                        home,
+                        council_publications: BTreeMap::new(),
+                        #[cfg(any(
+                            all(
+                                any(target_os = "macos", target_os = "linux"),
+                                any(target_arch = "aarch64", target_arch = "x86_64")
+                            ),
+                            all(windows, target_arch = "x86_64")
+                        ))]
+                        guest_attachments: Vec::new(),
+                    },
+                    Err(error) => {
+                        let _ = opened.send(Err(error.to_string()));
+                        return;
+                    }
+                };
+                if opened.send(Ok(())).is_err() {
+                    return;
+                }
+                while let Some((work, reply)) = inbox.blocking_recv() {
+                    let _ = reply.send(work(&mut worker));
+                }
+                worker.db.close();
+            })?;
+        Ok((Self { jobs }, ready, worker))
+    }
+
+    #[cfg(any(
+        all(
+            any(target_os = "macos", target_os = "linux"),
+            any(target_arch = "aarch64", target_arch = "x86_64")
+        ),
+        all(windows, target_arch = "x86_64")
+    ))]
+    pub(crate) fn compare_runtime_pin(
+        &self,
+        id: String,
+        old: String,
+        new: String,
+    ) -> StoreFuture<'_, bool> {
+        self.call(move |w| w.db.session_compare_runtime_pin(&id, &old, &new))
+    }
+
+    pub(crate) fn set_model_pin(&self, id: String, pin: Option<ModelPin>) -> StoreFuture<'_, ()> {
+        self.call(move |w| {
+            if w.db.session_get(&id)?.is_some() {
+                let provider = pin.as_ref().map(|p| p.provider.as_str());
+                let model = pin.as_ref().map(|p| p.model.as_str());
+                w.db.session_set_model_pref(&id, provider, model)?;
+                w.db.session_lock_routing(&id, pin.is_some())?;
+            }
+            Ok(())
+        })
+    }
+
+    /// A capture published after deletion must not recreate its state.
+    #[cfg(any(
+        all(
+            any(target_os = "macos", target_os = "linux"),
+            any(target_arch = "aarch64", target_arch = "x86_64")
+        ),
+        all(windows, target_arch = "x86_64")
+    ))]
+    pub(crate) fn publish_checkpoint(
+        &self,
+        id: String,
+        publish: impl FnOnce(&[String]) -> io::Result<()> + Send + 'static,
+    ) -> StoreFuture<'_, ()> {
+        self.call(move |w| {
+            if w.db.session_get(&id)?.is_none() {
+                return Err(db::Error::Invalid("Missing checkpoint session."));
+            }
+            let recent =
+                w.db.session_turn_window(&id, 8, None)?
+                    .turns
+                    .into_iter()
+                    .map(|turn| turn.id)
+                    .collect::<Vec<_>>();
+            publish(&recent)?;
+            Ok(())
+        })
+    }
+
+    #[cfg(any(
+        all(
+            any(target_os = "macos", target_os = "linux"),
+            any(target_arch = "aarch64", target_arch = "x86_64")
+        ),
+        all(windows, target_arch = "x86_64")
+    ))]
+    pub(crate) fn fork_facts(
+        &self,
+        id: String,
+        through: Option<String>,
+    ) -> StoreFuture<'_, Option<SessionFacts>> {
+        self.call(move |w| {
+            let turns = w.db.session_turns_meta(&id)?;
+            if turns.is_empty() || through.is_some_and(|id| !turns.iter().any(|t| t.id == id)) {
+                return Ok(None);
+            }
+            session(&w.db, &id)
+        })
+    }
+    fn call<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut Worker) -> db::Result<T> + Send + 'static,
+    ) -> StoreFuture<'_, T> {
+        let mut pending = self.dispatch(Box::new(move |worker| {
+            Ok(Box::new(work(worker).map_err(store_error)?))
+        }));
+        Box::pin(std::future::poll_fn(move |cx| {
+            pending.as_mut().poll(cx).map(|result| {
+                result?
+                    .downcast::<T>()
+                    .map(|v| *v)
+                    .map_err(|_| StoreError::Failed)
+            })
+        }))
+    }
+
+    #[cfg(any(
+        all(
+            any(target_os = "macos", target_os = "linux"),
+            any(target_arch = "aarch64", target_arch = "x86_64")
+        ),
+        all(windows, target_arch = "x86_64")
+    ))]
+    pub(crate) fn shell_task_number(&self) -> Box<vis_tools::TaskNumber> {
+        let store = self.clone();
+        Box::new(move |session| {
+            let id = session.to_owned();
+            store
+                .call_blocking(move |worker| worker.db.next_task_number(&id))
+                .ok()
+                .and_then(|n| n.try_into().ok())
+        })
+    }
+
+    #[cfg(any(
+        all(
+            any(target_os = "macos", target_os = "linux"),
+            any(target_arch = "aarch64", target_arch = "x86_64")
+        ),
+        all(windows, target_arch = "x86_64")
+    ))]
+    fn call_blocking<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut Worker) -> db::Result<T> + Send + 'static,
+    ) -> StoreResult<T> {
+        let (send, receive) = oneshot::channel();
+        let work: Work = Box::new(move |worker| Ok(Box::new(work(worker).map_err(store_error)?)));
+        self.jobs
+            .blocking_send((work, send))
+            .map_err(|_| StoreError::Unavailable)?;
+        receive
+            .blocking_recv()
+            .map_err(|_| StoreError::Unavailable)??
+            .downcast::<T>()
+            .map(|v| *v)
+            .map_err(|_| StoreError::Failed)
+    }
+
+    #[inline(never)]
+    fn dispatch(&self, work: Work) -> StoreFuture<'_, Box<dyn Any + Send>> {
+        Box::pin(async move {
+            let (send, receive) = oneshot::channel();
+            self.jobs
+                .send((work, send))
+                .await
+                .map_err(|_| StoreError::Unavailable)?;
+            receive.await.map_err(|_| StoreError::Unavailable)?
+        })
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn store_error(error: db::Error) -> StoreError {
+    match error {
+        db::Error::Closed => StoreError::Unavailable,
+        db::Error::Invalid("Stale settings revision." | "turn-already-running") => {
+            StoreError::Conflict
+        }
+        ref error if error.is_constraint_violation() => StoreError::Conflict,
+        _ => StoreError::Failed,
+    }
+}
+
+fn archive(value: Archive) -> db::ArchiveFilter {
+    match value {
+        Archive::Include => db::ArchiveFilter::Include,
+        Archive::Only => db::ArchiveFilter::Only,
+        Archive::Exclude => db::ArchiveFilter::Exclude,
+    }
+}
+
+macro_rules! copy_record {
+    ($input:ident => $output:ident { $($field:ident),* $(,)? }) => {
+        $output { $($field: $input.$field,)* }
+    };
+}
+
+fn project(p: db::Project) -> Project {
+    copy_record!(p => Project {id,owner_id,name,color,position,created_at,archived_at,workspace_root,session_count})
+}
+
+fn group(g: db::SessionGroup) -> Group {
+    copy_record!(g => Group {id,project_id,name,color,active_at,created_at,archived_at,session_count})
+}
+
+fn workspace(w: db::Workspace) -> Workspace {
+    copy_record!(w => Workspace {id,root,repo_id,state,label})
+}
+
+fn scope(page: db::SessionPageFacts, is_claimed: bool) -> db::Result<SessionFacts> {
+    let s = page.session;
+    let session = Session {
+        id: s.id,
+        kind: s.kind,
+        channel: s.channel,
+        runtime_id: s.runtime_id,
+        runtime_artifact_digest: s.runtime_artifact_digest,
+        external_id: s.external_id,
+        title: s.title,
+        goal: s.goal,
+        model: s.model,
+        version: s.version,
+        created_at: s.created_at,
+        owner_id: s.owner_id,
+        project_id: s.project_id,
+        project_position: s.project_position,
+        group_id: s.group_id,
+        favorite_rank: s.favorite_rank,
+        archived_at: s.archived_at,
+        origin: s.origin,
+        imported_from: s.imported_from,
+        provider: s.provider,
+        project_name: s.project_name,
+        model_pref: s.model_pref.map(serde_json::to_value).transpose()?,
+        forked_from: s.forked_from.map(serde_json::to_value).transpose()?,
+    };
+    Ok(SessionFacts {
+        last_activity_ms: session.created_at,
+        answer_count: 0,
+        turn_count: 0,
+        was_failed: false,
+        was_interrupted: false,
+        session,
+        workspace: page.workspace.map(workspace),
+        is_claimed,
+        is_routing_locked: page.is_routing_locked,
+    })
+}
+
+fn facts(
+    store: &db::SqliteStore,
+    page: db::SessionPageFacts,
+    is_claimed: bool,
+) -> db::Result<SessionFacts> {
+    let mut scoped = scope(page, is_claimed)?;
+    let turns = store.session_turns_meta(&scoped.session.id)?;
+    scoped.last_activity_ms = turns
+        .iter()
+        .map(|turn| turn.created_at)
+        .max()
+        .unwrap_or(scoped.session.created_at);
+    scoped.answer_count = turns
+        .iter()
+        .filter(|turn| turn.status == db::TurnStatus::Done)
+        .count() as i64;
+    scoped.turn_count = turns.len() as i64;
+    scoped.was_failed = turns
+        .last()
+        .is_some_and(|t| t.status == db::TurnStatus::Error);
+    scoped.was_interrupted = turns
+        .last()
+        .is_some_and(|t| t.status == db::TurnStatus::Interrupted);
+    Ok(scoped)
+}
+
+fn session(store: &db::SqliteStore, id: &str) -> db::Result<Option<SessionFacts>> {
+    store
+        .session_page_facts(&[id.into()])?
+        .remove(id)
+        .map(|p| facts(store, p, true))
+        .transpose()
+}
+
+fn scoped(owner: &SettingOwner) -> Option<(db::SettingScope, &str)> {
+    match owner {
+        SettingOwner::Group(id) => Some((db::SettingScope::Group, id)),
+        SettingOwner::Session(id) => Some((db::SettingScope::Session, id)),
+        _ => None,
+    }
+}
+
+fn apply_changes(before: &Settings, changes: &SettingChanges) -> Settings {
+    let mut next = before.clone();
+    for (key, value) in changes {
+        if let Some(value) = value {
+            next.insert(key.clone(), value.clone());
+        } else {
+            next.remove(key);
+        }
+    }
+    next
+}
+
+fn turn_request(row: &db::Turn) -> Option<String> {
+    match &row.council {
+        None => row.user_request.clone(),
+        Some(council) => match &council.entries {
+            Some(entries) if !entries.is_empty() => entries
+                .iter()
+                .map(|e| e.content.as_str())
+                .collect::<Vec<_>>()
+                .join("\n\n")
+                .into(),
+            _ => Some(council.content.clone()),
+        },
+    }
+}
+
+pub(crate) fn turn_wire(sid: &str, row: db::Turn) -> Value {
+    let status = match row.meta.status {
+        db::TurnStatus::Running => "streaming",
+        db::TurnStatus::Done => "completed",
+        db::TurnStatus::Error => "failed",
+        db::TurnStatus::Interrupted => "cancelled",
+    };
+    let mut cost = json!({"total_cost":row.total_cost});
+    if let Some(model) = &row.model {
+        cost["model"] = json!(model);
+    }
+    if let Some(provider) = &row.provider {
+        cost["provider"] = json!(provider);
+    }
+    let mut wire = json!({"turn_id":row.meta.id,"session_id":sid,"position":row.meta.position,
+        "role":"assistant","status":status,"request":turn_request(&row),
+        "request_kind":row.meta.request_kind,"council":row.council,
+        "content":row.content.as_array().cloned().unwrap_or_default(),
+        "iteration_count":row.iteration_count,"duration_ms":row.duration_ms,
+        "tokens":{"input":row.input_tokens,"input_regular":row.input_regular_tokens,
+        "cache_created":row.input_cache_write_tokens,"cached":row.input_cache_read_tokens,
+        "output":row.output_tokens,"reasoning":row.output_reasoning_tokens},
+        "cost":cost,"created_at":row.meta.created_at,"completed_at":row.meta.created_at.saturating_add(row.duration_ms)});
+    if let Some(error) = row.error {
+        wire["error"] = error.get("message").cloned().unwrap_or(error);
+    }
+    wire
+}
+
+impl Store for NativeStore {
+    fn automations(&self) -> StoreFuture<'_, Vec<Auto>> {
+        self.autos(None)
+    }
+    fn automation_get(&self, id: String) -> StoreFuture<'_, Option<Auto>> {
+        Box::pin(async move { Ok(self.autos(Some(id)).await?.pop()) })
+    }
+    fn automation_put(&self, row: Auto) -> StoreFuture<'_, ()> {
+        self.auto_put(row)
+    }
+    fn automation_delete(&self, id: String) -> StoreFuture<'_, bool> {
+        self.call(move |w| w.db.automation_delete(&id))
+    }
+    fn automation_runs(&self, filter: RunFilter) -> StoreFuture<'_, Vec<Run>> {
+        self.auto_runs(filter)
+    }
+    fn automation_run(&self, id: String) -> StoreFuture<'_, Option<Run>> {
+        self.auto_run(id)
+    }
+    fn automation_claim(&self, run: Run) -> StoreFuture<'_, Option<Run>> {
+        self.auto_claim(run)
+    }
+    fn automation_update(&self, run: Run, expected: String) -> StoreFuture<'_, bool> {
+        self.auto_update(run, expected)
+    }
+    fn automation_delivery_put(&self, row: Delivery) -> StoreFuture<'_, bool> {
+        self.auto_delivery_put(row)
+    }
+    fn automation_delivery_due(&self, now: i64, limit: i64) -> StoreFuture<'_, Vec<Delivery>> {
+        self.auto_delivery_due(now, limit)
+    }
+    fn automation_delivery_update(&self, row: Delivery) -> StoreFuture<'_, bool> {
+        self.auto_delivery_update(row)
+    }
+
+    fn agent_task_number(&self, id: String) -> StoreFuture<'_, i64> {
+        self.call(move |w| w.db.next_task_number(&id))
+    }
+
+    fn agent_get(&self, id: String) -> StoreFuture<'_, Option<Value>> {
+        agents::get(self, id)
+    }
+    fn agent_list(&self, leader: String) -> StoreFuture<'_, Vec<Value>> {
+        agents::list(self, leader)
+    }
+    fn agent_create(&self, input: vis_core::agents::NewAgent) -> StoreFuture<'_, Value> {
+        agents::create(self, input)
+    }
+    fn agent_extend(&self, id: String, iterations: i64) -> StoreFuture<'_, Option<Value>> {
+        agents::extend(self, id, iterations)
+    }
+    fn agent_patch(&self, id: String, patch: Value) -> StoreFuture<'_, Option<Value>> {
+        agents::patch(self, id, patch)
+    }
+    fn agent_claim(&self, id: String, _at: i64) -> StoreFuture<'_, bool> {
+        self.call(move |w| w.db.agent_claim_iteration(&id))
+    }
+    fn agent_resume(&self, id: String, turns: i64, at: i64) -> StoreFuture<'_, Option<Value>> {
+        agents::resume(self, id, turns, at)
+    }
+    fn agent_timeline(&self, id: String, since: i64) -> StoreFuture<'_, Vec<Value>> {
+        self.call(move |w| w.db.agent_timeline(&id, since))
+    }
+    fn agent_answer(&self, id: String, after: i64) -> StoreFuture<'_, Option<Value>> {
+        self.call(move |w| w.db.agent_answer_content(&id, after))
+    }
+    fn agent_checkpoint(&self, id: String) -> StoreFuture<'_, Option<Value>> {
+        self.call(move |w| w.db.agent_checkpoint(&id))
+    }
+
+    fn council_deliver_reply(&self, sid: String, id: i64) -> StoreFuture<'_, ()> {
+        self.call(move |w| w.db.council_delivered(&sid, &[id]).map(|_| ()))
+    }
+
+    fn council_skip_wake(&self, id: i64, session: String, required: bool) -> StoreFuture<'_, ()> {
+        self.call(move |w| w.db.council_skip_wake(id, &session, required).map(|_| ()))
+    }
+    fn council_get(&self, id: i64) -> StoreFuture<'_, Option<Value>> {
+        council::get(self, id)
+    }
+    fn council_page(
+        &self,
+        group: String,
+        thread: Option<i64>,
+        roots: bool,
+        after: i64,
+        limit: i64,
+    ) -> StoreFuture<'_, Vec<Value>> {
+        council::page(self, group, thread, roots, after, limit)
+    }
+    fn council_replay(
+        &self,
+        session: String,
+        key: String,
+    ) -> StoreFuture<'_, Option<vis_core::council::Replay>> {
+        council::replay(self, session, key)
+    }
+    fn council_insert(
+        &self,
+        input: vis_core::council::Publication,
+        members: Vec<vis_core::council::Member>,
+    ) -> StoreFuture<'_, vis_core::council::Replay> {
+        council::insert(self, input, members)
+    }
+
+    fn view_get(&self, sid: Option<String>, id: String) -> StoreFuture<'_, Option<ViewRecord>> {
+        self.call(move |w| w.views.get(sid.as_deref(), &id))
+    }
+    fn view_list(&self, sid: Option<String>) -> StoreFuture<'_, Vec<ViewRecord>> {
+        self.call(move |w| w.views.list(sid.as_deref()))
+    }
+    fn view_put(&self, row: ViewRecord) -> StoreFuture<'_, ()> {
+        self.call(move |w| w.views.put(&row))
+    }
+
+    fn project_get(&self, id: String) -> StoreFuture<'_, Option<Project>> {
+        self.call(move |w| Ok(w.db.project_get(&id)?.map(project)))
+    }
+    fn project_by_root(
+        &self,
+        owner: Option<String>,
+        root: String,
+    ) -> StoreFuture<'_, Option<Project>> {
+        self.call(move |w| {
+            Ok(w.db
+                .project_get_by_root(owner.as_deref(), &root)?
+                .map(project))
+        })
+    }
+    fn project_list(&self, owner: Option<String>, a: Archive) -> StoreFuture<'_, Vec<Project>> {
+        self.call(move |w| {
+            Ok(w.db
+                .project_list(owner.as_deref(), archive(a))?
+                .into_iter()
+                .map(project)
+                .collect())
+        })
+    }
+    fn project_ensure(
+        &self,
+        owner: Option<String>,
+        root: String,
+        name: String,
+    ) -> StoreFuture<'_, Project> {
+        self.call(move |w| {
+            if let Some(found) = w.db.project_get_by_root(owner.as_deref(), &root)? {
+                return Ok(project(found));
+            }
+            let input = db::NewProject {
+                owner_id: owner,
+                workspace_root: Some(root),
+                name,
+                ..Default::default()
+            };
+            match w.db.project_create(&input) {
+                Ok(value) => Ok(project(value)),
+                Err(error) => {
+                    w.db.project_get_by_root(
+                        input.owner_id.as_deref(),
+                        input.workspace_root.as_deref().unwrap_or_default(),
+                    )?
+                    .map(project)
+                    .ok_or(error)
+                }
+            }
+        })
+    }
+    fn project_create(&self, input: NewProject) -> StoreFuture<'_, Project> {
+        self.call(move |w| {
+            w.db.project_create(&db::NewProject {
+                name: input.name,
+                owner_id: input.owner_id,
+                color: input.color,
+                workspace_root: input.workspace_root,
+                ..Default::default()
+            })
+            .map(project)
+        })
+    }
+    fn project_patch(&self, id: String, patch: ProjectPatch) -> StoreFuture<'_, Option<Project>> {
+        self.call(move |w| {
+            let repo_id = patch
+                .workspace_root
+                .as_ref()
+                .map(|root| vis_codec::etag::sha256_hex(root.as_bytes()));
+            Ok(w.db
+                .project_update(
+                    &id,
+                    &db::ProjectPatch {
+                        name: patch.name,
+                        color: patch.color,
+                        position: patch.position,
+                        archived: patch.archived,
+                        workspace_root: patch.workspace_root.map(Some),
+                        repo_id,
+                    },
+                )?
+                .map(project))
+        })
+    }
+    fn project_delete(&self, id: String) -> StoreFuture<'_, ()> {
+        self.call(move |w| {
+            w.db.project_delete(&id)?;
+            Ok(())
+        })
+    }
+    fn project_members(&self, id: String) -> StoreFuture<'_, Vec<String>> {
+        self.call(move |w| w.db.project_session_ids(&id))
+    }
+    fn project_reorder(&self, id: String, order: Vec<String>) -> StoreFuture<'_, usize> {
+        self.call(move |w| w.db.project_reorder_sessions(&id, &order, true))
+    }
+    fn group_get(&self, id: String) -> StoreFuture<'_, Option<Group>> {
+        self.call(move |w| Ok(w.db.group_get(&id)?.map(group)))
+    }
+    fn group_list(&self, project: Option<String>, a: Archive) -> StoreFuture<'_, Vec<Group>> {
+        self.call(move |w| {
+            Ok(w.db
+                .group_list(project.as_deref(), archive(a))?
+                .into_iter()
+                .map(group)
+                .collect())
+        })
+    }
+    fn group_create(
+        &self,
+        project: String,
+        name: String,
+        color: Option<String>,
+    ) -> StoreFuture<'_, Group> {
+        self.call(move |w| {
+            Ok(group(w.db.group_create(
+                &project,
+                &name,
+                color.as_deref(),
+            )?))
+        })
+    }
+    fn group_patch(&self, id: String, patch: GroupPatch) -> StoreFuture<'_, Option<Group>> {
+        self.call(move |w| {
+            let patch = db::GroupPatch {
+                name: patch.name,
+                color: patch.color,
+                archived: patch.archived,
+            };
+            Ok(w.db.group_update(&id, &patch)?.map(group))
+        })
+    }
+    fn group_members(&self, id: String) -> StoreFuture<'_, Vec<String>> {
+        self.call(move |w| w.db.group_session_ids(&id))
+    }
+    fn group_delete(&self, id: String, delete_sessions: bool) -> StoreFuture<'_, GroupDeletion> {
+        self.call(move |w| {
+            let members = w.db.group_session_ids(&id)?;
+            let mut deletion = GroupDeletion {
+                group_id: id.clone(),
+                session_count: members.len(),
+                ..Default::default()
+            };
+            if delete_sessions {
+                for session in members {
+                    deletion
+                        .deleted_session_ids
+                        .extend(w.delete_session_tree(&session)?);
+                }
+            } else {
+                deletion.scattered_session_ids = members;
+            }
+            w.db.group_delete(&id)?;
+            Ok(deletion)
+        })
+    }
+    fn session_get(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
+        self.call(move |w| session(&w.db, &id))
+    }
+    fn session_scope(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
+        self.call(move |w| {
+            w.db.session_page_facts(std::slice::from_ref(&id))?
+                .remove(&id)
+                .map(|page| scope(page, true))
+                .transpose()
+        })
+    }
+    fn session_list(&self, filter: SessionLookup) -> StoreFuture<'_, Vec<SessionFacts>> {
+        self.call(move |w| {
+            let list = w.db.session_list(filter.channel.as_deref())?;
+            let ids = list.iter().map(|s| s.id.clone()).collect::<Vec<_>>();
+            let mut pages = w.db.session_page_facts(&ids)?;
+            list.into_iter()
+                .filter_map(|s| {
+                    pages
+                        .remove(&s.id)
+                        .map(|page| facts(&w.db, page, s.claimed_at != 0))
+                })
+                .collect()
+        })
+    }
+    fn session_search(
+        &self,
+        channel: Option<String>,
+        query: String,
+        scope: Option<Vec<String>>,
+    ) -> StoreFuture<'_, BTreeMap<String, Value>> {
+        self.call(move |w| {
+            w.db.session_search(channel.as_deref(), &query, scope.as_deref())?
+                .into_iter()
+                .map(|hit| {
+                    let mut value = serde_json::to_value(&hit)?;
+                    if let Some(fields) = value.as_object_mut() {
+                        fields.remove("id");
+                    }
+                    Ok((hit.id, value))
+                })
+                .collect()
+        })
+    }
+    fn session_usage(&self, id: String) -> StoreFuture<'_, Option<Value>> {
+        self.call(move |w| {
+            let extensions = w.db.session_extension_usage(&id)?;
+            let Some(usage) = w.db.session_usage(&id, extensions.is_some())? else {
+                return Ok(None);
+            };
+            let subagents = w.db.session_subagent_usage(&id)?;
+            let total = usage.cost_usd
+                + subagents.as_ref().map_or(0.0, |u| u.cost_usd)
+                + extensions.as_ref().map_or(0.0, |u| u.cost_usd);
+            let mut answer = serde_json::to_value(&usage)?;
+            answer["total_cost_usd"] = json!(total);
+            answer["reusable_prefix_estimated"] =
+                json!(usage.prompt_cache_estimated_sample_count > 0);
+            let share = |part: i64, whole: i64| {
+                ((part as f64 / whole as f64 * 100.0).round() as u64).min(100)
+            };
+            if usage.input_tokens > 0 {
+                answer["cache_read_share_percent"] =
+                    json!(share(usage.input_cache_read_tokens, usage.input_tokens));
+            }
+            if usage.prompt_cache_reusable_tokens > 0 {
+                answer["reusable_prefix_coverage_percent"] = json!(share(
+                    usage.prompt_cache_reused_tokens,
+                    usage.prompt_cache_reusable_tokens,
+                ));
+            }
+            if let Some(u) = subagents {
+                answer["subagents"] = serde_json::to_value(u)?;
+            }
+            if let Some(u) = extensions {
+                answer["extensions"] = serde_json::to_value(u)?;
+            }
+            Ok(Some(answer))
+        })
+    }
+    fn session_turns(&self, id: String) -> StoreFuture<'_, Vec<Value>> {
+        self.call(move |w| {
+            let turns = w.db.session_turns(&id)?;
+            let keys = turns.iter().map(|t| t.meta.id.clone()).collect::<Vec<_>>();
+            let mut attachments = w.db.turns_attachments(
+                &keys,
+                &db::AttachmentReadOptions {
+                    inline_limit: Some(256 * 1024),
+                    ..Default::default()
+                },
+            )?;
+            Ok(turns
+                .into_iter()
+                .map(|t| {
+                    let a = attachments.remove(&t.meta.id);
+                    let mut wire = turn_wire(&id, t);
+                    if let Some(a) = a.filter(|a| !a.is_empty()) {
+                        wire["attachments"] = json!(a);
+                    }
+                    wire
+                })
+                .collect())
+        })
+    }
+    fn session_turn(&self, id: String, turn: String) -> StoreFuture<'_, Option<Value>> {
+        self.call(move |w| Ok(w.db.session_turn(&id, &turn)?.map(|t| turn_wire(&id, t))))
+    }
+    fn turn_trace(
+        &self,
+        id: String,
+        turn: String,
+        before: Option<usize>,
+        revision: Option<String>,
+    ) -> StoreFuture<'_, Value> {
+        self.call(move |w| {
+            if w.db.session_turn(&id, &turn)?.is_none() {
+                return Ok(json!({"iterations":[]}));
+            }
+            transcript::trace(&w.db, &id, &turn, before, before.and(revision.as_deref()))
+        })
+    }
+    fn session_fork(&self, id: String, through: Option<String>) -> StoreFuture<'_, ForkOutcome> {
+        self.call(move |w| {
+            let turns = w.db.session_turns_meta(&id)?;
+            let Some(last) = turns.last() else {
+                return Ok(ForkOutcome::NoTurns);
+            };
+            let through = through.unwrap_or_else(|| last.id.clone());
+            if !turns.iter().any(|t| t.id == through) {
+                return Ok(ForkOutcome::UnknownTurn);
+            }
+            let source =
+                session(&w.db, &id)?.ok_or(db::Error::Invalid("Missing source session."))?;
+            let (root, repo_id) = source.workspace.map_or_else(
+                || {
+                    let root = std::env::current_dir()
+                        .map_or_else(|_| ".".into(), |path| path.to_string_lossy().into_owned());
+                    let repo_id = vis_codec::etag::sha256_hex(root.as_bytes());
+                    (root, repo_id)
+                },
+                |w| (w.root, w.repo_id),
+            );
+            let workspace = db::NewWorkspace {
+                root,
+                repo_id,
+                ..Default::default()
+            };
+            let created = finish_fork(w, &id, &through, &source.session.runtime_id, &workspace)?;
+            let facts =
+                session(&w.db, &created)?.ok_or(db::Error::Invalid("Missing forked session."))?;
+            Ok(ForkOutcome::Created(Box::new(facts)))
+        })
+    }
+    fn session_create_replay(&self, key: String) -> StoreFuture<'_, Option<SessionFacts>> {
+        self.call(move |w| Ok(w.replay(&key)))
+    }
+    fn session_create(&self, input: NewSession) -> StoreFuture<'_, SessionCreation> {
+        self.call(move |w| {
+            let key = input.idempotency_key.filter(|key| !key.trim().is_empty());
+            if let Some(prior) = key.as_deref().and_then(|key| w.replay(key)) {
+                return Ok(SessionCreation {
+                    facts: prior,
+                    is_new: false,
+                });
+            }
+            let root = input.root.or_else(|| {
+                let group = w.db.group_get(input.group_id.as_deref()?).ok()??;
+                w.db.project_get(&group.project_id).ok()??.workspace_root
+            });
+            let should_file =
+                input.group_id.is_none() && (root.is_some() || input.workspace_id.is_some());
+            let workspace_id = if let Some(id) = input.workspace_id {
+                id
+            } else {
+                let root = root.unwrap_or_else(|| {
+                    std::env::current_dir()
+                        .map_or_else(|_| ".".into(), |path| path.to_string_lossy().into_owned())
+                });
+                let repo_id = vis_codec::etag::sha256_hex(root.as_bytes());
+                w.db.workspace_insert(&db::NewWorkspace {
+                    root,
+                    repo_id,
+                    ..Default::default()
+                })?
+                .id
+            };
+            let id = w.db.session_create(&db::NewSession {
+                workspace_id: workspace_id.clone(),
+                title: input.title,
+                channel: input.channel,
+                runtime_id: input.runtime_id,
+                runtime_artifact_digest: input.runtime_artifact_digest,
+                external_id: input.external_id,
+                model: input.model.as_ref().map(|p| p.model.clone()),
+                provider: input.model.as_ref().map(|p| p.provider.clone()),
+                ..Default::default()
+            })?;
+            if let Some(sources) = input.sources {
+                let global = sources.iter().any(|source| source == "global");
+                let project = sources.iter().any(|source| source == "project");
+                if !(global && project) {
+                    w.db.set_scoped_setting(
+                        db::SettingScope::Session,
+                        &id,
+                        vis_config::SESSION_SOURCES,
+                        Some(&json!(sources)),
+                    )?;
+                }
+            }
+            if let Some(gid) = input.group_id {
+                w.db.session_set_group(&id, Some(&gid))?;
+            }
+            if should_file
+                && let Some(root) = w.db.workspace_get(&workspace_id)?.map(|w| w.root)
+                && std::path::Path::new(&root).is_dir()
+            {
+                let owner = Some("local");
+                let project = match w.db.project_get_by_root(owner, &root)? {
+                    Some(found) => found,
+                    None => w.db.project_create(&db::NewProject {
+                        owner_id: owner.map(str::to_owned),
+                        name: root
+                            .rsplit('/')
+                            .find(|s| !s.is_empty())
+                            .unwrap_or("/")
+                            .into(),
+                        workspace_root: Some(root),
+                        ..Default::default()
+                    })?,
+                };
+                w.db.session_set_project(&id, Some(&project.id))?;
+            }
+            let reply = session(&w.db, &id)?.ok_or(db::Error::Invalid("Missing new session."))?;
+            if let Some(key) = key {
+                w.creates.insert(key, (Instant::now(), reply.clone()));
+            }
+            Ok(SessionCreation {
+                facts: reply,
+                is_new: true,
+            })
+        })
+    }
+    fn session_pin_model(&self, id: String, pin: ModelPin) -> StoreFuture<'_, ()> {
+        self.set_model_pin(id, Some(pin))
+    }
+    fn session_patch(
+        &self,
+        id: String,
+        patch: SessionPatch,
+    ) -> StoreFuture<'_, Option<SessionFacts>> {
+        self.call(move |w| {
+            match patch {
+                SessionPatch::Title(title) => {
+                    w.db.session_update_title(&id, Some(&title))?;
+                }
+                SessionPatch::Favorite(value) => {
+                    w.db.session_set_favorite(&id, value)?;
+                }
+                SessionPatch::Archive(value) => {
+                    w.db.session_set_archived(&id, value)?;
+                }
+                SessionPatch::Project(project) => {
+                    w.db.session_set_project(&id, project.as_deref())?;
+                }
+                SessionPatch::Group(group) => {
+                    w.db.session_set_group(&id, group.as_deref())?;
+                }
+            }
+            session(&w.db, &id)
+        })
+    }
+    fn session_change_root(
+        &self,
+        id: String,
+        root: String,
+    ) -> StoreFuture<'_, Option<SessionFacts>> {
+        self.call(move |w| {
+            w.db.session_change_root(&id, &root)?;
+            session(&w.db, &id)
+        })
+    }
+    fn session_delete(&self, id: String) -> StoreFuture<'_, Vec<String>> {
+        self.call(move |w| w.delete_session_tree(&id))
+    }
+    fn session_context(&self, id: String) -> StoreFuture<'_, Option<Value>> {
+        let sid = id.clone();
+        let facts = self.call(move |w| context::read(&w.db, &id));
+        Box::pin(async move {
+            match facts.await? {
+                Some(facts) => Ok(Some(facts.project(&sid).await)),
+                None => Ok(None),
+            }
+        })
+    }
+    fn session_mark_read(
+        &self,
+        reader: String,
+        id: String,
+        seen: i64,
+    ) -> StoreFuture<'_, Option<i64>> {
+        self.call(move |w| w.db.session_mark_read(&reader, &id, seen))
+    }
+    fn session_read_marks(&self, reader: String) -> StoreFuture<'_, BTreeMap<String, i64>> {
+        self.call(move |w| w.db.session_read_marks(&reader))
+    }
+    fn session_seed_read_marks(
+        &self,
+        reader: String,
+        marks: BTreeMap<String, i64>,
+    ) -> StoreFuture<'_, Vec<String>> {
+        self.call(move |w| w.db.session_seed_read_marks(&reader, &marks))
+    }
+    fn transcript(&self, id: String, query: TranscriptQuery) -> StoreFuture<'_, TranscriptPage> {
+        self.call(move |w| transcript::load(&w.db, &id, query))
+    }
+    fn activity_page(
+        &self,
+        id: String,
+        activity: String,
+        query: ActivityQuery,
+    ) -> StoreFuture<'_, Option<ActivityPage>> {
+        self.call(move |w| activity::page(&w.db, &id, &activity, query))
+    }
+    fn session_artifacts(&self, id: String) -> StoreFuture<'_, Vec<Value>> {
+        self.call(move |w| transcript::artifacts(&w.db, &id))
+    }
+    fn session_child_ids(&self, id: String) -> StoreFuture<'_, Vec<String>> {
+        self.call(move |w| {
+            Ok(w.db
+                .agent_list(Some(&id))?
+                .into_iter()
+                .map(|a| a.session_id)
+                .collect())
+        })
+    }
+    fn artifact_bytes(
+        &self,
+        id: String,
+        iteration: String,
+        index: usize,
+    ) -> StoreFuture<'_, Option<ArtifactBytes>> {
+        self.call(move |w| transcript::bytes(&w.db, &id, &iteration, index))
+    }
+    fn attachment_note_put(
+        &self,
+        sid: String,
+        id: String,
+        title: Option<String>,
+        note: Option<String>,
+    ) -> StoreFuture<'_, ()> {
+        self.call(move |w| w.views.note(&sid, &id, title, note))
+    }
+    fn artifact_meta(
+        &self,
+        id: String,
+        iteration: String,
+        index: usize,
+    ) -> StoreFuture<'_, Option<Value>> {
+        self.call(move |w| {
+            transcript::artifact_meta(&w.db, &id, &iteration, index)?
+                .map(serde_json::to_value)
+                .transpose()
+                .map_err(Into::into)
+        })
+    }
+    fn turn_attachment_bytes(
+        &self,
+        id: String,
+        turn: String,
+        attachment: String,
+    ) -> StoreFuture<'_, Option<ArtifactBytes>> {
+        self.call(move |w| transcript::turn_bytes(&w.db, &id, &turn, &attachment))
+    }
+    fn turn_attachments(
+        &self,
+        id: String,
+        turn: String,
+        attachment: Option<String>,
+        descriptors: bool,
+    ) -> StoreFuture<'_, Option<Vec<Value>>> {
+        self.call(move |w| {
+            let rows = transcript::turn_attachments(&w.db, &id, &turn, attachment, descriptors)?;
+            rows.map(|rows| {
+                rows.into_iter()
+                    .map(|row| serde_json::to_value(row).map_err(Into::into))
+                    .collect()
+            })
+            .transpose()
+        })
+    }
+    fn settings_read(&self, owner: SettingOwner) -> StoreFuture<'_, Settings> {
+        self.call(move |w| {
+            if let Some((scope, id)) = scoped(&owner) {
+                return w.db.scoped_settings(scope, id);
+            }
+            Err(db::Error::Invalid(
+                "Global and project settings use config files.",
+            ))
+        })
+    }
+    fn settings_write(
+        &self,
+        owner: SettingOwner,
+        expected: Settings,
+        changes: SettingChanges,
+    ) -> StoreFuture<'_, Settings> {
+        self.call(move |w| {
+            if let Some((scope, id)) = scoped(&owner) {
+                return w.db.edit_scoped_settings(scope, id, |s| {
+                    if *s != expected {
+                        return Err(db::Error::Invalid("Stale settings revision."));
+                    }
+                    Ok(apply_changes(s, &changes))
+                });
+            }
+            Err(db::Error::Invalid(
+                "Global and project settings use config files.",
+            ))
+        })
+    }
+    fn release_leases(&self, ids: Vec<String>) -> LocalBoxFuture<'_, ()> {
+        Box::pin(async move {
+            // No lease-local database rows yet. Acknowledge in worker order.
+            let _ = self
+                .call(move |_| {
+                    drop(ids);
+                    Ok(())
+                })
+                .await;
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;

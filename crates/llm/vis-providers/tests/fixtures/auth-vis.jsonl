@@ -1,0 +1,7 @@
+{"access_token":"test\/\u00e4\u0001\t\n\b\f\r\"\\\ud83d\ude00","refresh_token":"refresh","expires_at_ms":1234000,"account_uuid":null,"saved_at_ms":42}
+{"access_token":"test\/\u00e4\u0001\t\n\b\f\r\"\\\ud83d\ude00","refresh_token":"refresh","expires_at_ms":1234000,"account_id":"test\/account","saved_at":42}
+{"access_token":"test\/\u00e4\u0001\t\n\b\f\r\"\\\ud83d\ude00","refresh_token":"refresh","expires_at_ms":1234000,"email":"\u00e9@example.invalid","saved_at":42}
+{"oauth_token":"test\/\u00e4\u0001\t\n\b\f\r\"\\\ud83d\ude00","refresh_token":null,"account_type":"individual","created_at":42}
+{"api_key":"test\/\u00e4\u0001\t\n\b\f\r\"\\\ud83d\ude00","saved_at":42}
+{"coding":{"api_key":"one","saved_at":41},"pass":{"api_key":"test\/\u00e4\u0001\t\n\b\f\r\"\\\ud83d\ude00","saved_at":42}}
+{"pass":{"api_key":"three","saved_at":43,"from":"env-var"},"coding":{"api_key":"one","saved_at":41,"from":"env-var"}}

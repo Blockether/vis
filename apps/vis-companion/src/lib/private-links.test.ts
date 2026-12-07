@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import routes from '../../../../packages/vis-contract/resources/vis-contract/fixtures/proxy-routes.json';
+import routes from '../../../../contract/fixtures/proxy-routes.json';
 import { captureLinkClicks } from './desktop';
 import {
   privateLinkRoute,

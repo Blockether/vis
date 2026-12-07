@@ -1,0 +1,215 @@
+//! Keep provider exports from the same reviewed snapshot as their worker.
+
+use super::*;
+use vis_core::{ApiError, extensions::AuthPrint};
+
+const SLOTS: [&str; 10] = [
+    "get_token_fn",
+    "detect_fn",
+    "status_fn",
+    "logout_fn",
+    "limits_fn",
+    "refresh_token_fn",
+    "auth_fn",
+    "auth_prompt_fn",
+    "enrich_models_fn",
+    "on_selected_fn",
+];
+
+pub(super) struct Provider {
+    worker: usize,
+    declaration: Value,
+}
+
+pub(super) fn declared(decl: &Value) -> impl Iterator<Item = (&Value, &str, Object)> {
+    items(&decl["providers"]).filter_map(|row| {
+        let id = row["id"].as_str().filter(|id| !id.trim().is_empty())?;
+        row["label"]
+            .as_str()
+            .filter(|label| !label.trim().is_empty())?;
+        let slots = row["callbacks"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(slot, _)| SLOTS.contains(&slot.as_str()))
+            .map(|(slot, handler)| (slot.clone(), handler.clone()))
+            .collect();
+        Some((row, id, slots))
+    })
+}
+
+pub(super) fn target(id: &str, slot: &str) -> String {
+    format!("providers/{id}/{slot}")
+}
+
+impl Extensions {
+    pub(super) fn add_providers(&mut self, worker: usize, bound: &Bound, decl: &Value) {
+        let bound: BTreeSet<_> = bound.bound.iter().map(String::as_str).collect();
+        for (row, id, mut slots) in declared(decl) {
+            self.providers.entry(id.into()).or_insert_with(|| {
+                slots.retain(|slot, _| bound.contains(target(id, slot).as_str()));
+                let mut declaration = row.clone();
+                if row.get("callbacks").is_some() {
+                    declaration["callbacks"] = Value::Object(slots);
+                }
+                Provider {
+                    worker,
+                    declaration,
+                }
+            });
+        }
+    }
+
+    pub(in crate::host) fn provider_ids(&self) -> impl Iterator<Item = &str> {
+        self.providers.keys().map(String::as_str)
+    }
+
+    pub(in crate::host) fn stop_provider_scope(&self) {
+        for worker in &self.workers {
+            worker.peer.abort();
+        }
+    }
+
+    pub(in crate::host) fn provider(&self, id: &str) -> Option<&Value> {
+        self.providers.get(id).map(|p| &p.declaration)
+    }
+
+    pub(in crate::host) async fn provider_call(
+        &self,
+        id: &str,
+        slot: &str,
+        arguments: Object,
+        context: Object,
+        print: Option<AuthPrint>,
+    ) -> Result<Value, ApiError> {
+        let unavailable = || {
+            ApiError::new(
+                404,
+                "extension-provider-unavailable",
+                "This provider callback is not available.",
+            )
+        };
+        let provider = self.providers.get(id).ok_or_else(unavailable)?;
+        if provider.declaration["callbacks"].get(slot).is_none() {
+            return Err(unavailable());
+        }
+        let call = CallId(crate::server::NativeRandom.uuid().ok_or_else(unavailable)?);
+        let worker = self.workers.get(provider.worker).ok_or_else(unavailable)?;
+        let _scope = print
+            .filter(|_| slot == "auth_fn")
+            .map(|print| worker.provider.begin_call(&call, id.into(), Some(print)));
+        worker
+            .peer
+            .request(Frame::Call(Call {
+                call: call.clone(),
+                target: target(id, slot),
+                kind: CallKind::Callback,
+                arguments,
+                context,
+            }))
+            .await
+            .map_err(|_| {
+                ApiError::new(
+                    502,
+                    "extension-provider-failed",
+                    "The provider callback did not complete.",
+                )
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vis_guest::runtime::RuntimeFuture;
+
+    struct Fake(&'static str);
+    impl vis_guest::runtime::RuntimeWorker for Fake {
+        fn abort(&self) {}
+        fn request(&self, op: Frame) -> RuntimeFuture<'_, Value> {
+            Box::pin(async move {
+                let Frame::Call(call) = op else {
+                    panic!("expected a call")
+                };
+                assert_eq!(call.kind, CallKind::Callback);
+                Ok(
+                    json!({"worker":self.0,"target":call.target,"arguments":call.arguments,"context":call.context}),
+                )
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn dispatches_only_bound_callbacks_to_the_reviewed_worker() {
+        let decl = json!({"providers":[{"id":"fixture","label":"Fixture",
+            "callbacks":{"get_token_fn":"token","status_fn":"status"}}]});
+        let bound = Bound {
+            bound: vec![target("fixture", "status_fn")],
+            prompt: None,
+            grants: None,
+        };
+        check_bind(&decl, &bound).unwrap();
+        let mut installed = Extensions::default();
+        let mut tools = std::collections::BTreeMap::new();
+        for name in ["first", "second"] {
+            installed.add(
+                &mut tools,
+                Worker {
+                    peer: services::WorkerPeer::new(
+                        Box::new(Fake(name)),
+                        Scratch(PathBuf::new()),
+                        None,
+                        String::new(),
+                    ),
+                    discovered: false,
+                    owner: name.into(),
+                    views: None,
+                    provider: Default::default(),
+                    activity: services::activity::Activity::new(
+                        Default::default(),
+                        Default::default(),
+                        String::new(),
+                    ),
+                },
+                bound.clone(),
+                &decl,
+            );
+        }
+        assert_eq!(
+            installed.provider("fixture").unwrap()["callbacks"],
+            json!({"status_fn":"status"})
+        );
+        assert!(
+            installed
+                .provider_call(
+                    "fixture",
+                    "get_token_fn",
+                    Object::new(),
+                    Object::new(),
+                    None
+                )
+                .await
+                .is_err()
+        );
+        assert!(
+            installed
+                .provider_call("other", "status_fn", Object::new(), Object::new(), None)
+                .await
+                .is_err()
+        );
+        let response = installed
+            .provider_call(
+                "fixture",
+                "status_fn",
+                Object::new(),
+                Object::from_iter([("reason".into(), json!("inspect"))]),
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            response,
+            json!({"worker":"first","target":"providers/fixture/status_fn","arguments":{},"context":{"reason":"inspect"}})
+        );
+    }
+}

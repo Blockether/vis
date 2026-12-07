@@ -116,10 +116,8 @@ function HumanInputQueue({ client, subscriptions, sid, sessionKey }: InputPrompt
 
   useEffect(() => {
     const snapshot = watchViewSnapshot({ hub: subscriptions, sid, read: (signal) => client.inputViews(sid, signal),
-      reset: () => { setLoaded(false); setPending([]); },
-      provesView: (rows, id, type) => type !== 'view.close' && rows.some((row) => row.id === id),
       apply: applyInputViewEvent, receive: (event) => {
-        if (event.type === 'event.elided' && ['view.open', 'view.patch', 'view.close'].includes(event.event_type ?? '')) snapshot.reload();
+        if (event.type === 'event.elided' && event.event_type !== 'subscription.ready') snapshot.reload();
         else if (isInputViewEvent(event)) apply(event);
       }, publish: (requests) => {
         setPending(requests);

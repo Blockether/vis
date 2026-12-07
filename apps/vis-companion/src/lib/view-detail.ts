@@ -1,4 +1,4 @@
-import viewSchema from '../../../../packages/vis-contract/resources/vis-contract/schema/view.json';
+import viewSchema from '../../../../contract/schema/view.json';
 
 import { LIVE_VOCABULARY } from './live-vocabulary.generated';
 

@@ -1,0 +1,78 @@
+{
+  "predictions": {
+    "gliner2.5-small": {
+      "model": "gliner2.5-small",
+      "routing": {
+        "model": "gliner2.5-small",
+        "model_ref": "gliner2.5-small",
+        "revision": "7132dc4561c3f94563c6147e75ffa8ef34c4964a",
+        "precision": "int8"
+      },
+      "answers": {
+        "weather": {
+          "type": "choice",
+          "choice": "sunny",
+          "probabilities": {
+            "sunny": 0.9987,
+            "rainy": 0.0013
+          },
+          "confidence": 0.9852,
+          "action": {
+            "act_probability": 0.8522
+          }
+        }
+      },
+      "usage": {
+        "input_tokens": 34,
+        "output_tokens": 0
+      }
+    },
+    "decision2.0-kai-0.6b": {
+      "model": "decision2.0-kai-0.6b",
+      "routing": {
+        "model": "decision2.0-kai-0.6b",
+        "model_ref": "decision2.0-kai-0.6b",
+        "revision": "cd49ea3813fd8ba0928a9a23ef6c9a0f2f0cd764",
+        "precision": "int8"
+      },
+      "answers": {
+        "weather": {
+          "type": "choice",
+          "choice": "sunny",
+          "probabilities": {
+            "sunny": 0.8303,
+            "rainy": 0.1697
+          },
+          "confidence": 0.343
+        }
+      },
+      "usage": {
+        "input_tokens": 70,
+        "output_tokens": 0
+      }
+    },
+    "d3-edge": {
+      "model": "d3-edge",
+      "routing": {
+        "model": "d3-edge",
+        "model_ref": "d3-edge",
+        "revision": "18d61df78684675463af9ae732872478845c5a79"
+      },
+      "answers": {
+        "weather": {
+          "type": "choice",
+          "choice": "sunny",
+          "probabilities": {
+            "sunny": 0.9985,
+            "rainy": 0.0015
+          },
+          "confidence": 0.9836
+        }
+      },
+      "usage": {
+        "input_tokens": 92,
+        "output_tokens": 0
+      }
+    }
+  }
+}

@@ -1,8 +1,0 @@
-# Star a saved session without opening it.
-wait-text "Scratch pad" 120000
-wait-idle 500
-keys C-x b w
-wait-text "Audit the sample" 15000
-keys End f
-wait-idle 1500
-snap starred

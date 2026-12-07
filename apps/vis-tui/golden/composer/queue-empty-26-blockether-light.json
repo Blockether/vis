@@ -1,0 +1,26 @@
+{
+  "format": "vis-tui-grid/1",
+  "id": "queue-empty-26-blockether-light",
+  "cols": 26,
+  "rows": 14,
+  "theme": "blockether-light",
+  "source": {"input":"golden/composer/inputs/queue-empty.json","renderer":"vis-tui/queue-tray/draw!"},
+  "palette": {"border-fg":"#8c857a","box-bg":"#faf3eb","box-fg":"#262626","code-block-bg":"#f2ebdf","code-block-fg":"#262626","code-border-fg":"#8c857a","dialog-bg":"#faf3eb","dialog-border":"#3f3f3f","dialog-fg":"#262626","dialog-hint":"#625d57","dialog-hint-key":"#3f3f3f","dialog-title-bg":"#3f3f3f","dialog-title-fg":"#faf3eb","header-active-tab-accent":"#f0ad00","header-active-tab-bg":"#ffc420","header-active-tab-fg":"#261e00","input-field-bg":"#fffdf8","link-chrome-hover-fg":"#b47800","queue-button-bg":"#d2cdc5","terminal-bg":"#faf3eb","text-fg":"#262626"},
+  "styles": [{"bg":"#faf3eb","fg":"#262626"}],
+  "lines": [
+    [["                          ",0]],
+    [["                          ",0]],
+    [["                          ",0]],
+    [["                          ",0]],
+    [["                          ",0]],
+    [["                          ",0]],
+    [["                          ",0]],
+    [["                          ",0]],
+    [["                          ",0]],
+    [["                          ",0]],
+    [["                          ",0]],
+    [["                          ",0]],
+    [["                          ",0]],
+    [["                          ",0]]
+  ]
+}

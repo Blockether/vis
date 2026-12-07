@@ -7,7 +7,7 @@
  * submit returns field errors while the same View remains open.
  */
 
-import viewSchema from '../../../../packages/vis-contract/resources/vis-contract/schema/view.json';
+import viewSchema from '../../../../contract/schema/view.json';
 import type { SseEvent } from './types';
 import {
   VIEW_CLOSE_EVENT,
@@ -58,8 +58,7 @@ export const HUMAN_INPUT_NODE_TYPES = [
  * The engine's own fallbacks, copied here because TypeScript needs them at
  * compile time: `view.spec/range-defaults` and `view.spec/otp-defaults`.
  * A slider with no bounds is a PERCENTAGE and a code with no width is six
- * digits — on both surfaces, because a Clojure test reads these very lines and
- * fails when the engine moves and the app does not.
+ * digits — on both surfaces. Keep these values in step with the engine.
  */
 export const HUMAN_INPUT_RANGE_DEFAULTS = { min: 0, max: 100, step: 1 } as const;
 export const HUMAN_INPUT_OTP_DEFAULTS = { length: 6, ceiling: 12 } as const;

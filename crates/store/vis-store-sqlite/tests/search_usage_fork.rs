@@ -1,0 +1,459 @@
+use serde_json::json;
+use vis_store_sqlite::*;
+
+fn workspace(db: &SqliteStore) -> String {
+    db.workspace_insert(&NewWorkspace {
+        repo_id: "repo".into(),
+        root: "/work".into(),
+        ..Default::default()
+    })
+    .unwrap()
+    .id
+}
+fn session(db: &SqliteStore, title: &str) -> String {
+    db.session_create(&NewSession {
+        workspace_id: workspace(db),
+        channel: Some("api".into()),
+        title: Some(title.into()),
+        ..Default::default()
+    })
+    .unwrap()
+}
+fn turn(db: &SqliteStore, sid: &str, request: &str) -> String {
+    db.turn_create(&NewTurn {
+        session_id: sid.into(),
+        user_request: Some(request.into()),
+        ..Default::default()
+    })
+    .unwrap()
+}
+
+#[test]
+fn fts_keeps_request_reply_thinking_and_title_bands() {
+    let db = SqliteStore::memory().unwrap();
+    let sid = session(&db, "Punctuation ???");
+    let tid = turn(&db, &sid, "the user remembers dialogs");
+    let iter = db
+        .iteration_append(&NewIteration {
+            turn_id: tid.clone(),
+            assistant_prose: Some("assistant observed dialogs".into()),
+            thinking: Some("reasoning about local types".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(
+        db.session_search_ids(None, "???").unwrap(),
+        std::slice::from_ref(&sid)
+    );
+    assert!(
+        db.session_search(Some("tui"), "dia", None)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        db.session_search(Some("api"), "dia", Some(&[]))
+            .unwrap()
+            .is_empty()
+    );
+    let matches = db
+        .session_search(Some("api"), "dia", Some(std::slice::from_ref(&sid)))
+        .unwrap();
+    assert_eq!(matches[0].rank, 1);
+    assert!(matches[0].is_in_request && matches[0].is_in_reply);
+    assert_eq!(
+        matches[0].hits.iter().map(|h| h.side).collect::<Vec<_>>(),
+        [SearchSide::Request, SearchSide::Reply]
+    );
+    let matches = db.session_search(None, "reasoning", None).unwrap();
+    assert_eq!(matches[0].rank, 3);
+    assert!(matches[0].is_in_thinking);
+    assert_eq!(
+        db.search(
+            &SearchQuery::Text("dialogs".into()),
+            &SearchOptions {
+                field: Some("answer_text".into()),
+                ..Default::default()
+            }
+        )
+        .unwrap()[0]
+            .owner_id,
+        iter
+    );
+    assert!(
+        db.search(&SearchQuery::Text("???".into()), &SearchOptions::default())
+            .unwrap()
+            .is_empty()
+    );
+    db.session_delete_tree(&sid).unwrap();
+    assert!(db.session_search_ids(None, "dia").unwrap().is_empty());
+}
+
+#[test]
+fn usage_counts_current_turn_attempts_and_marks_health_stale() {
+    let db = SqliteStore::memory().unwrap();
+    let sid = session(&db, "usage");
+    assert!(db.session_usage(&sid, false).unwrap().is_none());
+    assert_eq!(
+        db.session_usage(&sid, true).unwrap().unwrap(),
+        SessionUsage::default()
+    );
+    let first = turn(&db, &sid, "first");
+    let add = |id: &str, total| {
+        db.iteration_append(&NewIteration {
+            turn_id: id.into(),
+            tokens: Some(Tokens {
+                input: Some(total),
+                cached: Some(1),
+                ..Default::default()
+            }),
+            request_health: Some(json!({"roots":[{"root":"/work"}]})),
+            forms: vec![
+                json!({"vis/tool-name":"legacy"}),
+                json!({"tool_name":"runtime", "is_timeout":true}),
+                json!({"tool_name":" "}),
+            ],
+            ..Default::default()
+        })
+        .unwrap()
+    };
+    add(&first, 12);
+    db.turn_retry(&first, None, None, None).unwrap();
+    add(&first, 7);
+    db.turn_finish(
+        &first,
+        &FinishTurn {
+            status: Some(TurnStatus::Interrupted),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let stats = db.session_turn_stats(&sid).unwrap().unwrap();
+    assert_eq!(stats.answer_count, 1);
+    assert!(stats.is_latest_turn_interrupted);
+    let second = turn(&db, &sid, "second");
+    assert!(
+        !db.session_turn_stats(&sid)
+            .unwrap()
+            .unwrap()
+            .is_latest_turn_interrupted
+    );
+    let usage = db.session_usage(&sid, false).unwrap().unwrap();
+    assert_eq!(usage.turn_count, 2);
+    assert_eq!(usage.iteration_count, 1);
+    assert_eq!(usage.input_tokens, 7);
+    assert_eq!(usage.input_regular_tokens, 6);
+    assert_eq!(usage.tool_call_count, 2);
+    assert_eq!(usage.tool_failure_count, 1);
+    let health = usage.health.unwrap();
+    assert!(health.stale);
+    assert_eq!(health.details["roots"], json!([{"root":"/work"}]));
+    assert_eq!(
+        db.previous_session_request_usage(&sid, Some(&second))
+            .unwrap()
+            .unwrap()
+            .last_request_turn_id,
+        first
+    );
+    assert_eq!(
+        db.turn_latest_request_usage(&first)
+            .unwrap()
+            .unwrap()
+            .input_tokens,
+        7
+    );
+}
+
+#[test]
+fn fork_at_turn_copies_a_prefix_with_fresh_ids_and_settings() {
+    let db = SqliteStore::memory().unwrap();
+    let sid = session(&db, "source");
+    let old = turn(&db, &sid, "fork point");
+    let step = db
+        .iteration_append(&NewIteration {
+            turn_id: old.clone(),
+            code: "print(1)".into(),
+            forms: vec![json!({"src":"print(1)","stdout":"copied"})],
+            ..Default::default()
+        })
+        .unwrap();
+    let add_artifact = |iteration: &str, filename: &str| {
+        db.append_iteration_attachment(
+            iteration,
+            &NewAttachment {
+                media_type: "text/plain".into(),
+                filename: Some(filename.into()),
+                base64: Some("eA==".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+    };
+    add_artifact(&step, "first.txt");
+    for i in 2..=8 {
+        let step = db
+            .iteration_append(&NewIteration {
+                turn_id: old.clone(),
+                ..Default::default()
+            })
+            .unwrap();
+        add_artifact(&step, &format!("step-{i}.txt"));
+    }
+    let gallery = |id| {
+        let mut rows = db
+            .session_attachments_meta(id)
+            .unwrap()
+            .into_iter()
+            .map(|row| {
+                (
+                    row.iteration_id.unwrap(),
+                    row.attachment.info.filename.unwrap(),
+                )
+            })
+            .collect::<Vec<_>>();
+        rows.sort();
+        rows
+    };
+    let source_gallery = gallery(&sid);
+    turn(&db, &sid, "after fork");
+    db.set_scoped_setting(SettingScope::Session, &sid, "sounds", Some(&json!(false)))
+        .unwrap();
+    db.session_lock_routing(&sid, true).unwrap();
+    let fork = db
+        .session_fork_at_turn(
+            &sid,
+            &ForkAtTurn {
+                workspace_id: workspace(&db),
+                through_turn_id: old.clone(),
+                title: None,
+            },
+        )
+        .unwrap()
+        .unwrap();
+    let transcript = db.session_transcript(&fork).unwrap();
+    assert_eq!(transcript.len(), 1);
+    assert_ne!(transcript[0].turn.meta.id, old);
+    assert_eq!(transcript[0].turn.meta.status, TurnStatus::Interrupted);
+    assert_eq!(transcript[0].turn.content[0]["code"], "turn_forked");
+    assert_ne!(transcript[0].iterations[0].id, step);
+    assert_eq!(
+        transcript[0].iterations[0].forms.as_ref().unwrap()[0]["stdout"],
+        "copied"
+    );
+    assert_eq!(
+        db.session_turns(&sid).unwrap()[0].meta.status,
+        TurnStatus::Running
+    );
+    assert!(db.session_routing_locked(&fork).unwrap());
+    assert_eq!(
+        db.scoped_settings(SettingScope::Session, &fork).unwrap()["sounds"],
+        false
+    );
+    assert!(db.session_usage(&fork, false).unwrap().is_none());
+    let copied_gallery = gallery(&fork);
+    assert_eq!(copied_gallery.len(), source_gallery.len());
+    for ((old_id, old_name), (new_id, new_name)) in source_gallery.iter().zip(&copied_gallery) {
+        assert_eq!(old_name, new_name);
+        assert_ne!(old_id, new_id);
+    }
+}
+
+#[test]
+fn state_stage_error_rolls_back_the_fork_and_workspace() {
+    let db = SqliteStore::memory().unwrap();
+    let parent = session(&db, "parent");
+    let selected = turn(&db, &parent, "read state");
+    let workspace = NewWorkspace {
+        repo_id: "fork-state-repo".into(),
+        root: "/work".into(),
+        ..Default::default()
+    };
+    let mut child = String::new();
+    let result =
+        db.session_fork_with_state(&parent, &selected, &workspace, &mut |id, turns, whole| {
+            child = id.into();
+            assert!(whole);
+            assert_eq!(turns.len(), 1);
+            assert_eq!(turns[0].0, selected);
+            assert_ne!(turns[0].1, selected);
+            Err(Error::Invalid("Cannot stage checkpoint."))
+        });
+    assert!(matches!(
+        result,
+        Err(Error::Invalid("Cannot stage checkpoint."))
+    ));
+    assert!(!child.is_empty());
+    assert!(db.session_get(&child).unwrap().is_none());
+    assert!(
+        db.workspace_list_by_repo("fork-state-repo", &[])
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn batched_turn_attachments_preserve_rows_without_over_limit_payloads() {
+    let db = SqliteStore::memory().unwrap();
+    let sid = session(&db, "attachments");
+    let make = |filename: &str, data: &str| NewAttachment {
+        media_type: "text/plain".into(),
+        filename: Some(filename.into()),
+        base64: Some(data.into()),
+        ..Default::default()
+    };
+    let first = db
+        .turn_create(&NewTurn {
+            session_id: sid.clone(),
+            user_request: Some("listen".into()),
+            attachments: vec![
+                make("small.txt", "AAAAAAAAAAA="),
+                make("large.txt", "AAAAAAAAAAAA"),
+            ],
+            ..Default::default()
+        })
+        .unwrap();
+    let second = db
+        .turn_create(&NewTurn {
+            session_id: sid,
+            user_request: Some("second.txt".into()),
+            attachments: vec![
+                make("second.txt", "eA=="),
+                make("second.txt.second", "eQ=="),
+            ],
+            ..Default::default()
+        })
+        .unwrap();
+    db.iteration_append(&NewIteration {
+        turn_id: first.clone(),
+        code: "print(1)".into(),
+        attachments: vec![make("tool.txt", "eA==")],
+        ..Default::default()
+    })
+    .unwrap();
+    let ids = vec![
+        second.clone(),
+        first.clone(),
+        first.clone(),
+        "unknown".into(),
+    ];
+    let full = db
+        .turns_attachments(&ids, &AttachmentReadOptions::default())
+        .unwrap();
+    assert_eq!(full.len(), 2);
+    assert_eq!(full[&first], db.turn_attachments(&first).unwrap());
+    assert_eq!(full[&second], db.turn_attachments(&second).unwrap());
+    let limited = db
+        .turns_attachments(
+            &ids,
+            &AttachmentReadOptions {
+                inline_limit: Some(8),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(limited[&first][0], full[&first][0]);
+    assert_eq!(limited[&first][1].info, full[&first][1].info);
+    assert_eq!(limited[&first][0].info.size, 8);
+    assert_eq!(limited[&first][1].info.size, 9);
+    assert_eq!(limited[&first][1].base64, None);
+    assert!(
+        serde_json::to_value(&limited[&first][1])
+            .unwrap()
+            .get("base64")
+            .is_none()
+    );
+    let one = db
+        .turns_attachments(
+            &ids,
+            &AttachmentReadOptions {
+                attachment_id: Some(full[&second][0].info.id.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(one[&first].is_empty());
+    assert_eq!(one[&second], full[&second][..1]);
+    assert!(
+        db.turns_attachments(&[], &AttachmentReadOptions::default())
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn iteration_attachment_identity_uses_shared_fixture() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../contract/fixtures/attachment-reference.json"
+    ))
+    .unwrap();
+    let descriptor = &fixture["cases"][2]["descriptor"];
+    let id = descriptor["attachment_id"].as_str().unwrap();
+    let db = SqliteStore::memory().unwrap();
+    let sid = session(&db, "artifacts");
+    let tid = turn(&db, &sid, "render");
+    let artifact = NewAttachment {
+        id: Some(id.into()),
+        version: descriptor["version"].as_i64(),
+        media_type: descriptor["media_type"].as_str().unwrap().into(),
+        kind: Some(descriptor["kind"].as_str().unwrap().into()),
+        filename: Some(descriptor["filename"].as_str().unwrap().into()),
+        tool_call_id: Some(descriptor["tool_call_id"].as_str().unwrap().into()),
+        storage_uri: Some("memory://plot".into()),
+        size: descriptor["size"].as_i64(),
+        ..Default::default()
+    };
+    let iter = db
+        .iteration_append(&NewIteration {
+            turn_id: tid.clone(),
+            attachments: vec![artifact.clone()],
+            ..Default::default()
+        })
+        .unwrap();
+    let late = db
+        .append_iteration_attachment(
+            &iter,
+            &NewAttachment {
+                base64: Some("eA".into()),
+                storage_uri: None,
+                kind: None,
+                ..artifact
+            },
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(late.turn_id, tid);
+    assert_eq!(late.version, 2);
+    assert_eq!(late.position, 0);
+    let batch = db
+        .iterations_attachments(&[iter.clone(), "missing".into(), iter.clone()])
+        .unwrap();
+    let meta = db
+        .iterations_attachments_meta(std::slice::from_ref(&iter))
+        .unwrap();
+    let original = &batch[&iter][1];
+    assert_eq!(original.info.id, id);
+    assert_eq!(original.info.source, AttachmentSource::Tool);
+    let fields = serde_json::to_value(&original.info).unwrap();
+    for key in [
+        "tool_call_id",
+        "kind",
+        "media_type",
+        "filename",
+        "version",
+        "audience",
+        "size",
+    ] {
+        assert_eq!(fields[key], descriptor[key], "{key}");
+    }
+    assert_eq!(original.base64, Some(None));
+    assert!(!meta[&iter][1].has_bytes);
+    assert_eq!(
+        batch[&iter][0].base64.as_ref().unwrap().as_deref(),
+        Some("eA==")
+    );
+    assert!(meta[&iter][0].has_bytes);
+    assert_eq!(
+        db.attachment_bytes(&late.id).unwrap().as_deref(),
+        Some(b"x".as_slice())
+    );
+}

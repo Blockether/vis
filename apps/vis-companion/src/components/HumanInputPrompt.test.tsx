@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { HumanInputFieldRow, HumanInputSheet } from './HumanInputPrompt';
 import { HUMAN_INPUT_REQUESTS } from '../dev/humanInputVariants';
 import fixture from '../lib/human-input.fixture.json';
-import canonical from '../../../../packages/vis-contract/resources/vis-contract/fixtures/view.json';
+import canonical from '../../../../contract/fixtures/view.json';
 import {
   humanInputIsDecoration,
   humanInputRequestFromWire,
@@ -278,8 +278,8 @@ it('adds a second choice to a multiple select in an Ask', async () => {
 
 // FULL support, proved against the engine's own bytes
 //
-// `human-input.fixture.json` is `request->view` verbatim, and the Clojure suite
-// that re-derives it also pins that it holds ONE NODE OF EVERY KIND the engine
+// `human-input.fixture.json` is the gateway view of a request, verbatim, and the
+// gateway suite also pins that it holds ONE NODE OF EVERY KIND the engine
 // can send. Rendering that very request is therefore this app's proof of
 // complete human-input support: a node type nobody wired up is a hole in a
 // dialog that has already stopped somebody's run, and it fails here instead of

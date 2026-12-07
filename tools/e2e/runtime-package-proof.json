@@ -1,0 +1,10 @@
+{
+  "save": "proof_number = 60241\nprint(proof_number)",
+  "restore": "print(proof_number)",
+  "saved": "60241",
+  "service": "print(show('proof.txt'))",
+  "serviceOutput": "WORKSPACE-SERVICE-PROOF",
+  "input": "answer = vis.hitl.ask('Runtime proof name', {'type': 'plaintext', 'id': 'name', 'name': 'name', 'label': 'Name', 'is_required': True}, timeout=180)\nassert answer.is_submitted and answer.reason == 'submitted' and answer.request_id\nprint('Answer:', answer.values['name'])",
+  "wait": "from pathlib import Path\nPath(\"entered\").write_text(\"ready\")\nimport time\ntime.sleep(120)",
+  "settled": "print('settled-before-input')"
+}

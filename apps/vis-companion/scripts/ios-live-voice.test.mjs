@@ -26,7 +26,7 @@ describe('iOS live voice preparation', () => {
         mkdirSync(dirname(join(fixture, path)), { recursive: true });
         cpSync(join(root, path), join(fixture, path), { recursive: true });
       }
-      const schema = 'packages/vis-contract/resources/vis-contract/schema/gateway.json';
+      const schema = 'contract/schema/gateway.json';
       mkdirSync(dirname(join(temporary, schema)), { recursive: true });
       cpSync(resolve(root, '../..', schema), join(temporary, schema));
       writeFileSync(join(fixture, 'capacitor.config.json'), JSON.stringify({ appId: 'com.example.voice' }));

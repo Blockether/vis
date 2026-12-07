@@ -1,1 +1,0 @@
-{"surface_type":"sidebar","view":{"id":"diff-app","seq":1,"title":"Changes","nodes":[{"id":"diff","type":"diff","patch":"diff --git a/search.clj b/search.clj\n--- a/search.clj\n+++ b/search.clj\n@@ -1 +1 @@\n-(search title)\n+(search title {:archived true})\n"}]},"cols":44,"rows":24,"keys":[":down"]}

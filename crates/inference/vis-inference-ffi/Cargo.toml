@@ -1,0 +1,14 @@
+[package]
+name = "vis-inference-ffi"
+description = "Dynamic bindings for the native inference sidecars"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+libloading = "0.9"
+ort = { version = "=2.0.0-rc.12", default-features = false, features = ["load-dynamic", "api-24"] }
+
+[lints]
+workspace = true

@@ -31,10 +31,8 @@ function systemScheme(isDark: boolean) {
 
 // Theming used to be a GATEWAY call: every launch read `/v1/theme` off whichever
 // machine this device happened to be paired with, and six machines answered six
-// catalogs for data that never moves. Every palette is now generated from the
-// Clojure themes and SHIPPED as static CSS (the stylesheet itself is pinned by
-// `com.blockether.vis.dev.companion-themes-test`), so painting one is setting an
-// attribute — nothing is fetched, and no machine can repaint this device.
+// catalogs for data that never moves. Every palette is SHIPPED as static CSS,
+// so painting one is setting an attribute — nothing is fetched, and no machine can repaint this device.
 describe('the shipped theme catalog', () => {
 
   it('resolves a stored id, and falls back to the default for anything else', () => {

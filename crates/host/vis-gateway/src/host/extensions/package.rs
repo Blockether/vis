@@ -1,0 +1,1351 @@
+//! Install local, reviewed extension packages with the runtime's confined package tool.
+
+mod archive;
+mod center;
+#[cfg(test)]
+mod proof;
+mod remote;
+mod save;
+mod sync;
+
+use super::approval::{self, SOURCE_LIMIT, document, real_dir, tree_digest};
+use crate::{host::runtime::bundle_resources, server::Canonical};
+
+pub(in crate::host) mod session;
+#[cfg(windows)]
+use crate::compat::fs::{DirBuilderExt, symlink};
+use crate::{config::NativeConfigFiles, discovery};
+use serde_json::{Value, json};
+#[cfg(unix)]
+use std::os::unix::fs::{DirBuilderExt, symlink};
+use std::{
+    env, fs, io,
+    io::ErrorKind,
+    path::{Component, Path, PathBuf},
+    rc::Rc,
+    time::{Duration, Instant},
+};
+use vis_cli::{Arguments, Globals, Output};
+use vis_config::{Config, ConfigPaths, ConfigSources};
+use vis_core::ports::Random;
+use vis_guest::runtime::{
+    Role,
+    package::PackageOperation as Operation,
+    package_tool::{self, PreparedArtifact},
+};
+use vis_guest_native::{CommandPaths, Package, PackageOperation};
+#[cfg(unix)]
+use vis_jail_native::{Jail, Launcher, PackageTool};
+use vis_policy::{Egress, Policy, Rule};
+#[cfg(windows)]
+use vis_tools_native::{Jail, PackageTool, WorkerLauncher as Launcher};
+
+pub(super) fn sdk_response(result: Result<(u16, Value), vis_core::ApiError>) -> Value {
+    let (status, body) = result.unwrap_or_else(|error| (error.status, error.envelope()));
+    let content =
+        vis_codec::storage::base64_encode(vis_codec::wire::canonical_json_str(&body).as_bytes());
+    json!({"status":status,"headers":{"content-type":"application/json"},"content":content})
+}
+
+pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
+    if !matches!(
+        op,
+        "list"
+            | "install"
+            | "remove"
+            | "versions"
+            | "update"
+            | "rollback"
+            | "sync"
+            | "requests"
+            | "approve"
+    ) {
+        return Output::unimplemented();
+    }
+    let mut sync_output = None;
+    let mut run = || -> io::Result<String> {
+        if args.flag("project") && args.flag("global") {
+            return Err(bad("Choose --project or --global, not both"));
+        }
+        let user = globals
+            .user_home
+            .as_ref()
+            .map(PathBuf::from)
+            .or_else(|| env::var_os("HOME").map(PathBuf::from))
+            .ok_or_else(|| bad("Set HOME or --user-home."))?
+            .canonical()?;
+        let home = env::var_os("VIS_HOME")
+            .filter(|p| !p.is_empty())
+            .map(|p| expand(p.as_ref(), &user))
+            .unwrap_or_else(|| user.join(".vis"));
+        if matches!(op, "requests" | "approve") {
+            return super::loose_review::cli::command(&home, &user, op, args);
+        }
+        let cwd = env::current_dir()?.canonical()?;
+        let global = env::var_os("VIS_EXTENSIONS_DIR")
+            .filter(|p| !p.is_empty())
+            .map(|p| expand(p.as_ref(), &user))
+            .unwrap_or_else(|| home.join("extensions"));
+        let project = cwd.join(".vis/extensions");
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let config = cli_wait(
+            &rt,
+            Config::read(
+                Rc::new(NativeConfigFiles::default()),
+                ConfigPaths {
+                    home: text(&home)?.into(),
+                    root: Some(text(&cwd)?.into()),
+                },
+                ConfigSources::default(),
+            ),
+        )
+        .map_err(io::Error::other)?;
+        let id = globals
+            .runtime
+            .clone()
+            .map_or_else(|| config.runtime(), Ok)
+            .map_err(|_| bad("Set a valid runtime ID."))?;
+        let store = |root: &Path| root.join(".runtimes").join(&id);
+        let runtime = vis_guest_native::discover_installed(&home)?
+            .into_iter()
+            .find(|p| p.descriptor().id == id && p.descriptor().roles.contains(&Role::Extension));
+        let Some(runtime) = runtime else {
+            sync_output = Some(Output::user_error(format!(
+                "Runtime {id:?} is not available for extensions."
+            )));
+            return Ok(String::new());
+        };
+        let bundle = env::current_exe()?
+            .parent()
+            .ok_or_else(|| bad("Cannot find the gateway bundle."))?
+            .to_owned();
+        if !args.flag("trust") {
+            match op {
+                "install" => return Err(bad("Review the source and pass --trust to install.")),
+                "sync" if !args.flag("dry-run") => {
+                    return Err(bad("Review the declared sources and pass --trust to sync."));
+                }
+                "update" | "rollback" => {
+                    return Err(bad(
+                        "Review the source and pass --trust to change the installation.",
+                    ));
+                }
+                _ => (),
+            }
+        }
+        let catalog = home.join("extension-approvals");
+        if op == "sync" {
+            let resources = bundle_resources(&bundle)?;
+            sync_output = Some(sync::run(
+                InstallHost {
+                    home: &home,
+                    user: &user,
+                    resources: &resources,
+                    catalog: &catalog,
+                    runtime,
+                    artifact_limit: artifact_limit(&config.global_raw())?,
+                },
+                &cwd,
+                &global,
+                &rt,
+                &config,
+                args,
+            )?);
+            return Ok(String::new());
+        }
+        if op == "list" {
+            let mut out = String::new();
+            for (scope, root) in [("global", global), ("project", project)] {
+                for (name, version) in installed(&store(&root))? {
+                    use std::fmt::Write as _;
+                    let status = if disabled(&store(&root).join(&name)) {
+                        "  disabled"
+                    } else {
+                        ""
+                    };
+                    let _ = writeln!(out, "{scope}  {name}  {version}{status}");
+                }
+            }
+            if out.is_empty() {
+                out = format!("No packages installed for {id}.\n");
+            }
+            return Ok(out);
+        }
+        let store = store(if args.flag("project") {
+            &project
+        } else {
+            &global
+        });
+        let home = create_dir(&home)?;
+        if op == "remove" {
+            return remove(&store, &catalog, &id, args.value("name").unwrap_or(""));
+        }
+        let source_arg = args
+            .value("source")
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| bad("Give an extension source."))?;
+        let (revision, version) = (args.value("revision"), args.value("version"));
+        let subdirectory = args.value("subdirectory");
+        let mut repository = center::Repository::from_source(source_arg, subdirectory)?;
+        let mut change = None;
+        if matches!(op, "versions" | "update" | "rollback") {
+            let active = center::active(
+                &store,
+                source_arg,
+                repository.as_ref(),
+                subdirectory.is_some(),
+            )?;
+            if let Some(active) = &active {
+                let remote = active["repository_url"]
+                    .as_str()
+                    .ok_or_else(|| bad("Local sources do not have approved releases."))?;
+                repository =
+                    center::Repository::from_source(remote, active["subdirectory"].as_str())?;
+            } else if op != "versions" {
+                return Err(bad("No active installation matches this extension."));
+            }
+            let remote = repository
+                .as_ref()
+                .ok_or_else(|| bad("Use a GitHub owner/repository or Extension Center listing."))?;
+            let releases = cli_wait(
+                &rt,
+                remote.releases(&vis_providers_native::NativeHttp::from_env()?),
+            )?;
+            if op == "versions" {
+                return Ok(center::version_list(releases, active.as_ref()));
+            }
+            let active =
+                active.ok_or_else(|| bad("No active installation matches this extension."))?;
+            let Some(release) = center::change_release(op, version, &active, releases)? else {
+                let name = remote.slug();
+                let version = active["version"].as_str().unwrap_or_default();
+                return Ok(format!(
+                    "Selected {name}@{version} (github). No newer approved release. No files replaced.\n"
+                ));
+            };
+            change = Some((active, release));
+        }
+        if revision.is_some() && version.is_some() {
+            return Err(bad("Choose --revision or --version, not both."));
+        }
+        if revision.is_some_and(|s| !center::sha(s)) {
+            return Err(bad("Use a full lowercase Git commit SHA."));
+        }
+        let resources = bundle_resources(&bundle)?;
+        let runtime_home = InstallHost {
+            home: &home,
+            user: &user,
+            resources: &resources,
+            catalog: &catalog,
+            runtime,
+            artifact_limit: artifact_limit(&config.global_raw())?,
+        };
+        let digest = args.value("sha256");
+        if digest.is_some() && args.flag("save") {
+            return Err(bad("Save only a Git or local directory source."));
+        }
+        let saved = args
+            .flag("save")
+            .then(|| save::Save::prepare(&home, &cwd, args.flag("project")))
+            .transpose()?;
+        if digest.is_some()
+            && (op != "install" || revision.is_some() || version.is_some() || repository.is_some())
+        {
+            return Err(bad(
+                "Use --sha256 for an archive, without --revision or --version.",
+            ));
+        }
+        if let Some(repository) = repository {
+            let approved = if let Some((_, release)) = &change {
+                Some(release.clone())
+            } else if revision.is_none() {
+                Some(cli_wait(
+                    &rt,
+                    repository.review(&vis_providers_native::NativeHttp::from_env()?, version),
+                )?)
+            } else {
+                None
+            };
+            let revision = revision
+                .or_else(|| approved.as_ref().and_then(|row| row["revision"].as_str()))
+                .ok_or_else(|| bad("Set a valid Git commit SHA."))?;
+            runtime_home.checkout_install(
+                &store,
+                GitOrigin {
+                    repository: &repository,
+                    revision,
+                    approved: approved.as_ref(),
+                },
+                InstallOptions {
+                    expected: change.as_ref().map(|(active, _)| Expectation {
+                        name: active["name"].as_str().unwrap_or_default(),
+                        previous: active["version"].as_str(),
+                        release: None,
+                    }),
+                    save: saved.as_ref(),
+                    action: match op {
+                        "update" => Some("Selected"),
+                        "rollback" => Some("Restored"),
+                        _ => None,
+                    },
+                    ..InstallOptions::default()
+                },
+            )
+        } else {
+            if revision.is_some() || version.is_some() {
+                return Err(bad("Select a revision or version only for GitHub sources."));
+            }
+            if let Some(digest) = digest {
+                if !archive::hex(digest) {
+                    return Err(bad("Use a 64-digit lowercase SHA-256 archive digest."));
+                }
+                let archive = if source_arg.contains("://") {
+                    cli_wait(
+                        &rt,
+                        archive::Source::download(source_arg, subdirectory, digest),
+                    )?
+                } else {
+                    archive::Source::open(source_arg, subdirectory, &user, digest)?
+                };
+                return runtime_home.install_with(
+                    &store,
+                    &archive.root,
+                    InstallOptions {
+                        archive: Some(&archive),
+                        ..InstallOptions::default()
+                    },
+                );
+            }
+            runtime_home.install_with(
+                &store,
+                &source(args, &user)?,
+                InstallOptions {
+                    save: saved.as_ref(),
+                    ..InstallOptions::default()
+                },
+            )
+        }
+    };
+    match run() {
+        Ok(text) => sync_output.unwrap_or_else(|| Output::stdout(text)),
+        Err(error) => Output::user_error(error),
+    }
+}
+
+/// A field of a JSON map, null when it is missing, as `value[key]` reads it.
+fn field<'a>(value: &'a Value, key: &str) -> &'a Value {
+    value.get(key).unwrap_or(&Value::Null)
+}
+
+fn cli_wait<T>(rt: &tokio::runtime::Runtime, work: impl Future<Output = T>) -> T {
+    let mut result = None;
+    block_on(rt, Box::pin(async { result = Some(work.await) }));
+    #[expect(
+        clippy::expect_used,
+        reason = "block_on returns after the task sets the result"
+    )]
+    result.expect("the CLI task completed")
+}
+
+#[inline(never)]
+fn block_on(rt: &tokio::runtime::Runtime, work: vis_core::ports::LocalBoxFuture<'_, ()>) {
+    rt.block_on(work);
+}
+
+#[cold]
+fn bad(message: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, message)
+}
+fn text(path: &Path) -> io::Result<&str> {
+    path.to_str().ok_or_else(|| bad("Use a UTF-8 path."))
+}
+
+fn expand(input: &Path, home: &Path) -> PathBuf {
+    input
+        .strip_prefix("~")
+        .map_or_else(|_| input.to_owned(), |tail| home.join(tail))
+}
+
+fn name_ok(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 100
+        && name.split('-').all(|word| {
+            !word.is_empty()
+                && word
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        })
+}
+
+fn number(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 9
+        && (value == "0" || !value.starts_with('0'))
+        && value.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn version_ok(version: &str) -> bool {
+    let mut parts = version.split('.');
+    if !parts.next().is_some_and(number) || !parts.next().is_some_and(number) {
+        return false;
+    }
+    let Some(patch) = parts.next() else {
+        return false;
+    };
+    let (n, suffix) = patch.split_at(patch.bytes().take_while(u8::is_ascii_digit).count());
+    parts.next().is_none()
+        && number(n)
+        && (suffix.is_empty()
+            || ["a", "b", "rc"]
+                .into_iter()
+                .any(|tag| suffix.strip_prefix(tag).is_some_and(number)))
+}
+
+// Create a missing directory without following directory links in the store.
+fn create_dir(path: &Path) -> io::Result<PathBuf> {
+    let path = std::path::absolute(path)?;
+    if !path.exists() {
+        let parent = path.parent().ok_or_else(|| bad("Use a store directory."))?;
+        create_dir(parent)?;
+        match fs::DirBuilder::new().mode(0o700).create(&path) {
+            Ok(()) => (),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (),
+            Err(e) => return Err(e),
+        }
+    }
+    real_dir(&path)?;
+    Ok(path)
+}
+
+fn source(args: &Arguments, user: &Path) -> io::Result<PathBuf> {
+    local_source(
+        args.value("source").unwrap_or_default(),
+        args.value("subdirectory"),
+        user,
+    )
+}
+
+fn local_source(input: &str, subdirectory: Option<&str>, user: &Path) -> io::Result<PathBuf> {
+    let raw = expand(Path::new(input), user);
+    if raw.as_os_str().is_empty() || !raw.exists() {
+        return Err(bad(
+            "Use a local source directory or its vis-extension.json file.",
+        ));
+    }
+    let raw = raw.canonical()?;
+    let root = if raw.is_file() && raw.file_name().is_some_and(|p| p == "vis-extension.json") {
+        raw.parent().unwrap_or(&raw)
+    } else {
+        &raw
+    };
+    let root =
+        subdirectory.map_or_else(|| Ok(root.to_owned()), |path| confined(root, path, &[]))?;
+    real_dir(&root)?;
+    Ok(root)
+}
+
+fn pointer(container: &Path, name: &str) -> io::Result<Option<String>> {
+    let path = container.join(name);
+    let path = match path.read_link() {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        other => other?,
+    };
+    Ok(Some(
+        path.to_str()
+            .filter(|s| version_ok(s))
+            .ok_or_else(|| bad("An unmanaged package pointer exists. No files replaced."))?
+            .into(),
+    ))
+}
+
+fn installed(store: &Path) -> io::Result<Vec<(String, String)>> {
+    if !store.exists() {
+        return Ok(Vec::new());
+    }
+    real_dir(store)?;
+    let mut rows = Vec::new();
+    for entry in store.read_dir()? {
+        let entry = entry?;
+        let path = entry.path();
+        let Some(name) = entry.file_name().into_string().ok().filter(|s| name_ok(s)) else {
+            continue;
+        };
+        if real_dir(&path).is_err() {
+            continue;
+        }
+        if let Ok(Some(version)) = pointer(&path, "current")
+            && snapshot_data(&path, &name, &version).is_ok()
+        {
+            rows.push((name, version));
+        }
+    }
+    rows.sort_unstable();
+    Ok(rows)
+}
+
+fn snapshot_data(container: &Path, name: &str, version: &str) -> io::Result<Value> {
+    let snapshot = container.join(version);
+    real_dir(&snapshot)?;
+    let data = document(&snapshot.join("receipt.json"), 128 * 1024)?;
+    if data["name"] != name || data["version"] != version {
+        return Err(bad("The package has no install receipt."));
+    }
+    Ok(data)
+}
+
+fn remove(store: &Path, catalog: &Path, id: &str, name: &str) -> io::Result<String> {
+    let missing = || bad("No active installation matches this extension.");
+    if !name_ok(name) {
+        return Err(bad("Use the installed extension name."));
+    }
+    real_dir(store).map_err(|_| missing())?;
+    let _lock = claim(store)?;
+    let container = store.join(name);
+    real_dir(&container).map_err(|_| missing())?;
+    recover(&container, catalog, id)?;
+    let version = pointer(&container, "current")?.ok_or_else(missing)?;
+    let data = snapshot_data(&container, name, &version)?;
+    unlink_current(&container, catalog, id, &version)?;
+    let mode = if data["repository_url"].is_string() {
+        "github"
+    } else if data["archive_sha256"].is_string() {
+        "archive"
+    } else {
+        "source"
+    };
+    Ok(format!(
+        "Removed {name}@{version} ({mode}). The active link was removed. Its source is unchanged.\n"
+    ))
+}
+
+// The store lock and expected active version are checked by the caller.
+fn unlink_current(container: &Path, catalog: &Path, id: &str, version: &str) -> io::Result<()> {
+    let txn = journal(container, Some(version), None, None, false, "", "")?;
+    fs::remove_file(container.join("current"))?;
+    finish(container, &txn, catalog, id, Some(version), None)
+}
+
+fn disabled(container: &Path) -> bool {
+    // Fail closed on any marker, including one the host cannot read.
+    !container
+        .join(".disabled")
+        .symlink_metadata()
+        .is_err_and(|e| e.kind() == ErrorKind::NotFound)
+}
+
+fn claim(store: &Path) -> io::Result<fs::File> {
+    let path = store.join(".vis-claims.lock");
+    if path.symlink_metadata().is_ok_and(|m| !m.is_file()) {
+        return Err(bad("The store lock must be a regular file."));
+    }
+    discovery::lock(&path)
+}
+
+fn journal(
+    container: &Path,
+    previous: Option<&str>,
+    next: Option<&str>,
+    owner: Option<&str>,
+    created: bool,
+    runtime_version: &str,
+    runtime_digest: &str,
+) -> io::Result<PathBuf> {
+    let txn = container.join(".transaction");
+    fs::DirBuilder::new().mode(0o700).create(&txn)?;
+    write(
+        &txn.join("journal.json"),
+        &json!({"previous":previous,"next":next,"owner":owner,
+        "created":created,"runtime-version":runtime_version,"runtime-digest":runtime_digest}),
+    )?;
+    Ok(txn)
+}
+
+fn write(path: &Path, data: &Value) -> io::Result<()> {
+    discovery::write_atomic(path, &serde_json::to_vec(data).map_err(io::Error::other)?)
+}
+
+fn finish(
+    container: &Path,
+    txn: &Path,
+    catalog: &Path,
+    id: &str,
+    previous: Option<&str>,
+    owner: Option<&str>,
+) -> io::Result<()> {
+    if pointer(container, ".sync-current")?.as_deref() != owner {
+        point(container, txn, ".sync-current", owner)?;
+    }
+    if let Some(previous) = previous {
+        approval::retire(catalog, id, &container.join(previous))?;
+    }
+    fs::remove_dir_all(txn)
+}
+
+fn point(container: &Path, txn: &Path, name: &str, target: Option<&str>) -> io::Result<()> {
+    let existing = pointer(container, name)?;
+    let path = container.join(name);
+    if let Some(target) = target {
+        let stage = txn.join(name);
+        unlink(&stage)?;
+        symlink(target, &stage)?;
+        fs::rename(stage, path)?;
+    } else if existing.is_some() {
+        fs::remove_file(path)?;
+    }
+    Ok(())
+}
+
+fn unlink(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
+fn recover(container: &Path, catalog: &Path, id: &str) -> io::Result<()> {
+    let txn = container.join(".transaction");
+    if txn
+        .symlink_metadata()
+        .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+    {
+        return Ok(());
+    }
+    real_dir(&txn)?;
+    let row = match document(&txn.join("journal.json"), 4096) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return fs::remove_dir_all(&txn),
+        result => result?,
+    };
+    let version = |key| -> io::Result<Option<&str>> {
+        match row.get(key) {
+            Some(Value::Null) => Ok(None),
+            Some(Value::String(s)) if version_ok(s) => Ok(Some(s)),
+            _ => Err(bad("The package transaction contains an invalid version.")),
+        }
+    };
+    let (previous, next, owner) = (version("previous")?, version("next")?, version("owner")?);
+    let current = pointer(container, "current")?;
+    if current.as_deref() == next {
+        finish(
+            container,
+            &txn,
+            catalog,
+            id,
+            previous.filter(|p| Some(*p) != next),
+            owner,
+        )
+    } else if current.as_deref() == previous {
+        if let Some(next) = next {
+            let snapshot = container.join(next);
+            let identity = approval::identity(
+                &snapshot,
+                id,
+                row["runtime-version"]
+                    .as_str()
+                    .ok_or_else(|| bad("Invalid transaction runtime."))?,
+                row["runtime-digest"]
+                    .as_str()
+                    .ok_or_else(|| bad("Invalid transaction runtime digest."))?,
+            )?;
+            if catalog.exists() {
+                real_dir(catalog)?;
+                unlink(&approval::receipt_path(catalog, &identity))?;
+            }
+            if row["created"] == true && snapshot.exists() {
+                fs::remove_dir_all(snapshot)?;
+            }
+        }
+        fs::remove_dir_all(txn)
+    } else {
+        Err(bad(
+            "The active package changed during a transaction. No files replaced.",
+        ))
+    }
+}
+
+fn declared_entry<'a>(
+    root: &Path,
+    declaration: &'a Value,
+    id: &str,
+) -> io::Result<(&'a str, &'a str)> {
+    let implementation = declaration["implementations"]
+        .get(id)
+        .and_then(Value::as_str)
+        .ok_or_else(|| io::Error::other(format!("The package has no {id} implementation.")))?;
+    let entry = implementation.split('#').next().unwrap_or_default();
+    if !confined(root, entry, SOURCE_PRIVATE).is_ok_and(|path| path.is_file()) {
+        return Err(io::Error::new(
+            ErrorKind::InvalidInput,
+            format!("The package has no {id} entry at {entry}."),
+        ));
+    }
+    Ok((implementation, entry))
+}
+
+fn confined(root: &Path, entry: &str, reserved: &[&str]) -> io::Result<PathBuf> {
+    let fail = || bad("Use a relative path inside the package, without links or reserved names.");
+    if entry.is_empty()
+        || entry.len() > 1024
+        || entry.contains(['\\', ':'])
+        || entry.chars().any(char::is_control)
+    {
+        return Err(fail());
+    }
+    let mut parts = Path::new(entry).components();
+    let Some(Component::Normal(first)) = parts.next() else {
+        return Err(fail());
+    };
+    if reserved.iter().any(|r| first.eq_ignore_ascii_case(r)) {
+        return Err(fail());
+    }
+    let mut path = root.join(first);
+    for part in parts {
+        let Component::Normal(part) = part else {
+            return Err(fail());
+        };
+        path.push(part);
+    }
+    let meta = path.symlink_metadata()?;
+    if !(meta.is_dir() || meta.is_file()) || path.canonical()? != path {
+        return Err(fail());
+    }
+    Ok(path)
+}
+
+const PRIVATE: &[&str] = &[".git", "receipt.json", "prepared.json"];
+const SOURCE_PRIVATE: &[&str] = &[
+    ".git",
+    "receipt.json",
+    "prepared.json",
+    "classpath.json",
+    "deps",
+];
+
+struct CopyBudget {
+    limits: (usize, u64),
+    artifact: PreparedArtifact,
+}
+
+impl CopyBudget {
+    fn new(limits: (usize, u64)) -> Self {
+        Self {
+            limits,
+            artifact: PreparedArtifact::default(),
+        }
+    }
+
+    fn entry(&mut self) -> io::Result<()> {
+        self.artifact.entries += 1;
+        if self.artifact.entries as usize > self.limits.0 {
+            return Err(bad("The package exceeds its entry limit."));
+        }
+        Ok(())
+    }
+
+    fn file(&mut self, size: u64) -> io::Result<()> {
+        self.artifact.bytes = self.artifact.bytes.saturating_add(size);
+        if self.artifact.bytes > self.limits.1 {
+            return Err(bad("The package exceeds its byte limit."));
+        }
+        self.artifact.largest_file_bytes = self.artifact.largest_file_bytes.max(size);
+        Ok(())
+    }
+}
+
+fn artifact_limit(global: &Value) -> io::Result<(usize, u64)> {
+    let limits = &global["extension_artifact_limits"];
+    if !(limits.is_null() || limits.is_object()) {
+        return Err(bad("Set global extension artifact limits in a map."));
+    }
+    let value = |key: &str, max: u64| match limits.get(key) {
+        None => Ok(max),
+        Some(value) => value
+            .as_u64()
+            .filter(|n| *n <= max)
+            .ok_or_else(|| bad("Set a valid global extension artifact limit.")),
+    };
+    let (entries, bytes) = approval::ARTIFACT_LIMIT;
+    Ok((
+        value("max_entries", entries as u64)? as usize,
+        value("max_bytes", bytes)?,
+    ))
+}
+
+fn dropped_files(
+    mut artifact: PreparedArtifact,
+    names: Option<Vec<String>>,
+) -> io::Result<PreparedArtifact> {
+    let names = names.unwrap_or_default();
+    let unique: std::collections::BTreeSet<_> = names.iter().collect();
+    if unique.len() != names.len()
+        || names.iter().any(|name| name.is_empty())
+        || serde_json::to_vec(&names)?.len() > 64 * 1024
+    {
+        return Err(bad("Use a bounded list of distinct dropped-file names."));
+    }
+    artifact.dropped_files = names;
+    Ok(artifact)
+}
+
+fn copy_path(path: &Path, dest: &Path, budget: &mut CopyBudget) -> io::Result<()> {
+    let fail = || bad("The package files changed during the copy.");
+    budget.entry()?;
+    let meta = path.symlink_metadata()?;
+    if path.canonical()? != path || dest.starts_with(path) {
+        return Err(fail());
+    }
+    if meta.is_dir() {
+        create_dir(dest)?;
+        for entry in path.read_dir()? {
+            let entry = entry?;
+            copy_path(&entry.path(), &dest.join(entry.file_name()), budget)?;
+        }
+    } else if meta.is_file() {
+        budget.file(meta.len())?;
+        approval::copy_regular(path, dest, &meta)?;
+    } else {
+        return Err(fail());
+    }
+    Ok(())
+}
+
+fn copy_paths(
+    root: &Path,
+    dest: &Path,
+    mut paths: Vec<PathBuf>,
+    limits: (usize, u64),
+) -> io::Result<PreparedArtifact> {
+    paths.sort_unstable();
+    let mut parents: Vec<PathBuf> = Vec::new();
+    let mut implicit = std::collections::BTreeSet::new();
+    let mut budget = CopyBudget::new(limits);
+    for path in paths {
+        if parents.iter().any(|parent| path.starts_with(parent)) {
+            continue;
+        }
+        let relative = path.strip_prefix(root).map_err(io::Error::other)?;
+        let parent = relative
+            .parent()
+            .ok_or_else(|| bad("Use an artifact under its root."))?;
+        for directory in parent.ancestors().take_while(|d| !d.as_os_str().is_empty()) {
+            if implicit.insert(directory.to_owned()) {
+                budget.entry()?;
+            }
+        }
+        create_dir(&dest.join(parent))?;
+        copy_path(&path, &dest.join(relative), &mut budget)?;
+        parents.push(path);
+    }
+    Ok(budget.artifact)
+}
+
+struct Scratch(PathBuf);
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+struct InstallHost<'a> {
+    home: &'a Path,
+    user: &'a Path,
+    #[cfg_attr(windows, allow(dead_code))]
+    resources: &'a Path,
+    catalog: &'a Path,
+    runtime: Package,
+    artifact_limit: (usize, u64),
+}
+
+struct GitOrigin<'a> {
+    repository: &'a center::Repository,
+    revision: &'a str,
+    approved: Option<&'a Value>,
+}
+
+struct Expectation<'a> {
+    name: &'a str,
+    previous: Option<&'a str>,
+    release: Option<&'a str>,
+}
+
+#[derive(Default)]
+struct InstallOptions<'a> {
+    git: Option<GitOrigin<'a>>,
+    archive: Option<&'a archive::Source<'a>>,
+    expected: Option<Expectation<'a>>,
+    managed: bool,
+    save: Option<&'a save::Save>,
+    action: Option<&'static str>,
+}
+
+impl InstallHost<'_> {
+    fn checkout_install<'a>(
+        &self,
+        store: &Path,
+        origin: GitOrigin<'a>,
+        mut options: InstallOptions<'a>,
+    ) -> io::Result<String> {
+        let (_checkout, source) = origin.repository.checkout(origin.revision)?;
+        options.git = Some(origin);
+        self.install_with(store, &source, options)
+    }
+
+    fn install_with(
+        &self,
+        store: &Path,
+        source: &Path,
+        options: InstallOptions<'_>,
+    ) -> io::Result<String> {
+        let InstallOptions {
+            git,
+            archive,
+            expected,
+            managed,
+            save,
+            action,
+        } = options;
+        let action = action.unwrap_or("Installed");
+        let managed = managed || save.is_some();
+        let runtime = &self.runtime;
+        let descriptor = runtime.descriptor();
+        let id = &descriptor.id;
+        let version_runtime = &descriptor.version;
+        let runtime_digest = runtime.review(&self.home.join("runtimes"))?;
+        let declaration = document(&source.join("vis-extension.json"), 128 * 1024)?;
+        let name = declaration["name"]
+            .as_str()
+            .filter(|s| name_ok(s))
+            .ok_or_else(|| bad("Use a valid extension package name."))?;
+        let version = declaration["version"]
+            .as_str()
+            .filter(|s| version_ok(s))
+            .ok_or_else(|| bad("Use a release version in vis-extension.json."))?;
+        if let Some(approved) = git.as_ref().and_then(|g| g.approved)
+            && (approved["name"] != name || approved["version"] != version)
+        {
+            return Err(bad(
+                "The package contract does not match the reviewed release.",
+            ));
+        }
+        if declaration.get("runtime").is_some()
+            || !matches!(declaration["contract_version"].as_u64(), Some(1 | 2))
+            || !declaration["tools"].is_array()
+            || !declaration["description"].is_string()
+            || !declaration["category"].is_string()
+        {
+            return Err(bad("Use a publication declaration in vis-extension.json."));
+        }
+        let (implementation, entry) = declared_entry(source, &declaration, id)?;
+        if expected.as_ref().is_some_and(|active| {
+            active.name != name || active.release.is_some_and(|release| release != version)
+        }) {
+            return Err(bad(
+                "The package contract does not match the installed or configured name.",
+            ));
+        }
+        let store = create_dir(store)?;
+        let _lock = claim(&store)?;
+        let container = create_dir(&store.join(name))?;
+        recover(&container, self.catalog, id)?;
+        let previous = pointer(&container, "current")?;
+        if let Some(expected) = &expected
+            && previous.as_deref() != expected.previous
+        {
+            return Err(bad("The installation changed. Run the command again."));
+        }
+        let owner = pointer(&container, ".sync-current")?;
+        let mode = if git.is_some() {
+            "github"
+        } else if archive.is_some() {
+            "archive"
+        } else {
+            "source"
+        };
+        let mut payload = json!({"name":name,"version":version,
+            "source":if git.is_none() { Some(archive.map_or(text(source)?, |a| a.location.as_str())) } else { None },
+            "repository_url":git.as_ref().map(|g| &g.repository.url),
+            "revision":git.as_ref().map(|g| g.revision),
+            "subdirectory":git.as_ref().map_or("", |g| &g.repository.folder)});
+        if let Some(archive) = archive {
+            payload["archive_sha256"] = json!(archive.digest);
+            payload["subdirectory"] = json!(archive.folder);
+        }
+        let save_source = || {
+            if let Some(save) = save {
+                let mut row = if let Some(git) = &git {
+                    json!({"source":git.repository.url,"revision":git.revision})
+                } else {
+                    json!({"source":text(source)?})
+                };
+                if let Some(git) = &git
+                    && !git.repository.folder.is_empty()
+                {
+                    row["subdirectory"] = json!(git.repository.folder);
+                }
+                save.commit(self.user, name, row)?;
+            }
+            Ok::<_, io::Error>(())
+        };
+        if let Some(previous) = previous.as_deref() {
+            let before = snapshot_data(&container, name, previous)?;
+            if ["repository_url", "subdirectory", "source"]
+                .iter()
+                .any(|key| field(&before, key) != field(&payload, key))
+            {
+                return Err(bad(
+                    "This name already has a different active source. Remove its link first.",
+                ));
+            }
+            if managed
+                && owner.as_deref() != Some(previous)
+                && ["version", "revision", "archive_sha256"]
+                    .iter()
+                    .any(|key| field(&before, key) != field(&payload, key))
+            {
+                return Err(bad(
+                    "This active package is not owned by sync or does not match the declared source.",
+                ));
+            }
+            if previous == version
+                && ["revision", "archive_sha256"]
+                    .iter()
+                    .any(|key| field(&before, key) != field(&payload, key))
+            {
+                return Err(bad(
+                    "An installed name and version cannot change its source or revision.",
+                ));
+            }
+        }
+        let snapshot = container.join(version);
+        let identity = approval::identity(&snapshot, id, version_runtime, &runtime_digest)?;
+        let executables = approval::review_executables(&declaration)?;
+        session::grants::rows(&declaration)?;
+        let next_owner = if managed || owner.is_some() && owner == previous {
+            Some(version)
+        } else {
+            owner.as_deref()
+        };
+        if previous.as_deref() == Some(version)
+            && let Ok(mut receipt) = approval::verify(self.catalog, &identity, &snapshot)
+        {
+            if document(&snapshot.join("vis-extension.json"), 128 * 1024)? != declaration {
+                return Err(bad(
+                    "An installed name and version cannot change its declaration.",
+                ));
+            }
+            receipt["executables"] = json!(executables);
+            approval::verify_executables(&declaration, &receipt)?;
+            save_source()?;
+            write(&approval::receipt_path(self.catalog, &identity), &receipt)?;
+            if owner.as_deref() != next_owner {
+                let txn = journal(
+                    &container,
+                    Some(version),
+                    Some(version),
+                    next_owner,
+                    false,
+                    version_runtime,
+                    &runtime_digest,
+                )?;
+                finish(&container, &txn, self.catalog, id, None, next_owner)?;
+            }
+            return installed_message(
+                action,
+                name,
+                version,
+                mode,
+                git.as_ref(),
+                &executables,
+                None,
+            );
+        }
+        let existing = snapshot.symlink_metadata().is_ok();
+        if existing {
+            let frozen = snapshot_data(&container, name, version)?;
+            if frozen != payload
+                || document(&snapshot.join("vis-extension.json"), 128 * 1024)? != declaration
+            {
+                return Err(bad(
+                    "An installed name and version cannot change its source or revision.",
+                ));
+            }
+        }
+        if source.starts_with(self.home)
+            || self.home.starts_with(source)
+            || store.starts_with(source)
+            || self.user == source
+        {
+            return Err(bad(
+                "Use a source directory separate from the gateway state and install store.",
+            ));
+        }
+        let catalog = create_dir(self.catalog)?;
+        let temp = env::temp_dir().canonical()?;
+        let number = crate::server::NativeRandom
+            .uuid()
+            .ok_or_else(|| bad("Cannot generate a package directory ID."))?;
+        let scratch = temp.join(format!("vis-extension-{number}"));
+        fs::DirBuilder::new().mode(0o700).create(&scratch)?;
+        let scratch = Scratch(scratch);
+        #[cfg(unix)]
+        let jail = Jail::load(self.resources, &scratch.0)?;
+        #[cfg(unix)]
+        let launcher = Launcher::new(
+            jail,
+            |_: &vis_guest_native::LaunchPurpose| Err(bad("Use the package tool profile.")),
+            self.user.to_owned(),
+            scratch.0.clone(),
+        );
+        #[cfg(windows)]
+        let launcher = Jail::load(self.resources, &scratch.0)?;
+        let run = |op, request: Value, read: &Path, writes: Vec<PathBuf>| {
+            let environment = runtime.environment(&scratch.0, &scratch.0, |_| None);
+            let mut policy = Policy {
+                enabled: true,
+                read_only: vec![read.to_owned()],
+                read_write: writes,
+                ..Policy::default()
+            };
+            policy
+                .deny_write
+                .push(Rule::literal(read.to_owned()).map_err(io::Error::other)?);
+            let profile = policy
+                .profile(&[], None, Egress::Off)
+                .ok_or_else(|| bad("The OS jail is required."))?;
+            let tool = PackageTool {
+                package: runtime,
+                operation: op,
+                paths: CommandPaths {
+                    scratch_dir: Some(&scratch.0),
+                    package_dir: Some(read),
+                    ..CommandPaths::default()
+                },
+                request: request
+                    .as_object()
+                    .ok_or_else(|| bad("Invalid package request."))?,
+                profile,
+                environment: &environment,
+                deadline: Instant::now() + Duration::from_secs(60),
+                output_limit: 1024 * 1024,
+            };
+            #[cfg(unix)]
+            return launcher.run_package_tool(tool);
+            #[cfg(windows)]
+            vis_tools_native::run_package_tool(&launcher, tool)
+        };
+        if runtime.operation_unavailable(Operation::Tool) {
+            return Err(bad("The runtime package tool is not available."));
+        }
+        let inspected: package_tool::InspectResult = serde_json::from_value(run(
+            PackageOperation::Inspect,
+            json!({"root":text(source)?,"declaration":declaration,"implementation":implementation}),
+            source,
+            vec![],
+        )?)?;
+        if !inspected.problems.is_empty() {
+            return Err(bad("The runtime found problems with the package."));
+        }
+        let files: package_tool::FilesResult = serde_json::from_value(run(
+            PackageOperation::Files,
+            json!({"root":text(source)?,"implementation":implementation}),
+            source,
+            vec![],
+        )?)?;
+        let mut paths = files
+            .paths
+            .iter()
+            .map(|p| confined(source, p, SOURCE_PRIVATE))
+            .collect::<io::Result<Vec<_>>>()?;
+        if let Some(skills) = declaration.get("skills") {
+            for row in skills
+                .as_array()
+                .ok_or_else(|| bad("Invalid package skills."))?
+            {
+                let skill = row
+                    .as_str()
+                    .or_else(|| row["path"].as_str())
+                    .ok_or_else(|| bad("Use a skill path."))?;
+                let path = confined(source, skill, SOURCE_PRIVATE)?;
+                if path == source.join(entry).parent().unwrap_or(source)
+                    || !confined(&path, "SKILL.md", &[])?.is_file()
+                {
+                    return Err(bad(
+                        "Put shared skills in a separate directory with a regular SKILL.md file.",
+                    ));
+                }
+                paths.push(path);
+            }
+        }
+        let txn = journal(
+            &container,
+            previous.as_deref(),
+            Some(version),
+            next_owner,
+            !existing,
+            version_runtime,
+            &runtime_digest,
+        )?;
+        let prepared = (|| {
+            let stage = create_dir(&txn.join("snapshot"))?;
+            paths.push(source.join("vis-extension.json"));
+            copy_paths(source, &stage, paths, SOURCE_LIMIT)?;
+            if document(&stage.join("vis-extension.json"), 128 * 1024)? != declaration
+                || !confined(&stage, entry, SOURCE_PRIVATE)?.is_file()
+            {
+                return Err(bad(
+                    "The declaration or implementation changed during install.",
+                ));
+            }
+            write(&stage.join("receipt.json"), &payload)?;
+            let reviewed_digest = tree_digest(&stage)?;
+            let frozen = existing
+                .then(|| approval::retired_row(&catalog, &identity, &snapshot).ok())
+                .flatten()
+                .filter(|row| row["reviewed_digest"] == reviewed_digest);
+            let (digest, artifact) = if let Some(row) = frozen {
+                let digest = row["snapshot_digest"]
+                    .as_str()
+                    .ok_or_else(|| bad("Invalid preparation receipt."))?
+                    .to_owned();
+                let artifact = serde_json::from_value(row["prepared_artifact"].clone())?;
+                (digest, artifact)
+            } else {
+                let prepared_root = if existing {
+                    stage
+                } else {
+                    fs::rename(stage, &snapshot)?;
+                    snapshot.clone()
+                };
+                let out = create_dir(&scratch.0.join("out"))?;
+                let cache = create_dir(&scratch.0.join("cache"))?;
+                let reply: package_tool::PrepareResult = serde_json::from_value(run(
+                    PackageOperation::Prepare,
+                    json!({"snapshot":text(&prepared_root)?,"out_dir":text(&out)?,"cache_dir":text(&cache)?,"implementation":implementation}),
+                    &prepared_root,
+                    vec![out.clone(), cache],
+                )?)?;
+                if tree_digest(&prepared_root)? != reviewed_digest {
+                    return Err(bad("The staged source changed during preparation."));
+                }
+                if reply.artifacts.len() > 4096 {
+                    return Err(bad("The package declared too many artifact paths."));
+                }
+                let artifacts = reply
+                    .artifacts
+                    .iter()
+                    .map(|p| confined(&out, p, PRIVATE))
+                    .collect::<io::Result<Vec<_>>>()?;
+                let prepared = Value::Object(reply.prepared);
+                if serde_json::to_vec(&prepared)?.len() > 64 * 1024 {
+                    return Err(bad("The prepared package data exceeds 64 KiB."));
+                }
+                let artifact = dropped_files(
+                    copy_paths(&out, &prepared_root, artifacts, self.artifact_limit)?,
+                    reply.dropped_files,
+                )?;
+                let artifact = (artifact.entries > 0 || !artifact.dropped_files.is_empty())
+                    .then_some(artifact);
+                write(&prepared_root.join("prepared.json"), &prepared)?;
+                let digest = tree_digest(&prepared_root)?;
+                if existing && tree_digest(&snapshot)? != digest {
+                    return Err(bad(
+                        "The installed snapshot differs from the reviewed package. Install an approved new version.",
+                    ));
+                }
+                (digest, artifact)
+            };
+            runtime.verify(&self.home.join("runtimes"), &runtime_digest)?;
+            let approved_by = self
+                .user
+                .file_name()
+                .and_then(|p| p.to_str())
+                .unwrap_or("local-user");
+            let mut receipt = identity;
+            for (key, value) in json!({"trust":true,"bind_grants":"reviewed_code","approved_by":approved_by,
+                "revision":payload["revision"],"reviewed_digest":reviewed_digest,"snapshot_digest":digest,
+                "grants":declaration["grants"].as_array().cloned().unwrap_or_default(), "executables":executables})
+                .as_object().into_iter().flatten() {
+                if let Some(fields) = receipt.as_object_mut() {
+                    fields.insert(key.clone(), value.clone());
+                }
+            }
+            if let Some(artifact) = &artifact {
+                receipt["prepared_artifact"] = serde_json::to_value(artifact)?;
+            }
+            approval::verify_executables(&declaration, &receipt)?;
+            write(
+                &approval::receipt_path(&catalog, &receipt_identity(&receipt)),
+                &receipt,
+            )?;
+            save_source()?;
+            point(&container, &txn, "current", Some(version))?;
+            Ok(artifact)
+        })();
+        let artifact = match prepared {
+            Ok(artifact) => artifact,
+            Err(err) => {
+                if previous.as_deref() == Some(version) {
+                    fs::remove_dir_all(&txn)?;
+                } else {
+                    recover(&container, &catalog, id)?;
+                }
+                return Err(err);
+            }
+        };
+        finish(
+            &container,
+            &txn,
+            &catalog,
+            id,
+            previous.as_deref().filter(|v| *v != version),
+            next_owner,
+        )?;
+        installed_message(
+            action,
+            name,
+            version,
+            mode,
+            git.as_ref(),
+            &executables,
+            artifact,
+        )
+    }
+}
+
+fn receipt_identity(receipt: &Value) -> Value {
+    json!({"path":receipt["path"],"runtime_id":receipt["runtime_id"],
+        "runtime_version":receipt["runtime_version"],"runtime_digest":receipt["runtime_digest"]})
+}
+
+fn installed_message(
+    action: &str,
+    name: &str,
+    version: &str,
+    mode: &str,
+    git: Option<&GitOrigin<'_>>,
+    executables: &[Value],
+    artifact: Option<PreparedArtifact>,
+) -> io::Result<String> {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    if let Some(artifact) = artifact {
+        let _ = writeln!(
+            out,
+            "Approved prepared artifact: {} bytes, {} entries, largest file {} bytes.",
+            artifact.bytes, artifact.entries, artifact.largest_file_bytes
+        );
+    }
+    let name = git.map_or(name, |g| g.repository.slug());
+    let _ = writeln!(
+        out,
+        "{action} {name}@{version} ({mode}). Start Vis or reload to load the extension."
+    );
+    for executable in executables {
+        out.push_str(&format!(
+            "Approved host executable: {}\n",
+            serde_json::to_string(executable)?
+        ));
+    }
+    Ok(out)
+}

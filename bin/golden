@@ -1,0 +1,58 @@
+#!/bin/sh
+# Build the native test tool and run it without an installer or a live Vis home.
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$ROOT"
+export PATH="$HOME/.cargo/bin:$PATH"
+export CARGO_TARGET_DIR="$ROOT/target"
+export PYTHONDONTWRITEBYTECODE=1
+if [ "${1:-}" = coverage ]; then
+    shift
+    exec python3 tools/golden/coverage_inventory.py "$@"
+fi
+if [ "${1:-}" = stage-models ]; then
+    shift
+    exec python3 tools/golden/local_assets.py "$@"
+fi
+if [ "${1:-}" = stage-docs ]; then
+    # Render the manual into target/manual/<manual ID>. Add the staged runtime pages when they exist.
+    shift
+    id=$(bin/manual-id)
+    out="target/manual/$id"
+    packages=$(python3 -c 'import sys; sys.path.insert(0, "tools/golden"); from stage import staged_packages; print(staged_packages() or "")')
+    if [ -n "$packages" ]; then
+        set -- --packages "$packages" "$@"
+    else
+        echo "golden stage-docs: no staged runtime packages; run bin/golden stage for runtime pages" >&2
+    fi
+    rm -rf "$out.part"
+    cargo run -q -j"${VIS_BUILD_JOBS:-2}" -p xtask -- manual "$out.part" --source "$id" "$@"
+    rm -rf "$out"
+    mv "$out.part" "$out"
+    echo "$out"
+    exit 0
+fi
+if [ "${1:-}" = stage ]; then
+    shift
+    exec python3 tools/golden/stage.py "$@"
+fi
+if [ "${1:-}" = provider ]; then
+    shift
+    exec python3 tools/golden/provider.py "$@"
+fi
+if [ "${1:-}" = check-required ] && [ ! -e tests/golden ]; then
+    echo "golden check skipped: tests/golden is absent"
+    exit 0
+fi
+if [ "${1:-}" != check-required ] && [ "${1:-}" != report ]; then
+    cargo build -q -j"${VIS_BUILD_JOBS:-2}" -p vis-golden
+fi
+case "${1:-}" in
+    compat|report|check-required)
+        if [ "$1" = compat ] && [ "$#" -eq 1 ]; then
+            cargo build -q -j"${VIS_BUILD_JOBS:-2}" -p vis-gateway --bin vis-micro
+        fi
+        exec python3 tools/golden/compat.py "$@"
+        ;;
+esac
+exec target/debug/vis-golden "$@"

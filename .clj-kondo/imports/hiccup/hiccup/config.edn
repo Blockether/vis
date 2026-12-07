@@ -1,2 +1,0 @@
-{:hooks {:analyze-call {hiccup.def/defelem hiccup.hooks/defelem}}
- :lint-as {hiccup.def/defhtml clojure.core/defn}}

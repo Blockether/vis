@@ -1,0 +1,810 @@
+{
+  "sets": {
+    "clients": 2,
+    "health": 1,
+    "read-fresh-gateway": 1,
+    "read-populated-gateway": 1
+  },
+  "voice": {
+    "transport": "audio/wav",
+    "is_async": true,
+    "progress": "sse",
+    "phases": [
+      "uploading",
+      "queued",
+      "preparing",
+      "transcribing",
+      "done",
+      "failed"
+    ],
+    "progress_event": "voice.job",
+    "model": {
+      "status": "unavailable",
+      "reason": "not-in-this-edition"
+    },
+    "engines": [],
+    "selected": null,
+    "enabled": false,
+    "transcription": "gateway-local"
+  },
+  "speech": {
+    "transport": "audio/wav",
+    "is_async": true,
+    "progress": "sse",
+    "phases": [
+      "uploading",
+      "queued",
+      "preparing",
+      "synthesizing",
+      "done",
+      "failed"
+    ],
+    "progress_event": "speech.job",
+    "model": {
+      "status": "unavailable",
+      "reason": "not-in-this-edition"
+    },
+    "engines": [],
+    "selected": null,
+    "is_enabled": false,
+    "synthesis": "gateway-local",
+    "inline_max_chars": 280,
+    "max_chars": 20000
+  },
+  "absent_backend": {
+    "cover-decision-local": [
+      {
+        "position": 1,
+        "method": "POST",
+        "path": "/v1/systemone",
+        "response": {
+          "body": {
+            "json": {
+              "error": {
+                "is_public": true,
+                "message": "Install the decision model or select another model.",
+                "reason": "model-not-installed",
+                "type": "error"
+              }
+            }
+          },
+          "headers": {
+            "access-control-allow-headers": [
+              "Authorization, Content-Type, X-Vis-Gateway-Secret"
+            ],
+            "access-control-allow-methods": [
+              "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+            ],
+            "access-control-allow-origin": [
+              "*"
+            ],
+            "access-control-expose-headers": [
+              "ETag, Accept-Encoding"
+            ],
+            "access-control-max-age": [
+              "600"
+            ],
+            "content-type": [
+              "application/json"
+            ],
+            "vary": [
+              "Accept-Encoding",
+              "Origin"
+            ]
+          },
+          "status": 409
+        }
+      }
+    ],
+    "cover-decision-register": [
+      {
+        "position": 1,
+        "method": "POST",
+        "path": "/v1/decisions/models",
+        "response": {
+          "body": {
+            "json": {
+              "error": {
+                "message": "Decision model runtime is not available",
+                "reason": "unavailable",
+                "type": "error"
+              }
+            }
+          },
+          "headers": {
+            "access-control-allow-headers": [
+              "Authorization, Content-Type, X-Vis-Gateway-Secret"
+            ],
+            "access-control-allow-methods": [
+              "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+            ],
+            "access-control-allow-origin": [
+              "*"
+            ],
+            "access-control-expose-headers": [
+              "ETag, Accept-Encoding"
+            ],
+            "access-control-max-age": [
+              "600"
+            ],
+            "content-type": [
+              "application/json"
+            ],
+            "vary": [
+              "Accept-Encoding",
+              "Origin"
+            ]
+          },
+          "status": 503
+        }
+      },
+      {
+        "position": 2,
+        "method": "PUT",
+        "path": "/v1/decisions/aliases/golden",
+        "response": {
+          "body": {
+            "json": {
+              "error": {
+                "is_public": true,
+                "message": "Use a valid decision model alias.",
+                "reason": "invalid-alias",
+                "type": "error"
+              }
+            }
+          },
+          "headers": {
+            "access-control-allow-headers": [
+              "Authorization, Content-Type, X-Vis-Gateway-Secret"
+            ],
+            "access-control-allow-methods": [
+              "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+            ],
+            "access-control-allow-origin": [
+              "*"
+            ],
+            "access-control-expose-headers": [
+              "ETag, Accept-Encoding"
+            ],
+            "access-control-max-age": [
+              "600"
+            ],
+            "content-type": [
+              "application/json"
+            ],
+            "vary": [
+              "Accept-Encoding",
+              "Origin"
+            ]
+          },
+          "status": 400
+        }
+      }
+    ],
+    "cover-decision-training": [
+      {
+        "position": 1,
+        "method": "POST",
+        "path": "/v1/decisions/training/jobs",
+        "response": {
+          "body": {
+            "json": {
+              "error": {
+                "is_public": true,
+                "message": "Decision training is unavailable on this gateway.",
+                "reason": "training-unavailable",
+                "type": "error"
+              }
+            }
+          },
+          "headers": {
+            "access-control-allow-headers": [
+              "Authorization, Content-Type, X-Vis-Gateway-Secret"
+            ],
+            "access-control-allow-methods": [
+              "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+            ],
+            "access-control-allow-origin": [
+              "*"
+            ],
+            "access-control-expose-headers": [
+              "ETag, Accept-Encoding"
+            ],
+            "access-control-max-age": [
+              "600"
+            ],
+            "content-type": [
+              "application/json"
+            ],
+            "vary": [
+              "Accept-Encoding",
+              "Origin"
+            ]
+          },
+          "status": 503
+        }
+      },
+      {
+        "position": 2,
+        "method": "DELETE",
+        "path": "/v1/decisions/training/jobs/${job}",
+        "response": {
+          "body": {
+            "json": {
+              "error": {
+                "is_public": true,
+                "message": "Decision training job does not exist",
+                "type": "unknown-job"
+              }
+            }
+          },
+          "headers": {
+            "access-control-allow-headers": [
+              "Authorization, Content-Type, X-Vis-Gateway-Secret"
+            ],
+            "access-control-allow-methods": [
+              "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+            ],
+            "access-control-allow-origin": [
+              "*"
+            ],
+            "access-control-expose-headers": [
+              "ETag, Accept-Encoding"
+            ],
+            "access-control-max-age": [
+              "600"
+            ],
+            "content-type": [
+              "application/json"
+            ],
+            "vary": [
+              "Accept-Encoding",
+              "Origin"
+            ]
+          },
+          "status": 404
+        }
+      }
+    ],
+    "cover-media-local": [
+      {
+        "position": 2,
+        "method": "POST",
+        "path": "/v1/speech",
+        "response": {
+          "body": {
+            "json": {
+              "error": {
+                "engines": [],
+                "message": "unknown speech synthesis engine: piper-local",
+                "type": "unknown-engine"
+              }
+            }
+          },
+          "headers": {
+            "access-control-allow-headers": [
+              "Authorization, Content-Type, X-Vis-Gateway-Secret"
+            ],
+            "access-control-allow-methods": [
+              "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+            ],
+            "access-control-allow-origin": [
+              "*"
+            ],
+            "access-control-expose-headers": [
+              "ETag, Accept-Encoding"
+            ],
+            "access-control-max-age": [
+              "600"
+            ],
+            "content-type": [
+              "application/json"
+            ],
+            "vary": [
+              "Accept-Encoding",
+              "Origin"
+            ]
+          },
+          "status": 400
+        }
+      },
+      {
+        "position": 3,
+        "method": "POST",
+        "path": "/v1/voice",
+        "response": {
+          "body": {
+            "json": {
+              "error": {
+                "engines": [],
+                "message": "unknown speech transcription engine: parakeet-local",
+                "type": "unknown-engine"
+              }
+            }
+          },
+          "headers": {
+            "access-control-allow-headers": [
+              "Authorization, Content-Type, X-Vis-Gateway-Secret"
+            ],
+            "access-control-allow-methods": [
+              "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+            ],
+            "access-control-allow-origin": [
+              "*"
+            ],
+            "access-control-expose-headers": [
+              "ETag, Accept-Encoding"
+            ],
+            "access-control-max-age": [
+              "600"
+            ],
+            "content-type": [
+              "application/json"
+            ],
+            "vary": [
+              "Accept-Encoding",
+              "Origin"
+            ]
+          },
+          "status": 400
+        }
+      },
+      {
+        "position": 4,
+        "method": "POST",
+        "path": "/v1/sessions/${session}/speech",
+        "response": {
+          "body": {
+            "json": {
+              "error": {
+                "engines": [],
+                "message": "unknown speech synthesis engine: piper-local",
+                "type": "unknown-engine"
+              }
+            }
+          },
+          "headers": {
+            "access-control-allow-headers": [
+              "Authorization, Content-Type, X-Vis-Gateway-Secret"
+            ],
+            "access-control-allow-methods": [
+              "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+            ],
+            "access-control-allow-origin": [
+              "*"
+            ],
+            "access-control-expose-headers": [
+              "ETag, Accept-Encoding"
+            ],
+            "access-control-max-age": [
+              "600"
+            ],
+            "content-type": [
+              "application/json"
+            ],
+            "vary": [
+              "Accept-Encoding",
+              "Origin"
+            ]
+          },
+          "status": 400
+        }
+      },
+      {
+        "position": 5,
+        "method": "POST",
+        "path": "/v1/sessions/${session}/voice",
+        "response": {
+          "body": {
+            "json": {
+              "error": {
+                "engines": [],
+                "message": "unknown speech transcription engine: parakeet-local",
+                "type": "unknown-engine"
+              }
+            }
+          },
+          "headers": {
+            "access-control-allow-headers": [
+              "Authorization, Content-Type, X-Vis-Gateway-Secret"
+            ],
+            "access-control-allow-methods": [
+              "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+            ],
+            "access-control-allow-origin": [
+              "*"
+            ],
+            "access-control-expose-headers": [
+              "ETag, Accept-Encoding"
+            ],
+            "access-control-max-age": [
+              "600"
+            ],
+            "content-type": [
+              "application/json"
+            ],
+            "vary": [
+              "Accept-Encoding",
+              "Origin"
+            ]
+          },
+          "status": 400
+        }
+      }
+    ],
+    "cover-media-models": [
+      {
+        "position": 1,
+        "method": "POST",
+        "path": "/v1/speech/model",
+        "response": {
+          "body": {
+            "json": {
+              "engine": "piper-local",
+              "error": "Speech is not in this edition of Vis.",
+              "reason": "not-in-this-edition",
+              "status": "failed"
+            }
+          },
+          "headers": {
+            "access-control-allow-headers": [
+              "Authorization, Content-Type, X-Vis-Gateway-Secret"
+            ],
+            "access-control-allow-methods": [
+              "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+            ],
+            "access-control-allow-origin": [
+              "*"
+            ],
+            "access-control-expose-headers": [
+              "ETag, Accept-Encoding"
+            ],
+            "access-control-max-age": [
+              "600"
+            ],
+            "content-type": [
+              "application/json"
+            ],
+            "vary": [
+              "Accept-Encoding",
+              "Origin"
+            ]
+          },
+          "status": 200
+        }
+      },
+      {
+        "position": 2,
+        "method": "POST",
+        "path": "/v1/voice/model",
+        "response": {
+          "body": {
+            "json": {
+              "engine": "parakeet-local",
+              "error": "Speech is not in this edition of Vis.",
+              "reason": "not-in-this-edition",
+              "status": "failed"
+            }
+          },
+          "headers": {
+            "access-control-allow-headers": [
+              "Authorization, Content-Type, X-Vis-Gateway-Secret"
+            ],
+            "access-control-allow-methods": [
+              "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+            ],
+            "access-control-allow-origin": [
+              "*"
+            ],
+            "access-control-expose-headers": [
+              "ETag, Accept-Encoding"
+            ],
+            "access-control-max-age": [
+              "600"
+            ],
+            "content-type": [
+              "application/json"
+            ],
+            "vary": [
+              "Accept-Encoding",
+              "Origin"
+            ]
+          },
+          "status": 200
+        }
+      }
+    ],
+    "cover-speech-voices": [
+      {
+        "position": 2,
+        "method": "POST",
+        "path": "/v1/speech/voices",
+        "response": {
+          "body": {
+            "json": {
+              "error": {
+                "engines": [],
+                "message": "unknown speech synthesis engine: pocket-tts-local",
+                "type": "unknown-engine"
+              }
+            }
+          },
+          "headers": {
+            "access-control-allow-headers": [
+              "Authorization, Content-Type, X-Vis-Gateway-Secret"
+            ],
+            "access-control-allow-methods": [
+              "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+            ],
+            "access-control-allow-origin": [
+              "*"
+            ],
+            "access-control-expose-headers": [
+              "ETag, Accept-Encoding"
+            ],
+            "access-control-max-age": [
+              "600"
+            ],
+            "content-type": [
+              "application/json"
+            ],
+            "vary": [
+              "Accept-Encoding",
+              "Origin"
+            ]
+          },
+          "status": 400
+        }
+      },
+      {
+        "position": 3,
+        "method": "PATCH",
+        "path": "/v1/speech/voices/${voice}",
+        "response": {
+          "body": {
+            "json": {
+              "error": {
+                "engines": [],
+                "message": "unknown speech synthesis engine: pocket-tts-local",
+                "type": "unknown-engine"
+              }
+            }
+          },
+          "headers": {
+            "access-control-allow-headers": [
+              "Authorization, Content-Type, X-Vis-Gateway-Secret"
+            ],
+            "access-control-allow-methods": [
+              "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+            ],
+            "access-control-allow-origin": [
+              "*"
+            ],
+            "access-control-expose-headers": [
+              "ETag, Accept-Encoding"
+            ],
+            "access-control-max-age": [
+              "600"
+            ],
+            "content-type": [
+              "application/json"
+            ],
+            "vary": [
+              "Accept-Encoding",
+              "Origin"
+            ]
+          },
+          "status": 400
+        }
+      },
+      {
+        "position": 4,
+        "method": "PATCH",
+        "path": "/v1/speech/voices/${voice}",
+        "response": {
+          "body": {
+            "json": {
+              "error": {
+                "engines": [],
+                "message": "unknown speech synthesis engine: pocket-tts-local",
+                "type": "unknown-engine"
+              }
+            }
+          },
+          "headers": {
+            "access-control-allow-headers": [
+              "Authorization, Content-Type, X-Vis-Gateway-Secret"
+            ],
+            "access-control-allow-methods": [
+              "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+            ],
+            "access-control-allow-origin": [
+              "*"
+            ],
+            "access-control-expose-headers": [
+              "ETag, Accept-Encoding"
+            ],
+            "access-control-max-age": [
+              "600"
+            ],
+            "content-type": [
+              "application/json"
+            ],
+            "vary": [
+              "Accept-Encoding",
+              "Origin"
+            ]
+          },
+          "status": 400
+        }
+      },
+      {
+        "position": 5,
+        "method": "DELETE",
+        "path": "/v1/speech/voices/missing-clip",
+        "response": {
+          "body": {
+            "json": {
+              "error": {
+                "engines": [],
+                "message": "unknown speech synthesis engine: pocket-tts-local",
+                "type": "unknown-engine"
+              }
+            }
+          },
+          "headers": {
+            "access-control-allow-headers": [
+              "Authorization, Content-Type, X-Vis-Gateway-Secret"
+            ],
+            "access-control-allow-methods": [
+              "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+            ],
+            "access-control-allow-origin": [
+              "*"
+            ],
+            "access-control-expose-headers": [
+              "ETag, Accept-Encoding"
+            ],
+            "access-control-max-age": [
+              "600"
+            ],
+            "content-type": [
+              "application/json"
+            ],
+            "vary": [
+              "Accept-Encoding",
+              "Origin"
+            ]
+          },
+          "status": 400
+        }
+      },
+      {
+        "position": 6,
+        "method": "DELETE",
+        "path": "/v1/speech/voices/${voice}",
+        "response": {
+          "body": {
+            "json": {
+              "error": {
+                "engines": [],
+                "message": "unknown speech synthesis engine: pocket-tts-local",
+                "type": "unknown-engine"
+              }
+            }
+          },
+          "headers": {
+            "access-control-allow-headers": [
+              "Authorization, Content-Type, X-Vis-Gateway-Secret"
+            ],
+            "access-control-allow-methods": [
+              "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+            ],
+            "access-control-allow-origin": [
+              "*"
+            ],
+            "access-control-expose-headers": [
+              "ETag, Accept-Encoding"
+            ],
+            "access-control-max-age": [
+              "600"
+            ],
+            "content-type": [
+              "application/json"
+            ],
+            "vary": [
+              "Accept-Encoding",
+              "Origin"
+            ]
+          },
+          "status": 400
+        }
+      }
+    ],
+    "cover-voice-live": [
+      {
+        "position": 2,
+        "method": "POST",
+        "path": "/v1/sessions/${session}/voice/live",
+        "response": {
+          "body": {
+            "json": {
+              "error": {
+                "message": "Live voice is not available for this request",
+                "type": "engines_not_ready"
+              }
+            }
+          },
+          "headers": {
+            "access-control-allow-credentials": [
+              "true"
+            ],
+            "access-control-allow-headers": [
+              "Authorization, Content-Type, X-Vis-Gateway-Secret"
+            ],
+            "access-control-allow-methods": [
+              "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+            ],
+            "access-control-allow-origin": [
+              "http://127.0.0.1"
+            ],
+            "access-control-expose-headers": [
+              "ETag, Accept-Encoding"
+            ],
+            "access-control-max-age": [
+              "600"
+            ],
+            "content-type": [
+              "application/json"
+            ],
+            "vary": [
+              "Accept-Encoding",
+              "Origin"
+            ]
+          },
+          "status": 425
+        }
+      },
+      {
+        "position": 3,
+        "method": "DELETE",
+        "path": "/v1/sessions/${session}/voice/live/${voice}",
+        "response": {
+          "body": {
+            "json": {
+              "error": {
+                "message": "This voice session is no longer available",
+                "type": "voice-not-found"
+              }
+            }
+          },
+          "headers": {
+            "access-control-allow-headers": [
+              "Authorization, Content-Type, X-Vis-Gateway-Secret"
+            ],
+            "access-control-allow-methods": [
+              "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+            ],
+            "access-control-allow-origin": [
+              "*"
+            ],
+            "access-control-expose-headers": [
+              "ETag, Accept-Encoding"
+            ],
+            "access-control-max-age": [
+              "600"
+            ],
+            "content-type": [
+              "application/json"
+            ],
+            "vary": [
+              "Accept-Encoding",
+              "Origin"
+            ]
+          },
+          "status": 404
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,162 @@
+use super::{Arg, Kind, Spec, children, specs};
+use std::{fmt::Write, io::IsTerminal};
+
+struct Help {
+    out: String,
+    color: bool,
+}
+
+impl Help {
+    fn new() -> Self {
+        Self {
+            out: String::new(),
+            color: std::io::stdout().is_terminal()
+                && std::env::var("NO_COLOR").map_or(true, |s| s.trim().is_empty())
+                && std::env::var("TERM").as_deref() != Ok("dumb"),
+        }
+    }
+
+    fn paint(&self, code: &str, text: &str) -> String {
+        if self.color {
+            format!("\x1b[{code}m{text}\x1b[0m")
+        } else {
+            text.to_owned()
+        }
+    }
+
+    fn section(&mut self, title: &str) {
+        let title = self.paint("1", &self.paint("36", title));
+        self.out.push_str(&title);
+        self.out.push('\n');
+    }
+
+    fn row(&mut self, key: &str, doc: &str, width: usize, color: &str) {
+        let pad = width.saturating_sub(key.encode_utf16().count());
+        let key = self.paint(color, key);
+        writeln!(self.out, "  {key}{:pad$}{doc}", "").unwrap();
+    }
+
+    fn children(&mut self, path: &[&str]) {
+        let width = width(children(path).filter_map(|s| s.path.last().copied()), 16);
+        for s in children(path) {
+            self.row(s.path.last().unwrap(), s.doc, width, "35");
+        }
+    }
+}
+
+fn width<'a>(tokens: impl Iterator<Item = &'a str>, min: usize) -> usize {
+    min.max(tokens.map(|s| s.encode_utf16().count()).max().unwrap_or(0) + 2)
+}
+
+fn token(a: &Arg) -> String {
+    if a.flag {
+        match a.kind {
+            Kind::Bool => format!("--{}", a.name),
+            Kind::Int => format!("--{} N", a.name),
+            Kind::Text => format!("--{} {}", a.name, a.name.to_uppercase()),
+        }
+    } else if a.required {
+        format!("<{}>", a.name)
+    } else {
+        format!("[{}]", a.name)
+    }
+}
+
+fn rows(h: &mut Help, args: &[&Arg], flags: bool) {
+    if args.is_empty() {
+        return;
+    }
+    h.out.push('\n');
+    h.section(if flags { "FLAGS" } else { "ARGUMENTS" });
+    let tokens: Vec<_> = args.iter().map(|a| token(a)).collect();
+    let width = width(
+        tokens.iter().map(String::as_str),
+        if flags { 20 } else { 16 },
+    );
+    for (a, t) in args.iter().zip(tokens) {
+        let mut doc = a.doc.to_owned();
+        if flags && a.required {
+            doc.push(' ');
+            doc.push_str(&h.paint("90", "(required)"));
+        }
+        h.row(&t, &doc, width, "33");
+    }
+}
+
+pub(super) fn root() -> String {
+    let mut h = Help::new();
+    for line in specs::ROOT_DOC {
+        if line.is_empty() {
+            h.out.push('\n');
+        } else if line.bytes().next().is_some_and(|b| b.is_ascii_uppercase())
+            && line
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b"- ()/|,.:".contains(&b))
+        {
+            h.section(line);
+        } else {
+            writeln!(h.out, "  {line}").unwrap();
+        }
+    }
+    h.out.push('\n');
+    h.section("COMMANDS");
+    h.children(&[]);
+    let hint = h.paint(
+        "90",
+        "Run \"vis-agent <command> --help\" for more information about a command.",
+    );
+    writeln!(h.out, "\n{hint}").unwrap();
+    h.out
+}
+
+pub(super) fn command(s: &Spec) -> String {
+    let mut h = Help::new();
+    let pos: Vec<_> = s.args.iter().filter(|a| !a.flag).collect();
+    let flags: Vec<_> = s.args.iter().filter(|a| a.flag).collect();
+    let has_children = children(s.path).next().is_some();
+    let path = format!("vis-agent {}", s.path.join(" "));
+    let usage = s.usage.map(str::to_owned).unwrap_or_else(|| {
+        let mut parts = vec![path.clone()];
+        parts.extend(pos.iter().map(|p| token(p)));
+        if !flags.is_empty() {
+            parts.push("[FLAGS]".into());
+        }
+        if has_children {
+            parts.push("<subcommand>".into());
+        }
+        parts.join(" ")
+    });
+    h.section("USAGE");
+    let usage = h.paint("1", &usage);
+    writeln!(h.out, "  {usage}").unwrap();
+    if !s.doc.is_empty() {
+        h.out.push('\n');
+        h.section("DESCRIPTION");
+        for line in s.doc.lines() {
+            writeln!(h.out, "  {line}").unwrap();
+        }
+    }
+    if has_children {
+        h.out.push('\n');
+        h.section("SUBCOMMANDS");
+        h.children(s.path);
+    }
+    rows(&mut h, &pos, false);
+    rows(&mut h, &flags, true);
+    if !s.examples.is_empty() {
+        h.out.push('\n');
+        h.section("EXAMPLES");
+        let dollar = h.paint("90", "$");
+        for example in s.examples {
+            writeln!(h.out, "  {dollar} {example}").unwrap();
+        }
+    }
+    if has_children {
+        let hint = h.paint(
+            "90",
+            &format!("Run \"{path} <subcommand> --help\" for more details."),
+        );
+        writeln!(h.out, "\n{hint}").unwrap();
+    }
+    h.out
+}

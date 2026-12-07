@@ -1,0 +1,3 @@
+{
+  "post_v1_providers_provider_id_reset_credits_consume": "Refusal recorded. The gateway posts the consume request to the fixed HTTPS URL https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume with a live Codex account. The URL cannot point to a loopback credit source, so no success is recorded."
+}

@@ -6,8 +6,8 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ActivityPanel, activityCostParts } from './ActivityPanel';
-import activityFixture from '../../../../packages/vis-contract/resources/vis-contract/fixtures/activity.json';
-import argumentCases from '../../../../packages/vis-contract/resources/vis-contract/fixtures/activity-arguments.json';
+import activityFixture from '../../../../contract/fixtures/activity.json';
+import argumentCases from '../../../../contract/fixtures/activity-arguments.json';
 import { ACTIVITY_LONG_RUNNING, ACTIVITY_TREE_CHANGES } from '../dev/story-data';
 import * as storyData from '../dev/story-data';
 import { WorkspaceRootsContext } from '../lib/workspace-roots';
@@ -347,12 +347,12 @@ describe('joined Activity operation groups', () => {
       sequence,
       operation: 'cat',
       state: 'succeeded' as const,
-      summary: `${id}.clj`,
+      summary: `${id}.rs`,
       result_summary: `${id} content`,
       presentation: undefined,
       children: undefined,
       evidence: [],
-      resources: [{ type: 'file' as const, id: 'core.clj' }],
+      resources: [{ type: 'file' as const, id: 'core.rs' }],
     }));
     return {
       ...base,

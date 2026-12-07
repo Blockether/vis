@@ -3,7 +3,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { ActivityPanel } from './ActivityPanel';
 import { activityProjectionFromWire } from '../lib/activity';
-import cancelledGallery from '../../../../packages/vis-contract/resources/vis-contract/fixtures/activity-cancelled.json';
+import cancelledGallery from '../../../../contract/fixtures/activity-cancelled.json';
 
 const projections = cancelledGallery.map(({ projection }) => activityProjectionFromWire(projection)!);
 

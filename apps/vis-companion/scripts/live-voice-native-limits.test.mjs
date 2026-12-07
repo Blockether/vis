@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const schema = join(root, '../../packages/vis-contract/resources/vis-contract/schema/voice.json');
+const schema = join(root, '../../contract/schema/voice.json');
 const limits = JSON.parse(readFileSync(schema, 'utf8'))['x-vis-voice-limits'];
 const expected = {
   rate: limits.sample_rate,

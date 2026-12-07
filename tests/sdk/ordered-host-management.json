@@ -1,0 +1,34 @@
+{
+  "headers": {
+    "x-vis-min-gateway-protocol": "22",
+    "x-vis-protocol": "23"
+  },
+  "steps": [
+    {
+      "kind": "setup",
+      "status": 200,
+      "request": {
+        "method": "POST",
+        "path": "/v1/clients",
+        "body": {
+          "pid": 1,
+          "kind": "test"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "fixture"
+        }
+      }
+    },
+    {
+      "kind": "exchange",
+      "route": "POST /v1/extensions/reload",
+      "index": 1
+    },
+    {
+      "kind": "exchange",
+      "route": "POST /v1/machines/order",
+      "index": 1
+    }
+  ]
+}

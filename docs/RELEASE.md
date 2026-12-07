@@ -1,0 +1,294 @@
+# Release bundles
+
+| Target | `vis-micro` | `vis` |
+| --- | --- | --- |
+| Native | `bin/release` | `bin/release` with staged inference libraries |
+| Web | `bin/web-package` writes `target/web` | `bin/web-package --full` writes `target/web-full` |
+
+Serve each web edition as static files on its own origin. Only `vis` has
+a browser boot size limit. The engine probe is not part of either web edition.
+
+## Web archives
+
+```sh
+bin/release --with-web
+bin/release --web-only
+```
+
+`--with-web` adds `vis-micro-<version>-web.tar.gz` and
+`vis-<version>-web.tar.gz` to the two native assets in the host target
+folder. One `SHA256SUMS` file covers all four. `--web-only` writes the two
+web assets to `target/release-artifacts/wasm32-unknown-unknown/` instead.
+The web build needs the Rust Wasm target, Node, and npm or staged engine
+packages. Stage the manual in `target/manual/$(bin/manual-id)` before the
+web build, or pass its directory with `--manual-dir`. The manual is a lazy asset.
+See [web hosting](WEB-HOSTING.md) for the origin, headers and upgrade rules.
+Verify an archive with `bin/test-release <archive>
+--verify-only`. The verifier checks the archive checksum and each file
+hash. It also checks that the boot and route Wasm modules have the same
+pair stamp. It does not open a browser. Extract each archive into its own
+empty directory, then run `node web/browser-release.mjs <directory>` to
+check startup from a static origin. Set `VIS_WEB_PACKAGE_OUT` to that directory
+to replay golden cohorts with `web/browser-golden.mjs`. For cohorts that use
+an actual native host, set `VIS_BROWSER_RUNTIME_PACKAGES` and
+`VIS_BROWSER_NATIVE_RESOURCES` to the root of the extracted native bundle.
+Set `VIS_BROWSER_SNAPSHOT_NATIVE` to its gateway executable.
+
+Supply `VIS_WEB_MODEL_ARCHIVES` at build time to include the permitted
+pinned packs. `VIS_WEB_MODEL_FILES` supplies individually pinned VibeVoice
+TTS files. Without a pack, the full release includes the runtime but
+reports that model as unavailable. See [model staging and
+qualification](subsystems/inference.md#full-browser-speech) and review the model and
+engine license notices before public hosting.
+
+## Native bundles
+
+Build both editions on a host that matches the Rust target. For a cross-build,
+use `--cross` with the target linker and Rust standard library. Each pinned
+runtime repository owns the tools that build its package. Verify the archive on a host that can run it.
+
+```sh
+bin/release
+```
+
+Without a target, the command selects the host Rust target. The command uses
+the Cargo lockfile and separate stripped builds of
+`vis-micro` and `vis` (`full`). It writes two assets and `SHA256SUMS` to
+`target/release-artifacts/<target>/`. Use `--output` to select a different output
+folder, or `--version` to select a numeric version instead of the workspace
+version. The packer verifies both staged archives before it moves them into the
+output directory. On a matching host, it also runs a loopback text turn from
+each extracted archive. A cross-build verifies the files but does not execute
+them. Local inference stubs skip these checks. The executable, health response
+and build stamp use the same release
+version. Use `--inference-stub` for a **local** archive test if `bin/stage-inference`
+is not yet available. Do not distribute that archive. GitHub Actions refuses it.
+`VIS_RELEASE_CACHE` may name a directory with the original jail archives.
+Use the release tag as the subdirectory, for example
+`v0.2.0/vis-jail-darwin-arm64.tar.gz` or `v0.2.0/vis-jail-windows-x64.zip`.
+A cached archive must pass the same pinned SHA-256 check as a download.
+Run `bin/test-release` to test the packer without builds or downloads.
+`vis-micro` has no executable size limit. The packer prints the size of each
+executable.
+
+Both native editions use the small standard library by default on the
+macOS and Linux GNU release targets. Windows uses stable Rust. The packer
+does not support musl targets. See `bin/build --release-std <target>` for
+the default on one target. Install the nightly from `rust-toolchain-small` and its
+standard library source before building on a small target:
+
+```sh
+rustup toolchain install "$(cat rust-toolchain-small)" --profile minimal --component rust-src
+```
+
+Keep the stable toolchain in `rust-toolchain.toml` installed. It builds debug
+artifacts and unverified release targets. `VIS_RELEASE_STD=stable` selects the
+stable release. `bin/check` checks this fallback by default. Use
+`VIS_RELEASE_STD=small bin/check` to check the small binaries and the small
+browser build. Unit tests and lint still use stable Rust. The small
+native build logs the panic message and source file to standard error before
+it stops. It does not keep the source line and column or a Rust backtrace.
+The optional small Wasm build still traps without a Rust panic log.
+The arm64 macOS small build uses the pinned Rust linker (LLD) with safe
+identical code folding. The stable build keeps the usual macOS linker.
+Both builds rerun the LLVM machine outliner four times. This shares
+repeated instructions without changing the macOS SDK or deployment
+target. Other targets do not use these options.
+
+The full edition runs `bin/stage-inference <target>`, which writes
+`target/inference/<target>/inference/`. Its `manifest.json` identifies the
+Rust target and lists `{file, bytes, sha256}` for each sibling file. The
+packer checks the libraries, licenses, and each size and digest. Only `vis`
+loads from this adjacent directory.
+
+| Target | Runner | Archive |
+| --- | --- | --- |
+| `aarch64-apple-darwin` | macOS arm64 | `tar.gz` |
+| `x86_64-apple-darwin` | macOS x86-64 | `tar.gz` |
+| `aarch64-unknown-linux-gnu` | Linux arm64 | `tar.gz` |
+| `x86_64-unknown-linux-gnu` | Linux x86-64 | `tar.gz` |
+| `x86_64-pc-windows-msvc` | Windows x86-64 | `zip` |
+
+Each filename starts with `vis-micro-<version>-` or `vis-<version>-`. Linux
+uses glibc: the pinned jail and native packages load glibc shared libraries.
+The glibc floor is 2.35. The release builds in Ubuntu 22.04 containers and checks each ELF
+file in the bundle against that limit. Use a case-sensitive output volume for
+GNU bundles. The Ubuntu 24.04 CI smoke test does not
+check the release ABI. See [SIZE.md](SIZE.md) for budgets.
+
+The release workflow runs only on manual dispatch. It uploads Actions artifacts
+for all five targets. It uses the same standard library selector as
+`bin/release`. The Intel macOS job uses `--micro-only`: the pinned ONNX Runtime
+1.30.0 package has no `osx-x64` library. This option writes only the micro archive
+and its checksum. Use a separate output directory if the full archive exists.
+The workflow does not create tags, drafts, or releases. The full
+check, Linux jail tests, and Windows smoke test run each
+night and on manual CI dispatch. Push and pull request run the small check.
+
+## Layout
+
+```text
+vis-agent-native                  # vis-agent-native.exe in a Windows ZIP
+vis-agent-native.build            # <version> <full commit> <track> <UTC ISO instant>
+LICENSE
+manifest.json                    # target, edition, source commit, runtime pins, file digests
+runtimes/<id>/<version>/         # packages built from the runtime lock
+vis-jail/prebuilds/<platform>/    # pinned release, with digest files and licenses
+vis-docs/                        # optional pinned manual, both editions
+inference/                       # vis only; manifest, libraries and licenses
+```
+
+To include the gateway manual, stage it in `target/manual/$(bin/manual-id)`
+or pass its directory to `bin/release <target> --manual-dir <directory>`. The
+stage includes validated manuals from the locked runtime packages. Both
+binaries serve that sidecar at `/docs`. It does not change the executable or
+browser startup bundle. The packer checks the pin and refuses symbolic links.
+
+The Linux jail directory includes the bubblewrap and libcap licenses and source
+archives. Windows ships `visjail.dll` and `visjail-ui.exe` from v0.2.0. The
+`runtime ID ...` command uses this guarded copy-in provider. The session and
+extension worker transport still requires Unix, and the Windows archive does
+not include the locked default session package. The Linux and macOS jail resource
+root is the directory of the active executable. The native loaders verify their
+own pins; `SHA256SUMS` protects the delivery of the archives.
+
+`vis-agent version` prints `vis-agent <version>` with the same version as
+`protocol.version` in `GET /healthz`. The contract does not define
+`/v1/health`. `protocol.build` is the first 12 hexadecimal
+characters of the Git commit. The stamp uses the full commit and the
+`release` track for a stable version, `beta` for a pre-release.
+
+## Install with `install.sh`
+
+On macOS or Linux, use Python 3.11 or later. Give `install.sh` a local archive
+with its `SHA256SUMS`, or an HTTPS release URL and its trusted checksum file.
+`--sha256` (or `VIS_AGENT_SHA256`) supplies the trusted archive digest directly.
+For a private release, download the approved archive and checksum through your
+own authenticated client, then install from the local files. The script does
+not read a credential store.
+
+```sh
+VIS_HOME="$test_home" ./install.sh "$archive" --install-dir "$test_prefix" \
+  --launcher "$launcher" --tui "$tui"
+```
+
+`--install-dir` and `VIS_INSTALL_DIR` default to `$HOME/.local/bin`.
+Without an archive argument, `--version` (or `VIS_AGENT_VERSION`) selects the
+release tag in `VIS_REPO_SLUG` (default `Blockether/vis-gateway`), and
+`--edition vis-micro|vis` selects the edition. Only `--track release` is
+supported. The installer does not change `install/track`. Supply a verified `vis-agent`
+launcher (and, for managed TUI use, `vis-tui` and its matching adjacent audio library) on first install.
+Subsequent installs can reuse the selected client files.
+
+The installer checks the archive checksum, manifest and every file before it
+executes the engine. It starts a gateway with a disposable home and a private
+loopback port, and checks its authenticated readiness and build identity.
+Only then does it publish the immutable `.vis-native-bundles/release.<id>`
+directory and select it through `vis-agent-native.build`. A failed health
+check leaves the previous selection unchanged. It installs new runtime
+versions into `$VIS_HOME/runtimes` without replacing installed versions.
+Keep previous versions for sessions that pin them.
+
+A running managed gateway does not switch automatically. Use `--restart` only
+after clients disconnect and turns finish. It checks the selected store's
+local registry, stops the exact previous gateway with `--if-idle`, starts the
+new one on the same port, and checks readiness before the selector changes.
+On failure, it attempts to restore the previous daemon. `--rollback`
+selects the previous immutable bundle; add `--restart` to replace the running
+managed daemon too. These commands do not migrate or downgrade the store.
+
+Windows is a portable executable and assets only. The shell installer
+cannot select an MSVC ZIP. A launcher and TUI install for Windows is separate.
+
+## macOS signing
+
+`bin/release` calls `bin/sign-macos-release` before it hashes the staged
+engine. With `VIS_MACOS_SIGNING_IDENTITY` set, the helper signs the engine
+with that identity and checks the signature. Without it, the helper prints a
+skip message. `--adhoc` is for a local verification of a staging copy, not
+for distribution. The helper does not modify pinned runtime or jail files.
+
+```sh
+bin/sign-macos-release --adhoc "$staged_engine"
+codesign --verify --strict "$staged_engine"
+```
+
+To submit a signed distribution ZIP, run `bin/sign-macos-release --notarize
+<zip>` with the signing identity and `VIS_ASC_KEY_ID`, `VIS_ASC_ISSUER_ID`,
+and `VIS_ASC_KEY_PATH` in the environment. The helper uses only these explicit
+credentials and requires Apple to return `Accepted`. The command does not sign
+pinned sidecars, staple a ticket, publish an archive or provision identities.
+Developer ID and Apple notarization require release operator verification.
+
+## Runtime packages on a new home
+
+`vis_guest_native::discover_installed` reads installed packages using
+`Package::discover_at` in `$VIS_HOME/runtimes/<id>/<version>`. It does not
+run code or search `PATH` during discovery. Session workers start only from
+the selected descriptor and use `vis-runtime/1` inside the jail.
+
+To stage the locked packages separately on macOS or Linux, use a new state
+directory:
+
+```sh
+bin/stage-runtime-packages <test-vis-home>
+```
+
+The packer and this command read `contract/engine/runtimes.lock`. They run
+the package build scripts at the exact source commits. Those scripts
+verify the published native assets. The release manifest records each pin;
+one locked runtime has no Windows package, so the Windows manifest marks that
+entry unavailable. The archive does not change the launcher. Copy its
+`runtimes/` tree
+into a new test home; standalone staging refuses to replace an installed
+version.
+
+Use `vis-micro runtime list` to see the installed descriptors. A session can
+select a runtime ID through `POST /v1/sessions` or the `runtime` setting. The
+package must declare a session role. The gateway records its version and tree
+digest when it creates a session and checks the pin before it starts a worker.
+A package can also declare a command for `vis-micro runtime ID [ARGS...]`.
+Commands that require a proxy are not available in this build.
+
+Do not substitute unpinned workers. For an SDK client test, `bin/sdk-source`
+selects the SDK of the pinned session runtime.
+
+The macOS and Linux bundles carry the `o200k_base` vocabulary in
+`tokenizer/`. The gateway verifies its SHA-256 and loads it on the first prompt
+inspection. It does not fetch files at runtime. For a build from source, run
+`bin/golden stage` and set `VIS_GATEWAY_RESOURCES` to the stage's `resources`
+directory to use the prompt inspector with the staged runtime.
+
+## Test a release archive
+
+The test scripts need an interpreter with `tomllib` (3.11 or later). Put
+this interpreter first on `PATH` when the test host is Ubuntu 22.04. Run
+`bin/test-release <archive> --verify-only` to check the archive checksum,
+file manifest, runtime pins, and inference sidecars. Keep `SHA256SUMS` next to
+the archive. On the target, `--text-only` also runs a loopback text turn.
+Use `--runtime-only` to check the session package, jail, and checkpoint restore
+without the TUI. A full test of `vis` needs a model cache staged in advance.
+For the macOS or Linux managed test, add the launcher and TUI:
+
+```sh
+bin/test-release "$archive" --launcher "$launcher" --tui "$tui" \
+  --model-cache "$model_cache"
+```
+
+This test extracts the archive into a new directory. It checks the bundled
+session package, managed discovery, text and jailed tool turns, operator input,
+and restart restore. For `vis` it also checks Parakeet ASR from the staged
+sidecars and model cache. Add `--sdk-python` with an interpreter that has the
+SDK installed to also answer guest input from the SDK. The test does
+not connect to a live provider.
+
+## Local soak check
+
+```sh
+python3 tools/e2e/soak.py "$micro_archive" --turns 180 --seconds 1800 \
+  --output target/soak.json
+```
+
+The soak uses a loopback provider, a private temporary home, and the archive's
+jailed session runtime. It records startup, idle and sampled peak RSS and file
+descriptor counts, SQLite size, turn counts, and restart continuity.

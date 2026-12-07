@@ -12,9 +12,9 @@ const files = readdirSync('dist' + prefix, { recursive: true }).filter((name) =>
 );
 const read = (path) => readFileSync('dist' + path, 'utf8');
 
-test('extension publication installs SDK docs dependencies before building', () => {
+test('the docs workflow installs SDK docs dependencies before the tests', () => {
   const workflow = readFileSync(
-    new URL('../../.github/workflows/extension-publish.yml', import.meta.url),
+    new URL('../../.github/workflows/docs.yml', import.meta.url),
     'utf8',
   );
   const setup = workflow.indexOf('uses: actions/setup-python@');

@@ -80,7 +80,7 @@ test('every generated document has canonical metadata, an accessible icon and a 
 });
 
 test('every contract schema is served at its $id', () => {
-  const source = '../../packages/vis-contract/resources/vis-contract/schema/';
+  const source = '../../contract/schema/';
   const names = readdirSync(source).filter((name) => name.endsWith('.json'));
   expect(names.length).toBeGreaterThan(0);
   for (const name of names) {
@@ -91,7 +91,7 @@ test('every contract schema is served at its $id', () => {
 });
 
 test('the OAuth client document is served at its client_id', () => {
-  const source = '../../packages/vis-contract/resources/vis-contract/oauth/mcp-client.json';
+  const source = '../../contract/oauth/mcp-client.json';
   const client = JSON.parse(readFileSync(source, 'utf8'));
   expect(client.client_id).toBe(origin + '/oauth/mcp-client.json');
   expect(read('oauth/mcp-client.json')).toBe(readFileSync(source, 'utf8'));

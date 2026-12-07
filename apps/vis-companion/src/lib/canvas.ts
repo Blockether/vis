@@ -1,6 +1,6 @@
 /** The board layout and camera of a live `canvas`. */
 
-import viewSchema from '../../../../packages/vis-contract/resources/vis-contract/schema/view.json';
+import viewSchema from '../../../../contract/schema/view.json';
 import type { CanvasFlowSetting, CanvasMark, CanvasShape, CanvasSize } from './canvas-vocabulary';
 import type { LiveCanvasCard, LiveCanvasEdge } from './live-view';
 import { clamp, type Point, type Size } from './zoom-pan';

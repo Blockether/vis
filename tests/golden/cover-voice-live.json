@@ -1,0 +1,393 @@
+{
+  "format": 1,
+  "engine": {
+    "build": "5cfd5c3e384a",
+    "commit": "5cfd5c3e384a48f8ecee9da551a8ceb111bc3116",
+    "min_client": 23,
+    "min_gateway": 22,
+    "protocol": 23,
+    "version": "dev"
+  },
+  "require_token": true,
+  "provider": true,
+  "runtime_packages": true,
+  "model_assets": "live",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions",
+        "query": "include=resume",
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer ${token}",
+          "content-type": "application/json",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "${client_pid}",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "body": {
+          "channel": "tui",
+          "extensions": [],
+          "idempotency_key": "tui:${idempotency}",
+          "root": "${workspace}",
+          "runtime_id": "python",
+          "title": "Golden session"
+        }
+      },
+      "capture": {
+        "session": "/body/json/id"
+      },
+      "expect": {
+        "/status": 201
+      },
+      "sent": {
+        "body": {
+          "channel": "tui",
+          "extensions": [],
+          "idempotency_key": "tui:<uuid-1>",
+          "root": "<shadow-home>/workspace",
+          "runtime_id": "python",
+          "title": "Golden session"
+        },
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer <token>",
+          "content-type": "application/json",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "<pid-1>",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "POST",
+        "path": "/v1/sessions",
+        "query": "include=resume"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "channel": "tui",
+            "external_id": null,
+            "goal": null,
+            "group_id": null,
+            "id": "<uuid-2>",
+            "origin": null,
+            "resume": {
+              "cursor": 0,
+              "workspace": {
+                "agent_name": "Vis",
+                "git": {
+                  "is_workspace": false
+                },
+                "id": "<uuid-3>",
+                "label": null,
+                "root": "<shadow-home>/workspace"
+              }
+            },
+            "runtime_id": "python",
+            "title": "Golden session",
+            "workspace_id": "<uuid-3>"
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 201
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions/${session}/voice/live",
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer ${token}",
+          "content-type": "application/json",
+          "origin": "http://127.0.0.1",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "${client_pid}",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "body": {
+          "client_id": "${idempotency}",
+          "language": "en",
+          "muted": false,
+          "privacy": "local_speech",
+          "schema": 1
+        }
+      },
+      "capture": {
+        "voice": "/body/json/voice_session_id",
+        "voice_media_ticket": "/body/json/ticket"
+      },
+      "expect": {
+        "/status": 201
+      },
+      "sent": {
+        "body": {
+          "client_id": "<uuid-1>",
+          "language": "en",
+          "muted": false,
+          "privacy": "local_speech",
+          "schema": 1
+        },
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer <token>",
+          "content-type": "application/json",
+          "origin": "http://127.0.0.1",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "<pid-1>",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "POST",
+        "path": "/v1/sessions/<uuid-2>/voice/live"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "capabilities": {
+              "available": true,
+              "enabled": true,
+              "engines": {
+                "asr": {
+                  "abort_bound_ms": null,
+                  "available": true,
+                  "concurrency": 1,
+                  "engine": "vibevoice-asr-local",
+                  "languages": [
+                    "en"
+                  ],
+                  "max_samples": 720000,
+                  "sample_rate": 24000
+                },
+                "available": true,
+                "tts": {
+                  "abort_bound_ms": null,
+                  "available": true,
+                  "concurrency": 1,
+                  "engine": "pocket-tts-local",
+                  "max_characters": 600,
+                  "sample_rate": 24000
+                }
+              },
+              "limits": {
+                "endpoint_silence_ms": 1100,
+                "frame_ms": 20,
+                "frame_samples": 480,
+                "header_bytes": 12,
+                "heartbeat_ms": 5000,
+                "input_buffer_ms": 2000,
+                "lease_ms": 15000,
+                "max_admissions": 1024,
+                "max_control_bytes": 8192,
+                "max_pending_inputs": 32,
+                "max_pending_segments": 8,
+                "max_pending_utterances": 2,
+                "max_projection_chars": 65536,
+                "max_retained_sessions": 16,
+                "max_sessions": 1,
+                "max_speech_segment_chars": 400,
+                "max_speech_segments": 256,
+                "max_utterance_ms": 30000,
+                "min_speech_ms": 120,
+                "output_credit_ms": 1000,
+                "preroll_ms": 200,
+                "retention_ms": 300000,
+                "sample_rate": 24000,
+                "ticket_ms": 15000
+              },
+              "profile": {
+                "clients": [
+                  "companion_desktop",
+                  "companion_ios_test",
+                  "companion_android_test",
+                  "tui_headset"
+                ],
+                "concurrency": 1,
+                "language": "en",
+                "mobile_qualified": false,
+                "playback_precision": "rendered_minus_latency",
+                "privacy": "local_speech"
+              },
+              "reason": null
+            },
+            "client_id": "<uuid-1>",
+            "limits": {
+              "endpoint_silence_ms": 1100,
+              "frame_ms": 20,
+              "frame_samples": 480,
+              "header_bytes": 12,
+              "heartbeat_ms": 5000,
+              "input_buffer_ms": 2000,
+              "lease_ms": 15000,
+              "max_admissions": 1024,
+              "max_control_bytes": 8192,
+              "max_pending_inputs": 32,
+              "max_pending_segments": 8,
+              "max_pending_utterances": 2,
+              "max_projection_chars": 65536,
+              "max_retained_sessions": 16,
+              "max_sessions": 1,
+              "max_speech_segment_chars": 400,
+              "max_speech_segments": 256,
+              "max_utterance_ms": 30000,
+              "min_speech_ms": 120,
+              "output_credit_ms": 1000,
+              "preroll_ms": 200,
+              "retention_ms": 300000,
+              "sample_rate": 24000,
+              "ticket_ms": 15000
+            },
+            "media_path": "/v1/sessions/<uuid-2>/voice/live/<uuid-4>/media",
+            "state": {
+              "agent": "idle",
+              "capture": "live",
+              "capture_generation": 0,
+              "output": "idle",
+              "output_epoch": 0,
+              "utterance": "idle",
+              "voice_session_id": "<uuid-4>"
+            },
+            "ticket": "<voice-media-ticket-1>",
+            "voice_session_id": "<uuid-4>"
+          }
+        },
+        "headers": {
+          "access-control-allow-credentials": [
+            "true"
+          ],
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "http://127.0.0.1"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "cache-control": [
+            "no-store"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 201
+      }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "path": "/v1/sessions/${session}/voice/live/${voice}",
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer ${token}",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "${client_pid}",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        }
+      },
+      "expect": {
+        "/status": 200
+      },
+      "sent": {
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer <token>",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "<pid-1>",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "DELETE",
+        "path": "/v1/sessions/<uuid-2>/voice/live/<uuid-4>"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "closed": true
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 200
+      }
+    }
+  ]
+}

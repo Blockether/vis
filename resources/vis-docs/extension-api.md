@@ -257,10 +257,10 @@ activity.ActivityPresentation(
                              activity.ActivityTallySegment("failed", 1, "error"))),),
     (activity.ActivitySection(
         "restores its files",
-        "runtime_test.clj:82 · Expected: (= :ok (:status result))",
+        "test_runtime.py:82 · Expected: result.status == \"ok\"",
         (activity.ActivityCompare((
-            activity.ActivityCompareRow("expected", ":ok", "ok", "clojure"),
-            activity.ActivityCompareRow("actual", ":error", "error", "clojure"))),),
+            activity.ActivityCompareRow("expected", "\"ok\"", "ok", "python"),
+            activity.ActivityCompareRow("actual", "\"error\"", "error", "python"))),),
         trail=("runtime-test", "runs a turn")),),
 )
 ```

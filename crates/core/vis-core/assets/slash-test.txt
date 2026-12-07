@@ -1,0 +1,1 @@
+Run every Python extension test (test_*.py / *_test.py) in a trusted extension session.

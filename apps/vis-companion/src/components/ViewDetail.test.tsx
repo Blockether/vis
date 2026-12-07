@@ -69,9 +69,9 @@ it('puts a quiet trail before a regular-weight headline on a section and a prese
   activity.rows[0].presentation!.trail = ['runtime'];
   const { container } = render(<ActivityPanel activity={activity} />);
   fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
-  fireEvent.click(screen.getByRole('button', { name: /runtime ›\s*Run Clojure tests/ }));
+  fireEvent.click(screen.getByRole('button', { name: /runtime ›\s*Run Rust tests/ }));
   const trails = [...container.querySelectorAll('[data-activity-trail]')];
-  expect(trails.map((node) => node.textContent?.trim())).toEqual(['runtime ›', 'runtime › run-turn! ›']);
+  expect(trails.map((node) => node.textContent?.trim())).toEqual(['runtime ›', 'runtime › run_turn ›']);
   for (const node of trails) {
     expect(node).toHaveClass('text-dialog-hint', 'truncate');
     expect(node.parentElement).toHaveClass('font-normal');
@@ -89,11 +89,11 @@ it('uses identical component DOM in Activity and Live View for the same wire blo
     <LiveViewPanel view={SHARED_DETAIL_VIEW} isSettled />
   </>);
   fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
-  fireEvent.click(screen.getByRole('button', { name: /Run Clojure tests/ }));
-  fireEvent.click(screen.getByRole('button', { name: /Lint Clojure/ }));
+  fireEvent.click(screen.getByRole('button', { name: /Run Rust tests/ }));
+  fireEvent.click(screen.getByRole('button', { name: /Lint Rust/ }));
   const axis = container.querySelector<HTMLElement>('[data-activity-axis]')!;
   fireEvent.click(within(axis).getByRole('button', { name: /restores its committed files/ }));
-  fireEvent.click(within(axis).getByRole('button', { name: /unused binding sid/ }));
+  fireEvent.click(within(axis).getByRole('button', { name: /unused variable sid/ }));
   for (const detail of ['tally', 'compare', 'steps', 'badges', 'code']) {
     const nodes = [...container.querySelectorAll(`[data-view-${detail}]`)];
     expect(nodes).toHaveLength(2);
@@ -139,7 +139,7 @@ it('shows the first tally before disclosure and retains only later tallies insid
   });
   const { container } = render(<ActivityPanel activity={activity} />);
   fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
-  const toggle = screen.getByRole('button', { name: /Run Clojure tests/, expanded: false });
+  const toggle = screen.getByRole('button', { name: /Run Rust tests/, expanded: false });
   expect(screen.getByText('42 / 44')).toBeVisible();
   expect(screen.queryByText(/retried/)).not.toBeInTheDocument();
   fireEvent.click(toggle);
@@ -152,11 +152,11 @@ it('lets long rich titles wrap and says the counts once, in the tally', () => {
   const activity = activityProjectionFromWire(structuredClone(SHARED_DETAIL_PROJECTION))!;
   const row = activity.rows[0];
   row.duration_ms = 14825;
-  row.presentation!.aside = 'Lazytest';
+  row.presentation!.aside = 'cargo test';
   render(<ActivityPanel activity={activity} />);
   fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
-  const headline = screen.getByText('Run Clojure tests');
-  const heading = screen.getByRole('heading', { name: /Run Clojure tests/ });
+  const headline = screen.getByText('Run Rust tests');
+  const heading = screen.getByRole('heading', { name: /Run Rust tests/ });
   expect(headline).not.toHaveClass('truncate');
   expect(headline).toHaveClass('[overflow-wrap:anywhere]');
   // Regression, user report: the summary repeated the counts of the tally under it.
@@ -185,7 +185,7 @@ it('does not add a disclosure when the tally is the only content', () => {
   presentation.sections = [];
   render(<ActivityPanel activity={activity} />);
   fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
-  expect(screen.getByRole('heading', { name: /Run Clojure tests/ })).toBeVisible();
-  expect(screen.queryByRole('button', { name: /Run Clojure tests/ })).not.toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: /Run Rust tests/ })).toBeVisible();
+  expect(screen.queryByRole('button', { name: /Run Rust tests/ })).not.toBeInTheDocument();
   expect(screen.getByText('42 / 44')).toBeVisible();
 });

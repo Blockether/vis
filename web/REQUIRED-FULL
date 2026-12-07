@@ -1,0 +1,14 @@
+# Native full cohorts. Only http entries match every exchange.
+# Other modes check a subset or a browser-specific behavior. See docs/BROWSER-COMPAT.md.
+clients open
+cover-decision-local ort-wasm
+cover-decision-register http
+cover-decision-training unavailable
+cover-media-local body
+cover-media-models body
+cover-speech-voices http
+cover-voice-live page
+health open
+read-fresh-gateway open
+read-populated-gateway open
+read-populated-media partial

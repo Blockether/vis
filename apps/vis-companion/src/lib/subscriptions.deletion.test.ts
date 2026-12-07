@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { attachTransport } from './attach-test-fixture';
 import { GatewayClient } from './gateway';
 import { SessionSubscriptionHub } from './subscriptions';
 import { draftMessageKey, peekDraftMessage, writeDraftMessage } from './draft-messages';
@@ -40,20 +39,23 @@ describe('session deletion across app clients', () => {
       );
       await client.listSessions();
       await client.session('s1');
-      client.rememberRunningTurn('s1', { id: 'turn-1' });
+      client.rememberRunningTurn('s1', { id: 'turn-1' }, 4);
       const draft = draftMessageKey(client.base, 's1');
       writeDraftMessage(draft, { text: 'Unsent message' });
-      const transport = attachTransport({}, { autoAttach: true });
-      vi.spyOn(client, 'streamAttach').mockImplementation(transport.methods.streamAttach);
-      vi.spyOn(client, 'updateAttach').mockImplementation(transport.methods.updateAttach);
+      const streams: { cursors: Map<string, number>; emit: (event: SseEvent) => void }[] = [];
+      const fleetStream = vi.spyOn(client, 'streamFleetStatus').mockImplementation(() => vi.fn());
+      vi.spyOn(client, 'streamSessionEvents').mockImplementation((cursors, emit) => {
+        streams.push({ cursors, emit });
+        return vi.fn();
+      });
       hub = new SessionSubscriptionHub(client);
       const sessionSeen = vi.fn();
       const fleetSeen = vi.fn();
       hub.subscribeSession('s1', sessionSeen);
-      hub.subscribeSession('s2', vi.fn());
+      hub.watchSessions(['s2']);
       hub.subscribeFleet(fleetSeen);
-      await vi.waitFor(() => expect(transport.control).toHaveBeenCalledOnce());
-      const stream = transport.streams[0];
+      expect(fleetStream).not.toHaveBeenCalled();
+      const stream = streams.at(-1)!;
       stream.emit({ type: 'turn.started', session_id: 's1', turn_id: 'turn-1', seq: 4 });
       sessionSeen.mockClear();
       fleetSeen.mockClear();
@@ -64,12 +66,15 @@ describe('session deletion across app clients', () => {
         ...(channel === 'fleet' ? { scope: 'fleet' } : {}),
       };
       if (channel === 'reconnect') {
-        stream.lose();
-        stream.open();
-        await vi.waitFor(() => expect(transport.control).toHaveBeenCalledTimes(2));
-        expect(transport.control.mock.calls[1][1].attach).toContainEqual({ session_id: 's1', attach_id: 2, after: 4, epoch: 'epoch-1' });
-        fleetSeen.mockClear();
-        sessionSeen.mockClear();
+        stream.cursors.set('s1', 4);
+        const opened = streams.length;
+        hub.resync();
+        expect(streams).toHaveLength(opened + 1);
+        expect(streams.at(-1)!.cursors.get('s1')).toBe(4);
+        // A missing session answers the reconnect with deletion, without a ready frame.
+        streams.at(-1)!.emit(deleted);
+      } else {
+        stream.emit(deleted);
       }
       stream.emit(deleted);
       stream.emit({ type: 'session.deleted', session_id: 's1', seq: 5 });
@@ -77,6 +82,8 @@ describe('session deletion across app clients', () => {
 
       expect(sessionSeen.mock.calls).toEqual([[deleted]]);
       expect(fleetSeen.mock.calls).toEqual([[deleted]]);
+      expect([...hub.watchedSessionIds()]).toEqual(['s2']);
+      expect([...stream.cursors.keys()]).toEqual(['s2']);
       expect(client.cachedSession('s1')).toBeNull();
       expect(client.cachedRunningTurn('s1')).toBeNull();
       expect(client.cachedSessions()?.map((row) => row.id)).toEqual(['s2']);
@@ -89,25 +96,34 @@ describe('session deletion across app clients', () => {
       expect(page.rows.map((row) => row.id)).toEqual(['s2']);
       expect(page.total).toBe(1);
       const reopened = vi.fn();
-      const opened = transport.streams.length;
+      const opened = streams.length;
       hub.subscribeSession('s1', reopened);
+      hub.watchSessions(['s1']);
       expect(reopened).toHaveBeenCalledWith(
         expect.objectContaining({ type: 'session.deleted' }),
       );
       expect(reopened).toHaveBeenCalledTimes(1);
-      expect(transport.streams).toHaveLength(opened);
+      expect(streams).toHaveLength(opened);
     },
   );
-  it('keeps the same live fleet feed after the last session is deleted', async () => {
-    const t = attachTransport({}, { autoAttach: true });
-    hub = new SessionSubscriptionHub(t.client);
+  it('keeps the list on polling until fleet-only takes over after the last deletion', () => {
+    const client = new GatewayClient({ url: 'http://delete-last.example.com' });
+    const sessionFrames: Array<(event: SseEvent) => void> = [];
+    vi.spyOn(client, 'streamSessionEvents').mockImplementation((_cursors, emit) => {
+      sessionFrames.push(emit);
+      return vi.fn();
+    });
+    const fleetStream = vi.spyOn(client, 'streamFleetStatus').mockImplementation(() => vi.fn());
+    hub = new SessionSubscriptionHub(client);
     const states: boolean[] = [];
     hub.subscribeFleetState((live) => states.push(live));
-    hub.subscribeSession('s1', vi.fn());
-    hub.subscribeFleet(vi.fn());
-    await vi.waitFor(() => expect(t.control).toHaveBeenCalledOnce());
-    t.streams[0].emit({ type: 'session.deleted', scope: 'fleet', session_id: 's1', seq: 1 });
-    expect(t.streams).toHaveLength(1);
+    hub.watchSessions(['s1']);
+    hub.subscribeFleet(() => {});
+    sessionFrames.at(-1)!({ type: 'subscription.ready', scope: 'fleet', seq: 0 });
     expect(states).toEqual([false, true]);
+
+    sessionFrames.at(-1)!({ type: 'session.deleted', scope: 'fleet', session_id: 's1', seq: 1 });
+    expect(fleetStream).toHaveBeenCalledOnce();
+    expect(states).toEqual([false, true, false]);
   });
 });

@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import fixture from '../../../../packages/vis-contract/resources/vis-contract/fixtures/live-primitives.json';
-import viewSchema from '../../../../packages/vis-contract/resources/vis-contract/schema/view.json';
+import fixture from '../../../../contract/fixtures/live-primitives.json';
+import viewSchema from '../../../../contract/schema/view.json';
 import type { AppActionResult } from '../lib/app-actions';
 import { Markdown } from './ChatContent';
 import { LiveViewPanel } from './LiveView';
@@ -297,7 +297,7 @@ describe('a canvas', () => {
     const item = (id: string) => document.querySelector<HTMLElement>(`[data-canvas-card="${id}"]`)!;
     const verify = within(item('verify'));
     expect(verify.getAllByRole('listitem').map((task) => task.textContent?.trim())).toEqual([
-      'clojure -M:test',
+      'cargo test --workspace',
       'npm test',
     ]);
     expect(verify.getAllByRole('checkbox').map((box) => box.getAttribute('aria-checked'))).toEqual(['true', 'false']);
@@ -305,7 +305,7 @@ describe('a canvas', () => {
     expect(verify.getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual(['Part', 'Time']);
     const ship = within(item('ship'));
     expect(ship.getByRole('heading', { level: 3, name: 'Release' })).toBeVisible();
-    expect(item('ship').querySelector('pre code')?.textContent).toContain('clojure -T:build release');
+    expect(item('ship').querySelector('pre code')?.textContent).toContain('bin/release --version 1.2.3');
     expect(item('ship').querySelector('blockquote')?.textContent).toContain('after the checks pass');
     // The item and a message draw the same text with the same renderer.
     for (const id of ['verify', 'ship']) {

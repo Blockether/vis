@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
-import { attached } from '../lib/attach-test-fixture';
 import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 
 import { renderSessionScreen, sessionFixture } from './session-screen-harness';
-import activityFixture from '../../../../packages/vis-contract/resources/vis-contract/fixtures/activity.json';
+import activityFixture from '../../../../contract/fixtures/activity.json';
 import { STORY_LIVE_VIEW } from '../dev/story-data';
 
 // The engine opens a view inside a tool call, so the view names that call as its owner.
@@ -39,10 +38,8 @@ describe('live views on session open', () => {
       client: { liveViews, turnTrace: () => Promise.resolve([]) },
       subscriptions: {
         subscribeConnection: connected,
-        subscribeSession: (sid: string, on: (event: Record<string, unknown>) => void) => {
+        subscribeSession: (_sid: string, on: (event: Record<string, unknown>) => void) => {
           listeners.add(on);
-          on(attached(sid, { turn: { turn_id: 't-live', iteration: 0, is_truncated: false,
-            frames: [{ type: 'turn.started', turn_id: 't-live', request: 'Watch the fleet scan.' }] } }));
           return () => listeners.delete(on);
         },
       },

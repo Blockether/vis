@@ -1,0 +1,269 @@
+use serde_json::json;
+use std::{
+    future::Future,
+    rc::Rc,
+    task::{Context, Poll, Waker},
+};
+use vis_config::{
+    Config, ConfigError, ConfigPaths, ConfigSources, MemoryConfigFiles, Tier, validate,
+};
+
+fn now<T>(future: impl Future<Output = T>) -> T {
+    match std::pin::pin!(future).poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(value) => value,
+        Poll::Pending => panic!("Memory configuration must not wait"),
+    }
+}
+
+fn setup(entries: &[(&str, &str)]) -> (Rc<MemoryConfigFiles>, ConfigPaths) {
+    let host = Rc::new(MemoryConfigFiles::default());
+    host.values
+        .borrow_mut()
+        .text
+        .extend(entries.iter().map(|(p, t)| (p.to_string(), t.to_string())));
+    (
+        host,
+        ConfigPaths {
+            home: "/home/.vis".into(),
+            root: Some("/repo".into()),
+        },
+    )
+}
+
+#[test]
+fn merges_four_tiers_and_ignores_routing_in_the_committed_project() {
+    let (host, paths) = setup(&[
+        (
+            "/home/.vis/config.yml",
+            "default_provider: mine\ntoggles: {aimode: true, sounds: true}\nextensions: {demo: {repo: test, ref: old}}\n",
+        ),
+        ("/home/.vis/vis.yaml", "default_provider: ignored\n"),
+        ("/home/.vis/state.yml", "toggles: {aimode: false}\n"),
+        (
+            "/repo/vis.yml",
+            "default_provider: team\ndefault_model: team-model\ntoggles: {bash: true, sounds: false}\n",
+        ),
+        (
+            "/repo/.vis/config.yaml",
+            "default_model: other\ntoggles: {bash: false}\nextensions: {demo: {ref: new}}\n",
+        ),
+    ]);
+    let config = now(Config::read(
+        host.clone(),
+        paths.clone(),
+        ConfigSources::default(),
+    ))
+    .unwrap();
+    assert_eq!(config.raw()["default_provider"], "mine");
+    assert_eq!(config.raw()["default_model"], "other");
+    assert_eq!(
+        config.raw()["toggles"],
+        json!({"aimode":false,"sounds":false,"bash":false})
+    );
+    assert_eq!(config.raw()["extensions"]["demo"], json!({"ref":"new"}));
+    assert_eq!(config.provenance(&["toggles", "aimode"]), Some(Tier::State));
+    assert_eq!(config.provenance(&["extensions", "demo", "repo"]), None);
+    let config = now(Config::read(
+        host,
+        paths,
+        ConfigSources {
+            global: false,
+            project: false,
+        },
+    ))
+    .unwrap();
+    assert_eq!(config.raw(), json!({"default_provider":"mine"}));
+}
+
+#[test]
+fn keeps_authored_text_and_environment_references_during_writes() {
+    let authored = "# Authored note\nagent_name: Example\n";
+    let (host, paths) = setup(&[
+        ("/home/.vis/config.yml", authored),
+        (
+            "/home/.vis/state.yml",
+            "providers:\n  - id: golden\n    api_key: ${TEST_KEY}\n    base_url: http://127.0.0.1:1234/v1\n    api_style: openai-compatible-chat\n    models: [gold-model, {name: other, context: 24000}]\n",
+        ),
+    ]);
+    host.environment
+        .borrow_mut()
+        .insert("TEST_KEY".into(), "a test value".into());
+    let config = now(Config::read(
+        host.clone(),
+        paths.clone(),
+        ConfigSources::default(),
+    ))
+    .unwrap();
+    vis_testkit::validate_root_schema("config", &config.raw()).unwrap();
+    assert_eq!(
+        config.providers().providers[0].api_key.as_deref(),
+        Some("a test value")
+    );
+    assert_eq!(
+        config.providers().providers[0].models[1].context,
+        Some(24000)
+    );
+    assert!(!format!("{:?}", config.providers()).contains("a test value"));
+    now(config.update(Tier::State, |state| {
+        state["toggles"]["sounds"] = false.into()
+    }))
+    .unwrap();
+    let files = host.values.borrow();
+    assert_eq!(files.text["/home/.vis/config.yml"], authored);
+    assert!(files.text["/home/.vis/state.yml"].contains("${TEST_KEY}"));
+    assert!(!files.text["/home/.vis/state.yml"].contains("a test value"));
+    drop(files);
+    assert_eq!(
+        now(config.update(Tier::State, |v| v["agent_name"] = "New".into())),
+        Err(ConfigError::Conflict)
+    );
+    let next = now(Config::read(host, paths, ConfigSources::default())).unwrap();
+    assert_eq!(next.raw()["toggles"]["sounds"], false);
+}
+
+#[test]
+fn project_edits_remove_an_empty_overlay_and_do_not_create_an_alias() {
+    let authored = "# Keep this note.\ntoggles: {bash: false}\n";
+    let (host, paths) = setup(&[
+        ("/repo/vis.yml", authored),
+        ("/repo/.vis/config.yaml", "toggles: {bash: true}\n"),
+    ]);
+    let config = now(Config::read(host.clone(), paths, ConfigSources::default())).unwrap();
+    now(config.update(Tier::Overlay, |v| {
+        v["toggles"].as_object_mut().unwrap().shift_remove("bash");
+    }))
+    .unwrap();
+    let files = host.values.borrow();
+    assert_eq!(files.text["/repo/vis.yml"], authored);
+    assert!(!files.text.contains_key("/repo/.vis/config.yaml"));
+    drop(files);
+    let config = now(Config::read(
+        host,
+        ConfigPaths {
+            home: "/home/.vis".into(),
+            root: Some("/home".into()),
+        },
+        ConfigSources::default(),
+    ))
+    .unwrap();
+    assert_eq!(
+        now(config.update(Tier::Overlay, |v| v["toggles"]["bash"] = true.into())),
+        Err(ConfigError::Alias)
+    );
+}
+
+#[test]
+fn closed_schema_reports_paths_without_revealing_credentials() {
+    let bad = json!({"providers":[{"id":"local","api_key":"test-redacted","base_urll":"http://localhost"}],"sandbox":{}});
+    let problems = validate(&bad).unwrap_err();
+    assert!(vis_testkit::validate_root_schema("config", &bad).is_err());
+    assert!(
+        problems
+            .iter()
+            .any(|e| e.path == "providers[0].base_urll" && e.message.contains("base_url"))
+    );
+    assert!(problems.iter().any(|e| e.path == "sandbox"));
+    assert!(!format!("{problems:?}").contains("test-redacted"));
+}
+
+#[test]
+fn shares_valid_mcp_servers_with_claude_without_overwriting_vis_servers() {
+    let (host, paths) = setup(&[
+        (
+            "/repo/.mcp.json",
+            r#"{"mcpServers":{"other":{"command":"worker","args":["${FLAG:-default}"]},"demo":{"url":"https://shared.example/"},"bad":{"type":"unsupported"}}}"#,
+        ),
+        (
+            "/repo/vis.yml",
+            "mcp:\n  servers:\n    demo: {transport: streamable_http, url: 'https://vis.example/'}\n",
+        ),
+    ]);
+    let config = now(Config::read(host, paths, ConfigSources::default())).unwrap();
+    let raw = config.raw();
+    assert_eq!(raw["mcp"]["servers"]["demo"]["url"], "https://vis.example/");
+    assert_eq!(raw["mcp"]["servers"]["other"]["args"][0], "default");
+    assert!(raw["mcp"]["servers"].get("bad").is_none());
+    vis_testkit::validate_root_schema("config", &raw).unwrap();
+}
+
+#[test]
+fn validates_runtime_ids_from_the_runtime_package_contract() {
+    assert!(vis_config::validate(&json!({"runtime":"custom-2"})).is_ok());
+    for id in ["Uppercase", "ends-with-line\n", "123"] {
+        let errors = vis_config::validate(&json!({"runtime":id})).unwrap_err();
+        assert!(errors.iter().any(|error| error.path == "runtime"));
+    }
+}
+
+#[test]
+fn migrates_legacy_runtime_settings_before_merging_and_writing() {
+    let (host, paths) = setup(&[(
+        "/repo/.vis/config.yml",
+        r#"
+python: {tls_strict: false, environment: shared}
+runtime: local-runtime
+runtime_settings:
+  python: {environment: project}
+  local-runtime: {cache: false}
+workspace:
+  filesystem:
+    - id: notes
+      path: /example/notes
+      python_name: legacy_path
+      runtime_settings: {python: {root_alias: notes_path}, local-runtime: {root_alias: notes}}
+    - id: library
+      path: /example/library
+      python_name: library_path
+"#,
+    )]);
+    let config = now(Config::read(host.clone(), paths, ConfigSources::default())).unwrap();
+    let raw = config.raw();
+    assert_eq!(config.runtime().unwrap(), "local-runtime");
+    assert!(raw.get("python").is_none());
+    assert_eq!(
+        raw["runtime_settings"]["python"],
+        json!({"tls_strict": false, "environment":"project"})
+    );
+    assert_eq!(
+        raw.pointer("/workspace/filesystem/0/runtime_settings/local-runtime/root_alias"),
+        Some(&json!("notes"))
+    );
+    assert_eq!(
+        raw.pointer("/workspace/filesystem/0/runtime_settings/python/root_alias"),
+        Some(&json!("notes_path"))
+    );
+    assert_eq!(
+        raw.pointer("/workspace/filesystem/1/runtime_settings/python/root_alias"),
+        Some(&json!("library_path"))
+    );
+    now(config.update(Tier::Overlay, |v| {
+        v["runtime_settings"]["local-runtime"]["cache"] = json!(true)
+    }))
+    .unwrap();
+    let written = &host.values.borrow().text["/repo/.vis/config.yml"];
+    assert!(!written.contains("python_name"));
+    assert!(written.contains("runtime_settings"));
+}
+
+#[test]
+fn validates_open_runtime_settings_and_uses_the_distribution_default() {
+    let fixture = vis_testkit::load_fixture("runtime-config");
+    vis_testkit::validate_root_schema("config", &fixture).unwrap();
+    validate(&fixture).unwrap();
+    assert!(validate(&json!({"runtime_settings":{"Bad":{}}})).is_err());
+    assert!(validate(&json!({"runtime_settings":{"local-runtime":false}})).is_err());
+    let (host, paths) = setup(&[]);
+    let config = now(Config::read(host, paths, ConfigSources::default())).unwrap();
+    let source: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../contract/engine/resources/META-INF/vis/distribution.json"
+    ))
+    .unwrap();
+    assert_eq!(config.runtime().unwrap(), source["runtime"]);
+    for id in ["apps_inline", "apps_session", "apps_global"] {
+        assert!(
+            !vis_config::settings::builtins()
+                .iter()
+                .any(|spec| spec.id == id)
+        );
+    }
+}

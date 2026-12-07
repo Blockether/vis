@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { ActivityPanel } from './ActivityPanel';
 import { activityProjectionFromWire } from '../lib/activity';
 import { TONE_WORD } from '../lib/view-ink';
-import shellGallery from '../../../../packages/vis-contract/resources/vis-contract/fixtures/activity-shell.json';
+import shellGallery from '../../../../contract/fixtures/activity-shell.json';
 
 const projections = shellGallery.map(({ projection }) => activityProjectionFromWire(projection)!);
 

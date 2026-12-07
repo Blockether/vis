@@ -1,0 +1,875 @@
+//! Optional services supplied by slices that do not own HTTP admission.
+
+use crate::{
+    ApiError, Request, Response,
+    events::Sources,
+    ports::{
+        DecisionFuture, DecisionInput, DecisionUpload, ImportedDecision, Inference, LiveReadiness,
+        LocalBoxFuture, Precision,
+    },
+    store::{ModelPin, NewSession, SessionFacts, Store, UnavailableStore},
+};
+use serde_json::{Value, json};
+use std::rc::Rc;
+
+pub type ApiFuture<'a, T> = LocalBoxFuture<'a, Result<T, ApiError>>;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Probe {
+    #[default]
+    None,
+    Changed,
+    All,
+}
+
+/// The router owns the model catalog and makes no live call for `Probe::None`.
+pub trait Routing {
+    fn snapshot(&self, _probe: Probe) -> ApiFuture<'_, Value> {
+        Box::pin(async { Ok(json!({"providers": []})) })
+    }
+
+    /// Read the catalog in a session project, or use the machine catalog.
+    fn snapshot_scoped<'a>(&'a self, probe: Probe, _session: &'a str) -> ApiFuture<'a, Value> {
+        self.snapshot(probe)
+    }
+
+    /// Report whether a route can be tried now. Do not probe a provider.
+    fn route_available(&self, _provider: &str) -> bool {
+        true
+    }
+
+    fn validate_pin_scoped<'a>(
+        &'a self,
+        pin: ModelPin,
+        _session: &'a str,
+    ) -> ApiFuture<'a, ModelPin> {
+        self.validate_pin(pin)
+    }
+
+    fn validate_pin(&self, pin: ModelPin) -> ApiFuture<'_, ModelPin> {
+        Box::pin(async move {
+            Err(ApiError::new(
+                400,
+                "unknown-provider",
+                "Select a provider configured on this gateway.",
+            )
+            .extra("provider_id", json!(pin.provider)))
+        })
+    }
+
+    fn default_model(&self) -> ApiFuture<'_, ModelPin> {
+        Box::pin(async {
+            Err(ApiError::new(
+                503,
+                "no-provider",
+                "make-router requires at least one provider",
+            ))
+        })
+    }
+}
+
+/// Running work, journal cursors and event delivery use one event hub.
+pub trait Events {
+    fn hub(&self) -> &vis_events::Hub;
+    fn metrics(&self) -> serde_json::Map<String, Value> {
+        serde_json::Map::new()
+    }
+    fn sources(&self) -> Option<Rc<dyn Sources>> {
+        None
+    }
+    fn release_leases(&self, ids: &[String]) {
+        let sources = self.sources();
+        for id in ids {
+            self.hub().release_client(id);
+            if let Some(sources) = &sources {
+                sources.release_client(id);
+            }
+        }
+    }
+    /// Publish View events through the same sequencer as turn events.
+    fn publish_view<'a>(
+        &'a self,
+        sid: Option<&'a str>,
+        kind: vis_events::Kind,
+        ts: u64,
+        fields: vis_events::Fields,
+        durable: bool,
+    ) -> ApiFuture<'a, ()> {
+        Box::pin(async move {
+            match sid {
+                Some(sid) => self
+                    .hub()
+                    .publish(kind, sid, ts, fields, durable)
+                    .map(|_| ()),
+                None => self.hub().publish_fleet(kind, None, ts, fields),
+            }
+            .map_err(|_| ApiError::new(500, "internal-error", "The event sequence is unavailable."))
+        })
+    }
+    fn load_session<'a>(&'a self, session: &'a str) -> ApiFuture<'a, bool> {
+        Box::pin(async move { Ok(self.hub().head(session).is_some()) })
+    }
+    fn session_exists<'a>(&'a self, session: &'a str) -> ApiFuture<'a, bool> {
+        self.load_session(session)
+    }
+    fn created(&self, _session: &crate::store::SessionFacts) {}
+    fn renamed<'a>(&'a self, _session: &'a str, _title: &'a str) -> LocalBoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
+    fn cursor(&self, session: &str) -> i64 {
+        self.hub()
+            .head(session)
+            .unwrap_or_default()
+            .min(i64::MAX as u64) as i64
+    }
+    fn working(&self, session: &str) -> bool {
+        self.current_turn(session).is_some()
+    }
+    fn current_turn(&self, session: &str) -> Option<String> {
+        self.hub().current_turn(session)
+    }
+    fn running_turn(&self, _session: &str, _turn: &str) -> Option<Value> {
+        None
+    }
+    fn awaiting_count(&self, _session: &str) -> usize {
+        0
+    }
+    fn awaiting(&self, session: &str) -> bool {
+        self.awaiting_count(session) != 0
+    }
+    fn queue_paused(&self, _session: &str) -> Value {
+        Value::Null
+    }
+    fn running_client(&self, _session: &str) -> Option<String> {
+        None
+    }
+    fn queued(&self, _session: &str) -> Value {
+        json!([])
+    }
+    fn queue_view<'a>(&'a self, session: &'a str) -> ApiFuture<'a, Value> {
+        Box::pin(async move {
+            Ok(json!({"turns":self.queued(session),"queue_paused":self.queue_paused(session)}))
+        })
+    }
+    fn deleted<'a>(&'a self, sessions: &'a [String]) -> LocalBoxFuture<'a, ()> {
+        Box::pin(async move {
+            for session in sessions {
+                self.hub().forget(session);
+            }
+        })
+    }
+}
+
+impl Events for vis_events::Hub {
+    fn hub(&self) -> &vis_events::Hub {
+        self
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct PromptOptions {
+    pub runtime: Option<String>,
+    pub audience: Option<String>,
+    pub interactive: Option<bool>,
+}
+
+/// Runtime-independent hooks. The default does not bind or inspect guest code.
+pub trait SessionHost {
+    /// Check or migrate the source runtime pin before the fork transaction.
+    fn prepare_fork(&self, _session: String, _through: Option<String>) -> ApiFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn runtimes(&self) -> ApiFuture<'_, Vec<Value>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    /// Run one block in the approved session guest without calling a model.
+    fn run_block(&self, _session: SessionFacts, _code: String) -> ApiFuture<'_, (String, bool)> {
+        Box::pin(async {
+            Err(ApiError::new(
+                503,
+                "runtime-unavailable",
+                "Select an available session runtime.",
+            ))
+        })
+    }
+
+    fn canonical_root(&self, root: String) -> ApiFuture<'_, String> {
+        Box::pin(async { Ok(root) })
+    }
+
+    /// Refuse an explicit root that is not a directory on this host.
+    fn session_root(&self, root: String) -> ApiFuture<'_, String> {
+        self.canonical_root(root)
+    }
+
+    fn workspace_git(&self, _root: String) -> ApiFuture<'_, Value> {
+        Box::pin(async { Ok(Value::Null) })
+    }
+
+    fn prepare(&self, session: NewSession) -> ApiFuture<'_, NewSession> {
+        Box::pin(async { Ok(session) })
+    }
+
+    fn prompt(&self, _id: String, _opts: PromptOptions) -> ApiFuture<'_, Option<Value>> {
+        Box::pin(async {
+            Err(ApiError::new(
+                503,
+                "runtime-unavailable",
+                "Select an available session runtime.",
+            ))
+        })
+    }
+
+    fn set_tools(&self, _id: String, _tools: Vec<String>) -> ApiFuture<'_, ()> {
+        Box::pin(async {
+            Err(ApiError::new(
+                503,
+                "runtime-unavailable",
+                "Select an available session runtime.",
+            ))
+        })
+    }
+
+    fn preview_setting(&self, id: String, _slot: String, _value: String) -> ApiFuture<'_, bool> {
+        Box::pin(async move {
+            Err(
+                ApiError::new(404, "unknown-setting", "This setting has no preview")
+                    .extra("id", id),
+            )
+        })
+    }
+
+    /// Read local branches or check out one known local branch.
+    fn branches(&self, _root: String, branch: Option<String>) -> ApiFuture<'_, Value> {
+        Box::pin(async move {
+            if branch.is_none() {
+                Ok(json!({"branch":null,"branches":[]}))
+            } else {
+                Err(ApiError::new(
+                    503,
+                    "workspace-unavailable",
+                    "Session workspace is unavailable.",
+                ))
+            }
+        })
+    }
+
+    /// Resolve a new directory relative to the old root, without changing the saved session.
+    fn resolve_root(&self, _current: Option<String>, _path: String) -> ApiFuture<'_, String> {
+        Box::pin(async {
+            Err(ApiError::new(
+                503,
+                "workspace-unavailable",
+                "Session workspace is unavailable.",
+            ))
+        })
+    }
+
+    /// Load the Companion standalone transcript template, when installed.
+    fn transcript_template(&self) -> ApiFuture<'_, Option<String>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn release_session(&self, _id: String) -> LocalBoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
+
+    fn release_leases(&self, _ids: Vec<String>) -> LocalBoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum BashCall {
+    Start(Value),
+    List,
+    Read {
+        id: String,
+        wait_ms: u64,
+    },
+    Logs {
+        id: String,
+        options: serde_json::Map<String, Value>,
+    },
+    Input {
+        id: String,
+        text: String,
+    },
+    Stop {
+        id: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum WorkCall {
+    Resources,
+    ResourceLogs(String),
+    ResourceStop(String),
+    Tasks,
+    Task { id: String, include_record: bool },
+    TaskCancel(String),
+    TaskLog(String),
+    TaskAcknowledge(String),
+}
+
+impl WorkCall {
+    /// A valid session with no live task or resource owner.
+    pub fn offline(self) -> Result<Value, ApiError> {
+        match self {
+            Self::Resources => Ok(json!({"resources":[]})),
+            Self::ResourceLogs(_) => Ok(json!({"lines":null})),
+            Self::ResourceStop(id) => Ok(
+                json!({"result":"unknown","id":id,"message":"No such resource in this session."}),
+            ),
+            Self::Tasks => Ok(json!({"tasks":[]})),
+            _ => Err(ApiError::new(404, "task-not-found", "unknown Task")),
+        }
+    }
+}
+
+/// The host verifies the named SDK lease and session before dispatch. A
+/// gateway bearer token alone does not grant use of the SDK shell.
+/// An installed extension that asks for an SDK Bash process in its bound session.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ExtensionShell {
+    pub name: String,
+    /// Declared read grants, after `~` expansion.
+    pub read: Vec<String>,
+    /// Declared read-write grants, after `~` expansion.
+    pub read_write: Vec<String>,
+    /// The worker's own scratch directory.
+    pub scratch: String,
+}
+
+pub trait BashHost {
+    /// Run a Bash call for an installed extension under the session jail and its grants.
+    fn extension_bash<'a>(
+        &'a self,
+        _session: String,
+        _caller: ExtensionShell,
+        _call: BashCall,
+    ) -> ApiFuture<'a, Value> {
+        Box::pin(async {
+            let message = "The Bash jail is unavailable.";
+            Err(ApiError::new(503, "bash-unavailable", message).public(message))
+        })
+    }
+
+    /// Person-facing work, after the route authorizes the gateway request.
+    fn work<'a>(&'a self, _session: String, call: WorkCall) -> ApiFuture<'a, Value> {
+        Box::pin(async move { call.offline() })
+    }
+
+    fn bash<'a>(
+        &'a self,
+        _request: &'a Request,
+        _session: String,
+        _call: BashCall,
+    ) -> ApiFuture<'a, Value> {
+        Box::pin(async {
+            let message = "A live named SDK client lease is required";
+            Err(ApiError::new(403, "permission-denied", message).public(message))
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum FileCall {
+    Browse {
+        path: Option<String>,
+    },
+    CreateFolder {
+        path: String,
+        name: String,
+    },
+    Preview {
+        path: String,
+        line: u64,
+    },
+    Content,
+    Open {
+        path: String,
+    },
+    Suggest {
+        query: String,
+        limit: usize,
+        now_ms: u64,
+    },
+    Sdk(FileAction),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum FileAction {
+    Read {
+        path: String,
+        encoding: Option<String>,
+    },
+    Write {
+        path: String,
+        data: String,
+        base64: bool,
+        append: bool,
+    },
+    List(String),
+    Stat(String),
+    Exists(String),
+    Mkdir(String),
+    Remove(String),
+    Copy {
+        from: String,
+        to: String,
+    },
+    Move {
+        from: String,
+        to: String,
+    },
+}
+
+/// The host admits SDK callers, then checks the session and policy. The
+/// browser routes use the gateway credential, not an SDK write grant.
+/// One already scoped file request. A reference can name any allowed regular
+/// file; a preview link can serve only a file with a recognized audio or video header.
+#[derive(Clone, Debug)]
+pub enum FileContent {
+    Preview {
+        path: String,
+    },
+    Reference {
+        path: String,
+        media_type: String,
+        filename: Option<String>,
+    },
+}
+
+pub trait FileHost {
+    /// Check that the session may read the referenced file. Do not retain the grant.
+    fn check_reference<'a>(
+        &'a self,
+        _request: &'a Request,
+        _session: String,
+        _path: String,
+    ) -> ApiFuture<'a, ()> {
+        Box::pin(async { Err(files_unavailable()) })
+    }
+
+    /// Check the current grant and open the file, with Range support.
+    fn content<'a>(
+        &'a self,
+        _request: &'a Request,
+        _session: String,
+        _call: FileContent,
+    ) -> ApiFuture<'a, Response> {
+        Box::pin(async { Err(files_unavailable()) })
+    }
+
+    fn files<'a>(
+        &'a self,
+        _request: &'a Request,
+        _session: Option<String>,
+        _call: FileCall,
+    ) -> ApiFuture<'a, Value> {
+        Box::pin(async { Err(files_unavailable()) })
+    }
+}
+
+fn files_unavailable() -> ApiError {
+    ApiError::new(
+        503,
+        "files-unavailable",
+        "The file service is not available.",
+    )
+}
+
+/// One command on the configured provider fleet. Secrets in `input` must not be logged.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProviderOp {
+    Presets,
+    Add,
+    Remove,
+    AuthStart,
+    AuthComplete,
+    AuthPoll,
+    AuthCancel,
+    Limits,
+    Logout,
+    Models,
+    ResetCredits,
+    Status,
+    Catalog,
+    Select,
+}
+
+/// The host owns provider HTTP, OAuth state, persistent picks and the SDK vault.
+pub trait ProviderRoutes {
+    fn provider(
+        &self,
+        _op: ProviderOp,
+        _provider: Option<String>,
+        _context_session: Option<String>,
+        _input: Value,
+    ) -> ApiFuture<'_, Value> {
+        unavailable_provider_route()
+    }
+
+    fn session_default(&self, _session: &SessionFacts) -> ApiFuture<'_, Option<ModelPin>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn session_pin(&self, _id: String, _pin: Option<ModelPin>) -> ApiFuture<'_, ()> {
+        unavailable_provider_route()
+    }
+
+    fn reveal_secret(&self, _handle: String) -> ApiFuture<'_, Option<String>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn forget_secret(&self, _handle: String) -> ApiFuture<'_, bool> {
+        Box::pin(async { Ok(false) })
+    }
+}
+
+fn unavailable_provider_route<T>() -> ApiFuture<'static, T> {
+    Box::pin(async {
+        Err(ApiError::new(
+            503,
+            "provider-unavailable",
+            "No provider host is available.",
+        ))
+    })
+}
+
+/// Remote Decisions API. Availability reads credentials, not model state.
+pub trait DecisionProvider {
+    fn available(&self) -> ApiFuture<'_, bool> {
+        Box::pin(async { Ok(false) })
+    }
+    fn decide(&self, request: DecisionInput) -> DecisionFuture<'_, Value>;
+}
+
+/// Registry metadata and training do not require the inference backend.
+/// The host must not publish an import until its runtime validation succeeds.
+pub trait DecisionRegistry {
+    fn precision(&self) -> ApiFuture<'_, Precision> {
+        Box::pin(async { Ok(Precision::Fp32) })
+    }
+    fn versions(&self) -> ApiFuture<'_, Vec<ImportedDecision>> {
+        Box::pin(async { Ok(vec![]) })
+    }
+    fn resolve(&self, _name: String) -> ApiFuture<'_, Option<ImportedDecision>> {
+        Box::pin(async { Ok(None) })
+    }
+    fn alias(&self, _name: String) -> ApiFuture<'_, Option<Value>> {
+        Box::pin(async { Ok(None) })
+    }
+    fn activate(
+        &self,
+        _name: String,
+        _target: String,
+        _expected: Option<String>,
+    ) -> ApiFuture<'_, Option<Value>> {
+        Box::pin(async { Ok(None) })
+    }
+    fn training_start(&self, _request: Value) -> ApiFuture<'_, Option<Value>> {
+        Box::pin(async { Ok(None) })
+    }
+    fn training_job(&self, _id: String, _cancel: bool) -> ApiFuture<'_, Option<Value>> {
+        Box::pin(async { Ok(None) })
+    }
+    fn import(
+        &self,
+        mut archive: DecisionUpload,
+        _inference: Option<Rc<dyn Inference>>,
+    ) -> ApiFuture<'_, Value> {
+        Box::pin(async move {
+            while archive.read().await?.is_some() {}
+            Err(crate::ports::DecisionRefusal::Unavailable(
+                "Decision model runtime is not available".into(),
+            )
+            .into())
+        })
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct LiveStart {
+    pub session: String,
+    pub body: Value,
+    pub origin: Option<String>,
+    pub readiness: LiveReadiness,
+}
+
+#[derive(Clone)]
+pub struct VoiceTicket {
+    pub session: String,
+    pub voice: String,
+    pub origin: Option<String>,
+    pub ticket: String,
+}
+
+impl std::fmt::Debug for VoiceTicket {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VoiceTicket")
+            .field("session", &self.session)
+            .field("voice", &self.voice)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A request-scoped host adapter pairs a successful ticket claim with the
+/// socket upgrade when it gets HTTP 101. Never upgrade on claim alone.
+pub trait VoiceMedia {
+    fn start(&self, request: LiveStart) -> ApiFuture<'_, Value>;
+    fn snapshot(&self, session: String, voice: String) -> ApiFuture<'_, Option<Value>>;
+    fn close(&self, session: String, voice: String) -> ApiFuture<'_, bool>;
+    fn claim(&self, ticket: VoiceTicket) -> ApiFuture<'_, bool>;
+}
+
+/// Configuration file paths and the host that owns them.
+#[derive(Clone)]
+pub struct Configuration {
+    pub files: Rc<dyn vis_config::ConfigFiles>,
+    pub paths: vis_config::ConfigPaths,
+    pub settings: Rc<dyn SettingHost>,
+}
+
+impl std::fmt::Debug for Configuration {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Configuration")
+            .field("paths", &self.paths)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Coordinates of a scoped settings read or write.
+#[derive(Clone, Copy, Debug)]
+pub struct SettingTarget<'a> {
+    pub root: Option<&'a str>,
+    pub scope: &'a str,
+    pub id: Option<&'a str>,
+    pub sources: vis_config::ConfigSources,
+}
+
+/// The host can load settings and their external values in one pass.
+#[derive(Debug, Default)]
+pub struct HostSettings {
+    pub specs: Vec<vis_config::SettingSpec>,
+    pub external: vis_config::settings::Values,
+    pub change_hooks: std::collections::BTreeSet<String>,
+    /// Extension states that own settings in this scope.
+    pub sections: Vec<Value>,
+}
+
+/// Additional settings come from the extensions and tools that the host loads.
+pub trait SettingHost {
+    fn catalog<'a>(&'a self, _target: SettingTarget<'a>) -> ApiFuture<'a, HostSettings> {
+        Box::pin(async { Ok(HostSettings::default()) })
+    }
+    fn tool_names(&self, _root: Option<&str>) -> Vec<String> {
+        Vec::new()
+    }
+    fn write_external<'a>(
+        &'a self,
+        _target: SettingTarget<'a>,
+        _spec: &'a vis_config::SettingSpec,
+        _value: Option<Value>,
+    ) -> ApiFuture<'a, ()> {
+        Box::pin(async {
+            Err(ApiError::new(
+                503,
+                "setting-unavailable",
+                "The setting owner is not available",
+            ))
+        })
+    }
+    fn check_value<'a>(&'a self, _id: &'a str, _value: &'a Value) -> ApiFuture<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+    fn changed<'a>(
+        &'a self,
+        _target: SettingTarget<'a>,
+        _spec: &'a vis_config::SettingSpec,
+        _old: &'a Value,
+        _new: &'a Value,
+    ) -> ApiFuture<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+    fn check_access<'a>(
+        &'a self,
+        _root: &'a str,
+        host: &'a Value,
+        desired: &'a Value,
+    ) -> ApiFuture<'a, ()> {
+        Box::pin(async move {
+            // Without a canonical path adapter, refuse a changed project grant.
+            if ["workspace", "jail"]
+                .iter()
+                .any(|key| host[*key] != desired[*key])
+            {
+                Err(ApiError::new(
+                    400,
+                    "settings/host-policy",
+                    "Project access settings cannot expand the host policy; change the global policy first",
+                ))
+            } else {
+                Ok(())
+            }
+        })
+    }
+    fn reload_extensions(&self, _root: Option<String>) -> ApiFuture<'_, Value> {
+        Box::pin(async {
+            Err(ApiError::new(
+                501,
+                "not-implemented",
+                "route is not implemented",
+            ))
+        })
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct NoSettingHost;
+impl SettingHost for NoSettingHost {}
+
+impl Default for Configuration {
+    fn default() -> Self {
+        Self {
+            files: Rc::new(vis_config::MemoryConfigFiles::default()),
+            paths: vis_config::ConfigPaths {
+                home: "/.vis".into(),
+                root: None,
+            },
+            settings: Rc::new(NoSettingHost),
+        }
+    }
+}
+
+/// The browser loads the generated OpenAPI asset only when a route needs it.
+pub trait OpenApiAsset {
+    fn load(&self, etag: &'static str, size: usize) -> ApiFuture<'_, Vec<u8>>;
+}
+
+pub struct Services {
+    pub configuration: Configuration,
+    pub store: Rc<dyn Store>,
+    pub routing: Rc<dyn Routing>,
+    pub providers: Rc<dyn ProviderRoutes>,
+    pub events: Rc<dyn Events>,
+    pub sessions: Rc<dyn SessionHost>,
+    pub bash: Rc<dyn BashHost>,
+    pub files: Rc<dyn FileHost>,
+    pub turns: Rc<dyn crate::turns::Turns>,
+    pub inference: Option<Rc<dyn Inference>>,
+    pub decision_provider: Option<Rc<dyn DecisionProvider>>,
+    pub decision_registry: Option<Rc<dyn DecisionRegistry>>,
+    pub voice_media: Option<Rc<dyn VoiceMedia>>,
+    pub views: Rc<dyn crate::views::ViewHost>,
+    pub openapi: Option<Rc<dyn OpenApiAsset>>,
+    pub devices: Option<Rc<dyn crate::devices::Devices>>,
+    pub automation_io: Option<Rc<dyn crate::automation::AutomationIo>>,
+    pub council: Rc<dyn crate::council::Host>,
+    pub mcp: Rc<crate::mcp::Registry>,
+    pub extensions: Rc<dyn crate::extensions::Host>,
+    pub client_extensions: Rc<crate::extensions::client::Registry>,
+    pub site: Option<Rc<dyn SiteHost>>,
+    pub snapshots: Option<Rc<dyn Snapshots>>,
+}
+
+impl Default for Services {
+    fn default() -> Self {
+        struct Offline;
+        impl Routing for Offline {}
+        impl ProviderRoutes for Offline {}
+        impl SessionHost for Offline {}
+        impl BashHost for Offline {}
+        impl FileHost for Offline {}
+        impl crate::turns::Turns for Offline {}
+        Self {
+            configuration: Configuration::default(),
+            store: Rc::new(UnavailableStore),
+            routing: Rc::new(Offline),
+            providers: Rc::new(Offline),
+            events: Rc::new(vis_events::Hub::default()),
+            sessions: Rc::new(Offline),
+            bash: Rc::new(Offline),
+            files: Rc::new(Offline),
+            turns: Rc::new(Offline),
+            inference: None,
+            decision_provider: None,
+            decision_registry: None,
+            voice_media: None,
+            views: Rc::new(crate::views::Offline),
+            openapi: None,
+            devices: None,
+            automation_io: None,
+            council: Rc::new(crate::council::Offline),
+            mcp: Rc::default(),
+            extensions: Rc::new(crate::extensions::Offline),
+            client_extensions: Rc::default(),
+            site: None,
+            snapshots: None,
+        }
+    }
+}
+
+impl std::fmt::Debug for Services {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Services { .. }")
+    }
+}
+
+/// Installed site files are supplied by the host. A missing file falls through.
+pub trait SiteHost {
+    /// A snapshot of an already authorized proxy listener. Never opens a connection.
+    fn proxy(&self) -> ApiFuture<'_, Option<Value>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn doc(&self, _relative: String) -> ApiFuture<'_, Option<Vec<u8>>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn brand(&self, _replace: Option<Option<Value>>) -> ApiFuture<'_, Value> {
+        Box::pin(async { Ok(json!({})) })
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SnapshotImport {
+    pub root: Option<String>,
+    pub group_id: Option<String>,
+    pub key: Option<String>,
+}
+
+/// Snapshot store operations run on the host. Imports must publish atomically.
+pub trait Snapshots {
+    fn trajectory(
+        &self,
+        _id: String,
+        _version: String,
+        _gateway_token: String,
+    ) -> ApiFuture<'_, Option<Value>> {
+        Box::pin(async {
+            Err(ApiError::new(
+                503,
+                "store-unavailable",
+                "Session export is not available.",
+            ))
+        })
+    }
+
+    fn export(
+        &self,
+        id: String,
+        limit: usize,
+        version: String,
+        gateway_token: String,
+    ) -> ApiFuture<'_, Option<Vec<u8>>>;
+    fn import(
+        &self,
+        bytes: Vec<u8>,
+        limit: usize,
+        options: SnapshotImport,
+    ) -> ApiFuture<'_, (SessionFacts, bool)>;
+}

@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""Stage pinned inference libraries without installing them on the host."""
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import tarfile
+import tempfile
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+MANIFEST = json.loads((ROOT / "packaging/inference.json").read_text())
+
+
+def digest(path):
+    sha = hashlib.sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            sha.update(chunk)
+    return sha.hexdigest()
+
+
+def fetch(cache, url, expected):
+    path = cache / expected
+    if path.is_file() and digest(path) == expected:
+        return path
+    with tempfile.NamedTemporaryFile(dir=cache, delete=False) as f:
+        pending = Path(f.name)
+    try:
+        subprocess.run(["curl", "--fail", "--silent", "--show-error", "--location",
+                        "--proto", "=https", "--proto-redir", "=https", "--output",
+                        str(pending), url], check=True)
+        if digest(pending) != expected:
+            raise ValueError(f"Checksum mismatch: {url}")
+        pending.replace(path)
+        return path
+    finally:
+        pending.unlink(missing_ok=True)
+
+
+def copy_member(source, dest):
+    with source, dest.open("xb") as out:
+        shutil.copyfileobj(source, out)
+
+
+def elf_hash(name):
+    value = 0
+    for ch in name:
+        value = (value << 4) + ch
+        value ^= (value & 0xF0000000) >> 24
+        value &= 0x0FFFFFFF
+    return value
+
+
+def elf_sections(data):
+    if data[:6] != b"\x7fELF\x02\x01":
+        raise ValueError("Expected little-endian ELF64")
+    offset = struct.unpack_from("<Q", data, 40)[0]
+    size, count, _ = struct.unpack_from("<HHH", data, 58)
+    return [struct.unpack_from("<IIQQQQIIQQ", data, offset + i * size) for i in range(count)]
+
+
+def replace_once_at(data, offset, old, new):
+    if len(new) > len(old) or data[offset:offset + len(old)] != old:
+        raise ValueError("Unexpected ELF string")
+    data[offset:offset + len(old)] = new.ljust(len(old), b"\0")
+
+
+def patch_elf(sherpa, ort):
+    # The pinned Sherpa C API imports OrtGetApiBase with the older ELF version.
+    # The 1.30 runtime still exports the older API table from this entry point.
+    blob = bytearray(sherpa.read_bytes())
+    sections = elf_sections(blob)
+    need = next(s for s in sections if s[1] == 0x6FFFFFFE)
+    strings = sections[need[6]][4]
+    offset = need[4]
+    matches = 0
+    for _ in range(need[7]):
+        version, count, name, aux, following = struct.unpack_from("<HHIII", blob, offset)
+        if version != 1:
+            raise ValueError("Unexpected ELF version record")
+        if blob[strings + name:].split(b"\0", 1)[0] == b"libonnxruntime.so":
+            at = offset + aux
+            if count != 1:
+                raise ValueError("Unexpected number of ONNX Runtime version imports")
+            oldhash, _, _, label, _ = struct.unpack_from("<IHHII", blob, at)
+            if oldhash != elf_hash(b"VERS_1.28.2"):
+                raise ValueError("Unexpected ELF version hash")
+            replace_once_at(blob, strings + label, b"VERS_1.28.2\0", b"VERS_1.30.0\0")
+            struct.pack_into("<I", blob, at, elf_hash(b"VERS_1.30.0"))
+            matches += 1
+        offset += following
+    if matches != 1:
+        raise ValueError("Expected one ONNX Runtime version record")
+    sherpa.write_bytes(blob)
+
+    # Match the SONAME to Sherpa's DT_NEEDED so an already loaded ORT is reused.
+    blob = bytearray(ort.read_bytes())
+    sections = elf_sections(blob)
+    dynamic = next(s for s in sections if s[1] == 6)
+    strings = sections[dynamic[6]][4]
+    entries = [struct.unpack_from("<qQ", blob, i)
+               for i in range(dynamic[4], dynamic[4] + dynamic[5], dynamic[9])]
+    soname, = [value for tag, value in entries if tag == 14]
+    replace_once_at(blob, strings + soname, b"libonnxruntime.so.1\0", b"libonnxruntime.so\0")
+    ort.write_bytes(blob)
+
+
+def stage(target, strip):
+    platform, sherpa_asset, checksum = MANIFEST["targets"][target]
+    cache = ROOT / "target/inference-cache"
+    cache.mkdir(parents=True, exist_ok=True)
+    root = ROOT / "target/inference" / target
+    root.mkdir(parents=True, exist_ok=True)
+    dest = root / MANIFEST["directory"]
+    ort_spec, sherpa_spec = MANIFEST["ort"], MANIFEST["sherpa"]
+    version = "v" + sherpa_spec["version"]
+    archive_name = f"sherpa-onnx-{version}-{sherpa_asset}"
+    ort = fetch(cache, ort_spec["url"], ort_spec["sha256"])
+    sherpa = fetch(cache, f"https://github.com/k2-fsa/sherpa-onnx/releases/download/"
+                          f"{version}/{archive_name}.tar.bz2", checksum)
+    license_file = fetch(cache, f"https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/"
+                               f"{version}/LICENSE", sherpa_spec["license_sha256"])
+    mac = platform.startswith("osx-")
+    windows = platform.startswith("win-")
+    suffix = "dll" if windows else "dylib" if mac else "so"
+    prefix = "" if windows else "lib"
+    ort_name, sherpa_name = (f"{prefix}{name}.{suffix}" for name in ("onnxruntime", "sherpa-onnx-c-api"))
+    with tempfile.TemporaryDirectory(dir=root) as tmp:
+        pending = Path(tmp) / MANIFEST["directory"]
+        pending.mkdir()
+        with zipfile.ZipFile(ort) as archive:
+            for name in [ort_name] + (["onnxruntime_providers_shared.dll"] if windows else []):
+                copy_member(archive.open(f"runtimes/{platform}/native/{name}"), pending / name)
+            for name in ["LICENSE", "ThirdPartyNotices.txt"]:
+                copy_member(archive.open(name), pending / f"onnxruntime-{name}")
+        with tarfile.open(sherpa, "r:bz2") as archive:
+            member = archive.getmember(f"{archive_name}/lib/{sherpa_name}")
+            if not member.isfile():
+                raise ValueError("The Sherpa library is not a regular file")
+            copy_member(archive.extractfile(member), pending / sherpa_name)
+        shutil.copyfile(license_file, pending / "sherpa-onnx-LICENSE")
+        if mac:
+            subprocess.run([strip, "-x", str(pending / ort_name)], check=True)
+            subprocess.run(["codesign", "--force", "--sign", "-", str(pending / ort_name)], check=True)
+        elif not windows:
+            patch_elf(pending / sherpa_name, pending / ort_name)
+        files = [{"file": p.name, "bytes": p.stat().st_size, "sha256": digest(p)}
+                 for p in sorted(pending.iterdir())]
+        (pending / "manifest.json").write_text(json.dumps({"target": target, "files": files}, indent=2) + "\n")
+        if sum(p.stat().st_size for p in pending.iterdir()) > 37 * 1024 * 1024:
+            raise ValueError("Inference sidecars leave less than 3 MiB for the executable delta")
+        if dest.exists():
+            shutil.rmtree(dest)
+        pending.rename(dest)
+    print(f"{sum(p.stat().st_size for p in dest.iterdir())} bytes: {dest}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("target", choices=MANIFEST["targets"])
+    parser.add_argument("--strip", default="strip", help="Mach-O strip executable")
+    args = parser.parse_args()
+    stage(args.target, args.strip)

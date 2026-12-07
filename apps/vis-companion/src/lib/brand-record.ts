@@ -6,8 +6,8 @@
  * gateway contract. This module uses no DOM: the Vite config checks a build
  * brand with it.
  */
-import gatewaySchema from '../../../../packages/vis-contract/resources/vis-contract/schema/gateway.json' with { type: 'json' };
-import viewSchema from '../../../../packages/vis-contract/resources/vis-contract/schema/view.json' with { type: 'json' };
+import gatewaySchema from '../../../../contract/schema/gateway.json' with { type: 'json' };
+import viewSchema from '../../../../contract/schema/view.json' with { type: 'json' };
 import { THEMES } from './themes.generated.ts';
 
 const BRAND = gatewaySchema.$defs.web_brand.properties;

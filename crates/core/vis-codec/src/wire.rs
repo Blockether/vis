@@ -1,0 +1,410 @@
+//! Vis wire JSON dialects. Plain JSON objects keep their supplied order.
+
+use serde_json::{Map, Number, Value};
+use std::{
+    cmp::Ordering,
+    fmt::{self, Write},
+    str::FromStr,
+};
+
+/// The spellings a map can provide before conversion to JSON keys.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Key {
+    String(String),
+    /// A keyword spelling with no leading colon, or a symbol spelling.
+    Named(String),
+    Null,
+    /// The engine's string representation of another type (such as `true`).
+    Other(String),
+}
+
+/// Values not expressible as plain JSON (for example sets and non-finite floats)
+/// can be sent through this adapter. Keywords omit the initial colon.
+#[derive(Clone, Debug, PartialEq)]
+pub enum EngineValue {
+    Json(Value),
+    Map(Vec<(Key, EngineValue)>),
+    Array(Vec<EngineValue>),
+    Set(Vec<EngineValue>),
+    Named(String),
+    F32(f32),
+    F64(f64),
+    /// The binary64 conversion of a ratio (ratios are not aggregate values).
+    Approximate(f64),
+    /// A BigDecimal in the source type's decimal or scientific spelling.
+    Decimal(String),
+    EpochMillis(i64),
+    /// UUIDs, symbols and host values that the engine renders as text.
+    Text(String),
+}
+
+impl From<Value> for EngineValue {
+    fn from(value: Value) -> Self {
+        Self::Json(value)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Error {
+    KeyCollision(String),
+    AggregateKeyConflict(String),
+    AggregateValue,
+    InvalidDecimal,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::KeyCollision(key) => write!(out, "wire/key-collision: {key}"),
+            Self::AggregateKeyConflict(key) => {
+                write!(out, "persistance/aggregate-json-key-conflict: {key}")
+            }
+            Self::AggregateValue => out.write_str("persistance/aggregate-json-value"),
+            Self::InvalidDecimal => out.write_str("Invalid decimal value"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// Convert a keyword or symbol spelling (with no initial colon).
+pub fn wire_key(named: &str) -> String {
+    // Split on the first slash, except that `/` itself is a name.
+    let name = named
+        .split_once('/')
+        .filter(|_| named != "/")
+        .map_or(named, |(_, n)| n);
+    if let Some(base) = name.strip_suffix('?') {
+        if !base.starts_with("is-") {
+            return format!("is_{}", base.replace('-', "_"));
+        }
+        return base.replace('-', "_");
+    }
+    name.replace('-', "_")
+}
+
+/// Normalize typed keys and values. The object and set iteration order is the
+/// order supplied by the caller, not a reconstructed hash map order.
+pub fn to_wire(value: &EngineValue) -> Result<Value, Error> {
+    convert(value, false)
+}
+
+/// Normalize and write an engine value as Vis wire JSON.
+pub fn json_str(value: &EngineValue) -> Result<String, Error> {
+    Ok(canonical_json_str(&to_wire(value)?))
+}
+
+/// Write an already normalized value without sorting keys or rewriting them.
+pub fn canonical_json_str(value: &Value) -> String {
+    stringify(value, false, false)
+}
+
+/// Sort object keys throughout a plain JSON value. Arrays retain their order;
+/// JSON does not tell a set from an array. Use `ordered_engine_json_str` for typed sets.
+pub fn ordered_json_str(value: &Value) -> String {
+    stringify(value, true, false)
+}
+
+/// Sort typed set members by their canonical JSON, as well as object keys.
+pub fn ordered_engine_json_str(value: &EngineValue) -> Result<String, Error> {
+    Ok(ordered_json_str(&convert(value, true)?))
+}
+
+/// Write canonical TEXT for SQLite aggregate identifiers (even string values
+/// include JSON quotes). This does not apply the gateway's key rules.
+pub fn aggregate_json_str(value: &EngineValue) -> Result<String, Error> {
+    let mut out = String::new();
+    write_aggregate(&mut out, value)?;
+    Ok(out)
+}
+
+/// Parse a JSON value, with no key conversion. Blank or malformed text is absent.
+pub fn parse_json(text: &str) -> Option<Value> {
+    serde_json::from_str(text).ok()
+}
+
+fn key_spelling(key: &Key, wire: bool) -> String {
+    match key {
+        Key::Named(name) if wire => wire_key(name),
+        Key::String(s) | Key::Named(s) | Key::Other(s) => s.clone(),
+        Key::Null => "null".into(),
+    }
+}
+
+fn convert(value: &EngineValue, ordered: bool) -> Result<Value, Error> {
+    let children = |items: &[EngineValue]| {
+        items
+            .iter()
+            .map(|v| convert(v, ordered))
+            .collect::<Result<Vec<_>, _>>()
+    };
+    Ok(match value {
+        EngineValue::Json(v) => v.clone(),
+        EngineValue::Map(entries) => {
+            let mut out = Map::with_capacity(entries.len());
+            for (key, value) in entries {
+                let key = key_spelling(key, true);
+                if out.contains_key(&key) {
+                    return Err(Error::KeyCollision(key));
+                }
+                out.insert(key, convert(value, ordered)?);
+            }
+            Value::Object(out)
+        }
+        EngineValue::Set(items) if ordered => {
+            let mut items: Vec<_> = children(items)?
+                .into_iter()
+                .map(|v| (ordered_json_str(&v), v))
+                .collect();
+            items.sort_by(|(a, _), (b, _)| utf16_cmp(a, b));
+            Value::Array(items.into_iter().map(|(_, v)| v).collect())
+        }
+        EngineValue::Array(items) | EngineValue::Set(items) => Value::Array(children(items)?),
+        EngineValue::Named(s) | EngineValue::Text(s) => Value::String(s.clone()),
+        EngineValue::EpochMillis(ms) => Value::from(*ms),
+        EngineValue::F64(v) | EngineValue::Approximate(v) => float_value(*v),
+        EngineValue::F32(v) if v.is_finite() => {
+            float_value(wire_single(*v).parse().expect("f32 decimal is a valid f64"))
+        }
+        EngineValue::F32(_) => Value::Null,
+        EngineValue::Decimal(text) => Number::from_str(text)
+            .map_err(|_| Error::InvalidDecimal)?
+            .as_f64()
+            .map_or(Value::Null, float_value),
+    })
+}
+
+fn float_value(v: f64) -> Value {
+    Number::from_f64(v).map_or(Value::Null, Value::Number)
+}
+
+fn wire_single(v: f32) -> String {
+    wire_float(format!("{v:e}"), || format!("{v:.1e}"))
+}
+
+fn write_aggregate(out: &mut String, value: &EngineValue) -> Result<(), Error> {
+    match value {
+        EngineValue::Json(v) => {
+            write_value(out, v, true, true).expect("String cannot fail to write")
+        }
+        EngineValue::Map(entries) => {
+            let mut entries: Vec<_> = entries
+                .iter()
+                .map(|(key, value)| (key_spelling(key, false), value))
+                .collect();
+            entries.sort_by(|(a, _), (b, _)| utf16_cmp(a, b));
+            if let Some(pair) = entries.windows(2).find(|p| p[0].0 == p[1].0) {
+                return Err(Error::AggregateKeyConflict(pair[0].0.clone()));
+            }
+            out.push('{');
+            for (i, (key, value)) in entries.into_iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_string(out, &key, true).expect("String cannot fail to write");
+                out.push(':');
+                write_aggregate(out, value)?;
+            }
+            out.push('}');
+        }
+        EngineValue::Array(items) => {
+            out.push('[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_aggregate(out, item)?;
+            }
+            out.push(']');
+        }
+        EngineValue::Set(items) => {
+            let mut items = items
+                .iter()
+                .map(aggregate_json_str)
+                .collect::<Result<Vec<_>, _>>()?;
+            items.sort_by(|a, b| utf16_cmp(a, b));
+            out.push('[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push_str(item);
+            }
+            out.push(']');
+        }
+        EngineValue::Named(s) | EngineValue::Text(s) => {
+            write_string(out, s, true).expect("String cannot fail to write")
+        }
+        EngineValue::F64(v) if v.is_finite() => out.push_str(&wire_double(*v)),
+        EngineValue::F32(v) if v.is_finite() => out.push_str(&wire_single(*v)),
+        EngineValue::Decimal(text) if Number::from_str(text).is_ok() => out.push_str(text),
+        _ => return Err(Error::AggregateValue),
+    }
+    Ok(())
+}
+
+pub(crate) fn utf16_cmp(a: &str, b: &str) -> Ordering {
+    a.encode_utf16().cmp(b.encode_utf16())
+}
+
+fn wire_double(v: f64) -> String {
+    wire_float(format!("{v:e}"), || format!("{v:.1e}"))
+}
+
+// Use plain form for exponents -3..=6 and scientific form elsewhere.
+// A floating value always has a decimal point and at least one decimal digit.
+fn wire_float(shortest: String, two_digit: impl FnOnce() -> String) -> String {
+    let (mantissa, exponent) = shortest.split_once('e').expect("LowerExp has an exponent");
+    let exponent: i32 = exponent.parse().expect("LowerExp uses a decimal exponent");
+    if !(-3..=6).contains(&exponent) {
+        let mut text = if mantissa.contains('.') {
+            shortest
+        } else {
+            two_digit()
+        };
+        text.make_ascii_uppercase();
+        return text;
+    }
+    let (negative, mantissa) = mantissa
+        .strip_prefix('-')
+        .map_or((false, mantissa), |s| (true, s));
+    let digits = mantissa.replace('.', "");
+    let mut out = if negative {
+        String::from("-")
+    } else {
+        String::new()
+    };
+    let point = exponent + 1;
+    if point <= 0 {
+        out.push_str("0.");
+        out.extend(std::iter::repeat_n('0', (-point) as usize));
+        out.push_str(&digits);
+    } else if point as usize >= digits.len() {
+        out.push_str(&digits);
+        out.extend(std::iter::repeat_n('0', point as usize - digits.len()));
+        out.push_str(".0");
+    } else {
+        let (left, right) = digits.split_at(point as usize);
+        out.push_str(left);
+        out.push('.');
+        out.push_str(right);
+    }
+    out
+}
+
+fn stringify(value: &Value, ordered: bool, aggregate: bool) -> String {
+    let mut text = String::new();
+    write_value(&mut text, value, ordered, aggregate).expect("String cannot fail to write");
+    text
+}
+
+pub(crate) fn write_canonical(out: &mut impl Write, value: &Value) -> fmt::Result {
+    write_value(out, value, false, false)
+}
+
+fn write_value(out: &mut impl Write, value: &Value, ordered: bool, aggregate: bool) -> fmt::Result {
+    match value {
+        Value::Null => out.write_str("null"),
+        Value::Bool(v) => out.write_str(if *v { "true" } else { "false" }),
+        Value::Number(v) => {
+            let text = v.as_str();
+            // Preserve arbitrary precision integers. Format binary64 decimals in
+            // the wire style; an out-of-range JSON decimal retains its exact text.
+            if text.contains(['.', 'e', 'E'])
+                && let Some(n) = v.as_f64()
+            {
+                return out.write_str(&wire_double(n));
+            }
+            out.write_str(text)
+        }
+        Value::String(v) => write_string(out, v, aggregate),
+        Value::Array(items) => {
+            out.write_char('[')?;
+            for (i, v) in items.iter().enumerate() {
+                if i > 0 {
+                    out.write_char(',')?;
+                }
+                write_value(out, v, ordered, aggregate)?;
+            }
+            out.write_char(']')
+        }
+        Value::Object(map) => {
+            out.write_char('{')?;
+            let mut first = true;
+            let mut entry = |(k, v): (&String, &Value)| {
+                if !first {
+                    out.write_char(',')?;
+                }
+                first = false;
+                write_string(out, k, aggregate)?;
+                out.write_char(':')?;
+                write_value(out, v, ordered, aggregate)
+            };
+            if ordered {
+                let mut entries: Vec<_> = map.iter().collect();
+                entries.sort_by(|(a, _), (b, _)| utf16_cmp(a, b));
+                entries.into_iter().try_for_each(entry)?;
+            } else {
+                map.iter().try_for_each(&mut entry)?;
+            }
+            out.write_char('}')
+        }
+    }
+}
+
+fn write_string(out: &mut impl Write, text: &str, aggregate: bool) -> fmt::Result {
+    out.write_char('"')?;
+    let mut start = 0;
+    for (i, c) in text.char_indices() {
+        let escape = match c {
+            '"' => "\\\"",
+            '\\' => "\\\\",
+            '/' if !aggregate => "\\/",
+            '\u{8}' => "\\b",
+            '\u{c}' => "\\f",
+            '\n' => "\\n",
+            '\r' => "\\r",
+            '\t' => "\\t",
+            c if c < ' '
+                || (!aggregate && !c.is_ascii())
+                || matches!(c, '\u{2028}' | '\u{2029}') =>
+            {
+                out.write_str(&text[start..i])?;
+                for unit in c.encode_utf16(&mut [0; 2]) {
+                    write!(out, "\\u{unit:04x}")?;
+                }
+                start = i + c.len_utf8();
+                continue;
+            }
+            _ => continue,
+        };
+        out.write_str(&text[start..i])?;
+        out.write_str(escape)?;
+        start = i + c.len_utf8();
+    }
+    out.write_str(&text[start..])?;
+    out.write_char('"')
+}
+
+/// Get the text of canonical content blocks for search, alerts, and run receipts.
+pub fn text_projection(content: &Value) -> String {
+    content
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|block| {
+            let field = match block["type"].as_str()? {
+                "prose" | "visual" => "markdown",
+                "conversation" | "speech" | "code" | "reasoning" => "text",
+                "error" | "notice" => "message",
+                "tool" => "output",
+                _ => return None,
+            };
+            let v = block.get(field)?;
+            v.as_str()
+                .map(str::to_owned)
+                .or_else(|| (field == "output").then(|| v.to_string()))
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}

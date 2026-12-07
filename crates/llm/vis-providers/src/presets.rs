@@ -1,0 +1,606 @@
+//! Preset data from the Vis picker and provider table.
+use crate::{canonical::CacheTtl, codec::ProviderFacts, ports::Headers};
+use serde_json::{Map, Value};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CodexTier {
+    Fast,
+    UltraFast,
+}
+
+impl CodexTier {
+    pub fn from_wire(tier: &Value) -> Option<Self> {
+        let tier = tier.as_str()?;
+        if tier.eq_ignore_ascii_case("priority") {
+            Some(Self::Fast)
+        } else if tier.eq_ignore_ascii_case("ultrafast") {
+            Some(Self::UltraFast)
+        } else {
+            None
+        }
+    }
+
+    pub fn requested(
+        provider: &str,
+        extras: Option<&Map<String, Value>>,
+        features: Option<&Map<String, Value>>,
+    ) -> Option<Self> {
+        if provider != "openai-codex" {
+            return None;
+        }
+        if let Some(mode) = features.and_then(|m| m.get("codex_fast_mode")) {
+            return match mode.as_str() {
+                Some("fast") => Some(Self::Fast),
+                Some("ultrafast") => Some(Self::UltraFast),
+                _ if *mode == true => Some(Self::Fast),
+                _ => None,
+            };
+        }
+        Self::from_wire(extras?.get("service_tier")?)
+    }
+
+    /// Scope the caller's speed to Codex. Fallback routes keep their own defaults.
+    pub fn merge_caller(
+        provider: &str,
+        extras: Option<&Map<String, Value>>,
+        features: Option<&Map<String, Value>>,
+        body: &mut Map<String, Value>,
+    ) {
+        for (key, value) in extras.into_iter().flatten() {
+            if key != "service_tier" || Self::from_wire(value).is_none() {
+                body.insert(key.clone(), value.clone());
+            }
+        }
+        if let Some(tier) = Self::requested(provider, extras, features) {
+            body.insert("service_tier".into(), tier.wire().into());
+        }
+    }
+
+    pub const fn wire(self) -> &'static str {
+        match self {
+            Self::Fast => "priority",
+            Self::UltraFast => "ultrafast",
+        }
+    }
+
+    pub const fn cost_multiplier(self) -> f64 {
+        match self {
+            Self::Fast => 2.0,
+            Self::UltraFast => 6.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ApiStyle {
+    Chat,
+    Messages,
+    Responses,
+    Gemini,
+    CloudCode,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AuthKind {
+    ApiKey,
+    OAuth,
+    Local,
+}
+
+impl AuthKind {
+    pub const fn wire(self) -> &'static str {
+        match self {
+            Self::ApiKey => "api-key",
+            Self::OAuth => "oauth",
+            Self::Local => "none",
+        }
+    }
+    pub const fn billing(self) -> &'static str {
+        match self {
+            Self::ApiKey => "metered",
+            Self::OAuth => "subscription",
+            Self::Local => "local",
+        }
+    }
+}
+
+impl ApiStyle {
+    pub const fn wire(self) -> &'static str {
+        match self {
+            Self::Chat => "openai-compatible-chat",
+            Self::Messages => "anthropic",
+            Self::Responses => "openai-compatible-responses",
+            Self::Gemini => "gemini",
+            Self::CloudCode => "cloud-code",
+        }
+    }
+}
+
+pub fn effective_style(
+    declared: Option<ApiStyle>,
+    compatibility: Option<ApiStyle>,
+    runtime: Option<ApiStyle>,
+    template: Option<ApiStyle>,
+    responses_path: Option<&str>,
+) -> ApiStyle {
+    declared
+        .or(compatibility)
+        .or(runtime)
+        .or(template)
+        .or_else(|| {
+            responses_path
+                .filter(|s| !s.trim().is_empty())
+                .map(|_| ApiStyle::Responses)
+        })
+        .unwrap_or(ApiStyle::Chat)
+}
+
+pub fn effective_base<'a>(
+    preset: Preset,
+    explicit: Option<&'a str>,
+    token: Option<&'a str>,
+) -> &'a str {
+    let explicit = explicit
+        .map(|s| s.trim().trim_end_matches('/'))
+        .filter(|s| !s.is_empty());
+    let token = token
+        .map(|s| s.trim().trim_end_matches('/'))
+        .filter(|s| !s.is_empty());
+    match explicit {
+        Some(base) if base != preset.base_url => base,
+        _ => token.or(explicit).unwrap_or(preset.base_url),
+    }
+}
+
+mod registry_order;
+
+/// The preset IDs in gateway registry order.
+pub fn registered_ids() -> Vec<&'static str> {
+    let mut ids = PRESETS.iter().map(|p| p.id).collect::<Vec<_>>();
+    ids.sort_unstable_by_key(|id| registry_order::keyword_key(id));
+    ids
+}
+
+pub fn picker(configured: &[&str], managed: &[&str]) -> serde_json::Value {
+    let rows: Vec<_> = PRESETS.iter().filter(|p|!configured.contains(&p.id)&&!managed.contains(&p.id)).map(|p| {
+        let mut row=serde_json::json!({"id":p.id,"label":p.label,"auth_kind":p.auth.wire(),"is_local":p.auth==AuthKind::Local,"models":p.defaults,"base_url":p.base_url});
+        if p.style != ApiStyle::Chat { row["api_style"]=serde_json::json!(p.style.wire()); }
+        row
+    }).collect();
+    serde_json::json!({"presets":rows})
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CatalogSource {
+    ModelsDev(&'static str),
+    Codex,
+    Copilot,
+    OpenRouter,
+    Ollama,
+    LmStudio,
+    CloudCode,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Preset {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub rank: Option<u8>,
+    pub base_url: &'static str,
+    pub style: ApiStyle,
+    pub auth: AuthKind,
+    pub env: &'static [&'static str],
+    pub defaults: &'static [&'static str],
+    pub catalog: CatalogSource,
+    pub responses_path: Option<&'static str>,
+    pub headers: &'static [(&'static str, &'static str)],
+}
+
+const COPILOT_HEADERS: &[(&str, &str)] = &[
+    ("editor-version", "vscode/1.100.0"),
+    ("editor-plugin-version", "copilot-chat/0.26.7"),
+    ("copilot-integration-id", "vscode-chat"),
+    ("user-agent", "GitHubCopilotChat/0.26.7"),
+];
+
+const CLAUDE_MODELS: &[&str] = &[
+    "claude-opus-5-5",
+    "claude-sonnet-5-5",
+    "claude-haiku-5-5",
+    "claude-fable-5-2",
+];
+
+pub const PRESETS: &[Preset] = &[
+    Preset {
+        id: "openai",
+        label: "OpenAI",
+        rank: Some(0),
+        base_url: "https://api.openai.com/v1",
+        style: ApiStyle::Chat,
+        auth: AuthKind::ApiKey,
+        env: &["OPENAI_API_KEY"],
+        defaults: &["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6-luna"],
+        catalog: CatalogSource::ModelsDev("openai"),
+        responses_path: None,
+        headers: &[],
+    },
+    Preset {
+        id: "anthropic",
+        label: "Anthropic (API Key)",
+        rank: Some(1),
+        base_url: "https://api.anthropic.com/v1",
+        style: ApiStyle::Messages,
+        auth: AuthKind::ApiKey,
+        env: &["ANTHROPIC_API_KEY"],
+        defaults: CLAUDE_MODELS,
+        catalog: CatalogSource::ModelsDev("anthropic"),
+        responses_path: None,
+        headers: &[],
+    },
+    Preset {
+        id: "anthropic-coding-plan",
+        label: "Anthropic (Subscription)",
+        rank: Some(2),
+        base_url: "https://api.anthropic.com/v1",
+        style: ApiStyle::Messages,
+        auth: AuthKind::OAuth,
+        env: &[],
+        defaults: CLAUDE_MODELS,
+        catalog: CatalogSource::ModelsDev("anthropic"),
+        responses_path: None,
+        headers: &[],
+    },
+    Preset {
+        id: "openai-codex",
+        label: "OpenAI Codex (ChatGPT OAuth)",
+        rank: Some(3),
+        base_url: "https://chatgpt.com/backend-api",
+        style: ApiStyle::Responses,
+        auth: AuthKind::OAuth,
+        env: &[],
+        defaults: &["gpt-6.2-sol", "gpt-6.2-astra"],
+        catalog: CatalogSource::Codex,
+        responses_path: Some("/codex/responses"),
+        headers: &[],
+    },
+    Preset {
+        id: "github-copilot",
+        label: "GitHub Copilot",
+        rank: Some(4),
+        base_url: "https://api.individual.githubcopilot.com/v1",
+        style: ApiStyle::Messages,
+        auth: AuthKind::OAuth,
+        env: &["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"],
+        defaults: &[
+            "claude-opus-5.5",
+            "claude-sonnet-5.5",
+            "claude-haiku-5.5",
+            "claude-fable-5.2",
+            "gpt-6.2-sol",
+            "gpt-6.2-astra",
+            "gpt-6-luna",
+            "gpt-5.6-terra",
+        ],
+        catalog: CatalogSource::Copilot,
+        responses_path: Some("/responses"),
+        headers: COPILOT_HEADERS,
+    },
+    Preset {
+        id: "zai",
+        label: "Z.ai (Pass)",
+        rank: Some(5),
+        base_url: "https://api.z.ai/api/anthropic/v1",
+        style: ApiStyle::Messages,
+        auth: AuthKind::ApiKey,
+        env: &["ZAI_API_KEY"],
+        defaults: &[
+            "glm-5.3-flash",
+            "glm-5.3",
+            "glm-5.3-flashx",
+            "glm-5-turbo",
+            "glm-5v-turbo",
+        ],
+        catalog: CatalogSource::ModelsDev("zai"),
+        responses_path: None,
+        headers: &[],
+    },
+    Preset {
+        id: "zai-coding-plan",
+        label: "Z.ai (Coding Plan)",
+        rank: Some(6),
+        base_url: "https://api.z.ai/api/anthropic/v1",
+        style: ApiStyle::Messages,
+        auth: AuthKind::ApiKey,
+        env: &["ZAI_CODING_API_KEY"],
+        defaults: &[
+            "glm-5.3-flash",
+            "glm-5.4",
+            "glm-5.3",
+            "glm-5.3-flashx",
+            "glm-5-turbo",
+            "glm-5v-turbo",
+        ],
+        catalog: CatalogSource::ModelsDev("zai"),
+        responses_path: None,
+        headers: &[],
+    },
+    Preset {
+        id: "alibaba-coding-plan",
+        label: "Alibaba (Coding Plan)",
+        rank: Some(7),
+        base_url: "https://coding-intl.dashscope.aliyuncs.com/v1",
+        style: ApiStyle::Chat,
+        auth: AuthKind::ApiKey,
+        env: &["ALIBABA_CODING_PLAN_API_KEY"],
+        defaults: &[
+            "qwen3.7-max",
+            "qwen3.7-plus",
+            "qwen3.6-plus",
+            "qwen3.6-flash",
+            "glm-5",
+        ],
+        catalog: CatalogSource::ModelsDev("alibaba-coding-plan"),
+        responses_path: None,
+        headers: &[],
+    },
+    Preset {
+        id: "alibaba-token-plan",
+        label: "Alibaba (Token Plan)",
+        rank: Some(8),
+        base_url: "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
+        style: ApiStyle::Chat,
+        auth: AuthKind::ApiKey,
+        env: &["ALIBABA_TOKEN_PLAN_API_KEY"],
+        defaults: &[
+            "qwen3.8-max",
+            "qwen3.7-max",
+            "qwen3.7-plus",
+            "qwen3.6-flash",
+            "glm-5.3",
+            "deepseek-v4-pro",
+        ],
+        catalog: CatalogSource::ModelsDev("alibaba-token-plan"),
+        responses_path: None,
+        headers: &[],
+    },
+    Preset {
+        id: "openrouter",
+        label: "OpenRouter",
+        rank: Some(9),
+        base_url: "https://openrouter.ai/api/v1",
+        style: ApiStyle::Chat,
+        auth: AuthKind::ApiKey,
+        env: &["OPENROUTER_API_KEY"],
+        defaults: &[
+            "z-ai/glm-5.3",
+            "deepseek/deepseek-v4-pro",
+            "anthropic/claude-sonnet-5",
+            "openai/gpt-6-astra",
+            "google/gemini-3.8-flash",
+        ],
+        catalog: CatalogSource::OpenRouter,
+        responses_path: None,
+        headers: &[],
+    },
+    Preset {
+        id: "ollama",
+        label: "Ollama",
+        rank: Some(10),
+        base_url: "http://localhost:11434/v1",
+        style: ApiStyle::Messages,
+        auth: AuthKind::Local,
+        env: &[],
+        defaults: &[],
+        catalog: CatalogSource::Ollama,
+        responses_path: None,
+        headers: &[],
+    },
+    Preset {
+        id: "lmstudio",
+        label: "LM Studio",
+        rank: Some(11),
+        base_url: "http://localhost:1234/v1",
+        style: ApiStyle::Messages,
+        auth: AuthKind::Local,
+        env: &[],
+        defaults: &[],
+        catalog: CatalogSource::LmStudio,
+        responses_path: None,
+        headers: &[],
+    },
+    Preset {
+        id: "antigravity",
+        label: "Google Antigravity (OAuth)",
+        rank: Some(12),
+        base_url: "https://daily-cloudcode-pa.googleapis.com",
+        style: ApiStyle::CloudCode,
+        auth: AuthKind::OAuth,
+        env: &[],
+        defaults: &[
+            "gemini-4-hydrogen-high",
+            "gemini-3.8-flash-medium",
+            "claude-opus-4-6-thinking",
+        ],
+        catalog: CatalogSource::CloudCode,
+        responses_path: None,
+        headers: &[],
+    },
+    Preset {
+        id: "mistral",
+        label: "Mistral",
+        rank: None,
+        base_url: "https://api.mistral.ai/v1",
+        style: ApiStyle::Chat,
+        auth: AuthKind::ApiKey,
+        env: &["MISTRAL_API_KEY"],
+        defaults: &[
+            "mistral-large-latest",
+            "mistral-medium-latest",
+            "mistral-small-latest",
+            "codestral-latest",
+        ],
+        catalog: CatalogSource::ModelsDev("mistral"),
+        responses_path: None,
+        headers: &[],
+    },
+    Preset {
+        id: "opencode-go",
+        label: "OpenCode Go",
+        rank: None,
+        base_url: "https://opencode.ai/zen/go/v1",
+        style: ApiStyle::Chat,
+        auth: AuthKind::ApiKey,
+        env: &["OPENCODE_API_KEY"],
+        defaults: &[
+            "kimi-k3",
+            "kimi-k2.7-code",
+            "kimi-k2.6",
+            "qwen3.8-max",
+            "qwen3.8-flash",
+            "qwen3.7-max",
+            "qwen3.7-plus",
+            "qwen3.6-plus",
+            "glm-5.3",
+            "glm-5.3-flash",
+            "glm-5.1",
+            "deepseek-v4.1-flash",
+            "deepseek-v4-pro",
+            "deepseek-v4-flash",
+            "minimax-m3",
+            "longcat-2.0",
+            "mimo-v2.6-pro",
+            "mimo-v2.6-flash",
+            "hy3",
+            "muse-spark-1.3-contributor",
+            "muse-spark-1.2-contributor",
+            "gpt-5.6-luna",
+            "grok-4.6",
+            "deepseek-v4-flash-vision-exp",
+            "deepseek-flash",
+            "minimax-m2.7",
+        ],
+        catalog: CatalogSource::ModelsDev("opencode-go"),
+        responses_path: None,
+        headers: &[],
+    },
+];
+
+pub fn preset(id: &str) -> Option<&'static Preset> {
+    PRESETS.iter().find(|p| p.id == id)
+}
+
+/// The tier for the provider's explicit cache. Continuation providers have no tier to warm.
+pub fn prompt_cache_ttl(provider: &str) -> Option<CacheTtl> {
+    match provider {
+        "openai-codex" => None,
+        "anthropic" | "anthropic-coding-plan" => Some(CacheTtl::OneHour),
+        _ => Some(CacheTtl::FiveMinutes),
+    }
+}
+
+impl Preset {
+    pub fn model_style(
+        self,
+        name: &str,
+        declared: Option<ApiStyle>,
+        endpoints: &[String],
+    ) -> ApiStyle {
+        if let Some(style) = declared {
+            return style;
+        }
+        let name = name.to_ascii_lowercase();
+        match self.id {
+            "opencode-go" if name.contains("qwen") || name.contains("minimax") => {
+                ApiStyle::Messages
+            }
+            "github-copilot"
+                if endpoints
+                    .iter()
+                    .any(|e| matches!(e.as_str(), "/v1/messages" | "/messages"))
+                    || (endpoints.is_empty() && name.starts_with("claude")) =>
+            {
+                ApiStyle::Messages
+            }
+            "github-copilot"
+                if endpoints
+                    .iter()
+                    .any(|e| matches!(e.as_str(), "/responses" | "/v1/responses"))
+                    || (endpoints.is_empty() && name.starts_with("gpt")) =>
+            {
+                ApiStyle::Responses
+            }
+            "github-copilot" if !endpoints.is_empty() => ApiStyle::Chat,
+            _ => self.style,
+        }
+    }
+
+    /// Add inference headers for a resolved credential. `credential` is the lease, not the GitHub OAuth token.
+    pub fn facts(
+        self,
+        base: Option<&str>,
+        style: ApiStyle,
+        credential: Option<&str>,
+        account: Option<&str>,
+    ) -> ProviderFacts {
+        let mut headers: Headers = self
+            .headers
+            .iter()
+            .map(|(k, v)| ((*k).into(), (*v).into()))
+            .collect();
+        if let Some(key) = credential
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| (self.auth == AuthKind::Local).then_some(self.id))
+        {
+            if self.auth != AuthKind::OAuth && style == ApiStyle::Messages {
+                headers.insert("x-api-key".into(), key.into());
+            } else if style == ApiStyle::Gemini && self.auth != AuthKind::OAuth {
+                headers.insert("x-goog-api-key".into(), key.into());
+            } else {
+                headers.insert("authorization".into(), format!("Bearer {key}"));
+            }
+        }
+        if self.id == "openai-codex"
+            && let Some(account) = account
+        {
+            headers.insert("chatgpt-account-id".into(), account.into());
+        }
+        let oauth_claude = self.id == "anthropic-coding-plan"
+            && credential.is_some_and(|s| s.contains("sk-ant-oat"));
+        if oauth_claude {
+            headers.extend([
+                (
+                    "anthropic-dangerous-direct-browser-access".into(),
+                    "true".into(),
+                ),
+                ("user-agent".into(), "claude-cli/2.1.322".into()),
+                ("x-app".into(), "cli".into()),
+                ("accept".into(), "application/json".into()),
+            ]);
+        }
+        let mut facts = ProviderFacts {
+            provider: self.id.into(),
+            base_url: base
+                .unwrap_or(self.base_url)
+                .trim()
+                .trim_end_matches('/')
+                .into(),
+            headers,
+            codex: self.id == "openai-codex",
+            responses_path: self.responses_path.map(str::to_owned),
+            disable_explicit_cache: self.auth == AuthKind::Local,
+            anthropic_identity: oauth_claude
+                .then(|| "You are Claude Code, Anthropic's official CLI for Claude.".into()),
+            ..ProviderFacts::default()
+        };
+        if self.id == "lmstudio" {
+            facts.extra_body = Map::from_iter([
+                ("temperature".into(), serde_json::json!(0.6)),
+                ("top_p".into(), serde_json::json!(0.95)),
+                ("top_k".into(), serde_json::json!(20)),
+                ("min_p".into(), serde_json::json!(0.0)),
+                ("presence_penalty".into(), serde_json::json!(1.5)),
+            ]);
+        }
+        facts
+    }
+}

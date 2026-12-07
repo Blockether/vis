@@ -13,16 +13,15 @@ project lives. You can give Vis a task from a terminal, desktop app, or phone.
 
 ### Install Vis where your work runs
 
-Install Vis on the computer that holds your project. Native packages support macOS on Apple silicon
-and Linux on x64 or ARM64. On Windows, use Linux in WSL2. For other platforms or a source build,
-see [Runtime distributions](distributions.md).
+Install Vis on the computer that holds your project. Native packages support macOS, Linux on x64
+or ARM64, and Windows x64. To choose between the `vis-micro` and `vis` editions, see
+[Runtime distributions](distributions.md).
 
-The installer requires `curl` and `tar`, not Java or Git. It writes to `~/.local/bin` and may
-update your shell profile. [Read the installer](https://github.com/Blockether/vis/releases/download/installer/install-vis-agent)
-before you run it.
+The installer requires Python 3, not Git. It writes to `~/.local/bin`.
+[Read the installer](https://github.com/Blockether/vis/blob/main/install.sh) before you run it.
 
 ```bash
-curl -fsSL https://github.com/Blockether/vis/releases/download/installer/install-vis-agent | bash
+python3 install.sh --edition vis-micro
 ```
 
 The desktop and phone apps connect to this engine without running it. For Python, run
@@ -31,15 +30,15 @@ The desktop and phone apps connect to this engine without running it. For Python
 ### Get the desktop app
 
 Choose Windows x64, universal macOS, or Linux x64. For Linux ARM64,
-[download the AppImage](https://github.com/Blockether/vis/releases/download/v0.10.1/vis-companion-0.10.1-linux-arm64.AppImage).
+[download the AppImage](https://github.com/Blockether/vis/releases/download/v0.0.1/vis-companion-0.0.1-linux-arm64.AppImage).
 The [latest GitHub release](https://github.com/Blockether/vis/releases/latest) lists all packages.
 
 <div class="store-links" aria-label="Download the desktop app">
-<a class="store-windows" href="https://github.com/Blockether/vis/releases/download/v0.10.1/vis-companion-0.10.1-windows-x64.msi"><img src="assets/install-windows.png" alt="Download Vis for Windows x64" width="224" height="56"></a>
+<a class="store-windows" href="https://github.com/Blockether/vis/releases/download/v0.0.1/vis-companion-0.0.1-windows-x64.msi"><img src="assets/install-windows.png" alt="Download Vis for Windows x64" width="224" height="56"></a>
 <span aria-hidden="true">&nbsp;&nbsp;</span>
-<a class="store-macos" href="https://github.com/Blockether/vis/releases/download/v0.10.1/vis-companion-0.10.1-macos-universal.dmg"><img src="assets/install-macos.png" alt="Download Vis for macOS" width="224" height="56"></a>
+<a class="store-macos" href="https://github.com/Blockether/vis/releases/download/v0.0.1/vis-companion-0.0.1-macos-universal.dmg"><img src="assets/install-macos.png" alt="Download Vis for macOS" width="224" height="56"></a>
 <span aria-hidden="true">&nbsp;&nbsp;</span>
-<a class="store-linux" href="https://github.com/Blockether/vis/releases/download/v0.10.1/vis-companion-0.10.1-linux-x64.AppImage"><img src="assets/install-linux.png" alt="Download Vis for Linux x64" width="224" height="56"></a>
+<a class="store-linux" href="https://github.com/Blockether/vis/releases/download/v0.0.1/vis-companion-0.0.1-linux-x64.AppImage"><img src="assets/install-linux.png" alt="Download Vis for Linux x64" width="224" height="56"></a>
 </div>
 
 Install and open Vis, then [connect the desktop app](#connect-the-desktop-app). For installation
@@ -133,8 +132,7 @@ vis-agent gateway start --host 127.0.0.1
 The gateway runs in the foreground. To reuse a gateway, enter the address from
 `vis-agent gateway status`. If you enabled token authentication, enter the token.
 
-The app connects to a local WSL2 gateway through localhost forwarding. On an Intel Mac, use the
-[JVM distribution](distributions.md#native-vs-jvm) or a gateway on another computer. `127.0.0.1` reaches only your own device.
+The app connects to a local WSL2 gateway through localhost forwarding. `127.0.0.1` reaches only your own device.
 
 For a remote gateway, [create a pairing link](#pair-a-phone). Paste it into **Add a machine**.
 

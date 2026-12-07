@@ -2,7 +2,7 @@
 // Regression #201: group titles use presentation without changing operation identity.
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
-import groupingCases from '../../../../packages/vis-contract/resources/vis-contract/fixtures/activity-groups.json';
+import groupingCases from '../../../../contract/fixtures/activity-groups.json';
 import { activityProjectionFromWire } from '../lib/activity';
 import { ActivityPanel } from './ActivityPanel';
 

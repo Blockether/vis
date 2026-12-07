@@ -1,0 +1,32 @@
+{
+  "contract_version": 2,
+  "name": "package-sdk-bash",
+  "version": "1.0.0",
+  "description": "Start a Bash process from an extension package.",
+  "category": "tools",
+  "implementations": {"fixture-runtime": "extension.py"},
+  "grants": [
+    {"path": "~/sdk-bash-grant", "mode": "read_write", "reason": "The fixture writes one file here."}
+  ],
+  "tools": [],
+  "groups": [
+    {
+      "namespace": "shell",
+      "methods": [
+        {
+          "id": "run",
+          "doc": "Write a file through a jailed Bash process and try a path outside the grants.",
+          "parameters": [
+            {"name": "directory", "type": "string", "required": true}
+          ],
+          "result": {
+            "type": "object",
+            "properties": {"text": {"type": "string"}, "refused": {"type": "string"}},
+            "required": ["text", "refused"],
+            "additionalProperties": false
+          }
+        }
+      ]
+    }
+  ]
+}

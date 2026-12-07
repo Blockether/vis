@@ -1,0 +1,492 @@
+use super::*;
+use std::time::Duration;
+use tokio::{net::TcpListener, task::JoinHandle};
+use vis_providers::{
+    auth::{self, DeviceCode, DevicePoll, OAuth, OAuthToken, Pkce},
+    ports::EntropyPort,
+};
+
+#[derive(Clone)]
+enum Kind {
+    ApiKey,
+    Pkce(OAuth, Pkce),
+    Device(OAuth, DeviceCode),
+    Done,
+    Error,
+}
+pub(super) struct Flow {
+    owner: String,
+    end: i64,
+    kind: Kind,
+    job: Option<Job>,
+}
+
+struct Job(JoinHandle<()>);
+impl Drop for Job {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+fn flow_error() -> ApiError {
+    ApiError::new(
+        404,
+        "unknown-flow",
+        "Unknown or completed authorization flow.",
+    )
+}
+const AUTH_FAILURE: &str = "Could not authorize the provider. Try signing in again.";
+
+fn failed() -> ApiError {
+    upstream("auth-failed", AUTH_FAILURE)
+}
+
+impl Routes {
+    pub(super) fn cancel_owner(&self, id: &str) {
+        self.flows.borrow_mut().retain(|_, flow| flow.owner != id);
+    }
+    pub(super) fn cancel(&self, input: &Value) -> Value {
+        if let Some(id) = text(&input["flow_id"]) {
+            self.flows.borrow_mut().remove(id);
+        }
+        json!({"status":"cancelled"})
+    }
+    fn flow(&self, id: &str) -> Result<(String, Kind), ApiError> {
+        self.flows
+            .borrow()
+            .get(id)
+            .filter(|f| f.end > self.time.wall_ms())
+            .map(|f| (f.owner.clone(), f.kind.clone()))
+            .ok_or_else(flow_error)
+    }
+    pub(super) async fn start(&self, id: &str) -> Result<Value, ApiError> {
+        let _guard = self.mutation.lock().await;
+        self.cancel_owner(id);
+        self.flows
+            .borrow_mut()
+            .retain(|_, f| f.end > self.time.wall_ms());
+        if self.flows.borrow().len() >= 128 {
+            return Err(ApiError::new(
+                409,
+                "auth-busy",
+                "There are too many active sign-in flows.",
+            ));
+        }
+        if self
+            .current()
+            .providers
+            .iter()
+            .any(|entry| entry.id == id && entry.api_key_command.is_some())
+        {
+            return Err(sdk_error(
+                "auth-self-minted",
+                "This provider mints its own credential with api_key_command.",
+            ));
+        }
+        let definition = self.lookup(id);
+        let p = preset(id);
+        if definition.is_none() && p.is_none() {
+            return Err(unknown(id));
+        }
+        if p.is_some_and(|p| p.auth == AuthKind::Local) {
+            return Err(sdk_error(
+                "auth-unsupported",
+                "This provider has no headless auth flow.",
+            ));
+        }
+        let flow_id = random_tag().map_err(|_| failed())?;
+        let mut result = json!({"flow_id":flow_id,"provider_id":id});
+        let mut lifetime = 900_000u64;
+        let mut wait = 0u64;
+        let mut listener = None;
+        let kind = if let Some(a) = adapter(id) {
+            let client = self.credentials.client(id).ok_or_else(|| {
+                sdk_error(
+                    "auth-unsupported",
+                    "This provider has no OAuth client configuration.",
+                )
+            })?;
+            if matches!(a, OAuth::Codex | OAuth::Copilot) {
+                let request =
+                    auth::device_start(a, client.id, self.credentials.copilot_domain.as_deref())
+                        .map_err(|_| failed())?;
+                let (code, body) = self.exchange(request, 15_000).await.map_err(|_| failed())?;
+                let device = DeviceCode::parse(a, code, &body).map_err(|_| failed())?;
+                result["kind"] = json!("device");
+                result["url"] = json!(device.verification_uri);
+                result["verification_uri"] = json!(device.verification_uri);
+                result["user_code"] = json!(device.user_code);
+                result["interval_ms"] = json!(device.interval_ms);
+                lifetime = device.expires_in_ms.clamp(1, 900_000);
+                wait = device.interval_ms;
+                Kind::Device(a, device)
+            } else {
+                let challenge =
+                    Pkce::new(self.time.as_ref() as &dyn EntropyPort).map_err(|_| failed())?;
+                let app = self.app_callbacks.contains(id);
+                let challenge = if app {
+                    challenge.with_app_callback()
+                } else {
+                    challenge
+                };
+                result["kind"] = json!("pkce");
+                result["url"] = json!(
+                    challenge
+                        .authorize(a, client.id, None)
+                        .map_err(|_| failed())?
+                );
+                result["redirect_uri"] = json!(challenge.redirect_uri(a).map_err(|_| failed())?);
+                if !app && let Some(port) = callback_port(a) {
+                    listener = (self.bind_callback)(port).await;
+                }
+                result["callback_mode"] = json!(if app {
+                    "app"
+                } else if listener.is_some() {
+                    "loopback"
+                } else {
+                    "manual"
+                });
+                let instruction = if a == OAuth::Antigravity {
+                    "Sign in with Google in the browser, then return to Vis."
+                } else {
+                    "Sign in to Anthropic in the browser, then return to Vis."
+                };
+                result["instructions"] = if app {
+                    json!([instruction])
+                } else {
+                    json!([
+                        instruction,
+                        "If automatic return is unavailable, paste the final browser URL."
+                    ])
+                };
+                Kind::Pkce(a, challenge)
+            }
+        } else {
+            result["kind"] = json!("api-key");
+            result["instructions"] = json!(["Enter the API key for this provider."]);
+            Kind::ApiKey
+        };
+        let end = self
+            .time
+            .wall_ms()
+            .saturating_add(lifetime.try_into().unwrap_or(i64::MAX));
+        result["expires_at"] = json!(end);
+        let weak = self.weak.clone();
+        let job_id = flow_id.clone();
+        let job = match (&kind, listener) {
+            (Kind::Device(..), _) => Some(Job(tokio::task::spawn_local(device_loop(
+                weak, job_id, wait,
+            )))),
+            (Kind::Pkce(a, _), Some(listener)) => Some(Job(tokio::task::spawn_local(
+                callback_loop(weak, job_id, *a, listener),
+            ))),
+            _ => None,
+        };
+        self.flows.borrow_mut().insert(
+            flow_id,
+            Flow {
+                owner: id.into(),
+                end,
+                kind,
+                job,
+            },
+        );
+        Ok(result)
+    }
+    async fn save_key(&self, id: &str, key: Option<String>) -> Result<bool, ApiError> {
+        let mut config = self.current();
+        let saved = config
+            .providers
+            .iter()
+            .any(|p| p.id == id && p.api_key.is_some());
+        if key.is_some() || saved {
+            self.hooks
+                .change(ConfigChange::Key(id.into(), key.clone()))
+                .await?;
+            if let Some(entry) = config.providers.iter_mut().find(|p| p.id == id) {
+                entry.api_key = key;
+            } else {
+                config.providers.push(ConfiguredProvider {
+                    id: id.into(),
+                    api_key: key,
+                    ..ConfiguredProvider::default()
+                });
+            }
+            self.configure(config);
+            self.flush(id);
+        }
+        Ok(saved)
+    }
+    pub(super) async fn complete_manual(&self, input: &Value) -> Result<Value, ApiError> {
+        let result = self.complete(input).await?;
+        if let Some(id) = text(&input["flow_id"])
+            && let Some(flow) = self.flows.borrow_mut().get_mut(id)
+        {
+            flow.job.take();
+        }
+        Ok(result)
+    }
+    async fn complete(&self, input: &Value) -> Result<Value, ApiError> {
+        let _guard = self.mutation.lock().await;
+        let id = text(&input["flow_id"]).ok_or_else(flow_error)?;
+        let (owner, kind) = self.flow(id)?;
+        let value = text(&input["input"])
+            .ok_or_else(|| sdk_error("missing-input", "Enter the provider's sign-in response."))?;
+        if value.len() > 8_192
+            || (matches!(kind, Kind::ApiKey) && value.contains(char::is_whitespace))
+        {
+            return Err(sdk_error(
+                "invalid-input",
+                "The provider sign-in response is invalid.",
+            ));
+        }
+        match &kind {
+            Kind::ApiKey => {
+                self.save_key(&owner, Some(value.into())).await?;
+            }
+            Kind::Pkce(a, challenge) => {
+                let expected = challenge.redirect_uri(*a).map_err(|_| failed())?;
+                let (code, state, manual) = callback(expected, value).ok_or_else(|| {
+                    sdk_error(
+                        "invalid-input",
+                        "The authorization redirect or code is invalid.",
+                    )
+                })?;
+                let client = self.credentials.client(&owner).ok_or_else(failed)?;
+                let request = challenge
+                    .exchange(*a, &client, &code, state.as_deref(), manual)
+                    .map_err(|_| {
+                        sdk_error(
+                            "invalid-input",
+                            "The authorization code does not match the sign-in flow.",
+                        )
+                    })?;
+                let token = self.token(*a, request).await?;
+                self.flow(id)?;
+                self.credentials
+                    .save_oauth(*a, &token)
+                    .await
+                    .map_err(|_| failed())?;
+            }
+            Kind::Done => return Ok(json!({"status":"ok"})),
+            Kind::Error => return Err(failed()),
+            Kind::Device(..) => {
+                return Err(sdk_error(
+                    "auth-unsupported",
+                    "Poll this device flow instead.",
+                ));
+            }
+        }
+        self.settle(id, &owner);
+        Ok(json!({"status":"ok"}))
+    }
+    fn settle(&self, id: &str, owner: &str) {
+        if let Some(flow) = self.flows.borrow_mut().get_mut(id) {
+            flow.kind = Kind::Done;
+        }
+        self.driver.configure(self.credentials.fleet());
+        self.flush(owner);
+    }
+    async fn token(&self, a: OAuth, req: HttpRequest) -> Result<OAuthToken, ApiError> {
+        let (status, value) = self.exchange(req, 15_000).await.map_err(|_| failed())?;
+        let email = if a == OAuth::Antigravity
+            && (200..300).contains(&status)
+            && let Some(access) = value["access_token"].as_str()
+        {
+            let response = self
+                .exchange(auth::antigravity_userinfo(access), 4000)
+                .await
+                .ok();
+            response
+                .and_then(|(code, body)| auth::antigravity_email(code, &body).map(str::to_owned))
+        } else {
+            None
+        };
+        OAuthToken::parse(
+            a,
+            status,
+            &value,
+            None,
+            email.as_deref(),
+            self.time.wall_ms(),
+        )
+        .map_err(|_| failed())
+    }
+    pub(super) fn poll(&self, input: &Value) -> Result<Value, ApiError> {
+        let id = text(&input["flow_id"]).ok_or_else(flow_error)?;
+        let (_, kind) = self.flow(id)?;
+        Ok(match kind {
+            Kind::Done => json!({"status":"ok"}),
+            Kind::Error => json!({"status":"error","message":AUTH_FAILURE}),
+            _ => json!({"status":"pending"}),
+        })
+    }
+    async fn poll_device(&self, id: &str) -> Result<Option<u64>, ApiError> {
+        let _guard = self.mutation.lock().await;
+        let (owner, kind) = self.flow(id)?;
+        let Kind::Device(a, device) = kind else {
+            return Ok(None);
+        };
+        let client = self.credentials.client(&owner).ok_or_else(failed)?;
+        let request = device
+            .poll(a, client.id, self.credentials.copilot_domain.as_deref())
+            .map_err(|_| failed())?;
+        let (code, value) = self.exchange(request, 5_000).await.map_err(|_| failed())?;
+        let extra = if a == OAuth::Copilot {
+            match auth::copilot_poll(code, &value, Default::default(), self.time.wall_ms())
+                .map_err(|_| failed())?
+            {
+                DevicePoll::Authorized(token) => {
+                    self.flow(id)?;
+                    self.credentials
+                        .save_copilot(&token)
+                        .await
+                        .map_err(|_| failed())?;
+                    self.settle(id, &owner);
+                    return Ok(None);
+                }
+                DevicePoll::Pending { extra_wait_ms } => extra_wait_ms,
+            }
+        } else {
+            match auth::codex_poll(code, &value).map_err(|_| failed())? {
+                DevicePoll::Authorized(grant) => {
+                    self.flow(id)?;
+                    let token = self
+                        .token(a, grant.exchange(&client).map_err(|_| failed())?)
+                        .await?;
+                    self.flow(id)?;
+                    self.credentials
+                        .save_oauth(a, &token)
+                        .await
+                        .map_err(|_| failed())?;
+                    self.settle(id, &owner);
+                    return Ok(None);
+                }
+                DevicePoll::Pending { extra_wait_ms } => extra_wait_ms,
+            }
+        };
+        Ok(Some(device.interval_ms.saturating_add(extra)))
+    }
+    pub(super) async fn logout(&self, id: &str) -> Result<Value, ApiError> {
+        let _guard = self.mutation.lock().await;
+        self.cancel_owner(id);
+        let cleared = if adapter(id).is_some() {
+            self.credentials
+                .logout(id)
+                .await
+                .map_err(|_| upstream("logout-failed", "Could not remove the provider sign-in."))?;
+            true
+        } else {
+            self.save_key(id, None).await?
+        };
+        self.configure(self.current());
+        self.flush(id);
+        Ok(json!({"status":if cleared {"logged-out"} else {"not-authenticated"}}))
+    }
+}
+
+async fn device_loop(routes: Weak<Routes>, id: String, mut wait: u64) {
+    loop {
+        tokio::time::sleep(Duration::from_millis(wait)).await;
+        let Some(routes) = routes.upgrade() else {
+            break;
+        };
+        match routes.poll_device(&id).await {
+            Ok(Some(delay)) => wait = delay,
+            Ok(None) => break,
+            Err(_) => {
+                if let Some(flow) = routes.flows.borrow_mut().get_mut(&id) {
+                    flow.kind = Kind::Error;
+                }
+                break;
+            }
+        }
+    }
+}
+
+fn callback_port(a: OAuth) -> Option<u16> {
+    match a {
+        OAuth::Anthropic => Some(53692),
+        OAuth::Antigravity => Some(51121),
+        OAuth::Codex => Some(1455),
+        OAuth::Copilot => None,
+    }
+}
+
+async fn callback_loop(routes: Weak<Routes>, id: String, a: OAuth, listener: TcpListener) {
+    let Some(redirect) = redirect_uri(a) else {
+        return;
+    };
+    crate::oauth_loopback::listen(listener, redirect, Duration::from_secs(900), &|input| {
+        let routes = routes.clone();
+        let id = id.clone();
+        Box::pin(async move {
+            let routes = routes.upgrade()?;
+            if routes
+                .complete(&json!({"flow_id":id,"input":input}))
+                .await
+                .is_ok()
+            {
+                Some(true)
+            } else {
+                routes.flow(&id).ok().map(|_| false)
+            }
+        })
+    })
+    .await;
+}
+
+fn redirect_uri(a: OAuth) -> Option<&'static str> {
+    match a {
+        OAuth::Anthropic => Some("http://localhost:53692/callback"),
+        OAuth::Codex => Some("http://localhost:1455/auth/callback"),
+        OAuth::Antigravity => Some("http://localhost:51121/oauth-callback"),
+        OAuth::Copilot => None,
+    }
+}
+
+fn callback(redirect: &str, input: &str) -> Option<(String, Option<String>, bool)> {
+    if let Some((base, query)) = input.split_once('?') {
+        if base != redirect {
+            return None;
+        }
+        let mut code = None;
+        let mut state = None;
+        for (key, value) in query.split('&').filter_map(|s| s.split_once('=')) {
+            match key {
+                "code" => code = decode(value),
+                "state" => state = decode(value),
+                _ => {}
+            }
+        }
+        Some((code?, state, false))
+    } else if redirect == auth::APP_CALLBACK_URI {
+        None
+    } else if let Some((code, state)) = input.split_once('#') {
+        if input.contains("://") {
+            return None;
+        }
+        Some((decode(code)?, Some(decode(state)?), true))
+    } else if input.contains("://") {
+        None
+    } else {
+        Some((input.into(), None, true))
+    }
+}
+
+fn decode(value: &str) -> Option<String> {
+    let mut bytes = value.bytes();
+    let mut out = Vec::new();
+    while let Some(c) = bytes.next() {
+        match c {
+            b'%' => out.push(
+                (bytes.next()? as char).to_digit(16)? as u8 * 16
+                    + (bytes.next()? as char).to_digit(16)? as u8,
+            ),
+            b'+' => out.push(b' '),
+            c => out.push(c),
+        }
+    }
+    let value = String::from_utf8(out).ok()?;
+    (!value.trim().is_empty()).then_some(value)
+}

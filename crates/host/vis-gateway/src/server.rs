@@ -1,0 +1,1035 @@
+//! Tokio owns TCP and timers. Gateway logic stays on the local executor.
+
+use crate::{
+    Options, build_id,
+    discovery::{self, Registry},
+    events::NativeEvents,
+    release_version,
+    store::NativeStore,
+};
+use http_body_util::BodyExt;
+use hyper::{
+    Request as HttpRequest, Response as HttpResponse,
+    body::{Body as HttpBody, Bytes, Frame, Incoming, SizeHint},
+    service::service_fn,
+};
+use hyper_util::rt::TokioIo;
+use serde_json::Value;
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    convert::Infallible,
+    future::pending,
+    io::{self, Write},
+    net::SocketAddr,
+    pin::Pin,
+    rc::Rc,
+    task::{Context, Poll},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+use tokio::{
+    net::{TcpListener, TcpStream},
+    sync::watch,
+    task::JoinSet,
+};
+use vis_core::{
+    Body, Config, DEFAULT_HOST, Gateway, Peer, Ports, Request, Response,
+    ports::{Clock, LocalBoxFuture, Random, Readiness, Spawner},
+    services::{ApiFuture, Services, SessionHost},
+};
+
+/// Milliseconds since the Unix epoch. A clock before 1970 gives 0.
+pub(crate) fn wall_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+        .try_into()
+        .unwrap_or(u64::MAX)
+}
+
+pub(crate) struct NativeClock(pub(crate) Instant);
+impl Clock for NativeClock {
+    fn wall_ms(&self) -> u64 {
+        wall_ms()
+    }
+    fn monotonic_ms(&self) -> u64 {
+        self.0.elapsed().as_millis() as u64
+    }
+    fn sleep(&self, ms: u64) -> LocalBoxFuture<'_, ()> {
+        Box::pin(tokio::time::sleep(Duration::from_millis(ms)))
+    }
+}
+
+pub(crate) struct NativeRandom;
+impl Random for NativeRandom {
+    fn fill(&self, bytes: &mut [u8]) -> bool {
+        getrandom::fill(bytes).is_ok()
+    }
+}
+
+pub(crate) struct NativeSpawner;
+impl Spawner for NativeSpawner {
+    fn spawn(&self, work: LocalBoxFuture<'static, ()>) {
+        spawn_local(work);
+    }
+}
+
+// Keep one task allocation and scheduling path for these host services.
+#[inline(never)]
+pub(crate) fn spawn_local(work: LocalBoxFuture<'static, ()>) {
+    tokio::task::spawn_local(work);
+}
+
+#[cfg(feature = "inference")]
+pub(crate) mod voice;
+mod working_tree;
+pub(crate) use working_tree::workspace_files;
+
+#[derive(Default)]
+pub(crate) struct NativeSessionHost {
+    pub(crate) turns: Option<crate::turns::NativeTurns>,
+    pub(crate) previews: crate::sound_settings::PreviewPlayer,
+    #[cfg(any(
+        all(
+            any(target_os = "macos", target_os = "linux"),
+            any(target_arch = "aarch64", target_arch = "x86_64")
+        ),
+        all(windows, target_arch = "x86_64")
+    ))]
+    pub(crate) runtime: Option<Rc<crate::host::runtime::Installed>>,
+}
+impl SessionHost for NativeSessionHost {
+    #[cfg(any(
+        all(
+            any(target_os = "macos", target_os = "linux"),
+            any(target_arch = "aarch64", target_arch = "x86_64")
+        ),
+        all(windows, target_arch = "x86_64")
+    ))]
+    fn prepare_fork(&self, id: String, through: Option<String>) -> ApiFuture<'_, ()> {
+        Box::pin(async move {
+            if let Some(runtime) = &self.runtime {
+                runtime.prepare_fork(id, through).await?;
+            }
+            Ok(())
+        })
+    }
+
+    #[cfg(any(
+        all(
+            any(target_os = "macos", target_os = "linux"),
+            any(target_arch = "aarch64", target_arch = "x86_64")
+        ),
+        all(windows, target_arch = "x86_64")
+    ))]
+    fn prompt(
+        &self,
+        id: String,
+        opts: vis_core::services::PromptOptions,
+    ) -> ApiFuture<'_, Option<Value>> {
+        Box::pin(async move {
+            let host = self.runtime.as_ref().ok_or_else(|| {
+                vis_core::ApiError::new(
+                    503,
+                    "runtime-unavailable",
+                    "Select an available session runtime.",
+                )
+            })?;
+            host.inspect_prompt(id, opts).await
+        })
+    }
+
+    fn release_session(&self, id: String) -> LocalBoxFuture<'_, ()> {
+        Box::pin(async move {
+            if let Some(turns) = &self.turns {
+                turns.release_cache_warmer(&id);
+            }
+            #[cfg(any(
+                all(
+                    any(target_os = "macos", target_os = "linux"),
+                    any(target_arch = "aarch64", target_arch = "x86_64")
+                ),
+                all(windows, target_arch = "x86_64")
+            ))]
+            if let Some(runtime) = &self.runtime {
+                runtime.release_session(&id);
+                runtime.release_extension_session(&id).await;
+            }
+        })
+    }
+
+    #[cfg(any(
+        all(
+            any(target_os = "macos", target_os = "linux"),
+            any(target_arch = "aarch64", target_arch = "x86_64")
+        ),
+        all(windows, target_arch = "x86_64")
+    ))]
+    fn release_leases(&self, ids: Vec<String>) -> LocalBoxFuture<'_, ()> {
+        Box::pin(async move {
+            if let Some(runtime) = &self.runtime {
+                runtime.shells.release(|(lease, _)| ids.contains(lease));
+            }
+        })
+    }
+
+    #[cfg(any(
+        all(
+            any(target_os = "macos", target_os = "linux"),
+            any(target_arch = "aarch64", target_arch = "x86_64")
+        ),
+        all(windows, target_arch = "x86_64")
+    ))]
+    fn runtimes(&self) -> ApiFuture<'_, Vec<Value>> {
+        Box::pin(async {
+            Ok(self
+                .runtime
+                .as_ref()
+                .map_or_else(Vec::new, |host| host.runtimes()))
+        })
+    }
+
+    #[cfg(any(
+        all(
+            any(target_os = "macos", target_os = "linux"),
+            any(target_arch = "aarch64", target_arch = "x86_64")
+        ),
+        all(windows, target_arch = "x86_64")
+    ))]
+    fn prepare(
+        &self,
+        input: vis_core::store::NewSession,
+    ) -> ApiFuture<'_, vis_core::store::NewSession> {
+        Box::pin(async move {
+            if let Some(host) = &self.runtime {
+                host.prepare_session(input).await
+            } else {
+                Ok(input)
+            }
+        })
+    }
+
+    #[cfg(any(
+        all(
+            any(target_os = "macos", target_os = "linux"),
+            any(target_arch = "aarch64", target_arch = "x86_64")
+        ),
+        all(windows, target_arch = "x86_64")
+    ))]
+    fn run_block(
+        &self,
+        session: vis_core::store::SessionFacts,
+        code: String,
+    ) -> ApiFuture<'_, (String, bool)> {
+        Box::pin(async move {
+            if let Some(host) = &self.runtime {
+                host.run_block(session, code).await
+            } else {
+                Err(vis_core::ApiError::new(
+                    503,
+                    "runtime-unavailable",
+                    "Select an available session runtime.",
+                ))
+            }
+        })
+    }
+
+    fn branches(&self, root: String, branch: Option<String>) -> ApiFuture<'_, Value> {
+        Box::pin(async move {
+            tokio::task::spawn_blocking(move || {
+                working_tree::branches(root.as_ref(), branch.as_deref())
+            })
+            .await
+            .map_err(|_| {
+                vis_core::ApiError::new(500, "internal-error", "Cannot read local branches.")
+            })?
+        })
+    }
+
+    fn resolve_root(&self, current: Option<String>, path: String) -> ApiFuture<'_, String> {
+        Box::pin(async move {
+            let resolved = workspace_path(&path);
+            let dir = if resolved.is_absolute() {
+                resolved
+            } else {
+                let root = current.ok_or_else(|| {
+                    vis_core::ApiError::new(
+                        409,
+                        "workspace-unavailable",
+                        "Session workspace is unavailable.",
+                    )
+                })?;
+                std::path::Path::new(&root).join(resolved)
+            };
+            canonical(&dir)
+                .ok()
+                .filter(|dir| dir.is_dir())
+                .map(|dir| dir.to_string_lossy().into_owned())
+                .ok_or_else(|| {
+                    vis_core::ApiError::new(
+                        400,
+                        "invalid-request",
+                        format!("Not a directory: {path}"),
+                    )
+                })
+        })
+    }
+
+    fn transcript_template(&self) -> ApiFuture<'_, Option<String>> {
+        Box::pin(async {
+            let Some(root) = std::env::var_os("VIS_WEB_DIR").filter(|dir| !dir.is_empty()) else {
+                return Ok(None);
+            };
+            let read = tokio::task::spawn_blocking(move || {
+                let root = std::path::Path::new(&root);
+                if !root.join("index.html").is_file() {
+                    return Ok(None);
+                }
+                std::fs::read_to_string(root.join("transcript-export.html")).map(Some)
+            })
+            .await
+            .map_err(|_| {
+                vis_core::ApiError::new(500, "internal-error", "Cannot read the HTML export page.")
+            })?;
+            match read {
+                Ok(template) => Ok(template),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(_) => Err(vis_core::ApiError::new(
+                    500,
+                    "internal-error",
+                    "Cannot read the HTML export page.",
+                )),
+            }
+        })
+    }
+
+    fn canonical_root(&self, root: String) -> ApiFuture<'_, String> {
+        Box::pin(async move {
+            let path = workspace_path(&root);
+            canonical(&path)
+                .or_else(|_| std::path::absolute(&path))
+                .map(|p| p.to_string_lossy().into_owned())
+                .map_err(|_| {
+                    vis_core::ApiError::new(400, "invalid-request", "Invalid workspace root")
+                })
+        })
+    }
+
+    fn workspace_git(&self, root: String) -> ApiFuture<'_, serde_json::Value> {
+        Box::pin(async move { Ok(crate::host::workspace_git::read(&root).await) })
+    }
+
+    fn preview_setting(&self, id: String, slot: String, value: String) -> ApiFuture<'_, bool> {
+        self.previews.preview(id, slot, value)
+    }
+
+    fn session_root(&self, root: String) -> ApiFuture<'_, String> {
+        Box::pin(async move {
+            let path = workspace_path(&root);
+            if !root.trim().is_empty()
+                && let Ok(path) = canonical(&path)
+                && path.is_dir()
+            {
+                return Ok(path.to_string_lossy().into_owned());
+            }
+            Err(vis_core::ApiError::new(
+                400,
+                "not-a-directory",
+                "root must be an existing directory",
+            )
+            .public("root must be an existing directory"))
+        })
+    }
+}
+
+/// Resolve a workspace root. On Windows it is a plain drive path, not a
+/// verbatim `\\?\` path, so that the native jail and each client see one form.
+pub(crate) fn canonical(path: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+    #[cfg(windows)]
+    return crate::compat::fs::canonicalize(path);
+    #[cfg(not(windows))]
+    path.canonicalize()
+}
+
+/// [`canonical`] as a path method.
+pub(crate) trait Canonical {
+    fn canonical(&self) -> std::io::Result<std::path::PathBuf>;
+}
+
+impl Canonical for std::path::Path {
+    fn canonical(&self) -> std::io::Result<std::path::PathBuf> {
+        canonical(self)
+    }
+}
+
+fn workspace_path(root: &str) -> std::path::PathBuf {
+    let root = root.trim();
+    if let Some(home) = std::env::var_os("HOME") {
+        if root == "~" {
+            return home.into();
+        }
+        if let Some(rest) = root.strip_prefix("~/").or_else(|| root.strip_prefix("~\\")) {
+            return std::path::PathBuf::from(home).join(rest.trim_start_matches('/'));
+        }
+    }
+    root.into()
+}
+
+pub(crate) fn host_name(host: &str) -> &str {
+    host.strip_prefix('[')
+        .and_then(|h| h.strip_suffix(']'))
+        .unwrap_or(host)
+}
+
+fn wildcard(host: &str) -> bool {
+    matches!(host, "" | "0.0.0.0" | "::" | "[::]")
+}
+
+pub(crate) fn url(host: &str, port: u16) -> String {
+    if host.contains(':') {
+        format!("http://[{}]:{port}", host_name(host))
+    } else {
+        format!("http://{host}:{port}")
+    }
+}
+
+pub(crate) fn reachable_addresses(host: &str, port: u16) -> Vec<String> {
+    if !wildcard(host) && !matches!(host, "127.0.0.1" | "localhost") {
+        return vec![url(host, port)];
+    }
+    let mut ips = interface_ipv4();
+    ips.sort_by_key(|ip| {
+        let [a, b, _, _] = ip.octets();
+        if a == 100 && (64..=127).contains(&b) {
+            0
+        } else if ip.is_private() {
+            1
+        } else {
+            2
+        }
+    });
+    let mut addresses: Vec<_> = ips
+        .into_iter()
+        .map(|ip| url(&ip.to_string(), port))
+        .collect();
+    if wildcard(host) {
+        addresses.push(url(DEFAULT_HOST, port));
+    }
+    addresses
+}
+
+#[cfg(unix)]
+fn interface_ipv4() -> Vec<std::net::Ipv4Addr> {
+    let mut ips = Vec::new();
+    let mut list = std::ptr::null_mut();
+    // SAFETY: getifaddrs writes one pointer. Each non-null link and its address
+    // remain valid until freeifaddrs; the family check selects the IPv4 layout.
+    unsafe {
+        if libc::getifaddrs(&mut list) != 0 {
+            return ips;
+        }
+        let mut entry = list;
+        while let Some(iface) = entry.as_ref() {
+            entry = iface.ifa_next;
+            if iface.ifa_flags & (libc::IFF_LOOPBACK as u32 | libc::IFF_UP as u32)
+                != libc::IFF_UP as u32
+            {
+                continue;
+            }
+            let Some(addr) = iface.ifa_addr.as_ref() else {
+                continue;
+            };
+            if i32::from(addr.sa_family) != libc::AF_INET {
+                continue;
+            }
+            let addr = &*iface.ifa_addr.cast::<libc::sockaddr_in>();
+            let ip = std::net::Ipv4Addr::from(addr.sin_addr.s_addr.to_ne_bytes());
+            if !ip.is_loopback() && !ips.contains(&ip) {
+                ips.push(ip);
+            }
+        }
+        if !list.is_null() {
+            libc::freeifaddrs(list);
+        }
+    }
+    ips
+}
+
+#[cfg(not(unix))]
+fn interface_ipv4() -> Vec<std::net::Ipv4Addr> {
+    Vec::new()
+}
+
+async fn open(host: &str, port: u16) -> io::Result<(TcpListener, Option<TcpListener>)> {
+    let bind = if host.is_empty() {
+        "0.0.0.0"
+    } else {
+        host_name(host)
+    };
+    let mirror = host != DEFAULT_HOST && !wildcard(host);
+    let deadline = Instant::now() + Duration::from_secs(6);
+    loop {
+        let result = async {
+            let primary = TcpListener::bind((bind, port)).await?;
+            let actual_port = primary.local_addr()?.port();
+            // A specific hostname can resolve to the mirror address itself.
+            let mirror = if mirror && primary.local_addr()?.ip() != std::net::Ipv4Addr::LOCALHOST {
+                Some(TcpListener::bind((DEFAULT_HOST, actual_port)).await?)
+            } else {
+                None
+            };
+            Ok((primary, mirror))
+        }
+        .await;
+        match result {
+            Err(ref err)
+                if matches!(
+                    io::Error::kind(err),
+                    io::ErrorKind::AddrInUse
+                        | io::ErrorKind::AddrNotAvailable
+                        | io::ErrorKind::PermissionDenied
+                ) && Instant::now() < deadline =>
+            {
+                tokio::time::sleep_until(tokio::time::Instant::from_std(
+                    deadline.min(Instant::now() + Duration::from_millis(150)),
+                ))
+                .await
+            }
+            _ => return result,
+        }
+    }
+}
+
+#[derive(Default)]
+struct PidCache(RefCell<HashMap<i64, (u64, bool)>>);
+impl PidCache {
+    fn alive(&self, pid: i64, now: u64) -> bool {
+        let mut cache = self.0.borrow_mut();
+        let (at, live) = cache
+            .entry(pid)
+            .or_insert_with(|| (now, discovery::pid_alive(pid)));
+        if now.saturating_sub(*at) >= 5000 {
+            (*at, *live) = (now, discovery::pid_alive(pid));
+        }
+        *live
+    }
+
+    fn trim(&self, now: u64) {
+        self.0
+            .borrow_mut()
+            .retain(|_, (at, _)| now.saturating_sub(*at) <= 5000);
+    }
+}
+
+#[cfg(feature = "inference")]
+fn inference_port(home: &std::path::Path) -> Option<Rc<vis_inference_native::NativeInference>> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = vis_inference_native::sidecar_dir(&exe);
+    match vis_inference_native::NativeInference::open(home, &dir) {
+        Ok(port) => Some(Rc::new(port)),
+        Err(error) => {
+            eprintln!("Local inference is unavailable: {error}");
+            None
+        }
+    }
+}
+
+pub(crate) async fn build_gateway(
+    config: Config,
+    options: &Options,
+    store: NativeStore,
+    clock: Rc<NativeClock>,
+    owned_stdio: bool,
+    #[cfg(feature = "inference")] voice: Option<Rc<voice::Registry>>,
+) -> io::Result<(Rc<Gateway>, Rc<NativeEvents>, Rc<NativeStore>)> {
+    let home = &options.home;
+    let store = Rc::new(store);
+    let producer = NativeRandom
+        .uuid()
+        .ok_or_else(|| io::Error::other("Cannot generate an event producer ID"))?;
+    let events = Rc::new(NativeEvents::new(
+        home,
+        producer,
+        store.clone(),
+        clock.clone(),
+    ));
+    let (services, turns) = crate::host::join(
+        home.clone(),
+        store.clone(),
+        events.clone(),
+        clock.clone(),
+        owned_stdio,
+    )
+    .await?;
+    #[cfg(feature = "golden-test")]
+    let (services, turns) =
+        if let Some(fixture) = crate::turns::fixture::from_env(&config.host, home)? {
+            let mut services = services;
+            services.routing = Rc::new(crate::turns::fixture::FixtureRouting);
+            let turns = crate::turns::NativeTurns::with_factories(
+                store.clone(),
+                events.clone(),
+                clock.clone(),
+                fixture,
+            );
+            services.turns = Rc::new(turns.clone());
+            (services, turns)
+        } else {
+            (services, turns)
+        };
+    #[cfg(feature = "inference")]
+    let inference = options
+        .inference
+        .then(|| inference_port(&options.home))
+        .flatten();
+    #[cfg(feature = "inference")]
+    let decision_registry = inference.as_ref().map(|port| {
+        Rc::new(port.decision_registry(home)) as Rc<dyn vis_core::services::DecisionRegistry>
+    });
+    #[cfg(feature = "inference")]
+    let voice_media = voice.map(|voice| {
+        voice.bind_store(store.clone());
+        if let Some(inference) = &inference {
+            voice.bind(inference.clone(), turns.clone());
+        }
+        voice as Rc<dyn vis_core::services::VoiceMedia>
+    });
+    let gateway = Rc::new(Gateway::with_services(
+        config,
+        Ports {
+            clock,
+            random: Rc::new(NativeRandom),
+            spawner: Rc::new(NativeSpawner),
+        },
+        Readiness::Starting,
+        Services {
+            #[cfg(feature = "inference")]
+            voice_media,
+            #[cfg(feature = "inference")]
+            decision_registry,
+            #[cfg(feature = "inference")]
+            inference: inference.map(|port| port as Rc<dyn vis_core::ports::Inference>),
+            site: Some(Rc::new(crate::site::NativeSite::new(home))),
+            snapshots: Some(store.clone()),
+            ..services
+        },
+    ));
+    events.attach_push(&gateway);
+    turns.attach(&gateway);
+    drop(turns);
+    Ok((gateway, events, store))
+}
+
+pub(crate) async fn serve(options: Options) -> io::Result<()> {
+    let (listeners, token) = (
+        open(&options.host, options.port).await?,
+        discovery::token(&options.token_file)?,
+    );
+    let port = listeners.0.local_addr()?.port();
+    let clock = Rc::new(NativeClock(Instant::now()));
+    let registry = Registry::new(
+        &options.home,
+        &options.db,
+        &options.host,
+        port,
+        &token,
+        clock.wall_ms(),
+    )?
+    .map(Rc::new);
+    let addresses = reachable_addresses(&options.host, port);
+    let web = crate::site::web_root().map(Rc::new);
+    let pairing = if options.pair && !options.managed {
+        Some(crate::client::launch::pairing(
+            &options.host,
+            port,
+            None,
+            options.advertise.as_deref(),
+            Some(&token),
+        )?)
+    } else {
+        None
+    };
+    let (store, mut store_ready, worker) =
+        NativeStore::start(options.db.clone(), options.home.clone())?;
+    let mut store_starting = true;
+    let config = Config {
+        host: options.host.clone(),
+        port,
+        db: Some(options.db.clone()),
+        token,
+        force_token: options.force_token,
+        managed: options.managed,
+        pid: Some(std::process::id()),
+        version: Some(release_version().into()),
+        build: build_id(),
+        machine_name: None,
+        addresses,
+    };
+    #[cfg(feature = "inference")]
+    let voice = Rc::new(voice::Registry::default());
+    let (gateway, events, startup_store) = build_gateway(
+        config,
+        &options,
+        store,
+        clock,
+        false,
+        #[cfg(feature = "inference")]
+        Some(voice.clone()),
+    )
+    .await?;
+    #[cfg(unix)]
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    #[cfg(unix)]
+    let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
+    #[cfg(unix)]
+    let _hangup = options
+        .managed
+        .then(|| tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup()))
+        .transpose()?;
+    let stopped = async {
+        #[cfg(unix)]
+        tokio::select! { _ = term.recv() => (), _ = interrupt.recv(), if !options.managed => () }
+        #[cfg(not(unix))]
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    tokio::pin!(stopped);
+    {
+        // A launcher can close this pipe after the first line. The gateway already listens, so a
+        // refused banner write must not stop it.
+        let mut banner = format!(
+            "vis-agent gateway listening on {}\n",
+            url(&options.host, port)
+        );
+        if gateway.requires_token() {
+            banner.push_str(&format!("bearer token: {}\n", options.token_file.display()));
+        } else {
+            banner.push_str("auth: disabled (loopback default; pass --require-token to enable)\n");
+        }
+        if let Some(pairing) = pairing {
+            banner.push_str(&pairing);
+        }
+        let mut out = io::stdout().lock();
+        let _ = out.write_all(banner.as_bytes()).and_then(|()| out.flush());
+    }
+    let mut tasks = JoinSet::new();
+    let (stop, _) = watch::channel(false);
+    let mut event_tasks = JoinSet::new();
+    let (requested, mut shutdown) = watch::channel(false);
+    let mut reaper = tokio::time::interval(Duration::from_secs(1));
+    reaper.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let pids = PidCache::default();
+    let automation_busy = Rc::new(std::cell::Cell::new(false));
+    loop {
+        tokio::select! {
+            biased;
+            () = &mut stopped => break,
+            _ = shutdown.wait_for(|&stop| stop) => break,
+            ready = &mut store_ready, if store_starting => {
+                store_starting = false;
+                match ready {
+                    Ok(Ok(())) => {
+                        startup_store.recover_turns(false).await.map_err(|error| io::Error::other(format!("Cannot reconcile abandoned turns: {error:?}")))?;
+                        gateway.services().turns.restore().await.map_err(|error| io::Error::other(format!("Cannot restore pending turns: {error:?}")))?;
+                        let at = gateway.ports().clock.wall_ms().min(i64::MAX as u64) as i64;
+                        let runs = startup_store.recover_automations(at).await.map_err(|error| io::Error::other(format!("Cannot reconcile abandoned automations: {error:?}")))?;
+                        let deliveries = gateway.clone();
+                        event_tasks.spawn_local(async move {
+                            for (automation, run) in runs {
+                                let _ = vis_core::automation::deliver_terminal(&deliveries, &automation, &run).await;
+                            }
+                        });
+                        events.recover().await;
+                        let tail = events.clone();
+                        event_tasks.spawn_local(async move { tail.tails_loop().await });
+                        let fleet = events.clone();
+                        event_tasks.spawn_local(async move { fleet.fleet_loop().await });
+                        gateway.set_readiness(Readiness::Ready);
+                        if gateway.services().automation_io.is_some() {
+                            let callbacks=gateway.clone();
+                            event_tasks.spawn_local(async move {
+                                loop {
+                                    let _=vis_core::automation::deliver_due(&callbacks).await;
+                                    callbacks.ports().clock.sleep(1000).await;
+                                }
+                            });
+                        }
+                        let automation_busy=automation_busy.clone();
+                        let gateway = gateway.clone();
+                        event_tasks.spawn_local(async move {
+                            if gateway.services().extensions.automation_runner().is_some() {
+                                let _ = gateway.services().extensions.reload(None).await;
+                            }
+                            let mut scheduler = vis_core::automation::Scheduler::default();
+                            loop {
+                                let wait = scheduler.pass(&gateway).await.map_or(1000, |pass| {
+                                    automation_busy.set(pass.keep_awake);
+                                    pass.sleep_ms
+                                });
+                                gateway.ports().clock.sleep(wait).await;
+                            }
+                        });
+                    },
+                    Ok(Err(message)) => return Err(io::Error::other(message)),
+                    Err(_) => return Err(io::Error::other("The store worker stopped.")),
+                }
+            }
+            _ = reaper.tick() => {
+                let now = gateway.ports().clock.monotonic_ms();
+                pids.trim(now);
+                let removed = gateway.reap_leases(&|pid| pids.alive(pid, now));
+                gateway.release_lease_resources(removed).await;
+                if let Some(registry) = &registry { let _ = registry.repair(); }
+                if !automation_busy.get() && gateway.managed_idle() {
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                    if !automation_busy.get() && gateway.managed_idle() { break; }
+                }
+            }
+            _ = tasks.join_next(), if !tasks.is_empty() => (),
+            accepted = accept(&listeners) => match accepted {
+                Ok((socket, peer)) => { tasks.spawn_local(connection(socket, peer, gateway.clone(), registry.clone(), stop.subscribe(), requested.clone(), web.clone(),
+                    #[cfg(feature = "inference")]
+                    voice.clone(),
+                )); }
+                Err(error) if matches!(error.kind(), io::ErrorKind::Interrupted | io::ErrorKind::ConnectionAborted | io::ErrorKind::ConnectionReset) => (),
+                Err(error) => return Err(error),
+            }
+        }
+    }
+    drop(listeners);
+    stop.send_replace(true);
+    let _ = tokio::time::timeout(Duration::from_secs(2), async {
+        while tasks.join_next().await.is_some() {}
+    })
+    .await;
+    tasks.shutdown().await;
+    #[cfg(feature = "inference")]
+    {
+        voice.stop().await;
+        // The voice host holds a store sender through its turn handle.
+        drop(voice);
+    }
+    event_tasks.shutdown().await;
+    let shutdown = gateway.services().turns.shutdown().await;
+    drop(startup_store);
+    drop(events);
+    drop(registry);
+    drop(gateway);
+    worker
+        .join()
+        .map_err(|_| io::Error::other("The store worker stopped."))?;
+    shutdown.map_err(|error| io::Error::other(format!("Cannot end active turns: {error:?}")))
+}
+
+async fn accept(
+    listeners: &(TcpListener, Option<TcpListener>),
+) -> io::Result<(TcpStream, SocketAddr)> {
+    tokio::select! {
+        a = listeners.0.accept() => a,
+        a = async { match &listeners.1 { Some(listener) => listener.accept().await, None => pending().await } } => a,
+    }
+}
+
+#[cfg_attr(feature = "inference", allow(clippy::too_many_arguments))]
+async fn connection(
+    socket: TcpStream,
+    peer: SocketAddr,
+    gateway: Rc<Gateway>,
+    registry: Option<Rc<Registry>>,
+    mut stop: watch::Receiver<bool>,
+    requested: watch::Sender<bool>,
+    web: Option<Rc<std::path::PathBuf>>,
+    #[cfg(feature = "inference")] voice: Rc<voice::Registry>,
+) {
+    // stand-in: native jail lookup supplies jailed and denies a jailed socket before HTTP.
+    let peer = Peer {
+        loopback: peer.ip().is_loopback(),
+        jailed: false,
+    };
+    let server = hyper::server::conn::http1::Builder::new().serve_connection(
+        TokioIo::new(socket),
+        service_fn(move |request| {
+            answer(
+                request,
+                peer,
+                gateway.clone(),
+                registry.clone(),
+                requested.clone(),
+                web.clone(),
+                #[cfg(feature = "inference")]
+                voice.clone(),
+            )
+        }),
+    );
+    #[cfg(feature = "inference")]
+    let server = server.with_upgrades();
+    tokio::pin!(server);
+    tokio::select! {
+        _ = &mut server => (),
+        _ = stop.wait_for(|&stop| stop) => { server.as_mut().graceful_shutdown(); let _ = server.await; },
+    }
+}
+
+async fn answer(
+    raw: HttpRequest<Incoming>,
+    peer: Peer,
+    gateway: Rc<Gateway>,
+    registry: Option<Rc<Registry>>,
+    requested: watch::Sender<bool>,
+    web: Option<Rc<std::path::PathBuf>>,
+    #[cfg(feature = "inference")] voice: Rc<voice::Registry>,
+) -> Result<HttpResponse<WireBody>, hyper::Error> {
+    if let Some(root) = web
+        && matches!(*raw.method(), hyper::Method::GET | hyper::Method::HEAD)
+        && let Some(response) =
+            crate::site::web_asset(&root, raw.uri().path(), raw.method() == hyper::Method::HEAD)
+                .await
+    {
+        return Ok(into_http(response));
+    }
+    #[cfg(feature = "inference")]
+    let (raw, upgrade) = {
+        let mut raw = raw;
+        let upgrade = if gateway.services().voice_media.is_some() {
+            match voice::Upgrade::prepare(&mut raw) {
+                Ok(upgrade) => upgrade,
+                Err(error) => return Ok(into_http(error.response())),
+            }
+        } else {
+            None
+        };
+        (raw, upgrade)
+    };
+    let (parts, mut body) = raw.into_parts();
+    let mut request = Request::new(
+        parts.method.as_str(),
+        parts
+            .uri
+            .path_and_query()
+            .map_or("/", |target| target.as_str()),
+    );
+    request.peer = peer;
+    for (name, value) in &parts.headers {
+        if let Ok(value) = value.to_str() {
+            if name == "accept-encoding"
+                && let Some(previous) = request.headers.get(name.as_str())
+            {
+                request
+                    .headers
+                    .insert(name.as_str(), format!("{previous}, {value}"));
+            } else {
+                request.headers.insert(name.as_str(), value);
+            }
+        }
+    }
+    let heal = parts.method == hyper::Method::GET
+        && matches!(request.path.as_str(), "/healthz" | "/readyz")
+        && request.headers.get("x-vis-suppress-registry-recovery") != Some("true");
+    let stopping = parts.method == hyper::Method::POST && request.path == "/v1/admin/stop";
+    let request = request.with_body_chunks(move |cx| {
+        loop {
+            match std::task::ready!(Pin::new(&mut body.frame()).poll(cx)) {
+                Some(Ok(frame)) => {
+                    if let Ok(bytes) = frame.into_data() {
+                        return Poll::Ready(Some(Ok(bytes.into())));
+                    }
+                }
+                Some(Err(_)) => {
+                    return Poll::Ready(Some(Err(vis_core::ApiError::new(
+                        400,
+                        "invalid-request",
+                        "The request body is not complete.",
+                    )
+                    .closing())));
+                }
+                None => return Poll::Ready(None),
+            }
+        }
+    });
+    let response = gateway.handle(request).await;
+    if stopping && response.status == 200 {
+        tokio::task::spawn_local(async move {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            requested.send_replace(true);
+        });
+    }
+    if heal
+        && matches!(response.status, 200 | 503)
+        && let Some(registry) = registry
+    {
+        let _ = registry.repair();
+    }
+    #[cfg(feature = "inference")]
+    if response.status == 101
+        && let Some(upgrade) = upgrade
+    {
+        let mut response = response;
+        response.headers.insert("connection", "upgrade");
+        response.headers.insert("upgrade", "websocket");
+        response
+            .headers
+            .insert("sec-websocket-accept", &upgrade.accept);
+        voice.attach(upgrade, gateway);
+        return Ok(into_http(response));
+    }
+    Ok(into_http(response))
+}
+
+fn into_http(response: Response) -> HttpResponse<WireBody> {
+    let mut out = HttpResponse::new(WireBody(response.body));
+    *out.status_mut() = hyper::StatusCode::from_u16(response.status)
+        .unwrap_or(hyper::StatusCode::INTERNAL_SERVER_ERROR);
+    for (name, value) in response.headers.iter() {
+        if name == "vary" {
+            // Jetty sends each selector as a separate field.
+            for field in value.split(',').map(str::trim) {
+                if let Ok(value) = hyper::header::HeaderValue::try_from(field) {
+                    out.headers_mut().append(hyper::header::VARY, value);
+                }
+            }
+            continue;
+        }
+        if let (Ok(name), Ok(value)) = (
+            hyper::header::HeaderName::try_from(name),
+            hyper::header::HeaderValue::try_from(value),
+        ) {
+            out.headers_mut().insert(name, value);
+        }
+    }
+    out
+}
+
+struct WireBody(Body);
+impl HttpBody for WireBody {
+    type Data = Bytes;
+    type Error = Infallible;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
+        match &mut self.0 {
+            Body::Empty => Poll::Ready(None),
+            Body::Bytes(bytes) => {
+                let bytes = std::mem::take(bytes);
+                self.0 = Body::Empty;
+                Poll::Ready(Some(Ok(Frame::data(bytes.into()))))
+            }
+            Body::Stream(stream) => stream
+                .as_mut()
+                .poll_next(cx)
+                .map(|item| item.map(|chunk| Ok(Frame::data(chunk.into())))),
+        }
+    }
+
+    fn is_end_stream(&self) -> bool {
+        matches!(self.0, Body::Empty)
+    }
+    fn size_hint(&self) -> SizeHint {
+        match &self.0 {
+            Body::Empty => SizeHint::with_exact(0),
+            Body::Bytes(bytes) => SizeHint::with_exact(bytes.len() as u64),
+            Body::Stream(_) => SizeHint::default(),
+        }
+    }
+}

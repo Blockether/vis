@@ -1,0 +1,60 @@
+{
+  "headers": {
+    "x-vis-min-gateway-protocol": "22",
+    "x-vis-protocol": "23"
+  },
+  "steps": [
+    {
+      "kind": "setup",
+      "status": 200,
+      "request": {
+        "method": "POST",
+        "path": "/v1/clients",
+        "body": {
+          "pid": 1,
+          "kind": "test"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "fixture"
+        }
+      }
+    },
+    {
+      "kind": "exchange",
+      "route": "POST /v1/automations",
+      "index": 1,
+      "bind": {
+        "d45e27da-7c37-4307-bbc9-02498f5b02f9": "/body/json/id"
+      }
+    },
+    {
+      "kind": "exchange",
+      "route": "GET /v1/automations",
+      "index": 1
+    },
+    {
+      "kind": "exchange",
+      "route": "GET /v1/automations/:automation-id",
+      "index": 1
+    },
+    {
+      "kind": "exchange",
+      "route": "PATCH /v1/automations/:automation-id",
+      "index": 1
+    },
+    {
+      "kind": "exchange",
+      "route": "POST /v1/automations/:automation-id/secrets",
+      "index": 1,
+      "bind": {
+        "[redacted]": "/body/json/secret"
+      }
+    },
+    {
+      "kind": "exchange",
+      "route": "DELETE /v1/automations/:automation-id",
+      "index": 1
+    }
+  ]
+}

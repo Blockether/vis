@@ -66,13 +66,13 @@ it.each([false, true])('loads grouped history without bulk controls (failure: %s
   if (fails) {
     expect(await screen.findByRole('alert')).toHaveTextContent('Later history unavailable');
     fireEvent.click(screen.getByRole('button', { name: /Read ×6/ }));
-    expect(screen.getByText('review-1-1.clj')).toBeVisible();
-    expect(screen.getByText('review-2-1.clj')).toBeVisible();
+    expect(screen.getByText('review-1-1.rs')).toBeVisible();
+    expect(screen.getByText('review-2-1.rs')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Reload operations' })).toBeVisible();
   } else {
     fireEvent.click(await screen.findByRole('button', { name: /Read ×7/ }));
-    expect(await screen.findByText('review-3-3.clj')).toBeVisible();
-    expect(screen.getByText('review-1-1.clj')).toBeVisible();
+    expect(await screen.findByText('review-3-3.rs')).toBeVisible();
+    expect(screen.getByText('review-1-1.rs')).toBeVisible();
   }
 });
 

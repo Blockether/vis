@@ -3,7 +3,7 @@ name: Relay
 # Deploy when the relay or its deployment helpers change.
 on:
   push:
-    branches: [main]
+    branches: [main, vis1]
     paths:
       - "apps/vis-companion-relay/**"
       - "scripts/cloudflare-https*.mjs"

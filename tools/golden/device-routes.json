@@ -1,0 +1,106 @@
+{
+  "require_token": true,
+  "headers": {
+    "accept": "application/json",
+    "accept-encoding": "identity",
+    "x-vis-protocol": "23",
+    "x-vis-min-gateway-protocol": "22",
+    "x-vis-client": "vis-tui",
+    "x-vis-client-version": "0.8.8",
+    "x-vis-client-pid": "${client_pid}"
+  },
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/devices",
+        "headers": {
+          "authorization": "Bearer ${token}"
+        }
+      },
+      "expect": {
+        "/status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/devices",
+        "headers": {
+          "authorization": "Bearer ${token}",
+          "content-type": "application/json"
+        },
+        "body": {
+          "token": "fixture.000123456789",
+          "platform": "browser",
+          "client": "golden"
+        }
+      },
+      "expect": {
+        "/status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/devices/actions/test",
+        "headers": {
+          "authorization": "Bearer ${token}"
+        }
+      },
+      "expect": {
+        "/status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "path": "/v1/devices/fixture.000123456789",
+        "headers": {
+          "authorization": "Bearer ${token}"
+        }
+      },
+      "expect": {
+        "/status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/machines/order",
+        "headers": {
+          "authorization": "Bearer ${token}",
+          "content-type": "application/json"
+        },
+        "body": {
+          "machine_ids": [
+            "z-machine",
+            "a-machine",
+            "z-machine"
+          ]
+        }
+      },
+      "expect": {
+        "/status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/machines/order",
+        "headers": {
+          "authorization": "Bearer ${token}",
+          "content-type": "application/json"
+        },
+        "body": {
+          "machine_ids": [
+            "a-machine"
+          ]
+        }
+      },
+      "expect": {
+        "/status": 200
+      }
+    }
+  ]
+}

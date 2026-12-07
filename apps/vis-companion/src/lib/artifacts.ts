@@ -17,7 +17,7 @@
  * which is why the whole vocabulary is testable without rendering a session.
  */
 
-import schema from '../../../../packages/vis-contract/resources/vis-contract/schema/diff.json';
+import schema from '../../../../contract/schema/diff.json';
 import { APP_ATTACHMENT_MEDIA } from './live-view';
 import { MCP_APP_MEDIA } from './mcp-app';
 import type {
@@ -79,7 +79,7 @@ const ARCHIVE_MEDIA = new Set([
   'application/x-rar-compressed',
 ]);
 const ARCHIVE_EXTENSIONS = new Set(['zip', 'gz', 'tgz', 'tar', '7z', 'rar']);
-// Office documents and Java packages are ZIP containers with their own readers.
+// Office documents and JAR or APK packages are ZIP containers with their own readers.
 const ZIP_CONTAINER_EXTENSIONS = new Set(['xlsx', 'docx', 'pptx', 'odt', 'ods', 'odp', 'epub', 'jar', 'apk']);
 
 /** A ZIP archive: the app lists and opens its entries itself. */

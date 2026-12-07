@@ -1,0 +1,10 @@
+data: {"id":"chat_1","choices":[{"index":0,"delta":{"reasoning_content":"Plan."}}]}
+
+data: {"choices":[{"index":0,"delta":{"content":"Use Python.","tool_calls":[{"index":0,"id":"call_1","function":{"name":"py3","arguments":"{\"code\":"}}]}}]}
+
+data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"","function":{"name":"","arguments":"\"print(1)\"}"}}]},"finish_reason":"tool_calls"}]}
+
+data: {"choices":[],"usage":{"prompt_tokens":200,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":120},"completion_tokens_details":{"reasoning_tokens":5}}}
+
+data: [DONE]
+

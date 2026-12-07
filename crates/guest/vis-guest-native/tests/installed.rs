@@ -1,0 +1,402 @@
+use serde_json::Value;
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+};
+use vis_guest_native::{
+    CommandKind, CommandPaths, Package, PackageOperation, Target, discover_installed,
+};
+use vis_testkit::{load_fixture, validate_root_schema};
+
+struct Temp(PathBuf);
+impl Temp {
+    fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        loop {
+            let nonce = NEXT.fetch_add(1, Ordering::Relaxed);
+            let path =
+                std::env::temp_dir().join(format!("vis-installed-{}-{nonce}", std::process::id()));
+            match fs::create_dir(&path) {
+                Ok(()) => return Self(path.canonicalize().unwrap()),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => (),
+                Err(error) => panic!("Create fixture directory: {error}"),
+            }
+        }
+    }
+}
+impl Drop for Temp {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+fn write_descriptor(root: &Path, value: &Value) {
+    fs::create_dir_all(root.join("bin")).unwrap();
+    for bin in ["example", "example.exe", "toy"] {
+        fs::write(
+            root.join("bin").join(bin),
+            "fixture executable (never started)",
+        )
+        .unwrap();
+    }
+    fs::write(
+        root.join("vis-runtime.json"),
+        serde_json::to_vec(value).unwrap(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn resolves_explicit_and_newest_revisions_and_replaces_only_one_command() {
+    let home = Temp::new();
+    let f = load_fixture("runtime-package");
+    let mut value =
+        f["valid"]["Both roles with platform overrides and unavailable operations"]["value"]
+            .clone();
+    for version in ["1.9.0", "1.10.0"] {
+        value["version"] = version.into();
+        assert_eq!(validate_root_schema("runtime-package", &value), Ok(()));
+        write_descriptor(&home.0.join("runtimes/example").join(version), &value);
+    }
+    let selected = Package::discover_at(&home.0, Target::WindowsX64).unwrap();
+    assert_eq!(selected.len(), 1);
+    let package = &selected[0];
+    assert_eq!(package.descriptor().version, "1.10.0");
+    let socket = home.0.join("test channel");
+    let paths = CommandPaths {
+        control_socket: Some(&socket),
+        ..CommandPaths::default()
+    };
+    let command = package.command(CommandKind::Session, paths).unwrap();
+    assert_eq!(
+        command.get_program(),
+        package.root().join("bin/example.exe")
+    );
+    assert_eq!(
+        command.get_args().collect::<Vec<_>>(),
+        vec![socket.as_os_str()]
+    );
+    let command = package.command(CommandKind::Extension, paths).unwrap();
+    assert_eq!(command.get_program(), package.root().join("bin/example"));
+    assert!(
+        package
+            .command(CommandKind::Extension, CommandPaths::default())
+            .is_err()
+    );
+    for target in [
+        Target::DarwinArm64,
+        Target::LinuxArm64,
+        Target::LinuxX64,
+        Target::WindowsArm64,
+    ] {
+        let old = Package::resolve_at(&home.0, "example", "1.9.0", target).unwrap();
+        assert_eq!(old.descriptor().version, "1.9.0");
+        assert_eq!(
+            old.command(CommandKind::Session, paths)
+                .unwrap()
+                .get_program(),
+            old.root().join("bin/example")
+        );
+    }
+    let disabled = Package::resolve_at(&home.0, "example", "1.9.0", Target::DarwinX64).unwrap();
+    assert!(disabled.operation_unavailable(vis_guest::runtime::package::PackageOperation::Session));
+    let error = disabled.command(CommandKind::Session, paths).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::Unsupported);
+    assert_eq!(
+        error.to_string(),
+        "Runtime example does not support session on darwin-x64."
+    );
+    let tool = Package::resolve_at(&home.0, "example", "1.9.0", Target::DarwinArm64).unwrap();
+    assert_eq!(
+        tool.command(CommandKind::Package, paths)
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::Unsupported
+    );
+    assert!(Package::resolve_at(&home.0, "../example", "1.9.0", Target::DarwinX64).is_err());
+    value["version"] = "1.11.0".into();
+    write_descriptor(&home.0.join("runtimes/example/2.0.0"), &value);
+    assert!(Package::discover_at(&home.0, Target::WindowsX64).is_err());
+}
+
+#[test]
+fn browser_launch_is_not_a_native_command() {
+    let home = Temp::new();
+    let mut value = serde_json::json!({
+        "descriptor_version":2, "id":"fixture", "version":"1.0", "protocol_version":1,
+        "display_name":"Fixture", "language":"fixture", "roles":["session"],
+        "session":{"tool":{"name":"fixture","source_parameter":"code","description":"Run the fixture."},
+                   "state":{"ephemeral":"No saved state."},"prompts":{"core":"Use the fixture.","capabilities":"Run code."}},
+        "browser":{"launch":{"session":{"entry":"worker.mjs","transport":"message-port"}},
+                   "assets":{"worker.mjs":"0".repeat(64)},"requires":["sandbox","module-worker"]}
+    });
+    write_descriptor(&home.0, &value);
+    let browser_only = Package::read_at(&home.0, Target::LinuxArm64).unwrap();
+    assert!(
+        browser_only.operation_unavailable(vis_guest::runtime::package::PackageOperation::Session)
+    );
+    assert_eq!(
+        browser_only
+            .command(CommandKind::Session, CommandPaths::default())
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::Unsupported
+    );
+
+    value["platforms"] =
+        serde_json::json!({"linux-arm64":{"commands":{"session":["bin/example"]}}});
+    write_descriptor(&home.0, &value);
+    let hybrid = Package::read_at(&home.0, Target::LinuxArm64).unwrap();
+    assert!(!hybrid.operation_unavailable(vis_guest::runtime::package::PackageOperation::Session));
+    assert_eq!(
+        hybrid
+            .command(CommandKind::Session, CommandPaths::default())
+            .unwrap()
+            .get_program(),
+        home.0.join("bin/example")
+    );
+    let other = Package::read_at(&home.0, Target::LinuxX64).unwrap();
+    assert!(other.operation_unavailable(vis_guest::runtime::package::PackageOperation::Session));
+}
+
+#[test]
+fn refuses_invalid_descriptors_and_programs_outside_the_package() {
+    let home = Temp::new();
+    let fixtures = load_fixture("runtime-package");
+    for (name, f) in fixtures["invalid"].as_object().unwrap() {
+        write_descriptor(&home.0, &f["value"]);
+        assert!(
+            Package::read_at(&home.0, Target::LinuxArm64).is_err(),
+            "accepted {name}"
+        );
+    }
+    let mut fixture = fixtures["valid"]["Session role only"]["value"].clone();
+    let other = Temp::new();
+    let file = other.0.join("worker");
+    fs::write(&file, "outside").unwrap();
+    fixture["commands"]["session"][0] = file.to_str().unwrap().into();
+    write_descriptor(&home.0, &fixture);
+    assert!(Package::read_at(&home.0, Target::LinuxArm64).is_err());
+    #[cfg(unix)]
+    {
+        let link = home.0.join("bin/worker");
+        std::os::unix::fs::symlink(&file, link).unwrap();
+        fixture["commands"]["session"][0] = "bin/worker".into();
+        write_descriptor(&home.0, &fixture);
+        assert!(Package::read_at(&home.0, Target::LinuxArm64).is_err());
+    }
+}
+
+#[test]
+fn session_manifest_uses_inline_utf8_and_distinct_migration_digests() {
+    let home = Temp::new();
+    let mut value = load_fixture("runtime-package")["valid"]["Session role only"]["value"].clone();
+    value["session"]["tool"]["description"] = "Run a block.
+Keep this text in the manifest."
+        .into();
+    let session = value["session"].clone();
+    write_descriptor(&home.0, &value);
+    let package = Package::read_at(&home.0, Target::LinuxArm64).unwrap();
+    assert_eq!(
+        serde_json::to_value(&package.descriptor().session).unwrap(),
+        session
+    );
+
+    value["session"]["tool"]["description"] = "é".repeat(2049).into();
+    write_descriptor(&home.0, &value);
+    assert!(Package::read_at(&home.0, Target::LinuxArm64).is_err());
+
+    value["session"] = session;
+    for digests in [
+        serde_json::json!(["f".repeat(64), "f".repeat(64)]),
+        serde_json::json!(["F".repeat(64)]),
+    ] {
+        value["session"]["state"]["migrates_from"] = digests;
+        write_descriptor(&home.0, &value);
+        assert!(Package::read_at(&home.0, Target::LinuxArm64).is_err());
+    }
+}
+
+#[test]
+fn review_and_pin_reads_the_package_once_and_verify_reads_it_again() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use vis_codec::etag::Sha256Hex;
+    use vis_guest_native::PackageDigestInput;
+
+    static HASHES: AtomicUsize = AtomicUsize::new(0);
+    fn sha256(input: PackageDigestInput<'_>) -> std::io::Result<String> {
+        HASHES.fetch_add(1, Ordering::Relaxed);
+        let mut hash = Sha256Hex::default();
+        input.feed(&mut |bytes| hash.update(bytes))?;
+        Ok(hash.finish())
+    }
+
+    let home = Temp::new();
+    let store = home.0.join("runtimes");
+    let root = store.join("example/1.0.0");
+    let value = &load_fixture("runtime-package")["valid"]["An extension role with terminal grants"]
+        ["value"];
+    write_descriptor(&root, value);
+    let package = Package::read_at(&root, Target::LinuxArm64).unwrap();
+    let expected = package.digest().unwrap();
+    let package = package.with_sha256(sha256);
+    assert_eq!(package.review_and_pin(&store).unwrap(), expected);
+    assert_eq!(HASHES.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        fs::read_dir(&store)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "pin"))
+            .count(),
+        1
+    );
+    package.verify(&store, &expected).unwrap();
+    fs::write(root.join("bin/example"), "changed").unwrap();
+    assert!(package.verify(&store, &expected).is_err());
+    assert_eq!(HASHES.load(Ordering::Relaxed), 3);
+}
+
+#[test]
+fn terminal_approval_never_survives_a_package_change() {
+    let home = Temp::new();
+    let store = home.0.join("runtimes");
+    let root = store.join("example/1.0.0");
+    let value = &load_fixture("runtime-package")["valid"]["An extension role with terminal grants"]
+        ["value"];
+    write_descriptor(&root, value);
+    let package = Package::read_at(&root, Target::LinuxArm64).unwrap();
+    let digest = package.review(&store).unwrap();
+    assert!(!package.cli_grants_approved(&store, &digest).unwrap());
+    assert!(package.approve_cli_grants(&store, &"0".repeat(64)).is_err());
+    package.approve_cli_grants(&store, &digest).unwrap();
+    assert!(package.cli_grants_approved(&store, &digest).unwrap());
+    fs::write(root.join("bin/example"), "changed").unwrap();
+    let changed = package.digest().unwrap();
+    assert!(!package.cli_grants_approved(&store, &changed).unwrap());
+    assert!(package.review(&store).is_err());
+    assert!(package.approve_cli_grants(&store, &digest).is_err());
+    assert!(package.approve_cli_grants(&store, &changed).is_err());
+}
+
+#[test]
+fn session_presentation_must_have_one_unbroken_fold_scope() {
+    let root = Temp::new();
+    let mut value = load_fixture("runtime-package")["valid"]["Session role only"]["value"].clone();
+    for invalid in [
+        "show(fold())",
+        "{scope} {scope}",
+        "{scope}\n",
+        "{scope}\u{2028}",
+    ] {
+        value["session"]["presentation"]["fold_call"] = invalid.into();
+        write_descriptor(&root.0, &value);
+        assert!(
+            Package::read_at(&root.0, Target::LinuxArm64).is_err(),
+            "{invalid:?}"
+        );
+    }
+}
+
+#[test]
+fn cli_uses_the_declared_operation_and_preserves_argument_boundaries() {
+    let home = Temp::new();
+    let mut value = load_fixture("runtime-package")["valid"]["Both roles with platform overrides and unavailable operations"]["value"].clone();
+    value["cli"] = serde_json::json!({"operation":"execute", "help":"Use a command."});
+    assert_eq!(validate_root_schema("runtime-package", &value), Ok(()));
+    write_descriptor(&home.0, &value);
+    let package = Package::read_at(&home.0, Target::LinuxArm64).unwrap();
+    let command = package
+        .cli_command(&["--literal".into(), "a b".into()], CommandPaths::default())
+        .unwrap();
+    assert_eq!(
+        command.get_args().collect::<Vec<_>>(),
+        ["package-tool", "execute", "--literal", "a b"]
+    );
+    assert_eq!(command.get_current_dir(), Some(package.root()));
+}
+
+#[test]
+fn package_operations_use_only_approved_environment_and_read_only_directories() {
+    let home = Temp::new();
+    let vis_home = home.0.join("private");
+    let runtime = home.0.join("package");
+    let directory = home.0.join("read-only directory");
+    fs::create_dir(&vis_home).unwrap();
+    fs::create_dir(&directory).unwrap();
+    let mut value = load_fixture("runtime-package")["valid"]["Both roles with platform overrides and unavailable operations"]
+        ["value"]
+        .clone();
+    value["sandbox"]["environment"] = serde_json::json!([
+        {"name":"EXAMPLE_HOME"}, {"name":"EXAMPLE_HOME", "read":true},
+        {"name":"EXAMPLE_MODE"}, {"name":"UNAPPROVED"},
+        {"name":"LD_PRELOAD"}, {"name":"NODE_OPTIONS"}, {"name":"PRIVATE_KEY"},
+        {"name":"VIS_DATA", "read":true}, {"name":"PARENT", "read":true},
+        {"name":"RELATIVE", "read":true}
+    ]);
+    assert_eq!(validate_root_schema("runtime-package", &value), Ok(()));
+    write_descriptor(&runtime, &value);
+    let package = Package::read_at(&runtime, Target::LinuxArm64).unwrap();
+    let grants = package.environment(&home.0, &vis_home, |name| match name {
+        "EXAMPLE_HOME" => Some(directory.clone().into_os_string()),
+        "EXAMPLE_MODE" => Some("test-mode".into()),
+        "UNAPPROVED" => None,
+        "VIS_DATA" => Some(vis_home.clone().into_os_string()),
+        "PARENT" => Some(home.0.clone().into_os_string()),
+        "RELATIVE" => Some("bin".into()),
+        _ => panic!("the host must not be asked for {name}"),
+    });
+    assert_eq!(grants.read_only(), std::slice::from_ref(&directory));
+    for (operation, name) in [
+        (PackageOperation::Inspect, "inspect"),
+        (PackageOperation::Files, "files"),
+        (PackageOperation::Prepare, "prepare"),
+    ] {
+        let mut command = package
+            .package_command(operation, CommandPaths::default())
+            .unwrap();
+        assert_eq!(command.get_current_dir(), Some(package.root()));
+        assert_eq!(
+            command.get_args().collect::<Vec<_>>(),
+            ["package-tool", name]
+        );
+        grants.apply(&mut command);
+        let values = command
+            .get_envs()
+            .collect::<std::collections::BTreeMap<_, _>>();
+        let get = |key| values.get(std::ffi::OsStr::new(key)).copied().flatten();
+        assert_eq!(get("EXAMPLE_HOME"), Some(directory.as_os_str()));
+        assert_eq!(get("EXAMPLE_MODE"), Some(std::ffi::OsStr::new("test-mode")));
+        for name in [
+            "LD_PRELOAD",
+            "NODE_OPTIONS",
+            "PRIVATE_KEY",
+            "UNAPPROVED",
+            "VIS_DATA",
+            "PARENT",
+            "RELATIVE",
+        ] {
+            assert_eq!(get(name), None);
+        }
+    }
+}
+
+#[test]
+fn discovers_only_runtime_packages_in_the_vis_home() {
+    let home = Temp::new();
+    let target = Target::host().unwrap();
+    assert!(discover_installed(&home.0).unwrap().is_empty());
+    let value =
+        load_fixture("runtime-package")["valid"]["Both roles with platform overrides and unavailable operations"]["value"]
+            .clone();
+    let version = value["version"].as_str().unwrap();
+    let dir = home.0.join("runtimes/example").join(version);
+    write_descriptor(&dir, &value);
+    let found = discover_installed(&home.0).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].root(), &dir);
+    assert_eq!(found[0].descriptor().version, version);
+    assert_eq!(Package::discover_at(&home.0, target).unwrap().len(), 1);
+    fs::remove_dir_all(dir.join("bin")).unwrap();
+    assert!(discover_installed(&home.0).is_err());
+}

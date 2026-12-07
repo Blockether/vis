@@ -1,0 +1,95 @@
+#!/bin/sh
+# Check the Cargo command that bin/build selects, without a compiler.
+set -eu
+ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/vis-check-build.XXXXXX")
+step=setup
+# A failed check stops the script. Tell which check failed.
+trap 'status=$?; rm -rf "$TMP"; [ "$status" = 0 ] || echo "check-build: failed: $step (exit $status)" >&2' EXIT
+export VIS_BUILD_JOBS=2 CARGO_TARGET_DIR="$TMP/target" TRACE="$TMP/trace"
+export PATH="$TMP:$PATH" VIS_RELEASE_STD=auto
+unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS VIS_SMALL_STD
+export NIGHTLY=$(cat "$ROOT/rust-toolchain-small")
+export TEST_SYSROOT="$TMP/sysroot"
+mkdir -p "$TEST_SYSROOT/lib/rustlib/src/rust/library"
+: > "$TEST_SYSROOT/lib/rustlib/src/rust/library/Cargo.lock"
+cat > "$TMP/cargo" <<'EOF'
+#!/bin/sh
+printf '%s\n' cargo "$@" >> "$TRACE"
+if [ "${TRACE_STD:-0}" = 1 ]; then
+    printf '%s\n' "${VIS_SMALL_STD:-unset}" "${CARGO_PROFILE_RELEASE_PANIC:-unset}" \
+        "${CARGO_ENCODED_RUSTFLAGS:-unset}" >> "$TRACE"
+fi
+EOF
+cat > "$TMP/rustup" <<'EOF'
+#!/bin/sh
+set -eu
+test "$*" = "run $NIGHTLY rustc --print sysroot"
+printf '%s\n' "$TEST_SYSROOT"
+EOF
+cat > "$TMP/rustc" <<'EOF'
+#!/bin/sh
+printf '%s\n' 'host: aarch64-apple-darwin'
+EOF
+chmod +x "$TMP/cargo" "$TMP/rustc" "$TMP/rustup"
+cd "$ROOT"
+step='stable host release command'
+set -- --release -p vis-gateway --bin vis-micro --no-default-features
+bin/build "$@"
+printf '%s\n' cargo build -j2 --locked "$@" > "$TMP/expected"
+diff -u "$TMP/expected" "$TRACE"
+: > "$TRACE"
+step='Wasm debug command'
+bin/build --locked --target wasm32-unknown-unknown -p vis-wasm
+printf '%s\n' cargo build -j2 --locked --target wasm32-unknown-unknown -p vis-wasm > "$TMP/expected"
+diff -u "$TMP/expected" "$TRACE"
+: > "$TRACE"
+step='Wasm small std command'
+VIS_RELEASE_STD=small bin/build --release --target wasm32-unknown-unknown -p vis-wasm
+printf '%s\n' cargo "+$NIGHTLY" build -j2 -Zpanic-immediate-abort \
+    -Zbuild-std=std,panic_abort -Zbuild-std-features=optimize_for_size \
+    --locked --release --target wasm32-unknown-unknown -p vis-wasm > "$TMP/expected"
+diff -u "$TMP/expected" "$TRACE"
+: > "$TRACE"
+step='small std refuses a host build without --target'
+status=0
+VIS_RELEASE_STD=small bin/build "$@" || status=$?
+test "$status" -eq 2
+test ! -s "$TRACE"
+step='release std selection for each target'
+for target in aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu; do
+    test "$(bin/build --release-std "$target")" = small
+    test "$(VIS_RELEASE_STD=stable bin/build --release-std "$target")" = stable
+done
+for target in x86_64-pc-windows-msvc aarch64-unknown-linux-musl x86_64-unknown-linux-musl wasm32-unknown-unknown; do
+    test "$(bin/build --release-std "$target")" = stable
+done
+target=aarch64-apple-darwin
+arm_flags=$(printf '%s\037%s\037%s\037%s\037%s\037%s' -Zlocation-detail=file \
+    -Cllvm-args=-machine-outliner-reruns=4 -Zunstable-options -Clinker-features=+lld -Clink-self-contained=+linker \
+    -Clink-arg=-Wl,--icf=safe)
+for edition in vis-micro vis; do
+    step="$target $edition small std and stable commands"
+    set -- --release --target "$target" -p vis-gateway --bin "$edition" --no-default-features
+    if [ "$edition" = vis ]; then set -- "$@" --features full; fi
+    TRACE_STD=1 bin/build "$@"
+    printf '%s\n' cargo "+$NIGHTLY" build -j2 -Zbuild-std=std,panic_abort \
+        -Zbuild-std-features=optimize_for_size --locked "$@" \
+        1 abort "$arm_flags" > "$TMP/expected"
+    diff -u "$TMP/expected" "$TRACE"
+    : > "$TRACE"
+    TRACE_STD=1 VIS_RELEASE_STD=stable bin/build "$@"
+    printf '%s\n' cargo build -j2 --locked "$@" unset unset unset > "$TMP/expected"
+    diff -u "$TMP/expected" "$TRACE"
+    : > "$TRACE"
+done
+step='x86_64-apple-darwin small std command'
+set -- --release --target x86_64-apple-darwin -p vis-gateway --bin vis-micro --no-default-features
+intel_flags=$(printf '%s\037%s\037%s' -Zlocation-detail=file \
+    -Cllvm-args=-machine-outliner-reruns=4 -Cllvm-args=-enable-machine-outliner=always)
+TRACE_STD=1 bin/build "$@"
+printf '%s\n' cargo "+$NIGHTLY" build -j2 -Zbuild-std=std,panic_abort \
+    -Zbuild-std-features=optimize_for_size --locked "$@" \
+    1 abort "$intel_flags" > "$TMP/expected"
+diff -u "$TMP/expected" "$TRACE"
+printf '%s\n' 'Build command check passed.'

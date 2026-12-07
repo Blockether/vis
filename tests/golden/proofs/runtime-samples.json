@@ -1,0 +1,437 @@
+{
+  "pin": "cbc6919500bec57fc49550e7b8e85980ebbc69df",
+  "set": "read-populated-gateway",
+  "exchange": 18,
+  "a": {
+    "request": {
+      "method": "GET",
+      "path": "/metrics",
+      "headers": {
+        "accept": "application/json",
+        "accept-encoding": "identity",
+        "authorization": "Bearer ${token}",
+        "x-vis-client": "vis-tui",
+        "x-vis-client-pid": "${client_pid}",
+        "x-vis-client-version": "0.8.8",
+        "x-vis-gateway-secret": "${token}",
+        "x-vis-min-gateway-protocol": "22",
+        "x-vis-protocol": "23"
+      }
+    },
+    "contract": "/metrics",
+    "sent": {
+      "headers": {
+        "accept": "application/json",
+        "accept-encoding": "identity",
+        "authorization": "Bearer <token>",
+        "x-vis-client": "vis-tui",
+        "x-vis-client-pid": "<pid-1>",
+        "x-vis-client-version": "0.8.8",
+        "x-vis-gateway-secret": "<token>",
+        "x-vis-min-gateway-protocol": "22",
+        "x-vis-protocol": "23"
+      },
+      "method": "GET",
+      "path": "/metrics"
+    },
+    "response": {
+      "body": {
+        "json": {
+          "auth_refresh": {
+            "breaker_open": [],
+            "max_per_window": 6,
+            "refreshes_in_window": {},
+            "window_ms": 60000
+          },
+          "cost_total": 0.0007200000000000002,
+          "duration_ms_total": "<duration-ms>",
+          "env_cache_size": 1,
+          "env_memory_pressure": true,
+          "gateway_client_dead_reaped_total": 0,
+          "gateway_client_duplicates_reaped_total": 0,
+          "gateway_client_leases": 1,
+          "gateway_client_leases_reaped_total": 0,
+          "gateway_client_registrations_total": 1,
+          "gateway_client_releases_total": 0,
+          "gateway_client_replacements_total": 0,
+          "gateway_sse_clients": 1,
+          "gc_count_total": "<process-metric>",
+          "gc_time_ms_total": "<duration-ms>",
+          "heap_committed_bytes": "<process-metric>",
+          "heap_max_bytes": 1577058304,
+          "heap_used_bytes": "<process-metric>",
+          "thread_count": "<process-metric>",
+          "per_session": {
+            "<uuid-2>": {
+              "cost_total": 0.0007200000000000002,
+              "tokens_input": 90,
+              "tokens_output": 18,
+              "turns": 2
+            }
+          },
+          "process_rss_bytes": "<process-metric>",
+          "replay_events_retained": 21,
+          "sessions_tracked": 1,
+          "tokens_input": 90,
+          "tokens_output": 18,
+          "turn_concurrency_limit": 50,
+          "turns_executing": 0,
+          "turns_failed": 0,
+          "turns_queued": 0,
+          "turns_running": 0,
+          "turns_total": 2,
+          "turns_waiting": 0
+        }
+      },
+      "headers": {
+        "access-control-allow-headers": [
+          "Authorization, Content-Type, X-Vis-Gateway-Secret"
+        ],
+        "access-control-allow-methods": [
+          "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+        ],
+        "access-control-allow-origin": [
+          "*"
+        ],
+        "access-control-expose-headers": [
+          "ETag, Accept-Encoding"
+        ],
+        "access-control-max-age": [
+          "600"
+        ],
+        "content-type": [
+          "application/json"
+        ],
+        "vary": [
+          "Accept-Encoding",
+          "Origin"
+        ]
+      },
+      "status": 200
+    }
+  },
+  "rst": {
+    "request": {
+      "method": "GET",
+      "path": "/metrics",
+      "headers": {
+        "accept": "application/json",
+        "accept-encoding": "identity",
+        "authorization": "Bearer ${token}",
+        "x-vis-client": "vis-tui",
+        "x-vis-client-pid": "${client_pid}",
+        "x-vis-client-version": "0.8.8",
+        "x-vis-gateway-secret": "${token}",
+        "x-vis-min-gateway-protocol": "22",
+        "x-vis-protocol": "23"
+      }
+    },
+    "contract": "/metrics",
+    "sent": {
+      "headers": {
+        "accept": "application/json",
+        "accept-encoding": "identity",
+        "authorization": "Bearer <token>",
+        "x-vis-client": "vis-tui",
+        "x-vis-client-pid": "<pid-1>",
+        "x-vis-client-version": "0.8.8",
+        "x-vis-gateway-secret": "<token>",
+        "x-vis-min-gateway-protocol": "22",
+        "x-vis-protocol": "23"
+      },
+      "method": "GET",
+      "path": "/metrics"
+    },
+    "response": {
+      "body": {
+        "json": {
+          "auth_refresh": {
+            "breaker_open": [],
+            "max_per_window": 6,
+            "refreshes_in_window": {},
+            "window_ms": 60000
+          },
+          "cost_total": 0.0007200000000000002,
+          "duration_ms_total": "<duration-ms>",
+          "env_cache_size": 1,
+          "env_memory_pressure": false,
+          "gateway_client_dead_reaped_total": 0,
+          "gateway_client_duplicates_reaped_total": 0,
+          "gateway_client_leases": 1,
+          "gateway_client_leases_reaped_total": 0,
+          "gateway_client_registrations_total": 1,
+          "gateway_client_releases_total": 0,
+          "gateway_client_replacements_total": 0,
+          "gateway_sse_clients": 0,
+          "gc_count_total": "<process-metric>",
+          "gc_time_ms_total": "<duration-ms>",
+          "heap_committed_bytes": "<process-metric>",
+          "heap_max_bytes": 1577058304,
+          "heap_used_bytes": "<process-metric>",
+          "thread_count": "<process-metric>",
+          "per_session": {
+            "<uuid-2>": {
+              "cost_total": 0.0007200000000000002,
+              "tokens_input": 90,
+              "tokens_output": 18,
+              "turns": 2
+            }
+          },
+          "process_rss_bytes": "<process-metric>",
+          "replay_events_retained": 21,
+          "sessions_tracked": 1,
+          "tokens_input": 90,
+          "tokens_output": 18,
+          "turn_concurrency_limit": 50,
+          "turns_executing": 0,
+          "turns_failed": 0,
+          "turns_queued": 0,
+          "turns_running": 0,
+          "turns_total": 2,
+          "turns_waiting": 0
+        }
+      },
+      "headers": {
+        "access-control-allow-headers": [
+          "Authorization, Content-Type, X-Vis-Gateway-Secret"
+        ],
+        "access-control-allow-methods": [
+          "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+        ],
+        "access-control-allow-origin": [
+          "*"
+        ],
+        "access-control-expose-headers": [
+          "ETag, Accept-Encoding"
+        ],
+        "access-control-max-age": [
+          "600"
+        ],
+        "content-type": [
+          "application/json"
+        ],
+        "vary": [
+          "Accept-Encoding",
+          "Origin"
+        ]
+      },
+      "status": 200
+    }
+  },
+  "cache-early": {
+    "request": {
+      "method": "GET",
+      "path": "/metrics",
+      "headers": {
+        "accept": "application/json",
+        "accept-encoding": "identity",
+        "authorization": "Bearer ${token}",
+        "x-vis-client": "vis-tui",
+        "x-vis-client-pid": "${client_pid}",
+        "x-vis-client-version": "0.8.8",
+        "x-vis-gateway-secret": "${token}",
+        "x-vis-min-gateway-protocol": "22",
+        "x-vis-protocol": "23"
+      }
+    },
+    "contract": "/metrics",
+    "sent": {
+      "headers": {
+        "accept": "application/json",
+        "accept-encoding": "identity",
+        "authorization": "Bearer <token>",
+        "x-vis-client": "vis-tui",
+        "x-vis-client-pid": "<pid-1>",
+        "x-vis-client-version": "0.8.8",
+        "x-vis-gateway-secret": "<token>",
+        "x-vis-min-gateway-protocol": "22",
+        "x-vis-protocol": "23"
+      },
+      "method": "GET",
+      "path": "/metrics"
+    },
+    "response": {
+      "body": {
+        "json": {
+          "auth_refresh": {
+            "breaker_open": [],
+            "max_per_window": 6,
+            "refreshes_in_window": {},
+            "window_ms": 60000
+          },
+          "cost_total": 0.0007200000000000002,
+          "duration_ms_total": "<duration-ms>",
+          "env_cache_size": 1,
+          "env_memory_pressure": false,
+          "gateway_client_dead_reaped_total": 0,
+          "gateway_client_duplicates_reaped_total": 0,
+          "gateway_client_leases": 1,
+          "gateway_client_leases_reaped_total": 0,
+          "gateway_client_registrations_total": 1,
+          "gateway_client_releases_total": 0,
+          "gateway_client_replacements_total": 0,
+          "gateway_sse_clients": 1,
+          "gc_count_total": "<process-metric>",
+          "gc_time_ms_total": "<duration-ms>",
+          "heap_committed_bytes": "<process-metric>",
+          "heap_max_bytes": 1577058304,
+          "heap_used_bytes": "<process-metric>",
+          "thread_count": "<process-metric>",
+          "per_session": {
+            "<uuid-2>": {
+              "cost_total": 0.0007200000000000002,
+              "tokens_input": 90,
+              "tokens_output": 18,
+              "turns": 2
+            }
+          },
+          "process_rss_bytes": "<process-metric>",
+          "replay_events_retained": 21,
+          "sessions_tracked": 1,
+          "tokens_input": 90,
+          "tokens_output": 18,
+          "turn_concurrency_limit": 50,
+          "turns_executing": 0,
+          "turns_failed": 0,
+          "turns_queued": 0,
+          "turns_running": 0,
+          "turns_total": 2,
+          "turns_waiting": 0
+        }
+      },
+      "headers": {
+        "access-control-allow-headers": [
+          "Authorization, Content-Type, X-Vis-Gateway-Secret"
+        ],
+        "access-control-allow-methods": [
+          "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+        ],
+        "access-control-allow-origin": [
+          "*"
+        ],
+        "access-control-expose-headers": [
+          "ETag, Accept-Encoding"
+        ],
+        "access-control-max-age": [
+          "600"
+        ],
+        "content-type": [
+          "application/json"
+        ],
+        "vary": [
+          "Accept-Encoding",
+          "Origin"
+        ]
+      },
+      "status": 200
+    }
+  },
+  "cache-late": {
+    "request": {
+      "method": "GET",
+      "path": "/metrics",
+      "headers": {
+        "accept": "application/json",
+        "accept-encoding": "identity",
+        "authorization": "Bearer ${token}",
+        "x-vis-client": "vis-tui",
+        "x-vis-client-pid": "${client_pid}",
+        "x-vis-client-version": "0.8.8",
+        "x-vis-gateway-secret": "${token}",
+        "x-vis-min-gateway-protocol": "22",
+        "x-vis-protocol": "23"
+      }
+    },
+    "contract": "/metrics",
+    "sent": {
+      "headers": {
+        "accept": "application/json",
+        "accept-encoding": "identity",
+        "authorization": "Bearer <token>",
+        "x-vis-client": "vis-tui",
+        "x-vis-client-pid": "<pid-1>",
+        "x-vis-client-version": "0.8.8",
+        "x-vis-gateway-secret": "<token>",
+        "x-vis-min-gateway-protocol": "22",
+        "x-vis-protocol": "23"
+      },
+      "method": "GET",
+      "path": "/metrics"
+    },
+    "response": {
+      "body": {
+        "json": {
+          "auth_refresh": {
+            "breaker_open": [],
+            "max_per_window": 6,
+            "refreshes_in_window": {},
+            "window_ms": 60000
+          },
+          "cost_total": 0.0007200000000000002,
+          "duration_ms_total": "<duration-ms>",
+          "env_cache_size": 0,
+          "env_memory_pressure": false,
+          "gateway_client_dead_reaped_total": 0,
+          "gateway_client_duplicates_reaped_total": 0,
+          "gateway_client_leases": 1,
+          "gateway_client_leases_reaped_total": 0,
+          "gateway_client_registrations_total": 1,
+          "gateway_client_releases_total": 0,
+          "gateway_client_replacements_total": 0,
+          "gateway_sse_clients": 1,
+          "gc_count_total": "<process-metric>",
+          "gc_time_ms_total": "<duration-ms>",
+          "heap_committed_bytes": "<process-metric>",
+          "heap_max_bytes": 1577058304,
+          "heap_used_bytes": "<process-metric>",
+          "thread_count": "<process-metric>",
+          "per_session": {
+            "<uuid-2>": {
+              "cost_total": 0.0007200000000000002,
+              "tokens_input": 90,
+              "tokens_output": 18,
+              "turns": 2
+            }
+          },
+          "process_rss_bytes": "<process-metric>",
+          "replay_events_retained": 21,
+          "sessions_tracked": 1,
+          "tokens_input": 90,
+          "tokens_output": 18,
+          "turn_concurrency_limit": 50,
+          "turns_executing": 0,
+          "turns_failed": 0,
+          "turns_queued": 0,
+          "turns_running": 0,
+          "turns_total": 2,
+          "turns_waiting": 0
+        }
+      },
+      "headers": {
+        "access-control-allow-headers": [
+          "Authorization, Content-Type, X-Vis-Gateway-Secret"
+        ],
+        "access-control-allow-methods": [
+          "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+        ],
+        "access-control-allow-origin": [
+          "*"
+        ],
+        "access-control-expose-headers": [
+          "ETag, Accept-Encoding"
+        ],
+        "access-control-max-age": [
+          "600"
+        ],
+        "content-type": [
+          "application/json"
+        ],
+        "vary": [
+          "Accept-Encoding",
+          "Origin"
+        ]
+      },
+      "status": 200
+    }
+  }
+}

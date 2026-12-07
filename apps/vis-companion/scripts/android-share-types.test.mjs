@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import answers from '../../../packages/vis-contract/resources/vis-contract/fixtures/gateway-answers.json';
+import answers from '../../../contract/fixtures/gateway-answers.json';
 
 const prepare = readFileSync(new URL('./android-prepare.mjs', import.meta.url), 'utf8');
 const filters = [...(prepare.match(/const SHARE_MEDIA_TYPES = \[([\s\S]*?)\];/)?.[1] ?? '').matchAll(/'([^']+)'/g)].map(

@@ -591,7 +591,7 @@ Vis prepares Python dependencies before it registers a package. It does this for
 startup, for project packages when you add or open the project, and on `/reload`. If preparation
 fails, Vis reports the error instead of falling back to `~/.vis/python/packages`.
 
-For a private environment, Vis runs the bundled upstream `uv sync` with `--python` set to the
+For a private environment, Vis runs the bundled standard `uv sync` with `--python` set to the
 gateway's embedded interpreter and blocks Python downloads. uv manages the lock, default dependency
 groups, and removal of extra packages. It can update an existing lock.
 [`runtime_settings.python.index_url`](configuration.md#python-package-index) sets the default index and has override

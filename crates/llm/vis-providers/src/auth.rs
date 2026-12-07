@@ -1,0 +1,1000 @@
+//! Pure credential adapters. The host owns consent, callbacks, time, and private storage.
+use crate::ports::{EntropyPort, Headers, HttpRequest, LocalFuture, Method, PortError};
+use base64::{
+    Engine as _,
+    engine::general_purpose::{URL_SAFE, URL_SAFE_NO_PAD},
+};
+use core::fmt::{self, Write};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+pub const REFRESH_MARGIN_MS: i64 = 300_000;
+pub const CODEX_DEVICE_REDIRECT: &str = "https://auth.openai.com/deviceauth/callback";
+const CODEX_DEVICE_ROOT: &str = "https://auth.openai.com/api/accounts/deviceauth";
+const USERINFO: &str = "https://www.googleapis.com/oauth2/v1/userinfo?alt=json";
+
+/// Match the JSON writer used by Vis for private credential files.
+struct CredentialJson;
+
+impl serde_json::ser::Formatter for CredentialJson {
+    fn write_string_fragment<W: std::io::Write + ?Sized>(
+        &mut self,
+        out: &mut W,
+        fragment: &str,
+    ) -> std::io::Result<()> {
+        let mut start = 0;
+        for (index, c) in fragment.char_indices() {
+            match c {
+                '/' | '\u{80}'.. => {
+                    out.write_all(fragment.as_bytes().get(start..index).unwrap_or_default())?;
+                    if c == '/' {
+                        out.write_all(br"\/")?;
+                    } else {
+                        for word in c.encode_utf16(&mut [0; 2]) {
+                            write!(out, "\\u{word:04x}")?;
+                        }
+                    }
+                    start = index + c.len_utf8();
+                }
+                _ => {}
+            }
+        }
+        out.write_all(fragment.as_bytes().get(start..).unwrap_or_default())
+    }
+}
+
+#[expect(
+    clippy::expect_used,
+    reason = "the values are JSON records with string keys, and a Vec write cannot fail"
+)]
+fn file_json(value: &impl Serialize) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    value
+        .serialize(&mut serde_json::Serializer::with_formatter(
+            &mut bytes,
+            CredentialJson,
+        ))
+        .expect("JSON credential file");
+    bytes
+}
+
+// A Vis key book has only a few plans. Keep their file order on update.
+struct OrderedObject<V>(Vec<(String, V)>);
+
+impl<'de, V: Deserialize<'de>> Deserialize<'de> for OrderedObject<V> {
+    fn deserialize<D: serde::Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
+        struct Visitor<V>(core::marker::PhantomData<V>);
+        impl<'de, V: Deserialize<'de>> serde::de::Visitor<'de> for Visitor<V> {
+            type Value = OrderedObject<V>;
+
+            fn expecting(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+                out.write_str("a credential object")
+            }
+
+            fn visit_map<M: serde::de::MapAccess<'de>>(
+                self,
+                mut input: M,
+            ) -> Result<Self::Value, M::Error> {
+                let mut entries = Vec::new();
+                while let Some((key, value)) = input.next_entry::<String, V>()? {
+                    entries.push((key.replace('-', "_"), value));
+                }
+                Ok(OrderedObject(entries))
+            }
+        }
+        input.deserialize_map(Visitor(core::marker::PhantomData))
+    }
+}
+
+impl<V: Serialize> Serialize for OrderedObject<V> {
+    fn serialize<S: serde::Serializer>(&self, output: S) -> Result<S::Ok, S::Error> {
+        output.collect_map(self.0.iter().map(|(key, value)| (key, value)))
+    }
+}
+
+/// The host restricts file permissions and serializes changes to each file.
+/// Never put these bytes in an event or status response.
+pub trait TokenStore {
+    fn read(&self, file: &'static str) -> LocalFuture<'_, Result<Option<Vec<u8>>, PortError>>;
+    fn write(&self, file: &'static str, bytes: Vec<u8>) -> LocalFuture<'_, Result<(), PortError>>;
+    fn remove(&self, file: &'static str) -> LocalFuture<'_, Result<(), PortError>>;
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OAuth {
+    Anthropic,
+    Codex,
+    Copilot,
+    Antigravity,
+}
+
+impl OAuth {
+    pub const fn file(self) -> &'static str {
+        match self {
+            Self::Anthropic => "anthropic-auth.json",
+            Self::Codex => "openai-codex-auth.json",
+            Self::Copilot => "github-copilot-auth.json",
+            Self::Antigravity => "antigravity-auth.json",
+        }
+    }
+
+    const fn token_url(self) -> &'static str {
+        match self {
+            Self::Anthropic => "https://platform.claude.com/v1/oauth/token",
+            Self::Codex => "https://auth.openai.com/oauth/token",
+            Self::Antigravity => "https://oauth2.googleapis.com/token",
+            Self::Copilot => "https://github.com/login/oauth/access_token",
+        }
+    }
+
+    fn pkce(self) -> Result<(&'static str, &'static str, &'static str), AuthError> {
+        Ok(match self {
+            Self::Anthropic => (
+                "https://claude.ai/oauth/authorize",
+                "http://localhost:53692/callback",
+                "org:create_api_key user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload",
+            ),
+            Self::Codex => (
+                "https://auth.openai.com/oauth/authorize",
+                "http://localhost:1455/auth/callback",
+                "openid profile email offline_access",
+            ),
+            Self::Antigravity => (
+                "https://accounts.google.com/o/oauth2/v2/auth",
+                "http://localhost:51121/oauth-callback",
+                concat!(
+                    "https://www.googleapis.com/auth/cloud-platform ",
+                    "https://www.googleapis.com/auth/userinfo.email ",
+                    "https://www.googleapis.com/auth/userinfo.profile ",
+                    "https://www.googleapis.com/auth/cclog ",
+                    "https://www.googleapis.com/auth/experimentsandconfigs"
+                ),
+            ),
+            Self::Copilot => return Err(AuthError::WrongFlow),
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AuthError {
+    WrongFlow,
+    MissingField,
+    StateMismatch,
+    InvalidHost,
+    Http(u16),
+    Denied,
+    Expired,
+    Reauthentication,
+}
+
+fn ok(status: u16) -> Result<(), AuthError> {
+    if (200..300).contains(&status) {
+        Ok(())
+    } else {
+        Err(AuthError::Http(status))
+    }
+}
+
+fn text(value: &Value) -> Option<&str> {
+    value.as_str().filter(|s| !s.trim().is_empty())
+}
+
+fn required(value: &Value) -> Result<&str, AuthError> {
+    text(value).ok_or(AuthError::MissingField)
+}
+
+fn numeric(value: &Value) -> Option<i64> {
+    value
+        .as_i64()
+        .or_else(|| value.as_f64().filter(|v| v.is_finite()).map(|v| v as i64))
+}
+
+fn encoded(input: &str) -> String {
+    let mut result = String::new();
+    for &byte in input.as_bytes() {
+        match byte {
+            b' ' => result.push('+'),
+            b'-' | b'_' | b'.' | b'*' => result.push(char::from(byte)),
+            byte if byte.is_ascii_alphanumeric() => result.push(char::from(byte)),
+            byte => {
+                let _ = write!(result, "%{byte:02X}");
+            }
+        }
+    }
+    result
+}
+
+fn form(fields: &[(&str, &str)]) -> String {
+    fields
+        .iter()
+        .map(|(k, v)| format!("{}={}", encoded(k), encoded(v)))
+        .collect::<Vec<_>>()
+        .join("&")
+}
+
+fn post(url: String, kind: &str, body: Vec<u8>) -> HttpRequest {
+    HttpRequest {
+        method: Method::Post,
+        url,
+        headers: Headers::from([
+            ("content-type".into(), kind.into()),
+            ("accept".into(), "application/json".into()),
+        ]),
+        body,
+    }
+}
+
+fn post_form(url: String, fields: &[(&str, &str)]) -> HttpRequest {
+    post(
+        url,
+        "application/x-www-form-urlencoded",
+        form(fields).into_bytes(),
+    )
+}
+
+fn post_json(url: String, body: Value) -> HttpRequest {
+    post(url, "application/json", body.to_string().into_bytes())
+}
+
+fn bearer_get(url: String, token: &str) -> HttpRequest {
+    HttpRequest {
+        method: Method::Get,
+        url,
+        headers: Headers::from([
+            ("accept".into(), "application/json".into()),
+            ("authorization".into(), format!("Bearer {token}")),
+        ]),
+        body: Vec::new(),
+    }
+}
+
+/// The only supported non-loopback authorization-code callback.
+pub const APP_CALLBACK_URI: &str = "com.blockether.viscompanion://oauth/callback";
+
+#[derive(Clone)]
+pub struct Pkce {
+    verifier: String,
+    state: String,
+    app_callback: bool,
+}
+
+impl fmt::Debug for Pkce {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Pkce").finish_non_exhaustive()
+    }
+}
+
+impl Pkce {
+    pub fn from_bytes(verifier: [u8; 32], state: [u8; 32]) -> Self {
+        Self {
+            verifier: URL_SAFE_NO_PAD.encode(verifier),
+            state: URL_SAFE_NO_PAD.encode(state),
+            app_callback: false,
+        }
+    }
+
+    pub fn new(entropy: &dyn EntropyPort) -> Result<Self, PortError> {
+        let mut verifier = [0; 32];
+        let mut state = [0; 32];
+        entropy.fill(&mut verifier)?;
+        entropy.fill(&mut state)?;
+        Ok(Self::from_bytes(verifier, state))
+    }
+
+    pub fn state(&self) -> &str {
+        &self.state
+    }
+
+    /// Only use this for a client registered with the Vis app callback URI.
+    #[must_use]
+    pub fn with_app_callback(mut self) -> Self {
+        self.app_callback = true;
+        self
+    }
+
+    pub fn redirect_uri(&self, adapter: OAuth) -> Result<&'static str, AuthError> {
+        let (_, redirect, _) = adapter.pkce()?;
+        Ok(if self.app_callback {
+            APP_CALLBACK_URI
+        } else {
+            redirect
+        })
+    }
+
+    pub fn authorize(
+        &self,
+        adapter: OAuth,
+        client_id: &str,
+        codex_originator: Option<&str>,
+    ) -> Result<String, AuthError> {
+        let (endpoint, _, scope) = adapter.pkce()?;
+        let redirect = self.redirect_uri(adapter)?;
+        let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(self.verifier.as_bytes()));
+        let mut fields = vec![
+            ("client_id", client_id),
+            ("response_type", "code"),
+            ("redirect_uri", redirect),
+            ("scope", scope),
+            ("code_challenge", &challenge),
+            ("code_challenge_method", "S256"),
+            ("state", &self.state),
+        ];
+        match adapter {
+            OAuth::Anthropic => fields.push(("code", "true")),
+            OAuth::Codex => fields.extend([
+                ("id_token_add_organizations", "true"),
+                ("codex_cli_simplified_flow", "true"),
+                ("originator", codex_originator.unwrap_or("vis")),
+            ]),
+            OAuth::Antigravity => {
+                fields.extend([("access_type", "offline"), ("prompt", "consent")])
+            }
+            OAuth::Copilot => return Err(AuthError::WrongFlow),
+        }
+        Ok(format!("{endpoint}?{}", form(&fields)))
+    }
+
+    /// For an automatic callback, require the returned state. A manual code may omit state.
+    pub fn exchange(
+        &self,
+        adapter: OAuth,
+        client: &ClientCredentials<'_>,
+        code: &str,
+        returned_state: Option<&str>,
+        manual: bool,
+    ) -> Result<HttpRequest, AuthError> {
+        let returned_state = returned_state.filter(|s| !s.trim().is_empty());
+        if returned_state.map_or(!manual || self.app_callback, |s| s != self.state) {
+            return Err(AuthError::StateMismatch);
+        }
+        let redirect = self.redirect_uri(adapter)?;
+        exchange(adapter, client, code, &self.verifier, redirect, &self.state)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct ClientCredentials<'a> {
+    pub id: &'a str,
+    pub secret: Option<&'a str>,
+}
+
+impl fmt::Debug for ClientCredentials<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ClientCredentials").finish_non_exhaustive()
+    }
+}
+
+fn exchange(
+    adapter: OAuth,
+    client: &ClientCredentials<'_>,
+    code: &str,
+    verifier: &str,
+    redirect: &str,
+    state: &str,
+) -> Result<HttpRequest, AuthError> {
+    if code.trim().is_empty() || verifier.trim().is_empty() {
+        return Err(AuthError::MissingField);
+    }
+    let url = adapter.token_url().into();
+    if adapter == OAuth::Anthropic {
+        return Ok(post_json(
+            url,
+            json!({"grant_type":"authorization_code","client_id":client.id,"code":code,"state":state,"redirect_uri":redirect,"code_verifier":verifier}),
+        ));
+    }
+    let mut fields = vec![
+        ("grant_type", "authorization_code"),
+        ("client_id", client.id),
+        ("code", code),
+        ("code_verifier", verifier),
+        ("redirect_uri", redirect),
+    ];
+    if adapter == OAuth::Antigravity {
+        fields.push((
+            "client_secret",
+            client.secret.ok_or(AuthError::MissingField)?,
+        ));
+    }
+    Ok(post_form(url, &fields))
+}
+
+pub fn refresh_request(
+    adapter: OAuth,
+    client: &ClientCredentials<'_>,
+    refresh: &str,
+) -> Result<HttpRequest, AuthError> {
+    let url = adapter.token_url().into();
+    let mut fields = vec![
+        ("grant_type", "refresh_token"),
+        ("client_id", client.id),
+        ("refresh_token", refresh),
+    ];
+    match adapter {
+        OAuth::Anthropic => Ok(post_json(
+            url,
+            json!({"grant_type":"refresh_token","client_id":client.id,"refresh_token":refresh}),
+        )),
+        OAuth::Codex => Ok(post_form(url, &fields)),
+        OAuth::Antigravity => {
+            fields.push((
+                "client_secret",
+                client.secret.ok_or(AuthError::MissingField)?,
+            ));
+            Ok(post_form(url, &fields))
+        }
+        OAuth::Copilot => Err(AuthError::WrongFlow),
+    }
+}
+
+pub fn antigravity_userinfo(access_token: &str) -> HttpRequest {
+    bearer_get(USERINFO.into(), access_token)
+}
+
+pub fn antigravity_email(status: u16, body: &Value) -> Option<&str> {
+    ok(status).ok().and_then(|_| text(&body["email"]))
+}
+
+/// JWT claim parsing is for routing metadata, not signature verification.
+pub fn codex_account_id(token: &str) -> Option<String> {
+    let payload = token.split('.').nth(1)?;
+    let bytes = URL_SAFE_NO_PAD
+        .decode(payload)
+        .or_else(|_| URL_SAFE.decode(payload))
+        .ok()?;
+    let value: Value = serde_json::from_slice(&bytes).ok()?;
+    text(&value["https://api.openai.com/auth"]["chatgpt_account_id"]).map(str::to_owned)
+}
+
+#[derive(Clone)]
+pub struct OAuthToken {
+    pub access_token: String,
+    pub refresh_token: String,
+    pub expires_at_ms: i64,
+    pub account: Option<String>,
+}
+
+impl fmt::Debug for OAuthToken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OAuthToken")
+            .field("expires_at_ms", &self.expires_at_ms)
+            .finish_non_exhaustive()
+    }
+}
+
+impl OAuthToken {
+    pub fn usable_at(&self, now: i64) -> bool {
+        self.expires_at_ms > now.saturating_add(REFRESH_MARGIN_MS)
+    }
+
+    pub fn parse(
+        adapter: OAuth,
+        status: u16,
+        value: &Value,
+        previous: Option<&Self>,
+        email: Option<&str>,
+        now: i64,
+    ) -> Result<Self, AuthError> {
+        ok(status)?;
+        let access = required(&value["access_token"])?;
+        let refresh = text(&value["refresh_token"])
+            .or_else(|| {
+                (adapter == OAuth::Antigravity)
+                    .then_some(previous)
+                    .flatten()
+                    .map(|token| token.refresh_token.as_str())
+            })
+            .ok_or(AuthError::MissingField)?;
+        let mut expires_at_ms = now.saturating_add(
+            numeric(&value["expires_in"])
+                .ok_or(AuthError::MissingField)?
+                .saturating_mul(1000),
+        );
+        let account = match adapter {
+            OAuth::Anthropic => {
+                expires_at_ms = expires_at_ms.saturating_sub(REFRESH_MARGIN_MS);
+                text(&value["account"]["uuid"])
+                    .or_else(|| text(&value["organization"]["uuid"]))
+                    .map(str::to_owned)
+            }
+            OAuth::Codex => Some(codex_account_id(access).ok_or(AuthError::MissingField)?),
+            OAuth::Antigravity => email.map(str::to_owned),
+            OAuth::Copilot => return Err(AuthError::WrongFlow),
+        }
+        .or_else(|| previous.and_then(|token| token.account.clone()));
+        Ok(Self {
+            access_token: access.into(),
+            refresh_token: refresh.into(),
+            expires_at_ms,
+            account,
+        })
+    }
+
+    pub fn read_file(adapter: OAuth, bytes: &[u8]) -> Result<Self, AuthError> {
+        let v: Value = serde_json::from_slice(bytes).map_err(|_| AuthError::MissingField)?;
+        let field =
+            |key: &str, legacy: &str| v.get(key).or_else(|| v.get(legacy)).unwrap_or(&Value::Null);
+        if field("reauth_required", "reauth-required").as_bool() == Some(true) {
+            return Err(AuthError::Reauthentication);
+        }
+        let access = required(field("access_token", "access-token"))?;
+        let account = match adapter {
+            OAuth::Anthropic => text(field("account_uuid", "account-uuid")).map(str::to_owned),
+            OAuth::Codex => Some(
+                text(field("account_id", "account-id"))
+                    .map(str::to_owned)
+                    .or_else(|| codex_account_id(access))
+                    .ok_or(AuthError::MissingField)?,
+            ),
+            OAuth::Antigravity => text(&v["email"]).map(str::to_owned),
+            OAuth::Copilot => return Err(AuthError::WrongFlow),
+        };
+        Ok(Self {
+            access_token: access.into(),
+            refresh_token: required(field("refresh_token", "refresh-token"))?.into(),
+            expires_at_ms: numeric(field("expires_at_ms", "expires-at-ms"))
+                .ok_or(AuthError::MissingField)?,
+            account,
+        })
+    }
+
+    pub fn file_bytes(&self, adapter: OAuth, now: i64) -> Result<Vec<u8>, AuthError> {
+        #[derive(Serialize)]
+        struct Base<'a> {
+            access_token: &'a str,
+            refresh_token: &'a str,
+            expires_at_ms: i64,
+        }
+        #[derive(Serialize)]
+        struct Claude<'a> {
+            #[serde(flatten)]
+            base: Base<'a>,
+            account_uuid: Option<&'a str>,
+            saved_at_ms: i64,
+        }
+        #[derive(Serialize)]
+        struct Codex<'a> {
+            #[serde(flatten)]
+            base: Base<'a>,
+            account_id: &'a str,
+            saved_at: i64,
+        }
+        #[derive(Serialize)]
+        struct Google<'a> {
+            #[serde(flatten)]
+            base: Base<'a>,
+            email: Option<&'a str>,
+            saved_at: i64,
+        }
+        let base = Base {
+            access_token: &self.access_token,
+            refresh_token: &self.refresh_token,
+            expires_at_ms: self.expires_at_ms,
+        };
+        Ok(match adapter {
+            OAuth::Anthropic => file_json(&Claude {
+                base,
+                account_uuid: self.account.as_deref(),
+                saved_at_ms: now,
+            }),
+            OAuth::Codex => file_json(&Codex {
+                base,
+                account_id: self.account.as_deref().ok_or(AuthError::MissingField)?,
+                saved_at: now,
+            }),
+            OAuth::Antigravity => file_json(&Google {
+                base,
+                email: self.account.as_deref(),
+                saved_at: now,
+            }),
+            OAuth::Copilot => return Err(AuthError::WrongFlow),
+        })
+    }
+}
+
+/// Only `user_code`, the verification URI and timing may be sent to a client.
+#[derive(Clone)]
+pub struct DeviceCode {
+    pub user_code: String,
+    pub verification_uri: String,
+    pub interval_ms: u64,
+    pub expires_in_ms: u64,
+    device: String,
+}
+
+impl fmt::Debug for DeviceCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DeviceCode")
+            .field("interval_ms", &self.interval_ms)
+            .field("expires_in_ms", &self.expires_in_ms)
+            .finish_non_exhaustive()
+    }
+}
+
+fn domain(host: &str) -> Result<&str, AuthError> {
+    if host.contains('.')
+        && host.len() < 254
+        && host.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && label
+                    .as_bytes()
+                    .first()
+                    .is_some_and(u8::is_ascii_alphanumeric)
+                && label
+                    .as_bytes()
+                    .last()
+                    .is_some_and(u8::is_ascii_alphanumeric)
+                && label
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+        })
+    {
+        Ok(host)
+    } else {
+        Err(AuthError::InvalidHost)
+    }
+}
+
+fn github_url(enterprise: Option<&str>, path: &str) -> Result<String, AuthError> {
+    Ok(format!(
+        "https://{}{path}",
+        enterprise.map(domain).transpose()?.unwrap_or("github.com")
+    ))
+}
+
+fn copilot_headers(mut request: HttpRequest) -> HttpRequest {
+    if let Some(preset) = crate::presets::preset("github-copilot") {
+        request.headers.extend(
+            preset
+                .headers
+                .iter()
+                .map(|(key, value)| ((*key).into(), (*value).into())),
+        );
+    }
+    request
+}
+
+pub fn device_start(
+    adapter: OAuth,
+    client_id: &str,
+    enterprise: Option<&str>,
+) -> Result<HttpRequest, AuthError> {
+    match adapter {
+        OAuth::Codex => Ok(post_json(
+            format!("{CODEX_DEVICE_ROOT}/usercode"),
+            json!({"client_id":client_id}),
+        )),
+        OAuth::Copilot => Ok(copilot_headers(post_form(
+            github_url(enterprise, "/login/device/code")?,
+            &[("client_id", client_id), ("scope", "read:user")],
+        ))),
+        _ => Err(AuthError::WrongFlow),
+    }
+}
+
+impl DeviceCode {
+    pub fn parse(adapter: OAuth, status: u16, value: &Value) -> Result<Self, AuthError> {
+        ok(status)?;
+        match adapter {
+            OAuth::Codex => {
+                let interval = value["interval"]
+                    .as_i64()
+                    .or_else(|| value["interval"].as_str().and_then(|s| s.parse().ok()))
+                    .unwrap_or(5)
+                    .clamp(1, 60);
+                Ok(Self {
+                    user_code: text(&value["user_code"])
+                        .or_else(|| text(&value["usercode"]))
+                        .ok_or(AuthError::MissingField)?
+                        .into(),
+                    verification_uri: "https://auth.openai.com/codex/device".into(),
+                    interval_ms: interval as u64 * 1000,
+                    expires_in_ms: 900_000,
+                    device: required(&value["device_auth_id"])?.into(),
+                })
+            }
+            OAuth::Copilot => Ok(Self {
+                user_code: required(&value["user_code"])?.into(),
+                verification_uri: required(&value["verification_uri"])?.into(),
+                interval_ms: value["interval"]
+                    .as_u64()
+                    .unwrap_or(5)
+                    .max(5)
+                    .saturating_mul(1000),
+                expires_in_ms: value["expires_in"]
+                    .as_u64()
+                    .unwrap_or(900)
+                    .saturating_mul(1000),
+                device: required(&value["device_code"])?.into(),
+            }),
+            _ => Err(AuthError::WrongFlow),
+        }
+    }
+
+    pub fn poll(
+        &self,
+        adapter: OAuth,
+        client_id: &str,
+        enterprise: Option<&str>,
+    ) -> Result<HttpRequest, AuthError> {
+        match adapter {
+            OAuth::Codex => Ok(post_json(
+                format!("{CODEX_DEVICE_ROOT}/token"),
+                json!({"device_auth_id":self.device,"user_code":self.user_code}),
+            )),
+            OAuth::Copilot => Ok(copilot_headers(post_form(
+                github_url(enterprise, "/login/oauth/access_token")?,
+                &[
+                    ("client_id", client_id),
+                    ("device_code", &self.device),
+                    ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+                ],
+            ))),
+            _ => Err(AuthError::WrongFlow),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct CodeGrant {
+    code: String,
+    verifier: String,
+}
+impl fmt::Debug for CodeGrant {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CodeGrant").finish_non_exhaustive()
+    }
+}
+impl CodeGrant {
+    pub fn exchange(&self, client: &ClientCredentials<'_>) -> Result<HttpRequest, AuthError> {
+        exchange(
+            OAuth::Codex,
+            client,
+            &self.code,
+            &self.verifier,
+            CODEX_DEVICE_REDIRECT,
+            "",
+        )
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum DevicePoll<T> {
+    Pending { extra_wait_ms: u64 },
+    Authorized(T),
+}
+
+pub fn codex_poll(status: u16, value: &Value) -> Result<DevicePoll<CodeGrant>, AuthError> {
+    if matches!(status, 403 | 404) {
+        return Ok(DevicePoll::Pending { extra_wait_ms: 0 });
+    }
+    ok(status)?;
+    Ok(DevicePoll::Authorized(CodeGrant {
+        code: required(&value["authorization_code"])?.into(),
+        verifier: required(&value["code_verifier"])?.into(),
+    }))
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AccountType {
+    #[default]
+    Individual,
+    Business,
+    Enterprise,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct CopilotOAuth {
+    #[serde(alias = "oauth-token")]
+    pub oauth_token: String,
+    #[serde(alias = "refresh-token")]
+    pub refresh_token: Option<String>,
+    #[serde(default, alias = "account-type")]
+    pub account_type: AccountType,
+    #[serde(alias = "created-at")]
+    pub created_at: i64,
+}
+impl fmt::Debug for CopilotOAuth {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CopilotOAuth")
+            .field("account_type", &self.account_type)
+            .finish_non_exhaustive()
+    }
+}
+impl CopilotOAuth {
+    pub fn read_file(bytes: &[u8]) -> Result<Self, AuthError> {
+        let result: Self = serde_json::from_slice(bytes).map_err(|_| AuthError::MissingField)?;
+        if result.oauth_token.trim().is_empty() {
+            return Err(AuthError::MissingField);
+        }
+        Ok(result)
+    }
+    pub fn file_bytes(&self) -> Vec<u8> {
+        file_json(self)
+    }
+}
+
+pub fn copilot_poll(
+    status: u16,
+    value: &Value,
+    account_type: AccountType,
+    now: i64,
+) -> Result<DevicePoll<CopilotOAuth>, AuthError> {
+    ok(status)?;
+    if let Some(token) = text(&value["access_token"]) {
+        return Ok(DevicePoll::Authorized(CopilotOAuth {
+            oauth_token: token.into(),
+            refresh_token: text(&value["refresh_token"]).map(str::to_owned),
+            account_type,
+            created_at: now,
+        }));
+    }
+    match value["error"].as_str() {
+        Some("authorization_pending") => Ok(DevicePoll::Pending { extra_wait_ms: 0 }),
+        Some("slow_down") => Ok(DevicePoll::Pending {
+            extra_wait_ms: 5000,
+        }),
+        Some("expired_token") => Err(AuthError::Expired),
+        Some("access_denied") => Err(AuthError::Denied),
+        _ => Err(AuthError::MissingField),
+    }
+}
+
+pub fn copilot_cache_account(oauth: &str) -> String {
+    let mut out = String::from("github-oauth:");
+    for byte in Sha256::digest(oauth.as_bytes()) {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
+}
+
+pub fn copilot_exchange(oauth: &str, enterprise: Option<&str>) -> Result<HttpRequest, AuthError> {
+    let root = enterprise.map(domain).transpose()?.unwrap_or("github.com");
+    Ok(copilot_headers(bearer_get(
+        format!("https://api.{root}/copilot_internal/v2/token"),
+        oauth,
+    )))
+}
+
+#[derive(Clone)]
+pub struct CopilotLease {
+    pub token: String,
+    pub api_base: String,
+    pub expires_at_ms: i64,
+    pub refresh_at_ms: i64,
+    pub sku: Option<String>,
+}
+
+impl fmt::Debug for CopilotLease {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CopilotLease")
+            .field("expires_at_ms", &self.expires_at_ms)
+            .field("refresh_at_ms", &self.refresh_at_ms)
+            .finish_non_exhaustive()
+    }
+}
+
+impl CopilotLease {
+    /// `accept_host` is the host policy for API endpoints announced by the token service.
+    pub fn parse(
+        status: u16,
+        v: &Value,
+        account: AccountType,
+        enterprise: Option<&str>,
+        now: i64,
+        accept_host: impl Fn(&str) -> bool,
+    ) -> Result<Self, AuthError> {
+        ok(status)?;
+        let token = required(&v["token"])?;
+        let hard = numeric(&v["expires_at"])
+            .ok_or(AuthError::MissingField)?
+            .saturating_mul(1000);
+        let refresh = numeric(&v["refresh_in"]).map_or(hard, |s| {
+            hard.min(now.saturating_add(s.saturating_mul(1000)))
+        });
+        let fallback = if let Some(host) = enterprise {
+            format!("copilot-api.{}", domain(host)?)
+        } else {
+            match account {
+                AccountType::Individual => "api.individual.githubcopilot.com",
+                _ => "api.business.githubcopilot.com",
+            }
+            .into()
+        };
+        let host = text(&v["endpoints"]["api"])
+            .and_then(|s| s.strip_prefix("https://"))
+            .map(|s| s.trim_end_matches('/'))
+            .map(|s| s.strip_suffix("/v1").unwrap_or(s))
+            .filter(|s| domain(s).is_ok() && accept_host(s))
+            .unwrap_or(&fallback);
+        Ok(Self {
+            token: token.into(),
+            api_base: format!("https://{host}/v1"),
+            expires_at_ms: hard,
+            refresh_at_ms: refresh.saturating_sub(REFRESH_MARGIN_MS),
+            sku: text(&v["sku"])
+                .or_else(|| text(&v["access_type_sku"]))
+                .map(str::to_owned),
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct KeyBook {
+    pub file: &'static str,
+    pub plan: Option<&'static str>,
+}
+
+pub fn key_book(provider: &str) -> Option<KeyBook> {
+    let (file, plan) = match provider {
+        "zai" => ("zai-auth.json", Some("pass")),
+        "zai-coding-plan" => ("zai-auth.json", Some("coding")),
+        "alibaba-coding-plan" => ("alibaba-auth.json", Some("coding")),
+        "alibaba-token-plan" => ("alibaba-auth.json", Some("token")),
+        "openrouter" => ("openrouter-auth.json", None),
+        "opencode-go" => ("opencode-auth.json", None),
+        _ => return None,
+    };
+    Some(KeyBook { file, plan })
+}
+
+impl KeyBook {
+    pub fn read(self, bytes: &[u8]) -> Option<String> {
+        let value: Value = serde_json::from_slice(bytes).ok()?;
+        let slice = self
+            .plan
+            .map_or(Some(&value), |plan| value.get(plan))
+            .unwrap_or(&Value::Null);
+        text(&slice["api_key"])
+            .or_else(|| text(&slice["api-key"]))
+            .map(str::to_owned)
+    }
+
+    /// Read-modify-write the whole book. `None` means delete the file.
+    pub fn update(self, existing: &[u8], key: Option<&str>, now: i64) -> Option<Vec<u8>> {
+        self.update_key(existing, key, now, false)
+    }
+
+    /// Persist a key from the environment, with the same source marker as Vis.
+    pub fn update_from_env(self, existing: &[u8], key: &str, now: i64) -> Option<Vec<u8>> {
+        self.update_key(existing, Some(key), now, true)
+    }
+
+    fn update_key(
+        self,
+        existing: &[u8],
+        key: Option<&str>,
+        now: i64,
+        from_env: bool,
+    ) -> Option<Vec<u8>> {
+        let slice = key.map(str::trim).filter(|s| !s.is_empty()).map(|key| {
+            let mut fields = vec![
+                ("api_key".into(), json!(key)),
+                ("saved_at".into(), json!(now)),
+            ];
+            if from_env {
+                fields.push(("from".into(), json!("env-var")));
+            }
+            OrderedObject(fields)
+        });
+        let Some(plan) = self.plan else {
+            return slice.as_ref().map(file_json);
+        };
+        let mut book: OrderedObject<OrderedObject<Value>> =
+            serde_json::from_slice(existing).unwrap_or_else(|_| OrderedObject(Vec::new()));
+        let position = book.0.iter().position(|(key, _)| key == plan);
+        match (position, slice) {
+            (Some(i), Some(row)) => {
+                if let Some(entry) = book.0.get_mut(i) {
+                    entry.1 = row;
+                }
+            }
+            (None, Some(row)) => book.0.push((plan.into(), row)),
+            (Some(i), None) => drop(book.0.remove(i)),
+            (None, None) => {}
+        }
+        (!book.0.is_empty()).then(|| file_json(&book))
+    }
+}

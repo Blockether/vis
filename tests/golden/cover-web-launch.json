@@ -1,0 +1,302 @@
+{
+  "format": 1,
+  "engine": {
+    "build": "5cfd5c3e384a",
+    "commit": "5cfd5c3e384a48f8ecee9da551a8ceb111bc3116",
+    "min_client": 23,
+    "min_gateway": 22,
+    "protocol": 23,
+    "version": "dev"
+  },
+  "require_token": true,
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/web/launches",
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "${client_pid}",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        }
+      },
+      "expect": {
+        "/status": 401
+      },
+      "sent": {
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "<pid-1>",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "POST",
+        "path": "/v1/web/launches"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "error": {
+              "message": "missing or invalid bearer token",
+              "type": "unauthorized"
+            }
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 401
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/web/launches",
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer ${token}",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "${client_pid}",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        }
+      },
+      "capture": {
+        "web_launch_code": "/body/json/code"
+      },
+      "expect": {
+        "/status": 200
+      },
+      "sent": {
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer <token>",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "<pid-1>",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "POST",
+        "path": "/v1/web/launches"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "code": "<web-launch-code-1>",
+            "expires_at_ms": "<timestamp-ms>",
+            "gateway_id": "<gateway-id-1>"
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/web/launches/redeem",
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "content-type": "application/json",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "${client_pid}",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "body": {
+          "code": "${web_launch_code}"
+        }
+      },
+      "expect": {
+        "/status": 200
+      },
+      "sent": {
+        "body": {
+          "code": "<web-launch-code-1>"
+        },
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "content-type": "application/json",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "<pid-1>",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "POST",
+        "path": "/v1/web/launches/redeem"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "gateway_id": "<gateway-id-1>",
+            "require_token": true,
+            "token": "<token>"
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "cache-control": [
+            "no-store"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/web/launches/redeem",
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "content-type": "application/json",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "${client_pid}",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "body": {
+          "code": "${web_launch_code}"
+        }
+      },
+      "expect": {
+        "/status": 404
+      },
+      "sent": {
+        "body": {
+          "code": "<web-launch-code-1>"
+        },
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "content-type": "application/json",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "<pid-1>",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "POST",
+        "path": "/v1/web/launches/redeem"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "error": {
+              "message": "This launch link was already used or has expired. Run `vis-agent web` again.",
+              "type": "launch-not-found"
+            }
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 404
+      }
+    }
+  ]
+}

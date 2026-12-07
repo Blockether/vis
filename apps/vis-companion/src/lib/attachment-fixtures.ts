@@ -1,4 +1,4 @@
-import gatewayAnswers from '../../../../packages/vis-contract/resources/vis-contract/fixtures/gateway-answers.json';
+import gatewayAnswers from '../../../../contract/fixtures/gateway-answers.json';
 import { attachmentLimits, type AttachmentLimits } from './attachments';
 
 const gatewayFixture = gatewayAnswers.answers['GET /v1/capabilities'];

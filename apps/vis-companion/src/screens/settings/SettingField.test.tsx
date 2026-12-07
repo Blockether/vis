@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { GatewayClient } from '../../lib/gateway';
 import type { SettingValue, Toggle } from '../../lib/types';
 import { SettingField, SettingMachine } from './SettingField';
-import runtimeConfig from '../../../../../packages/vis-contract/resources/vis-contract/fixtures/runtime-config.json';
+import runtimeConfig from '../../../../../contract/fixtures/runtime-config.json';
 
 afterEach(cleanup);
 

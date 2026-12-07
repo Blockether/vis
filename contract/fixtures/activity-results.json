@@ -1,0 +1,179 @@
+{
+  "state": "succeeded",
+  "counts": {
+    "running": 0,
+    "succeeded": 6,
+    "failed": 0,
+    "cancelled": 0
+  },
+  "rows": [
+    {
+      "id": "result-0",
+      "summary": "crates/core/vis-engine/src/activity/view/presenters.rs",
+      "signal": "observation",
+      "sequence": 1,
+      "operation": "cat",
+      "presentation": {
+        "headline": "Read",
+        "summary": "crates/core/vis-engine/src/activity/view/presenters.rs · lines 12–13",
+        "content": []
+      },
+      "presenter": "generic",
+      "duration_ms": 0,
+      "state": "succeeded",
+      "evidence": [],
+      "resources": []
+    },
+    {
+      "result_summary": "patched presenters.rs",
+      "id": "result-1",
+      "summary": "crates/core/vis-engine/src/activity/view/presenters.rs",
+      "signal": "mutation",
+      "sequence": 2,
+      "operation": "patch",
+      "presentation": {
+        "headline": "Patched",
+        "summary": "crates/core/vis-engine/src/activity/view/presenters.rs",
+        "content": []
+      },
+      "presenter": "patch",
+      "duration_ms": 0,
+      "state": "succeeded",
+      "evidence": [
+        {
+          "kind": "arguments",
+          "text": "[\"crates\\/core\\/vis-engine\\/src\\/activity\\/view\\/presenters.rs\"]"
+        },
+        {
+          "kind": "diff",
+          "text": "crates/core/vis-engine/src/activity/view/presenters.rs",
+          "lines": [
+            {
+              "kind": "hunk",
+              "text": "@@ -12,2 +12,2 @@"
+            },
+            {
+              "kind": "context",
+              "text": "(defn greeting [name]"
+            },
+            {
+              "kind": "deletion",
+              "text": "  (str \"Hi \" name))"
+            },
+            {
+              "kind": "addition",
+              "text": "  (str \"Hello \" name))"
+            }
+          ],
+          "additions": 1,
+          "deletions": 1,
+          "modifications": 1,
+          "is_truncated": false,
+          "is_redacted": false
+        }
+      ],
+      "resources": []
+    },
+    {
+      "id": "result-2",
+      "summary": "greeting",
+      "signal": "observation",
+      "sequence": 3,
+      "operation": "grep",
+      "presentation": {
+        "headline": "Searched",
+        "summary": "grep 'greeting'  2 hits · 2 files",
+        "content": []
+      },
+      "presenter": "generic",
+      "duration_ms": 0,
+      "state": "succeeded",
+      "evidence": [],
+      "resources": []
+    },
+    {
+      "result_summary": "# Activity\n\nOpen an operation to read its **retained result**.\n\n- Read opens the file.\n- Patch shows the applied changes.",
+      "id": "result-3",
+      "summary": "activity",
+      "signal": "observation",
+      "sequence": 4,
+      "operation": "doc",
+      "presentation": {
+        "headline": "Read documentation",
+        "summary": "activity",
+        "content": [
+          {
+            "type": "markdown",
+            "text": "# Activity\n\nOpen an operation to read its **retained result**.\n\n- Read opens the file.\n- Patch shows the applied changes."
+          }
+        ]
+      },
+      "presenter": "generic",
+      "duration_ms": 0,
+      "state": "succeeded",
+      "evidence": [
+        {
+          "kind": "arguments",
+          "text": "[\"activity\"]"
+        }
+      ],
+      "resources": []
+    },
+    {
+      "result_summary": "{\"title\":\"Activity review\",\"entry_id\":42,\"thread_id\":42,\"ping\":[\"reviewer\"],\"content\":\"Read links to the file; Patch shows its **changes** after one disclosure.\"}",
+      "id": "result-4",
+      "summary": "Activity review",
+      "signal": "observation",
+      "sequence": 5,
+      "operation": "council.publish",
+      "presentation": {
+        "headline": "Published Council message",
+        "summary": "Message 42 · Thread 42",
+        "content": [
+          {
+            "type": "markdown",
+            "text": "Read links to the file; Patch shows its **changes** after one disclosure."
+          }
+        ]
+      },
+      "presenter": "generic",
+      "duration_ms": 0,
+      "state": "succeeded",
+      "evidence": [
+        {
+          "kind": "arguments",
+          "text": "[\"Activity review\"]"
+        }
+      ],
+      "resources": []
+    },
+    {
+      "result_summary": "{\"title\":\"Activity review\",\"entry_id\":42,\"thread_id\":42,\"ping\":[\"reviewer\"],\"content\":\"Read links to the file; Patch shows its **changes** after one disclosure.\"}",
+      "id": "result-5",
+      "summary": "Activity review",
+      "signal": "observation",
+      "sequence": 6,
+      "operation": "council.get",
+      "presentation": {
+        "headline": "Read Council message",
+        "summary": "Message 42 · Thread 42",
+        "content": [
+          {
+            "type": "markdown",
+            "text": "Read links to the file; Patch shows its **changes** after one disclosure."
+          }
+        ]
+      },
+      "presenter": "generic",
+      "duration_ms": 0,
+      "state": "succeeded",
+      "evidence": [
+        {
+          "kind": "arguments",
+          "text": "[\"Activity review\"]"
+        }
+      ],
+      "resources": []
+    }
+  ]
+}

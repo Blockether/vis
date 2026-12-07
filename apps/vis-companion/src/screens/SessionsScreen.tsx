@@ -40,6 +40,7 @@ import {
 } from '../lib/gateway';
 import { SessionSubscriptionHub } from '../lib/subscriptions';
 import type { ForkPoint, GatewayConn, Session, SseEvent } from '../lib/types';
+import { VIEW_CLOSE_EVENT, VIEW_OPEN_EVENT, viewKind } from '../lib/view';
 import { onWake } from '../lib/wake';
 import { answeredTurnCount, unreadAfterVisit, unreadTurnCount } from '../lib/unread';
 import { reassertBadge, syncBadge } from '../lib/badge';
@@ -102,7 +103,23 @@ import {
 } from '../lib/fleet';
 import { createAttempt, creationKey } from './sessions/creation-key';
 
-// The frames on the fleet feed: each one is the
+const SESSION_LIST_EVENTS = new Set([
+  'turn.started',
+  'turn.completed',
+  'turn.failed',
+  'turn.cancelled',
+  'session.title_updated',
+]);
+
+function isSessionListEvent(event: SseEvent): boolean {
+  return (
+    SESSION_LIST_EVENTS.has(event.type) ||
+    (viewKind(event) === 'input' &&
+      (event.type === VIEW_OPEN_EVENT || event.type === VIEW_CLOSE_EVENT))
+  );
+}
+
+// The frames the FLEET stream sends (`GET /v1/events?scope=fleet`): each one is the
 // whole truth about one row — the status the next window read would have carried —
 // so a list that already holds that row repaints it and reads nothing at all.
 // `session.title_updated` arrives on both streams and is the same fact on either.
@@ -1145,13 +1162,19 @@ export function SessionsScreen({
       // Coalesce lifecycle bursts, then ask the gateway for its canonical order.
       refreshTimer = window.setTimeout(() => refreshGateway(subscriptions.gatewayUrl), 120);
     };
+    // The first report is this list joining a stream, not the stream starting: the load
+    // on becoming visible reads the window already. A stream that starts later can have
+    // missed frames, so it reads the window again.
+    let wasStreaming: boolean | null = null;
     const stopState = subscriptions.subscribeFleetState((streaming) => {
+      if (streaming && wasStreaming === false) readWindow();
+      wasStreaming = streaming;
       fleetStreamingRef.current = streaming;
     });
     const unsubscribe = subscriptions.subscribeFleet((event) => {
       // Ready is sent after the server registered this subscriber. An HTTP open
       // alone can precede registration, and reconnects carry no replay.
-      if (event.type === 'stream.ready' || event.type === 'event.elided') {
+      if ((event.type === 'subscription.ready' || event.type === 'event.elided') && event.scope === 'fleet') {
         readWindow();
         return;
       }
@@ -1189,6 +1212,12 @@ export function SessionsScreen({
         if (!applyFleetFrame(event, subscriptions.gatewayUrl)) readWindow();
         return;
       }
+      // The multiplexed SESSION stream reaches only what this device has VISITED, and
+      // it is what this list ran on before the fleet stream existed. While that stream
+      // delivers it is the authority and these frames are its echo.
+      if (fleetStreamingRef.current) return;
+      if (!isSessionListEvent(event)) return;
+      readWindow();
     });
     return () => {
       unsubscribe();

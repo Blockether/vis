@@ -8,25 +8,24 @@ Native push notifications use the [notification relay](../vis-companion-relay/RE
 
 - **Pair with a gateway** by scanning the QR from `vis-agent gateway pair`, opening the
   `vis://gateway?url=…&token=…` deep link, or pasting the URL + bearer token.
-- **Sessions** — list, create, and open sessions. Send turns and follow replies on the
-  [attachment stream](../../resources/vis-docs/sessions-api.md#attach-to-live-sessions).
+- **Sessions** — list, create, open, send turns, and watch replies stream live
+  over SSE (`GET /v1/events?sids=<sid>`).
 - **Voice dictation** — uploads a WAV recording and follows its transcription
   job through `GET /v1/sessions/:sid/voice/jobs/:id/events`. Match the
   `voice.job` event name, not the payload shape. This stream is separate from
   session events and distinguishes upload progress from transcription progress.
 - **Settings** — reads `GET /v1/settings?channel=all`. Toggle changes persist in
   the gateway and apply to both the TUI and app.
-- **Themes** — uses CSS generated from the Clojure themes with
-  `clojure -X:companion-themes` in `src/lib/themes.generated.{css,ts}`. Theme
-  selection is local to the app.
+- **Themes** — uses the theme catalog in `src/lib/themes.generated.{css,ts}`.
+  Theme selection is local to the app.
 - **Group colours** — a session group stores a palette token on the gateway. The
-  same generator ships the tokens and their hues in
+  tokens and their hues are in
   `src/lib/group-colors.generated.ts` and `src/lib/themes.generated.css`, so every
   device paints a group the same way in every theme.
 - **Multiple gateways** — save several (home LAN, Tailscale, cloudflared) and
   switch between them.
 
-The gateway implementation is in `src/com/blockether/vis/internal/gateway/`.
+The gateway implementation is in `crates/host/vis-gateway/`.
 
 ## Connect from anywhere: Tailscale or cloudflared
 
@@ -195,8 +194,8 @@ The overlay shows:
   watched by observers and object URLs. A red counter means something was left on a
   removed element.
 - **Memory by session**: a row per session and a column per cache, such as cached
-  transcripts (`transcript`), session snapshots (`session`), attached sessions
-  (`session attaches`), and stream listeners (`stream listeners`).
+  transcripts and session snapshots (`transcript`, `session`), events kept to replay
+  a stream (`stream buffer`) and the screens listening to it (`stream listeners`).
   Cells show approximate bytes; select **Show items** for counts. The session you
   have open is outlined and its name is bold.
 - **Listeners added since the baseline**: select **Set baseline**, use the app (for
@@ -238,7 +237,7 @@ On the web, scanning falls back to pasting the pairing link.
 
 ## Release the companion app
 
-`VIS_VERSION` at the repository root defines the product version. Regular
+The `[workspace.package] version` in the root `Cargo.toml` defines the product version. Regular
 Vis releases start the mobile workflow after the main release succeeds.
 For an app-only release at the same version, use the mobile release command:
 
@@ -260,12 +259,12 @@ npm run release:android:store -- --no-upload
 ```
 
 Do not submit the same build through both release methods or create companion
-tags manually. `scripts/version.mjs` copies `VIS_VERSION` into the package
+tags manually. `scripts/version.mjs` copies the workspace version into the package
 manifests. Store scripts use these version sources:
 
 | Store field | Source |
 | --- | --- |
-| `CFBundleShortVersionString` / Android `versionName` | repo-root `VIS_VERSION` (npm metadata is only a mirror) |
+| `CFBundleShortVersionString` / Android `versionName` | root `Cargo.toml` workspace version (npm metadata is only a mirror) |
 | `CFBundleVersion` / Android `versionCode` | `git rev-list --count HEAD` — strictly monotonic and shared by both stores |
 
 Before archiving manually in Xcode, run the iOS release script with `--prepare`.
@@ -362,7 +361,7 @@ npm run release:android:store -- --track beta --draft
 Then complete the store listing and required App content declarations in Play
 Console before publishing.
 
-Android uses `VIS_VERSION` through `package.json` for `versionName` and
+Android uses the workspace version through `package.json` for `versionName` and
 `git rev-list --count HEAD` for `versionCode`. `scripts/android-prepare.mjs`
 writes them to the generated project along with signing configuration,
 `sdk.dir` and the barcode plugin's minimum SDK version.
@@ -380,13 +379,13 @@ authenticates uploads; back it up with `npm run secrets export-keystore` before
 replacing a machine. Configure the service account in Play Console with
 permission to release to testing tracks.
 
-Gradle needs a **stock JDK 21**: Capacitor 8 compiles with `source 21`, and
-GraalVM's `jlink` cannot run AGP's JdkImageTransform. The script finds one
+Gradle needs a **stock JDK 21** for the Android build: Capacitor 8 compiles with
+`source 21`, and some vendor JDKs ship a `jlink` that cannot run AGP's JdkImageTransform. The script finds one
 itself and says so if none is installed (`sdk install java 21.0.11-tem`).
 
 ## Automatic releases
 
-The Companion uses the repository's `VIS_VERSION`. Follow the root release
+The Companion uses the workspace version in the root `Cargo.toml`. Follow the root release
 instructions to update versions and publish the annotated `vX.Y.Z` tag.
 Tag and version must match; do not move a published tag.
 

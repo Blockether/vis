@@ -1,0 +1,763 @@
+use crate::host::{
+    ConfiguredProvider, CopilotKeychain, NativeTime, OAuthClient, ProviderConfig, configured,
+};
+use serde_json::Value;
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, HashSet},
+    fs::{self, File, OpenOptions},
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+    process::Stdio,
+    rc::Rc,
+    sync::{LazyLock, Mutex},
+    time::Duration,
+};
+use vis_model::{Configured, CredentialError, Credentials, Resolved, json_request};
+use vis_providers::{
+    auth::{self, AuthError, ClientCredentials, CopilotLease, CopilotOAuth, OAuth, OAuthToken},
+    codec::cloud_code,
+    ports::{ClockPort, HttpPort, LocalFuture},
+    presets::{ApiStyle, AuthKind, PRESETS, preset},
+};
+
+const MAX_FILE: u64 = 1 << 20;
+const MAX_COMMAND: u64 = 65_536;
+static LOCKS: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+type Result<T> = std::result::Result<T, CredentialError>;
+
+pub(crate) fn adapter(id: &str) -> Option<OAuth> {
+    Some(match id {
+        "anthropic-coding-plan" => OAuth::Anthropic,
+        "openai-codex" => OAuth::Codex,
+        "github-copilot" => OAuth::Copilot,
+        "antigravity" => OAuth::Antigravity,
+        _ => return None,
+    })
+}
+
+fn unavailable(_: impl std::fmt::Debug) -> CredentialError {
+    CredentialError::Unavailable
+}
+pub(crate) fn read(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    let input = match File::open(path) {
+        Ok(input) => input,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    if !input.metadata()?.is_file() {
+        return Err(io::Error::other("credential is not a file"));
+    }
+    let mut bytes = Vec::new();
+    input.take(MAX_FILE + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_FILE {
+        return Err(io::Error::other("credential is too large"));
+    }
+    Ok(Some(bytes))
+}
+
+fn mkdir(path: &Path) -> io::Result<()> {
+    let mut maker = fs::DirBuilder::new();
+    maker.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        maker.mode(0o700);
+    }
+    maker.create(path)
+}
+fn private_create(path: &Path, unique: bool) -> io::Result<File> {
+    let mut opts = OpenOptions::new();
+    if unique {
+        opts.create_new(true);
+    } else {
+        opts.create(true);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    opts.read(true).write(true).open(path)
+}
+fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let path = if path.is_symlink() {
+        path.canonicalize()?
+    } else {
+        path.to_owned()
+    };
+    write_at(&path, bytes)
+}
+
+pub(crate) fn write_at(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let dir = path
+        .parent()
+        .ok_or_else(|| io::Error::other("state file has no parent"))?;
+    mkdir(dir)?;
+    let tag = random_tag().map_err(|_| io::Error::other("random source failed"))?;
+    let tmp = dir.join(format!(
+        ".{}.tmp-{tag}",
+        path.file_name().unwrap_or_default().to_string_lossy()
+    ));
+    let mut file = private_create(&tmp, true)?;
+    let result = (|| {
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    result
+}
+fn remove(path: &Path) -> io::Result<bool> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+pub(crate) fn random_tag() -> Result<String> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).map_err(unavailable)?;
+    bytes[6] = (bytes[6] & 15) | 64;
+    bytes[8] = (bytes[8] & 63) | 128;
+    let [a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p] = bytes;
+    Ok(format!(
+        "{a:02x}{b:02x}{c:02x}{d:02x}-{e:02x}{f:02x}-{g:02x}{h:02x}-{i:02x}{j:02x}-{k:02x}{l:02x}{m:02x}{n:02x}{o:02x}{p:02x}"
+    ))
+}
+
+struct ProcessLock(PathBuf);
+impl Drop for ProcessLock {
+    fn drop(&mut self) {
+        if let Ok(mut locks) = LOCKS.lock() {
+            locks.remove(&self.0);
+        }
+    }
+}
+struct Lock {
+    _file: File,
+    _process: ProcessLock,
+}
+async fn lock(path: PathBuf) -> Result<Lock> {
+    const WAIT: Duration = Duration::from_millis(50);
+    let work = async move {
+        let parent = path.parent().ok_or(CredentialError::Unavailable)?;
+        mkdir(parent).map_err(unavailable)?;
+        let basename = path.file_name().ok_or(CredentialError::Unavailable)?;
+        let path = parent.canonicalize().map_err(unavailable)?.join(basename);
+        let path = if path.is_symlink() {
+            path.canonicalize().map_err(unavailable)?
+        } else {
+            path
+        };
+        loop {
+            if LOCKS.lock().map_err(unavailable)?.insert(path.clone()) {
+                break;
+            }
+            tokio::time::sleep(WAIT).await;
+        }
+        let process = ProcessLock(path.clone());
+        let file = private_create(&path, false).map_err(unavailable)?;
+        loop {
+            #[cfg(unix)]
+            {
+                use rustix::{
+                    fs::{FlockOperation, fcntl_lock},
+                    io::Errno,
+                };
+                match fcntl_lock(&file, FlockOperation::NonBlockingLockExclusive) {
+                    Ok(()) => break,
+                    Err(Errno::ACCESS | Errno::AGAIN | Errno::INTR) => {}
+                    Err(_) => return Err(CredentialError::Unavailable),
+                }
+            }
+            #[cfg(not(unix))]
+            {
+                use std::fs::TryLockError;
+                match file.try_lock() {
+                    Ok(()) => break,
+                    Err(TryLockError::WouldBlock) => {}
+                    Err(TryLockError::Error(_)) => return Err(CredentialError::Unavailable),
+                }
+            }
+            tokio::time::sleep(WAIT).await;
+        }
+        Ok(Lock {
+            _file: file,
+            _process: process,
+        })
+    };
+    tokio::time::timeout(Duration::from_secs(20), work)
+        .await
+        .map_err(unavailable)?
+}
+
+fn clean(s: &str) -> Option<&str> {
+    let s = s.trim();
+    (!s.is_empty()).then_some(s)
+}
+fn env_key(id: &str) -> Option<String> {
+    preset(id)?.env.iter().find_map(|k| {
+        std::env::var(k)
+            .ok()
+            .and_then(|s| clean(&s).map(str::to_owned))
+    })
+}
+fn trust_builtin(entry: &ConfiguredProvider) -> bool {
+    preset(&entry.id).is_some_and(|p| {
+        entry
+            .base_url
+            .as_deref()
+            .is_none_or(|url| url.trim_end_matches('/') == p.base_url.trim_end_matches('/'))
+    })
+}
+
+fn custom_loopback(entry: &ConfiguredProvider) -> bool {
+    if preset(&entry.id).is_some() {
+        return false;
+    }
+    let Some(uri) = entry
+        .base_url
+        .as_deref()
+        .and_then(|url| url.parse::<http::Uri>().ok())
+    else {
+        return false;
+    };
+    matches!(uri.scheme_str(), Some("http" | "https"))
+        && uri.authority().is_some_and(|authority| {
+            !authority.as_str().contains('@')
+                && authority
+                    .host()
+                    .trim_matches(['[', ']'])
+                    .parse::<std::net::IpAddr>()
+                    .is_ok_and(|ip| ip.is_loopback())
+        })
+}
+
+struct CommandResult {
+    argv: Vec<String>,
+    token: Option<String>,
+    until: u64,
+}
+async fn command(argv: &[String]) -> Option<String> {
+    let (binary, args) = argv.split_first()?;
+    if argv.iter().any(|arg| arg.trim().is_empty()) {
+        return None;
+    }
+    let mut child = tokio::process::Command::new(binary)
+        .args(args)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .ok()?;
+    let mut stdout = child.stdout.take()?;
+    use tokio::io::AsyncReadExt;
+    let mut bytes = Vec::new();
+    let work = async {
+        (&mut stdout)
+            .take(MAX_COMMAND)
+            .read_to_end(&mut bytes)
+            .await
+            .ok()?;
+        tokio::io::copy(&mut stdout, &mut tokio::io::sink())
+            .await
+            .ok()?;
+        child.wait().await.ok()?.success().then_some(())
+    };
+    tokio::time::timeout(Duration::from_secs(15), work)
+        .await
+        .ok()
+        .flatten()?;
+    clean(&String::from_utf8_lossy(&bytes)).map(str::to_owned)
+}
+
+#[cfg(target_os = "macos")]
+pub fn macos_copilot_keychain(path: PathBuf) -> Option<CopilotKeychain> {
+    if !path.is_absolute() {
+        return None;
+    }
+    let argv: Vec<_> = [
+        "/usr/bin/security",
+        "find-generic-password",
+        "-s",
+        "copilot-cli",
+        "-a",
+        "github.com",
+        "-w",
+        path.to_str()?,
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    Some(Rc::new(move || {
+        let argv = argv.clone();
+        Box::pin(async move {
+            tokio::time::timeout(Duration::from_secs(5), command(&argv))
+                .await
+                .ok()
+                .flatten()
+        })
+    }))
+}
+
+pub(crate) struct NativeCredentials {
+    home: PathBuf,
+    clients: BTreeMap<String, OAuthClient>,
+    pub(crate) config: RefCell<ProviderConfig>,
+    http: Rc<dyn HttpPort>,
+    time: Rc<NativeTime>,
+    command_cache: RefCell<BTreeMap<String, CommandResult>>,
+    serial: tokio::sync::Mutex<()>,
+    pub(crate) copilot_domain: Option<String>,
+    copilot_file: String,
+    copilot_keychain: Option<CopilotKeychain>,
+    keychain_cache: RefCell<Option<(u64, Option<String>)>>,
+    copilot: RefCell<Option<(String, CopilotLease)>>,
+    project: RefCell<Option<(String, String)>>,
+}
+
+impl NativeCredentials {
+    pub(crate) fn home(&self) -> &Path {
+        &self.home
+    }
+
+    pub(crate) fn new(
+        home: PathBuf,
+        clients: BTreeMap<String, OAuthClient>,
+        copilot_domain: Option<String>,
+        copilot_keychain: Option<CopilotKeychain>,
+        http: Rc<dyn HttpPort>,
+        time: Rc<NativeTime>,
+    ) -> Self {
+        let copilot_domain = copilot_domain.map(|domain| domain.trim().to_ascii_lowercase());
+        let copilot_file = copilot_domain.as_ref().map_or_else(
+            || OAuth::Copilot.file().into(),
+            |domain| {
+                let hash = auth::copilot_cache_account(domain);
+                let tag = hash.split_once(':').map_or(hash.as_str(), |(_, tag)| tag);
+                format!("github-copilot-auth-{tag}.json")
+            },
+        );
+        Self {
+            home,
+            clients,
+            copilot_domain,
+            copilot_file,
+            copilot_keychain,
+            keychain_cache: RefCell::default(),
+            config: RefCell::default(),
+            http,
+            time,
+            command_cache: RefCell::default(),
+            serial: tokio::sync::Mutex::new(()),
+            copilot: RefCell::default(),
+            project: RefCell::default(),
+        }
+    }
+    pub(crate) fn client(&self, id: &str) -> Option<ClientCredentials<'_>> {
+        let client = self.clients.get(id)?;
+        Some(ClientCredentials {
+            id: &client.id,
+            secret: client.secret.as_deref(),
+        })
+    }
+    pub(crate) fn configure(&self, config: ProviderConfig) {
+        self.config.replace(config);
+    }
+    pub(crate) fn fleet(&self) -> Configured {
+        let config = self.config.borrow();
+        let mut fleet = configured(&config);
+        for p in PRESETS {
+            if fleet.providers.iter().any(|d| d.id == p.id)
+                || config.suppressed.iter().any(|id| id == p.id)
+            {
+                continue;
+            }
+            let saved = adapter(p.id).is_some_and(|a| self.home.join(self.auth_file(a)).is_file())
+                || auth::key_book(p.id).is_some_and(|book| {
+                    self.read_at(book.file)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|bytes| book.read(&bytes).is_some())
+                });
+            let external = if p.id == "github-copilot" {
+                self.copilot_domain.is_none()
+                    && (self.copilot_keychain.is_some() || env_key(p.id).is_some())
+            } else {
+                env_key(p.id).is_some()
+            };
+            if saved || external {
+                fleet.providers.push(
+                    ConfiguredProvider {
+                        id: p.id.into(),
+                        ..ConfiguredProvider::default()
+                    }
+                    .definition(),
+                );
+            }
+        }
+        fleet
+    }
+    fn entry(&self, id: &str) -> ConfiguredProvider {
+        self.config
+            .borrow()
+            .providers
+            .iter()
+            .find(|p| p.id == id)
+            .cloned()
+            .unwrap_or_else(|| ConfiguredProvider {
+                id: id.into(),
+                ..ConfiguredProvider::default()
+            })
+    }
+    fn read_at(&self, file: &str) -> Result<Option<Vec<u8>>> {
+        read(&self.home.join(file)).map_err(unavailable)
+    }
+    async fn lock_at(&self, file: &str) -> Result<Lock> {
+        lock(self.home.join(format!("{file}.lock"))).await
+    }
+    pub(crate) async fn save_oauth(&self, a: OAuth, token: &OAuthToken) -> Result<()> {
+        let _lock = self.lock_at(a.file()).await?;
+        write(
+            &self.home.join(a.file()),
+            &token
+                .file_bytes(a, self.time.wall_ms())
+                .map_err(unavailable)?,
+        )
+        .map_err(unavailable)
+    }
+    fn auth_file(&self, a: OAuth) -> &str {
+        if a == OAuth::Copilot {
+            &self.copilot_file
+        } else {
+            a.file()
+        }
+    }
+    pub(crate) async fn save_copilot(&self, token: &CopilotOAuth) -> Result<()> {
+        let _lock = self.lock_at(&self.copilot_file).await?;
+        self.copilot.take();
+        write(&self.home.join(&self.copilot_file), &token.file_bytes()).map_err(unavailable)
+    }
+    pub(crate) async fn logout(&self, id: &str) -> Result<bool> {
+        if let Some(a) = adapter(id) {
+            let file = self.auth_file(a);
+            let _lock = self.lock_at(file).await?;
+            if a == OAuth::Copilot {
+                self.copilot.take();
+                self.keychain_cache.take();
+            }
+            if a == OAuth::Antigravity {
+                self.project.take();
+            }
+            return remove(&self.home.join(file)).map_err(unavailable);
+        }
+        Ok(false)
+    }
+    async fn command_key(
+        &self,
+        id: &str,
+        argv: &[String],
+        rejected: Option<&str>,
+    ) -> Result<String> {
+        let _gate = self.serial.lock().await;
+        let now = self.time.monotonic_ms();
+        if let Some(cached) = self.command_cache.borrow().get(id)
+            && cached.argv == argv
+            && cached.until > now
+            && (rejected.is_none() || cached.token.as_deref() != rejected)
+        {
+            return cached.token.clone().ok_or(CredentialError::Missing);
+        }
+        let token = command(argv).await;
+        self.command_cache.borrow_mut().insert(
+            id.into(),
+            CommandResult {
+                argv: argv.to_vec(),
+                until: self.time.monotonic_ms().saturating_add(if token.is_some() {
+                    300_000
+                } else {
+                    10_000
+                }),
+                token: token.clone(),
+            },
+        );
+        token.ok_or(CredentialError::Missing)
+    }
+    fn read_oauth(&self, a: OAuth) -> Result<OAuthToken> {
+        let bytes = self.read_at(a.file())?.ok_or(CredentialError::Missing)?;
+        OAuthToken::read_file(a, &bytes).map_err(|error| match error {
+            AuthError::Reauthentication => CredentialError::ReauthenticationRequired,
+            AuthError::MissingField => CredentialError::Missing,
+            _ => CredentialError::Unavailable,
+        })
+    }
+    async fn oauth(&self, id: &str, a: OAuth, rejected: Option<&str>) -> Result<OAuthToken> {
+        let usable = |token: &OAuthToken| {
+            token.usable_at(self.time.wall_ms()) && rejected != Some(&token.access_token)
+        };
+        let previous = self.read_oauth(a)?;
+        if usable(&previous) {
+            return Ok(previous);
+        }
+        let _lock = self.lock_at(a.file()).await?;
+        let previous = self.read_oauth(a)?;
+        if usable(&previous) {
+            return Ok(previous);
+        }
+        let client = self.client(id).ok_or(CredentialError::Unavailable)?;
+        let request =
+            auth::refresh_request(a, &client, &previous.refresh_token).map_err(unavailable)?;
+        let (status, value) = json_request(self.http.as_ref(), self.time.as_ref(), 15_000, request)
+            .await
+            .map_err(unavailable)?;
+        if matches!(status, 400 | 401) && value["error"] == "invalid_grant" {
+            let current = self.read_oauth(a)?;
+            if current.refresh_token == previous.refresh_token {
+                let bytes = self.read_at(a.file())?.ok_or(CredentialError::Missing)?;
+                let mut raw = serde_json::from_slice::<Value>(&bytes).map_err(unavailable)?;
+                raw["reauth_required"] = Value::Bool(true);
+                write(
+                    &self.home.join(a.file()),
+                    &serde_json::to_vec_pretty(&raw).map_err(unavailable)?,
+                )
+                .map_err(unavailable)?;
+                return Err(CredentialError::ReauthenticationRequired);
+            }
+            return Ok(current);
+        }
+        let fresh = OAuthToken::parse(
+            a,
+            status,
+            &value,
+            Some(&previous),
+            None,
+            self.time.wall_ms(),
+        )
+        .map_err(unavailable)?;
+        write(
+            &self.home.join(a.file()),
+            &fresh
+                .file_bytes(a, self.time.wall_ms())
+                .map_err(unavailable)?,
+        )
+        .map_err(unavailable)?;
+        Ok(fresh)
+    }
+    async fn keychain_token(&self) -> Option<String> {
+        let read = self.copilot_keychain.as_ref()?;
+        let now = self.time.monotonic_ms();
+        if let Some((_, token)) = self
+            .keychain_cache
+            .borrow()
+            .as_ref()
+            .filter(|(until, _)| now < *until)
+        {
+            return token.clone();
+        }
+        let token = read().await.and_then(|s| clean(&s).map(str::to_owned));
+        self.keychain_cache
+            .replace(Some((now.saturating_add(60_000), token.clone())));
+        token
+    }
+    async fn copilot(&self, rejected: Option<&str>) -> Result<Resolved> {
+        let _serial = self.serial.lock().await;
+        let saved = self
+            .read_at(&self.copilot_file)?
+            .and_then(|b| CopilotOAuth::read_file(&b).ok());
+        let account = saved.as_ref().map(|t| t.account_type).unwrap_or_default();
+        let domain = self.copilot_domain.as_deref();
+        let oauth = match (saved, domain) {
+            (Some(saved), _) => Some(saved.oauth_token),
+            (None, None) => match env_key("github-copilot") {
+                Some(key) => Some(key),
+                None => self.keychain_token().await,
+            },
+            (None, Some(_)) => None,
+        }
+        .ok_or(CredentialError::Missing)?;
+        let key = auth::copilot_cache_account(&oauth);
+        let cached = self
+            .copilot
+            .borrow()
+            .as_ref()
+            .filter(|(k, lease)| {
+                &key == k
+                    && self.time.wall_ms() < lease.refresh_at_ms
+                    && rejected != Some(&lease.token)
+            })
+            .map(|(_, lease)| lease.clone());
+        let lease = if let Some(lease) = cached {
+            lease
+        } else {
+            let request = auth::copilot_exchange(&oauth, domain).map_err(unavailable)?;
+            let (status, v) = json_request(self.http.as_ref(), self.time.as_ref(), 15_000, request)
+                .await
+                .map_err(unavailable)?;
+            let lease =
+                CopilotLease::parse(status, &v, account, domain, self.time.wall_ms(), |host| {
+                    if let Some(domain) = domain {
+                        return host.strip_prefix("copilot-api.") == Some(domain);
+                    }
+                    matches!(
+                        host,
+                        "api.githubcopilot.com"
+                            | "api.individual.githubcopilot.com"
+                            | "api.business.githubcopilot.com"
+                    )
+                })
+                .map_err(unavailable)?;
+            self.copilot.replace(Some((key.clone(), lease.clone())));
+            lease
+        };
+        Ok(Resolved {
+            credential: Some(lease.token),
+            account: Some(key),
+            token_base: Some(lease.api_base),
+            // The public GitHub quota reader must not get an Enterprise Server token.
+            copilot_oauth: domain.is_none().then_some(oauth),
+            ..Resolved::default()
+        })
+    }
+    async fn cloud_project(
+        &self,
+        entry: &ConfiguredProvider,
+        resolved: &Resolved,
+    ) -> Result<String> {
+        if let Some(project) = entry
+            .options
+            .get("cloud_project")
+            .and_then(Value::as_str)
+            .and_then(clean)
+        {
+            return Ok(project.into());
+        }
+        let token = resolved
+            .credential
+            .as_deref()
+            .ok_or(CredentialError::Missing)?;
+        let _serial = self.serial.lock().await;
+        if let Some((_, project)) = self
+            .project
+            .borrow()
+            .as_ref()
+            .filter(|(key, _)| key == token)
+        {
+            return Ok(project.clone());
+        }
+        let facts = entry.definition().facts(ApiStyle::CloudCode, resolved);
+        let (status, v) = json_request(
+            self.http.as_ref(),
+            self.time.as_ref(),
+            cloud_code::TIMEOUT_MS,
+            cloud_code::load_project(&facts),
+        )
+        .await
+        .map_err(unavailable)?;
+        if !(200..300).contains(&status) {
+            return Err(CredentialError::Unavailable);
+        }
+        let project = match cloud_code::parse_project(&v) {
+            cloud_code::Project::Ready(project) => project,
+            cloud_code::Project::Onboard(tier) => {
+                let mut project = None;
+                for attempt in 0..cloud_code::ONBOARD_ATTEMPTS {
+                    if attempt != 0 {
+                        tokio::time::sleep(Duration::from_millis(cloud_code::ONBOARD_DELAY_MS))
+                            .await;
+                    }
+                    let (status, v) = json_request(
+                        self.http.as_ref(),
+                        self.time.as_ref(),
+                        cloud_code::TIMEOUT_MS,
+                        cloud_code::onboard(&facts, &tier),
+                    )
+                    .await
+                    .map_err(unavailable)?;
+                    if !(200..300).contains(&status) {
+                        return Err(CredentialError::Unavailable);
+                    }
+                    if let Some(value) = cloud_code::parse_onboard(&v) {
+                        project = Some(value.to_owned());
+                        break;
+                    }
+                }
+                project.ok_or(CredentialError::Unavailable)?
+            }
+        };
+        self.project.replace(Some((token.into(), project.clone())));
+        Ok(project)
+    }
+
+    async fn resolve_entry(&self, id: &str, rejected: Option<&str>) -> Result<Resolved> {
+        let entry = self.entry(id);
+        let def = entry.definition();
+        if def.preset_or_custom().auth == AuthKind::Local {
+            return Ok(Resolved::default());
+        }
+        let mut resolved = if let Some(argv) = entry.api_key_command.as_deref() {
+            Resolved {
+                credential: Some(self.command_key(id, argv, rejected).await?),
+                ..Resolved::default()
+            }
+        } else if let Some(key) = entry.api_key.as_deref().and_then(clean) {
+            Resolved {
+                credential: Some(key.into()),
+                ..Resolved::default()
+            }
+        } else if custom_loopback(&entry)
+            && def.style.unwrap_or(def.preset_or_custom().style) != ApiStyle::CloudCode
+        {
+            // A custom API on a loopback address can run without a key. The
+            // caller must give an explicit URL; never borrow a preset credential.
+            return Ok(Resolved::default());
+        } else if !trust_builtin(&entry) {
+            return Err(CredentialError::Missing);
+        } else if let Some(a) = adapter(id) {
+            if a == OAuth::Copilot {
+                return self.copilot(rejected).await;
+            }
+            let t = self.oauth(id, a, rejected).await?;
+            Resolved {
+                credential: Some(t.access_token),
+                account: t.account,
+                ..Resolved::default()
+            }
+        } else {
+            let saved = if let Some(book) = auth::key_book(id) {
+                self.read_at(book.file)?.and_then(|bytes| book.read(&bytes))
+            } else {
+                None
+            };
+            Resolved {
+                credential: Some(
+                    saved
+                        .or_else(|| env_key(id))
+                        .ok_or(CredentialError::Missing)?,
+                ),
+                ..Resolved::default()
+            }
+        };
+        if def.style.unwrap_or(def.preset_or_custom().style) == ApiStyle::CloudCode {
+            resolved.cloud_project = Some(self.cloud_project(&entry, &resolved).await?);
+        }
+        Ok(resolved)
+    }
+}
+impl Credentials for NativeCredentials {
+    fn resolve<'a>(
+        &'a self,
+        id: &'a str,
+        rejected: Option<&'a str>,
+    ) -> LocalFuture<'a, Result<Resolved>> {
+        Box::pin(self.resolve_entry(id, rejected))
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests;

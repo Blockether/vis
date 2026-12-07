@@ -1,0 +1,691 @@
+use crate::{env_path, nonce};
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    fs::{self, File, OpenOptions},
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use vis_inference_catalog::Digest;
+
+pub(crate) const PARAKEET: &str = "parakeet-tdt-0.6b-v3-int8";
+pub(crate) const POCKET: &str = "pocket-tts-int8";
+pub(crate) const CLIPS: &str = "pocket-voice-clips";
+
+#[derive(Debug)]
+pub(crate) struct Assets {
+    root: PathBuf,
+    manifest: Vec<Value>,
+    downloads: Mutex<HashMap<String, Value>>,
+}
+
+impl Assets {
+    pub(crate) fn new(home: &Path) -> Self {
+        Self {
+            root: env_path("VIS_SPEECH_MODELS_DIR").unwrap_or_else(|| home.join("models")),
+            manifest: vis_inference_catalog::speech(),
+            downloads: Mutex::default(),
+        }
+    }
+
+    pub(crate) fn all(&self) -> &[Value] {
+        &self.manifest
+    }
+
+    pub(crate) fn entry(&self, id: &str) -> &Value {
+        self.all()
+            .iter()
+            .find(|row| row["id"] == id)
+            .expect("known asset")
+    }
+
+    pub(crate) fn dir(&self, asset: &Value) -> PathBuf {
+        if asset["id"] == PARAKEET
+            && let Some(path) = env_path("VIS_PARAKEET_MODEL_DIR")
+        {
+            return path;
+        }
+        self.root.join(field(asset, "install-dir"))
+    }
+
+    pub(crate) fn spoken_sample(&self, engine: &str, file: &str) -> PathBuf {
+        self.root
+            .join(format!("{engine}-samples-spoken"))
+            .join(file)
+    }
+
+    pub(crate) fn required(
+        &self,
+        engine: &str,
+        voice: Option<&str>,
+    ) -> Result<Vec<&Value>, String> {
+        let assets = match engine {
+            "parakeet-local" => vec![self.entry(PARAKEET)],
+            crate::asr::ENGINE => vec![self.entry(crate::asr::ASSET)],
+            "pocket-tts-local" => vec![self.entry(POCKET), self.entry(CLIPS)],
+            crate::vibe_tts::ENGINE => vec![crate::vibe_tts::asset(self, voice)?],
+            "piper-local" => {
+                let voice = voice.unwrap_or("kristin").trim();
+                let row = self
+                    .all()
+                    .iter()
+                    .find(|row| row["engine"] == "piper" && row["voice"]["id"] == voice)
+                    .ok_or_else(|| format!("Unknown Piper voice: {voice}"))?;
+                vec![row]
+            }
+            _ => return Err("The model engine is not available".into()),
+        };
+        Ok(assets)
+    }
+
+    pub(crate) fn installed(&self, asset: &Value) -> bool {
+        complete(asset, &self.dir(asset))
+    }
+
+    pub(crate) fn state(&self, needed: &[&Value], native_ready: bool) -> Value {
+        let jobs = self.downloads.lock().expect("model download lock");
+        let count = needed.len() + usize::from(native_ready);
+        let mut ready = usize::from(native_ready);
+        let mut progress = if native_ready { 100 } else { 0 };
+        let mut phase = None;
+        for asset in needed {
+            if self.installed(asset) {
+                ready += 1;
+                progress += 100;
+            } else if let Some(row) = jobs.get(field(asset, "id")) {
+                if row["status"] == "failed" {
+                    return row.clone();
+                }
+                progress += row["progress"].as_u64().unwrap_or_default();
+                phase = phase.or(row["phase"].as_str());
+            }
+        }
+        if ready == count {
+            json!({"status":"ready"})
+        } else if let Some(phase) = phase {
+            json!({"status":"downloading", "phase":phase, "progress": progress / count as u64})
+        } else {
+            json!({"status":"absent"})
+        }
+    }
+
+    pub(crate) fn start(self: &Arc<Self>, asset: &Value) {
+        let id = field(asset, "id").to_owned();
+        let mut jobs = self.downloads.lock().expect("model download lock");
+        if self.installed(asset)
+            || jobs
+                .get(&id)
+                .is_some_and(|job| job["status"] == "downloading")
+        {
+            return;
+        }
+        jobs.insert(id.clone(), transfer("downloading", 0));
+        drop(jobs);
+        let assets = self.clone();
+        let asset = asset.clone();
+        tokio::task::spawn_blocking(move || {
+            let result = install(&asset, &assets.dir(&asset), |phase, progress| {
+                assets
+                    .downloads
+                    .lock()
+                    .expect("model download lock")
+                    .insert(id.clone(), transfer(phase, progress));
+            });
+            let mut jobs = assets.downloads.lock().expect("model download lock");
+            if result.is_ok() {
+                jobs.remove(&id);
+            } else {
+                jobs.insert(id.clone(), json!({"status":"failed", "error":format!("Could not install {id} from any source")}));
+            }
+        });
+    }
+}
+
+pub(crate) fn field<'a>(value: &'a Value, key: &str) -> &'a str {
+    value[key].as_str().expect("pinned manifest string")
+}
+
+fn rows<'a>(value: &'a Value, key: &str) -> &'a Vec<Value> {
+    value[key].as_array().expect("pinned manifest array")
+}
+
+pub(crate) fn complete(asset: &Value, dir: &Path) -> bool {
+    rows(asset, "requires")
+        .iter()
+        .all(|file| dir.join(file.as_str().expect("pinned path")).is_file())
+}
+
+fn transfer(phase: &str, progress: u64) -> Value {
+    json!({"status":"downloading", "phase":phase, "progress": progress})
+}
+
+pub(crate) struct Scratch(pub(crate) PathBuf);
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+pub(crate) fn install(
+    asset: &Value,
+    destination: &Path,
+    mut report: impl FnMut(&str, u64),
+) -> io::Result<()> {
+    let parent = destination
+        .parent()
+        .ok_or_else(|| io::Error::other("Invalid model directory"))?;
+    fs::create_dir_all(parent)?;
+    let partials = parent.join(".vis-downloads").join(field(asset, "id"));
+    fs::create_dir_all(&partials)?;
+    // Keep the lock file so two gateways always lock the same file.
+    let lock = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(partials.join("lock"))?;
+    lock.lock()?;
+    if complete(asset, destination) {
+        return Ok(());
+    }
+    let scratch = Scratch(parent.join(format!(".vis-model-{}", nonce()?)));
+    fs::create_dir(&scratch.0)?;
+    let files = scratch.0.join("files");
+    let token = ["HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"]
+        .into_iter()
+        .filter_map(|name| std::env::var(name).ok())
+        .find(|token| bearer_token(token));
+    let candidates = rows(asset, "sources");
+    let gated = |source: &&Value| source["is-token-required"] == true;
+    for source in candidates
+        .iter()
+        .filter(gated)
+        .filter(|_| token.is_some())
+        .chain(candidates.iter().filter(|source| !gated(source)))
+    {
+        let http = Transfer {
+            token: token.as_deref().filter(|_| gated(&source)),
+            #[cfg(test)]
+            loopback: false,
+        };
+        let _ = fs::remove_dir_all(&files);
+        fs::create_dir(&files)?;
+        let result = if source["kind"] == "archive" {
+            cached(source, &partials, http, |bytes| {
+                report("downloading", percent(bytes, source) * 9 / 10)
+            })
+            .and_then(|archive| {
+                // The pinned digest above authenticates every archive member.
+                extract(&archive, &files, |progress| report("extracting", progress))
+            })
+        } else {
+            let items = rows(source, "files");
+            let total = items
+                .iter()
+                .map(|r| r["bytes"].as_u64().unwrap_or(0))
+                .sum::<u64>()
+                .max(1);
+            let mut done = 0u64;
+            items.iter().try_for_each(|file| {
+                let part = cached(file, &partials, http, |bytes| {
+                    let weight = file["bytes"].as_u64().unwrap_or_default();
+                    report(
+                        "downloading",
+                        (100 * done + weight * percent(bytes, file)) * 99 / (100 * total),
+                    );
+                })?;
+                let output = files.join(field(file, "path"));
+                fs::create_dir_all(output.parent().expect("model file has a parent"))?;
+                if fs::hard_link(&part, &output).is_err() {
+                    fs::copy(part, output)?;
+                }
+                done += file["bytes"].as_u64().unwrap_or(0);
+                Ok::<_, io::Error>(())
+            })
+        };
+        let nested = files.join(field(asset, "install-dir"));
+        let content = if nested.is_dir() {
+            nested
+        } else {
+            files.clone()
+        };
+        if result.is_ok() && complete(asset, &content) {
+            report("extracting", 99);
+            if !complete(asset, destination) && destination.exists() {
+                fs::remove_dir_all(destination)?;
+            }
+            if !complete(asset, destination) {
+                fs::rename(content, destination)?;
+            }
+            if let Ok(files) = fs::read_dir(&partials) {
+                for file in files.flatten() {
+                    let path = file.path();
+                    if path.extension().is_some_and(|ext| ext == "part") {
+                        let _ = fs::remove_file(path);
+                    }
+                }
+            }
+            return Ok(());
+        }
+    }
+    Err(io::Error::other(
+        "No verified source produced all model files",
+    ))
+}
+
+fn extract(path: &Path, destination: &Path, mut report: impl FnMut(u64)) -> io::Result<()> {
+    let mut source = File::open(path)?;
+    let total = source.metadata()?.len().max(1);
+    let mut tar = Command::new("tar")
+        .args(["-xjf", "-", "-C"])
+        .arg(destination)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let mut input = tar.stdin.take().expect("piped archive input");
+    let result = (|| {
+        let mut bytes = vec![0; 256 * 1024];
+        let mut sent = 0u64;
+        let mut last = 89;
+        loop {
+            let n = source.read(&mut bytes)?;
+            if n == 0 {
+                return Ok(());
+            }
+            input.write_all(&bytes[..n])?;
+            sent += n as u64;
+            let progress = 90 + ((100 * sent / total).min(99) * 9 / 100);
+            if progress > last {
+                report(progress);
+                last = progress;
+            }
+        }
+    })();
+    drop(input);
+    let status = tar.wait()?;
+    if status.success() {
+        result
+    } else {
+        Err(io::Error::other("Cannot extract model archive"))
+    }
+}
+
+fn percent(bytes: u64, source: &Value) -> u64 {
+    (100 * bytes / source["bytes"].as_u64().unwrap_or(1).max(1)).min(99)
+}
+
+fn bearer_token(token: &str) -> bool {
+    !token.is_empty()
+        && token.len() <= 4096
+        && token
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}
+
+#[derive(Clone, Copy, Default)]
+struct Transfer<'a> {
+    token: Option<&'a str>,
+    #[cfg(test)]
+    loopback: bool,
+}
+
+impl Transfer<'_> {
+    fn protocols(self) -> &'static str {
+        #[cfg(test)]
+        if self.loopback {
+            return "=http";
+        }
+        "=https"
+    }
+
+    fn accepts_token(self, url: &str) -> bool {
+        #[cfg(test)]
+        if self.loopback {
+            return url.starts_with("http://127.0.0.1:");
+        }
+        url.starts_with("https://huggingface.co/")
+    }
+}
+
+fn cached(
+    source: &Value,
+    directory: &Path,
+    http: Transfer<'_>,
+    mut progress: impl FnMut(u64),
+) -> io::Result<PathBuf> {
+    let expected = field(source, "sha256");
+    let path = directory.join(format!("{expected}.part"));
+    let total = source["bytes"].as_u64().filter(|n| *n > 0);
+    let partial = fs::symlink_metadata(&path)
+        .ok()
+        .filter(|metadata| metadata.is_file());
+    let resume = partial.as_ref().is_some_and(|metadata| {
+        let len = metadata.len();
+        len > 0 && total.is_some_and(|size| len < size)
+    });
+    if !resume && partial.is_some() && checksum(&path)? == expected {
+        progress(fs::metadata(&path)?.len());
+        return Ok(path);
+    }
+    let status = transfer_file(source, &path, resume, http, &mut progress)?;
+    // Servers that do not accept ranges must restart the transfer.
+    let status = if resume && matches!(status.code(), Some(22 | 33 | 36)) {
+        transfer_file(source, &path, false, http, &mut progress)?
+    } else {
+        status
+    };
+    verify_transfer(source, &path, status.success())?;
+    progress(fs::metadata(&path)?.len());
+    Ok(path)
+}
+
+pub(crate) fn download(
+    source: &Value,
+    dest: &Path,
+    mut progress: impl FnMut(u64),
+) -> io::Result<()> {
+    let success = transfer_file(source, dest, false, Transfer::default(), &mut progress)?.success();
+    verify_transfer(source, dest, success)
+}
+
+fn transfer_file(
+    source: &Value,
+    dest: &Path,
+    resume: bool,
+    http: Transfer<'_>,
+    progress: &mut impl FnMut(u64),
+) -> io::Result<std::process::ExitStatus> {
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    if !resume {
+        match fs::remove_file(dest) {
+            Ok(()) => (),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => (),
+            Err(err) => return Err(err),
+        }
+    }
+    let url = field(source, "url");
+    if http
+        .token
+        .is_some_and(|token| !bearer_token(token) || !http.accepts_token(url))
+    {
+        return Err(io::Error::other("Invalid host or token for gated download"));
+    }
+    let mut command = Command::new("curl");
+    command.args([
+        "-q",
+        "--fail",
+        "--silent",
+        "--location",
+        "--max-redirs",
+        "5",
+        "--proto",
+        http.protocols(),
+        "--proto-redir",
+        http.protocols(),
+        "--connect-timeout",
+        "15",
+        "--max-time",
+        "1800",
+    ]);
+    if resume {
+        command.args(["--continue-at", "-"]);
+    }
+    if http.token.is_some() {
+        // Curl drops Authorization across origins unless --location-trusted is set.
+        // Send the header on stdin, not on the command line or in an error.
+        command.args(["--config", "-"]).stdin(Stdio::piped());
+    } else {
+        command.stdin(Stdio::null());
+    }
+    #[cfg(test)]
+    if http.loopback {
+        command.args(["--noproxy", "*"]);
+    }
+    let mut curl = command
+        .arg("--output")
+        .arg(dest)
+        .arg("--")
+        .arg(url)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    if let Some(token) = http.token {
+        let mut input = curl.stdin.take().expect("piped curl config");
+        if let Err(error) = writeln!(input, "header = \"Authorization: Bearer {token}\"") {
+            let _ = curl.kill();
+            let _ = curl.wait();
+            return Err(error);
+        }
+    }
+    loop {
+        match curl.try_wait() {
+            Ok(Some(status)) => return Ok(status),
+            Ok(None) => {
+                if let Ok(metadata) = fs::metadata(dest) {
+                    progress(metadata.len());
+                }
+                std::thread::sleep(Duration::from_millis(250));
+            }
+            Err(err) => {
+                let _ = curl.kill();
+                let _ = curl.wait();
+                return Err(err);
+            }
+        }
+    }
+}
+
+fn verify_transfer(source: &Value, dest: &Path, success: bool) -> io::Result<()> {
+    if !success {
+        return Err(io::Error::other("Model download failed"));
+    }
+    if checksum(dest)? == field(source, "sha256") {
+        Ok(())
+    } else {
+        fs::remove_file(dest)?;
+        Err(io::Error::other("Model download checksum does not match"))
+    }
+}
+
+pub(crate) fn checksum(dest: &Path) -> io::Result<String> {
+    Ok(model_digest(dest)?.sha256())
+}
+
+pub(crate) fn model_digest(dest: &Path) -> io::Result<Digest> {
+    let mut file = File::open(dest)?;
+    let mut digest = Digest::default();
+    let mut buffer = [0; 32 * 1024];
+    loop {
+        let n = file.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        digest.update(&buffer[..n]);
+    }
+    Ok(digest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cached_model_checks_the_digest_and_removes_bad_bytes() {
+        let scratch = Scratch(std::env::temp_dir().join(format!("vis-asset-{}", nonce().unwrap())));
+        fs::create_dir(&scratch.0).unwrap();
+        let expected = "9182cdb55fcda67e1b5b4cf5950eddd82cccddb0963a2f202ad80184fb4723f76";
+        let part = scratch.0.join(format!("{expected}.part"));
+        let bytes = b"model";
+        fs::write(&part, bytes).unwrap();
+        let expected = checksum(&part).unwrap();
+        let cached_path = scratch.0.join(format!("{expected}.part"));
+        fs::rename(&part, &cached_path).unwrap();
+        let asset =
+            json!({"url": "https://invalid.invalid", "sha256": expected, "bytes": bytes.len()});
+        assert_eq!(
+            cached(&asset, &scratch.0, Transfer::default(), |n| assert_eq!(
+                n,
+                5
+            ))
+            .unwrap(),
+            cached_path
+        );
+        fs::write(&cached_path, b"other").unwrap();
+        assert!(verify_transfer(&asset, &cached_path, true).is_err());
+        assert!(!cached_path.exists());
+        fs::write(&cached_path, b"mo").unwrap();
+        assert!(verify_transfer(&asset, &cached_path, false).is_err());
+        assert!(cached_path.exists());
+    }
+
+    fn mock_http(replies: Vec<String>) -> (u16, std::thread::JoinHandle<Vec<String>>) {
+        use std::{io::BufRead, net::TcpListener, time::Instant};
+        let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = server.local_addr().unwrap().port();
+        server.set_nonblocking(true).unwrap();
+        let worker = std::thread::spawn(move || {
+            let mut requests = Vec::new();
+            for reply in replies {
+                let until = Instant::now() + Duration::from_secs(8);
+                let mut stream = loop {
+                    match server.accept() {
+                        Ok((stream, _)) => break stream,
+                        Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                            assert!(Instant::now() < until, "no download request");
+                            std::thread::sleep(Duration::from_millis(10));
+                        }
+                        Err(error) => panic!("mock HTTP accept: {error}"),
+                    }
+                };
+                // BSD accept keeps the listener's non-blocking flag.
+                stream.set_nonblocking(false).unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                let mut reader = io::BufReader::new(&stream);
+                let mut request = String::new();
+                loop {
+                    let mut line = String::new();
+                    assert!(reader.read_line(&mut line).unwrap() > 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                    request.push_str(&line.to_ascii_lowercase());
+                }
+                requests.push(request);
+                stream.write_all(reply.as_bytes()).unwrap();
+            }
+            requests
+        });
+        (port, worker)
+    }
+
+    fn fixture_source(port: u16) -> Value {
+        json!({"url":format!("http://127.0.0.1:{port}/model"), "bytes":5,
+            "sha256":"9372c470eeadd5ecd9c3c74c2b3cb633f8e2f2fad799250a0f70d652b6b825e4"})
+    }
+
+    #[test]
+    fn range_retry_resumes_and_drops_authorization_on_redirect() {
+        let scratch = Scratch(std::env::temp_dir().join(format!("vis-asset-{}", nonce().unwrap())));
+        fs::create_dir(&scratch.0).unwrap();
+        let (cdn, cdn_worker) = mock_http(vec![
+            "HTTP/1.1 206 Partial Content\r\nContent-Length: 3\r\nContent-Range: bytes 2-4/5\r\nConnection: close\r\n\r\ndel".into(),
+        ]);
+        let (origin, origin_worker) = mock_http(vec![
+            "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nmo".into(),
+            format!(
+                "HTTP/1.1 302 Found\r\nLocation: http://localhost:{cdn}/asset\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            ),
+        ]);
+        let source = fixture_source(origin);
+        let http = Transfer {
+            token: Some("fixture"),
+            loopback: true,
+        };
+        assert!(cached(&source, &scratch.0, http, |_| {}).is_err());
+        let found = cached(&source, &scratch.0, http, |_| {}).unwrap();
+        assert_eq!(fs::read(found).unwrap(), b"model");
+        let requests = origin_worker.join().unwrap();
+        assert!(
+            requests
+                .iter()
+                .all(|row| row.contains("authorization: bearer fixture\r\n"))
+        );
+        assert!(requests[1].contains("range: bytes=2-\r\n"));
+        let request = &cdn_worker.join().unwrap()[0];
+        assert!(!request.contains("authorization:"));
+        assert!(request.contains("range: bytes=2-\r\n"));
+    }
+
+    #[test]
+    fn range_retry_starts_over_if_server_ignores_range() {
+        let scratch = Scratch(std::env::temp_dir().join(format!("vis-asset-{}", nonce().unwrap())));
+        fs::create_dir(&scratch.0).unwrap();
+        let (port, worker) = mock_http(vec![
+            "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nmo".into(),
+            "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nmodel".into(),
+            "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nmodel".into(),
+        ]);
+        let source = fixture_source(port);
+        let http = Transfer {
+            token: None,
+            loopback: true,
+        };
+        assert!(cached(&source, &scratch.0, http, |_| {}).is_err());
+        let found = cached(&source, &scratch.0, http, |_| {}).unwrap();
+        assert_eq!(fs::read(found).unwrap(), b"model");
+        let requests = worker.join().unwrap();
+        assert!(requests[1].contains("range: bytes=2-\r\n"));
+        assert!(!requests[2].contains("range:"));
+    }
+
+    #[test]
+    fn native_tts_download_progress_counts_the_ready_runtime() {
+        let asset = json!({"id":"asset", "install-dir":"asset", "requires":["model.onnx"]});
+        let store = Assets {
+            root: std::env::temp_dir().join(format!("vis-asset-{}", nonce().unwrap())),
+            manifest: Vec::new(),
+            downloads: Mutex::default(),
+        };
+        assert_eq!(store.state(&[&asset], true), json!({"status":"absent"}));
+        store
+            .downloads
+            .lock()
+            .unwrap()
+            .insert("asset".into(), transfer("downloading", 38));
+        assert_eq!(store.state(&[&asset], true), transfer("downloading", 69));
+        assert_eq!(store.state(&[&asset], false), transfer("downloading", 38));
+    }
+
+    #[test]
+    fn extraction_reports_an_ordered_progress_range() {
+        let scratch = Scratch(std::env::temp_dir().join(format!("vis-asset-{}", nonce().unwrap())));
+        fs::create_dir(&scratch.0).unwrap();
+        let output = scratch.0.join("result");
+        fs::create_dir(&output).unwrap();
+        fs::write(scratch.0.join("model"), b"fixture").unwrap();
+        let archive = scratch.0.join("model.tar.bz2");
+        assert!(
+            Command::new("tar")
+                .args(["-cjf"])
+                .arg(&archive)
+                .arg("-C")
+                .arg(&scratch.0)
+                .arg("model")
+                .status()
+                .unwrap()
+                .success()
+        );
+        let mut progress = Vec::new();
+        extract(&archive, &output, |n| progress.push(n)).unwrap();
+        assert_eq!(progress, [98]);
+        assert!(progress.windows(2).all(|pair| pair[0] < pair[1]));
+        assert_eq!(fs::read(output.join("model")).unwrap(), b"fixture");
+    }
+}

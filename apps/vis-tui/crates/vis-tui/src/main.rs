@@ -1,0 +1,477 @@
+use anyhow::Result;
+use crossterm::event::{Event, KeyCode, KeyModifiers};
+use std::{
+    io::{self, Write},
+    process::ExitCode,
+    time::Duration,
+};
+use tokio::{
+    sync::{mpsc, oneshot},
+    time::{sleep, timeout},
+};
+use vis_tui::{
+    cli::{self, Command, Options},
+    clock::{self, now_ms as clock_ms},
+    composer::{
+        clipboard::{self, Multiplexer},
+        keymap::Action as PromptAction,
+    },
+    diagnostic, network,
+    shell::{
+        self, Effect as ShellEffect, ShellMsg, ShellState,
+        layout::Slot,
+        runtime::{Input as FeatureInput, Runtime},
+    },
+    state::{App, Message},
+    terminal,
+    transcript::TranscriptMsg,
+    view, voice,
+};
+use vis_tui_theme::{
+    AUTO_ID, Theme,
+    system::{self, Report},
+};
+use vis_tui_wire::{Target, target::vis_home};
+
+fn main() -> ExitCode {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let command = match cli::parse(args.iter().map(|arg| arg.to_string_lossy().into_owned())) {
+        Ok(command) => command,
+        Err(error) => {
+            println!("{error}");
+            return ExitCode::from(2);
+        }
+    };
+    match command {
+        Command::Help => {
+            let _ = io::stdout().write_all(cli::HELP.as_bytes());
+        }
+        Command::Version => println!("{}", cli::version()),
+        Command::CheckAudio => voice::check(),
+        Command::Run(opts) => {
+            let target = match Target::from_env(opts.gateway.as_deref(), opts.token.as_deref()) {
+                Ok(target) => target,
+                Err(error) => {
+                    println!("vis-agent: {error}");
+                    return ExitCode::from(2);
+                }
+            };
+            if target.wants_managed_launcher() {
+                let env_token = std::env::var("VIS_GATEWAY_TOKEN").ok();
+                match launch_managed(&args, opts.token.as_deref().or(env_token.as_deref())) {
+                    Ok(code) => return ExitCode::from(code),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    Err(error) => {
+                        println!("vis-agent: {error}");
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
+            let result = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .map_err(anyhow::Error::from)
+                .and_then(|runtime| runtime.block_on(run(*opts, target)));
+            match result {
+                Ok(code) => return ExitCode::from(code),
+                Err(error) => {
+                    println!("vis-agent: fatal error - {error}");
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+fn launch_managed(args: &[std::ffi::OsString], token: Option<&str>) -> io::Result<u8> {
+    let exe = std::env::current_exe()?;
+    let mut launcher = vis_tui_wire::target::managed_launch(&exe, args, token);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        Err(launcher.exec())
+    }
+    #[cfg(not(unix))]
+    {
+        Ok(launcher
+            .status()?
+            .code()
+            .and_then(|code| u8::try_from(code).ok())
+            .unwrap_or(1))
+    }
+}
+
+fn theme_preference() -> String {
+    let raw = std::fs::read_to_string(vis_home().join("tui/config.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+    raw.as_ref()
+        .and_then(|prefs| prefs["theme_name"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(AUTO_ID)
+        .into()
+}
+
+async fn run(opts: Options, target: Target) -> Result<u8> {
+    let log = diagnostic::Log::open(opts.debug);
+    log.note("Start terminal client");
+    // Install signal handlers before taking ownership of the terminal.
+    let mut signals = Signals::new()?;
+    let (surface, mut tty) = terminal::Surface::enter()?;
+    let mut app = App::new(Some(theme_preference()));
+    let auto = Theme::follows_system(app.theme_id.as_deref());
+    let mut input = terminal::Input::new()?;
+    let mut report = terminal::probe_theme(&mut tty, &mut input).await?;
+    let mut background_polled = matches!(report, Some(Report::Background(_)));
+    if let Some(report) = report {
+        app.update(Message::Scheme(report.scheme()));
+    }
+    terminal::set_report_mode(&mut tty, auto)?;
+    terminal::set_theme(&mut tty, app.theme(), auto, background_polled)?;
+    let mut host = ShellState::default();
+    let mut runtime = Runtime::default();
+    let mut painted_ms = clock_ms();
+    paint(&mut tty, &app, &mut host, &mut runtime, painted_ms)?;
+    clock::painted(painted_ms)?;
+
+    let (message_out, mut messages) = mpsc::channel(32);
+    let (requests, requests_in) = mpsc::channel(16);
+    let (reply_out, mut feature_replies) = mpsc::channel(16);
+    let auto_create = opts.session_id.is_none();
+    let (stop, shutdown) = oneshot::channel();
+    let worker = tokio::spawn(network::run(
+        target,
+        opts.session_id,
+        opts.continue_recent,
+        message_out.clone(),
+        requests_in,
+        shutdown,
+    ));
+    let detector = if auto && report.is_none() {
+        Some(tokio::spawn(async move {
+            loop {
+                if let Some(scheme) = system::detect(|key| std::env::var(key).ok()).await
+                    && message_out.send(Message::Scheme(scheme)).await.is_err()
+                {
+                    break;
+                }
+                sleep(Duration::from_secs(3)).await;
+            }
+        }))
+    } else {
+        None
+    };
+    let mut theme_poll = tokio::time::interval(Duration::from_secs(3));
+    theme_poll.tick().await;
+    let mut animation = tokio::time::interval(Duration::from_millis(32));
+    let mut live_animation = tokio::time::interval(Duration::from_millis(80));
+    let mut team_animation = tokio::time::interval(Duration::from_secs(1));
+    live_animation.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    team_animation.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let result: Result<u8> = async {
+        loop {
+            let mut action = None;
+            let mut features = Vec::new();
+            let mut inputs = Vec::new();
+            let mut repaint = false;
+            let mut sync_theme = false;
+            let sid = app.active_session().map(|session| session.id.as_str());
+            let scrolling = sid.and_then(|id| runtime.transcript.get(id)).is_some_and(|state| state.scroll.animating(state.bottom()));
+            let (live_moves, team_moves) = sid.map_or((false, false), |id| {
+                runtime.visible_motion(id, clock::wall_ms())
+            });
+            let message = tokio::select! {
+                _ = live_animation.tick(), if live_moves && !clock::test_enabled() => {
+                    repaint = true;
+                    None
+                }
+                _ = team_animation.tick(), if team_moves && !clock::test_enabled() => {
+                    repaint = true;
+                    None
+                }
+                _ = animation.tick(), if scrolling || clock::test_enabled() => {
+                    repaint = clock::test_enabled() && clock_ms() != painted_ms;
+                    if scrolling && let Some(sid) = sid {
+                        runtime.apply_transcript(sid, TranscriptMsg::Tick);
+                        repaint = true;
+                    }
+                    None
+                }
+                signal = signals.recv() => break Ok(signal),
+                _ = theme_poll.tick(), if auto && !matches!(report, Some(Report::Dsr(_))) => {
+                    terminal::query_background(&mut tty)?;
+                    None
+                },
+                Some(reply) = feature_replies.recv() => {
+                    let change = runtime.feature_reply(&app, reply);
+                    if let Some(text) = change.copy { copy_to_terminal(tty.backend_mut(), &text)?; }
+                    inputs.extend(change.messages);
+                    features.extend(change.requests);
+                    if let Some(id) = change.open { action = Some(network::Request::Open(id)); }
+                    repaint |= change.repaint;
+                    None
+                }
+                message = messages.recv(), if !messages.is_closed() => match message {
+                    Some(Message::Scheme(_)) if report.is_some() => None,
+                    Some(Message::Tick(now)) => {
+                        features.extend(runtime.poll_task_log(false));
+                        let change = runtime.fleet_sidebar_tick(&app, now);
+                        features.extend(change.requests);
+                        repaint |= change.repaint;
+                        Some(Message::Tick(now))
+                    }
+                    Some(Message::FleetGap) => {
+                        let change = runtime.fleet_gap();
+                        features.extend(change.requests);
+                        repaint |= change.repaint;
+                        None
+                    }
+                    Some(Message::SettingsChanged) => {
+                        if runtime.settings.is_open() {
+                            let change = runtime.settings_input(vis_tui::settings::SettingsMsg::Reload);
+                            features.extend(change.requests);
+                            repaint |= change.repaint;
+                        }
+                        None
+                    }
+                    Some(Message::Sessions(ref sessions)) if auto_create && sessions.is_empty() && !runtime.attempted_startup => {
+                        runtime.attempted_startup = true;
+                        features.push(network::Feature::CreateSession);
+                        message
+                    }
+                    message => message,
+                },
+                event = input.next() => match event? {
+                    None => break Ok(0),
+                    Some(terminal::InputEvent::Scheme(new)) => {
+                        if auto && (!matches!(report, Some(Report::Dsr(_))) || matches!(new, Report::Dsr(_))) {
+                            let new_polled = matches!(new, Report::Background(_));
+                            sync_theme = background_polled != new_polled;
+                            background_polled = new_polled;
+                            report = Some(new);
+                            Some(Message::Scheme(new.scheme()))
+                        } else { None }
+                    }
+                    Some(terminal::InputEvent::Terminal(event)) => if let Some(picks) = voice::recording_input(
+                        &mut runtime.dialogs,
+                        host.frame.dialog,
+                        &event,
+                        || runtime.prompt.editor.keymap().chord("play-recording").unwrap_or_default(),
+                    ) {
+                        inputs.extend(picks.into_iter().map(Message::Voice));
+                        repaint = true;
+                        None
+                    } else if let Some(change) = runtime.background_event(&event) {
+                        features.extend(change.requests);
+                        inputs.extend(change.messages);
+                        if let Some(id) = change.open { action = Some(network::Request::Open(id)); }
+                        repaint |= change.repaint;
+                        None
+                    } else {
+                        let effects = shell::update(&mut host, ShellMsg::Input(event));
+                        let mut message = None;
+                        for effect in effects {
+                            match effect {
+                                ShellEffect::Resize => message = Some(Message::Resize),
+                                ShellEffect::Repaint => repaint = true,
+                                effect => {
+                                    let mut change = match effect {
+                                        ShellEffect::Activate(hit) => runtime.click(&app, hit, clock_ms()),
+                                        ShellEffect::Input(Slot::Overlay, event) => runtime.overlay_input(event),
+                                        ShellEffect::Input(slot, event) => {
+                                            if let Some(change) = sid.and_then(|sid| runtime.live_event(sid, slot, &event)) {
+                                                change
+                                            } else if slot == Slot::Sidebar {
+                                                use vis_tui::navigator::NavigatorMsg;
+                                                let area = host.frame.layout.area(slot);
+                                                runtime.navigator.focused = host.focus == shell::Focus::Sidebar;
+                                                match event {
+                                                    Event::Key(key) => runtime.navigator_input(NavigatorMsg::Key(key, area.height)),
+                                                    Event::Mouse(mouse) => runtime.navigator_input(NavigatorMsg::Pointer(mouse, area)),
+                                                    Event::Paste(text) => runtime.navigator_input(NavigatorMsg::Paste(text, area.height)),
+                                                    _ => FeatureInput::default(),
+                                                }
+                                            } else if let Some(change) = sid.and_then(|sid| runtime.find_input(sid, &event)) {
+                                                change
+                                            } else if let (Slot::Transcript, Event::Mouse(mouse), Some(sid)) = (slot, &event, sid) {
+                                                runtime.transcript_mouse(sid, host.frame.layout.area(slot), *mouse)
+                                            } else if slot == Slot::Composer
+                                                && ((!host.session_picker && runtime.prompt.accepts(&event)) || runtime.prompt.editor.prefix_group().is_some())
+                                                && matches!(event, Event::Key(_) | Event::Paste(_))
+                                            {
+                                                let result = runtime.prompt.input(event, clock_ms());
+                                                if result.quit { return Ok(0); }
+                                                let agent = result.agent_row.map_or_else(FeatureInput::default, |row| runtime.open_agent(&app, row));
+                                                FeatureInput {
+                                                    messages: result.messages,
+                                                    command: result.action.and_then(|verb| match verb { PromptAction::Verb(verb) => Some(verb), _ => None }),
+                                                    repaint: true,
+                                                    ..agent
+                                                }
+                                            } else {
+                                                if let Event::Key(key) = event {
+                                                    match (key.code, key.modifiers) {
+                                                        (KeyCode::Char('q'), KeyModifiers::NONE) | (KeyCode::Char('c'), KeyModifiers::CONTROL) => return Ok(0),
+                                                        (KeyCode::Esc, _) if host.session_picker => { host.session_picker = false; repaint = true; },
+                                                        (KeyCode::Esc, _) => return Ok(0),
+                                                        (KeyCode::Up, _) => message = Some(Message::Move(-1)),
+                                                        (KeyCode::Down, _) => message = Some(Message::Move(1)),
+                                                        (KeyCode::Enter, _) if app.opened.is_none() || host.session_picker => {
+                                                            if let Some(session) = app.selected_session() {
+                                                                action = Some(network::Request::Open(session.id.clone()));
+                                                                host.session_picker = false;
+                                                                repaint = true;
+                                                            }
+                                                        },
+                                                        (KeyCode::Char('r'), KeyModifiers::NONE) => action = Some(network::Request::Refresh),
+                                                        _ => {},
+                                                    }
+                                                }
+                                                FeatureInput::default()
+                                            }
+                                        }
+                                        _ => unreachable!(),
+                                    };
+                                    if let Some(verb) = change.command.take() {
+                                        let binding = runtime.prompt.editor.keymap().chord(&verb).unwrap_or_default();
+                                        if let Some(message) = app.voice_action(&verb, &binding) {
+                                            inputs.push(Message::Voice(message));
+                                        }
+                                        let outcome = runtime.command(&app, &mut host, &verb);
+                                        change.merge(outcome);
+                                    }
+                                    if let Some(id) = change.open { action = Some(network::Request::Open(id)); }
+                                    if let Some(text) = change.copy {
+                                        copy_to_terminal(tty.backend_mut(), &text)?;
+                                    }
+                                    features.extend(change.requests);
+                                    inputs.extend(change.messages);
+                                    repaint |= change.repaint;
+                                }
+                            }
+                        }
+                        message
+                    }
+                },
+            };
+            if let Some(action) = action { let _ = requests.try_send(action); }
+            for feature in features {
+                if requests.send(network::Request::Feature(feature, reply_out.clone())).await.is_err() { break; }
+            }
+            let old_theme = app.theme().name.as_str();
+            for message in inputs.into_iter().chain(message) {
+                let update = app.reduce(message);
+                repaint |= update.repaint;
+                for effect in update.effects {
+                    if requests.send(network::Request::Effect(effect)).await.is_err() { break; }
+                }
+                for effect in update.voice {
+                    if requests.send(network::Request::Voice(effect)).await.is_err() { break; }
+                }
+            }
+            repaint |= voice::sync_recording_modal(&mut runtime.dialogs, app.voice.picker());
+            // The state and the terminal must use the same sample for this frame.
+            let now = clock_ms();
+            for message in runtime.sync(&app, now) {
+                let update = app.reduce(message);
+                repaint |= update.repaint;
+                for effect in update.effects {
+                    if requests.send(network::Request::Effect(effect)).await.is_err() { break; }
+                }
+            }
+            if sync_theme || old_theme != app.theme().name {
+                terminal::set_theme(&mut tty, app.theme(), auto, background_polled)?;
+            }
+            if repaint {
+                log.note("Update visible state");
+                paint(&mut tty, &app, &mut host, &mut runtime, now)?;
+                if now != painted_ms {
+                    painted_ms = now;
+                    clock::painted(now)?;
+                }
+            }
+        }
+    }.await;
+    drop(input);
+    drop(tty);
+    drop(surface);
+    log.note("Restore terminal modes");
+    if let Some(detector) = detector {
+        detector.abort();
+    }
+    let _ = stop.send(());
+    let _ = timeout(Duration::from_secs(3), worker).await;
+    if matches!(result, Ok(0))
+        && let Some(session) = &app.opened
+    {
+        print!(
+            "\rResume with:\nvis-agent tui --session-id {}\n",
+            session.id
+        );
+    }
+    result
+}
+
+fn paint(
+    tty: &mut terminal::Tui,
+    app: &App,
+    host: &mut ShellState,
+    runtime: &mut Runtime,
+    now_ms: u64,
+) -> io::Result<()> {
+    let mut meta = None;
+    terminal::paint(tty, |frame| {
+        meta = Some(view::draw(frame, app, host, runtime, now_ms));
+    })?;
+    if let Some(meta) = meta {
+        shell::update(host, ShellMsg::Painted(meta));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+struct Signals(
+    tokio::signal::unix::Signal,
+    tokio::signal::unix::Signal,
+    tokio::signal::unix::Signal,
+);
+#[cfg(not(unix))]
+struct Signals;
+
+impl Signals {
+    #[cfg(unix)]
+    fn new() -> io::Result<Self> {
+        use tokio::signal::unix::{SignalKind, signal};
+        Ok(Self(
+            signal(SignalKind::interrupt())?,
+            signal(SignalKind::terminate())?,
+            signal(SignalKind::hangup())?,
+        ))
+    }
+    #[cfg(not(unix))]
+    fn new() -> io::Result<Self> {
+        Ok(Self)
+    }
+    #[cfg(unix)]
+    async fn recv(&mut self) -> u8 {
+        tokio::select! { _ = self.0.recv() => 130, _ = self.1.recv() => 143, _ = self.2.recv() => 129 }
+    }
+    #[cfg(not(unix))]
+    async fn recv(&mut self) -> u8 {
+        let _ = tokio::signal::ctrl_c().await;
+        130
+    }
+}
+
+fn copy_to_terminal(out: &mut impl Write, text: &str) -> io::Result<()> {
+    let mux = Multiplexer::detect(
+        std::env::var_os("TMUX").is_some(),
+        std::env::var_os("STY").is_some(),
+        std::env::var("TERM").ok().as_deref(),
+    );
+    out.write_all(clipboard::osc52(text, mux).as_bytes())?;
+    out.flush()
+}

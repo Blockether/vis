@@ -1,0 +1,546 @@
+//! Keep estimates separate from provider-reported input and output.
+
+use crate::{
+    cache::{Namespace, Reuse, Sample, Samples},
+    context::Budget,
+    driver::CallRequest,
+};
+use serde_json::{Map, Value, json};
+use std::collections::VecDeque;
+use vis_providers::{
+    canonical::{
+        CacheTtl, CanonicalRequest, Content, ExactInputCount, Message, Role, Route, Usage,
+    },
+    ports::TokenizerPort,
+    presets::prompt_cache_ttl,
+};
+
+const CACHE_WINDOW: usize = 8;
+const CACHE_FRESH_MS: u64 = 300_000;
+
+#[derive(Debug, Default)]
+pub struct CacheMeter(VecDeque<(Route, VecDeque<Reading>)>);
+
+#[derive(Debug)]
+struct Reading {
+    start: u64,
+    input: u64,
+    read: u64,
+}
+
+impl CacheMeter {
+    /// A snapshot of measured usage, not an estimate of what the next request can reuse.
+    pub fn record(&mut self, route: &Route, usage: &Usage, start: u64, now: u64) -> Value {
+        let fresh = |at| now.saturating_sub(at) <= CACHE_FRESH_MS;
+        self.0
+            .retain(|(_, samples)| samples.back().is_some_and(|s| fresh(s.start)));
+        let mut samples = self
+            .0
+            .iter()
+            .position(|(key, _)| key == route)
+            .and_then(|i| self.0.remove(i))
+            .map(|(_, samples)| samples)
+            .unwrap_or_default();
+        samples.retain(|s| fresh(s.start));
+        let input = usage.input.min(1_000_000_000_000);
+        samples.push_back(Reading {
+            start,
+            input,
+            read: usage.cache_read.min(input),
+        });
+        if samples.len() > CACHE_WINDOW {
+            samples.pop_front();
+        }
+        let (count, hits, input, read) = samples.iter().filter(|s| fresh(s.start)).fold(
+            (0, 0, 0, 0),
+            |(count, hits, input, read), s| {
+                (
+                    count + 1,
+                    hits + u64::from(s.read != 0),
+                    input + s.input,
+                    read + s.read,
+                )
+            },
+        );
+        let age = now.saturating_sub(start);
+        let mut result = json!({
+            "kind":"provider-prompt-cache", "provider_id":route.provider, "model":route.model,
+            "is_fresh":fresh(start), "latest_age_ms":age, "fresh_for_ms":CACHE_FRESH_MS,
+            "window_size":CACHE_WINDOW, "sample_count":count
+        });
+        if count > 0 {
+            let percent =
+                |part: u64, total: u64| (100.0 * part as f64 / total.max(1) as f64).round() as u64;
+            result["hit_requests"] = json!(hits);
+            result["input_tokens"] = json!(input);
+            result["cache_read_tokens"] = json!(read);
+            result["token_read_percent"] = json!(percent(read, input));
+            result["request_hit_percent"] = json!(percent(hits, count));
+        }
+        self.0.push_back((route.clone(), samples));
+        if self.0.len() > crate::cache::ROUTE_LIMIT {
+            self.0.pop_front();
+        }
+        result
+    }
+}
+
+fn cache_window_ms(route: &Route, messages: &[Message]) -> u64 {
+    let extension = messages
+        .iter()
+        .flat_map(|m| &m.parts)
+        .filter_map(|p| p.cache);
+    if extension.clone().any(|ttl| ttl == CacheTtl::OneHour)
+        || (extension.count() == 0 && prompt_cache_ttl(&route.provider) == Some(CacheTtl::OneHour))
+    {
+        3_600_000
+    } else {
+        300_000
+    }
+}
+
+/// The sample tracks the logical request, not the provider's billable cache.
+/// Keep the key and tool declarations out of both the sample and inspection output.
+pub fn observe_cache(
+    samples: &mut Samples,
+    call: &CallRequest,
+    route: &Route,
+    usage: &Usage,
+    now: u64,
+) -> (i64, &'static str) {
+    let request = &call.request;
+    let namespace = json!([
+        request.cache_account,
+        request.cache_key,
+        request.tools,
+        request.tool_choice
+    ])
+    .to_string();
+    let context = Namespace {
+        id: vis_codec::etag::sha256_hex(namespace.as_bytes()),
+        fixed_prefix_weight: namespace.encode_utf16().count() as u64,
+    };
+    let breakpoints = request
+        .messages
+        .iter()
+        .enumerate()
+        .filter_map(|(i, m)| m.parts.iter().any(|p| p.cache.is_some()).then_some(i))
+        .collect();
+    let next = Sample::with_history(
+        route.clone(),
+        context,
+        now,
+        usage.input,
+        &request.messages,
+        breakpoints,
+        call.history
+            .as_ref()
+            .and_then(|history| history.fingerprints.as_ref()),
+    );
+    let (reusable, continuity) = match samples.get(route) {
+        None => (0, "initial"),
+        Some(prior) if prior.context != next.context => (usage.cache_read, "cache-context-changed"),
+        Some(prior) => match prior.estimate_next(&next, &request.messages, u64::MAX) {
+            Some(Reuse::Exact(tokens)) => {
+                // A zero read on an otherwise exact, over-age prefix is an
+                // expiry. Keep its reusable weight separate from billing.
+                let expired = tokens > 0
+                    && usage.cache_read == 0
+                    && now.saturating_sub(prior.at_ms) > cache_window_ms(route, &request.messages);
+                (tokens, if expired { "expired" } else { "append-only" })
+            }
+            Some(Reuse::Estimated(tokens)) => (tokens.max(usage.cache_read), "rewrite"),
+            None => (usage.cache_read, "rewrite"),
+        },
+    };
+    samples.update(next);
+    (
+        reusable.min(usage.input).min(i64::MAX as u64) as i64,
+        continuity,
+    )
+}
+
+#[inline(never)]
+fn message_tokens(message: &Message, count: &mut dyn FnMut(&str) -> Option<u64>) -> Option<u64> {
+    message.parts.iter().try_fold(0u64, |sum, part| {
+        let tokens = match &part.content {
+            Content::Text { text } => count(text)?,
+            // Do not count base64 as text or guess the provider's media charge.
+            Content::Image { .. } => 0,
+            value => count(&serde_json::to_string(value).ok()?)?,
+        };
+        Some(sum.saturating_add(tokens))
+    })
+}
+
+/// The byte estimate of a settled history segment. Extend it only with new messages.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HistoryEstimate {
+    messages: usize,
+    tokens: Option<u64>,
+    groups: Vec<(&'static str, u64)>,
+    has_system: bool,
+}
+
+impl Default for HistoryEstimate {
+    fn default() -> Self {
+        Self {
+            messages: 0,
+            tokens: Some(0),
+            groups: Vec::new(),
+            has_system: false,
+        }
+    }
+}
+
+impl HistoryEstimate {
+    pub fn extend(&mut self, messages: &[Message]) {
+        for message in messages {
+            let tokens = message_tokens(message, &mut |text| Some(estimate(text.len())));
+            self.tokens = self
+                .tokens
+                .zip(tokens)
+                .map(|(total, count)| total.saturating_add(count).saturating_add(4));
+            self.has_system |= message.role == Role::System;
+            if let Some(tokens) = tokens.filter(|&tokens| tokens != 0) {
+                let label = message_label(message);
+                if let Some(group) = self.groups.iter_mut().find(|group| group.0 == label) {
+                    group.1 = group.1.saturating_add(tokens);
+                } else {
+                    self.groups.push((label, tokens));
+                }
+            }
+        }
+        self.messages = self.messages.saturating_add(messages.len());
+    }
+
+    /// The byte-based estimate for this history alone. It does not price images.
+    pub fn estimated_tokens(&self) -> Option<u64> {
+        self.tokens
+    }
+
+    pub fn at(&self, start: usize) -> EstimateSpan {
+        EstimateSpan {
+            start,
+            history: self.clone(),
+        }
+    }
+}
+
+/// The exact unchanged range of settled messages in a shaped request.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EstimateSpan {
+    start: usize,
+    history: HistoryEstimate,
+}
+
+impl EstimateSpan {
+    fn rest<'a>(&self, messages: &'a [Message]) -> Option<(&'a [Message], &'a [Message])> {
+        Some((
+            messages.get(..self.start)?,
+            messages.get(self.start.checked_add(self.history.messages)?..)?,
+        ))
+    }
+}
+
+fn estimate_messages(
+    messages: &[Message],
+    start: u64,
+    count: &mut dyn FnMut(&str) -> Option<u64>,
+) -> Option<u64> {
+    messages.iter().try_fold(start, |tokens, message| {
+        Some(
+            tokens
+                .saturating_add(message_tokens(message, count)?)
+                .saturating_add(4),
+        )
+    })
+}
+
+#[inline(never)]
+fn estimate_request(
+    request: &CanonicalRequest,
+    history: Option<&EstimateSpan>,
+    count: &mut dyn FnMut(&str) -> Option<u64>,
+) -> Option<u64> {
+    let mut tokens = if let Some((span, (head, tail))) =
+        history.and_then(|span| Some((span, span.rest(&request.messages)?)))
+    {
+        let built = estimate_messages(head, span.history.tokens?, count)?;
+        estimate_messages(tail, built, count)?
+    } else {
+        estimate_messages(&request.messages, 0, count)?
+    };
+    if !request.tools.is_empty() {
+        tokens = tokens.saturating_add(count(&serde_json::to_string(&request.tools).ok()?)?);
+    }
+    Some(tokens)
+}
+
+/// Estimate the logical request before provider preparation.
+pub fn estimate_input(request: &CanonicalRequest) -> u64 {
+    estimate_input_with_history(request, None)
+}
+
+pub fn estimate_input_with_history(
+    request: &CanonicalRequest,
+    history: Option<&EstimateSpan>,
+) -> u64 {
+    estimate_request(request, history, &mut |text| Some(estimate(text.len()))).unwrap_or_default()
+}
+
+/// Count the same projection with the local tokenizer. Do not mix sources.
+pub fn estimate_input_with_tokenizer(
+    request: &CanonicalRequest,
+    tokenizer: &dyn TokenizerPort,
+) -> Option<u64> {
+    estimate_request(request, None, &mut |text| {
+        tokenizer.count("o200k_base", text)
+    })
+}
+
+fn estimate(bytes: usize) -> u64 {
+    bytes.div_ceil(4) as u64
+}
+
+#[derive(Default)]
+struct Breakdown<'a>(Vec<(&'a str, Option<&'a str>, u64)>);
+
+impl<'a> Breakdown<'a> {
+    fn add(&mut self, label: &'a str, path: Option<&'a str>, tokens: u64) {
+        if let Some(row) = self
+            .0
+            .iter_mut()
+            .find(|row| row.0 == label && row.1 == path)
+        {
+            row.2 += tokens;
+        } else {
+            self.0.push((label, path, tokens));
+        }
+    }
+}
+
+fn message_label(message: &Message) -> &'static str {
+    match message.role {
+        Role::System => "System instructions",
+        Role::User
+            if message
+                .parts
+                .iter()
+                .any(|p| matches!(p.content, Content::Text { .. }))
+                && message
+                    .parts
+                    .iter()
+                    .all(|p| matches!(p.content, Content::Text { .. } | Content::Image { .. })) =>
+        {
+            "User requests"
+        }
+        _ => "Conversation and tool results",
+    }
+}
+
+fn named_messages<'a>(
+    messages: &[Message],
+    sections: &mut Vec<&'a crate::prompt::Section>,
+    groups: &mut Breakdown<'a>,
+) {
+    for message in messages {
+        let mut tokens =
+            message_tokens(message, &mut |text| Some(estimate(text.len()))).unwrap_or_default();
+        if message.role == Role::System
+            && let [part] = message.parts.as_slice()
+            && let Content::Text { text } = &part.content
+            && let Some(index) = sections.iter().position(|section| section.content == *text)
+        {
+            for part in &sections.remove(index).parts {
+                let counted = estimate(part.content.len()).min(tokens);
+                groups.add(&part.label, part.path.as_deref(), counted);
+                tokens -= counted;
+            }
+        }
+        if tokens != 0 {
+            groups.add(message_label(message), None, tokens);
+        }
+    }
+}
+
+fn named_estimate(
+    request: &CanonicalRequest,
+    history: Option<&EstimateSpan>,
+    sections: &[crate::prompt::Section],
+    projected_system: Option<&crate::prompt::Section>,
+) -> (u64, Vec<Value>) {
+    let mut groups = Breakdown::default();
+    let mut sections: Vec<_> = projected_system.into_iter().chain(sections).collect();
+    if let Some((span, (head, tail))) = history
+        .filter(|span| !span.history.has_system)
+        .and_then(|span| Some((span, span.rest(&request.messages)?)))
+    {
+        named_messages(head, &mut sections, &mut groups);
+        for &(name, count) in &span.history.groups {
+            groups.add(name, None, count);
+        }
+        named_messages(tail, &mut sections, &mut groups);
+    } else {
+        named_messages(&request.messages, &mut sections, &mut groups);
+    }
+    if !request.messages.is_empty() {
+        groups.add("Message framing", None, 4 * request.messages.len() as u64);
+    }
+    if !request.tools.is_empty() {
+        groups.add(
+            "Tool declarations",
+            None,
+            serde_json::to_string(&request.tools).map_or(0, |json| estimate(json.len())),
+        );
+    }
+    let estimated = groups.0.iter().map(|row| row.2).sum::<u64>();
+    let breakdown: Vec<_> = groups
+        .0
+        .into_iter()
+        .map(|(label, path, tokens)| breakdown_row(label, path, tokens))
+        .collect();
+    (estimated, breakdown)
+}
+
+fn breakdown_row(label: &str, path: Option<&str>, tokens: u64) -> Value {
+    let mut row = Map::new();
+    row.insert("label".into(), Value::from(label));
+    row.insert("tokens".into(), Value::from(tokens));
+    if let Some(path) = path {
+        row.insert("path".into(), Value::from(path));
+    }
+    Value::Object(row)
+}
+
+/// Attribute only the sections that survived shaping into this logical request.
+/// Keep their original names and paths without retaining prompt text in health.
+pub fn health(
+    call: &CallRequest,
+    sections: &[crate::prompt::Section],
+    projected_system: Option<&crate::prompt::Section>,
+    budget: Budget,
+    measured: u64,
+    exact: Option<&ExactInputCount>,
+) -> Value {
+    let (estimated, breakdown) = if let Some(count) = exact {
+        (
+            count.tokens,
+            vec![breakdown_row("Prepared request", None, count.tokens)],
+        )
+    } else {
+        named_estimate(
+            &call.request,
+            call.history.as_ref().map(|history| &history.estimate),
+            sections,
+            projected_system,
+        )
+    };
+    let cap = budget.auto_compress_above;
+    let reminder = cap - cap / 4;
+    let ratio = measured as f64 / cap.max(1) as f64;
+    let difference = estimated as i128 - measured as i128;
+    let mut health = json!({
+        "breakdown":Value::Array(breakdown),"estimated_input_tokens":estimated,
+        "counted_projection":if exact.is_some() { "prepared-request" } else { "logical-request" },
+        "token_count_source":if exact.is_some() { "anthropic-count-tokens" } else { "byte-estimate" },
+        "token_count_model":exact.map_or_else(
+            || call.route.as_ref().map_or(call.request.model.as_str(), |r| r.model.as_str()),
+            |count| count.model.as_str(),
+        ),
+        "budget_tokens":cap,"reminder_tokens":reminder,"model_input_limit":budget.model_input_limit,
+        "budget_used_percent":(ratio * 100.0).round() as u64,"budget_used_ratio":ratio.min(1.0),
+        "budget_state":if measured >= budget.model_input_limit { "input-limit" }
+            else if measured >= cap { "over-budget" }
+            else if measured >= reminder { "fold-reminder" } else { "within-budget" },
+        "estimate_difference_tokens":difference.clamp(i64::MIN as i128, i64::MAX as i128) as i64,
+        "estimate_difference_percent": (1000.0 * difference as f64 / measured.max(1) as f64).round() / 10.0,
+    });
+    let (key, tokens) = if measured >= cap {
+        ("budget_overage_tokens", measured - cap)
+    } else {
+        ("budget_remaining_tokens", cap - measured)
+    };
+    if let Some(map) = health.as_object_mut() {
+        map.insert(key.into(), json!(tokens));
+    }
+    health
+}
+
+pub fn utilization(health: &Value, input: u64, total: u64) -> Value {
+    let Some(limit) = health["model_input_limit"]
+        .as_u64()
+        .filter(|n| *n > 0 && input > 0)
+    else {
+        return Value::Null;
+    };
+    let mut view = json!({"last_request_tokens":input,"turn_total_tokens":total,
+        "auto_compress_above":health["budget_tokens"],"model_input_limit":limit,
+        "saturation":(100.0 * input as f64 / limit as f64).round() as u64,
+        "headroom_tokens":limit.saturating_sub(input)});
+    if let Some(cache) = health.get("prompt_cache") {
+        view["prompt_cache"] = cache.clone();
+    }
+    view
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{prompt::Section, transcript::text_message};
+
+    #[test]
+    fn settled_history_keeps_named_breakdown_order() {
+        let prompt = Section {
+            tag: "system-prompt",
+            content: "Shared rules ♥".into(),
+            parts: vec![crate::prompt::PromptPart {
+                owner: "fixture".into(),
+                label: "Shared rule".into(),
+                audience: None,
+                content: "Shared rules ♥".into(),
+                path: Some("/rule".into()),
+            }],
+        };
+        let mut messages = vec![text_message(Role::System, &prompt.content)];
+        let mut history = HistoryEstimate::default();
+        for i in 0..2000 {
+            let start = messages.len();
+            messages.push(text_message(Role::User, format!("Run {i}")));
+            messages.push(Message::new(
+                Role::User,
+                vec![
+                    Content::ToolResult {
+                        id: format!("run-{i}"),
+                        text: "Quoted: \"text\"\nNext line.".into(),
+                        is_error: false,
+                    }
+                    .into(),
+                ],
+            ));
+            messages.push(text_message(Role::Assistant, "Finished"));
+            history.extend(&messages[start..]);
+        }
+        messages.push(text_message(Role::User, "Continue."));
+        let request = CanonicalRequest {
+            messages,
+            ..Default::default()
+        };
+        let span = history.at(1);
+        let mut counted = 0;
+        let estimate_with_history = estimate_request(&request, Some(&span), &mut |text| {
+            counted += 1;
+            Some(estimate(text.len()))
+        });
+        assert_eq!(
+            counted, 2,
+            "Only the live prompt and input need a byte count"
+        );
+        assert_eq!(estimate_with_history, Some(estimate_input(&request)));
+        let sections = [prompt];
+        assert_eq!(
+            named_estimate(&request, Some(&span), &sections, None),
+            named_estimate(&request, None, &sections, None)
+        );
+    }
+}

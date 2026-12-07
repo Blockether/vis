@@ -7,8 +7,8 @@ import { PANEL_SIZES } from '../../components/Menu';
 import { FRAMED_ROOM, framedPosition, roomBelow, type MenuPosition } from '../../lib/anchored-menu';
 import type { GatewayClient } from '../../lib/gateway';
 import type { SettingValue, Toggle } from '../../lib/types';
-import configSchema from '../../../../../packages/vis-contract/resources/vis-contract/schema/config.json';
-import runtimePackageSchema from '../../../../../packages/vis-contract/resources/vis-contract/schema/runtime-package.json';
+import configSchema from '../../../../../contract/schema/config.json';
+import runtimePackageSchema from '../../../../../contract/schema/runtime-package.json';
 
 type ObjectValue = { [key: string]: SettingValue | null };
 type FieldProps = {

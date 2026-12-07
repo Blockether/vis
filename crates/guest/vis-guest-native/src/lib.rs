@@ -1,0 +1,76 @@
+//! Run installed native runtime packages. The worker transport requires Unix.
+
+mod environment;
+mod installed;
+#[cfg(any(unix, windows))]
+mod net;
+mod package;
+#[cfg(any(unix, windows))]
+mod package_calls;
+#[cfg(any(unix, windows))]
+mod peer;
+#[cfg(any(unix, windows))]
+mod process;
+#[cfg(any(unix, windows))]
+mod pump;
+mod review;
+mod target;
+pub mod transfer;
+
+pub use environment::{PackageEnvironment, blocked_env, requestable_cli_env};
+pub use installed::discover_installed;
+pub use package::{CommandKind, CommandPaths, Package, PackageOperation};
+#[cfg(any(unix, windows))]
+pub use package_calls::{SESSION_ASK_FORM, file_bindings};
+#[cfg(any(unix, windows))]
+pub use peer::{CallbackCancel, HostCalls, HostFailure, HostRequest};
+#[cfg(any(unix, windows))]
+pub use process::{LaunchPurpose, LaunchStdio, Launcher, StopScope, WorkerProcess};
+#[cfg(any(unix, windows))]
+pub use pump::PackageRuntime;
+pub use review::{PackageDigestInput, PackageSha256};
+pub use target::Target;
+
+#[cfg(any(unix, windows))]
+use std::{fmt, io};
+
+#[cfg(any(unix, windows))]
+#[derive(Debug)]
+pub(crate) enum Error {
+    Io(io::Error),
+    PeerLost,
+    Deadline(&'static str),
+    Exited,
+    InvalidConfig(&'static str),
+}
+
+#[cfg(any(unix, windows))]
+impl From<io::Error> for Error {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+#[cfg(any(unix, windows))]
+impl fmt::Display for Error {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io(e) => write!(out, "runtime worker I/O: {e}"),
+            Self::PeerLost => out.write_str("The runtime worker exited."),
+            Self::Deadline(phase) => write!(
+                out,
+                "The runtime worker did not finish {phase} before its deadline."
+            ),
+            Self::Exited => out.write_str("The runtime worker exited during startup."),
+            Self::InvalidConfig(reason) => {
+                write!(out, "Invalid runtime worker configuration: {reason}")
+            }
+        }
+    }
+}
+
+#[cfg(any(unix, windows))]
+impl std::error::Error for Error {}
+
+#[cfg(any(unix, windows))]
+pub(crate) type Result<T> = std::result::Result<T, Error>;

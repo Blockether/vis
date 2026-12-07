@@ -1,0 +1,915 @@
+{
+  "validate": [
+    [
+      "nested reference",
+      {
+        "properties": {
+          "foo": {
+            "$ref": "#/$defs/number"
+          }
+        },
+        "$id": "https://example.com/root.json",
+        "$defs": {
+          "number": {
+            "type": "number"
+          }
+        }
+      },
+      {
+        "foo": "not-a-number"
+      },
+      [
+        [
+          "/foo",
+          "/properties/foo/$ref/type",
+          "type",
+          "expected number, got string"
+        ]
+      ]
+    ],
+    [
+      "additional properties",
+      {
+        "properties": {
+          "foo": {},
+          "bar": {}
+        },
+        "additionalProperties": false
+      },
+      {
+        "foo": 1,
+        "bar": 2,
+        "baz": 3,
+        "quux": 4
+      },
+      [
+        [
+          "",
+          "/additionalProperties",
+          "additionalProperties",
+          "additional property \"baz\" is not allowed"
+        ],
+        [
+          "",
+          "/additionalProperties",
+          "additionalProperties",
+          "additional property \"quux\" is not allowed"
+        ]
+      ]
+    ],
+    [
+      "required properties",
+      {
+        "required": [
+          "foo",
+          "bar",
+          "baz"
+        ]
+      },
+      {
+        "foo": 1
+      },
+      [
+        [
+          "",
+          "/required",
+          "required",
+          "missing required property \"bar\""
+        ],
+        [
+          "",
+          "/required",
+          "required",
+          "missing required property \"baz\""
+        ]
+      ]
+    ],
+    [
+      "oneOf overlap",
+      {
+        "oneOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "integer"
+          },
+          {
+            "const": 1.5
+          }
+        ]
+      },
+      1,
+      [
+        [
+          "",
+          "/oneOf",
+          "oneOf",
+          "the instance matches 2 oneOf subschemas, exactly one is allowed"
+        ]
+      ]
+    ],
+    [
+      "oneOf empty",
+      {
+        "oneOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "integer"
+          }
+        ]
+      },
+      "no",
+      [
+        [
+          "",
+          "/oneOf",
+          "oneOf",
+          "the instance matches none of the oneOf subschemas"
+        ],
+        [
+          "",
+          "/oneOf/0/type",
+          "type",
+          "expected number, got string"
+        ],
+        [
+          "",
+          "/oneOf/1/type",
+          "type",
+          "expected integer, got string"
+        ]
+      ]
+    ],
+    [
+      "dependency reasons",
+      {
+        "dependencies": {
+          "a": [
+            "foo",
+            "bar"
+          ]
+        },
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      {
+        "a": 0
+      },
+      [
+        [
+          "",
+          "/dependencies/a",
+          "dependencies",
+          "property \"a\" requires \"foo\""
+        ],
+        [
+          "",
+          "/dependencies/a",
+          "dependencies",
+          "property \"a\" requires \"bar\""
+        ]
+      ]
+    ],
+    [
+      "ten reasons",
+      {
+        "properties": {
+          "p10": {
+            "type": "string"
+          },
+          "p6": {
+            "type": "string"
+          },
+          "p7": {
+            "type": "string"
+          },
+          "p9": {
+            "type": "string"
+          },
+          "p11": {
+            "type": "string"
+          },
+          "p13": {
+            "type": "string"
+          },
+          "p0": {
+            "type": "string"
+          },
+          "p12": {
+            "type": "string"
+          },
+          "p2": {
+            "type": "string"
+          },
+          "p1": {
+            "type": "string"
+          },
+          "p8": {
+            "type": "string"
+          },
+          "p3": {
+            "type": "string"
+          },
+          "p5": {
+            "type": "string"
+          },
+          "p4": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      {
+        "p10": 10,
+        "p6": 6,
+        "p7": 7,
+        "p9": 9,
+        "p11": 11,
+        "p13": 13,
+        "p0": 0,
+        "p12": 12,
+        "p2": 2,
+        "p1": 1,
+        "p8": 8,
+        "p3": 3,
+        "p5": 5,
+        "p4": 4
+      },
+      [
+        [
+          "/p10",
+          "/properties/p10/type",
+          "type",
+          "expected string, got integer"
+        ],
+        [
+          "/p6",
+          "/properties/p6/type",
+          "type",
+          "expected string, got integer"
+        ],
+        [
+          "/p7",
+          "/properties/p7/type",
+          "type",
+          "expected string, got integer"
+        ],
+        [
+          "/p9",
+          "/properties/p9/type",
+          "type",
+          "expected string, got integer"
+        ],
+        [
+          "/p11",
+          "/properties/p11/type",
+          "type",
+          "expected string, got integer"
+        ],
+        [
+          "/p13",
+          "/properties/p13/type",
+          "type",
+          "expected string, got integer"
+        ],
+        [
+          "/p0",
+          "/properties/p0/type",
+          "type",
+          "expected string, got integer"
+        ],
+        [
+          "/p12",
+          "/properties/p12/type",
+          "type",
+          "expected string, got integer"
+        ],
+        [
+          "/p2",
+          "/properties/p2/type",
+          "type",
+          "expected string, got integer"
+        ],
+        [
+          "/p1",
+          "/properties/p1/type",
+          "type",
+          "expected string, got integer"
+        ]
+      ]
+    ],
+    [
+      "scalar assertions",
+      {
+        "minLength": 5,
+        "const": "abcde",
+        "pattern": "^a",
+        "format": "uri",
+        "enum": [
+          "abc",
+          "def"
+        ]
+      },
+      "b",
+      [
+        [
+          "",
+          "/enum",
+          "enum",
+          "the instance is not one of the enumerated values"
+        ],
+        [
+          "",
+          "/const",
+          "const",
+          "the instance is not the constant \"abcde\""
+        ],
+        [
+          "",
+          "/minLength",
+          "minLength",
+          "the string is 1 characters long, the minimum is 5"
+        ],
+        [
+          "",
+          "/pattern",
+          "pattern",
+          "the string does not match the pattern \"^a\""
+        ],
+        [
+          "",
+          "/format",
+          "format",
+          "the string is not a valid uri"
+        ]
+      ]
+    ],
+    [
+      "number bounds",
+      {
+        "multipleOf": 0.02,
+        "minimum": 0.1,
+        "exclusiveMinimum": 0.05
+      },
+      0.03,
+      [
+        [
+          "",
+          "/multipleOf",
+          "multipleOf",
+          "0.03 is not a multiple of 0.02"
+        ],
+        [
+          "",
+          "/minimum",
+          "minimum",
+          "0.03 is less than the minimum 0.1"
+        ],
+        [
+          "",
+          "/exclusiveMinimum",
+          "exclusiveMinimum",
+          "0.03 is not above the exclusive minimum 0.05"
+        ]
+      ]
+    ],
+    [
+      "duplicate items",
+      {
+        "uniqueItems": true
+      },
+      [
+        "a",
+        "b",
+        "a"
+      ],
+      [
+        [
+          "",
+          "/uniqueItems",
+          "uniqueItems",
+          "items 2 and 0 are duplicates"
+        ]
+      ]
+    ],
+    [
+      "contains errors",
+      {
+        "contains": {
+          "type": "integer"
+        },
+        "minContains": 2
+      },
+      [
+        1,
+        "2"
+      ],
+      [
+        [
+          "",
+          "/contains",
+          "contains",
+          "only 1 of 2 items match contains, at least 2 must"
+        ]
+      ]
+    ],
+    [
+      "contains maximum",
+      {
+        "contains": {
+          "type": "integer"
+        },
+        "maxContains": 1
+      },
+      [
+        1,
+        2
+      ],
+      [
+        [
+          "",
+          "/maxContains",
+          "maxContains",
+          "2 items match contains, at most 1 may"
+        ]
+      ]
+    ],
+    [
+      "paths and false",
+      {
+        "items": {
+          "properties": {
+            "a/b~c": false
+          }
+        }
+      },
+      [
+        {
+          "a/b~c": true
+        }
+      ],
+      [
+        [
+          "/0/a~1b~0c",
+          "/items/properties/a~1b~0c",
+          "properties",
+          "the false schema rejects every instance"
+        ]
+      ]
+    ],
+    [
+      "false through reference",
+      {
+        "properties": {
+          "allOf": {
+            "$ref": "#/$defs/none"
+          }
+        },
+        "$defs": {
+          "none": false
+        }
+      },
+      {
+        "allOf": true
+      },
+      [
+        [
+          "/allOf",
+          "/properties/allOf/$ref",
+          "properties",
+          "the false schema rejects every instance"
+        ]
+      ]
+    ],
+    [
+      "false schema",
+      false,
+      null,
+      [
+        [
+          "",
+          "",
+          "falseSchema",
+          "the false schema rejects every instance"
+        ]
+      ]
+    ],
+    [
+      "unevaluated values",
+      {
+        "properties": {
+          "known": true
+        },
+        "unevaluatedProperties": false
+      },
+      {
+        "known": true,
+        "unknown": 42
+      },
+      [
+        [
+          "/unknown",
+          "/unevaluatedProperties",
+          "unevaluatedProperties",
+          "the false schema rejects every instance"
+        ]
+      ]
+    ],
+    [
+      "property names",
+      {
+        "propertyNames": {
+          "minLength": 2
+        }
+      },
+      {
+        "q": true
+      },
+      [
+        [
+          "/q",
+          "/propertyNames/minLength",
+          "minLength",
+          "the string is 1 characters long, the minimum is 2"
+        ]
+      ]
+    ],
+    [
+      "required discriminant",
+      {
+        "properties": {
+          "transport": {
+            "enum": [
+              "stdio",
+              "streamable_http"
+            ]
+          },
+          "url": {
+            "type": "string"
+          },
+          "command": {
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "oneOf": [
+          {
+            "properties": {
+              "transport": {
+                "const": "stdio"
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "url"
+                  ]
+                }
+              ]
+            },
+            "required": [
+              "transport",
+              "command"
+            ]
+          },
+          {
+            "properties": {
+              "transport": {
+                "const": "streamable_http"
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "command"
+                  ]
+                }
+              ]
+            },
+            "required": [
+              "transport",
+              "url"
+            ]
+          }
+        ]
+      },
+      {
+        "transport": "stdioo",
+        "command": "x"
+      },
+      [
+        [
+          "",
+          "/oneOf",
+          "oneOf",
+          "the instance matches none of the oneOf subschemas"
+        ],
+        [
+          "/transport",
+          "/oneOf/0/properties/transport/const",
+          "const",
+          "the instance is not the constant \"stdio\""
+        ],
+        [
+          "",
+          "/oneOf/1/not",
+          "not",
+          "the instance matches the not subschema"
+        ],
+        [
+          "/transport",
+          "/oneOf/1/properties/transport/const",
+          "const",
+          "the instance is not the constant \"streamable_http\""
+        ],
+        [
+          "",
+          "/oneOf/1/required",
+          "required",
+          "missing required property \"url\""
+        ],
+        [
+          "/transport",
+          "/properties/transport/enum",
+          "enum",
+          "the instance is not one of the enumerated values"
+        ]
+      ]
+    ]
+  ],
+  "meta": [
+    [
+      "non-object",
+      1,
+      [
+        [
+          "",
+          "/$ref/allOf/0/$ref/type",
+          "type",
+          "expected object or boolean, got integer"
+        ],
+        [
+          "",
+          "/$ref/allOf/1/$ref/type",
+          "type",
+          "expected object or boolean, got integer"
+        ],
+        [
+          "",
+          "/$ref/allOf/2/$ref/type",
+          "type",
+          "expected object or boolean, got integer"
+        ],
+        [
+          "",
+          "/$ref/allOf/3/$ref/type",
+          "type",
+          "expected object or boolean, got integer"
+        ],
+        [
+          "",
+          "/$ref/allOf/4/$ref/type",
+          "type",
+          "expected object or boolean, got integer"
+        ],
+        [
+          "",
+          "/$ref/allOf/5/$ref/type",
+          "type",
+          "expected object or boolean, got integer"
+        ],
+        [
+          "",
+          "/$ref/allOf/6/$ref/type",
+          "type",
+          "expected object or boolean, got integer"
+        ],
+        [
+          "",
+          "/$ref/type",
+          "type",
+          "expected object or boolean, got integer"
+        ]
+      ]
+    ],
+    [
+      "unknown type",
+      {
+        "type": "nonsense"
+      },
+      [
+        [
+          "/type",
+          "/$ref/allOf/3/$ref/properties/type/anyOf",
+          "anyOf",
+          "the instance matches none of the anyOf subschemas"
+        ],
+        [
+          "/type",
+          "/$ref/allOf/3/$ref/properties/type/anyOf/0/$ref/enum",
+          "enum",
+          "the instance is not one of the enumerated values"
+        ],
+        [
+          "/type",
+          "/$ref/allOf/3/$ref/properties/type/anyOf/1/type",
+          "type",
+          "expected array, got string"
+        ]
+      ]
+    ],
+    [
+      "bad items",
+      {
+        "items": []
+      },
+      [
+        [
+          "/items",
+          "/$ref/allOf/1/$ref/properties/items/$dynamicRef/allOf/0/$ref/type",
+          "type",
+          "expected object or boolean, got array"
+        ],
+        [
+          "/items",
+          "/$ref/allOf/1/$ref/properties/items/$dynamicRef/allOf/1/$ref/type",
+          "type",
+          "expected object or boolean, got array"
+        ],
+        [
+          "/items",
+          "/$ref/allOf/1/$ref/properties/items/$dynamicRef/allOf/2/$ref/type",
+          "type",
+          "expected object or boolean, got array"
+        ],
+        [
+          "/items",
+          "/$ref/allOf/1/$ref/properties/items/$dynamicRef/allOf/3/$ref/type",
+          "type",
+          "expected object or boolean, got array"
+        ],
+        [
+          "/items",
+          "/$ref/allOf/1/$ref/properties/items/$dynamicRef/allOf/4/$ref/type",
+          "type",
+          "expected object or boolean, got array"
+        ],
+        [
+          "/items",
+          "/$ref/allOf/1/$ref/properties/items/$dynamicRef/allOf/5/$ref/type",
+          "type",
+          "expected object or boolean, got array"
+        ],
+        [
+          "/items",
+          "/$ref/allOf/1/$ref/properties/items/$dynamicRef/allOf/6/$ref/type",
+          "type",
+          "expected object or boolean, got array"
+        ],
+        [
+          "/items",
+          "/$ref/allOf/1/$ref/properties/items/$dynamicRef/type",
+          "type",
+          "expected object or boolean, got array"
+        ]
+      ]
+    ],
+    [
+      "negative size",
+      {
+        "maxLength": -1
+      },
+      [
+        [
+          "/maxLength",
+          "/$ref/allOf/3/$ref/properties/maxLength/$ref/minimum",
+          "minimum",
+          "-1 is less than the minimum 0"
+        ]
+      ]
+    ],
+    [
+      "nested type",
+      {
+        "properties": {
+          "a/b~c": {
+            "type": 3
+          }
+        }
+      },
+      [
+        [
+          "/properties/a~1b~0c/type",
+          "/$ref/allOf/1/$ref/properties/properties/additionalProperties/$dynamicRef/allOf/3/$ref/properties/type/anyOf",
+          "anyOf",
+          "the instance matches none of the anyOf subschemas"
+        ],
+        [
+          "/properties/a~1b~0c/type",
+          "/$ref/allOf/1/$ref/properties/properties/additionalProperties/$dynamicRef/allOf/3/$ref/properties/type/anyOf/0/$ref/enum",
+          "enum",
+          "the instance is not one of the enumerated values"
+        ],
+        [
+          "/properties/a~1b~0c/type",
+          "/$ref/allOf/1/$ref/properties/properties/additionalProperties/$dynamicRef/allOf/3/$ref/properties/type/anyOf/1/type",
+          "type",
+          "expected array, got integer"
+        ]
+      ]
+    ],
+    [
+      "duplicate required",
+      {
+        "required": [
+          "x",
+          "x"
+        ]
+      },
+      [
+        [
+          "/required",
+          "/$ref/allOf/3/$ref/properties/required/$ref/uniqueItems",
+          "uniqueItems",
+          "items 1 and 0 are duplicates"
+        ]
+      ]
+    ],
+    [
+      "invalid regex",
+      {
+        "properties": {
+          "child": {
+            "pattern": "[abc"
+          }
+        }
+      },
+      "invalid regular expression at /properties/child/pattern: Unclosed character class"
+    ],
+    [
+      "bad reference",
+      {
+        "$defs": {
+          "other": {
+            "$ref": "does-not-exist"
+          }
+        }
+      },
+      [
+        [
+          "",
+          "/$defs/other/$ref",
+          "$ref",
+          "cannot resolve $ref \"does-not-exist\" (only references inside the schema resolve)"
+        ]
+      ]
+    ],
+    [
+      "data references",
+      {
+        "const": {
+          "$ref": "ignored"
+        },
+        "type": "object"
+      },
+      []
+    ],
+    [
+      "false",
+      false,
+      []
+    ],
+    [
+      "invalid anchor",
+      {
+        "$anchor": "bad anchor"
+      },
+      [
+        [
+          "/$anchor",
+          "/$ref/allOf/0/$ref/properties/$anchor/$ref/pattern",
+          "pattern",
+          "the string does not match the pattern \"^[A-Za-z_][-A-Za-z0-9._]*$\""
+        ]
+      ]
+    ],
+    [
+      "fractional size",
+      {
+        "minLength": 1.2
+      },
+      [
+        [
+          "/minLength",
+          "/$ref/allOf/3/$ref/properties/minLength/$ref/$ref/type",
+          "type",
+          "expected integer, got number"
+        ]
+      ]
+    ]
+  ]
+}

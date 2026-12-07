@@ -1,0 +1,212 @@
+{
+  "require_token": true,
+  "headers": {
+    "accept": "application/json",
+    "content-type": "application/json",
+    "authorization": "Bearer ${token}",
+    "x-vis-gateway-secret": "${token}",
+    "x-vis-protocol": "23",
+    "x-vis-min-gateway-protocol": "22",
+    "x-vis-client": "vis-sdk"
+  },
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/clients",
+        "body": {
+          "name": "golden-view-owner"
+        }
+      },
+      "capture": {
+        "lease": "/body/json/client_id"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/clients",
+        "body": {
+          "name": "golden-view-other"
+        }
+      },
+      "capture": {
+        "other": "/body/json/client_id"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions",
+        "body": {
+          "channel": "tui",
+          "root": "${workspace}",
+          "title": "Views",
+          "runtime_id": "python",
+          "extensions": [],
+          "idempotency_key": "tui:${idempotency}"
+        },
+        "headers": {
+          "x-vis-client-id": "${lease}"
+        }
+      },
+      "capture": {
+        "sid": "/body/json/id"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions/${sid}/views/live",
+        "body": {
+          "title": "Build",
+          "nodes": [
+            {
+              "id": "build",
+              "type": "status",
+              "text": "Ready",
+              "tone": "idle"
+            },
+            {
+              "id": "go",
+              "type": "button",
+              "label": "Go",
+              "action": "activate",
+              "is_disabled": false
+            }
+          ]
+        },
+        "headers": {
+          "x-vis-client-id": "${lease}"
+        }
+      },
+      "capture": {
+        "view": "/body/json/view_id"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/${sid}/views/live/${view}/state",
+        "headers": {
+          "x-vis-client-id": "${other}"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions/${sid}/views/live/${view}/watch",
+        "body": {
+          "after": 0,
+          "after_seq": 0
+        },
+        "headers": {
+          "x-vis-client-id": "${lease}"
+        }
+      },
+      "capture": {
+        "watch": "/body/json/watch_id"
+      }
+    },
+    {
+      "request": {
+        "method": "PATCH",
+        "path": "/v1/sessions/${sid}/views/live/${view}",
+        "body": {
+          "ops": [
+            {
+              "op": "set",
+              "node_id": "build",
+              "text": "Done",
+              "tone": "ok"
+            }
+          ]
+        },
+        "headers": {
+          "x-vis-client-id": "${lease}"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/${sid}/views/live/${view}/watch/${watch}",
+        "headers": {
+          "x-vis-client-id": "${lease}"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions/${sid}/views/${view}/actions",
+        "body": {
+          "action": "activate",
+          "node_id": "go"
+        },
+        "headers": {
+          "x-vis-client-id": "${lease}"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/${sid}/views/live/${view}/events",
+        "query": "after=0",
+        "headers": {
+          "x-vis-client-id": "${lease}"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/${sid}/views/live/${view}/events",
+        "query": "after=0",
+        "sse_until": [
+          "view.event"
+        ],
+        "headers": {
+          "x-vis-client-id": "${lease}",
+          "accept": "text/event-stream"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions/${sid}/views/live/${view}/close",
+        "body": {
+          "summary": "Finished"
+        },
+        "headers": {
+          "x-vis-client-id": "${lease}"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions/${sid}/views/live/${view}/close",
+        "body": {
+          "summary": "Repeated"
+        },
+        "headers": {
+          "x-vis-client-id": "${lease}"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/${sid}/views/live/${view}",
+        "headers": {
+          "x-vis-client-id": "${lease}"
+        }
+      }
+    }
+  ],
+  "provider": true
+}

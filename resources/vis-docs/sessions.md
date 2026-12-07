@@ -120,9 +120,9 @@ The [VibeVoice guide](https://github.com/microsoft/VibeVoice#-risks-and-limitati
 tests before commercial or real-world use. Its research-use warning is separate from the model
 card's MIT label. The Vis pilot does not qualify the models for production.
 
-Pocket's upstream notice prohibits unlawful or deceptive use and voice cloning without explicit
+The Pocket publisher's notice prohibits unlawful or deceptive use and voice cloning without explicit
 lawful consent. Its raw model card requires sign-in. The Vis asset pack does not require a Hugging
-Face login, but upstream notices still apply. The clips exclude the noncommercial EARS and Expresso
+Face login, but the publishers' notices still apply. The clips exclude the noncommercial EARS and Expresso
 voices. Review the rights for any recordings you import.
 
 ### Read and hear the answer
@@ -231,7 +231,7 @@ that directory, the session leaves its project and group.
 
 Vis gives each session a scratch directory in the state directory. Bash and sandbox Python get the
 path in `TMPDIR` and `VIS_SESSION_TMPDIR`. To pass the path to a process, read it with
-`context.call_env()` in your extension. For a Java process, set `-Djava.io.tmpdir` to the path.
+`context.call_env()` in your extension. For a program that ignores `TMPDIR`, pass the path in its own option.
 
 Move files you want to keep into your project. Before cleanup, use `git worktree remove` on a
 temporary Git worktree so Git also removes its record.

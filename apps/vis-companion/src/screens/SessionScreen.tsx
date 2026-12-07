@@ -94,7 +94,7 @@ import {
   insertCommentReferences,
   type ComposerComment,
 } from '../lib/composer-comments';
-import { foldAttachedTurn, markPartialStep, mergeStoredPrefix, reduceRunningTurnEvent, withStoredSteps, type RunningTurn } from '../lib/running-turn';
+import { reduceRunningTurnEvent, repairRunningTrace, withStoredSteps, type RunningTurn } from '../lib/running-turn';
 import { eventString, sessionEventBatch } from '../lib/session-stream';
 import { speechOutput } from '../lib/speech';
 import { splitScreen } from '../lib/split-screen';
@@ -140,15 +140,12 @@ import { shellHost } from '../lib/host';
 import {
   cachedTerminalTurn,
   GatewayError,
-  TURN_STREAM_EVENT_TYPES,
-  TURN_TERMINAL_EVENT_TYPES,
-  isSettledTurnStatus,
   isTerminalTurnStatus,
   mergeQueueBacklog,
   onSettingChange,
   queuedTurnFromWire,
-  sessionGoalFromWire,
   reorderQueuedTurns,
+  SESSION_METADATA_AUDIT,
   type QueueDelta,
   type QueueOrderDelta,
 } from '../lib/gateway';
@@ -157,7 +154,7 @@ import { useNotices } from '../lib/use-notices';
 import type { AnchorBox } from '../lib/anchored-menu';
 import { NoticeToast } from '../components/NoticeToast';
 import { useSessionExport } from '../components/SessionExportMenu';
-import { retryColdRead, type SessionRecovery, type SessionSubscriptionHub } from '../lib/subscriptions';
+import type { SessionSubscriptionHub } from '../lib/subscriptions';
 import {
   collapsePastePlaceholders,
   createComposerPaste,
@@ -213,7 +210,6 @@ import type {
   QueuePausedInfo,
   Session,
   SlashCommand,
-  SessionAttached,
   SseEvent,
   SubmittedTurn,
   TranscriptIteration,
@@ -259,6 +255,7 @@ import { workspaceRelativePath } from '../lib/path';
 import { WorkspaceRootsContext } from '../lib/workspace-roots';
 import { randomUuid } from '../lib/uuid';
 
+const TERMINAL_EVENTS = new Set(['turn.completed', 'turn.failed', 'turn.cancelled']);
 const RUNNING_TURN_BODY_THROTTLE_MS = 150;
 /** The share of the transcript's height that Page Up or Page Down moves, as Chromium pages it. */
 const PAGE_KEY_STEP = 0.9;
@@ -378,7 +375,7 @@ function runningRecordingsPending(rows: TranscriptAttachment[], reads: number): 
 // not: a terminal must stop the spinner/settle immediately and a new start must
 // replace any cached bubble without being painted as the previous turn.
 function forcesRunningTurnFlushDuringRotation(event: SseEvent): boolean {
-  return TURN_TERMINAL_EVENT_TYPES.has(event.type) || event.type === 'turn.started' || event.type === 'turn.attachment_updated';
+  return TERMINAL_EVENTS.has(event.type) || event.type === 'turn.started' || event.type === 'turn.attachment_updated';
 }
 
 // How often the jump button counts the messages below the reader while it shows. The
@@ -400,6 +397,16 @@ const SETTLE_TAIL_TURNS = 4;
 // tick stays a backstop rather than the thing that swaps a finished bubble for
 // its persisted row.
 const SETTLE_RETRY_MS = [70, 150, 300, 600];
+
+// STUCK-turn self-heal. The running-turn bubble settles on the terminal SSE frame; if
+// that single frame is lost (reconnect gap, a backgrounded tab, a stream torn
+// down mid-turn) nothing else ever ends the turn and the bubble streams
+// forever. After this much silence on a running turn, ask the gateway registry
+// directly. Long enough that a healthy terminal frame always wins the race.
+const TURN_LIVENESS_IDLE_MS = 10000;
+const TURN_LIVENESS_PROBE_INTERVAL_MS = 5000;
+// A missing registry row can be temporary. Require two agreeing probes before replaying the stream.
+const TURN_UNKNOWN_CONFIRMATIONS = 2;
 const INITIAL_VISIBLE_TURNS = 8;
 // Assistant turns can contain thousands of syntax-highlighted nodes. Twenty-four
 // such turns is still enough DOM to make keyboard resize and momentum scrolling
@@ -484,8 +491,7 @@ const HANDOVER_FOLLOW_MAX_MS = 1_500;
 
 // A transcript row is a PLACEHOLDER while its turn runs. The engine persists it
 // at SUBMIT with `running` (`/transcript` ships the engine row verbatim) and the
-// gateway overlay calls the same state `streaming` (`persisted-status->wire` in
-// gateway/state.clj). Neither carries the answer, so neither may ever stand in
+// gateway overlay calls the same state `streaming`. Neither carries the answer, so neither may ever stand in
 // for the running-turn bubble the user is watching.
 const IN_FLIGHT_ROW_STATUSES = new Set(['running', 'streaming', 'queued', 'pending']);
 
@@ -503,72 +509,6 @@ function isRunningRow(turn: TranscriptTurn): boolean {
 
 function isSettledRow(turn: TranscriptTurn): boolean {
   return !IN_FLIGHT_ROW_STATUSES.has(String(turn.status ?? ''));
-}
-
-function proveTranscriptSteps(recovery: SessionRecovery, tid: string, row: TranscriptTurn): void {
-  const offset = row.iterations_offset ?? 0;
-  const steps = row.iterations?.flatMap((step, index) => step.partial ? [] :
-    [step.position ?? offset + index + 1]) ?? [];
-  if (steps.length && steps.length === row.iterations?.length && offset === 0 &&
-      steps.length === (row.iterations_total ?? steps.length)) {
-    const covered = new Set(recovery.traceElisions(tid));
-    recovery.proveElisions((item) => covered.has(item));
-  } else {
-    recovery.proveSteps(tid, new Set(steps));
-  }
-}
-
-// Each selected turn can need one row and one trace request.
-const BY_ID_TURNS_PER_BATCH = 4;
-
-async function recoverHeldTurns(
-  client: GatewayClient,
-  sid: string,
-  recovery: SessionRecovery | undefined,
-  rows: readonly TranscriptTurn[],
-  signal: AbortSignal,
-  apply: (tid: string, patch: Partial<TranscriptTurn>) => void,
-  snapshot?: SessionAttached,
-  allowParked = false,
-): Promise<void> {
-  if (!recovery || signal.aborted) return;
-  const held = new Map(rows.map((row) => [rowId(row), row]));
-  const targets = new Map<string, Set<ReturnType<SessionRecovery['byIdElisions']>[number]>>();
-  const candidates = recovery.byIdElisions(allowParked).sort((a, b) => (a.byIdAttempts ?? 0) - (b.byIdAttempts ?? 0));
-  for (const item of candidates) {
-    if (!held.has(item.tid) || item.tid === snapshot?.turn?.turn_id) continue;
-    if (item.epoch === snapshot?.epoch && item.seq > snapshot.seq) continue;
-    let covered = targets.get(item.tid);
-    if (!covered) {
-      if (targets.size === BY_ID_TURNS_PER_BATCH) continue;
-      targets.set(item.tid, covered = new Set());
-    }
-    covered.add(item);
-  }
-  await Promise.all([...targets].map(([tid, covered]) => recovery.readTrace(tid, signal, async () => {
-    const pending = new Set(recovery.byIdElisions(allowParked).filter((item) => covered.has(item)));
-    if (!pending.size) return;
-    for (const item of pending) item.byIdAttempts = (item.byIdAttempts ?? 0) + 1;
-    const row = held.get(tid)!;
-    const isSettledTranscript = isSettledRow(row);
-    const stored = isSettledTranscript ? row : await client.turnStatus(sid, tid, signal);
-    if (signal.aborted || !stored || (!isSettledTranscript && !isSettledTurnStatus(stored.status ?? ''))) return;
-    if (stored !== row) {
-      const { status, content, request, request_kind, council } = stored;
-      apply(tid, { status, content: content ?? row.content, request: request ?? row.request,
-        request_kind: request_kind ?? row.request_kind, council: council ?? row.council });
-    }
-    recovery.proveStoredTurn(tid);
-    const traces = new Set(recovery.traceElisions(tid).filter((item) => pending.has(item)));
-    if (!traces.size) return;
-    const steps = client.cachedTurnTrace(sid, row) || await client.turnTrace(sid, tid, signal, row);
-    const total = stored.iteration_count ?? row.iterations_total ?? (row.iterations_offset ?? 0) + (row.iterations?.length ?? 0);
-    if (signal.aborted || !steps?.length || steps.length < total || steps.some((step) => step.partial)) return;
-    const positions = new Set(steps.map((step, index) => step.position ?? index + 1));
-    if ([...traces].some((item) => item.iteration !== undefined && !positions.has(item.iteration))) return;
-    apply(tid, { iterations: steps, iterations_offset: 0 });
-    recovery.proveElisions((item) => traces.has(item));
-  })));
 }
 
 function rowId(turn: TranscriptTurn): string {
@@ -659,7 +599,7 @@ function retiredTurnAwaitingRow(
   let terminal: SseEvent | undefined;
   for (let index = batch.length - 1; index >= 0 && !terminal; index -= 1) {
     const event = batch[index];
-    if (TURN_TERMINAL_EVENT_TYPES.has(event.type) && eventString(event, 'turn_id') === previous.id) {
+    if (TERMINAL_EVENTS.has(event.type) && eventString(event, 'turn_id') === previous.id) {
       terminal = event;
     }
   }
@@ -671,17 +611,8 @@ function retiredTurnAwaitingRow(
     status: terminalStatus(terminal.type),
     progress: undefined,
     cancelling: false,
-    content: terminalTurnContent(previous, content),
+    content: content.length ? content : previous.content,
   };
-}
-
-function paintedTurnContent(turn: RunningTurn): ContentBlock[] {
-  return turn.content ?? (turn.answer ? [{ id: 'live-answer', type: 'prose', markdown: turn.answer }] : []);
-}
-
-function terminalTurnContent(turn: RunningTurn, blocks: ContentBlock[] | undefined): ContentBlock[] | undefined {
-  if (!blocks?.length) return turn.content;
-  return blocks.every(isLeaderCancelNotice) ? [...paintedTurnContent(turn), ...blocks] : blocks;
 }
 
 /** The transcript shape of a running-turn bubble, for the message that paints it. */
@@ -696,7 +627,9 @@ function runningTurnAsTranscriptTurn(turn: RunningTurn): TranscriptTurn {
     status: turn.status,
     iterations: turn.iterations,
     iterations_offset: turn.iterationsOffset,
-    content: paintedTurnContent(turn),
+    content:
+      turn.content ??
+      (turn.answer ? [{ id: 'live-answer', type: 'prose', markdown: turn.answer }] : []),
   };
 }
 
@@ -720,6 +653,27 @@ function commandPhase(request: string, agentName: string): string | null {
   return null;
 }
 
+interface RunningTurnReplayHead {
+  turnId: string;
+  iteration: number;
+}
+
+/** Keep a chronological replay from walking the visible ticker back to its start. */
+function withRunningReplayHead(
+  turn: RunningTurn | null,
+  head: RunningTurnReplayHead | null,
+): RunningTurn | null {
+  if (
+    !turn ||
+    turn.status !== 'running' ||
+    !head ||
+    turn.id !== head.turnId ||
+    (turn.latestIteration ?? 0) >= head.iteration
+  )
+    return turn;
+  return { ...turn, latestIteration: head.iteration };
+}
+
 function runningTurnPhase(
   turn: RunningTurn,
   connected: boolean,
@@ -734,7 +688,6 @@ function runningTurnPhase(
   const progress = turn.progress;
   const iteration = Math.max(
     turn.iterations.length,
-    last?.position ?? 0,
     turn.latestIteration ?? 0,
     progress?.iteration == null ? 0 : progress.iteration,
   );
@@ -746,7 +699,7 @@ function runningTurnPhase(
       ? `Preparing extensions ${compactLabel(wait.package, '…')}`
       : 'Preparing extensions';
   }
-  if (!progress && last?.error != null) return `${agentName} is retrying`;
+  if (last?.error != null) return `${agentName} is retrying`;
   if (turn.resumed) return `${agentName} is continuing after a gateway restart`;
   // Nothing has arrived from the engine yet. The message IS sent — that is the
   // one thing this screen knows for certain — and the clock beside this line
@@ -843,7 +796,7 @@ function slashCommandMatches(command: SlashCommand, query: string): boolean {
   return name.slice('/skill:'.length).startsWith(query.slice(1));
 }
 
-// `@` file-mention trigger, mirroring the TUI (`file_suggest.clj` trigger-regex)
+// `@` file-mention trigger, mirroring the TUI trigger rule
 // VERBATIM: the `@` must begin a word (start of text or right after whitespace),
 // and `@@` escapes to a literal `@`. `head` is the input text up to the caret.
 const FILE_MENTION_REGEX = /(?:^|\s)@(?!@)(\S*)$/;
@@ -992,19 +945,50 @@ function cancelledTurnSeed(client: GatewayClient, sid: string): ReadonlyMap<stri
 }
 type ScreenRunningTurn = RunningTurn & { terminalConfirmed?: true };
 
-function seedRunningTurn(client: GatewayClient, sid: string): ScreenRunningTurn | null {
-  const turn = client.cachedRunningTurn<ScreenRunningTurn>(sid)?.turn;
-  if (!turn) return null;
-  if (turn.id && (cachedTerminalTurn(client.base, sid, turn.id) || settledTurnRow(client.cachedTranscript(sid), turn.id))) return null;
-  return turn.status === 'running' || turn.terminalConfirmed || runningTurnCarriesOutput(turn) ? turn : null;
+function seedRunningTurn(
+  client: GatewayClient,
+  subscriptions: SessionSubscriptionHub,
+  sid: string,
+): { turn: ScreenRunningTurn; seq: number } | null {
+  const cached = client.cachedRunningTurn<ScreenRunningTurn>(sid);
+  if (!cached) return null;
+  if (cached.turn.id && cachedTerminalTurn(client.base, sid, cached.turn.id)) return null;
+
+  // A settled row with this exact id is the canonical replacement for cached pixels.
+  if (cached.turn.id && settledTurnRow(client.cachedTranscript(sid), cached.turn.id)) return null;
+
+  if (cached.turn.status === 'running') {
+    // Only THIS turn's terminal frame settles it. The hub can still hold an earlier
+    // turn's ending (a missed `turn.started`), and settling on that showed every
+    // running step of a live turn as cancelled after a session switch.
+    if (!subscriptions.hasEndedTurn(sid, cached.turn.id)) return cached;
+    // If a terminal frame arrived off-screen, retain and settle painted content until
+    // persistence catches up; discard an optimistic bubble that never painted anything.
+    if (!runningTurnCarriesOutput(cached.turn)) return null;
+    return {
+      seq: cached.seq,
+      turn: {
+        ...cached.turn,
+        status: 'completed',
+        progress: undefined,
+        cancelling: false,
+      },
+    };
+  }
+
+  // Keep a confirmed end until a row can replace it, even if no output was streamed.
+  // Otherwise a stale session row can restart the turn on the next visit.
+  return cached.turn.terminalConfirmed || runningTurnCarriesOutput(cached.turn)
+    ? cached
+    : null;
 }
 
 /** The hub's state now: `subscribeConnection` reports it before it returns. */
-function currentConnection(subscriptions: SessionSubscriptionHub, sid: string): boolean {
+function currentConnection(subscriptions: SessionSubscriptionHub): boolean {
   let connected = false;
   subscriptions.subscribeConnection((live) => {
     connected = live;
-  }, sid)();
+  })();
   return connected;
 }
 
@@ -1086,6 +1070,100 @@ function composerAttachmentIntake(limits: AttachmentLimits | null, attached: num
     return { accept, disabled: true, refusal: `You can attach up to ${maximum} files` } as const;
   }
   return { accept, disabled: false, maximum, options: { ...limits, maxFiles: remaining } } as const;
+}
+
+/** Schedule metadata reads without letting repeated ready frames extend a lease. */
+function sessionAudit(read: (repair: boolean, signal: AbortSignal) => Promise<'idle' | 'running' | false>, isRunning: () => boolean) {
+  const cadence = SESSION_METADATA_AUDIT;
+  let auditMs = cadence.legacy_live_ms;
+  let readyIdle: boolean | null = null;
+  let appliedIdle = false;
+  let lastReadAt = Date.now();
+  let audited = false;
+  let failures = 0;
+  let requested = 0;
+  let repaired = 0;
+  let attempt: AbortController | null = null;
+  let lastDisagreementAt = -Infinity;
+  let live = false;
+  let stopped = false;
+  let timer: number;
+  function arm() {
+    window.clearTimeout(timer);
+    const repairing = requested > repaired;
+    const cap = live && readyIdle && appliedIdle && !isRunning() && !repairing ? auditMs : cadence.legacy_live_ms;
+    const interval = repairing ? cadence.repair_retry_ms : live ? cap : cadence.disconnected_ms;
+    const due = lastReadAt + Math.min(cap, interval * 2 ** failures);
+    if (!stopped) timer = window.setTimeout(tick, Math.max(0, due - Date.now()));
+  }
+  async function tick(replace = false) {
+    if (stopped || (!replace && attempt) || document.visibilityState === 'hidden') return;
+    window.clearTimeout(timer);
+    attempt?.abort();
+    const current = (attempt = new AbortController());
+    const revision = requested;
+    // Pending adoption must not hold the five-minute lease either.
+    audited = true;
+    appliedIdle = false;
+    lastReadAt = Date.now();
+    timer = window.setTimeout(() => void tick(true), cadence.legacy_live_ms);
+    const result = await read(revision > repaired, current.signal).catch(() => false as const);
+    if (attempt !== current) return;
+    if (result) repaired = revision;
+    appliedIdle = result === 'idle';
+    failures = result ? 0 : failures + 1;
+    attempt = null;
+    arm();
+  }
+  arm();
+  return {
+    ready: (idle: boolean, verdict?: 'repair' | 'disagree', lease?: number) => {
+      if (!idle) appliedIdle = false;
+      readyIdle = idle;
+      auditMs = lease && Number.isFinite(lease) ? lease : cadence.legacy_live_ms;
+      // An HTTP read started before this ready frame cannot apply its snapshot.
+      // Abort it even if the frame agrees with what the screen already paints.
+      const pending = attempt !== null;
+      attempt?.abort();
+      attempt = null;
+      if (verdict === 'disagree') {
+        const now = Date.now();
+        if (!pending || now - lastDisagreementAt >= cadence.disconnected_ms) {
+          lastDisagreementAt = now;
+          void tick();
+          return;
+        }
+        requested += 1;
+      } else if (verdict === 'repair') {
+        requested += 1;
+        void tick();
+        return;
+      }
+      arm();
+    },
+    openedIdle: () => {
+      if (readyIdle !== null || audited) return;
+      appliedIdle = true;
+      arm();
+    },
+    reschedule: () => {
+      if (isRunning()) appliedIdle = false;
+      if (!attempt) arm();
+    },
+    repair: () => { requested += 1; void tick(); },
+    wake: () => void tick(true),
+    connection: (connected: boolean) => {
+      if (connected === live) return;
+      live = connected;
+      if (!live) {
+        auditMs = cadence.legacy_live_ms;
+        readyIdle = null;
+        appliedIdle = false;
+      }
+      if (!attempt) arm();
+    },
+    stop: () => { stopped = true; attempt?.abort(); window.clearTimeout(timer); },
+  };
 }
 
 export function SessionScreen({
@@ -1250,16 +1328,13 @@ export function SessionScreen({
   const [loading, setLoading] = useState(() => !fresh && openingTranscript === null);
   // Open on the hub's real state: a first frame that says "Reconnecting" over a live
   // socket flashes in the header on every switch.
-  const [detailLabels, setDetailLabels] = useState<{ sid: string; agentName?: string; goal?: Session['goal'] } | null>(null);
-  const sessionAgentName = (detailLabels?.sid === sid ? detailLabels.agentName : undefined) ?? session?.agent_name;
-  const sessionGoal = detailLabels?.sid === sid && detailLabels.goal !== undefined ? detailLabels.goal : session?.goal;
-  const [connected, setConnected] = useState(() => currentConnection(subscriptions, sid));
+  const [connected, setConnected] = useState(() => currentConnection(subscriptions));
   // A turn that was already running when the screen opened is restored, not new.
   const [openedAt] = useState(() => Date.now());
   // The bubble this screen re-enters with, resolved ONCE at mount.
-  const [runningTurnSeed] = useState(() => seedRunningTurn(client, sid));
-  const [running, setRunning] = useState(runningTurnSeed?.status === 'running');
-  const [runningTurn, setRunningTurn] = useState<RunningTurn | null>(runningTurnSeed ?? null);
+  const [runningTurnSeed] = useState(() => seedRunningTurn(client, subscriptions, sid));
+  const [running, setRunning] = useState(runningTurnSeed?.turn.status === 'running');
+  const [runningTurn, setRunningTurn] = useState<RunningTurn | null>(runningTurnSeed?.turn ?? null);
   const [cancelledTurnSnapshots, setCancelledTurnSnapshots] = useState<
     ReadonlyMap<string, RunningTurn>
   >(() => cancelledTurnSeed(client, sid));
@@ -1283,8 +1358,7 @@ export function SessionScreen({
   }, []);
   const [queued, setQueued] = useState<QueuedTurn[]>(() => client.cachedQueuedTurns(sid) ?? []);
   // Queue reads can race newer live removals. Accept a row only when its last live
-  // delta predates the read that returned it. Count changes, not milliseconds.
-  const queueRevisionRef = useRef(0);
+  // delta predates the read that returned it.
   const queueDeltasRef = useRef(new Map<string, QueueDelta>());
   const queueOrderRef = useRef<QueueOrderDelta | null>(null);
   // Preview a move without changing the order used to recover from a refusal.
@@ -1293,14 +1367,14 @@ export function SessionScreen({
   const noteQueueDelta = useCallback(
     (tid: string, row: QueuedTurn | null) => {
       if (!tid) return;
-      queueDeltasRef.current.set(tid, { at: ++queueRevisionRef.current, row });
+      queueDeltasRef.current.set(tid, { at: Date.now(), row });
       if (!row) client.forgetQueuedTurn(sid, tid);
     },
     [client, sid],
   );
   const noteQueueOrder = useCallback(
     (order: readonly string[]) => {
-      queueOrderRef.current = { at: ++queueRevisionRef.current, order };
+      queueOrderRef.current = { at: Date.now(), order };
       client.noteQueuedTurnOrder(sid, order);
       setQueued((current) => reorderQueuedTurns(current, order));
     },
@@ -1314,7 +1388,6 @@ export function SessionScreen({
       for (const tid of merged.forget) client.forgetQueuedTurn(sid, tid);
       if (move && move.at >= readStartedAt) client.noteQueuedTurnOrder(sid, move.order);
       setQueued(merged.rows);
-      return merged.rows;
     },
     [client, sid],
   );
@@ -1506,7 +1579,7 @@ export function SessionScreen({
       setAttachments([...attachmentsRef.current, ...staged.attachments]);
       setPrompt(staged.text);
       editor?.setSelectionRange(staged.caret, staged.caret);
-      if (sid && isActive && !isArchived && staged.attachments.length && currentConnection(subscriptions, sid)) {
+      if (sid && isActive && !isArchived && staged.attachments.length && currentConnection(subscriptions)) {
         for (const attachment of staged.attachments) {
           client.stageTurnAttachment(sid, attachment);
         }
@@ -1604,18 +1677,32 @@ export function SessionScreen({
   const resumePinRef = useRef(false);
   const showJumpRef = useRef(false);
   const remainingMessagesRef = useRef(0);
-  const runningTurnRef = useRef<ScreenRunningTurn | null>(runningTurnSeed ?? null);
+  const runningTurnRef = useRef<ScreenRunningTurn | null>(runningTurnSeed?.turn ?? null);
   const updateRunningTurn = useCallback((update: (turn: ScreenRunningTurn | null) => ScreenRunningTurn | null) => {
     const next = update(runningTurnRef.current);
     runningTurnRef.current = next;
     setRunningTurn(next);
   }, []);
+  // Journal cursor of the newest event already folded into the running-turn bubble. The
+  // hub replays a still-streaming turn from its `turn.started` on every
+  // (re)subscribe; when the bubble was seeded from cache those frames are
+  // ALREADY in it, and re-applying them would reset it to empty and re-append
+  // the same prose. Anything at or below this seq is dropped.
+  const lastRunningTurnSeqRef = useRef(runningTurnSeed?.seq ?? -1);
+  // `subscription.ready` is flushed before the chronological running-turn replay.
+  // Hold its current position across that backfill so the ticker says where the
+  // turn IS, while old thinking/forms arrive underneath without counting upward.
+  const latestReplayHeadRef = useRef<RunningTurnReplayHead | null>(null);
   // The sid whose bubble the cache effect last wrote, so a session switch never
   // stores the outgoing bubble under the incoming id.
   const runningTurnSidRef = useRef(sid);
   // Turns that this screen settled from a terminal frame or a registry verdict. They
   // really ended, so a stale `live` session row must never reopen their bubbles.
   const endedTurnIdsRef = useRef(new Set<string>());
+  const probeTurnOnWakeRef = useRef<(() => void) | null>(null);
+  const reconcileRefusedStopRef = useRef<(() => void) | null>(null);
+  const rescheduleAuditRef = useRef<(() => void) | null>(null);
+  const noteIdleOpenRef = useRef<(() => void) | null>(null);
   // turn id -> what THIS device authored for a message it queued behind the running
   // turn. A user cancel drops the whole pre-cancel backlog server-side
   // (`drop-cancelled-backlog!`), so without a local copy the text, its pastes and its
@@ -1792,10 +1879,10 @@ export function SessionScreen({
   const rememberSent = (turnId: string | undefined, sent: GatewayAttachment[]) => {
     client.rememberSentAttachments(sid, turnId, sent);
   };
+  const runningRef = useRef(false);
   // Do not retire an optimistic bubble while its submit request is still in flight;
   // an overlapping registry read describes the state before that submission.
   const submitsInFlightRef = useRef(0);
-  const [hidePendingPrompt, setHidePendingPrompt] = useState(false);
   const turnsRef = useRef<TranscriptTurn[]>([]);
   const cancelRef = useRef<() => void>(() => undefined);
   // Reuse the keys and session when the same `/new-session` fails.
@@ -1817,14 +1904,23 @@ export function SessionScreen({
   // Mirror the latest render values for async callbacks. Written in an effect so
   // render itself stays pure.
   useEffect(() => {
+    runningRef.current = running;
     turnsRef.current = turns;
   });
 
 
-  // Keep the last painted bubble in memory until a new snapshot replaces it.
+  // Remember the running-turn bubble so LEAVING and RE-ENTERING this session repaints it
+  // instantly instead of showing the previous turn's ending until a replay or a
+  // refetch lands. Memory only (see `rememberRunningTurn`), keyed with the journal
+  // cursor already folded in so the replay that follows resubscription can be
+  // dropped rather than applied twice.
+  //
+  // The guard matters on a session switch: this effect runs with the NEW sid
+  // while `runningTurn` still holds the OUTGOING session's bubble — the reset effect
+  // below is what re-points both, and it sets `runningTurnSidRef` when it does.
   useEffect(() => {
     if (runningTurnSidRef.current !== sid) return;
-    client.rememberRunningTurn(sid, runningTurn);
+    client.rememberRunningTurn(sid, runningTurn, lastRunningTurnSeqRef.current);
   }, [client, sid, runningTurn]);
 
   // Switching session identity resets this screen's whole view state. React's
@@ -1855,10 +1951,10 @@ export function SessionScreen({
     earlierSidRef.current = sid;
     // Re-entering a session that is STILL streaming keeps its bubble: dropping it
     // here is what made the reader land on the previous turn's ending and wait for
-    // a snapshot before the in-flight answer came back.
-    const seed = seedRunningTurn(client, sid);
-    setRunningTurn(seed ?? null);
-    setRunning(seed?.status === 'running');
+    // a replay before the in-flight answer came back.
+    const seed = seedRunningTurn(client, subscriptions, sid);
+    setRunningTurn(seed?.turn ?? null);
+    setRunning(seed?.turn.status === 'running');
     setCancelledTurnSnapshots(cancelledTurnSeed(client, sid));
     settlingTurnRef.current = null;
     setSettlingTurn(null);
@@ -1867,11 +1963,12 @@ export function SessionScreen({
     setQueued(client.cachedQueuedTurns(sid) ?? []);
     setQueueMove(null);
     setQueuePaused(null);
-    runningTurnRef.current = seed ?? null;
-    const seededTurn = seed;
+    runningTurnRef.current = seed?.turn ?? null;
+    const seededTurn = seed?.turn;
     endedTurnIdsRef.current = new Set(
       seededTurn?.terminalConfirmed && seededTurn.id ? [seededTurn.id] : [],
     );
+    lastRunningTurnSeqRef.current = seed?.seq ?? -1;
     runningTurnSidRef.current = sid;
     setSession(client.cachedSession(sid));
     setAttachments([...peekDraftMessage(draftMessageId).attachments]);
@@ -2593,7 +2690,7 @@ export function SessionScreen({
       }
       endedTurnIdsRef.current.add(tid);
       runningTurnRef.current = null;
-      client.rememberRunningTurn(sid, null);
+      client.rememberRunningTurn(sid, null, lastRunningTurnSeqRef.current);
       setRunning(false);
       // The durable row inherits the streamed trace in the same render.
       setHandedOverRowId(tid);
@@ -2603,39 +2700,6 @@ export function SessionScreen({
     },
     [client, sid, widenWindowForHandover, followThroughHandover],
   );
-
-  const handOverRetainedRow = useCallback((row: TranscriptTurn) => {
-    const held = settlingTurnRef.current;
-    if (!held || held.id !== row.turn_id) return;
-    if (stoppedTurnRow(row)) setCancelledTurnSnapshots((current) => withStoppedWork(current, held));
-    setHandedOverRowId(row.turn_id);
-    settlingTurnRef.current = null;
-    setSettlingTurn(null);
-  }, []);
-
-  const proveHistory = useCallback((rows: readonly TranscriptTurn[] | null) => {
-    const recovery = subscriptions.recovery(sid);
-    if (!recovery || !rows) return;
-    for (const row of rows) {
-      if (!isSettledRow(row)) continue;
-      const tid = rowId(row);
-      if (runningTurnRef.current && !runningTurnRef.current.id &&
-          recovery.elisions((item) => item.type === 'turn.started' && item.tid === tid).length) {
-        // Do not assign an unknown row to this send. Hide the pending prompt until its reply.
-        setHidePendingPrompt(true);
-      }
-      recovery.proveStoredTurn(tid);
-      proveTranscriptSteps(recovery, tid, row);
-    }
-  }, [sid, subscriptions]);
-
-  const transcriptProofSignal = useRef<AbortSignal | undefined>(undefined);
-  const recoverTraces = useCallback((rows: readonly TranscriptTurn[], signal: AbortSignal, snapshot?: SessionAttached, allowParked = false) =>
-    recoverHeldTurns(client, sid, subscriptions.recovery(sid), rows, signal, (tid, patch) => {
-      setTurns((current) => current.some((row) => rowId(row) === tid)
-        ? current.map((row) => rowId(row) === tid ? { ...row, ...patch } : row)
-        : current);
-    }, snapshot, allowParked), [client, sid, subscriptions]);
 
   // Pass the session's meta `row` and the transcript is re-read ONLY when that
   // row says a turn was persisted since the copy already on screen — a long
@@ -2657,11 +2721,8 @@ export function SessionScreen({
         // A background warm can replace the cache while this screen holds older rows.
         // "Unchanged" confirms that cache, not necessarily the transcript already painted.
         const next = received ?? client.cachedTranscript(sid);
-        proveHistory(next);
         const finished = settledTurnRow(next, runningTurnRef.current?.id ?? '');
         if (finished) handOverSettledRow(finished);
-        const retained = settledTurnRow(next, settlingTurnRef.current?.id ?? '');
-        if (retained) handOverRetainedRow(retained);
         if (!next || next === turnsRef.current) {
           setTurnsFresh(true);
           // Unchanged: keep the painted turns, their object identities, and the
@@ -2698,7 +2759,7 @@ export function SessionScreen({
         return fail(cause);
       }
     },
-    [client, sid, handOverSettledRow, handOverRetainedRow, proveHistory],
+    [client, sid, handOverSettledRow],
   );
   // Activity is transcript-native, like in the TUI. Resolve its live picture before
   // building either row owner so optimistic and persisted handoff paints one slot.
@@ -2747,8 +2808,263 @@ export function SessionScreen({
       : all;
   }, [sessionLiveViews, hiddenComments]);
 
-  // Keep the reader's scroll position when the app returns to the foreground.
+  // A live-only subscription cannot replay `turn.started`. When opening an already
+  // running session, seed its bubble from persisted session and trace state before
+  // applying new deltas.
+  const adoptRunningTurn = useCallback(
+    async (row: Session | null, signal?: AbortSignal, rows?: readonly TranscriptTurn[] | null) => {
+      const tid = row?.live ? (row.current_turn_id ?? '') : '';
+      const turnEnded = () =>
+        endedTurnIdsRef.current.has(tid) ||
+        subscriptions.hasEndedTurn(sid, tid) ||
+        cachedTerminalTurn(client.base, sid, tid) !== null;
+      if (!tid || turnEnded()) return;
+      const transcript = rows ?? turnsRef.current;
+      if (settledTurnRow(transcript, tid)) return;
+      const persisted = transcript.find((turn) => rowId(turn) === tid) ?? null;
+
+      // A streaming bubble owns deltas newer than the durable row. Adopt only when
+      // no running bubble for this canonical id is already painted.
+      const held = runningTurnRef.current;
+      if (held?.id === tid && held.status !== 'running') {
+        // The gateway still runs the turn that this bubble shows as settled, and nothing
+        // proved that the turn ended: an earlier visit settled it too early. Reopen it,
+        // or its running steps stay cancelled and its live views stay gone.
+        const reopened: RunningTurn = { ...held, status: 'running', cancelling: false };
+        runningTurnRef.current = reopened;
+        setRunningTurn(reopened);
+      }
+      if (held && (held.status === 'running' || held.id === tid)) {
+        setRunning(true);
+        return;
+      }
+
+      const inlineTrace = persisted?.iterations;
+      let iterations: TranscriptIteration[];
+      if (inlineTrace != null) {
+        iterations = inlineTrace;
+      } else {
+        try {
+          iterations = await client.turnTrace(sid, tid, signal);
+        } catch {
+          return false;
+        }
+      }
+      if (signal?.aborted || turnEnded()) return;
+      const now = runningTurnRef.current;
+      if (now && (now.status === 'running' || now.id === tid)) return;
+      // `running_started_at` is the GATEWAY's clock; the bubble's elapsed timer
+      // reads the device's. Rebase through `server_time_ms` (shipped in the same
+      // response for exactly this) so a phone minutes off UTC does not show a
+      // turn that started in the future or an hour ago.
+      const startedAt =
+        row?.running_started_at != null && row.server_time_ms != null
+          ? Date.now() - Math.max(0, row.server_time_ms - row.running_started_at)
+          : typeof persisted?.created_at === 'number' && Number.isFinite(persisted.created_at)
+            ? persisted.created_at -
+              (row?.server_time_ms != null ? row.server_time_ms - Date.now() : 0)
+            : Date.now();
+      const adopted: RunningTurn = {
+        id: tid,
+        position: persisted?.position ?? row?.running_position,
+        createdAt: persisted?.created_at ?? row?.running_created_at ?? row?.running_started_at,
+        request: row?.running_request ?? persisted?.request ?? '',
+        requestKind: row?.running_request_kind ?? persisted?.request_kind,
+        council: row?.running_council ?? persisted?.council,
+        answer: '',
+        iterations,
+        iterationsOffset: persisted?.iterations_offset,
+        startedAt,
+        status: 'running',
+      };
+      const current = withRunningReplayHead(adopted, latestReplayHeadRef.current) ?? adopted;
+      runningTurnRef.current = current;
+      setRunningTurn(current);
+      setRunning(true);
+    },
+    [client, sid, subscriptions],
+  );
+
   useEffect(() => {
+    const controller = new AbortController();
+    // Meta FIRST: it is a tiny payload whose stamp decides whether the transcript
+    // has to be read back at all. Re-entering a session that has not moved then
+    // costs one small request and no re-render, instead of refetching, reparsing
+    // and re-rendering the whole history every time you walk back into it.
+    const backlogReadAt = Date.now();
+    const queuePausedRevision = queuePausedRevisionRef.current;
+    void (async () => {
+      // A COLD open holds no cached rows, so the meta row cannot save the
+      // transcript read — it can only delay it by a whole round trip on a link
+      // that is often a phone on someone else's network. Ask for both at once
+      // there. A re-entry keeps the meta-first order, where the stamp is exactly
+      // what makes the transcript read free.
+      const noRows = !client.cachedTranscript(sid)?.length;
+      const body = noRows ? loadTranscript(undefined, controller.signal) : null;
+      let row: Session | null = null;
+      const applyMeta = (next: Session) => {
+        if (controller.signal.aborted) return;
+        setSession(next);
+        acceptQueueBacklog(client.cachedQueuedTurns(sid) ?? [], backlogReadAt);
+        if (queuePausedRevisionRef.current === queuePausedRevision) {
+          setQueuePaused(client.cachedQueuePaused(sid));
+        }
+      };
+      try {
+        row = await client.session(sid, controller.signal, true);
+        applyMeta(row);
+      } catch {
+        /* Unreachable gateway: fall through, the transcript read reports it. */
+      }
+      if (controller.signal.aborted) return;
+      const rows = await (body ?? loadTranscript(row, controller.signal));
+      if (controller.signal.aborted) return;
+      // AFTER the transcript: the persisted 'running' placeholder must already be
+      // on screen when the bubble takes it over, or the two swap places and the
+      // turn flickers.
+      await adoptRunningTurn(row, controller.signal, rows);
+      if (!controller.signal.aborted && rows && row && !(row.live ?? row.status === 'running')) {
+        noteIdleOpenRef.current?.();
+      }
+    })();
+    return () => controller.abort();
+  }, [client, sid, loadTranscript, acceptQueueBacklog, adoptRunningTurn]);
+
+  // The replay cursor repairs gaps immediately. The gateway's audit lease also
+  // catches metadata changes that never reached the stream.
+  useEffect(() => {
+    const reconcileOnce = async (repair: boolean, signal: AbortSignal): Promise<'idle' | 'running' | false> => {
+      // Reconciliation uses the running-turn snapshot taken before later transcript and
+      // queue reads, so a newly started turn cannot be cleared by an older verdict.
+      const runningTurnBefore = runningTurnRef.current;
+      const runningTurnIdBefore = runningTurnBefore?.id ?? '';
+      const runningBefore = runningRef.current;
+      const submitBefore = submitsInFlightRef.current > 0;
+      // The same read repairs missed queue events. Preserve live deltas that arrive
+      // while its inclusive session snapshot is in flight.
+      const backlogReadAt = Date.now();
+      const queuePausedRevision = queuePausedRevisionRef.current;
+      let next: Session;
+      try {
+        next = await client.session(sid, signal, true);
+      } catch {
+        return false;
+      }
+      if (signal.aborted) return false;
+      setSession(next);
+      acceptQueueBacklog(client.cachedQueuedTurns(sid) ?? [], backlogReadAt);
+      if (queuePausedRevisionRef.current === queuePausedRevision) {
+        setQueuePaused(client.cachedQueuePaused(sid));
+      }
+      const gatewayRunning = next.live !== undefined ? next.live : next.status === 'running';
+      // A turn can finish while the socket is suspended. Revalidate the transcript
+      // even when no terminal frame arrived.
+      const runningTurnId = runningTurnRef.current?.id ?? '';
+      // Gated on the row this tick just read: an idle session costs one tiny
+      // request per tick instead of re-reading its whole transcript.
+      const read = () =>
+        repair
+          ? client.transcript(sid, signal, undefined, true)
+          : client.transcriptIfMoved(sid, next, signal);
+      let nextTurns: TranscriptTurn[] | null = null;
+      let transcriptOk = true;
+      try {
+        nextTurns = await read();
+      } catch {
+        if (repair) return false;
+        transcriptOk = false;
+      }
+      if (signal.aborted) return false;
+      // A warm read can already have moved the cache while the screen held old rows.
+      const rowsNow = nextTurns ?? client.cachedTranscript(sid) ?? turnsRef.current;
+      const landedRow = settledTurnRow(rowsNow, runningTurnId);
+      const covered = landedRow !== null;
+      if (rowsNow !== turnsRef.current) {
+        setTurns(rowsNow);
+        setTurnsFresh(true);
+        setEarlierRemaining(client.transcriptWindow(sid).offset);
+        // Turns that arrived while the app was away are exactly why the reader
+        // came back. Pin AFTER they render, or the wake's pin lands on the old
+        // height and the new tail sits below the fold.
+        if (resumePinRef.current) requestAnimationFrame(() => pinToEnd());
+      }
+      // Retire only the bubble named by the durable row, and never while the
+      // canonical gateway state still reports that exact turn as running.
+      const stillRunningThis =
+        runningTurnId !== '' && gatewayRunning && (next.current_turn_id ?? '') === runningTurnId;
+      if (landedRow && !stillRunningThis) handOverSettledRow(landedRow);
+      const currentRunningTurn = runningTurnRef.current;
+      const showsWork =
+        (currentRunningTurn !== null &&
+          runningTurnBefore !== null &&
+          (currentRunningTurn.id ?? '') === runningTurnIdBefore) ||
+        (runningRef.current && runningBefore);
+      // A submit still on the wire may not have reached the gateway yet, so it is
+      // the only client-side veto to an idle canonical session state.
+      const submitPending = submitBefore || submitsInFlightRef.current > 0;
+      if (!covered && !gatewayRunning && !submitPending && showsWork) {
+        setRunning(false);
+        // The gateway is idle but its answer is NOT in the transcript yet (the
+        // engine row lags, or the read failed). Stop the ticker — never delete
+        // what the user watched. Deleting here is what made a whole turn, and
+        // every event streamed into it, disappear the moment it ended; the TUI
+        // keeps its snapshotted trace for exactly this case. The next covered read
+        // swaps in the persisted row.
+        updateRunningTurn((turn) => {
+          if (!turn || turn.status !== 'running') return turn;
+          const settledTurn: RunningTurn = {
+            ...turn,
+            status: 'completed',
+            progress: undefined,
+            cancelling: false,
+          };
+          return settledTurn;
+        });
+      }
+      if (signal.aborted) return false;
+      // Last, against the canonical gateway claim this tick read: adopt a turn we are
+      // not painting. That covers a webview the OS reloaded while backgrounded, a turn
+      // another client started, or a stream that reconnected past `turn.started`.
+      // A matching transcript row supplies an inline trace; otherwise the canonical
+      // turn id addresses the gateway trace directly.
+      const tid = next.live ? next.current_turn_id : undefined;
+      if (repair && tid && runningTurnRef.current?.id === tid) {
+        const before = runningTurnRef.current;
+        const applyTrace = (restored: TranscriptIteration[]) => {
+          const current = runningTurnRef.current;
+          if (!signal.aborted && current?.id === tid && current.status === 'running') {
+            const { turn, complete } = repairRunningTrace(current, before, restored);
+            runningTurnRef.current = turn;
+            setRunningTurn(turn);
+            return complete;
+          }
+          return true;
+        };
+        try {
+          if (!applyTrace(await client.turnTrace(sid, tid, signal))) return false;
+        } catch {
+          return false;
+        }
+      }
+      if ((await adoptRunningTurn(next, signal, rowsNow)) === false) return false;
+      if (signal.aborted) return false;
+      // Consumed either way: with no new turns the wake's own pin was enough.
+      resumePinRef.current = false;
+      return transcriptOk && (gatewayRunning ? 'running' : 'idle');
+    };
+    const audit = sessionAudit(reconcileOnce, () => runningRef.current);
+    rescheduleAuditRef.current = audit.reschedule;
+    noteIdleOpenRef.current = audit.openedIdle;
+    reconcileRefusedStopRef.current = audit.repair;
+    const stopLive = subscriptions.subscribeConnection(audit.connection);
+    // Every wake signal, DOM *and* native resume (a Capacitor iOS webview can
+    // resume without firing a single DOM event). Force the multiplexed SSE
+    // stream to reconnect so a silently frozen background socket does not sit
+    // there forever, and drop a latch a suspended request left behind.
+    // Coming back from a glance at a notification, the place you were reading IS
+    // the answer. Coming back to a session you left hours ago, it is noise: the
+    // work moved on and the last thing you saw is buried. So a long absence
+    // returns to the end of the conversation, a short one does not.
     const RESUME_AT_END_AFTER_MS = 60_000;
     let wakeGeometryFrame: number | null = null;
     const reconcileWakeGeometry = () => {
@@ -2767,6 +3083,8 @@ export function SessionScreen({
       syncJump();
     };
     const stopWake = onWake(({ awayMs }) => {
+      subscriptions.resync('wake');
+      probeTurnOnWakeRef.current?.();
       reconcileWakeGeometry();
       // Native resume can precede WebKit's final viewport restoration by one paint.
       // Measure once more after that paint rather than trusting the suspended box.
@@ -2776,38 +3094,74 @@ export function SessionScreen({
         resumePinRef.current = true;
         pinToEnd();
       }
+      audit.wake();
     });
+    const stopReady = subscriptions.subscribeSession(
+      sid,
+      (event) => {
+        if (event.type === 'event.elided' && event.reason === 'replay_unavailable') return audit.repair();
+        if (event.type !== 'subscription.ready') return;
+        if (typeof event.is_live !== 'boolean') return audit.ready(false);
+        const nextSession = client.noteSessionGoal(sid, event.goal);
+        if (nextSession) setSession(nextSession);
+        const agentName = eventString(event, 'agent_name');
+        if (agentName) {
+          client.noteSessionAgentName(sid, agentName);
+          setSession((current) => (current ? { ...current, agent_name: agentName } : current));
+        }
+        const currentRunningTurn = runningTurnRef.current;
+        const painted = currentRunningTurn?.status === 'running' ? currentRunningTurn.id : '';
+        const running = typeof event.current_turn_id === 'string' ? event.current_turn_id : '';
+        const latest =
+          typeof event.latest_iteration === 'number' &&
+          Number.isFinite(event.latest_iteration) &&
+          event.latest_iteration > 0
+            ? Math.trunc(event.latest_iteration)
+            : 0;
+        if (running && latest > 0) {
+          const head = { turnId: running, iteration: latest };
+          latestReplayHeadRef.current = head;
+          const headed = withRunningReplayHead(currentRunningTurn, head);
+          if (headed !== currentRunningTurn) {
+            runningTurnRef.current = headed;
+            setRunningTurn(headed);
+          }
+        } else if (event.is_live === false) {
+          latestReplayHeadRef.current = null;
+        }
+        audit.ready(
+          !event.is_live && !running,
+          event.is_repair ? 'repair' : running !== painted ? 'disagree' : undefined,
+          typeof event.cursor === 'number' ? event.audit_after_ms : undefined,
+        );
+      },
+      { replay: false },
+    );
     return () => {
+      if (reconcileRefusedStopRef.current === audit.repair) reconcileRefusedStopRef.current = null;
+      rescheduleAuditRef.current = null;
+      noteIdleOpenRef.current = null;
+      audit.stop();
       if (wakeGeometryFrame !== null) window.cancelAnimationFrame(wakeGeometryFrame);
       stopWake();
+      stopReady();
+      stopLive();
     };
-  }, [pinToEnd, syncJump]);
+  }, [
+    client,
+    sid,
+    loadTranscript,
+    subscriptions,
+    pinToEnd,
+    syncJump,
+    acceptQueueBacklog,
+    adoptRunningTurn,
+    handOverSettledRow,
+  ]);
 
-  const [prefixRead, setPrefixRead] = useState<{
-    sid: string; tid: string; before: number; replace: ReadonlySet<number>;
-  } | null>(null);
-  useEffect(() => {
-    if (!prefixRead || prefixRead.sid !== sid) return;
-    const held = runningTurnRef.current;
-    const { tid, before, replace } = prefixRead;
-    if (held?.id !== tid) return;
-    const complete = new Set(held.iterations.flatMap((step) => {
-      const position = step.position ?? 0;
-      return !step.partial && position > 0 && position < before ? [position] : [];
-    }));
-    if (complete.size === before - 1 && [...replace].every((position) => complete.has(position))) return;
-    const controller = new AbortController();
-    void client.turnTrace(sid, tid, controller.signal).then((rows) => {
-      if (controller.signal.aborted || runningTurnRef.current?.id !== tid) return;
-      updateRunningTurn((turn) => turn?.id === tid ? mergeStoredPrefix(turn, rows, before, replace) : turn);
-      for (const [index, row] of rows.entries()) {
-        const position = row.position ?? index + 1;
-        if (!row.partial && position > 0 && position < before) complete.add(position);
-      }
-      subscriptions.recovery(sid)?.proveSteps(tid, complete);
-    }).catch(() => undefined);
-    return () => controller.abort();
-  }, [client, prefixRead, sid, subscriptions, updateRunningTurn]);
+  // Keep the 30-second fallback while a running turn is painted, even if its
+  // quicker status probe cannot reach the gateway.
+  useEffect(() => { rescheduleAuditRef.current?.(); }, [running]);
 
   const refreshSlashCommands = useCallback(
     (signal?: AbortSignal) => {
@@ -3139,98 +3493,9 @@ export function SessionScreen({
     };
   }, []);
 
-  const pinAfterColdRead = useEffectEvent(() => {
-    if (resumePinRef.current) requestAnimationFrame(() => pinToEnd());
-    resumePinRef.current = false;
-  });
-
   useEffect(() => {
     let disposed = false;
     const attachmentReads = new AbortController();
-    transcriptProofSignal.current = attachmentReads.signal;
-    let coldReads: AbortController | undefined;
-    let requestRead: AbortController | undefined;
-    let prefix: { sid: string; tid: string; before: number; replace: ReadonlySet<number> } | null = null;
-    const elidedSteps = new Set<number>();
-    let labels: { sid: string; agentName?: string; goal?: Session['goal'] } = { sid };
-    const applyLabels = (event: SseEvent) => {
-      const name = eventString(event, 'agent_name');
-      const goal = sessionGoalFromWire(event.goal);
-      if (name) {
-        labels = { ...labels, agentName: name };
-        client.noteSessionAgentName(sid, name);
-      }
-      if (goal || event.goal === null) {
-        if (!goal || !labels.goal || goal.revision >= labels.goal.revision) labels = { ...labels, goal };
-        client.noteSessionGoal(sid, event.goal);
-      }
-      setDetailLabels(labels);
-    };
-    const applyQueue = (rows: QueuedTurn[], paused: QueuePausedInfo | null, startedAt: number, pauseRevision: number) => {
-      flushEvents(true);
-      const merged = acceptQueueBacklog(rows, startedAt);
-      if (queuePausedRevisionRef.current === pauseRevision) setQueuePaused(paused);
-      return merged.map((row) => row.turnId);
-    };
-    const readQueue = () => {
-      const recovery = subscriptions.recovery(sid);
-      recovery?.readQueue(async (signal) => {
-        flushEvents(true);
-        const covered = new Set(recovery.queueElisions());
-        const startedAt = ++queueRevisionRef.current;
-        const pauseRevision = queuePausedRevisionRef.current;
-        const { turns, paused } = await client.queuedTurns(sid, signal);
-        if (signal.aborted) return;
-        const ids = applyQueue(turns, paused, startedAt, pauseRevision);
-        recovery.proveQueueRead(ids, covered);
-        recovery.proveElisions((item) => covered.has(item));
-      });
-    };
-    const readCold = async (controller: AbortController): Promise<TranscriptTurn[] | null> => {
-      const { signal } = controller;
-      const recovery = subscriptions.recovery(sid);
-      const finishQueue = recovery?.holdQueue(controller);
-      const covered = new Set(recovery?.queueElisions());
-      const bound = recovery?.boundQueueIds();
-      const readTranscript = (row?: Session | null) => retryColdRead(signal, () => loadTranscript(row, signal), !!recovery);
-      const transcript = client.cachedTranscript(sid)?.length ? null : readTranscript();
-      const row = await retryColdRead(signal, async () => {
-        const readStartedAt = ++queueRevisionRef.current;
-        const pauseRevision = queuePausedRevisionRef.current;
-        const session = await client.session(sid, signal, true);
-        if (signal.aborted || !session) return null;
-        const ids = applyQueue(client.cachedQueuedTurns(sid) ?? [], client.cachedQueuePaused(sid), readStartedAt, pauseRevision);
-        recovery?.proveQueueRead(ids, covered, bound);
-        setSession(session);
-        return session;
-      }, !!recovery).finally(finishQueue);
-      if (signal.aborted) return null;
-      const history = await (transcript ?? readTranscript(row));
-      if (signal.aborted) return null;
-      pinAfterColdRead();
-      return row ? history : null;
-    };
-    const settleFromRow = async (tid: string, signal: AbortSignal): Promise<boolean> => {
-      if (endedTurnIdsRef.current.has(tid)) return false;
-      const row = await client.turnStatus(sid, tid, signal).catch(() => null);
-      if (disposed || signal.aborted || endedTurnIdsRef.current.has(tid) || !row?.status || !isTerminalTurnStatus(row.status)) return false;
-      const type = row.status === 'failed' ? 'turn.failed' :
-        row.status === 'cancelled' ? 'turn.cancelled' : 'turn.completed';
-      const retained = settlingTurnRef.current;
-      if (retained?.id === tid) {
-        const next = { ...retained, status: terminalStatus(type), content: terminalTurnContent(retained, row.content) };
-        settlingTurnRef.current = next;
-        setSettlingTurn(next);
-        if (next.status === 'cancelled') setCancelledTurnSnapshots((held) => withStoppedWork(held, next));
-      }
-      const recovery = subscriptions.recovery(sid);
-      const owns = retained?.id === tid || runningTurnRef.current?.id === tid;
-      const stored = settle({ type, turn_id: tid, content: row.content });
-      if (owns) recovery?.proveStoredTurn(tid);
-      await stored;
-      return !signal.aborted && !disposed &&
-        (owns || !recovery?.elisions((item) => item.tid === tid && item.type === 'turn.started').length);
-    };
     async function settle(event: SseEvent) {
       if (disposed) return;
       const type = event.type;
@@ -3238,7 +3503,6 @@ export function SessionScreen({
       // another turn meanwhile, which must not be settled by this callback.
       const finishedId = eventString(event, 'turn_id');
       if (!finishedId) return;
-      subscriptions.recovery(sid)?.proveReceipt(finishedId);
       endedTurnIdsRef.current.add(finishedId);
       const ownsTerminal = (turn: RunningTurn | null) => turn?.id === finishedId;
       const streamedTurn = runningTurnRef.current;
@@ -3267,10 +3531,14 @@ export function SessionScreen({
           // paint it immediately instead of settling to a bare meta/footer row.
           // A leader stop with no answer ships only its notice: add it to the streamed
           // blocks, because it does not replace them.
-          content: terminalTurnContent(streamedTurn, terminalBlocks),
+          content: !terminalBlocks?.length
+            ? streamedTurn.content
+            : terminalBlocks.every(isLeaderCancelNotice)
+              ? [...(streamedTurn.content ?? []), ...terminalBlocks]
+              : terminalBlocks,
         };
         runningTurnRef.current = next;
-        client.rememberRunningTurn(sid, next);
+        client.rememberRunningTurn(sid, next, lastRunningTurnSeqRef.current);
         setRunningTurn(next);
       }
       // Keep the streamed running turn on screen until the finished turn is
@@ -3282,7 +3550,9 @@ export function SessionScreen({
       // The durable row and streamed bubble share one id, so the swap below can
       // identify exactly which row replaces which bubble.
       let next: TranscriptTurn[] | null = null;
-      // Refresh the meta row with the transcript so the screen has the current turn status.
+      // Refresh the meta row alongside the transcript: the transcript read stamps
+      // itself with the freshest row it can see, so the next reconcile tick knows
+      // this copy is current and skips its own read.
       void client
         .session(sid)
         .then((row) => {
@@ -3325,9 +3595,7 @@ export function SessionScreen({
         if (disposed) return;
       }
       if (next) {
-        proveHistory(next);
         setTurns(next);
-        void recoverTraces(next, attachmentReads.signal);
         // This read WAS confirmed against the gateway this visit, so a running
         // row in it is real and may paint. Without the flag `visibleTurns`
         // filtered the placeholder row out while the running-turn bubble was being
@@ -3343,8 +3611,12 @@ export function SessionScreen({
         const landed = coveringRow(next);
         if (landed && ownsTerminal(runningTurnRef.current)) {
           handOverSettledRow(landed);
-        } else if (landed) {
-          handOverRetainedRow(landed);
+        } else if (landed && settlingTurnRef.current?.id === finishedId) {
+          // A queued turn took the bubble before this row landed. Its retained copy
+          // hands over here, in the same batch; the window was widened when it was kept.
+          setHandedOverRowId(rowId(landed));
+          settlingTurnRef.current = null;
+          setSettlingTurn(null);
         }
       }
       if (type === 'turn.failed') {
@@ -3363,11 +3635,13 @@ export function SessionScreen({
     // Match the TUI's 150 ms live-body throttle. One reducer pass and one React
     // state update replace hundreds of token-level updates during fast streams.
     const eventQueue: SseEvent[] = [];
-    let queueEpoch = '';
-    const proveQueueDelta = (event: SseEvent, tid: string) =>
-      subscriptions.recovery(sid)?.proveQueueDelta(tid, event.seq, queueEpoch);
+    // Highest seq ENQUEUED, which runs ahead of the highest seq APPLIED for as
+    // long as a flush is pending. Dedup has to key off this one (an event sitting
+    // in the queue must not be taken again on a resubscribe replay), while the
+    // cache cursor may only ever advance with content that is actually folded in.
+    let enqueuedSeq = lastRunningTurnSeqRef.current;
     let timerId: number | null = null;
-    const flushEvents = (force = false) => {
+    const flushEvents = () => {
       if (timerId !== null) window.clearTimeout(timerId);
       timerId = null;
       // Streaming Markdown repeatedly reflows the transcript. During an OS
@@ -3375,8 +3649,17 @@ export function SessionScreen({
       // commit both burns the frame budget and moves the live bottom underneath
       // the frozen scroll transaction. Keep body frames queued until the final
       // viewport is known; lifecycle frames still punch through immediately.
-      if (!force && isViewportRotating() && !eventQueue.some(forcesRunningTurnFlushDuringRotation)) return;
+      if (isViewportRotating() && !eventQueue.some(forcesRunningTurnFlushDuringRotation)) return;
       const drained = eventQueue.splice(0);
+      // Advance the cached cursor HERE, not on arrival: unmounting drops the
+      // pending queue, and a cursor that had already counted those frames would
+      // make the next visit filter them out of a bubble that never got them —
+      // a hole in the answer that only the terminal frame could fill.
+      for (const event of drained) {
+        if (typeof event.seq === 'number' && event.seq > lastRunningTurnSeqRef.current) {
+          lastRunningTurnSeqRef.current = event.seq;
+        }
+      }
       const batch = sessionEventBatch(drained);
       if (!batch.length) return;
 
@@ -3398,11 +3681,8 @@ export function SessionScreen({
             // put back the text or the delivery mode it replaced.
             const row = queuedTurnFromWire(event as unknown as Record<string, unknown>);
             noteQueueDelta(tid, row);
-            proveQueueDelta(event, tid);
             setQueued((current) =>
-              current.some((item) => item.turnId === tid)
-                ? current.map((item) => (item.turnId === tid ? { ...item, ...row } : item))
-                : [...current, row],
+              current.map((item) => (item.turnId === tid ? { ...item, ...row } : item)),
             );
             break;
           }
@@ -3414,25 +3694,38 @@ export function SessionScreen({
             break;
           }
           case 'turn.queued.deleted':
-            proveQueueDelta(event, tid);
             noteQueueDelta(tid, null);
             setQueued((current) => current.filter((item) => item.turnId !== tid));
+            // Reason `cancelled` = the gateway dropped this row WITH a user stop
+            // (`drop-cancelled-backlog!`), so the text has nowhere else to live.
+            // A plain delete (the user removed the row) carries no reason and
+            // restores nothing.
+            if (eventString(event, 'reason') === 'cancelled') {
+              // The frame carries the dropped row's images too: once the row is gone the
+              // gateway holds no other copy of a picture that another device queued.
+              const rows = Array.isArray(event.attachments)
+                ? (event.attachments as GatewayAttachment[])
+                : [];
+              restoreCancelledQueued(
+                tid,
+                eventString(event, 'request'),
+                rows.filter((row) => !!row?.base64).map(pendingFromGateway),
+              );
+            }
             break;
           // A turn that started or ended is not queued. These frames are stored, so a
-          // resumed attach includes them when it missed `turn.queued.drained`.
+          // stream that missed the live-only `turn.queued.drained` still replays them.
           case 'turn.started':
           case 'turn.completed':
           case 'turn.failed':
           case 'turn.cancelled':
           case 'turn.queued.drained':
-            proveQueueDelta(event, tid);
             noteQueueDelta(tid, null);
             setQueued((current) => current.filter((item) => item.turnId !== tid));
             break;
           // `→` delivered the row into the running turn; the `turn.input` frame that
           // follows places the message in the transcript, so the queue row just goes.
           case 'turn.queued.sent':
-            proveQueueDelta(event, tid);
             noteQueueDelta(tid, null);
             setQueued((current) => current.filter((item) => item.turnId !== tid));
             break;
@@ -3461,10 +3754,19 @@ export function SessionScreen({
               }),
             );
             break;
-          case 'session.agent_name_updated':
-          case 'session.goal_updated':
-            applyLabels(event);
+          case 'session.agent_name_updated': {
+            const agentName = eventString(event, 'agent_name');
+            if (agentName) {
+              client.noteSessionAgentName(sid, agentName);
+              setSession((current) => (current ? { ...current, agent_name: agentName } : current));
+            }
             break;
+          }
+          case 'session.goal_updated': {
+            const row = client.noteSessionGoal(sid, event.goal);
+            if (row) setSession(row);
+            break;
+          }
           // A child of this leader changed. The row gets the new summary;
           // `useAgentTeam` applies the changed agent rows.
           case 'session.team_updated': {
@@ -3487,7 +3789,10 @@ export function SessionScreen({
       // below — and settle decides both who owns the terminal frame and what
       // this bubble had already painted from exactly that read.
       const previous = runningTurnRef.current;
-      const reduced = batch.reduce(reduceRunningTurnEvent, previous);
+      const reduced = withRunningReplayHead(
+        batch.reduce(reduceRunningTurnEvent, previous),
+        latestReplayHeadRef.current,
+      );
       runningTurnRef.current = reduced;
       setRunningTurn(reduced);
       const retired = retiredTurnAwaitingRow(previous, reduced, batch, turnsRef.current);
@@ -3505,7 +3810,7 @@ export function SessionScreen({
 
       let terminal: SseEvent | undefined;
       for (let index = batch.length - 1; index >= 0; index -= 1) {
-        if (TURN_TERMINAL_EVENT_TYPES.has(batch[index].type)) {
+        if (TERMINAL_EVENTS.has(batch[index].type)) {
           terminal = batch[index];
           break;
         }
@@ -3514,7 +3819,7 @@ export function SessionScreen({
       let lifecycle: SseEvent | undefined;
       for (let index = batch.length - 1; index >= 0; index -= 1) {
         const type = batch[index].type;
-        if (TURN_TERMINAL_EVENT_TYPES.has(type) || type === 'turn.started') {
+        if (TERMINAL_EVENTS.has(type) || type === 'turn.started') {
           lifecycle = batch[index];
           break;
         }
@@ -3532,174 +3837,132 @@ export function SessionScreen({
       }
     };
 
-    const flushBeforeRotationRestore = () => flushEvents(true);
-    flushRunningTurnEventsBeforeRotationRestoreRef.current = flushBeforeRotationRestore;
+    flushRunningTurnEventsBeforeRotationRestoreRef.current = flushEvents;
 
-    const unsubscribeConnection = subscriptions.subscribeConnection(setConnected, sid);
-    const unsubscribeEvents = subscriptions.subscribeOpenSession(sid, (event) => {
+    // Recover lost terminal events from the registry. A running turn can stay quiet
+    // during a tool call. Only the transport watchdog checks bytes and heartbeats.
+    let lastEventAt = Date.now();
+    let unknownStrikes = 0;
+    let silentResyncTurnId: string | undefined;
+    let activeProbe: object | null = null;
+    const probeTurn = (woke = false) => {
+      const probedTurn = runningTurnRef.current;
+      if ((!woke && activeProbe) || probedTurn?.status !== 'running' || !probedTurn.id) return;
+      if (woke) unknownStrikes = 0;
+      const quietSince = Math.max(lastEventAt, probedTurn.startedAt ?? 0);
+      const silentFor = Date.now() - quietSince;
+      if (!woke && silentFor < TURN_LIVENESS_IDLE_MS) {
+        // Frames are flowing: whatever the last probe suspected is disproved.
+        unknownStrikes = 0;
+        return;
+      }
+      // A request suspended with the WebView cannot block the wake check.
+      const probe = {};
+      activeProbe = probe;
+      void client
+        .turnStatus(sid, probedTurn.id)
+        .then((turn) => {
+          const current = runningTurnRef.current;
+          if (
+            disposed ||
+            activeProbe !== probe ||
+            current?.status !== 'running' ||
+            current.id !== probedTurn.id
+          ) return;
+          if (turn && !isTerminalTurnStatus(String(turn.status ?? ''))) {
+            // A confirmed running turn does not prove a transport failure.
+            unknownStrikes = 0;
+            // But the gateway sends `turn.started` at once. No frame since the turn
+            // started means that this stream lost it: reconnect one time per turn.
+            if (lastEventAt < (probedTurn.startedAt ?? 0) && silentResyncTurnId !== probedTurn.id) {
+              silentResyncTurnId = probedTurn.id;
+              lastEventAt = Date.now();
+              subscriptions.resync('turn_silent');
+            }
+            return;
+          }
+          if (!turn) {
+            // "No such turn" is the one answer that cannot be trusted on sight:
+            // a row can be momentarily unreadable (a restarting gateway, a proxy
+            // hiccup) while the turn is perfectly alive. Re-check before acting.
+            unknownStrikes += 1;
+            if (unknownStrikes < TURN_UNKNOWN_CONFIRMATIONS) return;
+            unknownStrikes = 0;
+            lastEventAt = Date.now();
+            subscriptions.resync('turn_unknown');
+            return;
+          }
+          unknownStrikes = 0;
+          const type =
+            turn.status === 'failed'
+              ? 'turn.failed'
+              : turn.status === 'cancelled'
+                ? 'turn.cancelled'
+                : 'turn.completed';
+          // A lost terminal SSE frame must settle with the registry's canonical
+          // error card, not the partial streamed body that preceded the failure.
+          return settle({
+            type,
+            turn_id: probedTurn.id,
+            ...(turn.content?.length ? { content: turn.content } : {}),
+          } as unknown as SseEvent);
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          if (activeProbe === probe) activeProbe = null;
+        });
+    };
+    const wakeProbe = () => probeTurn(true);
+    probeTurnOnWakeRef.current = wakeProbe;
+    const livenessTimer = window.setInterval(probeTurn, TURN_LIVENESS_PROBE_INTERVAL_MS);
+
+    const unsubscribeConnection = subscriptions.subscribeConnection(setConnected);
+    // A bubble seeded from the cache needs every frame after its cursor. A hub built
+    // after it, for example after a machine switch, resumes at a newer device cursor.
+    const unsubscribeEvents = subscriptions.subscribeSession(sid, (event) => {
       if (event.type === 'session.deleted') {
+        // Do not persist the outgoing composer or flush queued frames after deletion.
         draftMessageReadyRef.current = false;
         runningTurnSidRef.current = '';
         eventQueue.length = 0;
         disposed = true;
-        attachmentReads.abort();
-        coldReads?.abort();
-        requestRead?.abort();
         onBack();
         return;
       }
-      if (event.type === 'session.detail') {
-        flushEvents(true);
-        applyLabels(event);
-        return;
-      }
-      if (event.type === 'session.attached') {
-        const snapshot = event as SessionAttached;
-        queueEpoch = snapshot.epoch;
-        const recovery = subscriptions.recovery(sid);
-        coldReads?.abort();
-        coldReads = new AbortController();
-        const { signal } = coldReads;
-        if (snapshot.reset) {
-          eventQueue.length = 0;
-          flushEvents(true);
-          queueDeltasRef.current.clear();
-          queueOrderRef.current = null;
-          queuePausedRevisionRef.current++;
-          setQueuePaused(null);
-          setQueued([]);
-          setQueueMove(null);
-          labels = { sid };
-          setDetailLabels(null);
-          recovery?.abortQueue();
-          const finished = recovery?.coldRead(true);
-          const allowParked = recovery?.allowsParked(snapshot) ?? false;
-          void readCold(coldReads).then((history) => {
-            if (!history || signal.aborted) { finished?.(false); return; }
-            void recoverTraces(history, signal, snapshot, allowParked);
-            finished?.(true, {
-              held: new Set(history.map(rowId)),
-              drop: (tid) => {
-                if (settlingTurnRef.current?.id !== tid) return;
-                settlingTurnRef.current = null;
-                setSettlingTurn(null);
-              },
-            });
-          }, () => finished?.(false));
-        } else {
-          flushEvents(true);
-          if (recovery?.allowsParked(snapshot)) void recoverTraces(turnsRef.current, signal, snapshot, true);
-        }
-        const held = runningTurnRef.current;
-        const next = snapshot.turn ? foldAttachedTurn(held, snapshot.turn, snapshot.server_time_ms) : null;
-        // The outgoing turn stays visible until its stored row can replace it.
-        if (held?.id && held.id !== next?.id && !settledTurnRow(turnsRef.current, held.id)) {
-          const frozen = { ...held, status: held.status === 'running' ? 'completed' as const : held.status,
-            cancelling: false, progress: undefined };
-          settlingTurnRef.current = frozen;
-          setSettlingTurn(frozen);
-          widenWindowForHandover();
-          const byId = snapshot.reset && recovery?.elisions((item) => item.tid === held.id &&
-            (TURN_STREAM_EVENT_TYPES.has(item.type) || TURN_TERMINAL_EVENT_TYPES.has(item.type)) && item.type !== 'turn.started').length;
-          if (held.status === 'running' && !byId) {
-            void settleFromRow(held.id, signal);
-          }
-        }
-        for (const { tid } of recovery?.elisions((item) => item.type === 'turn.started' && !!item.tid) ?? []) {
-          if (settledTurnRow(turnsRef.current, tid)) recovery?.proveStoredTurn(tid);
-          else if (tid !== next?.id && tid !== held?.id) {
-            void settleFromRow(tid, signal);
-          }
-        }
-        const pending = !next && held?.status === 'running' && !held.id && submitsInFlightRef.current > 0 ? held : null;
-        runningTurnRef.current = next ?? pending;
-        setRunningTurn(next ?? pending);
-        setRunning(!!(next ?? pending));
-        requestRead?.abort();
-        if (next?.id && snapshot.turn?.is_truncated) {
-          const tid = next.id;
-          requestRead = new AbortController();
-          const { signal } = requestRead;
-          // A cut start can omit request data and attachment rows.
-          const request = client.turnStatus(sid, tid, signal).then((row) => {
-            if (signal.aborted || !row || runningTurnRef.current?.id !== tid) return false;
-            updateRunningTurn((turn) => turn?.id === tid ? {
-              ...turn,
-              request: row.request ?? turn.request,
-              requestKind: row.request_kind ?? turn.requestKind,
-              council: row.council ?? turn.council,
-            } : turn);
-            return typeof row.request === 'string';
-          });
-          const attachments = client.fetchTurnAttachments(sid, tid, signal, true, true, true)
-            .then((rows) => { if (!signal.aborted) rememberAttachmentRows(tid, rows); });
-          void Promise.all([request, attachments]).then(([hasRequest]) => {
-            const applied = !signal.aborted && hasRequest;
-            if (applied) recovery?.proveElisions((item) => item.type === 'turn.started' && item.tid === tid);
-          }).catch(() => undefined);
-        }
-        elidedSteps.clear();
-        prefix = next?.id && snapshot.turn && snapshot.turn.iteration > 1
-          ? { sid, tid: next.id, before: snapshot.turn.iteration, replace: new Set(next.iterations.flatMap((row) =>
-            row.partial && row.position !== undefined && row.position < snapshot.turn!.iteration ? [row.position] : [])) } : null;
-        setPrefixRead(prefix);
-        if (snapshot.turn?.is_truncated) elidedSteps.add(snapshot.turn.iteration);
-        for (const frame of snapshot.turn?.frames ?? []) {
-          if (frame.type === 'event.elided' && snapshot.turn) elidedSteps.add(snapshot.turn.iteration);
-        }
-        return;
-      }
-      if (event.type === 'task.refreshed' || disposed) return;
+      // The subscribe handshake is a control frame, not transcript. It must not
+      // reach the reducer, and above all must not pass for traffic: the liveness
+      // watchdog below measures SILENCE, and a reconnect is exactly when a frozen
+      // stream has to stay visibly silent. The `subscription.ready` listener above
+      // is the one that acts on it.
+      if (event.type === 'subscription.ready' || event.type === 'task.refreshed') return;
       if (event.type === 'event.elided') {
-        const tid = eventString(event, 'turn_id');
-        if (event.event_type && TURN_TERMINAL_EVENT_TYPES.has(event.event_type)) {
-          flushEvents(true);
-          const target = tid || runningTurnRef.current?.id;
-          if (target) void settleFromRow(target, attachmentReads.signal);
-        } else if (event.event_type === 'turn.attachment_updated' && tid) {
-          const recovery = subscriptions.recovery(sid);
-          const covered = new Set(recovery?.elisions((item) => item.type === event.event_type && item.tid === tid));
-          void client.fetchTurnAttachments(sid, tid, attachmentReads.signal, true, true).then((rows) => {
-            if (disposed || attachmentReads.signal.aborted) return;
-            rememberAttachmentRows(tid, rows);
-            recovery?.proveElisions((item) => covered.has(item));
-          }).catch(() => undefined);
-        } else if (event.event_type?.startsWith('turn.queued') || event.event_type?.startsWith('queue.')) {
-          readQueue();
-        } else if (TURN_STREAM_EVENT_TYPES.has(event.event_type ?? '')) {
-          flushEvents(true);
-          const held = runningTurnRef.current;
-          const iteration = Number(event.iteration ?? Math.max(held?.progress?.iteration ?? 0,
-            held?.latestIteration ?? 0, held?.iterations.at(-1)?.position ?? 0));
-          if (tid && tid === held?.id && iteration > 0) {
-            elidedSteps.add(iteration);
-            updateRunningTurn((turn) => turn?.id === tid ? markPartialStep(turn, iteration) : turn);
-          }
+        // A rewind starts a new cursor range. Drop frames queued in the old range.
+        if (typeof event.cursor === 'number' && event.cursor < enqueuedSeq) {
+          eventQueue.length = 0;
+          enqueuedSeq = event.cursor;
+          lastRunningTurnSeqRef.current = event.cursor;
         }
         return;
-      }
-      if (event.type === 'iteration.completed') {
-        const tid = eventString(event, 'turn_id');
-        const completed = Number(event.iteration ?? 0);
-        const replace = new Set([...elidedSteps].filter((step) => step <= completed));
-        if (tid && (replace.size || prefix?.tid === tid)) {
-          prefix = { sid, tid, before: Math.max(prefix?.tid === tid ? prefix.before : 0, replace.size ? completed + 1 : 0), replace };
-          setPrefixRead(prefix);
-        }
       }
       if (event.type === 'turn.started') {
         const tid = eventString(event, 'turn_id');
-        if (endedTurnIdsRef.current.has(tid) || cachedTerminalTurn(client.base, sid, tid) || settledTurnRow(turnsRef.current, tid)) return;
+        if (
+          endedTurnIdsRef.current.has(tid) ||
+          cachedTerminalTurn(client.base, sid, tid) ||
+          settledTurnRow(turnsRef.current, tid)
+        ) return;
       }
-      // Restore a cancelled message before a reset can drop the pending batch.
-      // The deleted queue row can no longer supply its text or bytes.
-      if (event.type === 'turn.queued.deleted' && event.reason === 'cancelled') {
-        const rows = Array.isArray(event.attachments) ? (event.attachments as GatewayAttachment[]) : [];
-        restoreCancelledQueued(
-          eventString(event, 'turn_id'),
-          eventString(event, 'request'),
-          rows.filter((row) => !!row?.base64).map(pendingFromGateway),
-        );
+      lastEventAt = Date.now();
+      // The hub replays a still-streaming turn from its `turn.started` on every
+      // (re)subscribe. When the bubble was seeded from the in-memory cache those
+      // frames are already folded in, and re-applying them would blank the
+      // bubble (`turn.started` resets it) and re-append the same prose. `seq` is
+      // the gateway's per-session journal cursor and is monotonic across stored
+      // AND live-only frames, so anything at or below what we hold is a repeat.
+      if (lastRunningTurnSeqRef.current > enqueuedSeq) enqueuedSeq = lastRunningTurnSeqRef.current;
+      if (typeof event.seq === 'number') {
+        if (event.seq <= enqueuedSeq) return;
+        enqueuedSeq = event.seq;
       }
       eventQueue.push(event);
       const forceFlush = forcesRunningTurnFlushDuringRotation(event);
@@ -3712,18 +3975,21 @@ export function SessionScreen({
       // that replaces a cached bubble whose turn has since been superseded, and
       // holding it for a throttle window paints the previous answer twice.
       const delay = forceFlush ? 0 : RUNNING_TURN_BODY_THROTTLE_MS;
-      timerId = window.setTimeout(() => flushEvents(), delay);
-    });
+      timerId = window.setTimeout(flushEvents, delay);
+    }, { from: lastRunningTurnSeqRef.current });
+    // The hub hands over the frames that it buffered while this screen was away in
+    // the call above. They are catch-up, not a stream: paint them at once, or the
+    // cached bubble shows first and the missed steps land one throttle later.
+    if (eventQueue.length) flushEvents();
 
     return () => {
       disposed = true;
       attachmentReads.abort();
-      transcriptProofSignal.current = undefined;
-      if (flushRunningTurnEventsBeforeRotationRestoreRef.current === flushBeforeRotationRestore) {
+      if (flushRunningTurnEventsBeforeRotationRestoreRef.current === flushEvents) {
         flushRunningTurnEventsBeforeRotationRestoreRef.current = null;
       }
-      coldReads?.abort();
-      requestRead?.abort();
+      if (probeTurnOnWakeRef.current === wakeProbe) probeTurnOnWakeRef.current = null;
+      window.clearInterval(livenessTimer);
       if (timerId !== null) window.clearTimeout(timerId);
       eventQueue.length = 0;
       unsubscribeEvents();
@@ -3734,9 +4000,6 @@ export function SessionScreen({
     client,
     commitModelPref,
     loadTranscript,
-    proveHistory,
-    recoverTraces,
-    acceptQueueBacklog,
     sid,
     subscriptions,
     onBack,
@@ -3744,9 +4007,7 @@ export function SessionScreen({
     noteQueueOrder,
     restoreCancelledQueued,
     handOverSettledRow,
-    handOverRetainedRow,
     rememberAttachmentRows,
-    updateRunningTurn,
   ]);
 
   // Drop the veil once the transcript underneath it HOLDS STILL. Whoever asks
@@ -4639,8 +4900,6 @@ export function SessionScreen({
     const queuePosition = draftQueuePositionRef.current;
     draftQueuePositionRef.current = undefined;
     const visit = intakeGenerationRef.current;
-    const submitEnded = (id: string) => endedTurnIdsRef.current.has(id) ||
-      cachedTerminalTurn(client.base, sid, id) || settledTurnRow(turnsRef.current, id);
     const restoreQueuePosition = () => {
       if (queuePosition !== undefined && visit === intakeGenerationRef.current) {
         draftQueuePositionRef.current = Math.min(draftQueuePositionRef.current ?? queuePosition, queuePosition);
@@ -4715,19 +4974,14 @@ export function SessionScreen({
       setComposerNotice(null);
       setSlashDismissed(false);
       setError(null);
-      const previous = runningTurnRef.current;
-      const checkAttach = subscriptions.recovery(sid)?.beginSubmit() ?? (() => undefined);
       const send = async () => {
         const submitted = await client.submitTurn(sid, request, {
           displayRequest,
           attachments: sent,
           comments: sentComments,
         });
-        if (visit !== intakeGenerationRef.current) return;
         if (comments.length) hideComments(comments);
         const queuedId = submitted.turn_id;
-        const proof = checkAttach(queuedId);
-        if (proof === 'removed' && isQueuedSubmission(submitted)) return;
         rememberSent(queuedId, sent);
         // Keep the AUTHORED shape (raw text, pastes, image bytes) so a cancel can
         // hand it straight back to the composer instead of losing it with the
@@ -4737,13 +4991,11 @@ export function SessionScreen({
           attachments: pendingAttachments,
           pastes: pendingPastes,
         });
-        // The gateway can start the send instead of queuing it. Do not replace a
-        // turn that the stream has already shown, or a rail that changed owners.
-        const current = runningTurnRef.current;
-        const sameOwner = current === previous || (!!previous?.id && current?.id === previous.id);
-        if (isQueuedSubmission(submitted)) {
-          void moveResubmittedTurn(queuedId);
-        } else if (sameOwner && current?.id !== queuedId && !proof && !submitEnded(queuedId)) {
+        // The gateway was IDLE after all: a lingering bubble (kept on purpose when
+        // a finished answer has not reached the transcript yet) made this look
+        // busy, and the turn STARTED instead of queueing. Paint the live rail now
+        // instead of waiting for `turn.started` to come back around.
+        if (!isQueuedSubmission(submitted)) {
           setRunning(true);
           const started: RunningTurn = {
             id: queuedId,
@@ -4757,6 +5009,8 @@ export function SessionScreen({
           runningTurnRef.current = started;
           setSubmitScrollRequest((request) => request + 1);
           setRunningTurn(started);
+        } else {
+          void moveResubmittedTurn(queuedId);
         }
         if (composerRef.current?.value === '' && !attachmentsRef.current.length) {
           imageCounterRef.current = 0;
@@ -4764,16 +5018,19 @@ export function SessionScreen({
         }
       };
       await send().catch((cause: unknown) => {
-        if (visit !== intakeGenerationRef.current) return;
         restoreQueuePosition();
         restoreComposerImages(authoredRequest, pendingAttachments, true);
         setPastes((current) => new Map([...pendingPastes, ...current]));
         showSendRefusal(cause);
         requestAnimationFrame(() => composerRef.current?.focus());
-      }).finally(() => checkAttach());
+      });
       return;
     }
 
+    // The rail as it stood BEFORE the optimistic bubble. If the gateway answers
+    // "queued", this submission never owned the rail and whatever was streaming
+    // must come back rather than stay overwritten.
+    const previousLive = runningTurn;
     setAttachments([], pendingAttachments);
     setPrompt('');
     setPastes(new Map());
@@ -4786,8 +5043,7 @@ export function SessionScreen({
     // WHICH turn is on the rail, and leaving it behind is how a terminal frame
     // for the PREVIOUS turn reached a screen whose ref still said nothing was
     // live at all.
-    setHidePendingPrompt(false);
-    let optimistic: RunningTurn = {
+    const optimistic: RunningTurn = {
       request: displayRequest,
       answer: '',
       iterations: [],
@@ -4799,7 +5055,6 @@ export function SessionScreen({
     setSubmitScrollRequest((request) => request + 1);
     setRunningTurn(optimistic);
 
-    const checkAttach = subscriptions.recovery(sid)?.beginSubmit() ?? (() => undefined);
     submitsInFlightRef.current += 1;
     await client
       .submitTurn(sid, request, {
@@ -4808,40 +5063,49 @@ export function SessionScreen({
           comments: sentComments,
           onUploadProgress: (percent) =>
             updateRunningTurn((turn) => {
-              if (turn !== optimistic || turn.upload?.percent === percent) return turn;
-              optimistic = { ...turn, upload: { percent } };
-              return optimistic;
+              // Only OUR optimistic bubble, the one with no id, shows the upload.
+              if (!turn || turn.id || turn.upload?.percent === percent) return turn;
+              const next: RunningTurn = { ...turn, upload: { percent } };
+              return next;
             }),
       })
       .then((submitted) => {
-        if (visit !== intakeGenerationRef.current) return;
         if (comments.length) hideComments(comments);
         const submittedId = submitted.turn_id;
-        const proof = checkAttach(submittedId);
-        if (proof !== 'removed') rememberSent(submittedId, sent);
+        rememberSent(submittedId, sent);
         if (isQueuedSubmission(submitted)) {
           // The gateway QUEUED us: a turn started between our liveness read and this
           // POST (another channel, or a queued row draining). A queued message is
           // the tray's alone, so the optimistic bubble goes — left up it showed the
           // message as SENT while the same text sat in the tray, on top of a rail it
           // had already taken from the turn actually running.
-          if (proof !== 'removed') {
-            rememberQueued(submittedId, {
-              request: authoredRequest,
-              attachments: pendingAttachments,
-              pastes: pendingPastes,
-            });
-            void moveResubmittedTurn(submittedId);
-          }
-          if (runningTurnRef.current === optimistic) {
-            updateRunningTurn(() => null);
-            setRunning(false);
-          }
-        } else if (runningTurnRef.current === optimistic) {
-          // Only the optimistic rail belongs to the reply. A live frame owns its ID.
-          const ended = !!submitEnded(submittedId);
-          updateRunningTurn(() => ended ? null : { ...optimistic, id: submittedId, upload: undefined });
-          setRunning(!ended);
+          rememberQueued(submittedId, {
+            request: authoredRequest,
+            attachments: pendingAttachments,
+            pastes: pendingPastes,
+          });
+          void moveResubmittedTurn(submittedId);
+          updateRunningTurn((turn) => {
+            // Only OUR optimistic bubble is reverted — it is the one with no id. A
+            // `turn.started` that landed while the POST was in flight has already
+            // replaced it and owns the rail.
+            const next = turn && !turn.id ? previousLive : turn;
+            return next;
+          });
+        } else {
+          // The gateway has ACCEPTED this turn, which overrules any verdict a
+          // reconcile reached while the POST was still on the wire. Only OUR
+          // bubble is put back on its feet — the one with no id; a bubble that
+          // already carries one was seeded by a gateway frame and owns its status.
+          const unacknowledged = !runningTurnRef.current?.id;
+          updateRunningTurn((turn) => {
+            if (!turn) return turn;
+            const next: RunningTurn = turn.id
+              ? { ...turn, id: submittedId }
+              : { ...turn, id: submittedId, status: 'running', upload: undefined };
+            return next;
+          });
+          if (unacknowledged) setRunning(true);
         }
         if (composerRef.current?.value === '' && !attachmentsRef.current.length) {
           imageCounterRef.current = 0;
@@ -4849,20 +5113,16 @@ export function SessionScreen({
         }
       })
       .catch((cause: unknown) => {
-        if (visit !== intakeGenerationRef.current) return;
-        if (runningTurnRef.current === optimistic) {
-          setRunning(false);
-          updateRunningTurn(() => null);
-        }
+        setRunning(false);
+        runningTurnRef.current = null;
+        setRunningTurn(null);
         restoreQueuePosition();
         restoreComposerImages(authoredRequest, pendingAttachments, true);
         setPastes((current) => new Map([...pendingPastes, ...current]));
         showSendRefusal(cause);
         requestAnimationFrame(() => composerRef.current?.focus());
-      }).finally(() => {
-        checkAttach();
-        submitsInFlightRef.current -= 1;
       });
+    submitsInFlightRef.current -= 1;
   }
 
   // Cancel is "stop", not "stop and then run the rest": the gateway terminally drops
@@ -4880,7 +5140,7 @@ export function SessionScreen({
     // intent ("stop that, run THIS"), survives the drop server-side and drains on
     // its own — stealing it into the composer would send it twice.
     const backlog = queued;
-
+    const reconcileRefusedStop = reconcileRefusedStopRef.current;
     updateRunningTurn((turn) => {
       const next = turn ? { ...turn, cancelling: true, progress: undefined } : turn;
       return next;
@@ -4899,7 +5159,7 @@ export function SessionScreen({
           const next = { ...turn, cancelling: false };
           return next;
         });
-        subscriptions.refreshSession(sid);
+        reconcileRefusedStop?.();
         return;
       }
       // The gateway dropped these rows when it accepted the stop. Take them out of the
@@ -5303,7 +5563,8 @@ export function SessionScreen({
       }),
     [preservedTurns, runningTurn, runningTurnId, turnsFresh],
   );
-  // The attach owns the open step. The stored row can fill earlier steps.
+  // After a gateway restart the stream replays only the new steps of the bubble; its
+  // stored row, hidden above, holds the earlier ones.
   const paintedRunningTurn = useMemo(
     () =>
       runningTurn &&
@@ -5658,7 +5919,7 @@ export function SessionScreen({
           key={turn.turn_id}
           turn={turn}
           isFirst={index === 0}
-          agentName={sessionAgentName}
+          agentName={session?.agent_name}
           onFork={turn.turn_id ? () => void forkThrough(turn.turn_id) : undefined}
           isForking={forkingTurnId === turn.turn_id}
           settled={turnsSettled || hasRunningTurn || index < visibleTurns.length - 1}
@@ -5683,7 +5944,7 @@ export function SessionScreen({
       openLinkedArtifact,
       forkThrough,
       forkingTurnId,
-      sessionAgentName,
+      session?.agent_name,
     ],
   );
 
@@ -5727,8 +5988,7 @@ export function SessionScreen({
         data-live="true"
         data-turn-id={runningTurn.id}
       >
-        {(!hidePendingPrompt || !!runningTurn.id) &&
-          (runningTurn.requestKind === 'council' || runningTurn.request || (liveAttachments?.length ?? 0) > 0) && (
+        {(runningTurn.requestKind === 'council' || runningTurn.request || (liveAttachments?.length ?? 0) > 0) && (
           <UserMessage
             position={runningTurn.position}
             createdAt={runningTurn.createdAt ?? runningTurn.startedAt}
@@ -5743,7 +6003,7 @@ export function SessionScreen({
           </UserMessage>
         )}
         <AssistantMessage
-          agentName={sessionAgentName}
+          agentName={session?.agent_name}
           turn={runningTurnAsTranscriptTurn(paintedRunningTurn ?? runningTurn)}
           streaming={runningTurn.status === 'running'}
           progressLabel={runningTurnPhase(
@@ -5751,7 +6011,7 @@ export function SessionScreen({
             connected,
             workspaceRoots,
             watching,
-            sessionAgentName ?? 'Vis',
+            session?.agent_name ?? 'Vis',
           )}
           providerWait={connected && !runningTurn.cancelling ? runningTurn.progress?.wait : undefined}
           blockBusy={connected && !runningTurn.cancelling ? runningTurn.progress?.busy : undefined}
@@ -5773,7 +6033,6 @@ export function SessionScreen({
     runningTurn,
     runningTurnId,
     paintedRunningTurn,
-    hidePendingPrompt,
     turns.length,
     openedAt,
     client,
@@ -5784,7 +6043,7 @@ export function SessionScreen({
     watching,
     traceViews,
     openLinkedArtifact,
-    sessionAgentName,
+    session?.agent_name,
   ]);
   const settlingRow = useMemo(() => {
     if (!settlingShown || !settlingTurn?.id) return null;
@@ -5815,7 +6074,7 @@ export function SessionScreen({
           </UserMessage>
         )}
         <AssistantMessage
-          agentName={sessionAgentName}
+          agentName={session?.agent_name}
           turn={runningTurnAsTranscriptTurn(settlingTurn)}
           startedAt={settlingTurn.startedAt}
           client={client}
@@ -5837,7 +6096,7 @@ export function SessionScreen({
     sid,
     traceViews,
     openLinkedArtifact,
-    sessionAgentName,
+    session?.agent_name,
   ]);
   // A row that lands by another read (the reconcile tick, a reopen) retires the copy too.
   useEffect(() => {
@@ -5905,17 +6164,12 @@ export function SessionScreen({
     if (loadingEarlier || earlierFailed || earlierRemaining <= 0) return;
     setLoadingEarlier(true);
     const asked = sid;
-    const signal = transcriptProofSignal.current;
     void client
-      .transcriptEarlier(sid, signal, undefined, true)
+      .transcriptEarlier(sid, undefined, undefined, true)
       .then((older) => {
         if (earlierSidRef.current !== asked) return;
         // No page means the window already starts at the first turn.
-        if (older && !signal?.aborted) {
-          proveHistory(older);
-          setTurns(older);
-          if (signal) void recoverTraces(older, signal);
-        }
+        if (older) setTurns(older);
         setEarlierRemaining(client.transcriptWindow(sid).offset);
       })
       .catch((cause: unknown) => {
@@ -6001,25 +6255,22 @@ export function SessionScreen({
     if (runningTurnId === id || paintableTurns.some((turn) => turn.turn_id === id)) return;
     if (loadingEarlier || earlierRemaining <= 0) return;
     setLoadingEarlier(true);
-    const signal = transcriptProofSignal.current;
     void (async () => {
       let older: TranscriptTurn[] | null = null;
       // Ask for one page that reaches the turn. The byte cap of the gateway can send
       // fewer turns, so ask again until the turn is held or no page moves the window.
       for (let remaining = earlierRemaining; remaining > 0; ) {
         const limit = Math.max(INITIAL_VISIBLE_TURNS, remaining - index);
-        const page = await client.transcriptEarlier(sid, signal, limit);
-        if (!page || signal?.aborted) break;
+        const page = await client.transcriptEarlier(sid, undefined, limit);
+        if (!page) break;
         older = page;
         const left = client.transcriptWindow(sid).offset;
         if (left >= remaining || page.some((turn) => turn.turn_id === id)) break;
         remaining = left;
       }
-      if (!older || signal?.aborted) return;
+      if (!older) return;
       anchorPrepend();
-      proveHistory(older);
       setTurns(older);
-      if (signal) void recoverTraces(older, signal);
       setEarlierRemaining(client.transcriptWindow(sid).offset);
     })()
       .catch((cause: unknown) => setError((cause as Error).message))
@@ -6288,7 +6539,7 @@ export function SessionScreen({
     sessionId: sid,
     connected,
     artifacts: { count: artifacts.length + openAppCount, isOpen: artifactsOpen },
-    goal: sessionGoal,
+    goal: session?.goal,
     agentPath: isSubagent && session?.agent ? agentPath(sid, session.agent, team.agents, title) : undefined,
   };
   // The export formats hang under `anchor`: the header menu gives its own control. The key and
@@ -6554,7 +6805,7 @@ export function SessionScreen({
             {pickedApp?.slot === 'chat' && (
               <SessionAppSlot client={client} sid={sid} view={pickedApp.view} slot="chat" onClose={closeApp} />
             )}
-            {loading && !runningTurn && !settlingTurn && (
+            {loading && (
               <div className="absolute inset-0 z-10 flex items-center justify-center bg-ink">
                 <LoadingSession
                   ready={Math.min(hydratedTurnCount, visibleTurnCount, turns.length)}
@@ -6738,10 +6989,10 @@ export function SessionScreen({
                       voicePhase === 'recording'
                         ? 'Listening…'
                         : running
-                          ? `Message ${sessionAgentName ?? 'Vis'} — queues next`
-                          : `Message ${sessionAgentName ?? 'Vis'} or type / or @`
+                          ? `Message ${session?.agent_name ?? 'Vis'} — queues next`
+                          : `Message ${session?.agent_name ?? 'Vis'} or type / or @`
                     }
-                    aria-label={`Message ${sessionAgentName ?? 'Vis'}`}
+                    aria-label={`Message ${session?.agent_name ?? 'Vis'}`}
                     // Both completion menus are anchored to this textarea and are mutually
                     // exclusive (`fileMention` is only computed while the slash menu is shut),
                     // so the announced popup must name whichever one is actually open.

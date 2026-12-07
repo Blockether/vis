@@ -346,7 +346,7 @@ vis-agent python --shared uv pip list
 vis-agent python --shared uv pip uninstall requests
 ```
 
-- `uv add` and `uv remove` take upstream options except `--python`. `--group` and `--optional` also
+- `uv add` and `uv remove` take the standard uv options except `--python`. `--group` and `--optional` also
   select the group or extra to install. `--frozen`, `--no-sync`, and `--script` change files
   without installing packages.
 - `uv remove` leaves the package installed in shared packages. To delete it, use
@@ -358,7 +358,7 @@ vis-agent python --shared uv pip uninstall requests
   uninstall pip.
 
 Run `vis-agent python --shared uv --help` for available commands. Without `--shared`,
-`vis-agent python uv ...` runs ordinary upstream uv.
+`vis-agent python uv ...` runs the standard uv.
 
 ### Run a command with shared packages
 

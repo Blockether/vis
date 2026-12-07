@@ -1,0 +1,1601 @@
+{
+  "format": 1,
+  "engine": {
+    "build": "5cfd5c3e384a",
+    "commit": "5cfd5c3e384a48f8ecee9da551a8ceb111bc3116",
+    "min_client": 23,
+    "min_gateway": 22,
+    "protocol": 23,
+    "version": "dev"
+  },
+  "require_token": false,
+  "provider": true,
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions",
+        "query": "include=resume",
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer ${token}",
+          "content-type": "application/json",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "${client_pid}",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "body": {
+          "channel": "tui",
+          "extensions": [],
+          "idempotency_key": "tui:${idempotency}",
+          "root": "${workspace}",
+          "runtime_id": "python",
+          "title": "Golden session"
+        }
+      },
+      "capture": {
+        "session": "/body/json/id"
+      },
+      "expect": {
+        "/status": 201
+      },
+      "sent": {
+        "body": {
+          "channel": "tui",
+          "extensions": [],
+          "idempotency_key": "tui:<uuid-1>",
+          "root": "<shadow-home>/workspace",
+          "runtime_id": "python",
+          "title": "Golden session"
+        },
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer <token>",
+          "content-type": "application/json",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "<pid-1>",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "POST",
+        "path": "/v1/sessions",
+        "query": "include=resume"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "channel": "tui",
+            "external_id": null,
+            "goal": null,
+            "group_id": null,
+            "id": "<uuid-2>",
+            "origin": null,
+            "resume": {
+              "cursor": 0,
+              "workspace": {
+                "agent_name": "Vis",
+                "git": {
+                  "is_workspace": false
+                },
+                "id": "<uuid-3>",
+                "label": null,
+                "root": "<shadow-home>/workspace"
+              }
+            },
+            "runtime_id": "python",
+            "title": "Golden session",
+            "workspace_id": "<uuid-3>"
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 201
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/clients",
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer ${token}",
+          "content-type": "application/json",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "${client_pid}",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "body": {
+          "kind": "python-sdk",
+          "name": "golden-ext-a"
+        }
+      },
+      "capture": {
+        "sdk": "/body/json/client_id"
+      },
+      "sent": {
+        "body": {
+          "kind": "python-sdk",
+          "name": "golden-ext-a"
+        },
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer <token>",
+          "content-type": "application/json",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "<pid-1>",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "POST",
+        "path": "/v1/clients"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "client_id": "<uuid-4>",
+            "extensions": {
+              "failed": 0,
+              "failures": [],
+              "loaded": 0,
+              "packages": [],
+              "stage": "ready"
+            },
+            "status": {
+              "client_leases": 1,
+              "client_leases_reaped_total": 0,
+              "client_registrations_total": 1,
+              "client_releases_total": 0,
+              "client_replacements_total": 0,
+              "clients": 1,
+              "db": "<database-path>",
+              "host": "127.0.0.1",
+              "id": "<gateway-id-1>",
+              "managed": false,
+              "pid": "<pid-2>",
+              "port": "<port-1>",
+              "protocol": {
+                "build": "<engine-build>",
+                "min_client": 23,
+                "min_gateway": 22,
+                "protocol": 23,
+                "version": "<engine-version>"
+              },
+              "require_token": false,
+              "running_turns": 0,
+              "speech_models": {
+                "bytes": 0,
+                "idle_unload_seconds": 300,
+                "limit_bytes": 4294967296,
+                "models": []
+              },
+              "sse_clients": 0,
+              "status": "running"
+            }
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/clients",
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer ${token}",
+          "content-type": "application/json",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "${client_pid}",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "body": {
+          "kind": "python-sdk",
+          "name": "golden-ext-b"
+        }
+      },
+      "capture": {
+        "other_sdk": "/body/json/client_id"
+      },
+      "sent": {
+        "body": {
+          "kind": "python-sdk",
+          "name": "golden-ext-b"
+        },
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer <token>",
+          "content-type": "application/json",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "<pid-1>",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "POST",
+        "path": "/v1/clients"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "client_id": "<uuid-5>",
+            "extensions": {
+              "failed": 0,
+              "failures": [],
+              "loaded": 0,
+              "packages": [],
+              "stage": "ready"
+            },
+            "status": {
+              "client_leases": 2,
+              "client_leases_reaped_total": 0,
+              "client_registrations_total": 2,
+              "client_releases_total": 0,
+              "client_replacements_total": 0,
+              "clients": 2,
+              "db": "<database-path>",
+              "host": "127.0.0.1",
+              "id": "<gateway-id-1>",
+              "managed": false,
+              "pid": "<pid-2>",
+              "port": "<port-1>",
+              "protocol": {
+                "build": "<engine-build>",
+                "min_client": 23,
+                "min_gateway": 22,
+                "protocol": 23,
+                "version": "<engine-version>"
+              },
+              "require_token": false,
+              "running_turns": 0,
+              "speech_models": {
+                "bytes": 0,
+                "idle_unload_seconds": 300,
+                "limit_bytes": 4294967296,
+                "models": []
+              },
+              "sse_clients": 0,
+              "status": "running"
+            }
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/${session}/client-calls",
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer ${token}",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "${client_pid}",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        }
+      },
+      "expect": {
+        "/status": 403
+      },
+      "sent": {
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer <token>",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "<pid-1>",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "GET",
+        "path": "/v1/sessions/<uuid-2>/client-calls"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "error": {
+              "is_public": true,
+              "message": "A live client lease is required",
+              "type": "client_extension_owner"
+            }
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 403
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "path": "/v1/sessions/${session}/client-extensions",
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer ${token}",
+          "content-type": "application/json",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-id": "${sdk}",
+          "x-vis-client-pid": "${client_pid}",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "body": {
+          "extensions": [
+            {
+              "alias": "golden",
+              "description": "A fixture.",
+              "name": "golden-client",
+              "symbols": [
+                {
+                  "activity": {
+                    "label": "Echo",
+                    "presenter": "observation",
+                    "show_start": false
+                  },
+                  "contract": {},
+                  "doc": "Return text.",
+                  "hidden": false,
+                  "name": "golden.echo",
+                  "params": [],
+                  "tag": "observation",
+                  "varargs": true
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "/status": 400
+      },
+      "sent": {
+        "body": {
+          "extensions": [
+            {
+              "alias": "golden",
+              "description": "A fixture.",
+              "name": "golden-client",
+              "symbols": [
+                {
+                  "activity": {
+                    "label": "Echo",
+                    "presenter": "observation",
+                    "show_start": false
+                  },
+                  "contract": {},
+                  "doc": "Return text.",
+                  "hidden": false,
+                  "name": "golden.echo",
+                  "params": [],
+                  "tag": "observation",
+                  "varargs": true
+                }
+              ]
+            }
+          ]
+        },
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer <token>",
+          "content-type": "application/json",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-id": "<uuid-4>",
+          "x-vis-client-pid": "<pid-1>",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "PUT",
+        "path": "/v1/sessions/<uuid-2>/client-extensions"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "error": {
+              "is_public": true,
+              "message": "Check the client extension declaration.",
+              "type": "invalid_client_extension"
+            }
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 400
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "path": "/v1/sessions/${session}/client-extensions",
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer ${token}",
+          "content-type": "application/json",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-id": "${sdk}",
+          "x-vis-client-pid": "${client_pid}",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "body": {
+          "extensions": [
+            {
+              "alias": "golden",
+              "description": "A fixture.",
+              "name": "golden-client",
+              "symbols": [
+                {
+                  "activity": {
+                    "label": "Echo",
+                    "presenter": "observation",
+                    "show_start": false
+                  },
+                  "contract": {
+                    "description": "Return text.",
+                    "name": "golden.echo",
+                    "parameters": [],
+                    "returns": {
+                      "kind": "any",
+                      "name": "Any"
+                    },
+                    "signature": "(*args, **kwargs)",
+                    "tag": "observation",
+                    "version": 1
+                  },
+                  "doc": "Return text.",
+                  "hidden": false,
+                  "name": "golden.echo",
+                  "params": [],
+                  "tag": "observation",
+                  "varargs": true
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "/status": 200
+      },
+      "sent": {
+        "body": {
+          "extensions": [
+            {
+              "alias": "golden",
+              "description": "A fixture.",
+              "name": "golden-client",
+              "symbols": [
+                {
+                  "activity": {
+                    "label": "Echo",
+                    "presenter": "observation",
+                    "show_start": false
+                  },
+                  "contract": {
+                    "description": "Return text.",
+                    "name": "golden.echo",
+                    "parameters": [],
+                    "returns": {
+                      "kind": "any",
+                      "name": "Any"
+                    },
+                    "signature": "(*args, **kwargs)",
+                    "tag": "observation",
+                    "version": 1
+                  },
+                  "doc": "Return text.",
+                  "hidden": false,
+                  "name": "golden.echo",
+                  "params": [],
+                  "tag": "observation",
+                  "varargs": true
+                }
+              ]
+            }
+          ]
+        },
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer <token>",
+          "content-type": "application/json",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-id": "<uuid-4>",
+          "x-vis-client-pid": "<pid-1>",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "PUT",
+        "path": "/v1/sessions/<uuid-2>/client-extensions"
+      },
+      "response": {
+        "body": {
+          "json": {}
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/${session}/client-calls",
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer ${token}",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-id": "${sdk}",
+          "x-vis-client-pid": "${client_pid}",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        }
+      },
+      "expect": {
+        "/status": 200
+      },
+      "sent": {
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer <token>",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-id": "<uuid-4>",
+          "x-vis-client-pid": "<pid-1>",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "GET",
+        "path": "/v1/sessions/<uuid-2>/client-calls"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "calls": []
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/${session}/client-calls",
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer ${token}",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-id": "${other_sdk}",
+          "x-vis-client-pid": "${client_pid}",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        }
+      },
+      "expect": {
+        "/status": 403
+      },
+      "sent": {
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer <token>",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-id": "<uuid-5>",
+          "x-vis-client-pid": "<pid-1>",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "GET",
+        "path": "/v1/sessions/<uuid-2>/client-calls"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "error": {
+              "is_public": true,
+              "message": "The client does not own these session extensions",
+              "type": "client_extension_owner"
+            }
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 403
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions/${session}/client-calls/00000000-0000-4000-8000-000000000033/activity",
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer ${token}",
+          "content-type": "application/json",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-id": "${sdk}",
+          "x-vis-client-pid": "${client_pid}",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "body": {
+          "content": [
+            {
+              "text": "Echo",
+              "type": "text"
+            }
+          ],
+          "headline": "Echo",
+          "summary": ""
+        }
+      },
+      "expect": {
+        "/status": 410
+      },
+      "sent": {
+        "body": {
+          "content": [
+            {
+              "text": "Echo",
+              "type": "text"
+            }
+          ],
+          "headline": "Echo",
+          "summary": ""
+        },
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer <token>",
+          "content-type": "application/json",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-id": "<uuid-4>",
+          "x-vis-client-pid": "<pid-1>",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "POST",
+        "path": "/v1/sessions/<uuid-2>/client-calls/<uuid-6>/activity"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "error": {
+              "message": "Application call is no longer pending",
+              "type": "client_call_gone"
+            }
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 410
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions/${session}/client-calls/00000000-0000-4000-8000-000000000033/result",
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer ${token}",
+          "content-type": "application/json",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-id": "${sdk}",
+          "x-vis-client-pid": "${client_pid}",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "body": {
+          "result": "fixture",
+          "status": "success"
+        }
+      },
+      "expect": {
+        "/status": 410
+      },
+      "sent": {
+        "body": {
+          "result": "fixture",
+          "status": "success"
+        },
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer <token>",
+          "content-type": "application/json",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-id": "<uuid-4>",
+          "x-vis-client-pid": "<pid-1>",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "POST",
+        "path": "/v1/sessions/<uuid-2>/client-calls/<uuid-6>/result"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "error": {
+              "message": "Application call is no longer pending",
+              "type": "client_call_gone"
+            }
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 410
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "path": "/v1/sessions/${session}/client-extensions",
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer ${token}",
+          "content-type": "application/json",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-id": "${sdk}",
+          "x-vis-client-pid": "${client_pid}",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "body": {
+          "extensions": [
+            {
+              "alias": "golden",
+              "description": "A fixture.",
+              "grants": [],
+              "name": "golden-client",
+              "symbols": [
+                {
+                  "activity": {
+                    "label": "Echo",
+                    "presenter": "observation",
+                    "show_start": false
+                  },
+                  "contract": {
+                    "description": "Return text.",
+                    "name": "golden.echo",
+                    "parameters": [],
+                    "returns": {
+                      "kind": "any",
+                      "name": "Any"
+                    },
+                    "signature": "(*args, **kwargs)",
+                    "tag": "observation",
+                    "version": 1
+                  },
+                  "doc": "Return text.",
+                  "hidden": false,
+                  "name": "golden.echo",
+                  "params": [],
+                  "tag": "observation",
+                  "varargs": true
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "/status": 400
+      },
+      "sent": {
+        "body": {
+          "extensions": [
+            {
+              "alias": "golden",
+              "description": "A fixture.",
+              "grants": [],
+              "name": "golden-client",
+              "symbols": [
+                {
+                  "activity": {
+                    "label": "Echo",
+                    "presenter": "observation",
+                    "show_start": false
+                  },
+                  "contract": {
+                    "description": "Return text.",
+                    "name": "golden.echo",
+                    "parameters": [],
+                    "returns": {
+                      "kind": "any",
+                      "name": "Any"
+                    },
+                    "signature": "(*args, **kwargs)",
+                    "tag": "observation",
+                    "version": 1
+                  },
+                  "doc": "Return text.",
+                  "hidden": false,
+                  "name": "golden.echo",
+                  "params": [],
+                  "tag": "observation",
+                  "varargs": true
+                }
+              ]
+            }
+          ]
+        },
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer <token>",
+          "content-type": "application/json",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-id": "<uuid-4>",
+          "x-vis-client-pid": "<pid-1>",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "PUT",
+        "path": "/v1/sessions/<uuid-2>/client-extensions"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "error": {
+              "is_public": true,
+              "manifest_field": "grants",
+              "message": "A client extension cannot declare grants.",
+              "type": "invalid_client_extension"
+            }
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 400
+      }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "path": "/v1/sessions/${session}/client-extensions",
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer ${token}",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-id": "${other_sdk}",
+          "x-vis-client-pid": "${client_pid}",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        }
+      },
+      "expect": {
+        "/status": 403
+      },
+      "sent": {
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer <token>",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-id": "<uuid-5>",
+          "x-vis-client-pid": "<pid-1>",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "DELETE",
+        "path": "/v1/sessions/<uuid-2>/client-extensions"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "error": {
+              "is_public": true,
+              "message": "The client does not own these session extensions",
+              "type": "client_extension_owner"
+            }
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 403
+      }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "path": "/v1/sessions/${session}/client-extensions",
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer ${token}",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-id": "${sdk}",
+          "x-vis-client-pid": "${client_pid}",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        }
+      },
+      "expect": {
+        "/status": 200
+      },
+      "sent": {
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer <token>",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-id": "<uuid-4>",
+          "x-vis-client-pid": "<pid-1>",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "DELETE",
+        "path": "/v1/sessions/<uuid-2>/client-extensions"
+      },
+      "response": {
+        "body": {
+          "json": {}
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/${session}/slashes",
+        "query": "channel=invalid",
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer ${token}",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "${client_pid}",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        }
+      },
+      "expect": {
+        "/status": 400
+      },
+      "sent": {
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer <token>",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "<pid-1>",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "GET",
+        "path": "/v1/sessions/<uuid-2>/slashes",
+        "query": "channel=invalid"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "error": {
+              "message": "channel must be web or tui",
+              "type": "invalid-request"
+            }
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 400
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/${session}/keybindings",
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer ${token}",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "${client_pid}",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        }
+      },
+      "expect": {
+        "/status": 200
+      },
+      "sent": {
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer <token>",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "<pid-1>",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "GET",
+        "path": "/v1/sessions/<uuid-2>/keybindings"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "keybindings": []
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions/${session}/keybindings/run",
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer ${token}",
+          "content-type": "application/json",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "${client_pid}",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "body": {
+          "extension": "golden-client",
+          "key": "x"
+        }
+      },
+      "expect": {
+        "/status": 404
+      },
+      "sent": {
+        "body": {
+          "extension": "golden-client",
+          "key": "x"
+        },
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer <token>",
+          "content-type": "application/json",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "<pid-1>",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "POST",
+        "path": "/v1/sessions/<uuid-2>/keybindings/run"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "error": {
+              "extension": "golden-client",
+              "key": "x",
+              "message": "no such run key binding",
+              "type": "keybinding-not-found"
+            }
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 404
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/extensions/reload",
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer ${token}",
+          "content-type": "application/json",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "${client_pid}",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "body": {
+          "scope": "unknown"
+        }
+      },
+      "expect": {
+        "/status": 400
+      },
+      "sent": {
+        "body": {
+          "scope": "unknown"
+        },
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer <token>",
+          "content-type": "application/json",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "<pid-1>",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "POST",
+        "path": "/v1/extensions/reload"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "error": {
+              "field_errors": null,
+              "id": null,
+              "message": "Supply a valid settings target",
+              "type": "invalid-setting"
+            }
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 400
+      }
+    }
+  ]
+}

@@ -357,7 +357,7 @@ Runs and workflows:
 Files:
 
 - The API copies an attached file to S3 when its size is at most 2 000 000 bytes and its name starts with a letter or a digit and has at most 80 characters: letters, digits, `.`, `_`, `-` and spaces. A larger file stays only in the session.
-- The hook copies a written file of at most 1 000 000 bytes. It does not copy `.git`, `__pycache__`, `node_modules`, `.cpcache`, `.venv`, `target`, `.pytest_cache`, `.ruff_cache`, `.clj-kondo` and `.lsp`. It reads at most 20 000 files of a directory.
+- The hook copies a written file of at most 1 000 000 bytes. It does not copy `.git`, `__pycache__`, `node_modules`, `.venv`, `target`, `.pytest_cache`, `.ruff_cache` and `.lsp`. It reads at most 20 000 files of a directory.
 - A Git bundle for `repo` has at most 100 000 000 bytes. A commit message has at most 200 characters.
 - The copy of a work directory in S3 has at most 100 000 000 bytes. For larger work, S3 keeps the last copy that was small enough. The copy does not hold a file that Git ignores.
 - The lists of sessions show a session after its first turn. The run dialog of the Workflows page offers at most 100 sessions, and the Workflows app at most 50.

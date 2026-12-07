@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { IterationTrace } from './ChatContent';
-import runtimeBlock from '../../../../packages/vis-contract/resources/vis-contract/fixtures/runtime-block.json';
+import runtimeBlock from '../../../../contract/fixtures/runtime-block.json';
 import { renderOpenSteps } from './trace-harness';
 import { readCodeShown, setCodeShown } from '../lib/transcript-display';
 import { reduceRunningTurnEvent } from '../lib/running-turn';

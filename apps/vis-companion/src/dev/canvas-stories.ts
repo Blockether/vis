@@ -4,7 +4,7 @@
  * change of the style shows in one look.
  */
 
-import livePrimitivesWire from '../../../../packages/vis-contract/resources/vis-contract/fixtures/live-primitives.json';
+import livePrimitivesWire from '../../../../contract/fixtures/live-primitives.json';
 import {
   CANVAS_ANIMATIONS,
   CANVAS_COLORS,
@@ -348,13 +348,13 @@ export const STORY_CANVAS_MARKDOWN = view('canvas-markdown', 'Markdown in items'
       color: 'purple',
       edges: [{ from: 'times', is_active: true }],
       text: [
-        '```clojure',
-        '(defn ship!',
-        '  [version]',
-        '  (build/release {:version version :sign? true}))',
+        '```rust',
+        'fn ship(version: &str) -> Result<()> {',
+        '    build::release(version, Sign::Yes)',
+        '}',
         '```',
         '',
-        'A long line wraps: `clojure -T:build release :version 0.6.0 :channels ["stable" "beta"] :sign true`',
+        'A long line wraps: `bin/release aarch64-apple-darwin --version 0.6.0 --with-web --output target/release-artifacts`',
       ].join('\n'),
     },
     {

@@ -1,0 +1,977 @@
+//! Live media moves through bounded queues. The task queue owns turn admission.
+
+mod output;
+
+use super::{
+    Lease,
+    socket::{self, Frames, Message},
+};
+use crate::{store::NativeStore, turns::NativeTurns};
+use output::Output;
+pub(crate) use output::speech_text;
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    future::{pending, poll_fn},
+    io,
+    rc::Rc,
+};
+use tokio::{
+    io::{AsyncRead, AsyncWrite},
+    sync::mpsc,
+};
+use vis_core::{
+    Body, Gateway,
+    ports::{Inference, LiveUpdate, LiveWork},
+    turns::{Call, Operation, Query},
+    voice_pcm::{FRAME_SAMPLES as MAX_FRAME, decode as decode_pcm},
+    voice_session::{Control, ControlError, parse_control},
+};
+use vis_events::{Kind, Replay};
+
+const MAX_SAMPLES: u32 = 720_000;
+const MAX_INPUTS: usize = 2;
+const MAX_ADMISSIONS: usize = 1024;
+const MAX_TEXT: usize = 4000;
+type Events = Vec<Value>;
+type Result<T> = std::result::Result<T, Fault>;
+
+#[derive(Debug)]
+struct Fault(&'static str, &'static str);
+const BAD_MEDIA: Fault = Fault("invalid_media", "The voice message is invalid");
+const BAD_CONTROL: Fault = Fault("invalid_control", "The voice control is invalid");
+const INPUT_OVERFLOW: Fault = Fault("input_overflow", "Too many unfinished utterances");
+const ENGINE_FAILED: Fault = Fault(
+    "speech_failed",
+    "Live speech failed. The text conversation is still available.",
+);
+
+struct Input {
+    current: Option<(u32, u32)>,
+    pending: BTreeMap<u32, Pending>,
+    previous: Option<u32>,
+    epoch: Option<u32>,
+    commands: mpsc::Sender<(u32, LiveWork)>,
+}
+
+struct Pending {
+    revision: u32,
+    epoch: u32,
+}
+
+impl Input {
+    fn enqueue(&self, id: u32, work: LiveWork) -> Result<()> {
+        self.commands
+            .try_send((id, work))
+            .map_err(|_| INPUT_OVERFLOW)
+    }
+
+    fn finish(&mut self, id: u32) -> Result<()> {
+        self.current = None;
+        self.enqueue(id, LiveWork::FinishAsr)
+    }
+}
+
+struct Media {
+    lease: Rc<Lease>,
+    gateway: Rc<Gateway>,
+    host_turns: NativeTurns,
+    store: Rc<NativeStore>,
+    input: Input,
+    output: Output,
+    turns: BTreeMap<String, Turn>,
+    views: BTreeMap<String, String>,
+}
+
+struct Turn {
+    epoch: u32,
+    status: &'static str,
+    min_iteration: u64,
+    sources: BTreeSet<String>,
+}
+
+fn integer(value: &Value) -> Option<u32> {
+    value.as_u64().and_then(|n| n.try_into().ok())
+}
+
+fn control(bytes: &[u8]) -> Result<Control> {
+    parse_control(bytes).map_err(|error| match error {
+        ControlError::Media => BAD_MEDIA,
+        ControlError::Control => BAD_CONTROL,
+    })
+}
+
+fn state_event(lease: &Lease) -> Value {
+    json!({"type": "session.state", "state": lease.state()})
+}
+
+fn error_event(code: &str, message: &str, fatal: bool) -> Value {
+    json!({"type": "error", "code": code, "message": message, "fatal": fatal})
+}
+
+impl Media {
+    fn state(&self, field: &str, value: impl Into<Value>) {
+        if let Some(state) = self.lease.state.borrow_mut().as_object_mut() {
+            state.insert(field.into(), value.into());
+        }
+    }
+
+    fn generation(&self) -> u32 {
+        integer(&self.lease.state.borrow()["capture_generation"]).unwrap_or_default()
+    }
+
+    async fn publish(&self, kind: Kind, fields: Value) {
+        let _ = self
+            .gateway
+            .services()
+            .events
+            .publish_view(
+                Some(&self.lease.sid),
+                kind,
+                self.gateway.ports().clock.wall_ms(),
+                fields.as_object().cloned().unwrap_or_default(),
+                true,
+            )
+            .await;
+    }
+
+    async fn abort_output(&mut self, reason: &str, events: &mut Events) {
+        for fields in self.output.playback(&self.lease.id, reason) {
+            self.publish(Kind::VoicePlayback, fields).await;
+        }
+        self.output.interrupt();
+        self.state("output_epoch", self.output.epoch());
+        self.state("output", "interrupted");
+        events.push(self.output.abort_event("requested"));
+        events.push(state_event(&self.lease));
+    }
+
+    async fn command(&mut self, command: Control, events: &mut Events) -> Result<()> {
+        self.lease.touch();
+        match command {
+            Control::Start(generation, id) => {
+                if generation != self.generation()
+                    || self.lease.state.borrow()["capture"] != "live"
+                    || self.input.previous.is_some_and(|last| id <= last)
+                {
+                    return Ok(());
+                }
+                if self.input.current.is_some() || self.input.pending.len() >= MAX_INPUTS {
+                    return Err(INPUT_OVERFLOW);
+                }
+                if self.input.epoch == Some(self.output.epoch()) {
+                    self.abort_output("barge_in", events).await;
+                }
+                self.input.epoch = Some(self.output.epoch());
+                self.input.previous = Some(id);
+                self.input.current = Some((id, 0));
+                self.input.pending.insert(
+                    id,
+                    Pending {
+                        epoch: self.output.epoch(),
+                        revision: 0,
+                    },
+                );
+                self.input.enqueue(id, LiveWork::OpenAsr)?;
+                self.state("utterance", "open");
+            }
+            Control::End(generation, id) => {
+                if generation == self.generation()
+                    && self.input.current.is_some_and(|(current, _)| current == id)
+                {
+                    self.input.finish(id)?;
+                }
+                return Ok(());
+            }
+            Control::Interrupt(epoch, reason) => {
+                if epoch == self.output.epoch() {
+                    self.abort_output(reason, events).await;
+                }
+                return Ok(());
+            }
+            Control::Receipt(epoch, id, played) => {
+                if let Some(fields) = self.output.receipt(&self.lease.id, epoch, id, played)? {
+                    self.publish(Kind::VoicePlayback, fields).await;
+                    self.state("output", self.output.drained());
+                } else {
+                    return Ok(());
+                }
+            }
+            Control::MuteInput(muted) => {
+                if (self.lease.state.borrow()["capture"] == "muted") == muted {
+                    return Ok(());
+                }
+                if muted {
+                    self.state("capture", "muted");
+                    if let Some((id, _)) = self.input.current {
+                        self.input.finish(id)?;
+                    } else if self.input.pending.is_empty() {
+                        self.state("utterance", "idle");
+                    }
+                } else {
+                    if let Some((current, _)) = self.input.current.take() {
+                        self.input.enqueue(current, LiveWork::Abort)?;
+                    }
+                    self.input.pending.clear();
+                    self.state("capture_generation", self.generation().wrapping_add(1));
+                    self.state("capture", "live");
+                    self.state("utterance", "idle");
+                }
+            }
+            Control::MuteOutput(muted) => {
+                if muted {
+                    self.abort_output("output_muted", events).await;
+                }
+                self.output.muted = muted;
+                self.state("output", if muted { "muted" } else { "idle" });
+            }
+            Control::Cancel(id) => {
+                if !self.turns.contains_key(&id) {
+                    events.push(error_event(
+                        "task_not_owned",
+                        "This voice session does not own that task.",
+                        false,
+                    ));
+                    return Ok(());
+                }
+                if call(
+                    &self.gateway,
+                    &self.lease.sid,
+                    Operation::Cancel,
+                    &id,
+                    Value::Null,
+                )
+                .await
+                .is_some()
+                {
+                    if let Some(task) = self.turns.get_mut(&id) {
+                        task.status = "cancelling";
+                    }
+                    self.refresh_agent();
+                    events.push(json!({"type": "task.cancellation", "status": "requested", "turn_id": id,
+                        "message": "Cancellation was requested. Completed actions are not undone. Check the task history."}));
+                } else {
+                    events.push(error_event(
+                        "cancel_rejected",
+                        "This task cannot be cancelled here. Use the task controls.",
+                        false,
+                    ));
+                    return Ok(());
+                }
+            }
+            Control::Heartbeat => (),
+            Control::EndSession => {
+                self.lease.close("user_ended");
+                return Ok(());
+            }
+        }
+        events.push(state_event(&self.lease));
+        Ok(())
+    }
+
+    fn audio(&mut self, bytes: Vec<u8>) -> Result<()> {
+        let Some((generation, id, offset, pcm)) = decode_pcm(&bytes) else {
+            return Err(BAD_MEDIA);
+        };
+        let Some((current, samples)) = self.input.current.as_mut() else {
+            return Ok(());
+        };
+        if generation != integer(&self.lease.state.borrow()["capture_generation"]).unwrap_or(0)
+            || id != *current
+            || offset < *samples
+        {
+            return Ok(());
+        }
+        if offset != *samples {
+            return Err(Fault("input_discontinuity", "Input audio has a gap"));
+        }
+        *samples += pcm.len() as u32;
+        if *samples > MAX_SAMPLES {
+            return Err(Fault(
+                "utterance_too_long",
+                "The utterance exceeds the duration limit",
+            ));
+        }
+        self.input.enqueue(id, LiveWork::FeedAsr { offset, pcm })?;
+        self.lease.touch();
+        Ok(())
+    }
+
+    async fn input_update(
+        &mut self,
+        id: u32,
+        update: Result<LiveUpdate>,
+        events: &mut Events,
+    ) -> Result<()> {
+        let Some(row) = self.input.pending.get_mut(&id) else {
+            return Ok(());
+        };
+        match update? {
+            LiveUpdate::Partial { text, revision } => {
+                if revision > row.revision
+                    && !text.trim().is_empty()
+                    && text.encode_utf16().count() <= MAX_TEXT
+                {
+                    row.revision = revision;
+                    self.state("utterance", "provisional");
+                    events.push(json!({"type": "transcript", "utterance_id": id, "revision": revision, "text": text, "final": false}));
+                    events.push(state_event(&self.lease));
+                }
+            }
+            LiveUpdate::Final { text } => {
+                // The get_mut above found this utterance.
+                if let Some(row) = self.input.pending.remove(&id) {
+                    self.admit(id, &row, text.trim(), events).await?;
+                }
+            }
+            _ => (),
+        }
+        Ok(())
+    }
+
+    async fn admit(
+        &mut self,
+        id: u32,
+        row: &Pending,
+        text: &str,
+        events: &mut Events,
+    ) -> Result<()> {
+        if text.is_empty() {
+            self.state("utterance", "rejected");
+            events.push(
+                json!({"type": "utterance.rejected", "utterance_id": id, "reason": "no_speech"}),
+            );
+        } else {
+            if text.encode_utf16().count() > MAX_TEXT {
+                return Err(Fault(
+                    "transcript_too_long",
+                    "The transcript exceeds the text limit",
+                ));
+            }
+            if self.lease.receipts.borrow().len() >= MAX_ADMISSIONS {
+                return Err(Fault(
+                    "session_limit",
+                    "Start a new voice session to continue",
+                ));
+            }
+            let revision = row.revision.saturating_add(1);
+            let key = format!("voice/{}/{id}", self.lease.id);
+            events.push(json!({"type": "transcript", "utterance_id": id, "revision": revision, "text": text, "final": true}));
+            let mut receipt = json!({"voice_session_id": self.lease.id, "utterance_id": id,
+                "idempotency_key": key, "text": text, "revision": revision});
+            self.publish(Kind::VoiceUtterance, receipt.clone()).await;
+            match text
+                .trim_end_matches(['.', '!', '?'])
+                .to_ascii_lowercase()
+                .as_str()
+            {
+                "stop speaking" => {
+                    self.abort_output("stop_speech", events).await;
+                    return Ok(());
+                }
+                "end voice mode" => {
+                    self.lease.close("user_ended");
+                    return Ok(());
+                }
+                _ => (),
+            }
+            if !self.lease.live() {
+                return Ok(());
+            }
+            let response = call(
+                &self.gateway,
+                &self.lease.sid,
+                Operation::Submit,
+                "",
+                json!({
+                "request": text, "idempotency_key": key,
+                "turn_features": {"voice_projection": true, "voice_segments": true}}),
+            )
+            .await;
+            let turn = response.as_ref().and_then(|row| row["turn_id"].as_str());
+            if let Some(turn) = turn {
+                let status = if response
+                    .as_ref()
+                    .is_some_and(|row| row["status"] == "queued")
+                {
+                    "queued"
+                } else {
+                    "running"
+                };
+                if status == "queued"
+                    && let Some((active, _)) =
+                        self.turns.iter().find(|(_, task)| task.status == "running")
+                {
+                    self.host_turns
+                        .steer_voice(&self.lease.sid, active, turn, &key)
+                        .await;
+                }
+                receipt["turn_id"] = json!(turn);
+                receipt["status"] = json!(status);
+                self.turns.insert(
+                    turn.into(),
+                    Turn {
+                        epoch: row.epoch,
+                        status,
+                        min_iteration: 0,
+                        sources: BTreeSet::new(),
+                    },
+                );
+                self.state("utterance", "admitted");
+                self.refresh_agent();
+                events.push(json!({"type": "utterance.admitted", "utterance_id": id,
+                    "turn_id": turn, "idempotency_key": key, "status": status}));
+            } else {
+                receipt["error"] = json!("admission-failed");
+                self.state("utterance", "rejected");
+                events.push(error_event(
+                    "admission_rejected",
+                    "The task was not admitted. Use the text conversation.",
+                    false,
+                ));
+            }
+            self.store
+                .put_voice_admission(self.lease.sid.clone(), receipt.clone())
+                .await
+                .map_err(|_| {
+                    Fault(
+                        "admission_receipt_failed",
+                        "The voice admission receipt could not be stored",
+                    )
+                })?;
+            self.lease.receipts.borrow_mut().insert(id, receipt.clone());
+            self.publish(Kind::VoiceAdmission, receipt).await;
+        }
+        events.push(state_event(&self.lease));
+        Ok(())
+    }
+
+    fn refresh_agent(&self) {
+        let statuses = self
+            .turns
+            .iter()
+            .map(|(id, turn)| {
+                if turn.status == "running" && self.views.values().any(|turn| turn == id) {
+                    "waiting_for_input"
+                } else {
+                    turn.status
+                }
+            })
+            .collect::<BTreeSet<_>>();
+        let status = [
+            "waiting_for_input",
+            "cancelling",
+            "running",
+            "queued",
+            "terminal",
+        ]
+        .into_iter()
+        .find(|status| statuses.contains(status))
+        .unwrap_or("idle");
+        self.state("agent", status);
+    }
+
+    async fn speak(
+        &mut self,
+        turn: &str,
+        text: &str,
+        source: &str,
+        iteration: Option<u64>,
+        events: &mut Events,
+    ) -> Result<()> {
+        let Some(task) = self.turns.get_mut(turn) else {
+            return Ok(());
+        };
+        if task.epoch != self.output.epoch()
+            || task.status == "terminal"
+            || iteration.is_some_and(|iteration| iteration < task.min_iteration)
+            || self.output.muted
+            || source.trim().is_empty()
+            || source.encode_utf16().count() > 128
+            || task.sources.contains(source)
+            || !output::speech_text(text)
+        {
+            return Ok(());
+        }
+        if task.sources.len() >= 256 {
+            self.output_overflow(events).await;
+            return Ok(());
+        }
+        let Some(fields) = self.output.commit(turn, text, source) else {
+            self.output_overflow(events).await;
+            return Ok(());
+        };
+        task.sources.insert(source.into());
+        let mut wire = fields.clone();
+        wire["type"] = json!("speech.committed");
+        events.push(wire);
+        self.publish(
+            Kind::VoiceSpeech,
+            json!({"id": fields["segment_id"],
+            "epoch": fields["output_epoch"], "turn_id": turn, "source": source,
+            "generated": 0, "sent": 0, "played": 0, "finished": false}),
+        )
+        .await;
+        self.state("output", "committed");
+        Ok(())
+    }
+
+    async fn output_overflow(&mut self, events: &mut Events) {
+        events.push(error_event(
+            "output_overflow",
+            "Speech is behind. Read the remaining answer as text.",
+            false,
+        ));
+        self.abort_output("output_overflow", events).await;
+    }
+
+    async fn turn_event(&mut self, event: Value, events: &mut Events) -> Result<()> {
+        let kind = event["type"].as_str().unwrap_or_default();
+        let turn = event["turn_id"].as_str().unwrap_or_default();
+        let owned = self.turns.contains_key(turn);
+        match kind {
+            "session.deleted" => self.lease.close("session_deleted"),
+            "view.close" => {
+                self.views
+                    .remove(event["view_id"].as_str().unwrap_or_default());
+            }
+            "view.open" if owned && event["kind"] == "input" => {
+                if self.views.len() >= 32 {
+                    return Err(Fault(
+                        "input_view_overflow",
+                        "Use the conversation to answer pending requests.",
+                    ));
+                }
+                self.views.insert(
+                    event["view_id"].as_str().unwrap_or_default().into(),
+                    turn.into(),
+                );
+            }
+            _ if !owned => return Ok(()),
+            "turn.started" => {
+                if let Some(task) = self.turns.get_mut(turn) {
+                    task.status = "running";
+                }
+            }
+            "turn.input" => {
+                if !task_steered(&mut self.turns, turn, &event) {
+                    return Ok(());
+                }
+            }
+            "speech.committed" => {
+                self.speak(
+                    turn,
+                    event["text"].as_str().unwrap_or_default(),
+                    event["source"].as_str().unwrap_or_default(),
+                    event["iteration"].as_u64(),
+                    events,
+                )
+                .await?;
+            }
+            "speech.invalidated" | "turn.failed" | "turn.cancelled" => {
+                let Some(task) = self.turns.get_mut(turn) else {
+                    return Ok(());
+                };
+                if kind != "speech.invalidated" {
+                    task.status = "terminal";
+                }
+                if task.epoch == self.output.epoch() {
+                    self.abort_output(kind, events).await;
+                }
+            }
+            "turn.completed" => {
+                let mut answer = false;
+                let mut conversation = false;
+                let mut silent = false;
+                let mut unavailable = false;
+                for block in event["content"].as_array().into_iter().flatten() {
+                    match block["type"].as_str() {
+                        Some("conversation") => {
+                            conversation = true;
+                            answer |= block["phase"] == "answer";
+                            let source = format!(
+                                "presentation:{}",
+                                block["id"].as_str().unwrap_or_default()
+                            );
+                            self.speak(
+                                turn,
+                                block["text"].as_str().unwrap_or_default(),
+                                &source,
+                                None,
+                                events,
+                            )
+                            .await?;
+                        }
+                        Some("silence") => silent |= block["reason"] == "user_requested",
+                        _ => unavailable |= block["code"] == "presentation_unavailable",
+                    }
+                }
+                if unavailable || !(answer || !conversation && silent) {
+                    self.speak(
+                        turn,
+                        "The spoken reply is unavailable. Please check the text answer.",
+                        "final:missing-speech",
+                        None,
+                        events,
+                    )
+                    .await?;
+                }
+                if let Some(task) = self.turns.get_mut(turn) {
+                    task.status = "terminal";
+                }
+                self.views.retain(|_, owner| owner != turn);
+            }
+            _ => return Ok(()),
+        }
+        self.refresh_agent();
+        events.push(state_event(&self.lease));
+        Ok(())
+    }
+}
+
+fn task_steered(turns: &mut BTreeMap<String, Turn>, active: &str, event: &Value) -> bool {
+    let Some(iteration) = event["iteration"].as_u64() else {
+        return false;
+    };
+    if turns
+        .get(active)
+        .is_none_or(|task| task.status == "terminal")
+    {
+        return false;
+    }
+    let mut epoch = None;
+    for id in event["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row["queued_turn_id"].as_str())
+    {
+        if id != active
+            && let Some(input) = turns.get_mut(id).filter(|row| row.status == "queued")
+        {
+            input.status = "terminal";
+            epoch = Some(epoch.map_or(input.epoch, |previous: u32| previous.max(input.epoch)));
+        }
+    }
+    let Some(epoch) = epoch else { return false };
+    let Some(task) = turns.get_mut(active) else {
+        return false;
+    };
+    task.epoch = task.epoch.max(epoch);
+    task.min_iteration = task.min_iteration.max(iteration);
+    task.status = "running";
+    true
+}
+
+async fn call(
+    gateway: &Gateway,
+    sid: &str,
+    op: Operation,
+    tid: &str,
+    body: Value,
+) -> Option<Value> {
+    let service = gateway.services();
+    let session = service.store.session_get(sid.into()).await.ok().flatten()?;
+    if op == Operation::Submit && session.session.archived_at.is_some() {
+        return None;
+    }
+    let response = service
+        .turns
+        .call(Call {
+            op,
+            session,
+            turn_id: tid.into(),
+            body,
+            query: Query::default(),
+        })
+        .await
+        .ok()?;
+    if !(200..300).contains(&response.status) {
+        return None;
+    }
+    if let Body::Bytes(bytes) = response.body {
+        serde_json::from_slice(&bytes).ok()
+    } else {
+        Some(Value::Null)
+    }
+}
+
+fn asr_id(lease: &Lease, id: u32) -> String {
+    format!("{}/{id}", lease.id)
+}
+
+async fn asr(
+    lease: Rc<Lease>,
+    port: Rc<dyn Inference>,
+    mut input: mpsc::Receiver<(u32, LiveWork)>,
+    updates: mpsc::Sender<(u32, Result<LiveUpdate>)>,
+) {
+    let mut close = lease.closed.subscribe();
+    let mut active = None;
+    loop {
+        let (id, command) = tokio::select! {
+            _ = close.wait_for(Option::is_some) => break,
+            command = input.recv() => match command { Some(command) => command, None => break },
+        };
+        let opening = matches!(command, LiveWork::OpenAsr);
+        let finishing = matches!(command, LiveWork::FinishAsr | LiveWork::Abort);
+        let owner = asr_id(&lease, id);
+        let work = port.live(owner.clone(), command);
+        tokio::pin!(work);
+        let work = tokio::select! {
+            _ = close.wait_for(Option::is_some) => {
+                let _ = tokio::join!(&mut work, port.live(owner.clone(), LiveWork::Abort));
+                // Opening can finish after the first abort checked the cache.
+                if opening { let _ = port.live(owner, LiveWork::Abort).await; }
+                active = None;
+                break;
+            }
+            result = &mut work => result,
+        };
+        if opening && work.is_ok() {
+            active = Some(id)
+        }
+        if finishing {
+            active = None
+        }
+        let Ok(mut stream) = work else {
+            let _ = updates.send((id, Err(ENGINE_FAILED))).await;
+            break;
+        };
+        while let Some(update) = poll_fn(|cx| stream.as_mut().poll_next(cx)).await {
+            if updates
+                .send((id, update.map_err(|_| ENGINE_FAILED)))
+                .await
+                .is_err()
+            {
+                break;
+            }
+        }
+    }
+    if let Some(id) = active {
+        let _ = port.live(asr_id(&lease, id), LiveWork::Abort).await;
+    }
+}
+
+pub(super) async fn run(
+    io: impl AsyncRead + AsyncWrite + Unpin,
+    lease: Rc<Lease>,
+    port: Rc<vis_inference_native::NativeInference>,
+    gateway: Rc<Gateway>,
+    host_turns: NativeTurns,
+    store: Rc<NativeStore>,
+) {
+    if !gateway
+        .services()
+        .events
+        .load_session(&lease.sid)
+        .await
+        .unwrap_or(false)
+    {
+        lease.close("session_deleted");
+        return;
+    }
+    let (inputs, jobs) = mpsc::channel(MAX_INPUTS * (MAX_SAMPLES as usize / MAX_FRAME + 3));
+    let (updates, mut outputs) = mpsc::channel(16);
+    let asr = tokio::task::spawn_local(asr(lease.clone(), port.clone(), jobs, updates));
+    let mut closed = lease.closed.subscribe();
+    let mut frames = Frames::default();
+    let (mut read, mut write) = tokio::io::split(io);
+    let mut subscription = {
+        let events = &gateway.services().events;
+        events.hub().subscribe(
+            &[(lease.sid.clone(), events.cursor(&lease.sid))],
+            false,
+            Replay::Full,
+            gateway.ports().clock.wall_ms(),
+        )
+    };
+    let mut media = Media {
+        lease: lease.clone(),
+        gateway,
+        host_turns,
+        store,
+        input: Input {
+            current: None,
+            pending: BTreeMap::new(),
+            previous: None,
+            epoch: None,
+            commands: inputs,
+        },
+        output: Output::default(),
+        turns: BTreeMap::new(),
+        views: BTreeMap::new(),
+    };
+    let mut events = Events::new();
+    let prepare = port.prepare_live();
+    tokio::pin!(prepare);
+    let prepared = loop {
+        let result = tokio::select! {
+            _ = closed.wait_for(Option::is_some) => break false,
+            _ = tokio::time::sleep_until(lease.deadline.get()) => { lease.close("lease_expired"); break false; },
+            result = &mut prepare => {
+                if result.is_err() {
+                    let _ = send(&mut write, &error_event("preparation_failed", "Local speech is not ready", true)).await;
+                    lease.close("preparation_failed");
+                }
+                break result.is_ok();
+            },
+            incoming = frames.next(&mut read) => match incoming {
+                Ok(Message::Text(bytes)) => match control(&bytes) {
+                    Ok(Control::Start(..) | Control::End(..)) => Err(Fault("input_not_ready", "Wait for local speech preparation")),
+                    Ok(command) => media.command(command, &mut events).await,
+                    Err(error) => Err(error),
+                },
+                Ok(Message::Audio(_)) => Err(Fault("input_not_ready", "Wait for local speech preparation")),
+                Ok(Message::Ping(bytes)) => {
+                    if socket::send(&mut write, 10, &bytes).await.is_err() { break false }
+                    Ok(())
+                }
+                Ok(Message::Pong) => Ok(()),
+                Ok(Message::Close(_)) => break false,
+                Err(error) if error.kind() == io::ErrorKind::InvalidData => Err(BAD_MEDIA),
+                Err(_) => break false,
+            },
+        };
+        if let Err(Fault(code, message)) = result {
+            let _ = send(&mut write, &error_event(code, message, true)).await;
+            lease.close(code);
+            break false;
+        }
+        if drain_events(&mut write, &mut events).await.is_err() {
+            break false;
+        }
+    };
+    let ready = json!({"type": "session.ready", "state": lease.state(), "capabilities": lease.capabilities, "limits": lease.limits});
+    if prepared && send(&mut write, &ready).await.is_ok() {
+        loop {
+            let io = tokio::select! {
+                _ = closed.wait_for(Option::is_some) => break,
+                _ = tokio::time::sleep_until(lease.deadline.get()) => { lease.close("lease_expired"); break; },
+                incoming = frames.next(&mut read) => match incoming {
+                    Ok(Message::Text(bytes)) => match control(&bytes) {
+                        Ok(message) => media.command(message, &mut events).await,
+                        Err(error) => Err(error),
+                    },
+                    Ok(Message::Audio(bytes)) => media.audio(bytes),
+                    Ok(Message::Ping(bytes)) => {
+                        if socket::send(&mut write, 10, &bytes).await.is_err() { break }
+                        Ok(())
+                    }
+                    Ok(Message::Pong) => Ok(()),
+                    Ok(Message::Close(_)) => break,
+                    Err(error) if error.kind() == io::ErrorKind::InvalidData => Err(BAD_MEDIA),
+                    Err(_) => break,
+                },
+                update = outputs.recv() => match update {
+                    Some((id, update)) => media.input_update(id, update, &mut events).await,
+                    None => Err(ENGINE_FAILED),
+                },
+                event = poll_fn(|cx| subscription.poll_event(cx, media.gateway.ports().clock.wall_ms())) => match event {
+                    Some(event) => media.turn_event(event, &mut events).await,
+                    None => Err(Fault("event_overflow", "The voice connection is too slow")),
+                },
+                update = media.output.next(&port, &lease) => {
+                    match update {
+                        Ok(output::Update::Aborted(event)) => {
+                            events.push(event);
+                            Ok(())
+                        }
+                        Ok(output::Update::Pcm(pcm)) => {
+                            media.state("output", "synthesizing");
+                            if socket::send(&mut write, 2, &pcm).await.is_err() { break }
+                            Ok(())
+                        }
+                        Ok(output::Update::Finished(event, receipt)) => {
+                            events.push(event);
+                            if let Some(fields) = receipt {
+                                media.publish(Kind::VoicePlayback, fields).await;
+                                media.state("output", media.output.drained());
+                                events.push(state_event(&lease));
+                            }
+                            Ok(())
+                        }
+                        Err(error) => Err(error),
+                    }
+                },
+            };
+            if let Err(Fault(code, message)) = io {
+                let _ = send(&mut write, &error_event(code, message, true)).await;
+                lease.close(code);
+                break;
+            }
+            if drain_events(&mut write, &mut events).await.is_err() {
+                break;
+            }
+        }
+    }
+    lease.close("connection_closed");
+    let reason = closed
+        .borrow_and_update()
+        .as_ref()
+        .map_or("connection_closed", |(reason, _)| *reason);
+    for fields in media.output.playback(&lease.id, reason) {
+        media.publish(Kind::VoicePlayback, fields).await;
+    }
+    media.output.interrupt();
+    let _ = send(
+        &mut write,
+        &json!({"type": "session.closed", "reason": reason}),
+    )
+    .await;
+    let code = if reason == "user_ended" {
+        1000u16
+    } else {
+        1011u16
+    };
+    let mut close = code.to_be_bytes().to_vec();
+    close.extend_from_slice(reason.as_bytes());
+    let _ = socket::send(&mut write, 8, &close).await;
+    drop(outputs);
+    drop(media);
+    let _ = asr.await;
+}
+
+async fn drain_events(
+    write: &mut (impl AsyncWrite + Unpin),
+    events: &mut Events,
+) -> io::Result<()> {
+    for event in events.drain(..) {
+        send(write, &event).await?;
+    }
+    Ok(())
+}
+
+async fn send(write: &mut (impl AsyncWrite + Unpin), event: &Value) -> io::Result<()> {
+    socket::send(write, 1, event.to_string().as_bytes()).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn steering_transfers_only_owned_voice_rows_to_the_current_epoch() {
+        let task = |epoch, status| Turn {
+            epoch,
+            status,
+            min_iteration: 0,
+            sources: BTreeSet::new(),
+        };
+        let mut turns = BTreeMap::from([
+            ("running".into(), task(1, "running")),
+            ("spoken".into(), task(4, "queued")),
+            ("other".into(), task(5, "queued")),
+        ]);
+        let event = json!({"iteration": 3, "messages": [
+            {"queued_turn_id":"spoken"}, {"queued_turn_id":"spoken"}, {"queued_turn_id":"external"}
+        ]});
+        assert!(!task_steered(&mut turns, "external", &event));
+        assert!(task_steered(&mut turns, "running", &event));
+        assert_eq!(turns["running"].epoch, 4);
+        assert_eq!(turns["running"].min_iteration, 3);
+        assert_eq!(turns["spoken"].status, "terminal");
+        assert_eq!(turns["other"].status, "queued");
+        assert!(!task_steered(&mut turns, "running", &event));
+    }
+}

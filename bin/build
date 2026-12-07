@@ -1,0 +1,148 @@
+#!/bin/sh
+# Build one or more Cargo artifacts.
+set -eu
+ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$ROOT"
+
+jobs=${VIS_BUILD_JOBS:-2}
+mac_outline=-Cllvm-args=-machine-outliner-reruns=4
+
+# Keep the old source names in release panic messages, not in compiler diagnostics.
+release_source_paths() {
+    printf '%s' '--remap-path-scope=macro'
+    for domain in core llm inference tools guest store host test; do
+        printf ' --remap-path-prefix=crates/%s=crates' "$domain"
+    done
+}
+case "$jobs" in 1|2|3|4) ;; *) echo 'build: set VIS_BUILD_JOBS to a number from 1 to 4' >&2; exit 2 ;; esac
+
+release_std() {
+    case "${VIS_RELEASE_STD:-auto}" in
+        auto)
+            case "$1" in
+                aarch64-apple-darwin|x86_64-apple-darwin|aarch64-unknown-linux-gnu|x86_64-unknown-linux-gnu)
+                    echo small ;;
+                *) echo stable ;;
+            esac ;;
+        stable|small) echo "$VIS_RELEASE_STD" ;;
+        *) echo 'build: set VIS_RELEASE_STD to auto, stable or small' >&2; return 2 ;;
+    esac
+}
+
+linux_release_flags() {
+    linux_target=$2
+    lld="$1/lib/rustlib/$linux_target/bin/gcc-ld"
+    # The Rust toolchain includes the ELF linker for its host.
+    [ -x "$lld/ld.lld" ] || return 0
+    # Fold equal functions only when their addresses are not significant.
+    # Small outlines can cost more in frame records than they save in text.
+    set -- -Clink-arg=-fuse-ld=lld "-Clink-arg=-B$lld" \
+        -Clink-arg=-Wl,--icf=safe -Cllvm-args=-addrsig \
+        -Cllvm-args=-machine-outliner-reruns=4 -Cllvm-args=-outliner-benefit-threshold=32
+    # LLVM does not enable the x86-64 machine outliner by default.
+    if [ "$linux_target" = x86_64-unknown-linux-gnu ]; then
+        set -- "$@" -Cllvm-args=-enable-machine-outliner=always
+    fi
+    flags=$(printf '%s\037' "$@")
+    if [ -n "${CARGO_ENCODED_RUSTFLAGS:-}" ]; then
+        flags=$(printf '%s\037%s' "$CARGO_ENCODED_RUSTFLAGS" "$flags")
+    fi
+    export CARGO_ENCODED_RUSTFLAGS="${flags%?}"
+}
+
+if [ "${1:-}" = --release-std ] && [ "$#" -eq 2 ]; then
+    release_std "$2"
+    exit
+fi
+
+# Read the profile and the target. Cargo keeps the full argv.
+target='' profile=debug locked=no next=
+for arg do
+    if [ "$next" = target ]; then target=$arg; next=; continue; fi
+    case "$arg" in
+        --target) next=target ;;
+        --target=*) target=${arg#--target=} ;;
+        --release) profile=release ;;
+        --locked) locked=yes ;;
+    esac
+done
+
+if [ "$locked" = no ]; then set -- --locked "$@"; fi
+std=stable
+if [ "$profile" = release ] && [ -n "$target" ]; then
+    std=$(release_std "$target")
+elif [ "${VIS_RELEASE_STD:-auto}" != auto ]; then
+    std=$(release_std '')
+fi
+case "$std" in
+    stable)
+        unset VIS_SMALL_STD
+        if [ "$profile" = release ] &&
+            [ -z "${RUSTFLAGS:-}${CARGO_ENCODED_RUSTFLAGS:-}${CARGO_BUILD_RUSTFLAGS:-}" ]; then
+            stable_target=${target:-${CARGO_BUILD_TARGET:-}}
+            if [ -z "$stable_target" ]; then stable_target=$(rustc --print host-tuple); fi
+            case "$stable_target" in
+                aarch64-apple-darwin)
+                    if [ -z "${CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS:-}" ]; then
+                        export CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS="$mac_outline $(release_source_paths)"
+                    fi ;;
+                wasm32-unknown-unknown)
+                    if [ -z "${CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS:-}" ]; then
+                        export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="$(release_source_paths)"
+                    fi ;;
+                aarch64-unknown-linux-gnu)
+                    if [ -z "${CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS:-}" ]; then
+                        linux_release_flags "$(rustc --print sysroot)" "$stable_target"
+                    fi ;;
+                x86_64-unknown-linux-gnu)
+                    if [ -z "${CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS:-}" ]; then
+                        linux_release_flags "$(rustc --print sysroot)" "$stable_target"
+                    fi ;;
+            esac
+        fi
+        exec cargo build -j"$jobs" "$@" ;;
+    small)
+        if [ "$profile" != release ] || [ -z "$target" ]; then
+            echo 'build: VIS_RELEASE_STD=small needs --release and an explicit --target' >&2
+            exit 2
+        fi
+        if [ -n "${RUSTFLAGS:-}${CARGO_ENCODED_RUSTFLAGS:-}" ]; then
+            echo 'build: remove custom Rust flags when using VIS_RELEASE_STD=small' >&2
+            exit 2
+        fi
+        nightly=$(cat rust-toolchain-small)
+        if ! sysroot=$(rustup run "$nightly" rustc --print sysroot) ||
+            [ ! -f "$sysroot/lib/rustlib/src/rust/library/Cargo.lock" ]; then
+            echo "build: install $nightly with rust-src (see docs/RELEASE.md)" >&2
+            exit 2
+        fi
+        panic_flag=
+        unset VIS_SMALL_STD
+        if [ "$target" = wasm32-unknown-unknown ]; then
+            export CARGO_PROFILE_RELEASE_PANIC=immediate-abort
+            export CARGO_ENCODED_RUSTFLAGS=-Zlocation-detail=none
+            panic_flag=-Zpanic-immediate-abort
+        else
+            export CARGO_PROFILE_RELEASE_PANIC=abort
+            export CARGO_ENCODED_RUSTFLAGS=-Zlocation-detail=file
+            if [ "$target" = aarch64-apple-darwin ]; then
+                # Use the pinned linker to fold identical functions.
+                CARGO_ENCODED_RUSTFLAGS=$(printf '%s\037%s\037%s\037%s\037%s\037%s' \
+                    "$CARGO_ENCODED_RUSTFLAGS" "$mac_outline" \
+                    -Zunstable-options -Clinker-features=+lld \
+                    -Clink-self-contained=+linker -Clink-arg=-Wl,--icf=safe)
+            elif [ "$target" = x86_64-apple-darwin ]; then
+                # Share repeated short instruction runs without changing the linker.
+                CARGO_ENCODED_RUSTFLAGS=$(printf '%s\037%s\037%s' \
+                    "$CARGO_ENCODED_RUSTFLAGS" "$mac_outline" \
+                    -Cllvm-args=-enable-machine-outliner=always)
+            elif [ "$target" = aarch64-unknown-linux-gnu ] ||
+                [ "$target" = x86_64-unknown-linux-gnu ]; then
+                linux_release_flags "$sysroot" "$target"
+            fi
+            export VIS_SMALL_STD=1
+        fi
+        echo 'build: cargo nightly with a size-optimized standard library' >&2
+        exec cargo "+$nightly" build -j"$jobs" $panic_flag \
+            -Zbuild-std=std,panic_abort -Zbuild-std-features=optimize_for_size "$@" ;;
+esac

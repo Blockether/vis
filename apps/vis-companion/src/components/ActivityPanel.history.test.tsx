@@ -18,13 +18,13 @@ afterEach(() => {
 
 it('renders gateway fallback text and reads an old row by its operation name', () => {
   const activity = groupPage(ids[0]);
-  activity.rows[0].fallback = { headline: 'Read by the gateway', object: 'canonical.clj' };
+  activity.rows[0].fallback = { headline: 'Read by the gateway', object: 'canonical.rs' };
   const projection = activityProjectionFromWire(activity)!;
   render(<ActivityPanel activity={projection} />);
   fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
   fireEvent.click(screen.getByRole('button', { name: /Read ×2/ }));
   expect(screen.getByText('Read by the gateway')).toBeVisible();
-  expect(screen.getByText('canonical.clj')).toBeVisible();
+  expect(screen.getByText('canonical.rs')).toBeVisible();
   expect(screen.getByText('cat')).toBeVisible();
 });
 
@@ -93,7 +93,7 @@ it('replaces a cached running headline with the latest gateway headline', async 
   running.state = 'running';
   running.counts = { running: 1, succeeded: 1, failed: 0, cancelled: 0 };
   running.rows[0].state = 'running';
-  running.rows[0].fallback = { headline: 'Reading', object: 'canonical.clj' };
+  running.rows[0].fallback = { headline: 'Reading', object: 'canonical.rs' };
   const load = vi.fn(async (_id: string, after: number) => groupPage(ids[2], after));
   const source = { load };
   const paint = (activity: typeof running) => (
@@ -104,7 +104,7 @@ it('replaces a cached running headline with the latest gateway headline', async 
   const view = render(paint(running));
   fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
   fireEvent.click(await screen.findByRole('button', { name: /Read ×3/ }));
-  expect(await screen.findByText('review-3-3.clj')).toBeVisible();
+  expect(await screen.findByText('review-3-3.rs')).toBeVisible();
   expect(screen.getByText('Reading')).toBeVisible();
   load.mockImplementation(() => new Promise(() => {}));
   const failed = structuredClone(running);
@@ -112,7 +112,7 @@ it('replaces a cached running headline with the latest gateway headline', async 
   failed.counts = { running: 0, succeeded: 1, failed: 1, cancelled: 0 };
   failed.history!.revision++;
   failed.rows[0].state = 'failed';
-  failed.rows[0].fallback = { headline: 'Read failed', object: 'canonical.clj' };
+  failed.rows[0].fallback = { headline: 'Read failed', object: 'canonical.rs' };
   view.rerender(paint(failed));
   expect(screen.getByText('Read failed')).toBeVisible();
   expect(screen.queryByText('Reading')).toBeNull();
@@ -242,7 +242,7 @@ it('keeps grouped rows and disclosures on a failed read, then retries', async ()
   fireEvent.click(screen.getByRole('button', { name: /Read ×6/ }));
   expect(document.querySelectorAll('[data-activity-row]')).toHaveLength(6);
   fireEvent.click(screen.getByRole('button', { name: 'Reload operations' }));
-  expect(await screen.findByText('review-3-3.clj')).toBeVisible();
+  expect(await screen.findByText('review-3-3.rs')).toBeVisible();
   expect(screen.queryByRole('alert')).toBeNull();
   expect(screen.getByRole('button', { name: /Read ×7/ })).toHaveAttribute('aria-expanded', 'true');
 });

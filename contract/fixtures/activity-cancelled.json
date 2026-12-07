@@ -1,0 +1,156 @@
+[
+  {
+    "cancel": "task",
+    "args": [
+      {
+        "paths": ["src/components/BackgroundTasks.test.tsx"],
+        "cwd": "apps/vis-companion"
+      }],
+    "name": "JavaScript tests, Task cancelled",
+    "extension": "js",
+    "operation": "js.run_tests",
+    "task": "t657",
+    "projection": 
+    {
+      "counts": 
+      {
+        "running": 0,
+        "failed": 0,
+        "cancelled": 1,
+        "succeeded": 0
+      },
+      "state": "cancelled",
+      "rows": [
+        {
+          "argument_key": "000000000000000000000000000000000000000000000000000000000ef3228c",
+          "id": "cancelled-javascript-tests-task-cancelled",
+          "summary": "Task cancelled",
+          "signal": "verification",
+          "sequence": 1,
+          "operation": "js.run_tests",
+          "presentation": 
+          {
+            "summary": "",
+            "content": [],
+            "headline": "Run JavaScript tests"
+          },
+          "presenter": "generic",
+          "state": "cancelled",
+          "evidence": [
+            {
+              "text": "[{\"paths\":[\"src\\/components\\/BackgroundTasks.test.tsx\"],\"cwd\":\"apps\\/vis-companion\"}]",
+              "kind": "arguments"
+            }],
+          "resources": [
+            {
+              "id": "t657",
+              "type": "task"
+            }]
+        }]
+    },
+    "headline": "Run JavaScript tests",
+    "classification": "verification"
+  },
+  {
+    "cancel": "call",
+    "args": [
+      {
+        "namespaces": ["vis_engine::activity::model::tests::core_test"]
+      }],
+    "name": "Haskell tests, call interrupted",
+    "extension": "clj",
+    "operation": "clj.run_tests",
+    "projection": 
+    {
+      "counts": 
+      {
+        "running": 0,
+        "failed": 0,
+        "cancelled": 1,
+        "succeeded": 0
+      },
+      "state": "cancelled",
+      "rows": [
+        {
+          "argument_key": "00000000000000000000000000000000000000000000000000000000688545bb",
+          "error_summary": "interrupted",
+          "id": "cancelled-haskell-tests-call-interrupted",
+          "summary": "interrupted",
+          "signal": "verification",
+          "sequence": 1,
+          "operation": "clj.run_tests",
+          "presentation": 
+          {
+            "summary": "",
+            "content": [],
+            "headline": "Run backend tests"
+          },
+          "presenter": "generic",
+          "duration_ms": 4200,
+          "state": "cancelled",
+          "evidence": [
+            {
+              "text": "[{\"namespaces\":[\"vis_engine::activity::model::tests::core_test\"]}]",
+              "kind": "arguments"
+            },
+            {
+              "text": "interrupted",
+              "kind": "error"
+            }],
+          "resources": []
+        }]
+    },
+    "headline": "Run backend tests",
+    "classification": "verification"
+  },
+  {
+    "cancel": "task",
+    "args": [
+      {
+        "paths": ["src"]
+      }],
+    "name": "Lint, Task cancelled",
+    "extension": "clj",
+    "operation": "clj.lint_code",
+    "task": "t658",
+    "projection": 
+    {
+      "counts": 
+      {
+        "running": 0,
+        "failed": 0,
+        "cancelled": 1,
+        "succeeded": 0
+      },
+      "state": "cancelled",
+      "rows": [
+        {
+          "argument_key": "000000000000000000000000000000000000000000000000000000002c96853e",
+          "id": "cancelled-lint-task-cancelled",
+          "summary": "Task cancelled",
+          "signal": "verification",
+          "sequence": 1,
+          "operation": "clj.lint_code",
+          "presentation": 
+          {
+            "summary": "",
+            "content": [],
+            "headline": "Lint backend"
+          },
+          "presenter": "generic",
+          "state": "cancelled",
+          "evidence": [
+            {
+              "text": "[{\"paths\":[\"src\"]}]",
+              "kind": "arguments"
+            }],
+          "resources": [
+            {
+              "id": "t658",
+              "type": "task"
+            }]
+        }]
+    },
+    "headline": "Lint backend",
+    "classification": "verification"
+  }]

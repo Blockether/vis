@@ -7,7 +7,7 @@
   "protocol_version": 1,
   "roles": ["session"],
   "commands": {
-    "session": ["jre/bin/java", "-cp", "${runtime_dir}", "EchoWorker", "${control_socket}"]
+    "session": ["echo-worker", "${control_socket}"]
   },
   "platforms": {"windows-x64": {"unavailable": ["session"]}},
   "sandbox": {

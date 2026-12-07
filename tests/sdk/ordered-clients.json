@@ -1,0 +1,18 @@
+{
+  "headers": {
+    "x-vis-min-gateway-protocol": "22",
+    "x-vis-protocol": "23"
+  },
+  "steps": [
+    {
+      "kind": "exchange",
+      "route": "POST /v1/clients",
+      "index": 2
+    },
+    {
+      "kind": "exchange",
+      "route": "POST /v1/clients",
+      "index": 1
+    }
+  ]
+}

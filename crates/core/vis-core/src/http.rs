@@ -1,0 +1,498 @@
+//! Transport-neutral request and response types.
+
+use crate::{coding, ports::LocalBoxFuture};
+use futures_core::Stream;
+use serde_json::{Map, Value};
+use std::{
+    cell::{Cell, OnceCell, RefCell},
+    collections::BTreeMap,
+    fmt,
+    future::poll_fn,
+    pin::Pin,
+    str::FromStr,
+    task::{Context, Poll},
+};
+use vis_codec::wire::{canonical_json_str, parse_json};
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Peer {
+    pub loopback: bool,
+    pub jailed: bool,
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Headers(BTreeMap<String, String>);
+
+impl fmt::Debug for Headers {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_set().entries(self.0.keys()).finish()
+    }
+}
+
+impl Headers {
+    pub fn insert(&mut self, name: &str, value: impl Into<String>) {
+        self.0.insert(name.to_ascii_lowercase(), value.into());
+    }
+
+    pub fn get(&self, name: &str) -> Option<&str> {
+        if name.bytes().any(|b| b.is_ascii_uppercase()) {
+            self.0.get(&name.to_ascii_lowercase()).map(String::as_str)
+        } else {
+            self.0.get(name).map(String::as_str)
+        }
+    }
+
+    pub fn remove(&mut self, name: &str) {
+        self.0.remove(&name.to_ascii_lowercase());
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.0.iter().map(|(k, v)| (k.as_str(), v.as_str()))
+    }
+}
+
+type BodyRead = Result<Vec<u8>, ApiError>;
+
+enum InputBody {
+    Absent,
+    Bytes(Vec<u8>),
+    Deferred(RefCell<Option<LocalBoxFuture<'static, BodyRead>>>),
+    Stream(RefCell<Option<BodyChunks>>),
+}
+
+pub(crate) type BodyChunks = Pin<Box<dyn Stream<Item = BodyRead>>>;
+
+struct Chunks<F>(F);
+
+impl<F: FnMut(&mut Context<'_>) -> Poll<Option<BodyRead>> + Unpin> Stream for Chunks<F> {
+    type Item = BodyRead;
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        (self.0)(cx)
+    }
+}
+
+pub(crate) async fn next_chunk(stream: &mut BodyChunks) -> Option<BodyRead> {
+    poll_fn(|cx| stream.as_mut().poll_next(cx)).await
+}
+
+pub struct Request {
+    pub method: String,
+    pub path: String,
+    pub raw_query: Option<String>,
+    pub headers: Headers,
+    pub peer: Peer,
+    owned_stdio: bool,
+    pub(crate) voice_claimed: Cell<bool>,
+    body: InputBody,
+    gzip: bool,
+    decoded: OnceCell<BodyRead>,
+    json_refusal: OnceCell<ApiError>,
+}
+
+impl fmt::Debug for Request {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Request")
+            .field("method", &self.method)
+            .field("headers", &self.headers)
+            .field("peer", &self.peer)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Request {
+    pub fn new(method: impl Into<String>, target: &str) -> Self {
+        let (path, query) = target
+            .split_once('?')
+            .map_or((target, None), |(p, q)| (p, Some(q.into())));
+        Self {
+            method: method.into(),
+            path: path.into(),
+            raw_query: query,
+            headers: Headers::default(),
+            peer: Peer::default(),
+            owned_stdio: false,
+            voice_claimed: Cell::new(false),
+            body: InputBody::Absent,
+            gzip: false,
+            decoded: OnceCell::new(),
+            json_refusal: OnceCell::new(),
+        }
+    }
+
+    /// Marks a trusted in-process exchange. Never use this for socket input.
+    pub fn owned_stdio(mut self) -> Self {
+        self.owned_stdio = true;
+        self
+    }
+
+    pub(crate) fn is_owned_stdio(&self) -> bool {
+        self.owned_stdio
+    }
+
+    pub fn with_body(mut self, body: Vec<u8>) -> Self {
+        self.body = InputBody::Bytes(body);
+        self
+    }
+
+    /// The host supplies a reader that runs only if a handler needs the request body.
+    pub fn with_body_reader(mut self, reader: LocalBoxFuture<'static, BodyRead>) -> Self {
+        self.body = InputBody::Deferred(RefCell::new(Some(reader)));
+        self
+    }
+
+    /// Read native body frames on demand. A limited route need not collect the
+    /// rest of an upload once it has enough bytes to reject it.
+    pub fn with_body_chunks(
+        mut self,
+        poll: impl FnMut(&mut Context<'_>) -> Poll<Option<BodyRead>> + Unpin + 'static,
+    ) -> Self {
+        self.body = InputBody::Stream(RefCell::new(Some(Box::pin(Chunks(poll)))));
+        self
+    }
+
+    pub(crate) async fn take_body_chunks(&self) -> Result<BodyChunks, ApiError> {
+        if !self.gzip
+            && let InputBody::Stream(stream) = &self.body
+        {
+            return stream.borrow_mut().take().ok_or_else(body_taken);
+        }
+        let mut bytes = Some(self.body_bytes().await?.to_vec());
+        Ok(Box::pin(Chunks(move |_: &mut Context<'_>| {
+            Poll::Ready(bytes.take().map(Ok))
+        })))
+    }
+
+    pub(crate) fn has_body(&self) -> bool {
+        !matches!(self.body, InputBody::Absent)
+    }
+
+    pub(crate) async fn body_prefix(&self, limit: usize) -> BodyRead {
+        if !self.gzip
+            && let InputBody::Stream(stream) = &self.body
+        {
+            let mut chunks = stream.borrow_mut().take().ok_or_else(body_taken)?;
+            let mut bytes = Vec::new();
+            while let Some(chunk) = next_chunk(&mut chunks).await {
+                let chunk = chunk?;
+                let room = limit - bytes.len();
+                bytes.extend_from_slice(chunk.get(..room).unwrap_or(&chunk));
+                if bytes.len() == limit {
+                    break;
+                }
+            }
+            return Ok(bytes);
+        }
+        let bytes = self.body_bytes().await?;
+        Ok(bytes.iter().take(limit).copied().collect())
+    }
+
+    pub fn query_raw(&self, name: &str) -> Option<String> {
+        self.raw_query
+            .as_deref()?
+            .split('&')
+            .rev()
+            .find_map(|pair| {
+                let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+                (decode(key, true)? == name).then_some(value)
+            })
+            .and_then(|value| decode(value, true))
+    }
+
+    pub fn query_str(&self, name: &str) -> Option<String> {
+        self.query_raw(name)
+            .map(|value| value.trim().to_owned())
+            .filter(|v| !v.is_empty())
+    }
+
+    pub fn query<T: FromStr>(&self, name: &str) -> Option<T> {
+        self.query_str(name)?.parse().ok()
+    }
+
+    pub async fn body_bytes(&self) -> Result<&[u8], ApiError> {
+        if matches!(self.body, InputBody::Absent) {
+            return if self.gzip {
+                self.decoded
+                    .get_or_init(|| coding::inflate(&[]))
+                    .as_deref()
+                    .map_err(Clone::clone)
+            } else {
+                Ok(&[])
+            };
+        }
+        if let InputBody::Bytes(bytes) = &self.body {
+            if !self.gzip {
+                return Ok(bytes);
+            }
+            return self
+                .decoded
+                .get_or_init(|| coding::inflate(bytes))
+                .as_deref()
+                .map_err(Clone::clone);
+        }
+        if let Some(result) = self.decoded.get() {
+            return result.as_deref().map_err(Clone::clone);
+        }
+        let result = match &self.body {
+            InputBody::Deferred(reader) => {
+                let read = reader.borrow_mut().take().ok_or_else(body_taken)?;
+                read.await
+            }
+            InputBody::Stream(stream) => {
+                let mut stream = stream.borrow_mut().take().ok_or_else(body_taken)?;
+                let mut bytes = Vec::new();
+                while let Some(chunk) = next_chunk(&mut stream).await {
+                    bytes.extend_from_slice(&chunk?);
+                }
+                Ok(bytes)
+            }
+            // The checks above return for these bodies.
+            InputBody::Bytes(_) | InputBody::Absent => Ok(Vec::new()),
+        }
+        .and_then(|bytes| {
+            if self.gzip {
+                coding::inflate(&bytes)
+            } else {
+                Ok(bytes)
+            }
+        });
+        self.decoded
+            .get_or_init(|| result)
+            .as_deref()
+            .map_err(Clone::clone)
+    }
+
+    pub async fn body_json(&self) -> Result<Value, ApiError> {
+        let bytes = self.body_bytes().await?;
+        let text = String::from_utf8_lossy(bytes);
+        if bytes.len() > coding::INFLATE_LIMIT
+            && text.encode_utf16().count() > coding::INFLATE_LIMIT
+        {
+            return Err(self
+                .json_refusal
+                .get_or_init(|| {
+                    ApiError::new(
+                        413,
+                        "payload-too-large",
+                        "The request body is above 67108864 characters.",
+                    )
+                    .closing()
+                })
+                .clone());
+        }
+        Ok(parse_json(&text).unwrap_or_default())
+    }
+
+    pub(crate) fn use_gzip(&mut self) {
+        self.gzip = true;
+        self.headers.remove("content-encoding");
+        self.headers.remove("content-length");
+    }
+
+    pub(crate) fn coding_refusal(&self) -> Option<&ApiError> {
+        self.decoded
+            .get()
+            .and_then(|body| body.as_ref().err())
+            .or_else(|| self.json_refusal.get())
+    }
+}
+
+fn body_taken() -> ApiError {
+    ApiError::new(
+        500,
+        "engine-error",
+        "The request body is already being read.",
+    )
+}
+
+pub(crate) fn decode(value: &str, plus: bool) -> Option<String> {
+    let mut out = Vec::with_capacity(value.len());
+    let mut bytes = value.bytes();
+    while let Some(b) = bytes.next() {
+        match b {
+            b'%' => {
+                let a = char::from(bytes.next()?).to_digit(16)?;
+                let b = char::from(bytes.next()?).to_digit(16)?;
+                out.push((16 * a + b) as u8);
+            }
+            b'+' if plus => out.push(b' '),
+            _ => out.push(b),
+        }
+    }
+    Some(String::from_utf8_lossy(&out).into_owned())
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Unsatisfiable;
+
+/// The byte range of a single valid request, or no range for an invalid header.
+pub fn byte_range(header: &str, len: u64) -> Option<Result<(u64, u64), Unsatisfiable>> {
+    let (unit, range) = header.split_once('=')?;
+    if !unit.trim().eq_ignore_ascii_case("bytes") {
+        return None;
+    }
+    let (from, to) = range.split_once('-')?;
+    let number = |raw: &str| {
+        let s = raw.trim();
+        if s.is_empty() {
+            Some(None)
+        } else if s.bytes().all(|b| b.is_ascii_digit()) {
+            s.parse::<i64>().ok().map(|n| Some(n as u64))
+        } else {
+            None
+        }
+    };
+    let (from, to) = (number(from)?, number(to)?);
+    let size = len;
+    match (from, to) {
+        (Some(start), Some(end)) if end < start => None,
+        (Some(start), _) if start >= size => Some(Err(Unsatisfiable)),
+        (Some(start), end) => Some(Ok((start, end.unwrap_or(size - 1).min(size - 1)))),
+        (None, Some(0)) => Some(Err(Unsatisfiable)),
+        (None, Some(_)) if size == 0 => Some(Err(Unsatisfiable)),
+        (None, Some(suffix)) => Some(Ok((size.saturating_sub(suffix), len - 1))),
+        _ => None,
+    }
+}
+
+pub enum Body {
+    Empty,
+    Bytes(Vec<u8>),
+    Stream(Pin<Box<dyn Stream<Item = Vec<u8>>>>),
+}
+
+impl Body {
+    /// A finite binary body supplied by a host on demand.
+    pub fn from_poll(
+        poll: impl FnMut(&mut Context<'_>) -> Poll<Option<Vec<u8>>> + Unpin + 'static,
+    ) -> Self {
+        struct StreamBody<F>(F);
+        impl<F: FnMut(&mut Context<'_>) -> Poll<Option<Vec<u8>>> + Unpin> Stream for StreamBody<F> {
+            type Item = Vec<u8>;
+            fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Vec<u8>>> {
+                (self.0)(cx)
+            }
+        }
+        Self::Stream(Box::pin(StreamBody(poll)))
+    }
+}
+
+impl fmt::Debug for Body {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Empty => f.write_str("Empty"),
+            Self::Bytes(b) => f.debug_tuple("Bytes").field(&b.len()).finish(),
+            Self::Stream(_) => f.write_str("Stream"),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct Response {
+    pub status: u16,
+    pub headers: Headers,
+    pub body: Body,
+}
+
+impl Response {
+    pub fn empty(status: u16) -> Self {
+        Self {
+            status,
+            headers: Headers::default(),
+            body: Body::Empty,
+        }
+    }
+
+    pub fn bytes(status: u16, media: &str, bytes: Vec<u8>) -> Self {
+        let mut response = Self::empty(status);
+        response.headers.insert("content-type", media);
+        response.body = Body::Bytes(bytes);
+        response
+    }
+
+    pub fn sse(body: Body) -> Self {
+        let mut response = Self::empty(200);
+        for (name, value) in vis_codec::sse::HEADERS {
+            response.headers.insert(name, value);
+        }
+        response.body = body;
+        response
+    }
+
+    #[inline(never)]
+    pub fn json(status: u16, value: &Value) -> Self {
+        Self::bytes(
+            status,
+            "application/json",
+            canonical_json_str(value).into_bytes(),
+        )
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ApiError {
+    pub status: u16,
+    kind: &'static str,
+    message: String,
+    extras: Map<String, Value>,
+    close: bool,
+}
+
+impl ApiError {
+    pub fn new(status: u16, kind: &'static str, message: impl Into<String>) -> Self {
+        Self::with_message(status, kind, message.into())
+    }
+
+    #[inline(never)]
+    fn with_message(status: u16, kind: &'static str, message: String) -> Self {
+        Self {
+            status,
+            kind,
+            message,
+            extras: Map::new(),
+            close: false,
+        }
+    }
+
+    /// 404 `turn-not-found` for the turn `tid`.
+    pub fn turn_not_found(tid: &str) -> Self {
+        Self::new(404, "turn-not-found", "unknown turn").extra("turn_id", tid)
+    }
+
+    pub(crate) fn message(&self) -> &str {
+        &self.message
+    }
+
+    /// Use a safe message instead of the original diagnostic. Extras must also be safe.
+    pub fn public(mut self, safe_message: impl Into<String>) -> Self {
+        self.message = safe_message.into();
+        self.extra("is_public", Value::Bool(true))
+    }
+
+    pub fn extra(mut self, key: impl Into<String>, value: impl Into<Value>) -> Self {
+        self.extras.insert(key.into(), value.into());
+        self
+    }
+
+    pub fn closing(mut self) -> Self {
+        self.close = true;
+        self
+    }
+
+    pub fn envelope(&self) -> Value {
+        let mut error = Map::from_iter([
+            ("type".to_owned(), Value::String(self.kind.to_owned())),
+            ("message".to_owned(), Value::String(self.message.clone())),
+        ]);
+        error.extend(self.extras.clone());
+        Value::Object(Map::from_iter([("error".to_owned(), Value::Object(error))]))
+    }
+
+    #[inline(never)]
+    pub fn response(&self) -> Response {
+        let mut response = Response::json(self.status, &self.envelope());
+        if self.close {
+            response.headers.insert("connection", "close");
+        }
+        response
+    }
+}

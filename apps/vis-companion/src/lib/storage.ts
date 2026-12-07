@@ -192,6 +192,15 @@ export async function switchConnectionUrl(
   await saveConnections(rest);
   if ((await getActiveUrl()) === from) await setActiveUrl(to);
   if ((await getPrimaryUrl()) === from) await setPrimaryUrl(to);
+  const store = await loadSubscriptionStore();
+  if (store[from]) {
+    store[to] = Array.from(new Set([...(store[to] ?? []), ...store[from]])).slice(
+      0,
+      MAX_SUBSCRIBED_SESSIONS,
+    );
+    delete store[from];
+    await setRaw(SUBSCRIPTIONS_KEY, JSON.stringify(store));
+  }
   const open = await loadOpenSession();
   if (open?.url === from) await saveOpenSession({ ...open, url: to });
   await moveGatewayNotify(from, to);
@@ -346,8 +355,52 @@ export async function setSpeechRate(rate: number): Promise<void> {
   await setRaw(SPEECH_RATE_KEY, String(normalizeRate(String(rate))));
 }
 
+const SUBSCRIPTIONS_KEY = 'vis.sessionSubscriptions';
+export const MAX_SUBSCRIBED_SESSIONS = 24;
+
+type SubscriptionStore = Record<string, string[]>;
+
+async function loadSubscriptionStore(): Promise<SubscriptionStore> {
+  const raw = await getRaw(SUBSCRIPTIONS_KEY);
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as SubscriptionStore)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Sessions the user has visited and keeps live-subscribed, scoped per gateway. */
+export async function loadSubscribedSessions(gatewayUrl: string): Promise<string[]> {
+  const store = await loadSubscriptionStore();
+  return Array.from(new Set(store[gatewayUrl] ?? [])).slice(0, MAX_SUBSCRIBED_SESSIONS);
+}
+
+/** Mark one visited session as most-recently subscribed and persist across reloads. */
+export async function rememberSubscribedSession(
+  gatewayUrl: string,
+  sid: string,
+): Promise<string[]> {
+  const store = await loadSubscriptionStore();
+  const sessions = [sid, ...(store[gatewayUrl] ?? []).filter((id) => id !== sid)].slice(
+    0,
+    MAX_SUBSCRIBED_SESSIONS,
+  );
+  store[gatewayUrl] = sessions;
+  await setRaw(SUBSCRIPTIONS_KEY, JSON.stringify(store));
+  return sessions;
+}
+
 // ── The open transcript, one per device ─────────────────────────────
-// This pointer carries the time it was written so a launch hours later lands on the list.
+// Reopening what the user was reading is a promise about the LAST screen, not
+// about every session ever visited: the subscription list above grows for the
+// whole life of a gateway and is never forgotten, so it cannot say what was
+// open when the app died. This pointer is written when a transcript is
+// entered, cleared when the user leaves it, and read once on a cold start. It
+// carries the time it was written so a launch hours later lands on the list.
 const OPEN_SESSION_KEY = 'vis.openSession';
 
 export interface OpenSession {

@@ -1,0 +1,248 @@
+{
+  "format": 1,
+  "engine": {
+    "build": "5cfd5c3e384a",
+    "commit": "5cfd5c3e384a48f8ecee9da551a8ceb111bc3116",
+    "min_client": 23,
+    "min_gateway": 22,
+    "protocol": 23,
+    "version": "dev"
+  },
+  "require_token": true,
+  "provider": true,
+  "runtime_packages": true,
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions/actions/import",
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer ${token}",
+          "content-type": "application/json",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "${client_pid}",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "body": {
+          "schema_version": "ATIF-v1.8",
+          "steps": []
+        }
+      },
+      "expect": {
+        "/status": 400
+      },
+      "sent": {
+        "body": {
+          "schema_version": "ATIF-v1.8",
+          "steps": []
+        },
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer <token>",
+          "content-type": "application/json",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "<pid-1>",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "POST",
+        "path": "/v1/sessions/actions/import"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "error": {
+              "is_public": true,
+              "message": "Invalid ATIF: steps must not be empty.",
+              "type": "invalid-atif"
+            }
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 400
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions/actions/import",
+        "query": "root=${workspace}&key=cover-atif",
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer ${token}",
+          "content-type": "application/json",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "${client_pid}",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "body": {
+          "agent": {
+            "name": "fixture"
+          },
+          "schema_version": "ATIF-v1.8",
+          "steps": [
+            {
+              "message": "Check the receipt",
+              "source": "user",
+              "step_id": 1,
+              "timestamp": "2026-01-01T00:00:00Z"
+            },
+            {
+              "message": "Checked",
+              "source": "agent",
+              "step_id": 2,
+              "timestamp": "2026-01-01T00:00:01Z"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "/status": 201
+      },
+      "sent": {
+        "body": {
+          "agent": {
+            "name": "fixture"
+          },
+          "schema_version": "ATIF-v1.8",
+          "steps": [
+            {
+              "message": "Check the receipt",
+              "source": "user",
+              "step_id": 1,
+              "timestamp": "<timestamp-iso>"
+            },
+            {
+              "message": "Checked",
+              "source": "agent",
+              "step_id": 2,
+              "timestamp": "<timestamp-iso>"
+            }
+          ]
+        },
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer <token>",
+          "content-type": "application/json",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "<pid-1>",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "POST",
+        "path": "/v1/sessions/actions/import",
+        "query": "root=<shadow-home>/workspace&key=cover-atif"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "agent": {
+              "interactive": true,
+              "leader_id": "<uuid-1>",
+              "role": "leader",
+              "routing_locked": false,
+              "session_id": "<uuid-1>"
+            },
+            "agent_name": "Vis",
+            "answer_count": 1,
+            "archived_at": null,
+            "awaiting_input_count": 0,
+            "channel": "tui",
+            "created_at": "<timestamp-ms>",
+            "current_turn_id": null,
+            "favorite_rank": null,
+            "goal": null,
+            "group_id": null,
+            "id": "<uuid-1>",
+            "is_awaiting_input": false,
+            "live": false,
+            "model": "",
+            "modified_at": "<timestamp-ms>",
+            "origin": null,
+            "project_id": null,
+            "project_name": null,
+            "project_position": 0,
+            "runtime_id": "python",
+            "server_time_ms": "<timestamp-ms>",
+            "status": "idle",
+            "team": {
+              "active": 0,
+              "total": 0
+            },
+            "title": "ATIF: fixture",
+            "turn_count": 1,
+            "was_failed": false,
+            "was_interrupted": false,
+            "workspace": {
+              "label": null,
+              "root": "<shadow-home>/workspace"
+            }
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 201
+      }
+    }
+  ]
+}

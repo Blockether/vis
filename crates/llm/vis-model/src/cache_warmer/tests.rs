@@ -1,0 +1,207 @@
+use super::*;
+use std::{
+    cell::Cell,
+    future::{Future, poll_fn},
+    pin::Pin,
+    task::{Context, Poll, Waker},
+};
+
+#[derive(Default)]
+pub(crate) struct ManualTime {
+    now: Cell<i64>,
+}
+
+impl ManualTime {
+    pub(crate) fn set(&self, ms: i64) {
+        self.now.set(ms);
+    }
+}
+
+impl ClockPort for ManualTime {
+    fn wall_ms(&self) -> i64 {
+        self.now.get()
+    }
+    fn monotonic_ms(&self) -> u64 {
+        self.now.get() as u64
+    }
+}
+
+impl TimerPort for ManualTime {
+    fn sleep_ms(&self, duration: u64) -> LocalFuture<'_, ()> {
+        let due = self.monotonic_ms() + duration;
+        Box::pin(poll_fn(move |_| {
+            if self.monotonic_ms() >= due {
+                Poll::Ready(())
+            } else {
+                Poll::Pending
+            }
+        }))
+    }
+}
+
+pub(crate) fn poll<T>(future: Pin<&mut impl Future<Output = T>>) -> Poll<T> {
+    future.poll(&mut Context::from_waker(Waker::noop()))
+}
+
+pub(crate) fn rates() -> Value {
+    json!({"input":3.0,"output":15.0,"cache_read":0.3,"cache_write_5m":3.75})
+}
+
+fn charged(at: i64) -> WarmCost {
+    WarmCost {
+        started_at: at,
+        route: Route {
+            provider: "test".into(),
+            model: "test-model".into(),
+        },
+        usage: Usage::default(),
+        cost: None,
+    }
+}
+
+struct Harness {
+    warmer: CacheWarmer,
+    time: Rc<ManualTime>,
+    task: LocalFuture<'static, ()>,
+}
+
+impl Harness {
+    fn new(tokens: u64) -> Self {
+        let warmer = CacheWarmer::default();
+        let time = Rc::new(ManualTime::default());
+        let task = warmer
+            .schedule(
+                warmer.request_started(),
+                Plan {
+                    ttl: CacheTtl::FiveMinutes,
+                    savings: Savings::new(&rates(), tokens, tokens, Some(CacheTtl::FiveMinutes))
+                        .unwrap(),
+                },
+                time.clone(),
+                time.clone(),
+                |at| Box::pin(async move { Some(charged(at)) }),
+            )
+            .unwrap_or_else(|| Box::pin(async {}));
+        Self { warmer, time, task }
+    }
+
+    fn tick(&mut self, now: i64) -> Poll<()> {
+        self.time.set(now);
+        poll(Pin::new(&mut self.task))
+    }
+}
+
+#[test]
+fn delay_and_lateness() {
+    assert_eq!(delay(300_000), Some(270_000));
+    assert_eq!(delay(3_600_000), Some(3_240_000));
+    assert_eq!(delay(15_000), Some(5_000));
+    assert_eq!(delay(10_001), Some(1_000));
+    assert_eq!(delay(10_000), None);
+    let mut at_limit = Harness::new(100_000);
+    assert_eq!(at_limit.tick(0), Poll::Pending);
+    assert_eq!(at_limit.tick(285_000), Poll::Pending);
+    assert_eq!(at_limit.warmer.take_costs().len(), 1);
+    let mut late = Harness::new(100_000);
+    assert_eq!(late.tick(0), Poll::Pending);
+    assert_eq!(late.tick(285_001), Poll::Ready(()));
+    assert!(late.warmer.take_costs().is_empty());
+}
+
+#[test]
+fn savings_use_ttl_price_and_the_measured_prefix() {
+    let short = Savings::new(&rates(), 100_000, 100_000, Some(CacheTtl::FiveMinutes)).unwrap();
+    let long = Savings::new(&rates(), 100_000, 100_000, Some(CacheTtl::OneHour)).unwrap();
+    assert!((short.0 - 0.314985).abs() < 1e-8);
+    assert!((long.0 - 0.539985).abs() < 1e-8);
+    let short_prefix =
+        Savings::new(&rates(), 100_000, 10_000, Some(CacheTtl::FiveMinutes)).unwrap();
+    assert!(!short_prefix.worth_warming());
+    assert!(Savings::new(&json!({}), 100_000, 100_000, Some(CacheTtl::FiveMinutes)).is_none());
+    let mut h = Harness::new(10_000);
+    assert_eq!(h.tick(0), Poll::Ready(()));
+    assert!(h.warmer.take_costs().is_empty());
+}
+
+#[test]
+fn running_warms_repeat_from_start_and_stop_at_the_window() {
+    let mut h = Harness::new(100_000);
+    assert_eq!(h.tick(0), Poll::Pending);
+    assert_eq!(h.tick(269_999), Poll::Pending);
+    assert!(h.warmer.take_costs().is_empty());
+    for n in 1..=13 {
+        assert_eq!(h.tick(n * 270_000), Poll::Pending);
+        let costs = h.warmer.take_costs();
+        assert_eq!(costs.len(), 1);
+        assert_eq!(costs[0].started_at, n * 270_000);
+        assert!(h.warmer.take_costs().is_empty());
+    }
+    assert_eq!(h.tick(14 * 270_000), Poll::Ready(()));
+    assert!(h.warmer.take_costs().is_empty());
+}
+
+#[test]
+fn invalidated_generation_cannot_send_or_rearm() {
+    let mut h = Harness::new(100_000);
+    assert_eq!(h.tick(0), Poll::Pending);
+    let old = h.warmer.0.borrow().generation;
+    h.warmer.disarm();
+    assert_eq!(h.tick(270_000), Poll::Ready(()));
+    let try_schedule = |generation| {
+        h.warmer.schedule(
+            generation,
+            Plan {
+                ttl: CacheTtl::FiveMinutes,
+                savings: Savings::new(&rates(), 100_000, 100_000, Some(CacheTtl::FiveMinutes))
+                    .unwrap(),
+            },
+            h.time.clone(),
+            h.time.clone(),
+            |_| Box::pin(async { panic!("a stale task must not run") }),
+        )
+    };
+    assert!(try_schedule(old).is_none());
+    assert!(h.warmer.take_costs().is_empty());
+    h.warmer.close();
+    assert!(try_schedule(h.warmer.request_started()).is_none());
+}
+
+#[test]
+fn starting_a_real_request_drops_an_in_flight_warm() {
+    struct NotifyDrop(Rc<Cell<bool>>);
+    impl Drop for NotifyDrop {
+        fn drop(&mut self) {
+            self.0.set(true);
+        }
+    }
+    let mut h = Harness::new(100_000);
+    let dropped = Rc::new(Cell::new(false));
+    let watch = dropped.clone();
+    h.task = h
+        .warmer
+        .schedule(
+            h.warmer.request_started(),
+            Plan {
+                ttl: CacheTtl::FiveMinutes,
+                savings: Savings::new(&rates(), 100_000, 100_000, Some(CacheTtl::FiveMinutes))
+                    .unwrap(),
+            },
+            h.time.clone(),
+            h.time.clone(),
+            move |_| {
+                let guard = NotifyDrop(watch.clone());
+                Box::pin(async move {
+                    let _guard = guard;
+                    std::future::pending().await
+                })
+            },
+        )
+        .unwrap();
+    assert_eq!(h.tick(0), Poll::Pending);
+    assert_eq!(h.tick(270_000), Poll::Pending);
+    assert!(!dropped.get());
+    h.warmer.request_started();
+    assert_eq!(h.tick(270_000), Poll::Ready(()));
+    assert!(dropped.get());
+    assert!(h.warmer.take_costs().is_empty());
+}

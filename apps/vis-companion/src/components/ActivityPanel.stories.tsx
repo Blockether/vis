@@ -6,9 +6,9 @@ import {
   ACTIVITY_SETTLED,
 } from '../dev/story-data';
 import { ActivityPanel } from './ActivityPanel';
-import { BUILD_RESULT, CLOJURE_TESTS, LINT_RESULT, NODE_TESTS, PYTHON_TESTS, REPL_RESULT } from '../dev/rich-activity';
-import shellGallery from '../../../../packages/vis-contract/resources/vis-contract/fixtures/activity-shell.json';
-import cancelledGallery from '../../../../packages/vis-contract/resources/vis-contract/fixtures/activity-cancelled.json';
+import { BUILD_RESULT, RUST_TESTS, LINT_RESULT, NODE_TESTS, PYTHON_TESTS, REPL_RESULT } from '../dev/rich-activity';
+import shellGallery from '../../../../contract/fixtures/activity-shell.json';
+import cancelledGallery from '../../../../contract/fixtures/activity-cancelled.json';
 import { activityProjectionFromWire } from '../lib/activity';
 
 /**
@@ -110,7 +110,7 @@ const revealResults: NonNullable<Story['play']> = async ({ canvasElement }) => {
   }
 };
 
-export const TestPresentation: Story = { args: { activity: CLOJURE_TESTS }, play: revealResults };
+export const TestPresentation: Story = { args: { activity: RUST_TESTS }, play: revealResults };
 export const LintPresentation: Story = { args: { activity: LINT_RESULT }, play: revealResults };
 export const ReplPresentation: Story = { args: { activity: REPL_RESULT }, play: revealResults };
 export const BuildPresentation: Story = { args: { activity: BUILD_RESULT }, play: revealResults };
@@ -154,7 +154,7 @@ export const ShellCommandsOpen: Story = {
 const CANCELLED = cancelledGallery.map(({ projection }) => activityProjectionFromWire(projection)!);
 
 export const CancelledRows: Story = {
-  args: { activity: [CLOJURE_TESTS, ...CANCELLED] },
+  args: { activity: [RUST_TESTS, ...CANCELLED] },
   play: async ({ canvasElement }) => {
     for (const toggle of within(canvasElement).getAllByRole('button', { name: 'Expand Activity' })) {
       await userEvent.click(toggle);
@@ -171,7 +171,7 @@ export const RichGallery: Story = {
     <div className="relative left-1/2 w-[calc(100vw-3.25rem)] max-w-[96rem] -translate-x-1/2 gap-6 md:grid md:grid-cols-3">
       <div className="min-w-0">
         <p className="font-mono text-meta uppercase tracking-widest text-dialog-hint">Tests</p>
-        <ActivityPanel activity={[CLOJURE_TESTS, PYTHON_TESTS, NODE_TESTS]} />
+        <ActivityPanel activity={[RUST_TESTS, PYTHON_TESTS, NODE_TESTS]} />
       </div>
       <div className="min-w-0">
         <p className="font-mono text-meta uppercase tracking-widest text-dialog-hint">Lint</p>

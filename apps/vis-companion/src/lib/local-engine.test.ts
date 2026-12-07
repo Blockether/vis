@@ -96,9 +96,9 @@ describe('Vis on this computer', () => {
     expect(world.calls).not.toContain('engine_gateway_start');
   });
 
-  // Report: the gateway stopped at once without a JDK, and the app waited for it.
+  // Report: the gateway stopped at once, and the app waited for it.
   it('shows the log at once when the gateway stops before it answers', async () => {
-    const log = ['vis-agent: could not run Java: /usr/bin/java'];
+    const log = ['vis-agent: could not start the gateway: /usr/bin/vis-agent-native'];
     computer({ isInstalled: true, installs: true, gatewayFails: log });
     const engine = await bootedEngine();
 

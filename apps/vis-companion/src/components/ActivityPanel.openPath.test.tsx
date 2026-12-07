@@ -106,7 +106,7 @@ it.each([
 
 // BLO-172: a listing printed file names nobody could press. Each listed file
 // now carries the path that opens it; a directory keeps plain words.
-const LISTED = '/w/src/core.clj';
+const LISTED = '/w/src/core.rs';
 
 function listingProjection(): ActivityProjection {
   return {
@@ -131,7 +131,7 @@ function listingProjection(): ActivityProjection {
               type: 'table',
               columns: ['Name', 'Kind'],
               rows: [
-                ['core.clj', 'File'],
+                ['core.rs', 'File'],
                 ['util/', 'Directory'],
               ],
               paths: [LISTED, ''],
@@ -157,7 +157,7 @@ it('opens the file a listed row names, and leaves a directory plain', () => {
   if (group) fireEvent.click(group);
   fireEvent.click(screen.getByRole('button', { name: /Listed directory/ }));
 
-  const cell = screen.getByText('core.clj');
+  const cell = screen.getByText('core.rs');
   expect(cell.closest('[data-path]')).toHaveAttribute('data-path', LISTED);
   fireEvent.click(cell);
   expect(openPath).toHaveBeenCalledWith(LISTED);

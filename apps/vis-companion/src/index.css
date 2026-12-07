@@ -11,9 +11,8 @@
    media query result in this style sheet loads the fonts again and lays out all text:
    about 35 ms each time a resize goes across 1280px or 1536px. */
 @source not inline('container');
-/* Every theme and the session-group hues, rendered from `theme.clj` by
-   `clojure -X:companion-themes`. The gateway serves no colours; this file IS the
-   app's colour catalog. */
+/* Every theme and the session-group hues. The gateway serves no colours; this file
+   IS the app's colour catalog. */
 @import './lib/themes.generated.css';
 
 /* `sm:` answers "is there room"; `mouse:` answers "is there room AND a cursor".
@@ -168,7 +167,7 @@
   scroll-behavior: auto !important;
 }
 /* Every palette the app ships lives in the generated stylesheet imported above:
-   `[data-theme='<id>']` blocks rendered from `theme.clj`, with the default theme
+   `[data-theme='<id>']` blocks, with the default theme
    doubling as `:root`. Painting one is setting that attribute — nothing is fetched. */
 
 /* Canonical type scale — the ONLY font sizes AND line-heights in the app.
@@ -868,7 +867,7 @@
    amount no constant can cancel. `content` on `::marker` is ignored by WebKit, and an
    in-flow `::before` drops onto its own line inside a loose item (`<li><p>`), so the
    marker is positioned out of flow and the item pays for it in padding. The columns
-   follow the TUI (`tui/markdown_layout.clj`): every marker sits on the block's left
+   follow the TUI: every marker sits on the block's left
    edge and the text starts one marker width in. `role="list"` on the list element keeps
    the semantics WebKit drops together with `list-style: none`. */
 .markdown-list {

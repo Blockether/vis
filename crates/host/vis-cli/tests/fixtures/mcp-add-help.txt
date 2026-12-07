@@ -1,0 +1,28 @@
+USAGE
+  vis-agent mcp add [options] <name> <commandOrUrl> [args...]
+
+DESCRIPTION
+  Add an MCP server, with the arguments of `claude mcp add`. Options come before the server command; put the command and its arguments after --.
+
+ARGUMENTS
+  [name]          Server name: letters, numbers, - and _.
+  [commandOrUrl]  The command of a stdio server, or the URL of an http or sse server.
+  [args]          Arguments of the command, after --.
+
+FLAGS
+  --scope SCOPE                  -s. local (default): private .vis/config.yml of this directory; project: shared .mcp.json; user: all your projects. Also group or session with --target-id.
+  --transport TRANSPORT          -t. stdio (default), http or sse.
+  --env ENV                      -e KEY=value. Environment of a stdio server; repeat it.
+  --header HEADER                -H "Name: value". Request header of an http or sse server; repeat it.
+  --client-id CLIENT-ID          OAuth client id of an http or sse server.
+  --client-secret                Ask for the OAuth client secret, or read MCP_CLIENT_SECRET. Vis keeps it in its token store.
+  --callback-port CALLBACK-PORT  Fixed port of the OAuth callback, http://localhost:PORT/callback.
+  --target-id TARGET-ID          Group id or session id for --scope group or session.
+  --db DB                        SQLite DB path whose gateway should be used.
+
+EXAMPLES
+  $ vis-agent mcp add --transport http notion https://mcp.notion.com/mcp
+  $ vis-agent mcp add --transport http secure-api https://api.example.com/mcp --header "Authorization: Bearer your-token"
+  $ vis-agent mcp add --transport sse asana https://mcp.asana.com/sse
+  $ vis-agent mcp add --transport stdio --env AIRTABLE_API_KEY=YOUR_KEY airtable -- npx -y airtable-mcp-server
+  $ vis-agent mcp add --scope project --transport http paypal https://mcp.paypal.com/mcp

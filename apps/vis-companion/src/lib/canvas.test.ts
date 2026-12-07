@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import primitives from '../../../../packages/vis-contract/resources/vis-contract/fixtures/live-primitives.json';
-import viewSchema from '../../../../packages/vis-contract/resources/vis-contract/schema/view.json';
+import primitives from '../../../../contract/fixtures/live-primitives.json';
+import viewSchema from '../../../../contract/schema/view.json';
 import {
   CANVAS_MAX_ZOOM,
   canvasFlow,

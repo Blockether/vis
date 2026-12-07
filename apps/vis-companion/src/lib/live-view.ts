@@ -7,7 +7,7 @@
 import type { SseEvent } from './types';
 import { isViewTone, validCodeLines, validCompareRows, validTally, type CodeLines, type CompareRow, type TallyDetail, type ViewTone } from './view-detail';
 import { LIVE_VOCABULARY } from './live-vocabulary.generated';
-import viewSchema from '../../../../packages/vis-contract/resources/vis-contract/schema/view.json';
+import viewSchema from '../../../../contract/schema/view.json';
 
 import type { ActivityProjection, ActivityRow } from './activity';
 import {
@@ -1179,7 +1179,9 @@ function messageFromWire(raw: Record<string, unknown>): LiveMessage | null {
   };
 }
 
-// Java Character.isWhitespace, as used by the app contract and the SDK.
+// Not the blank class of the app contract: controls 9 to 13 and 28 to 31, space, and the Unicode
+// separators except the no-break spaces.
+// The SDK uses the same class.
 const NON_BLANK_DRAFT_CHAR = /[^\x09-\x0d\x1c-\x20\u1680\u2000-\u2006\u2008-\u200a\u2028\u2029\u205f\u3000]/u;
 
 /** True when a draft holds only the characters that the app contract counts as blank. */
@@ -2889,7 +2891,7 @@ function recordedViewFromWire(raw: unknown, declared: LiveView | null): LiveView
 function migrateCanvasIds(view: LiveView): LiveView {
   const aliases = new Map<string, string>();
   const key = (node: string, thread: string, item?: string) => JSON.stringify([node, thread, item]);
-  // Match Clojure str/trim: Java Character.isWhitespace at the ends.
+  // Trim the blank class of the app contract at the ends (see NON_BLANK_DRAFT_CHAR).
   const trimId = (id: string) =>
     id.replace(/^[\x09-\x0d\x1c-\x20\u1680\u2000-\u2006\u2008-\u200a\u2028\u2029\u205f\u3000]+|[\x09-\x0d\x1c-\x20\u1680\u2000-\u2006\u2008-\u200a\u2028\u2029\u205f\u3000]+$/gu, '');
   const migrate = (node: LiveNode): LiveNode => {

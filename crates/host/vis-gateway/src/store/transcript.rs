@@ -1,0 +1,362 @@
+use super::*;
+use vis_core::activity::history_id;
+
+pub(super) fn load(
+    db: &db::SqliteStore,
+    sid: &str,
+    query: TranscriptQuery,
+) -> db::Result<TranscriptPage> {
+    let page = db.session_turn_window(sid, query.limit.unwrap_or(i64::MAX), query.offset)?;
+    let ids = page.turns.into_iter().map(|t| t.id).collect::<Vec<_>>();
+    let mut turns = db.session_read_turns(sid, &ids)?;
+    let mut steps = db.turns_iterations(
+        &ids,
+        db::IterationReadOptions {
+            request_health: false,
+        },
+    )?;
+    let step_ids: Vec<_> = steps.values().flatten().map(|i| i.id.clone()).collect();
+    let mut step_attachments = db.iterations_attachments_meta(&step_ids)?;
+    let activity = activity_pages(db, sid, steps.values().flatten())?;
+    let inline_limit = match query.attachments {
+        TranscriptAttachments::InlineSmall => Some(256 * 1024),
+        TranscriptAttachments::Descriptors => Some(-1),
+        TranscriptAttachments::Full => None,
+    };
+    let mut attachments = db.turns_attachments(
+        &ids,
+        &db::AttachmentReadOptions {
+            inline_limit,
+            ..Default::default()
+        },
+    )?;
+    let mut by_turn = BTreeMap::<String, Vec<Value>>::new();
+    for agent in db.agent_list(Some(sid))? {
+        let agent_ids = agent.turn_ids.clone();
+        let mut row = serde_json::to_value(agent)?;
+        if let Some(fields) = row.as_object_mut() {
+            fields.remove("spawn_key");
+            fields.remove("spawn_fingerprint");
+        }
+        for id in agent_ids {
+            if turns.contains_key(&id) {
+                by_turn.entry(id).or_default().push(row.clone());
+            }
+        }
+    }
+    let mut clocks = db.team_clocks(sid)?;
+    let rows = ids
+        .into_iter()
+        .filter_map(|id| {
+            let turn = turns.remove(&id)?;
+            let iter = steps.remove(&id).unwrap_or_default();
+            let mut fields = json!(turn);
+            fields["request"] = json!(turn_request(&turn));
+            if let Some(a) = attachments.remove(&id) {
+                let visible: Vec<_> = a
+                    .into_iter()
+                    .filter(|a| a.info.audience != "model")
+                    .collect();
+                if !visible.is_empty() {
+                    fields["attachments"] = json!(visible);
+                }
+            }
+            if let Some(agents) = by_turn.remove(&id) {
+                fields["agents"] = json!(agents);
+                if let Some(clock) = clocks.remove(&id) {
+                    fields["team_clock"] = json!(clock);
+                }
+            }
+            let iterations = iter
+                .into_iter()
+                .map(|it| display_iteration(it, &mut step_attachments, &activity))
+                .collect();
+            Some(TranscriptTurn {
+                id,
+                fields,
+                iterations,
+            })
+        })
+        .collect();
+    Ok(TranscriptPage {
+        total: page.total,
+        offset: page.offset,
+        rows,
+    })
+}
+
+fn activity_pages<'a>(
+    db: &db::SqliteStore,
+    sid: &str,
+    steps: impl Iterator<Item = &'a db::Iteration>,
+) -> db::Result<BTreeMap<String, Value>> {
+    use std::collections::BTreeSet;
+    let ids = steps
+        .filter_map(|it| it.forms.as_ref())
+        .flatten()
+        .filter_map(history_id)
+        .collect::<BTreeSet<_>>();
+    let mut found = BTreeMap::new();
+    for id in ids {
+        if let Some(page) = activity::page(
+            db,
+            sid,
+            id,
+            ActivityQuery {
+                after: 0,
+                limit: 32,
+                search: None,
+            },
+        )? {
+            found.insert(id.to_owned(), page.projection);
+        }
+    }
+    Ok(found)
+}
+
+pub(super) fn trace(
+    db: &db::SqliteStore,
+    sid: &str,
+    turn: &str,
+    before: Option<usize>,
+    revision: Option<&str>,
+) -> db::Result<Value> {
+    let trace = db.turn_trace(turn, before, revision)?;
+    let mut attachments = db.iterations_attachments_meta(
+        &trace
+            .iterations
+            .iter()
+            .map(|it| it.id.clone())
+            .collect::<Vec<_>>(),
+    )?;
+    let activity = activity_pages(db, sid, trace.iterations.iter())?;
+    let mut answer = json!({"iterations":trace.iterations.into_iter().map(|it| display_iteration(it, &mut attachments, &activity)).collect::<Vec<_>>()});
+    if let Some(revision) = trace.prefix_revision {
+        answer["prefix_revision"] = json!(revision);
+    }
+    if let Some(revision) = trace.trace_revision {
+        answer["trace_revision"] = json!(revision);
+    }
+    Ok(answer)
+}
+
+fn display_iteration(
+    mut it: db::Iteration,
+    attachments: &mut BTreeMap<String, Vec<db::AttachmentMeta>>,
+    activity: &BTreeMap<String, Value>,
+) -> Value {
+    if let Some(forms) = &mut it.forms {
+        for form in forms {
+            if let Some(fields) = form.as_object_mut() {
+                fields.shift_remove("stdout_preview");
+                fields.shift_remove("model_text");
+            }
+            if let Some(id) = history_id(form) {
+                if let Some(page) = activity.get(id) {
+                    form["activity"] = page.clone();
+                } else if let Some(obj) = form.as_object_mut() {
+                    obj.remove("activity");
+                }
+            }
+        }
+    }
+    let key = it.id.clone();
+    let has_presentation = it.presentation_content.is_some();
+    let routing_trace = it.llm_routing.take().map(|routing| routing.trace);
+    let mut row = json!(it);
+    if let Some(fields) = row.as_object_mut() {
+        fields.remove("request_health");
+        if let Some(trace) = routing_trace.filter(|trace| !trace.is_empty()) {
+            fields.insert("llm_routing_trace".into(), json!(trace));
+        }
+        let thinking = fields.entry("thinking").or_insert(Value::Null);
+        if thinking.as_str().is_some_and(|text| text.trim().is_empty()) {
+            *thinking = Value::Null;
+        }
+        if has_presentation {
+            fields.remove("assistant_prose");
+        }
+        for scope in ["actual", "selected"] {
+            let provider = fields.get(&format!("llm_{scope}_provider"));
+            let model = fields.get(&format!("llm_{scope}_model"));
+            if provider.is_some() || model.is_some() {
+                fields.insert(
+                    format!("llm_{scope}"),
+                    json!({"provider":provider,"model":model}),
+                );
+            }
+        }
+    }
+    if let Some(rows) = attachments.remove(&key) {
+        let descriptors = descriptors(&key, rows);
+        if !descriptors.is_empty() {
+            row["attachments"] = json!(descriptors);
+        }
+    }
+    row
+}
+
+fn descriptor(iteration: &str, index: usize, info: db::AttachmentInfo) -> Value {
+    let mut row = json!({"index":index,"iteration_id":iteration,"tool_call_id":info.tool_call_id,
+        "kind":info.kind,"media_type":info.media_type,"filename":info.filename,"version":info.version,
+        "audience":info.audience,"size":info.size,"attachment_id":info.id});
+    if let Some(view) = info.view_id {
+        row["view_id"] = json!(view);
+    }
+    if let Some(owner) = info.owner {
+        row["owner"] = json!(owner);
+    }
+    if let Some(path) = info
+        .storage_uri
+        .as_deref()
+        .and_then(|u| u.strip_prefix("vis-ref://"))
+        .filter(|p| !p.is_empty())
+    {
+        row["storage"] = json!("reference");
+        row["path"] = json!(path);
+    }
+    if let Some(t) = info.transcription.filter(|s| !s.is_empty()) {
+        row["transcription"] = json!(t);
+    }
+    if let Some(t) = info.transcription_status.filter(|s| !s.is_empty()) {
+        row["transcription_status"] = json!(t);
+    }
+    if let Some(t) = info.transcription_segments.filter(nonempty_array) {
+        row["transcription_segments"] = t;
+    }
+    if let Some(duration) = info.duration {
+        row["duration"] = json!(duration);
+    }
+    if let Some(peaks) = info.peaks.filter(nonempty_array) {
+        row["peaks"] = peaks;
+    }
+    row
+}
+
+fn nonempty_array(value: &Value) -> bool {
+    value.as_array().is_some_and(|rows| !rows.is_empty())
+}
+
+pub(super) fn descriptors(iteration: &str, rows: Vec<db::AttachmentMeta>) -> Vec<Value> {
+    rows.into_iter()
+        .filter(|row| row.info.audience != "model")
+        .enumerate()
+        .map(|(index, row)| descriptor(iteration, index, row.info))
+        .collect()
+}
+
+pub(super) fn artifacts(db: &db::SqliteStore, sid: &str) -> db::Result<Vec<Value>> {
+    let ordinal: BTreeMap<_, _> = db
+        .session_turns_meta(sid)?
+        .into_iter()
+        .enumerate()
+        .map(|(i, turn)| (turn.id, i + 1))
+        .collect();
+    let mut grouped = BTreeMap::<(usize, String, String), Vec<db::AttachmentMeta>>::new();
+    for row in db.session_attachments_meta(sid)? {
+        if let Some(iteration) = row.iteration_id {
+            let turn = ordinal.get(&row.turn_soul_id).copied().unwrap_or_default();
+            grouped
+                .entry((turn, iteration, row.turn_soul_id))
+                .or_default()
+                .push(row.attachment);
+        }
+    }
+    Ok(grouped
+        .into_iter()
+        .flat_map(|((turn, iteration, id), mut group)| {
+            group.sort_by(|a, b| {
+                a.info
+                    .tool_call_id
+                    .cmp(&b.info.tool_call_id)
+                    .then(a.info.position.cmp(&b.info.position))
+            });
+            descriptors(&iteration, group)
+                .into_iter()
+                .map(move |mut d| {
+                    d["turn"] = json!(turn);
+                    d["turn_id"] = json!(id);
+                    d
+                })
+        })
+        .collect())
+}
+
+pub(super) fn artifact_meta(
+    db: &db::SqliteStore,
+    sid: &str,
+    iteration: &str,
+    index: usize,
+) -> db::Result<Option<db::AttachmentInfo>> {
+    if !db
+        .session_attachments_meta(sid)?
+        .iter()
+        .any(|a| a.iteration_id.as_deref() == Some(iteration))
+    {
+        return Ok(None);
+    }
+    Ok(db
+        .iteration_attachments_meta(iteration)?
+        .into_iter()
+        .map(|a| a.info)
+        .filter(|a| a.audience != "model")
+        .nth(index))
+}
+
+pub(super) fn bytes(
+    db: &db::SqliteStore,
+    sid: &str,
+    iteration: &str,
+    index: usize,
+) -> db::Result<Option<ArtifactBytes>> {
+    let Some(found) = artifact_meta(db, sid, iteration, index)? else {
+        return Ok(None);
+    };
+    Ok(db.attachment_bytes(&found.id)?.map(|bytes| ArtifactBytes {
+        media_type: found.media_type,
+        bytes,
+    }))
+}
+
+pub(super) fn turn_attachments(
+    db: &db::SqliteStore,
+    sid: &str,
+    turn: &str,
+    attachment_id: Option<String>,
+    descriptors: bool,
+) -> db::Result<Option<Vec<db::Attachment>>> {
+    if db.session_turn(sid, turn)?.is_none() {
+        return Ok(None);
+    }
+    let mut rows = db
+        .turns_attachments(
+            &[turn.into()],
+            &db::AttachmentReadOptions {
+                inline_limit: descriptors.then_some(-1),
+                attachment_id,
+            },
+        )?
+        .remove(turn)
+        .unwrap_or_default();
+    rows.retain(|a| a.info.audience != "model");
+    Ok((!rows.is_empty()).then_some(rows))
+}
+
+pub(super) fn turn_bytes(
+    db: &db::SqliteStore,
+    sid: &str,
+    turn: &str,
+    attachment: &str,
+) -> db::Result<Option<ArtifactBytes>> {
+    let Some(found) = turn_attachments(db, sid, turn, Some(attachment.into()), true)?
+        .and_then(|rows| rows.into_iter().next())
+    else {
+        return Ok(None);
+    };
+    Ok(db
+        .attachment_bytes(&found.info.id)?
+        .map(|bytes| ArtifactBytes {
+            media_type: found.info.media_type,
+            bytes,
+        }))
+}

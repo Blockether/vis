@@ -1,0 +1,1538 @@
+use super::*;
+use serde_json::json;
+
+fn row(id: &str) -> Session {
+    Session {
+        id: id.into(),
+        channel: Some("tui".into()),
+        title: None,
+        agent_name: String::new(),
+        turn_count: 0,
+        status: "idle".into(),
+        live: false,
+        modified_at: None,
+        runtime_id: None,
+    }
+}
+
+#[test]
+fn a_closed_draft_remains_scoped_to_its_session() {
+    let mut app = App::new(None);
+    app.reduce(Message::Opened(row("first")));
+    let draft = Draft {
+        text: "ready to send".into(),
+        ..Draft::default()
+    };
+    app.reduce(Message::Session {
+        id: "first".into(),
+        action: SessionMsg::SetDraft(draft.clone()),
+    });
+    app.reduce(Message::ClosedSession);
+    app.reduce(Message::Opened(row("second")));
+    assert!(!app.active_session().unwrap().draft.is_dirty());
+    app.reduce(Message::Opened(row("first")));
+    assert_eq!(app.active_session().unwrap().draft, draft);
+    assert_eq!(app.dirty_session_ids().collect::<Vec<_>>(), ["first"]);
+}
+
+#[test]
+fn ready_and_team_changes_need_no_team_read() {
+    let mut app = App::new(None);
+    app.reduce(Message::Opened(row("leader")));
+    let update = app.reduce(ingress::message(vis_tui_wire::events::Signal::Event(json!({"type":"subscription.ready","session_id":"leader","agents":[{"session_id":"a","status":"running","task":"Work","activity":"Read"}]})), 10));
+    assert!(update.effects.is_empty());
+    app.reduce(ingress::message(vis_tui_wire::events::Signal::Event(json!({"type":"session.team_updated","session_id":"leader","changes":[{"session_id":"a","status":"completed","activity":null}]})), 11));
+    assert_eq!(
+        app.active_session().unwrap().team.agents,
+        [json!({"session_id":"a","status":"completed","task":"Work"})]
+    );
+}
+
+fn open() -> App {
+    let mut app = App::new(None);
+    app.reduce(Message::Opened(row("s")));
+    app
+}
+
+fn scoped(app: &mut App, action: SessionMsg) -> Update {
+    app.reduce(Message::Session {
+        id: "s".into(),
+        action,
+    })
+}
+
+fn push(app: &mut App, mut data: Value, now_ms: u64) -> Update {
+    data["session_id"] = json!("s");
+    app.reduce(ingress::message(
+        vis_tui_wire::events::Signal::Event(data),
+        now_ms,
+    ))
+}
+
+fn reply(
+    app: &mut App,
+    request: SessionRequest,
+    result: Result<Value, String>,
+    now_ms: u64,
+) -> Update {
+    app.reduce(Message::Response {
+        id: "s".into(),
+        epoch: app.session("s").unwrap().epoch,
+        request,
+        result,
+        now_ms,
+    })
+}
+
+fn session(app: &App) -> &SessionState {
+    app.session("s").unwrap()
+}
+
+fn draft(app: &mut App, text: &str) {
+    scoped(
+        app,
+        SessionMsg::SetDraft(Draft {
+            text: text.into(),
+            ..Draft::default()
+        }),
+    );
+}
+
+fn request(update: &Update) -> SessionRequest {
+    update
+        .effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::Session { request, .. } => Some(request.clone()),
+            _ => None,
+        })
+        .expect("expected one session request")
+}
+
+#[test]
+fn dirty_membership_uses_words_or_attachments_not_unused_paste_memory() {
+    let mut app = open();
+    let mut d = Draft {
+        text: " \t\n".into(),
+        ..Draft::default()
+    };
+    d.pastes.insert("paste".into(), "unused".into());
+    scoped(&mut app, SessionMsg::SetDraft(d.clone()));
+    assert_eq!(app.dirty_session_ids().count(), 0);
+    d.attachments.push(json!({"id":"a","path":"picture.png"}));
+    scoped(&mut app, SessionMsg::SetDraft(d));
+    app.reduce(Message::ClosedSession);
+    assert_eq!(app.dirty_session_ids().collect::<Vec<_>>(), ["s"]);
+    app.reduce(Message::DeleteSession("s".into()));
+    assert_eq!(app.dirty_session_ids().count(), 0);
+}
+
+#[test]
+fn epoch_blocks_a_hydration_read_after_close_and_reopen() {
+    let mut app = App::new(None);
+    let old = app.reduce(Message::Opened(row("s")));
+    let old_epoch = session(&app).epoch;
+    draft(&mut app, "first draft");
+    app.reduce(Message::ClosedSession);
+    app.reduce(Message::Opened(row("s")));
+    assert_eq!(session(&app).draft.text, "first draft");
+    scoped(&mut app, SessionMsg::ClearDraft);
+    let repair = old
+        .effects
+        .into_iter()
+        .find_map(|e| match e {
+            Effect::Session {
+                request: r @ SessionRequest::Repair(_),
+                ..
+            } => Some(r),
+            _ => None,
+        })
+        .unwrap();
+    app.reduce(Message::Response {
+        id: "s".into(),
+        epoch: old_epoch,
+        request: repair,
+        result: Ok(json!({"history":{"turns":[{"turn_id":"old","request":"old"}]}})),
+        now_ms: 10,
+    });
+    assert!(session(&app).history.entries().is_empty());
+    assert!(!session(&app).draft.is_dirty());
+}
+
+#[test]
+fn ring_caps_repeats_commands_and_preserves_a_recall_draft() {
+    let mut app = open();
+    scoped(
+        &mut app,
+        SessionMsg::SetSaveableCommands(BTreeSet::from(["/goal".into()])),
+    );
+    for i in 0..24 {
+        scoped(&mut app, SessionMsg::RememberInput(format!("prompt {i}")));
+    }
+    for text in ["prompt 23", "/reload", "/tmp/work", "/goal show all"] {
+        scoped(&mut app, SessionMsg::RememberInput(text.into()));
+    }
+    assert_eq!(session(&app).history.entries().len(), HISTORY_LIMIT);
+    assert_eq!(session(&app).history.entries()[0], "prompt 6");
+    assert_eq!(
+        &session(&app).history.entries()[18..],
+        ["/tmp/work", "/goal show all"]
+    );
+    draft(&mut app, "editable");
+    for _ in 0..24 {
+        scoped(&mut app, SessionMsg::HistoryPrevious);
+    }
+    assert_eq!(session(&app).draft.text, "prompt 6");
+    for _ in 0..24 {
+        scoped(&mut app, SessionMsg::HistoryNext);
+    }
+    assert_eq!(session(&app).draft.text, "editable");
+}
+
+#[test]
+fn older_history_preserves_selected_entry_and_archive_clears_only_its_group() {
+    let mut history = History::default();
+    history.hydrate(["middle", "newest"]);
+    let mut d = Draft::default();
+    history.previous(&mut d);
+    history.prepend(["oldest", "/reload", "older"]);
+    assert_eq!(history.index(), Some(3));
+    assert_eq!(d.text, "newest");
+    history.previous(&mut d);
+    assert_eq!(d.text, "middle");
+    let mut app = open();
+    scoped(&mut app, SessionMsg::Metadata(json!({"group_id":"g"})));
+    scoped(&mut app, SessionMsg::RememberInput("s prompt".into()));
+    app.reduce(Message::Opened(row("other")));
+    app.reduce(Message::Session {
+        id: "other".into(),
+        action: SessionMsg::RememberInput("o prompt".into()),
+    });
+    app.reduce(Message::GroupArchived {
+        id: "g".into(),
+        archived: true,
+    });
+    scoped(&mut app, SessionMsg::RememberInput("disabled".into()));
+    assert!(session(&app).history.entries().is_empty());
+    assert_eq!(
+        app.active_session().unwrap().history.entries(),
+        ["o prompt"]
+    );
+    app.reduce(Message::GroupArchived {
+        id: "g".into(),
+        archived: false,
+    });
+    scoped(&mut app, SessionMsg::RememberInput("enabled".into()));
+    assert_eq!(session(&app).history.entries(), ["enabled"]);
+}
+
+#[test]
+fn queue_ack_and_broadcast_match_by_identity_not_text() {
+    let mut app = open();
+    push(
+        &mut app,
+        json!({"type":"turn.started","turn_id":"running","request":"active"}),
+        0,
+    );
+    draft(&mut app, "repeat");
+    let post = request(&scoped(
+        &mut app,
+        SessionMsg::Submit {
+            client_id: "mine".into(),
+            now_ms: 1,
+        },
+    ));
+    assert_eq!(session(&app).queue.rows.len(), 1);
+    reply(
+        &mut app,
+        post,
+        Ok(json!({"status":"queued","turn_id":"y","request":"repeat"})),
+        2,
+    );
+    for (id, client_id) in [("y", "mine"), ("z", "theirs")] {
+        push(
+            &mut app,
+            json!({"type":"turn.queued","turn_id":id,"request":"repeat","idempotency_key":client_id}),
+            3,
+        );
+    }
+    let rows = &session(&app).queue.rows;
+    assert_eq!(rows.len(), 2);
+    assert!(rows[0].owned);
+    assert!(!rows[1].owned);
+}
+
+#[test]
+fn quick_repeat_is_suppressed_but_deliberate_repeat_is_not() {
+    let mut app = open();
+    push(
+        &mut app,
+        json!({"type":"turn.started","turn_id":"running"}),
+        0,
+    );
+    for (id, now, n) in [("first", 10, 1), ("repeat", 20, 1), ("second", 760, 2)] {
+        draft(&mut app, "same");
+        scoped(
+            &mut app,
+            SessionMsg::Submit {
+                client_id: id.into(),
+                now_ms: now,
+            },
+        );
+        assert_eq!(session(&app).queue.rows.len(), n);
+    }
+}
+
+#[test]
+fn editing_an_unnamed_queue_row_retracts_both_kinds_of_ack() {
+    let mut app = open();
+    push(
+        &mut app,
+        json!({"type":"turn.started","turn_id":"active"}),
+        0,
+    );
+    draft(&mut app, "queued prompt");
+    let post = request(&scoped(
+        &mut app,
+        SessionMsg::Submit {
+            client_id: "local".into(),
+            now_ms: 1,
+        },
+    ));
+    scoped(&mut app, SessionMsg::HistoryPrevious);
+    assert_eq!(session(&app).draft.text, "queued prompt");
+    assert!(session(&app).queue.rows.is_empty());
+    let ack = reply(
+        &mut app,
+        post,
+        Ok(json!({"status":"queued","turn_id":"retracted","request":"queued prompt"})),
+        2,
+    );
+    assert_eq!(
+        request(&ack),
+        SessionRequest::Queue(QueueCommand::Delete("retracted".into()))
+    );
+    let started = push(
+        &mut app,
+        json!({"type":"turn.started","turn_id":"retracted","idempotency_key":"local"}),
+        3,
+    );
+    assert_eq!(
+        request(&started),
+        SessionRequest::Cancel {
+            turn_id: "retracted".into(),
+            generation: 0
+        }
+    );
+    assert!(session(&app).queue.rows.is_empty());
+}
+
+#[test]
+fn queue_delete_restores_sibling_words_once_into_the_owner_draft() {
+    let mut app = open();
+    draft(&mut app, "typing");
+    app.reduce(Message::Opened(row("other")));
+    push(
+        &mut app,
+        json!({"type":"turn.queued","turn_id":"q","request":"from sibling"}),
+        0,
+    );
+    let event = json!({"type":"turn.queued.deleted","turn_id":"q","reason":"cancelled","request":"from sibling","attachments":[{"id":"img"}]});
+    push(&mut app, event.clone(), 1);
+    push(&mut app, event, 2);
+    assert_eq!(session(&app).draft.text, "typing\n\nfrom sibling");
+    assert_eq!(session(&app).draft.attachments, [json!({"id":"img"})]);
+    assert!(!app.active_session().unwrap().draft.is_dirty());
+}
+
+#[test]
+fn queue_move_echo_keeps_selection_during_a_burst() {
+    let mut app = open();
+    for turn_id in ["a", "b", "c"] {
+        push(&mut app, json!({"type":"turn.queued","turn_id":turn_id}), 0);
+    }
+    scoped(&mut app, SessionMsg::Queue(QueueMsg::SelectNewest));
+    for _ in 0..2 {
+        scoped(&mut app, SessionMsg::Queue(QueueMsg::MoveSelected(-1)));
+    }
+    let order = |app: &App| {
+        session(app)
+            .queue
+            .rows
+            .iter()
+            .map(|r| r.turn_id.clone().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(order(&app), ["c", "a", "b"]);
+    for queue in [json!(["a", "c", "b"]), json!(["c", "a", "b"])] {
+        push(
+            &mut app,
+            json!({"type":"turn.queued.moved","turn_id":"c","queue":queue}),
+            0,
+        );
+        assert_eq!(order(&app), ["c", "a", "b"]);
+        assert_eq!(session(&app).queue.focus, Some(0));
+    }
+    push(
+        &mut app,
+        json!({"type":"turn.queued.moved","turn_id":"a","queue":["a","c","b"]}),
+        0,
+    );
+    assert_eq!(session(&app).queue.focus, Some(1));
+}
+
+#[test]
+fn queue_delivery_refusal_rolls_back_the_mark() {
+    let mut app = open();
+    push(
+        &mut app,
+        json!({"type":"turn.queued","turn_id":"q","deliver":"turn_end"}),
+        0,
+    );
+    let mark = request(&scoped(
+        &mut app,
+        SessionMsg::Queue(QueueMsg::ToggleDelivery(Some(0))),
+    ));
+    assert_eq!(
+        session(&app).queue.rows[0].delivery,
+        Delivery::NextIteration
+    );
+    reply(&mut app, mark, Ok(json!({"accepted":false})), 0);
+    assert_eq!(session(&app).queue.rows[0].delivery, Delivery::TurnEnd);
+}
+
+#[test]
+fn live_trace_stays_visible_during_terminal_handoff_and_after_resend() {
+    let mut app = open();
+    push(
+        &mut app,
+        json!({"type":"turn.started","turn_id":"first","request":"hello","position":1}),
+        10,
+    );
+    push(
+        &mut app,
+        json!({"type":"block.output","turn_id":"first","iteration":1,"form_index":0,"code":"check()","stdout":"ok"}),
+        11,
+    );
+    push(
+        &mut app,
+        json!({"type":"content.block.delta","turn_id":"first","iteration":1,"block_id":"a","field":"markdown","offset":0,"text":"Answer"}),
+        12,
+    );
+    let terminal = request(&push(
+        &mut app,
+        json!({"type":"turn.completed","turn_id":"first"}),
+        13,
+    ));
+    assert!(!session(&app).is_loading());
+    assert_eq!(
+        session(&app).transcript_turns()[0].trace[0].forms[0]
+            .stdout
+            .as_deref(),
+        Some("ok")
+    );
+    draft(&mut app, "next");
+    scoped(
+        &mut app,
+        SessionMsg::Submit {
+            client_id: "next".into(),
+            now_ms: 40,
+        },
+    );
+    draft(&mut app, "words after resend");
+    reply(
+        &mut app,
+        terminal,
+        Ok(
+            json!({"turn_id":"first","status":"completed","content":[{"type":"prose","markdown":"Host answer"}],"iterations":[]}),
+        ),
+        50,
+    );
+    assert_eq!(
+        session(&app).active_turn.as_ref().unwrap().turn.request,
+        "next"
+    );
+    assert_eq!(session(&app).draft.text, "words after resend");
+    let settled = &session(&app).turns[0];
+    assert_eq!(settled.content[0]["markdown"], "Host answer");
+    assert_eq!(settled.trace[0].forms[0].stdout.as_deref(), Some("ok"));
+}
+
+#[test]
+fn a_completed_reply_reads_saved_usage_without_hiding_the_live_trace() {
+    let mut app = open();
+    push(&mut app, json!({"type":"turn.started", "turn_id":"t"}), 10);
+    push(
+        &mut app,
+        json!({"type":"block.output", "turn_id":"t", "iteration":1, "form_index":0, "stdout":"ok"}),
+        11,
+    );
+    let update = push(
+        &mut app,
+        json!({"type":"turn.completed", "turn_id":"t", "content":[{"type":"prose", "markdown":"Done"}]}),
+        12,
+    );
+    assert!(!session(&app).is_loading());
+    assert_eq!(session(&app).turns[0].content[0]["markdown"], "Done");
+    reply(
+        &mut app,
+        request(&update),
+        Ok(json!({"turn_id":"t", "status":"completed", "input_tokens":1200})),
+        13,
+    );
+    let turn = &session(&app).turns[0];
+    assert_eq!(turn.content[0]["markdown"], "Done");
+    assert_eq!(turn.trace[0].forms[0].stdout.as_deref(), Some("ok"));
+    assert_eq!(turn.wire["input_tokens"], 1200);
+}
+
+#[test]
+fn terminal_uses_exact_correlation_and_does_not_clear_new_editor_text() {
+    let mut app = open();
+    draft(&mut app, "local request");
+    scoped(
+        &mut app,
+        SessionMsg::Submit {
+            client_id: "ours".into(),
+            now_ms: 0,
+        },
+    );
+    draft(&mut app, "unrelated typing");
+    push(
+        &mut app,
+        json!({"type":"turn.cancelled","turn_id":"not-ours","idempotency_key":"other"}),
+        1,
+    );
+    assert!(session(&app).is_loading());
+    push(
+        &mut app,
+        json!({"type":"turn.cancelled","turn_id":"ours-turn","idempotency_key":"ours"}),
+        2,
+    );
+    assert!(!session(&app).is_loading());
+    assert_eq!(session(&app).turns[0].status, TurnStatus::Cancelled);
+    assert_eq!(session(&app).draft.text, "unrelated typing");
+}
+
+#[test]
+fn stranded_completion_promotes_streamed_prose_without_painting_it_twice() {
+    let mut app = open();
+    push(&mut app, json!({"type":"turn.started","turn_id":"t"}), 0);
+    let event = |kind, id, text| json!({"type":"content.block.delta","turn_id":"t","iteration":1,"block_id":id,"field":kind,"offset":0,"text":text});
+    push(&mut app, event("text", "reason", "Thought."), 1);
+    push(
+        &mut app,
+        event("markdown", "reply:assistant-prose:1", "Visible answer"),
+        2,
+    );
+    push(&mut app, json!({"type":"turn.completed","turn_id":"t"}), 3);
+    app.reduce(Message::Tick(503));
+    let turn = &session(&app).turns[0];
+    assert_eq!(turn.content[0]["markdown"], "Visible answer");
+    assert_eq!(turn.trace[0].assistant_prose, None);
+    assert_eq!(turn.trace[0].thinking.as_deref(), Some("Thought."));
+}
+
+#[test]
+fn cancel_stops_spinner_and_returns_owned_but_not_sibling_queue_words() {
+    for event_first in [false, true] {
+        check_cancel_returns_owned_queue(event_first);
+    }
+}
+
+fn check_cancel_returns_owned_queue(event_first: bool) {
+    let mut app = open();
+    push(
+        &mut app,
+        json!({"type":"turn.started","turn_id":"active","request":"keep in transcript"}),
+        0,
+    );
+    draft(&mut app, "mine");
+    scoped(
+        &mut app,
+        SessionMsg::Submit {
+            client_id: "mine".into(),
+            now_ms: 1,
+        },
+    );
+    push(
+        &mut app,
+        json!({"type":"turn.queued","turn_id":"other","request":"sibling"}),
+        2,
+    );
+    let cancel = request(&scoped(&mut app, SessionMsg::Cancel { now_ms: 3 }));
+    draft(&mut app, "still typing");
+    assert!(
+        scoped(
+            &mut app,
+            SessionMsg::Submit {
+                client_id: "refused".into(),
+                now_ms: 4
+            }
+        )
+        .effects
+        .is_empty()
+    );
+    let terminal = json!({"type":"turn.cancelled","turn_id":"active"});
+    if event_first {
+        push(&mut app, terminal.clone(), 5);
+    }
+    reply(&mut app, cancel, Ok(json!({"status":"cancelling"})), 6);
+    if !event_first {
+        push(&mut app, terminal, 7);
+    }
+    assert_eq!(app.notices.len(), 1);
+    assert_eq!(app.notices[0]["text"], "Queue restored to input — not sent");
+    assert_eq!(app.notices[0]["ttl_ms"], 2000);
+    assert_eq!(session(&app).draft.text, "still typing\n\nmine");
+    assert_eq!(session(&app).queue.rows.len(), 1);
+    assert_eq!(session(&app).turns[0].request, "keep in transcript");
+    assert!(!session(&app).is_loading());
+}
+
+#[test]
+fn input_view_events_keep_the_form_out_of_the_live_panes() {
+    let mut app = App::new(None);
+    app.reduce(Message::Opened(row("s")));
+    push(
+        &mut app,
+        json!({"type":"view.open","seq":1,"kind":"input","view_id":"ask","view":{"id":"ask"}}),
+        1,
+    );
+    let views = &app.active_session().unwrap().views;
+    assert!(views.live.is_empty());
+    assert_eq!(views.input[0]["id"], "ask");
+    app.reduce(Message::Session {
+        id: "s".into(),
+        action: SessionMsg::View(ViewMsg::Close {
+            id: "ask".into(),
+            result: Value::Null,
+        }),
+    });
+    assert!(app.active_session().unwrap().views.input.is_empty());
+}
+
+#[test]
+fn repair_cannot_restore_a_closed_view_or_a_drained_queue_row() {
+    let mut app = App::new(None);
+    let initial = app.reduce(Message::Opened(row("s")));
+    let repair = initial
+        .effects
+        .into_iter()
+        .find_map(|e| match e {
+            Effect::Session {
+                request: r @ SessionRequest::Repair(_),
+                ..
+            } => Some(r),
+            _ => None,
+        })
+        .unwrap();
+    push(
+        &mut app,
+        json!({"type":"turn.queued","seq":1,"turn_id":"q","request":"words"}),
+        1,
+    );
+    push(
+        &mut app,
+        json!({"type":"turn.queued.drained","seq":2,"turn_id":"q"}),
+        2,
+    );
+    push(
+        &mut app,
+        json!({"type":"view.open","seq":3,"view_kind":"live","view":{"id":"v","seq":1}}),
+        3,
+    );
+    push(
+        &mut app,
+        json!({"type":"view.close","seq":4,"view_kind":"live","view_id":"v"}),
+        4,
+    );
+    reply(
+        &mut app,
+        repair,
+        Ok(
+            json!({"live":[{"id":"v","seq":1}],"input":[],"queue":{"turns":[{"turn_id":"q"}]},"history":{"turns":[]}}),
+        ),
+        5,
+    );
+    assert!(session(&app).views.live.is_empty());
+    assert!(session(&app).queue.rows.is_empty());
+}
+
+#[test]
+fn liveness_ignores_a_fresh_stream_then_reads_one_turn_after_silence() {
+    let mut app = open();
+    push(
+        &mut app,
+        json!({"type":"turn.started","turn_id":"active","seq":1}),
+        1000,
+    );
+    push(
+        &mut app,
+        json!({"type":"turn.progress","turn_id":"active","seq":2,"progress":"provider-call"}),
+        2000,
+    );
+    assert!(app.reduce(Message::Tick(10_999)).effects.is_empty());
+    assert!(app.reduce(Message::Tick(16_999)).effects.is_empty());
+    let probe = request(&app.reduce(Message::Tick(17_000)));
+    assert!(
+        matches!(probe, SessionRequest::Turn { ref turn_id, purpose: TurnRead::Probe { .. } } if turn_id == "active")
+    );
+    assert!(app.reduce(Message::Tick(17_500)).effects.is_empty());
+    reply(
+        &mut app,
+        probe,
+        Ok(
+            json!({"turn_id":"active","status":"failed","content":[{"id":"error","type":"error","message":"Provider rejected request"}]}),
+        ),
+        18_000,
+    );
+    assert_eq!(
+        session(&app).turns[0].content[0]["message"],
+        "Provider rejected request"
+    );
+}
+
+#[test]
+fn limits_poll_starts_for_the_active_provider_and_keeps_the_report_on_refresh() {
+    let mut app = open();
+    push(
+        &mut app,
+        json!({"type":"session.model_updated","provider":"p","model":"m"}),
+        0,
+    );
+    let first = request(&app.reduce(Message::Tick(1000)));
+    assert!(
+        matches!(first, SessionRequest::ProviderLimits { ref provider, .. } if provider == "p")
+    );
+    reply(&mut app, first, Ok(json!({"status":"ok"})), 1001);
+    assert!(app.reduce(Message::Tick(60_999)).effects.is_empty());
+    let refresh = request(&app.reduce(Message::Tick(61_000)));
+    reply(&mut app, refresh, Err("offline".into()), 61_001);
+    assert_eq!(session(&app).provider_limits["p"]["status"], "ok");
+}
+
+#[test]
+fn provider_limits_invalidate_on_an_idle_tab_and_ignore_stale_result() {
+    let mut app = open();
+    let changed = json!({"type":"provider.limits_changed","provider_id":"provider"});
+    let first = request(&push(&mut app, changed.clone(), 1));
+    let second = request(&push(&mut app, changed, 2));
+    assert!(!session(&app).is_loading());
+    reply(&mut app, second, Ok(json!({"answer":"new"})), 3);
+    reply(&mut app, first, Ok(json!({"answer":"old"})), 4);
+    assert_eq!(session(&app).provider_limits["provider"]["answer"], "new");
+}
+
+#[test]
+fn ready_replaces_team_and_disconnect_marks_it_stale() {
+    let mut app = open();
+    push(
+        &mut app,
+        json!({"type":"subscription.ready","cursor":10,"agents":[{"session_id":"c1","status":"running"}]}),
+        10,
+    );
+    app.reduce(Message::StreamDisconnected);
+    assert!(session(&app).team.stale);
+    push(
+        &mut app,
+        json!({"type":"subscription.ready","cursor":11}),
+        11,
+    );
+    assert!(!session(&app).team.stale);
+    assert!(session(&app).team.agents.is_empty());
+}
+
+#[test]
+fn stream_cursor_accepts_explicit_rewind_but_ignores_replay() {
+    let mut app = open();
+    push(
+        &mut app,
+        json!({"type":"turn.queued","seq":7,"turn_id":"q","request":"recent"}),
+        0,
+    );
+    push(
+        &mut app,
+        json!({"type":"turn.queued.updated","seq":6,"turn_id":"q","request":"old"}),
+        1,
+    );
+    assert_eq!(session(&app).queue.rows[0].draft.text, "recent");
+    push(
+        &mut app,
+        json!({"type":"event.elided","reason":"replay_unavailable","cursor":2,"seq":12}),
+        2,
+    );
+    assert_eq!(session(&app).cursor, 2);
+    push(
+        &mut app,
+        json!({"type":"turn.queued.updated","seq":3,"turn_id":"q","request":"new era"}),
+        3,
+    );
+    assert_eq!(session(&app).queue.rows[0].draft.text, "new era");
+}
+
+#[test]
+fn running_tasks_stage_during_rewind_and_decline_a_legacy_snapshot() {
+    let mut tasks = TaskState::default();
+    let a = json!({"id":"a","session_id":"s","state":"running","detached":true});
+    let b = json!({"id":"b","session_id":"s","state":"running","started_at":6});
+    tasks.ready("s", &json!({"tasks":[a],"tasks_seq":9}), false);
+    tasks.ready("s", &Value::Null, true);
+    tasks.apply("s", 3, false, b.clone());
+    tasks.ready("s", &json!({"tasks":[],"tasks_seq":2}), false);
+    assert_eq!(tasks.rows, [b]);
+    assert_eq!(tasks.shown(3005).count(), 0);
+    assert_eq!(tasks.shown(3006).count(), 1);
+    tasks.ready("s", &json!({"tasks":[],"tasks_seq":2}), false);
+    assert_eq!(tasks.rows.len(), 1);
+}
+
+#[tokio::test]
+async fn cancellation_keeps_first_origin_and_interrupts_late_registration() {
+    use cancellation::{CancelReason, Cancellation};
+    let cancel = Cancellation::default();
+    assert!(cancel.cancel(CancelReason::User));
+    assert!(!cancel.cancel(CancelReason::Watchdog));
+    let worker = tokio::spawn(std::future::pending::<()>());
+    cancel.set_worker(worker.abort_handle());
+    assert!(worker.await.unwrap_err().is_cancelled());
+    assert_eq!(cancel.cancelled().await, CancelReason::User);
+}
+
+#[test]
+fn golden_iteration_states_match_live_and_resume() {
+    fn read(path: &std::path::Path) -> Value {
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+    }
+    fn compare(entry: &iteration::IterationEntry, expected: &Value, id: &str) {
+        use iteration::IterationStatus;
+        let p = entry.compare_entry();
+        let status = match p.status {
+            IterationStatus::Ok => "ok",
+            IterationStatus::Error => "error",
+            IterationStatus::Running => "running",
+            IterationStatus::Cancelled => "cancelled",
+            IterationStatus::Timeout => "timeout",
+        };
+        let actual = json!({"position":p.position,"scope":p.scope,"thinking":p.thinking,"assistant-prose":p.assistant_prose,
+            "code":p.code,"status":status,"duration-ms":p.duration_ms,"error":p.error});
+        for (key, value) in actual.as_object().unwrap() {
+            assert_eq!(value, &expected["entry"][key], "{id} {key}");
+        }
+        let forms = expected["forms"].as_array().unwrap();
+        assert_eq!(entry.forms.len(), forms.len(), "{id} forms");
+        for (index, (got, expected_form)) in entry.forms.iter().zip(forms).enumerate() {
+            for (key, value) in [
+                ("scope", json!(got.scope)),
+                ("code", json!(got.code)),
+                ("stdout", json!(got.stdout)),
+                ("duration-ms", json!(got.duration_ms)),
+                ("display-code", json!(got.display_str("display_code"))),
+                (
+                    "display-language",
+                    json!(got.display_str("display_language")),
+                ),
+            ] {
+                assert_eq!(value, expected_form[key], "{id} form {index} {key}");
+            }
+            assert_eq!(
+                got.activity.is_some(),
+                expected["has-activity"][index] == true,
+                "{id} Activity"
+            );
+        }
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../golden/state");
+    let mut matched = 0;
+    for file in std::fs::read_dir(&root)
+        .unwrap()
+        .map(Result::unwrap)
+        .filter(|e| e.path().extension().is_some_and(|ext| ext == "json"))
+    {
+        let expected = read(&file.path());
+        let id = expected["id"].as_str().unwrap();
+        let input = read(&root.join(expected["input"].as_str().unwrap()));
+        let mut app = open();
+        push(&mut app, json!({"type":"turn.started", "turn_id":"t"}), 0);
+        for event in input["events"].as_array().unwrap() {
+            push(&mut app, event.clone(), 1);
+        }
+        let mut trace = session(&app).active_turn.as_ref().unwrap().trace.entries();
+        assert_eq!(trace.len(), 1, "{id} trace");
+        let live = trace.pop().unwrap();
+        compare(&live, &expected["live"], id);
+        if !input["row"].is_null() {
+            let resume = iteration::resume_entry(&input["row"], false);
+            compare(&resume, &expected["resume"], id);
+            assert_eq!(
+                live.compare_entry(),
+                resume.compare_entry(),
+                "{id} live and resume"
+            );
+            assert_eq!(
+                live.forms
+                    .iter()
+                    .map(|form| &form.activity)
+                    .collect::<Vec<_>>(),
+                resume
+                    .forms
+                    .iter()
+                    .map(|form| &form.activity)
+                    .collect::<Vec<_>>(),
+                "{id} Activity payload"
+            );
+        }
+        matched += 1;
+    }
+    assert_eq!(matched, 7);
+    println!("{matched}/7 golden states matched");
+}
+
+#[test]
+fn package_runtime_uses_wire_display_language_not_python() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../../../contract/fixtures/runtime-block.json"
+    ))
+    .unwrap();
+    let entry = iteration::resume_entry(&fixture["iterations"][0], false);
+    let form = &entry.forms[0];
+    assert_eq!(form.display_str("display_language"), Some("Toy"));
+    assert_eq!(form.display_str("block_kind"), Some("code"));
+    assert_eq!(form.code.as_deref(), Some("set"));
+}
+
+#[test]
+fn content_deltas_use_utf16_offsets_and_reset_on_gap() {
+    use ingress::{IterationDelta, TextBlocks, TextKind};
+    use iteration::Chunk;
+    let mut blocks = TextBlocks::default();
+    let delta = |offset, text: &str| IterationDelta::Text {
+        block: "one".into(),
+        offset,
+        text: text.into(),
+        kind: TextKind::Content,
+    };
+    assert_eq!(
+        blocks.apply(delta(0, "A😀")),
+        Some(Chunk::Content("A😀".into()))
+    );
+    for _ in 0..2 {
+        assert_eq!(
+            blocks.apply(delta(3, "中")),
+            Some(Chunk::Content("A😀中".into()))
+        );
+    }
+    assert_eq!(
+        blocks.apply(delta(10, "gap")),
+        Some(Chunk::Content("gap".into()))
+    );
+    assert_eq!(
+        blocks.apply(delta(13, " tail")),
+        Some(Chunk::Content("gap tail".into()))
+    );
+    blocks.apply(IterationDelta::TextDone("one".into()));
+    assert_eq!(
+        blocks.apply(delta(13, "new")),
+        Some(Chunk::Content("new".into()))
+    );
+}
+
+#[test]
+fn repaired_trace_keeps_suffix_until_live_tracker_catches_up() {
+    use iteration::{Chunk, Trace};
+    let mut trace = Trace::default();
+    trace.apply(0, Chunk::Reasoning("Prefix".into()));
+    trace.repair(vec![iteration::resume_entry(
+        &json!({"position":1,"thinking":"Prefix and recovered"}),
+        false,
+    )]);
+    assert_eq!(
+        trace.entries()[0].thinking.as_deref(),
+        Some("Prefix and recovered")
+    );
+    trace.apply(0, Chunk::Reasoning("Prefix and recovered plus more".into()));
+    assert_eq!(
+        trace.entries()[0].thinking.as_deref(),
+        Some("Prefix and recovered plus more")
+    );
+    trace.repair(vec![iteration::resume_entry(
+        &json!({"position":1,"thinking":"Prefix"}),
+        false,
+    )]);
+    assert_eq!(
+        trace.entries()[0].thinking.as_deref(),
+        Some("Prefix and recovered plus more")
+    );
+}
+
+#[test]
+fn only_successful_human_answers_mark_background_tabs_unread() {
+    for (role, kind, event, unread) in [
+        ("leader", "user", "turn.completed", true),
+        ("leader", "council", "turn.completed", false),
+        ("subagent", "user", "turn.completed", false),
+        ("leader", "user", "turn.failed", false),
+        ("leader", "user", "turn.cancelled", false),
+    ] {
+        let mut app = App::new(None);
+        app.reduce(Message::OpenedAt {
+            session: row("s"),
+            cursor: 0,
+            data: json!({"agent":{"role":role}}),
+            now_ms: 0,
+        });
+        app.reduce(Message::Opened(row("foreground")));
+        push(
+            &mut app,
+            json!({"type":"turn.started","turn_id":"t","request":"Work","request_kind":kind}),
+            1,
+        );
+        let out = push(
+            &mut app,
+            json!({"type":event,"turn_id":"t","content":[{"id":"answer","type":"prose","markdown":"Finished"}]}),
+            2,
+        );
+        assert_eq!(session(&app).unread, unread, "{role} {kind} {event}");
+        assert!(!out.effects.contains(&Effect::MarkSessionRead("s".into())));
+        let out = app.reduce(Message::Activate("s".into()));
+        assert!(!session(&app).unread);
+        assert_eq!(out.effects, [Effect::MarkSessionRead("s".into())]);
+    }
+}
+
+#[test]
+fn focused_completion_reports_read_once_without_a_local_dot() {
+    let mut app = open();
+    push(
+        &mut app,
+        json!({"type":"turn.started","turn_id":"t","seq":1,"request_kind":"user"}),
+        1,
+    );
+    let frame = json!({"type":"turn.completed","turn_id":"t","seq":2,"content":[{"id":"answer","type":"prose","markdown":"Finished"}]});
+    let first = push(&mut app, frame.clone(), 2);
+    let repeated = push(&mut app, frame, 3);
+    let request = SessionRequest::Workspace {
+        before: Value::Null,
+    };
+    assert!(matches!(
+        first.effects.as_slice(),
+        [Effect::MarkSessionRead(sid), Effect::Session {
+            request: SessionRequest::Turn { purpose: TurnRead::Terminal { .. }, .. },
+            ..
+        }, Effect::Session { request: refresh, .. }] if sid == "s" && refresh == &request
+    ));
+    assert!(repeated.effects.is_empty());
+    assert!(!session(&app).unread);
+
+    reply(&mut app, request.clone(), Ok(json!({"root":"/active"})), 4);
+    reply(&mut app, request, Ok(json!({"root":"/stale"})), 5);
+    assert_eq!(session(&app).workspace["root"], "/active");
+}
+
+#[test]
+fn pushed_team_clock_replaces_the_clock_of_the_same_turn() {
+    let mut app = open();
+    push(
+        &mut app,
+        json!({"type":"subscription.ready","team_clocks":[{"turn_id":"t","spent_ms":20},{"turn_id":"other","spent_ms":99}]}),
+        1,
+    );
+    push(
+        &mut app,
+        json!({"type":"session.team_updated","team_clocks":[{"turn_id":"t","spent_ms":40}]}),
+        2,
+    );
+    assert_eq!(
+        session(&app).team.clocks,
+        [
+            json!({"turn_id":"t","spent_ms":40}),
+            json!({"turn_id":"other","spent_ms":99})
+        ]
+    );
+}
+
+#[test]
+fn queue_repair_removes_missing_rows_and_respects_authoritative_order() {
+    let mut queue = QueueState::default();
+    for id in ["first", "missing", "second"] {
+        queue.upsert(&json!({"turn_id":id,"request":id}));
+    }
+    let baseline = queue.revision;
+    queue.repair(
+        &[
+            json!({"turn_id":"second","request":"second"}),
+            json!({"turn_id":"first","request":"first"}),
+        ],
+        baseline,
+    );
+    assert_eq!(
+        queue
+            .rows
+            .iter()
+            .filter_map(|row| row.turn_id.as_deref())
+            .collect::<Vec<_>>(),
+        ["second", "first"]
+    );
+}
+
+#[test]
+fn late_history_page_cannot_duplicate_or_overwrite_a_live_turn() {
+    let mut app = App::new(None);
+    let initial = app.reduce(Message::Opened(row("s")));
+    let repair = initial
+        .effects
+        .into_iter()
+        .find_map(|effect| match effect {
+            Effect::Session {
+                request: request @ SessionRequest::Repair(_),
+                ..
+            } => Some(request),
+            _ => None,
+        })
+        .unwrap();
+    push(
+        &mut app,
+        json!({"type":"turn.started","turn_id":"known"}),
+        1,
+    );
+    push(
+        &mut app,
+        json!({"type":"turn.completed","turn_id":"known","content":[{"id":"fresh","type":"prose","markdown":"Current answer"}]}),
+        2,
+    );
+    push(
+        &mut app,
+        json!({"type":"turn.started","turn_id":"active"}),
+        3,
+    );
+    reply(
+        &mut app,
+        repair,
+        Ok(json!({"history":{"turns":[
+            {"turn_id":"known","status":"completed","content":[{"id":"stale","type":"prose","markdown":"Old answer"}]},
+            {"turn_id":"active","status":"completed","content":[{"id":"premature","type":"prose","markdown":"Not terminal yet"}]},
+            {"turn_id":"historic","status":"completed","request":"History loaded"}
+        ]}})),
+        4,
+    );
+    let turns = session(&app).transcript_turns();
+    assert_eq!(turns.len(), 3);
+    assert_eq!(turns[0].content[0]["markdown"], "Current answer");
+    assert_eq!(turns[1].request, "History loaded");
+    assert_eq!(turns[2].status, TurnStatus::Running);
+}
+
+#[test]
+fn a_rewind_during_bootstrap_discards_the_old_snapshot_and_repairs_again() {
+    let mut app = App::new(None);
+    let initial = app.reduce(Message::Opened(row("s")));
+    let old = initial
+        .effects
+        .into_iter()
+        .find_map(|effect| match effect {
+            Effect::Session {
+                request: request @ SessionRequest::Repair(_),
+                ..
+            } => Some(request),
+            _ => None,
+        })
+        .unwrap();
+    let rewind = push(
+        &mut app,
+        json!({"type":"subscription.ready","is_repair":true,"cursor":2,"agents":[{"session_id":"new","status":"running"}]}),
+        1,
+    );
+    assert!(rewind.effects.is_empty());
+    let next = reply(
+        &mut app,
+        old,
+        Ok(json!({"ready":{"agents":[{"session_id":"stale","status":"completed"}]}})),
+        2,
+    );
+    assert_eq!(
+        session(&app).team.agents,
+        [json!({"session_id":"new","status":"running"})]
+    );
+    let fresh = request(&next);
+    assert!(matches!(
+        fresh,
+        SessionRequest::Repair(RepairBaseline {
+            cursor: 2,
+            bootstrap: false,
+            ..
+        })
+    ));
+    reply(
+        &mut app,
+        fresh,
+        Ok(json!({"ready":{"agents":[{"session_id":"new","status":"completed"}]}})),
+        3,
+    );
+    assert_eq!(
+        session(&app).team.agents,
+        [json!({"session_id":"new","status":"completed"})]
+    );
+}
+
+fn voice_message(app: &mut App, verb: &str) -> Update {
+    let action = app.voice_action(verb, "voice test").expect("voice command");
+    app.reduce(Message::Voice(action))
+}
+
+fn simulated_transcription(app: &mut App, before_finish: impl FnOnce(&mut App)) -> Update {
+    use crate::voice::{VoiceEffect, VoiceMsg};
+    let started = voice_message(app, "toggle-voice-recording");
+    let [VoiceEffect::StartCapture { id }] = started.voice.as_slice() else {
+        panic!("{:?}", started.voice);
+    };
+    app.reduce(Message::Voice(VoiceMsg::CaptureStarted {
+        id: *id,
+        result: Ok(()),
+    }));
+    assert!(matches!(
+        voice_message(app, "toggle-voice-recording")
+            .voice
+            .as_slice(),
+        [VoiceEffect::FinishCapture {
+            transcribe: true,
+            ..
+        }]
+    ));
+    app.reduce(Message::Voice(VoiceMsg::CaptureStopped {
+        id: *id,
+        result: Ok(()),
+    }));
+    before_finish(app);
+    app.reduce(Message::Voice(VoiceMsg::Transcript {
+        id: *id,
+        result: Ok("spoken text".into()),
+    }))
+}
+
+#[test]
+fn voice_appends_only_to_its_original_tab_and_auto_submits_only_if_focused() {
+    let mut app = open();
+    draft(&mut app, "first line");
+    voice_message(&mut app, "toggle-voice-conversation");
+    let update = simulated_transcription(&mut app, |app| {
+        app.reduce(Message::Opened(row("other")));
+    });
+    assert!(update.effects.is_empty());
+    assert_eq!(session(&app).draft.text, "first line\nspoken text");
+    assert_eq!(app.active_session().unwrap().draft.text, "");
+    app.reduce(Message::Activate("s".into()));
+    let update = simulated_transcription(&mut app, |_| {});
+    assert!(
+        matches!(request(&update), SessionRequest::Submit { row, .. }
+        if row.draft.text == "first line\nspoken text\nspoken text")
+    );
+    assert!(session(&app).draft.text.is_empty());
+}
+
+#[test]
+fn live_voice_answer_is_spoken_once_and_snapshots_do_not_speak() {
+    use crate::voice::VoiceEffect;
+    let mut app = open();
+    assert!(
+        voice_message(&mut app, "toggle-voice-conversation")
+            .voice
+            .is_empty()
+    );
+    push(
+        &mut app,
+        json!({"type":"turn.started", "seq":1, "turn_id":"live", "request":"question"}),
+        5,
+    );
+    let terminal = json!({"type":"turn.completed", "seq":2, "turn_id":"live", "content":[{"type":"prose","markdown":"hello\nthere"}]});
+    let update = push(&mut app, terminal.clone(), 10);
+    assert!(
+        matches!(update.voice.as_slice(), [VoiceEffect::Speak { text, owner, .. }]
+        if text == "hello there" && owner.session_id == "s")
+    );
+    assert!(push(&mut app, terminal, 12).voice.is_empty());
+    push(
+        &mut app,
+        json!({"type":"turn.started", "seq":3, "turn_id":"child", "request_kind":"council"}),
+        20,
+    );
+    let update = push(
+        &mut app,
+        json!({"type":"turn.completed", "seq":4, "turn_id":"child", "content":[{"type":"prose","markdown":"do not speak"}]}),
+        25,
+    );
+    assert!(update.voice.is_empty());
+}
+
+#[test]
+fn escape_before_started_cancels_the_locally_owned_submit() {
+    let mut app = open();
+    draft(&mut app, "send now");
+    scoped(
+        &mut app,
+        SessionMsg::Submit {
+            client_id: "owned".into(),
+            now_ms: 10,
+        },
+    );
+    let first = scoped(&mut app, SessionMsg::Cancel { now_ms: 11 });
+    let SessionRequest::CancelCurrent {
+        owner_key,
+        generation,
+    } = request(&first)
+    else {
+        panic!("expected a cancel with the submit owner key");
+    };
+    assert_eq!(owner_key, "owned");
+    assert!(
+        scoped(&mut app, SessionMsg::Cancel { now_ms: 12 })
+            .effects
+            .is_empty()
+    );
+    reply(
+        &mut app,
+        SessionRequest::CancelCurrent {
+            owner_key,
+            generation,
+        },
+        Ok(json!({"status":"cancelling", "turn_id":"t"})),
+        13,
+    );
+    assert!(session(&app).active_turn.is_none());
+}
+
+#[test]
+fn a_resume_with_idle_queued_rows_requests_a_drain() {
+    let mut app = App::new(None);
+    let update = app.reduce(Message::OpenedAt { session: row("s"), cursor: 7, data: json!({"resume":{"queued_turns":[{"turn_id":"head", "status":"queued", "request":"next"}]}}), now_ms: 0 });
+    assert!(update.effects.iter().any(|effect| matches!(
+        effect,
+        Effect::Session {
+            request: SessionRequest::DrainIdle,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn a_tab_holds_its_canonical_workspace_before_it_paints() {
+    let mut app = App::new(None);
+    let workspace = json!({"id":"ws", "root":"/project", "git":{"is_workspace":false}});
+    app.reduce(Message::OpenedAt {
+        session: row("s"),
+        cursor: 0,
+        data: json!({"workspace":workspace}),
+        now_ms: 0,
+    });
+    let session = app.active_session().unwrap();
+    assert_eq!(session.workspace, workspace);
+}
+
+#[test]
+fn cancel_task_does_not_replace_a_newer_stream_row() {
+    let mut app = open();
+    let row = json!({"id":"t1", "session_id":"s", "state":"running", "name":"Search"});
+    app.models
+        .get_mut("s")
+        .unwrap()
+        .tasks
+        .apply("s", 1, false, row.clone());
+    let update = scoped(&mut app, SessionMsg::CancelTask("t1".into()));
+    let [Effect::Session { request, .. }] = update.effects.as_slice() else {
+        panic!("expected one cancel request")
+    };
+    assert!(session(&app).tasks.pending.contains("t1"));
+    assert!(
+        scoped(&mut app, SessionMsg::CancelTask("t1".into()))
+            .effects
+            .is_empty()
+    );
+    let mut newer = row;
+    newer["cancel_reason"] = json!("stopping");
+    app.models
+        .get_mut("s")
+        .unwrap()
+        .tasks
+        .apply("s", 2, false, newer.clone());
+    reply(&mut app, request.clone(), Ok(json!({"row":null})), 3);
+    assert_eq!(session(&app).tasks.rows, [newer]);
+    assert!(!session(&app).tasks.pending.contains("t1"));
+}
+
+#[test]
+fn terminal_cancel_refusal_probes_without_showing_an_error() {
+    let mut app = open();
+    push(
+        &mut app,
+        json!({"type":"turn.started", "turn_id":"t", "request":"Test"}),
+        0,
+    );
+    let cancel = request(&scoped(&mut app, SessionMsg::Cancel { now_ms: 1 }));
+    let failed = reply(
+        &mut app,
+        cancel.clone(),
+        Ok(json!({"cancel_error":"gateway-unreachable"})),
+        2,
+    );
+    assert!(failed.effects.is_empty());
+    assert!(session(&app).cancelling());
+    let retry = app.reduce(Message::Tick(8001));
+    assert!(matches!(request(&retry), SessionRequest::Cancel { .. }));
+    let refused = reply(
+        &mut app,
+        cancel,
+        Ok(json!({"cancel_error":"not-running"})),
+        8002,
+    );
+    assert!(matches!(
+        request(&refused),
+        SessionRequest::Turn {
+            purpose: TurnRead::Probe { .. },
+            ..
+        }
+    ));
+    assert!(!session(&app).cancelling());
+    assert!(session(&app).notice.is_none());
+}
+
+#[test]
+fn replayed_turn_start_keeps_the_first_local_clock() {
+    let mut app = open();
+    let first = json!({"type":"turn.started", "turn_id":"t", "request":"Test",
+        "started_at":900, "ts":1000, "seq":1});
+    push(&mut app, first.clone(), 1000);
+    push(
+        &mut app,
+        json!({"type":"subscription.ready", "cursor":0,
+        "current_turn_id":"t", "is_live":true, "is_repair":true}),
+        1050,
+    );
+    push(&mut app, first, 1100);
+    let active = session(&app).active_turn.as_ref().unwrap();
+    assert_eq!(active.local_started_ms, 900);
+}
+
+#[test]
+fn first_submit_waits_even_when_the_gateway_queues_it() {
+    let mut app = open();
+    draft(&mut app, "send now");
+    let submit = request(&scoped(
+        &mut app,
+        SessionMsg::Submit {
+            client_id: "mine".into(),
+            now_ms: 10,
+        },
+    ));
+    let ack = reply(
+        &mut app,
+        submit,
+        Ok(json!({"turn_id":"t", "status":"queued"})),
+        20,
+    );
+    let watch = ack
+        .effects
+        .into_iter()
+        .find_map(|effect| match effect {
+            Effect::WatchTurn(watch) => Some(watch),
+            _ => None,
+        })
+        .expect("queued direct submit starts a blocking wait");
+    assert!(watch.direct_submit);
+    push(
+        &mut app,
+        json!({"type":"turn.queued", "turn_id":"t", "request":"send now", "seq":1}),
+        30,
+    );
+    assert!(session(&app).queue.rows.is_empty());
+    assert!(session(&app).is_loading());
+    let start = json!({"session_id":"s", "type":"turn.started", "turn_id":"t", "seq":2,
+        "started_at":20, "ts":30});
+    app.reduce(Message::WatchedFrame {
+        watch: watch.clone(),
+        raw: start,
+        now_ms: 40,
+    });
+    assert_eq!(
+        session(&app).active_turn.as_ref().unwrap().local_started_ms,
+        30
+    );
+    app.reduce(Message::WatchedResult {
+        watch,
+        result: Ok(json!({"turn_id":"t", "status":"completed", "content":[{"type":"prose","markdown":"answer"}]})),
+        now_ms: 50,
+    });
+    assert!(!session(&app).is_loading());
+    assert_eq!(session(&app).turns[0].request, "send now");
+    assert_eq!(session(&app).turns[0].content[0]["markdown"], "answer");
+}
+
+#[test]
+fn blocking_turn_restarts_only_while_the_same_tab_owns_it() {
+    use vis_tui_wire::events::WaitError;
+    let mut app = open();
+    draft(&mut app, "send now");
+    let submit = request(&scoped(
+        &mut app,
+        SessionMsg::Submit {
+            client_id: "mine".into(),
+            now_ms: 1,
+        },
+    ));
+    let sent = reply(
+        &mut app,
+        submit,
+        Ok(json!({"turn_id":"t", "status":"streaming"})),
+        2,
+    );
+    let watch = sent
+        .effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::WatchTurn(watch) => Some(watch.clone()),
+            _ => None,
+        })
+        .expect("submit owns a blocking turn");
+    push(
+        &mut app,
+        json!({"type":"turn.completed","turn_id":"t","seq":2}),
+        3,
+    );
+    assert!(
+        session(&app).is_loading(),
+        "the dedicated reader owns this terminal result"
+    );
+    let exhausted = |watch: TurnWatch| Message::WatchedResult {
+        watch,
+        result: Err(WaitError::Disconnected),
+        now_ms: 4,
+    };
+    assert_eq!(
+        app.reduce(exhausted(watch.clone())).effects,
+        vec![Effect::WatchTurn(watch.clone())]
+    );
+    let result = app.reduce(Message::WatchedResult { watch: watch.clone(),
+        result: Ok(json!({"turn_id":"t","status":"completed","content":[{"type":"prose","markdown":"answer"}]})), now_ms: 5 });
+    assert!(result.repaint);
+    assert_eq!(session(&app).turns[0].content[0]["markdown"], "answer");
+    assert!(app.reduce(exhausted(watch)).effects.is_empty());
+}
+
+#[test]
+fn submit_refusal_does_not_repeat_the_write_or_hide_gateway_text() {
+    let mut app = open();
+    draft(&mut app, "send this");
+    let submit = request(&scoped(
+        &mut app,
+        SessionMsg::Submit {
+            client_id: "mine".into(),
+            now_ms: 1,
+        },
+    ));
+    let update = reply(&mut app, submit, Err("Check the selected model.".into()), 2);
+    assert!(update.effects.is_empty());
+    assert!(session(&app).notice.is_none());
+    assert_eq!(session(&app).draft.text, "send this");
+    let turn = session(&app).turns.last().unwrap();
+    assert_eq!(turn.request, "send this");
+    assert_eq!(turn.status, TurnStatus::Failed);
+    assert_eq!(turn.content[0]["message"], "Check the selected model.");
+}

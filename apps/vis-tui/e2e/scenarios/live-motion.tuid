@@ -1,0 +1,46 @@
+# Sample the same animation phase at both sizes.
+clock 1800000000000
+wait-text "The report board is ready." 240000
+wait-text "TEAM" 15000
+keys C-x b a
+wait-text "Check the samples" 15000
+wait-text "0s │ RUNNING" 15000
+sleep 500
+snap team-running-start-120
+resize 80 24
+sleep 500
+snap team-running-start-80
+resize 120 40
+tick 2300
+wait-text "2s │ RUNNING" 15000
+snap team-running-later-120
+resize 80 24
+sleep 500
+snap team-running-later-80
+resize 120 40
+sleep 500
+keys C-x b a
+keys C-x b p
+wait-text "Checking the records" 15000
+wait-text "25%" 15000
+wait-text "⠸" 15000
+wait-text "▸← Plan (next)" 15000
+sleep 500
+snap live-motion-first-120
+resize 80 24
+sleep 500
+snap live-motion-first-80
+resize 120 40
+tick 400
+wait-text "⠧" 15000
+wait-text "▹← Plan (next)" 15000
+snap live-motion-next-120
+resize 80 24
+sleep 500
+snap live-motion-next-80
+wait-text "75%" 30000
+sleep 500
+snap live-motion-progress-80
+resize 120 40
+sleep 500
+snap live-motion-progress-120

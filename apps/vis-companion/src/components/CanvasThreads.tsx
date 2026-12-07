@@ -9,7 +9,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ReviewMemoryContext } from '../lib/review-memory';
 
 import type { AppActionStatus } from '../lib/app-actions';
-import viewSchema from '../../../../packages/vis-contract/resources/vis-contract/schema/view.json';
+import viewSchema from '../../../../contract/schema/view.json';
 import type { LiveCanvasCard, LiveCanvasNode, LiveMessage, LiveThread } from '../lib/live-view';
 import { ActionStatus, DraftEditor, type AppNodeActions } from './AppNodes';
 import { AppIcon, CheckIcon, PencilIcon, PlusIcon, TrashIcon } from './icons';

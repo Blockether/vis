@@ -1,0 +1,6 @@
+#!/bin/sh
+# Start the browser gateway demo on TCP loopback only.
+set -eu
+cd "$(dirname "$0")/.."
+bin/web-package
+exec node web/serve.mjs "${1:-8096}"

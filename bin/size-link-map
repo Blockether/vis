@@ -1,0 +1,854 @@
+#!/usr/bin/env python3
+"""Measure ownership in a linked Mach-O image and account for every file byte."""
+
+import argparse
+from ast import literal_eval
+from bisect import bisect_right
+from collections import Counter, defaultdict
+from hashlib import sha256
+from pathlib import Path
+import json
+import re
+import runpy
+import struct
+import subprocess
+import sys
+
+family = runpy.run_path(str(Path(__file__).with_name("size-report")))["family"]
+HEX = r"(0x[0-9a-fA-F]+)"
+section_line = re.compile(r"^" + HEX + r"\s+" + HEX + r"\s+(\w+)\s+(\w+)\s*$")
+symbol_line = re.compile(r"^" + HEX + r"\s+" + HEX + r"\s+\[\s*(\d+)\]\s+(.*)$")
+object_line = re.compile(r"^\[\s*(\d+)\]\s+(.*)$")
+CONST = {"__const", "__cstring", "__literals", "__literal4", "__literal8", "__literal16"}
+TEXT = "__TEXT,__text"
+STUBS = {"__TEXT,__stubs", "__TEXT,__stub_helper"}
+TEXT_SECTIONS = STUBS | {TEXT}
+WORD_POOL = "__TEXT,__literals"
+WORD_WIDTHS = (16, 8, 4)
+WORD_SECTION = re.compile(r"^\.section\s+__TEXT,__literal(4|8|16),")
+WORD_REF = re.compile(r"([a-zA-Z_.$0-9]+)@PAGE(?:OFF)?\b")
+ARCHIVE_MEMBER = re.compile(r"(.+\.(?:a|rlib))\(([^()]+)\)")
+UNKNOWN = "(anonymous or coalesced)"
+LINKER = "(linker or padding)"
+LINK_STUBS = "(linker stubs)"
+SHARED = "(shared LLVM outlines)"
+SHARED_CONSTANTS = "(shared constants)"
+REMAINDER = "(outside text and constants)"
+RUST_ARCHIVE = re.compile(r"(?:^|/)lib([A-Za-z0-9_]+)-[0-9a-f]{8,}\.rlib(?:\(|$)")
+ANON_ID = re.compile(rb"anon\.([0-9a-f]{32})\.[0-9]+")
+PRIMITIVE = re.compile(r"^<(?:[ui](?:8|16|32|64|128|size)|f(?:16|32|64|128)|bool|char|str|\[.*\])>::(\w+)")
+SWITCH = re.compile(r"^l_switch\.table\.(_R[^.]+)(?:\..*)?$")
+OUTLINE = re.compile(r"^_?OUTLINED_FUNCTION_[0-9]+(?:_[0-9]+)*$")
+
+
+def archive_owners(directories):
+    """Index LLVM module IDs that occur in a single crate's archive."""
+    owners = defaultdict(set)
+    for directory in directories:
+        for path in sorted(directory.rglob("*.rlib")):
+            if match := RUST_ARCHIVE.search(path.as_posix()):
+                for key in set(ANON_ID.findall(path.read_bytes())):
+                    owners[key].add(match[1])
+    return {key: next(iter(names)) for key, names in owners.items() if len(names) == 1}
+
+
+def module_owners(image, archives, saved, out, native_words=None):
+    """Keep the archive evidence with the exact image, before Cargo replaces it."""
+    if not saved and not archives:
+        return {}
+    if not image:
+        return archive_owners(archives)
+    digest = sha256(image.read_bytes()).hexdigest()
+    if saved:
+        data = json.loads(saved.read_text())
+        if data["sha256"] != digest:
+            raise ValueError("The module index is for a different image")
+        return {key.encode("ascii"): value for key, value in data["modules"].items()}
+    modules = archive_owners(archives)
+    snapshot = {"sha256": digest, "modules": {key.decode("ascii"): value for key, value in modules.items()}}
+    if native_words is not None:
+        snapshot["native_words"] = {w: [(name, value.hex()) for name, value in words]
+                                    for w, words in native_words.items()}
+    Path(f"{out}-modules.json").write_text(json.dumps(snapshot, sort_keys=True, indent=2) + "\n")
+    return modules
+
+
+def owner(name, obj, modules=None):
+    """Use symbol and object evidence before assigning a link-generated atom."""
+    if "(sqlite3.o)" in obj or "liblibsqlite3_sys-" in obj:
+        return "sqlite"
+    if "libring-" in obj:
+        return "ring"
+    if name.lstrip("_") == "rust_eh_personality":
+        return "std"
+    if name == "_main" and "vis_micro." in obj:
+        return "vis_gateway"
+    if match := PRIMITIVE.match(name):
+        if name.startswith(("<str>::", "<[")) and match[1] in {
+            "replace", "replacen", "to_lowercase", "to_uppercase", "repeat",
+            "sort", "sort_by", "sort_by_key", "to_vec",
+        }:
+            return "alloc"
+        return "core"
+    if not name.startswith("literal string:"):
+        crate = family(name, ())[0]
+        if not crate.startswith("("):
+            return crate
+    if match := RUST_ARCHIVE.search(obj):
+        return match[1]
+    if modules is not None and (match := ANON_ID.search(name.encode())):
+        return modules.get(match[1], UNKNOWN)
+    return UNKNOWN
+
+
+def measured(section):
+    return section in TEXT_SECTIONS or section.split(",")[1] in CONST
+
+
+def load(path):
+    sections, symbols, objects = [], [], {}
+    state = None
+    for line in Path(path).read_text(errors="replace").splitlines():
+        if line.startswith("#"):
+            if line == "# Object files:":
+                state = "objects"
+            elif line == "# Sections:":
+                state = "sections"
+            elif line == "# Symbols:":
+                state = "symbols"
+            elif line.startswith("# Dead Stripped Symbols:"):
+                break
+            continue
+        if state == "objects" and (m := object_line.fullmatch(line)):
+            objects[int(m[1])] = m[2]
+        if state == "sections" and (m := section_line.fullmatch(line)):
+            sections.append((int(m[1], 16), int(m[2], 16), m[3] + "," + m[4]))
+        if state == "symbols" and (m := symbol_line.fullmatch(line)) and int(m[2], 16):
+            symbols.append((int(m[1], 16), int(m[2], 16), int(m[3]), m[4]))
+    return sorted(sections), sorted(symbols), objects
+
+
+def demangle(names, llvm_prefix):
+    if not names:
+        return []
+    decoded = subprocess.run([llvm_prefix + "llvm-cxxfilt", "--strip-underscore"],
+                             input="\n".join(names) + "\n", text=True, capture_output=True,
+                             check=True).stdout.split("\n")[:-1]
+    if len(decoded) != len(names):
+        raise ValueError("llvm-cxxfilt did not return one line for each symbol")
+    return decoded
+
+
+def analyze(path, llvm_prefix, modules):
+    sections, symbols, objects = load(path)
+    addresses = [section[0] for section in sections]
+    # LLVM names a switch table after the function that uses it.
+    names = ["_" + m[1] if (m := SWITCH.fullmatch(name)) else name for _, _, _, name in symbols]
+    demangled = demangle(names, llvm_prefix)
+    result = {}
+    for (addr, size, index, raw), name in zip(symbols, demangled):
+        off = bisect_right(addresses, addr) - 1
+        if off < 0:
+            continue
+        start, length, section = sections[off]
+        if not start <= addr < start + length:
+            continue
+        if addr + size > start + length:
+            raise ValueError(f"Atom outside {section}: {name}")
+        obj = objects[index]
+        crate = LINK_STUBS if section in STUBS else owner(name, obj, modules)
+        if SWITCH.fullmatch(raw):
+            name = "switch table: " + name
+        group = result.setdefault(section, {})
+        key = (addr, size)
+        prev = group.get(key)
+        if prev is None or prev[1] == UNKNOWN and crate != UNKNOWN:
+            group[key] = (name, crate, Path(obj).name, raw)
+    return sections, result
+
+
+def jump_tables(assembly):
+    """Read the leading arm64 LLVM jump tables in the LTO constant section."""
+    text = const = False
+    function = ""
+    offset = 0
+    current = None
+    tables = []
+    widths = {"byte": 1, "short": 2, "long": 4}
+    for asm in assembly:
+        line = asm.strip()
+        if line.startswith(".section"):
+            section = line.split(None, 1)[1]
+            text = section.startswith("__TEXT,__text,")
+            const = section == "__TEXT,__const"
+        if text and re.fullmatch(r"_\S+:", line):
+            function = line[:-1]
+        if not const or not line or line.startswith((".section", "//", ";")):
+            continue
+        if current and not line.startswith((".byte", ".short", ".long")):
+            start, label, name = current
+            if start == offset:
+                raise ValueError(f"Empty jump table {label}")
+            tables.append((start, offset - start, label, name))
+            current = None
+        if re.fullmatch(r"LJTI\d+_\d+:", line) and function:
+            current = offset, line[:-1], function
+        elif align := re.fullmatch(r"\.p2align\s+([0-9]),?\s*(?:0x0)?", line):
+            step = 1 << int(align[1])
+            offset = (offset + step - 1) & -step
+        elif current and (datum := re.fullmatch(
+                r"\.(byte|short|long)\s+\(?LBB\d+_\d+-L(?:BB|tmp)\d+[^\s]*", line)):
+            offset += widths[datum[1]]
+        elif tables and re.fullmatch(r"l_anon\.[a-f0-9]+\.\d+:", line):
+            return tables, offset, line[:-1]
+        else:
+            raise ValueError(f"Unsupported assembly before the first named constant: {line}")
+    raise ValueError("No named constant after the arm64 jump tables")
+
+
+def split_jump_tables(path, result, llvm_prefix):
+    """Split the local label only if its end and size match this assembly."""
+    with path.open() as assembly:
+        tables, size, boundary = jump_tables(assembly)
+    const = result.get("__TEXT,__const", {})
+    anchors = [(addr, obj) for (addr, _), (_, _, obj, raw) in const.items() if raw == boundary]
+    if len(anchors) != 1:
+        raise ValueError("The first named assembly constant is not in this link")
+    end, obj = anchors[0]
+    first = end - size
+    entry = const.get((first, size))
+    if not entry or entry[1] != UNKNOWN or entry[2] != obj or not entry[3].lstrip("_").startswith("ltmp"):
+        raise ValueError("The assembly jump tables do not match the linked local label")
+    functions = {raw: (name, crate) for name, crate, _, raw in result[TEXT].values()}
+    missing = sorted({name for _, _, _, name in tables} - functions.keys())
+    for raw, name in zip(missing, demangle(missing, llvm_prefix)):
+        functions[raw] = name, owner(name, obj)
+    del const[first, size]
+    for offset, width, label, raw in tables:
+        name, crate = functions[raw]
+        const[first + offset, width] = (f"switch table: {name} ({label})", crate, obj, label)
+
+
+def assembly_constants(path, modules):
+    """Index LLVM C strings and relocatable records by their emitted bytes."""
+    section = symbol = pointer = None
+    literals, records = {}, []
+    with path.open() as assembly:
+        for asm in assembly:
+            line = asm.strip()
+            if line.startswith(".section"):
+                section = line.split(None, 1)[1]
+                symbol = pointer = None
+            if section not in {"__TEXT,__cstring,cstring_literals", "__DATA,__const"}:
+                continue
+            if re.fullmatch(r"l_anon\.[a-f0-9]{32}\.\d+:", line):
+                symbol, pointer = line[:-1], None
+            elif symbol and line.startswith(".quad"):
+                target = line.split(None, 1)[1]
+                pointer = target if pointer is None else False
+            elif symbol and line.startswith(".asciz"):
+                try:
+                    data = literal_eval("b" + line.split(None, 1)[1]) + b"\0"
+                except (ValueError, SyntaxError):
+                    symbol = None
+                    continue
+                if section == "__TEXT,__cstring,cstring_literals":
+                    literals[symbol] = data
+                elif pointer:
+                    records.append((symbol, pointer, data))
+                symbol = None
+    strings, data_records = defaultdict(set), defaultdict(set)
+    for symbol, data in literals.items():
+        strings[data].add(owner(symbol, "", modules))
+    for symbol, pointer, data in records:
+        if pointer in literals:
+            data_records[literals[pointer], data].add(owner(symbol, "", modules))
+    return strings, data_records
+
+
+def attribute_assembly_literals(path, modules, result, payloads, pointers):
+    """Match complete constants, including a validated relocated string pointer."""
+    strings, records = assembly_constants(path, modules)
+    cstrings = "__TEXT,__cstring"
+    if cstrings not in payloads:
+        return
+    base, contents = payloads[cstrings]
+
+    def assign(atoms, key, owners):
+        if not owners or owners == {UNKNOWN}:
+            return
+        name, _, obj, raw = atoms[key]
+        crate = next(iter(owners)) if len(owners) == 1 else SHARED_CONSTANTS
+        atoms[key] = name, crate, obj, raw
+
+    atoms = result.get(cstrings, {})
+    for (addr, size), (_, crate, _, _) in atoms.items():
+        if crate == UNKNOWN:
+            off = addr - base
+            assign(atoms, (addr, size), strings.get(contents[off:off + size]))
+    data_atoms = {(section, addr): size
+                  for section in ("__DATA,__const", "__DATA_CONST,__const") if section in payloads
+                  for (addr, size), (_, crate, _, _) in result.get(section, {}).items()
+                  if size > 8 and crate == UNKNOWN}
+    for section, addr in pointers:
+        # Only the start of an unowned atom can be this record's pointer.
+        if not (size := data_atoms.get((section, addr))):
+            continue
+        start, data = payloads[section]
+        target = struct.unpack_from("<Q", data, addr - start)[0]
+        off = target - base
+        if not 0 <= off < len(contents) or (end := contents.find(b"\0", off)) == -1:
+            continue
+        string = contents[off:end + 1]
+        tail = data[addr - start + 8:addr - start + size]
+        assign(result[section], (addr, size), records.get((string, tail)))
+
+
+def native_word_literals(path, archives, llvm_prefix):
+    """Use exactly the archive members named by the link map, in input order."""
+    _, _, objects = load(path)
+    files = defaultdict(set)
+    for directory in archives:
+        for pattern in ("*.rlib", "*.a"):
+            for file in directory.rglob(pattern):
+                files[file.name].add(file.resolve())
+    found = defaultdict(list)
+    for obj in objects.values():
+        if not (match := ARCHIVE_MEMBER.fullmatch(obj)):
+            continue  # The assembly supplies the main LLVM object.
+        archive = Path(match[1])
+        if not archive.exists():
+            candidates = files[archive.name]
+            if len(candidates) != 1:
+                raise ValueError(f"Need one copy of {archive.name} from this link in --archive-dir")
+            archive = next(iter(candidates))
+        data = subprocess.run([llvm_prefix + "llvm-ar", "p", archive, match[2]],
+                              capture_output=True, check=True).stdout
+        if not data.startswith(b"\xcf\xfa\xed\xfe"):
+            continue
+        for width in WORD_WIDTHS:
+            if pool := macho_payloads(data).get(f"__TEXT,__literal{width}"):
+                crate = owner(match[2], obj)
+                found[width].extend((crate, word) for word in fixed_words(pool[1], width))
+    return found
+
+
+def fixed_words(data, width):
+    if len(data) % width:
+        raise ValueError(f"{len(data)} bytes do not fill {width}-byte words")
+    return [bytes(data[i:i + width]) for i in range(0, len(data), width)]
+
+
+def assembly_word_literals(path):
+    """Read fixed-size words in input order and record their named LLVM users."""
+    widths = {".byte": 1, ".short": 2, ".long": 4, ".quad": 8}
+    words, users = defaultdict(list), defaultdict(set)
+    width, text, label, function = 0, False, "", ""
+    pending = bytearray()
+
+    def flush():
+        if pending:
+            words[width].extend((label, word) for word in fixed_words(pending, width))
+            pending.clear()
+
+    with path.open() as assembly:
+        for raw in assembly:
+            line = raw.strip().split("\t;", 1)[0].strip()
+            if line.startswith((".section", ".text")):
+                flush()
+                width = int(m[1]) if (m := WORD_SECTION.match(line)) else 0
+                text = line == ".text" or bool(re.match(r"^\.section\s+__TEXT,__text(?:,|$)", line))
+                label = function = ""
+            elif width and line:
+                if line.endswith(":"):
+                    flush()
+                    label = line[:-1]
+                    continue
+                directive, *args = line.split(None, 1)
+                if directive in widths:
+                    count = widths[directive]
+                    mask = (1 << (count * 8)) - 1
+                    for value in args[0].split(","):
+                        pending.extend((int(value, 0) & mask).to_bytes(count, "little"))
+                elif directive in (".ascii", ".asciz"):
+                    pending.extend(literal_eval("b" + args[0]))
+                    if directive == ".asciz":
+                        pending.append(0)
+                elif directive == ".space":
+                    count, *fill = (int(value, 0) for value in args[0].split(","))
+                    pending.extend(bytes([fill[0] if fill else 0]) * count)
+                elif directive in (".p2align", ".tbss", ".zerofill"):
+                    flush()
+                elif directive not in (".globl", ".private_extern", ".no_dead_strip"):
+                    raise ValueError(f"Unsupported fixed literal directive: {line}")
+            elif text and (m := re.fullmatch(r"(_\S+):", line)):
+                function = m[1]
+            elif text and function and "@PAGE" in line:
+                for symbol in WORD_REF.findall(line):
+                    users[symbol].add(function)
+    flush()
+    return words, users
+
+
+def word_pool_bounds(data, words):
+    """Prove the unique LLD 16-, 8-, and 4-byte merge against ordered inputs."""
+    indices = {width: defaultdict(list) for width in WORD_WIDTHS}
+    for width, positions in indices.items():
+        for i, (_, word) in enumerate(words[width]):
+            positions[word].append(i)
+
+    def ends(start, width):
+        last, seen = -1, set()
+        yield start
+        for i in range(start, len(data) - width + 1, width):
+            value = data[i:i + width]
+            positions = indices[width].get(value, ())
+            next_pos = bisect_right(positions, last)
+            if value in seen or next_pos == len(positions):
+                return
+            last = positions[next_pos]
+            seen.add(value)
+            yield i + width
+
+    bounds = None
+    for end16 in ends(0, 16):
+        for end8 in ends(end16, 8):
+            if len(data) not in ends(end8, 4):
+                continue
+            if bounds is not None:
+                raise ValueError("More than one word literal layout matches the linked bytes")
+            bounds = (0, end16, end8, len(data))
+    if bounds is None:
+        raise ValueError("The assembly and archive word literals do not match the linked section")
+    return bounds
+
+
+def attribute_word_pool(path, native, modules, result, payload, llvm_prefix):
+    """Restore the word literal atoms that LLD omits from its link map."""
+    words, users = assembly_word_literals(path)
+    functions = {raw: crate for _, crate, _, raw in result[TEXT].values()}
+    switches = {"_" + m[1] for rows in words.values() for raw, _ in rows if (m := SWITCH.fullmatch(raw))}
+    names = sorted(switches - functions.keys())
+    functions.update((raw, owner(name, "")) for raw, name in zip(names, demangle(names, llvm_prefix)))
+    origins = {width: defaultdict(set) for width in WORD_WIDTHS}
+    for width in WORD_WIDTHS:
+        for raw, word in words[width]:
+            crate = owner(raw, "", modules)
+            if m := SWITCH.fullmatch(raw):
+                crate = functions["_" + m[1]]
+            origins[width][word].update(c for fn in users.get(raw, ()) if (c := functions.get(fn)))
+            origins[width][word].add(crate)
+        for crate, word in native.get(width, ()):
+            origins[width][word].add(crate)
+            words[width].append((crate, word))
+    start, data = payload
+    bounds = word_pool_bounds(data, words)
+    atoms = result.setdefault(WORD_POOL, {})
+    if atoms:
+        raise ValueError("The linked word section already has map atoms")
+    for width, left, right in zip(WORD_WIDTHS, bounds, bounds[1:]):
+        for i in range(left, right, width):
+            value = data[i:i + width]
+            crates = origins[width][value] - {UNKNOWN}
+            crate = SHARED_CONSTANTS if len(crates) > 1 else next(iter(crates), UNKNOWN)
+            atoms[start + i, width] = ("word literal: " + value.hex(), crate, ", ".join(sorted(crates)), "")
+
+
+def section_payloads(path):
+    return macho_payloads(path.read_bytes())
+
+
+def macho_payloads(data):
+    if data[:4] != b"\xcf\xfa\xed\xfe":
+        raise ValueError("Expected a thin 64-bit Mach-O image.")
+    count = struct.unpack_from("<I", data, 16)[0]
+    offset = 32
+    sections = {}
+    for _ in range(count):
+        cmd, size = struct.unpack_from("<II", data, offset)
+        if size < 8 or offset + size > len(data):
+            raise ValueError("Invalid Mach-O load command.")
+        if cmd == 0x19:  # LC_SEGMENT_64
+            if size < 72:
+                raise ValueError("Invalid Mach-O segment command.")
+            nsects = struct.unpack_from("<I", data, offset + 64)[0]
+            if 72 + 80 * nsects > size:
+                raise ValueError("Invalid Mach-O section headers.")
+            for i in range(nsects):
+                section, segment, addr, length, start = struct.unpack_from(
+                    "<16s16sQQI", data, offset + 72 + 80 * i)
+                names = [name.split(b"\0", 1)[0].decode() for name in (segment, section)]
+                label = ",".join(names)
+                if measured(label):
+                    if start + length > len(data) or label in sections:
+                        raise ValueError(f"Invalid image section {label}")
+                    sections[label] = (addr, data[start:start + length])
+        offset += size
+    return sections
+
+
+def sources(image, assets):
+    if image is None:
+        return {}, {}
+    payloads = section_payloads(image)
+    files = [(asset, asset.read_bytes()) for asset in assets]
+    positions = {}
+    for section, (addr, data) in payloads.items():
+        if section in TEXT_SECTIONS:
+            continue
+        for asset, needle in files:
+            if not needle:
+                raise ValueError(f"Empty source: {asset}")
+            start = 0
+            while (found := data.find(needle, start)) >= 0:
+                positions.setdefault(section, []).append((addr + found, len(needle), str(asset)))
+                start = found + len(needle)
+    return payloads, positions
+
+
+def annotation(section, addr, size, payloads, positions):
+    names = [path for start, count, path in positions.get(section, ())
+             if start < addr + size and addr < start + count]
+    if names:
+        return "; ".join(names)
+    if section == "__TEXT,__cstring" and section in payloads:
+        start, data = payloads[section]
+        text = data[addr - start:addr - start + size].rstrip(b"\0")
+        return json.dumps(text.decode("utf-8", errors="replace"), ensure_ascii=False)
+    return ""
+
+
+def outline_owners(text, atoms):
+    """Use direct arm64 branch callers to name a unique owner of an outline."""
+    address, code = text
+    outlines = {key[0]: key for key, (name, _, _, _) in atoms.items() if OUTLINE.fullmatch(name)}
+    evidence = defaultdict(set)
+    callers = defaultdict(set)
+    for (addr, size), (_, crate, _, _) in atoms.items():
+        for offset in range(addr - address, addr - address + size - 3, 4):
+            instruction = struct.unpack_from("<I", code, offset)[0]
+            if instruction & 0x7C000000 != 0x14000000:  # B or BL
+                continue
+            displacement = instruction & 0x03FFFFFF
+            if displacement & 0x02000000:
+                displacement -= 0x04000000
+            target = address + offset + 4 * displacement
+            if target not in outlines:
+                continue
+            if addr in outlines:
+                callers[addr].add(target)
+            else:
+                evidence[target].add(crate)
+    pending = list(evidence)
+    while pending:
+        caller = pending.pop()
+        for target in callers[caller]:
+            if not evidence[caller].issubset(evidence[target]):
+                evidence[target].update(evidence[caller])
+                pending.append(target)
+    for addr, key in outlines.items():
+        name, _, obj, raw = atoms[key]
+        owners = evidence[addr]
+        crate = next(iter(owners)) if len(owners) == 1 else SHARED if owners else UNKNOWN
+        atoms[key] = (name, crate, obj, raw)
+    return dict(evidence)
+
+
+def arm64_address(pc, instruction, next_instruction):
+    """Find direct ADR and adjacent ADRP + ADD address pairs."""
+    opcode = instruction & 0x9F000000
+    if opcode not in (0x10000000, 0x90000000):
+        return None
+    offset = ((instruction >> 5) & 0x7FFFF) << 2 | ((instruction >> 29) & 3)
+    if offset & 0x100000:
+        offset -= 0x200000
+    if opcode == 0x10000000:
+        return pc + offset
+    # ADD Xd, Xn, #imm12 with no left shift. The input must be ADRP's result.
+    register = instruction & 31
+    if (register != 31 and next_instruction & 0xFFC00000 == 0x91000000
+            and (next_instruction >> 5) & 31 == register):
+        return (pc & ~0xFFF) + (offset << 12) + ((next_instruction >> 10) & 0xFFF)
+    return None
+
+
+def rebase_pointers(image, llvm_prefix):
+    """List file-backed pointer relocations from the Mach-O rebase table."""
+    listing = subprocess.run([llvm_prefix + "llvm-objdump", "--macho", "--rebase", image],
+                             text=True, capture_output=True, check=True).stdout
+    return [(f"{segment},{section}", int(addr, 16)) for segment, section, addr in re.findall(
+        r"^(\w+)\s+(\w+)\s+(0x[0-9A-Fa-f]+)\s+pointer$", listing, re.M)]
+
+
+def constant_references(text, result, payloads=None, pointers=(), outline_users=None):
+    """Assign constant users, which can differ from their source crates."""
+    spans = sorted((addr, size, section) for section, atoms in result.items()
+                   if section.split(",")[1] in CONST for addr, size in atoms)
+    starts = [addr for addr, _, _ in spans]
+    evidence = defaultdict(set)
+    links = defaultdict(set)
+    payloads = payloads or {}
+    outline_users = outline_users or {}
+
+    def containing(addr, width=1):
+        i = bisect_right(starts, addr) - 1
+        if i >= 0:
+            left, size, section = spans[i]
+            if addr + width <= left + size:
+                return section, left, size
+        return None
+
+    if text:
+        address, code = text
+        for (addr, size), (_, crate, _, _) in result[TEXT].items():
+            for offset in range(addr - address, addr - address + size - 3, 4):
+                instruction = struct.unpack_from("<I", code, offset)[0]
+                if instruction & 0x1F000000 != 0x10000000:
+                    continue
+                next_instruction = 0
+                if address + offset + 8 <= addr + size:
+                    next_instruction = struct.unpack_from("<I", code, offset + 4)[0]
+                target = arm64_address(address + offset, instruction, next_instruction)
+                if target is not None and (ref := containing(target)):
+                    evidence[ref].update(outline_users.get(addr) or {crate})
+
+    for section, addr in pointers:
+        if section not in payloads or not (source := containing(addr, 8)) or source[0] != section:
+            continue
+        start, data = payloads[section]
+        if addr < start or addr - start + 8 > len(data):
+            continue
+        target = struct.unpack_from("<Q", data, addr - start)[0]
+        if not (ref := containing(target)):
+            continue
+        _, left, size = source
+        name, crate, _, _ = result[section][left, size]
+        if name.lstrip("_").startswith(("ltmp", "l_tmp")):
+            continue  # A single local label can cover unrelated data.
+        links[source].add(ref)
+        if crate != UNKNOWN:
+            evidence[source].add(crate)
+
+    pending = list(evidence)
+    while pending:
+        source = pending.pop()
+        for target in links[source]:
+            if not evidence[source].issubset(evidence[target]):
+                evidence[target].update(evidence[source])
+                pending.append(target)
+
+    referenced = Counter()
+    for (section, addr, size), owners in evidence.items():
+        atoms = result[section]
+        key = addr, size
+        name, crate, obj, raw = atoms[key]
+        # Only use a reference to assign an atom with a known literal boundary.
+        if crate != UNKNOWN or not (name.startswith("literal string:") or
+                                    section.split(",")[1].startswith("__literal")):
+            continue
+        if len(owners) > 1:
+            user = SHARED_CONSTANTS
+        elif (user := next(iter(owners))).startswith("("):
+            continue
+        atoms[key] = (name, user, obj, raw)
+        referenced[user] += size
+    return referenced, dict(evidence)
+
+
+def asset_owner(file):
+    """Use a workspace asset's crate when the linked bytes match its file."""
+    parts = Path(file).parts
+    if "crates" not in parts[:-1]:
+        return None
+    workspace = parts[parts.index("crates") + 1:]
+    if workspace[0] == "xtask":
+        return "xtask"
+    if len(workspace) > 2 and workspace[1].startswith("vis-"):
+        return workspace[1].replace("-", "_")
+    return None
+
+
+def ownership(sections, result, positions, file_size, payloads=None):
+    """Count each measured byte once, including map gaps and packed data."""
+    counts = defaultdict(Counter)
+    widths = Counter()
+    payloads = payloads or {}
+    for start, size, section in sections:
+        if not measured(section):
+            continue
+        label = "text" if section in TEXT_SECTIONS else "constants"
+        widths[label] += size
+        atoms = sorted(result.get(section, {}).items())
+        spans = []
+        data = payloads.get(section, (start, b""))[1]
+
+        def gap(left, right):
+            # LLD has no map atoms for its merged word literal section.
+            if section in STUBS:
+                return left, right, LINK_STUBS
+            crate = UNKNOWN if section == WORD_POOL or any(data[left - start:right - start]) else LINKER
+            return left, right, crate
+
+        end = start
+        for (addr, count), (_, crate, _, _) in atoms:
+            if end < addr:
+                spans.append(gap(end, addr))
+            spans.append((addr, addr + count, crate))
+            end = addr + count
+        if end < start + size:
+            spans.append(gap(end, start + size))
+        assets = [(addr, addr + count, crate)
+                  for addr, count, file in positions.get(section, ()) if (crate := asset_owner(file))]
+        for left, right, crate in spans:
+            limits = sorted({left, right} | {point for a, b, _ in assets for point in (a, b)
+                                            if left < point < right})
+            for left, right in zip(limits, limits[1:]):
+                owners = {item for a, b, item in assets if a <= left and right <= b}
+                actual = SHARED_CONSTANTS if len(owners) > 1 else next(iter(owners), crate)
+                counts[actual][label] += right - left
+    if file_size is not None:
+        widths["other"] = file_size - sum(widths.values())
+        if widths["other"] < 0:
+            raise ValueError("Measured sections exceed the image file size.")
+        counts[REMAINDER]["other"] = widths["other"]
+    labels = ("text", "constants", "other")
+    rows = [(crate, *(values[label] for label in labels)) for crate, values in counts.items()]
+    rows.sort(key=lambda row: (-sum(row[1:]), row[0]))
+    sums = tuple(sum(row[index] for row in rows) for index in range(1, 4))
+    if sums != tuple(widths[label] for label in labels):
+        raise ValueError("Owner totals do not match the measured sections.")
+    return rows, sums
+
+
+def write_ownership(out, rows, sums):
+    with Path(f"{out}-owners.tsv").open("w") as table:
+        table.write("owner\ttext\tconstants\tother\ttotal\n")
+        for crate, *sizes in rows:
+            table.write("\t".join(map(str, (crate, *sizes, sum(sizes)))) + "\n")
+        table.write("\t".join(map(str, ("Total", *sums, sum(sums)))) + "\n")
+
+
+def check_complete(rows):
+    for owner, text, constants, _ in rows:
+        if owner == UNKNOWN and (text or constants):
+            raise ValueError(f"Missing owners for {text:,} text and {constants:,} constant bytes; see the atom TSV files.")
+
+
+def report(path, out, llvm_prefix, image, assets, archives, module_map, assembly, require_owned):
+    payloads, positions = sources(image, assets)
+    native_words = None
+    if assembly and WORD_POOL in payloads and not module_map:
+        native_words = native_word_literals(path, archives, llvm_prefix)
+    modules = module_owners(image, archives, module_map, out, native_words)
+    sections, result = analyze(path, llvm_prefix, modules)
+    arm64_text = None
+    if TEXT in payloads and TEXT in result:
+        with image.open("rb") as binary:
+            if binary.read(8)[4:] == b"\x0c\x00\x00\x01":  # CPU_TYPE_ARM64
+                arm64_text = payloads[TEXT]
+    if assembly:
+        if not arm64_text:
+            raise ValueError("--assembly needs an arm64 image")
+        split_jump_tables(assembly, result, llvm_prefix)
+        if WORD_POOL in payloads:
+            if module_map:
+                snapshot = json.loads(module_map.read_text())
+                if "native_words" not in snapshot:
+                    raise ValueError("The module index has no native word literals. Regenerate it with --archive-dir.")
+                native_words = {int(w): [(name, bytes.fromhex(value)) for name, value in words]
+                                for w, words in snapshot["native_words"].items()}
+            attribute_word_pool(assembly, native_words, modules, result, payloads[WORD_POOL], llvm_prefix)
+    if image is not None and set(payloads) != {name for _, _, name in sections if measured(name)}:
+        raise ValueError("Measured image and map section lists differ.")
+    print(f"{'Section':28} {'Bytes':>9} {'Atoms':>9} {'Other':>9}")
+    for start, size, section in sections:
+        if section in payloads:
+            address, data = payloads[section]
+            if (address, len(data)) != (start, size):
+                raise ValueError(f"Image does not match map section {section}")
+        atoms = result.get(section, {})
+        atom_bytes = sum(key[1] for key in atoms)
+        end = 0
+        for addr, count in sorted(atoms):
+            if addr < end:
+                raise ValueError(f"Atoms overlap in {section} at 0x{addr:x}")
+            end = addr + count
+        print(f"{section:28} {size:>9,} {atom_bytes:>9,} {size - atom_bytes:>9,}")
+    text_users, const_users, referenced = {}, {}, {}
+    if arm64_text:
+        text_users = outline_owners(arm64_text, result[TEXT])
+    if image:
+        pointers = rebase_pointers(image, llvm_prefix)
+        if assembly:
+            attribute_assembly_literals(assembly, modules, result, payloads, pointers)
+        referenced, const_users = constant_references(arm64_text, result, payloads, pointers, text_users)
+    const = [(size, name, crate, section, obj, f"0x{addr:x}",
+              annotation(section, addr, size, payloads, positions),
+              ", ".join(sorted(const_users.get((section, addr, size), ()))))
+             for section, atoms in result.items() if section.split(",")[1] in CONST
+             for (addr, size), (name, crate, obj, _) in atoms.items()]
+    text = [(size, name, crate, section, obj, f"0x{addr:x}", "",
+             ", ".join(sorted(text_users.get(addr, ()))))
+            for section, atoms in result.items() if section in TEXT_SECTIONS
+            for (addr, size), (name, crate, obj, _) in atoms.items()]
+    for label, rows in [("const", const), ("text", text)]:
+        rows.sort(reverse=True)
+        with Path(f"{out}-{label}.tsv").open("w") as table:
+            table.write("bytes\tsymbol\towner\tsection\tobject\taddress\tsource or string\treference users\n")
+            for row in rows:
+                table.write("\t".join(str(c) for c in row) + "\n")
+        by_owner = Counter()
+        for size, name, crate, *_ in rows:
+            by_owner[crate] += size
+        print(label, "bytes by symbol owner:")
+        for name, count in by_owner.most_common():
+            if count >= 10_000:
+                print(f"{count:>9,} {name}")
+    print("Exact bytes from source files:")
+    for section, matches in positions.items():
+        for addr, size, file in sorted(matches):
+            print(f"{size:>9,} {section:26} 0x{addr:x} {file}")
+    if referenced:
+        print("Constant bytes assigned by linked references (subset of totals):")
+        for name, count in referenced.most_common():
+            print(f"{count:>9,} {name}")
+    rows, sums = ownership(sections, result, positions, image.stat().st_size if image else None, payloads)
+    write_ownership(out, rows, sums)
+    print("Section and image bytes by owner:")
+    print(f"{'Owner':33} {'Text':>10} {'Constants':>10} {'Other':>10} {'Total':>10}")
+    for name, *sizes in [*rows, ("Total", *sums)]:
+        print(f"{name:33} " + " ".join(f"{size:>10,}" for size in (*sizes, sum(sizes))))
+    if require_owned:
+        check_complete(rows)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("map", type=Path, help="Linker map from Apple ld -map")
+    parser.add_argument("out", type=Path, help="Prefix of the output TSV files")
+    parser.add_argument("--llvm-prefix", default="", help="Path prefix for llvm-cxxfilt")
+    parser.add_argument("--image", type=Path, help="Matching Mach-O image for exact file, source and string bytes")
+    parser.add_argument("--asset", type=Path, action="append", default=[],
+                        help="Find exact bytes of this source file with --image; can repeat")
+    parser.add_argument("--archive-dir", type=Path, action="append", default=[],
+                        help="Read crate module IDs from matching Cargo release archives; can repeat")
+    parser.add_argument("--module-map", type=Path, help="Use the saved module index for the matching image")
+    parser.add_argument("--assembly", type=Path, help="Use arm64 assembly from the same link for switch tables")
+    parser.add_argument("--require-owned", action="store_true",
+                        help="Fail if any text or constant atom has no owner")
+    args = parser.parse_args()
+    if args.require_owned and not args.image:
+        parser.error("--require-owned needs --image")
+    if args.asset and not args.image:
+        parser.error("--asset needs --image")
+    if args.module_map and (not args.image or args.archive_dir):
+        parser.error("--module-map needs --image and replaces --archive-dir")
+    try:
+        report(args.map, args.out, args.llvm_prefix, args.image, args.asset, args.archive_dir,
+               args.module_map, args.assembly, args.require_owned)
+    except (KeyError, OSError, TypeError, ValueError, subprocess.SubprocessError) as error:
+        sys.exit(f"size-link-map: {error}")
+
+
+if __name__ == "__main__":
+    main()

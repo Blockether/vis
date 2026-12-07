@@ -13,8 +13,7 @@ configure({ asyncUtilTimeout: 5000 });
 /**
  * The palette is the APP's, applied the app's own way: `applyTheme` stamps
  * `data-theme` on the document exactly as `main.tsx` does at launch, and every
- * entry in the toolbar comes from `THEMES` — the catalog `clojure -X:companion-themes`
- * generates from the engine's `theme.clj`. A palette therefore cannot exist in
+ * entry in the toolbar comes from `THEMES` in `themes.generated.ts`. A palette therefore cannot exist in
  * this gallery and be missing from the product.
  *
  * It runs in a LAYOUT effect so the paper is right on the first painted frame:

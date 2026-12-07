@@ -1,0 +1,255 @@
+use serde_json::{Value, json};
+use std::task::{Context, Poll, Waker};
+use vis_events::{Fields, Hub, Kind, Limits, Replay, Subscription};
+use vis_testkit::assert_schema;
+
+const A: &str = "00000000-0000-0000-0000-000000000001";
+const B: &str = "00000000-0000-0000-0000-000000000002";
+
+fn next(sub: &mut Subscription) -> Poll<Option<Value>> {
+    sub.poll_event(&mut Context::from_waker(Waker::noop()), 100)
+}
+
+fn item(sub: &mut Subscription) -> Value {
+    let Poll::Ready(Some(v)) = next(sub) else {
+        panic!("expected a subscription event")
+    };
+    v
+}
+
+fn publish(hub: &Hub, kind: Kind, body: Value, store: bool) -> u64 {
+    hub.publish(kind, A, 100, body.as_object().unwrap().clone(), store)
+        .unwrap()
+        .seq()
+}
+
+fn seq(events: &[Value]) -> Vec<u64> {
+    events.iter().map(|e| e["seq"].as_u64().unwrap()).collect()
+}
+
+fn type_list(events: &[Value]) -> Vec<&str> {
+    events.iter().map(|e| e["type"].as_str().unwrap()).collect()
+}
+
+#[test]
+fn activity_counts_follow_live_turns_and_owned_subscriptions() {
+    let hub = Hub::default();
+    let _owned = hub.subscribe_client(&[], true, Replay::Full, 100, Some("client"));
+    let anonymous = hub.subscribe(&[], true, Replay::Full, 100);
+    publish(&hub, Kind::TurnStarted, json!({"turn_id":"t"}), true);
+    assert_eq!(hub.activity_counts(), (2, 1));
+    drop(anonymous);
+    assert_eq!(hub.activity_counts(), (1, 1));
+    hub.release_client("client");
+    publish(&hub, Kind::TurnCompleted, json!({"turn_id":"t"}), true);
+    assert_eq!(hub.activity_counts(), (0, 0));
+}
+
+#[test]
+fn a_cursor_below_the_floor_rewinds_a_running_turn_but_not_an_idle_session() {
+    let hub = Hub::new(Limits {
+        ring_count: 3,
+        ..Limits::default()
+    });
+    let turn = json!({"turn_id":"t"});
+    publish(&hub, Kind::SessionCreated, json!({}), true);
+    publish(
+        &hub,
+        Kind::SessionTitleUpdated,
+        json!({"title":"Ready"}),
+        true,
+    );
+    let started = publish(&hub, Kind::TurnStarted, turn.clone(), true);
+    publish(
+        &hub,
+        Kind::TurnProgress,
+        json!({"turn_id":"t", "progress":"next"}),
+        false,
+    );
+    publish(
+        &hub,
+        Kind::IterationCompleted,
+        json!({"turn_id":"t", "iteration":1}),
+        true,
+    );
+    assert_eq!(hub.floor(A), Some(2));
+    assert_eq!(started, 3);
+    let mut live = hub.subscribe(&[(A.into(), 1)], false, Replay::Full, 100);
+    let ready = item(&mut live);
+    assert_eq!(ready["cursor"], started - 1);
+    assert_eq!(ready["latest_iteration"], 1);
+    assert_eq!(ready["current_turn_id"], "t");
+    let gap = item(&mut live);
+    assert_eq!((gap["seq"].as_u64(), gap.get("cursor")), (Some(2), None));
+    assert_eq!(item(&mut live)["seq"], started);
+    let mut sentinel = hub.subscribe(&[(A.into(), -1)], false, Replay::Full, 100);
+    assert_eq!(item(&mut sentinel)["cursor"], started - 1);
+    assert_eq!(item(&mut sentinel)["type"], "turn.started");
+    publish(
+        &hub,
+        Kind::TurnCompleted,
+        json!({"turn_id":"t", "status":"completed"}),
+        true,
+    );
+    let mut idle = hub.subscribe(&[(A.into(), 1)], false, Replay::Full, 100);
+    assert_eq!(item(&mut idle)["cursor"], 6);
+    assert_eq!(item(&mut idle)["type"], "event.elided");
+    assert!(next(&mut idle).is_pending());
+}
+
+#[test]
+fn settled_replay_keeps_lifecycle_only_and_live_delivery_is_not_filtered() {
+    let hub = Hub::default();
+    publish(&hub, Kind::TurnStarted, json!({"turn_id":"t"}), true);
+    let mut sub = hub.subscribe(&[(A.into(), 1)], false, Replay::Settled, 100);
+    publish(
+        &hub,
+        Kind::IterationCompleted,
+        json!({"turn_id":"t", "iteration":1}),
+        true,
+    );
+    publish(
+        &hub,
+        Kind::TurnCompleted,
+        json!({"turn_id":"t", "status":"completed"}),
+        true,
+    );
+    assert_eq!(item(&mut sub)["type"], "subscription.ready");
+    assert_eq!(item(&mut sub)["type"], "iteration.completed");
+    assert_eq!(item(&mut sub)["type"], "turn.completed");
+    assert_eq!(
+        type_list(&hub.since(A, 0, Replay::Settled, 100).unwrap().events),
+        ["turn.started", "turn.completed"]
+    );
+    assert_eq!(
+        seq(&hub.since(A, 0, Replay::Full, 100).unwrap().events),
+        [1, 2, 3]
+    );
+}
+
+#[test]
+fn ring_keeps_only_the_latest_transient_progress_and_activity_per_form() {
+    let hub = Hub::default();
+    publish(
+        &hub,
+        Kind::TurnProgress,
+        json!({"turn_id":"t","progress":"first"}),
+        false,
+    );
+    let ticking = publish(
+        &hub,
+        Kind::TurnProgress,
+        json!({"turn_id":"t","progress":"tick", "silent_ms":1}),
+        false,
+    );
+    let last = publish(
+        &hub,
+        Kind::TurnProgress,
+        json!({"turn_id":"t","progress":"last"}),
+        false,
+    );
+    let receipt =
+        |form_index| json!({"turn_id":"t", "iteration":1, "form_index":form_index, "activity":{}});
+    publish(&hub, Kind::BlockActivity, receipt(0), false);
+    let second = publish(&hub, Kind::BlockActivity, receipt(1), false);
+    let replace = publish(&hub, Kind::BlockActivity, receipt(0), false);
+    let queued = publish(
+        &hub,
+        Kind::TurnQueued,
+        json!({"turn_id":"u","request":"Send","deliver":"turn_end","attachments":["large"]}),
+        false,
+    );
+    let page = hub.since(A, 0, Replay::Full, 100).unwrap();
+    assert_eq!(seq(&page.events), [last, second, replace, queued]);
+    assert!(page.events.last().unwrap().get("attachments").is_none());
+    assert_ne!(last, ticking);
+    assert_eq!(hub.floor(A), Some(0));
+}
+
+#[test]
+fn paging_is_bounded_and_a_retired_descriptor_causes_one_gap() {
+    let hub = Hub::new(Limits {
+        ring_count: 2,
+        page_count: 1,
+        page_bytes: 128,
+        ..Limits::default()
+    });
+    let sid = &[(A.into(), 0)];
+    publish(
+        &hub,
+        Kind::SessionTitleUpdated,
+        json!({"title":"x".repeat(200)}),
+        true,
+    );
+    publish(&hub, Kind::SessionDeleted, json!({}), true);
+    let page = hub.since(A, 0, Replay::Full, 100).unwrap();
+    assert_eq!(page.cursor, 1);
+    assert_eq!(page.events[0]["event_type"], "session.title_updated");
+    assert_eq!(page.events[0]["reason"], "replay_unavailable");
+    assert_schema("gateway.json", "session_events", &page.into_wire());
+    let mut sub = hub.subscribe(sid, false, Replay::Full, 100);
+    assert_eq!(item(&mut sub)["cursor"], 0);
+    publish(&hub, Kind::SessionCreated, json!({}), true);
+    let gap = item(&mut sub);
+    assert_eq!(gap["seq"], 2);
+    assert_eq!(gap["event_type"], "replay");
+    assert_eq!(item(&mut sub)["seq"], 3);
+    assert!(next(&mut sub).is_pending());
+}
+
+#[test]
+fn newest_iteration_survives_eviction_of_newer_non_stream_frames() {
+    let hub = Hub::new(Limits {
+        ring_count: 3,
+        ..Limits::default()
+    });
+    publish(&hub, Kind::TurnStarted, json!({"turn_id":"t"}), true);
+    publish(
+        &hub,
+        Kind::IterationCompleted,
+        json!({"turn_id":"t","iteration":1}),
+        true,
+    );
+    let newest = publish(
+        &hub,
+        Kind::IterationCompleted,
+        json!({"turn_id":"t","iteration":2}),
+        true,
+    );
+    publish(&hub, Kind::SessionTitleUpdated, json!({"title":"a"}), true);
+    publish(&hub, Kind::SessionTitleUpdated, json!({"title":"b"}), true);
+    publish(&hub, Kind::SessionTitleUpdated, json!({"title":"c"}), true);
+    let floor = hub.floor(A).unwrap();
+    assert!(floor > newest);
+    let mut sub = hub.subscribe(&[(A.into(), -1)], false, Replay::Full, 100);
+    // The ready frame can locate the retained iteration even if its sequence
+    // precedes the gap and the client's dedup guard will skip its body.
+    assert_eq!(item(&mut sub)["latest_iteration"], 2);
+    assert_eq!(item(&mut sub)["seq"], floor);
+}
+
+#[test]
+fn overflow_drops_all_feeds_of_one_connection_not_other_connections() {
+    let hub = Hub::new(Limits {
+        queue_count: 2,
+        ..Limits::default()
+    });
+    hub.ensure_session(A, 12);
+    hub.ensure_session(B, 0);
+    let repair = hub.since(A, 0, Replay::Full, 100).unwrap();
+    assert_eq!(repair.events[0]["reason"], "replay_unavailable");
+    assert_eq!(repair.cursor, 12);
+    let mut slow = hub.subscribe(&[(A.into(), 12), (B.into(), 0)], true, Replay::Full, 100);
+    let mut fast = hub.subscribe(&[(A.into(), 12)], false, Replay::Full, 100);
+    assert_eq!(item(&mut fast)["cursor"], 12);
+    assert_eq!(item(&mut slow)["cursor"], 12);
+    publish(&hub, Kind::SessionCreated, json!({}), true);
+    assert_eq!(item(&mut fast)["seq"], 13);
+    hub.publish_fleet(Kind::SessionDeleted, Some(B), 100, Fields::new())
+        .unwrap();
+    hub.publish(Kind::SessionCreated, B, 100, Fields::new(), true)
+        .unwrap();
+    assert_eq!(next(&mut slow), Poll::Ready(None));
+    publish(&hub, Kind::SessionDeleted, json!({}), true);
+    assert_eq!(item(&mut fast)["seq"], 14);
+}

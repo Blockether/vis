@@ -1,0 +1,1157 @@
+{
+  "format": 1,
+  "engine": {
+    "build": "5cfd5c3e384a",
+    "commit": "5cfd5c3e384a48f8ecee9da551a8ceb111bc3116",
+    "min_client": 23,
+    "min_gateway": 22,
+    "protocol": 23,
+    "version": "dev"
+  },
+  "require_token": true,
+  "provider": true,
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/clients",
+        "headers": {
+          "accept": "application/json",
+          "authorization": "Bearer ${token}",
+          "content-type": "application/json",
+          "x-vis-client": "vis-sdk",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "body": {
+          "name": "golden-view-owner"
+        }
+      },
+      "capture": {
+        "lease": "/body/json/client_id"
+      },
+      "sent": {
+        "body": {
+          "name": "golden-view-owner"
+        },
+        "headers": {
+          "accept": "application/json",
+          "authorization": "Bearer <token>",
+          "content-type": "application/json",
+          "x-vis-client": "vis-sdk",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "POST",
+        "path": "/v1/clients"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "client_id": "<uuid-1>",
+            "extensions": {
+              "failed": 0,
+              "failures": [],
+              "loaded": 0,
+              "packages": [],
+              "stage": "ready"
+            },
+            "status": {
+              "client_leases": 1,
+              "client_leases_reaped_total": 0,
+              "client_registrations_total": 1,
+              "client_releases_total": 0,
+              "client_replacements_total": 0,
+              "clients": 1,
+              "db": "<database-path>",
+              "host": "127.0.0.1",
+              "id": "<gateway-id-1>",
+              "managed": false,
+              "pid": "<pid-1>",
+              "port": "<port-1>",
+              "protocol": {
+                "build": "<engine-build>",
+                "min_client": 23,
+                "min_gateway": 22,
+                "protocol": 23,
+                "version": "<engine-version>"
+              },
+              "require_token": true,
+              "running_turns": 0,
+              "speech_models": {
+                "bytes": 0,
+                "idle_unload_seconds": 300,
+                "limit_bytes": 4294967296,
+                "models": []
+              },
+              "sse_clients": 0,
+              "status": "running"
+            }
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions",
+        "headers": {
+          "accept": "application/json",
+          "authorization": "Bearer ${token}",
+          "content-type": "application/json",
+          "x-vis-client": "vis-sdk",
+          "x-vis-client-id": "${lease}",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "body": {
+          "channel": "tui",
+          "extensions": [],
+          "idempotency_key": "tui:${idempotency}",
+          "root": "${workspace}",
+          "runtime_id": "python",
+          "title": "Council"
+        }
+      },
+      "capture": {
+        "sid": "/body/json/id"
+      },
+      "sent": {
+        "body": {
+          "channel": "tui",
+          "extensions": [],
+          "idempotency_key": "tui:<uuid-2>",
+          "root": "<shadow-home>/workspace",
+          "runtime_id": "python",
+          "title": "Council"
+        },
+        "headers": {
+          "accept": "application/json",
+          "authorization": "Bearer <token>",
+          "content-type": "application/json",
+          "x-vis-client": "vis-sdk",
+          "x-vis-client-id": "<uuid-1>",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "POST",
+        "path": "/v1/sessions"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "channel": "tui",
+            "external_id": null,
+            "goal": null,
+            "group_id": null,
+            "id": "<uuid-3>",
+            "origin": null,
+            "runtime_id": "python",
+            "title": "Council",
+            "workspace_id": "<uuid-4>"
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 201
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/${sid}/council",
+        "headers": {
+          "accept": "application/json",
+          "authorization": "Bearer ${token}",
+          "content-type": "application/json",
+          "x-vis-client": "vis-sdk",
+          "x-vis-client-id": "${lease}",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        }
+      },
+      "capture": {
+        "gid": "/body/json/default_group_id"
+      },
+      "sent": {
+        "headers": {
+          "accept": "application/json",
+          "authorization": "Bearer <token>",
+          "content-type": "application/json",
+          "x-vis-client": "vis-sdk",
+          "x-vis-client-id": "<uuid-1>",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "GET",
+        "path": "/v1/sessions/<uuid-3>/council"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "activation_id": null,
+            "default_group_id": "<uuid-5>"
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/${sid}/council/members",
+        "query": "group_id=${gid}",
+        "headers": {
+          "accept": "application/json",
+          "authorization": "Bearer ${token}",
+          "content-type": "application/json",
+          "x-vis-client": "vis-sdk",
+          "x-vis-client-id": "${lease}",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        }
+      },
+      "sent": {
+        "headers": {
+          "accept": "application/json",
+          "authorization": "Bearer <token>",
+          "content-type": "application/json",
+          "x-vis-client": "vis-sdk",
+          "x-vis-client-id": "<uuid-1>",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "GET",
+        "path": "/v1/sessions/<uuid-3>/council/members",
+        "query": "group_id=<uuid-5>"
+      },
+      "response": {
+        "body": {
+          "json": []
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/${sid}/council/entries",
+        "headers": {
+          "accept": "application/json",
+          "authorization": "Bearer ${token}",
+          "content-type": "application/json",
+          "x-vis-client": "vis-sdk",
+          "x-vis-client-id": "${lease}",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        }
+      },
+      "sent": {
+        "headers": {
+          "accept": "application/json",
+          "authorization": "Bearer <token>",
+          "content-type": "application/json",
+          "x-vis-client": "vis-sdk",
+          "x-vis-client-id": "<uuid-1>",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "GET",
+        "path": "/v1/sessions/<uuid-3>/council/entries"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "after": 0,
+            "entries": [],
+            "has_more": false
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions/${sid}/council/changed",
+        "headers": {
+          "accept": "application/json",
+          "authorization": "Bearer ${token}",
+          "content-type": "application/json",
+          "x-vis-client": "vis-sdk",
+          "x-vis-client-id": "${lease}",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "body": {}
+      },
+      "sent": {
+        "body": {},
+        "headers": {
+          "accept": "application/json",
+          "authorization": "Bearer <token>",
+          "content-type": "application/json",
+          "x-vis-client": "vis-sdk",
+          "x-vis-client-id": "<uuid-1>",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "POST",
+        "path": "/v1/sessions/<uuid-3>/council/changed"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "id": "t1",
+            "kind": "tool",
+            "name": "t1 council.changed()"
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions/${sid}/council/entries",
+        "headers": {
+          "accept": "application/json",
+          "authorization": "Bearer ${token}",
+          "content-type": "application/json",
+          "x-vis-client": "vis-sdk",
+          "x-vis-client-id": "${lease}",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "body": {
+          "content": "An idle session cannot publish.",
+          "idempotency_key": "idle"
+        }
+      },
+      "sent": {
+        "body": {
+          "content": "An idle session cannot publish.",
+          "idempotency_key": "idle"
+        },
+        "headers": {
+          "accept": "application/json",
+          "authorization": "Bearer <token>",
+          "content-type": "application/json",
+          "x-vis-client": "vis-sdk",
+          "x-vis-client-id": "<uuid-1>",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "POST",
+        "path": "/v1/sessions/<uuid-3>/council/entries"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "error": {
+              "message": "Council author is not in this active execution",
+              "type": "inactive-session"
+            }
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 409
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions/${sid}/council/wake",
+        "headers": {
+          "accept": "application/json",
+          "authorization": "Bearer ${token}",
+          "content-type": "application/json",
+          "x-vis-client": "vis-sdk",
+          "x-vis-client-id": "${lease}",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "body": {
+          "content": "Build report\nReady.",
+          "idempotency_key": "wake-once"
+        }
+      },
+      "capture": {
+        "entry": "/body/json/entry_id"
+      },
+      "sent": {
+        "body": {
+          "content": "Build report\nReady.",
+          "idempotency_key": "wake-once"
+        },
+        "headers": {
+          "accept": "application/json",
+          "authorization": "Bearer <token>",
+          "content-type": "application/json",
+          "x-vis-client": "vis-sdk",
+          "x-vis-client-id": "<uuid-1>",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "POST",
+        "path": "/v1/sessions/<uuid-3>/council/wake"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "author_session_id": "<uuid-3>",
+            "content": "Build report\nReady.",
+            "created_at": "<timestamp-ms>",
+            "entry_id": 1,
+            "group_id": "<uuid-5>",
+            "ping": [
+              "<uuid-3>"
+            ],
+            "source": "sdk",
+            "source_ref": {
+              "scope": null,
+              "session_id": "<uuid-3>",
+              "session_state_id": "<uuid-6>"
+            },
+            "thread_id": 1,
+            "title": "Build report"
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions/${sid}/council/wake",
+        "headers": {
+          "accept": "application/json",
+          "authorization": "Bearer ${token}",
+          "content-type": "application/json",
+          "x-vis-client": "vis-sdk",
+          "x-vis-client-id": "${lease}",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "body": {
+          "content": "Build report\nReady.",
+          "idempotency_key": "wake-once"
+        }
+      },
+      "sent": {
+        "body": {
+          "content": "Build report\nReady.",
+          "idempotency_key": "wake-once"
+        },
+        "headers": {
+          "accept": "application/json",
+          "authorization": "Bearer <token>",
+          "content-type": "application/json",
+          "x-vis-client": "vis-sdk",
+          "x-vis-client-id": "<uuid-1>",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "POST",
+        "path": "/v1/sessions/<uuid-3>/council/wake"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "author_session_id": "<uuid-3>",
+            "content": "Build report\nReady.",
+            "created_at": "<timestamp-ms>",
+            "entry_id": 1,
+            "group_id": "<uuid-5>",
+            "ping": [
+              "<uuid-3>"
+            ],
+            "source": "sdk",
+            "source_ref": {
+              "scope": null,
+              "session_id": "<uuid-3>",
+              "session_state_id": "<uuid-6>"
+            },
+            "thread_id": 1,
+            "title": "Build report"
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions/${sid}/council/wake",
+        "headers": {
+          "accept": "application/json",
+          "authorization": "Bearer ${token}",
+          "content-type": "application/json",
+          "x-vis-client": "vis-sdk",
+          "x-vis-client-id": "${lease}",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "body": {
+          "content": "Changed report.",
+          "idempotency_key": "wake-once"
+        }
+      },
+      "sent": {
+        "body": {
+          "content": "Changed report.",
+          "idempotency_key": "wake-once"
+        },
+        "headers": {
+          "accept": "application/json",
+          "authorization": "Bearer <token>",
+          "content-type": "application/json",
+          "x-vis-client": "vis-sdk",
+          "x-vis-client-id": "<uuid-1>",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "POST",
+        "path": "/v1/sessions/<uuid-3>/council/wake"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "error": {
+              "message": "Idempotency key already names a different Council request",
+              "type": "idempotency-conflict"
+            }
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 409
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/${sid}/council/entries/${entry}",
+        "headers": {
+          "accept": "application/json",
+          "authorization": "Bearer ${token}",
+          "content-type": "application/json",
+          "x-vis-client": "vis-sdk",
+          "x-vis-client-id": "${lease}",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        }
+      },
+      "sent": {
+        "headers": {
+          "accept": "application/json",
+          "authorization": "Bearer <token>",
+          "content-type": "application/json",
+          "x-vis-client": "vis-sdk",
+          "x-vis-client-id": "<uuid-1>",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "GET",
+        "path": "/v1/sessions/<uuid-3>/council/entries/1"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "author_session_id": "<uuid-3>",
+            "content": "Build report\nReady.",
+            "created_at": "<timestamp-ms>",
+            "entry_id": 1,
+            "group_id": "<uuid-5>",
+            "ping": [
+              "<uuid-3>"
+            ],
+            "source": "sdk",
+            "source_ref": {
+              "scope": null,
+              "session_id": "<uuid-3>",
+              "session_state_id": "<uuid-6>"
+            },
+            "thread_id": 1,
+            "title": "Build report"
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/${sid}/council/threads",
+        "query": "limit=1",
+        "headers": {
+          "accept": "application/json",
+          "authorization": "Bearer ${token}",
+          "content-type": "application/json",
+          "x-vis-client": "vis-sdk",
+          "x-vis-client-id": "${lease}",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        }
+      },
+      "sent": {
+        "headers": {
+          "accept": "application/json",
+          "authorization": "Bearer <token>",
+          "content-type": "application/json",
+          "x-vis-client": "vis-sdk",
+          "x-vis-client-id": "<uuid-1>",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "GET",
+        "path": "/v1/sessions/<uuid-3>/council/threads",
+        "query": "limit=1"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "after": 1,
+            "entries": [
+              {
+                "author_session_id": "<uuid-3>",
+                "created_at": "<timestamp-ms>",
+                "thread_id": 1,
+                "title": "Build report"
+              }
+            ],
+            "has_more": false
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/${sid}/council/entries",
+        "query": "thread_id=${entry}",
+        "headers": {
+          "accept": "application/json",
+          "authorization": "Bearer ${token}",
+          "content-type": "application/json",
+          "x-vis-client": "vis-sdk",
+          "x-vis-client-id": "${lease}",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        }
+      },
+      "sent": {
+        "headers": {
+          "accept": "application/json",
+          "authorization": "Bearer <token>",
+          "content-type": "application/json",
+          "x-vis-client": "vis-sdk",
+          "x-vis-client-id": "<uuid-1>",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "GET",
+        "path": "/v1/sessions/<uuid-3>/council/entries",
+        "query": "thread_id=1"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "after": 1,
+            "entries": [
+              {
+                "author_session_id": "<uuid-3>",
+                "content": "Build report\nReady.",
+                "created_at": "<timestamp-ms>",
+                "entry_id": 1,
+                "group_id": "<uuid-5>",
+                "ping": [
+                  "<uuid-3>"
+                ],
+                "source": "sdk",
+                "source_ref": {
+                  "scope": null,
+                  "session_id": "<uuid-3>",
+                  "session_state_id": "<uuid-6>"
+                },
+                "thread_id": 1,
+                "title": "Build report"
+              }
+            ],
+            "has_more": false
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/${sid}/council/entries",
+        "query": "limit=bad",
+        "headers": {
+          "accept": "application/json",
+          "authorization": "Bearer ${token}",
+          "content-type": "application/json",
+          "x-vis-client": "vis-sdk",
+          "x-vis-client-id": "${lease}",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        }
+      },
+      "sent": {
+        "headers": {
+          "accept": "application/json",
+          "authorization": "Bearer <token>",
+          "content-type": "application/json",
+          "x-vis-client": "vis-sdk",
+          "x-vis-client-id": "<uuid-1>",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "GET",
+        "path": "/v1/sessions/<uuid-3>/council/entries",
+        "query": "limit=bad"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "error": {
+              "message": "Council identifiers and cursors must be integers",
+              "type": "invalid-request"
+            }
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 400
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/${sid}/council",
+        "query": "group_id=unknown",
+        "headers": {
+          "accept": "application/json",
+          "authorization": "Bearer ${token}",
+          "content-type": "application/json",
+          "x-vis-client": "vis-sdk",
+          "x-vis-client-id": "${lease}",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        }
+      },
+      "sent": {
+        "headers": {
+          "accept": "application/json",
+          "authorization": "Bearer <token>",
+          "content-type": "application/json",
+          "x-vis-client": "vis-sdk",
+          "x-vis-client-id": "<uuid-1>",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "GET",
+        "path": "/v1/sessions/<uuid-3>/council",
+        "query": "group_id=unknown"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "error": {
+              "message": "Council group is not available to this session",
+              "type": "group-not-found"
+            }
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 404
+      }
+    }
+  ]
+}

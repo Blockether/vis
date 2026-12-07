@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import fixture from '../../../../packages/vis-contract/resources/vis-contract/fixtures/attachment-reference.json';
+import fixture from '../../../../contract/fixtures/attachment-reference.json';
 import { artifactsFromIndex, attachmentIsReference, referenceShape } from '../lib/artifacts';
 import type { GatewayClient } from '../lib/gateway';
 import { OpenPathContext } from '../lib/open-path';

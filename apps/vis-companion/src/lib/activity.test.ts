@@ -17,12 +17,12 @@ import {
   ACTIVITY_TEXT_FORMATS,
   ACTIVITY_VERDICTS,
 } from './activity';
-import contract from '../../../../packages/vis-contract/resources/vis-contract/schema/activity.json';
-import cases from '../../../../packages/vis-contract/resources/vis-contract/fixtures/activity-cases.json';
-import groupingCases from '../../../../packages/vis-contract/resources/vis-contract/fixtures/activity-groups.json';
-import argumentCases from '../../../../packages/vis-contract/resources/vis-contract/fixtures/activity-arguments.json';
-import copyCases from '../../../../packages/vis-contract/resources/vis-contract/fixtures/activity-copy.json';
-import streamCases from '../../../../packages/vis-contract/resources/vis-contract/fixtures/activity-stream.json';
+import contract from '../../../../contract/schema/activity.json';
+import cases from '../../../../contract/fixtures/activity-cases.json';
+import groupingCases from '../../../../contract/fixtures/activity-groups.json';
+import argumentCases from '../../../../contract/fixtures/activity-arguments.json';
+import copyCases from '../../../../contract/fixtures/activity-copy.json';
+import streamCases from '../../../../contract/fixtures/activity-stream.json';
 import {
   activityHistoryPage,
   groupedActivityHistoryPage,
@@ -167,7 +167,7 @@ describe("one form's Activity read off the wire", () => {
     const projection = activityProjection();
     const diff = {
       kind: 'diff',
-      text: 'fixture.clj',
+      text: 'fixture.rs',
       lines: [
         { kind: 'hunk', text: '@@ -1 +1 @@' },
         { kind: 'deletion', text: '[REDACTED]', is_redacted: true },
@@ -246,7 +246,7 @@ describe("one form's Activity read off the wire", () => {
     expect(
       activityProjectionFromWire({
         ...projection,
-        rows: [{ ...row, resources: [{ type: 'file', id: 'a.clj', extra: true }] }],
+        rows: [{ ...row, resources: [{ type: 'file', id: 'a.rs', extra: true }] }],
       }),
     ).toBeNull();
   });
@@ -260,7 +260,7 @@ describe("one form's Activity read off the wire", () => {
         {
           ...row,
           summary_format: 'inline',
-          result_summary: 'wrote `a.clj`',
+          result_summary: 'wrote `a.rs`',
           result_format: 'markdown',
         },
       ],
@@ -410,8 +410,8 @@ describe('complete Activity presentation content', () => {
       [{ type: 'code', text: 1 }],
       [{ type: 'table', columns: ['Name', 'Result'], rows: [['missing result']] }],
       // BLO-172: one path per row, or the press opens the wrong file.
-      [{ type: 'table', columns: ['Name'], rows: [['a.clj'], ['b.clj']], paths: ['/w/a.clj'] }],
-      [{ type: 'table', columns: ['Name'], rows: [['a.clj']], paths: [7] }],
+      [{ type: 'table', columns: ['Name'], rows: [['a.rs'], ['b.rs']], paths: ['/w/a.rs'] }],
+      [{ type: 'table', columns: ['Name'], rows: [['a.rs']], paths: [7] }],
       [{ type: 'progress', label: 'Builds', value: 3, total: 2 }],
     ]) {
       expect(
@@ -425,7 +425,7 @@ describe('complete Activity presentation content', () => {
 
   it('keeps the path a listed row names, so the client can open that file', () => {
     const content = [
-      { type: 'table', columns: ['Name'], rows: [['a.clj'], ['util/']], paths: ['/w/a.clj', ''] },
+      { type: 'table', columns: ['Name'], rows: [['a.rs'], ['util/']], paths: ['/w/a.rs', ''] },
     ];
     const parsed = activityProjectionFromWire({
       ...page,

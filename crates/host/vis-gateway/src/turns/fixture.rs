@@ -1,0 +1,277 @@
+//! Test-only Chat adapter. It can only connect to a loopback fixture.
+use super::{Execution, Factories, Gateway, Turn};
+use serde_json::json;
+use std::{
+    cell::RefCell,
+    collections::VecDeque,
+    io,
+    net::IpAddr,
+    pin::Pin,
+    rc::{Rc, Weak},
+    task::{Context, Poll},
+};
+use vis_core::{ApiError, store::SessionFacts};
+use vis_engine::{
+    driver::{CallRequest, Invocation, Provider, ProviderFrame, ProviderStream, Tools},
+    transcript::ToolResult,
+};
+use vis_providers::{
+    canonical::{CanonicalRequest, Route, StreamEvent, StreamFailure, ToolDefinition},
+    codec::{ProviderFacts, StreamCodec, chat},
+    ports::{HttpPort, HttpResponse, LocalFuture},
+    sse::Reader,
+};
+use vis_providers_native::NativeHttp;
+
+pub(crate) struct FixtureRouting;
+impl vis_core::services::Routing for FixtureRouting {
+    fn validate_pin(
+        &self,
+        pin: vis_core::store::ModelPin,
+    ) -> vis_core::services::ApiFuture<'_, vis_core::store::ModelPin> {
+        Box::pin(async move {
+            if pin.provider == "golden" && pin.model == "golden-chat" {
+                Ok(pin)
+            } else {
+                Err(ApiError::new(
+                    400,
+                    "unknown-model",
+                    "Unknown fixture model.",
+                ))
+            }
+        })
+    }
+
+    fn default_model(&self) -> vis_core::services::ApiFuture<'_, vis_core::store::ModelPin> {
+        Box::pin(async {
+            Ok(vis_core::store::ModelPin {
+                provider: "golden".into(),
+                model: "golden-chat".into(),
+            })
+        })
+    }
+}
+
+pub(crate) fn from_env(
+    host: &str,
+    home: &std::path::Path,
+) -> io::Result<Option<Rc<dyn Factories>>> {
+    let Some(port) = std::env::var_os("VIS_TEST_PROVIDER_PORT") else {
+        return Ok(None);
+    };
+    let invalid =
+        || io::Error::other("The test provider requires a loopback gateway and a valid port.");
+    if !host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback()) {
+        return Err(invalid());
+    }
+    let port = port
+        .to_str()
+        .and_then(|p| p.parse::<u16>().ok())
+        .filter(|p| *p > 0 && *p != 7890)
+        .ok_or_else(invalid)?;
+    let fallback = Rc::new(FixtureTools::default());
+    #[cfg(target_os = "macos")]
+    let tools: Rc<dyn Tools> = if let Some(worker) = worker::Pinned::from_env(home)? {
+        Rc::new(worker)
+    } else {
+        fallback.clone()
+    };
+    #[cfg(not(target_os = "macos"))]
+    let tools: Rc<dyn Tools> = {
+        let _ = home;
+        fallback.clone()
+    };
+    Ok(Some(Rc::new(Fixture(
+        Rc::new(Chat {
+            http: NativeHttp::default(),
+            facts: ProviderFacts {
+                provider: "golden".into(),
+                base_url: format!("http://127.0.0.1:{port}/v1"),
+                ..Default::default()
+            },
+        }),
+        tools,
+        fallback,
+    ))))
+}
+struct Fixture(Rc<Chat>, Rc<dyn Tools>, Rc<FixtureTools>);
+impl Factories for Fixture {
+    fn attach(&self, gateway: &Rc<Gateway>) {
+        self.2.gateway.replace(Rc::downgrade(gateway));
+    }
+
+    fn build<'a>(
+        &'a self,
+        _: &'a SessionFacts,
+        _: &'a Turn,
+        _: vis_model::cache_warmer::CacheWarmer,
+    ) -> vis_core::services::ApiFuture<'a, Execution> {
+        Box::pin(async move {
+            let route = Route {
+                provider: "golden".into(),
+                model: "golden-chat".into(),
+            };
+            Ok(Execution {
+                provider: self.0.clone(),
+                tools: self.1.clone(),
+                route: Some(route.clone()),
+                source_key: "code".into(),
+                language: Some("python".into()),
+                runtime_prompt: None,
+                request: CanonicalRequest {
+                    model: route.model,
+                    tools: vec![ToolDefinition {
+                        name: "py3".into(),
+                        description: None,
+                        schema: json!({"type":"object","properties":{"code":{"type":"string"}},"required":["code"]}),
+                    }],
+                    ..Default::default()
+                },
+            })
+        })
+    }
+}
+#[derive(Default)]
+struct FixtureTools {
+    gateway: RefCell<Weak<Gateway>>,
+}
+impl Tools for FixtureTools {
+    fn run(&self, call: Invocation) -> LocalFuture<'_, ToolResult> {
+        Box::pin(async move {
+            let gateway = self.gateway.borrow().upgrade();
+            // Interpret only fixture data. Never run source code here.
+            if let Some(script) = call.source.strip_prefix("fixture council ")
+                && let Some(gw) = gateway
+                && let Ok(request) = serde_json::from_str::<serde_json::Value>(script)
+            {
+                let result = vis_core::agents::host_call(
+                    &gw,
+                    &call.run.session_id,
+                    &call.run.turn_id,
+                    request["call"].as_str().unwrap_or_default(),
+                    request["args"].clone(),
+                )
+                .await;
+                return match result {
+                    Ok(value) => ToolResult {
+                        stdout: Some(value.to_string()),
+                        ..Default::default()
+                    },
+                    Err(error) => ToolResult {
+                        error: Some(format!("{error:?}")),
+                        ..Default::default()
+                    },
+                };
+            }
+            if call.source.trim() == "print(6 * 7)" {
+                ToolResult {
+                    stdout: Some("42\n".into()),
+                    ..Default::default()
+                }
+            } else {
+                ToolResult {
+                    error: Some("The fixture cannot run this source.".into()),
+                    ..Default::default()
+                }
+            }
+        })
+    }
+}
+struct Chat {
+    http: NativeHttp,
+    facts: ProviderFacts,
+}
+impl Provider for Chat {
+    fn request(
+        &self,
+        call: CallRequest,
+    ) -> LocalFuture<'_, Result<Pin<Box<dyn ProviderStream>>, StreamFailure>> {
+        Box::pin(async move {
+            let request = chat::build_request(&call.request, &self.facts);
+            let response = self
+                .http
+                .send(request)
+                .await
+                .map_err(|_| failure("The test provider is unavailable."))?;
+            if response.status != 200 {
+                return Err(failure("The test provider did not return 200."));
+            }
+            let mut codec = chat::Stream::new(&call.request, &self.facts);
+            codec.set_http_facts(response.status, &response.headers);
+            Ok(Box::pin(Frames {
+                response,
+                codec,
+                reader: Reader::default(),
+                pending: VecDeque::new(),
+                ended: false,
+            }) as Pin<Box<dyn ProviderStream>>)
+        })
+    }
+}
+fn failure(message: &str) -> StreamFailure {
+    StreamFailure {
+        code: None,
+        message: message.into(),
+        status: None,
+        reached_output: false,
+    }
+}
+struct Frames {
+    response: HttpResponse,
+    codec: chat::Stream,
+    reader: Reader,
+    pending: VecDeque<ProviderFrame>,
+    ended: bool,
+}
+impl Drop for Frames {
+    fn drop(&mut self) {
+        self.response.abort.abort();
+    }
+}
+impl ProviderStream for Frames {
+    fn poll_frame(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<ProviderFrame>> {
+        let this = self.get_mut();
+        loop {
+            if let Some(frame) = this.pending.pop_front() {
+                return Poll::Ready(Some(frame));
+            }
+            if this.ended {
+                return Poll::Ready(None);
+            }
+            match this.response.chunks.as_mut().poll_chunk(cx) {
+                Poll::Pending => return Poll::Pending,
+                Poll::Ready(Some(Ok(bytes))) => {
+                    let mut events = Vec::new();
+                    let result = this
+                        .reader
+                        .feed(&bytes, |event| events.extend(this.codec.feed(event)));
+                    let failed = events
+                        .iter()
+                        .any(|e| matches!(e, StreamEvent::Error { .. }));
+                    this.pending
+                        .extend(events.into_iter().map(ProviderFrame::Event));
+                    if result.is_err() {
+                        this.pending.push_back(ProviderFrame::Failure(failure(
+                            "Invalid test provider stream.",
+                        )));
+                        this.ended = true;
+                    } else if failed {
+                        this.ended = true;
+                    } else if this.reader.saw_done() {
+                        this.pending
+                            .push_back(ProviderFrame::Reply(Box::new(this.codec.response())));
+                        this.ended = true;
+                    }
+                }
+                Poll::Ready(_) => {
+                    this.pending
+                        .extend(this.codec.eof().into_iter().map(ProviderFrame::Event));
+                    this.ended = true;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod worker;

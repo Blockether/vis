@@ -1,0 +1,77 @@
+{
+  "headers": {
+    "x-vis-min-gateway-protocol": "22",
+    "x-vis-protocol": "23"
+  },
+  "steps": [
+    {
+      "kind": "setup",
+      "status": 200,
+      "request": {
+        "method": "POST",
+        "path": "/v1/clients",
+        "body": {
+          "name": "a",
+          "kind": "test"
+        },
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "authenticate": true,
+      "bind": {
+        "${a}": "/body/json/client_id"
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 201,
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions",
+        "body": {
+          "root": "${workspace}",
+          "title": "View log"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "${a}"
+        }
+      },
+      "bind": {
+        "d536af21-a8e8-4439-88fb-674b0dae223b": "/body/json/id"
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 200,
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions/d536af21-a8e8-4439-88fb-674b0dae223b/views/live",
+        "body": {
+          "title": "Example",
+          "nodes": [
+            {
+              "id": "go",
+              "type": "button",
+              "label": "Go"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "${a}"
+        }
+      },
+      "bind": {
+        "a67ac8af-0d9d-4aad-87e7-3b0c13be2320": "/body/json/view_id"
+      }
+    },
+    {
+      "kind": "exchange",
+      "route": "GET /v1/sessions/:sid/views/live/:view-id/log",
+      "index": 1,
+      "client": "${a}"
+    }
+  ]
+}

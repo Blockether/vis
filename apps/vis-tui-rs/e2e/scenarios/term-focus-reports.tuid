@@ -1,6 +1,0 @@
-# Neither client requests these. The reference inserts I and O when they arrive.
-wait-text "Scratch pad" 120000
-wait-idle 700
-send-hex 1b 5b 49 1b 5b 4f
-wait-idle 500
-snap unsolicited-focus

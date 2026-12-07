@@ -15,8 +15,8 @@ import {
   type LiveView,
 } from './live-view';
 import { VIEW_CLOSE_EVENT, VIEW_PATCH_EVENT } from './view';
-import logRules from '../../../../packages/vis-contract/resources/vis-contract/fixtures/app-log.json';
-import pictures from '../../../../packages/vis-contract/resources/vis-contract/fixtures/app-pictures.json';
+import logRules from '../../../../contract/fixtures/app-log.json';
+import pictures from '../../../../contract/fixtures/app-pictures.json';
 
 const PATCH = '--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-old\n+new';
 

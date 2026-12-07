@@ -1,0 +1,518 @@
+//! The public OpenRouter catalog has no credentials and can survive a restart.
+use super::*;
+use crate::credentials::{read, write_at};
+use std::{
+    cell::Cell,
+    fs,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::UNIX_EPOCH,
+};
+use tokio::sync::Mutex;
+use vis_providers::{codec::ProviderFacts, presets::CatalogSource};
+
+pub(super) fn stock(def: &Definition) -> bool {
+    def.id == "openrouter"
+        && def
+            .base_url
+            .as_deref()
+            .is_none_or(|url| url.trim_end_matches('/') == def.preset_or_custom().base_url)
+}
+
+pub(super) struct Cache {
+    path: PathBuf,
+    ready: Cell<bool>,
+    next_ms: Cell<u64>,
+    refresh: Arc<Mutex<()>>,
+}
+
+impl Cache {
+    pub(super) fn new(home: &Path) -> Self {
+        Self {
+            path: home.join("cache/openrouter/models.json"),
+            ready: Cell::new(false),
+            next_ms: Cell::new(0),
+            refresh: Arc::default(),
+        }
+    }
+
+    fn load(&self, now: i64) -> Option<(Vec<Model>, u64)> {
+        let meta = fs::symlink_metadata(&self.path).ok()?;
+        if !meta.is_file() {
+            return None;
+        }
+        let time = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+        let age = now
+            .saturating_sub(i64::try_from(time.as_millis()).ok()?)
+            .max(0) as u64;
+        let body: Value = serde_json::from_slice(&read(&self.path).ok()??).ok()?;
+        let rows: Vec<_> = body
+            .as_object()?
+            .iter()
+            .filter_map(|(id, row)| {
+                if id.trim().is_empty() || !row.is_object() {
+                    return None;
+                }
+                let strings = |key| {
+                    row[key]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                };
+                let pricing = row.get("pricing").filter(|p| {
+                    ["input", "output"]
+                        .iter()
+                        .all(|k| p[*k].as_f64().is_some_and(|n| n >= 0.0 && n.is_finite()))
+                });
+                Some(Model {
+                    name: id.clone(),
+                    label: row["label"].as_str().map(str::to_owned),
+                    context: row["context"].as_u64().filter(|n| *n > 0),
+                    output_limit: row["output_limit"].as_u64().filter(|n| *n > 0),
+                    tool_call: row["is_tool_call"].as_bool(),
+                    reasoning: row["is_reasoning"].as_bool(),
+                    input_modalities: strings("input_modalities"),
+                    output_modalities: strings("output_modalities"),
+                    pricing: pricing.cloned(),
+                    pricing_source: pricing.map(|_| "provider"),
+                    ..Model::default()
+                })
+            })
+            .collect();
+        (!rows.is_empty()).then_some((rows, catalog::OPENROUTER_FRESH_MS.saturating_sub(age)))
+    }
+
+    fn save(&self, models: &[Model]) {
+        let rows: BTreeMap<_, _> = models
+            .iter()
+            .map(|m| {
+                let mut row = serde_json::Map::new();
+                // Do not write null values for these keys. Readers expect a value or no key.
+                for (key, value) in [
+                    ("context", json!(m.context)),
+                    ("output_limit", json!(m.output_limit)),
+                    ("is_tool_call", json!(m.tool_call)),
+                    ("is_reasoning", json!(m.reasoning)),
+                    ("label", json!(m.label)),
+                    ("pricing", json!(m.pricing)),
+                    ("input_modalities", json!(m.input_modalities)),
+                    ("output_modalities", json!(m.output_modalities)),
+                ] {
+                    if !value.is_null() {
+                        row.insert(key.into(), value);
+                    }
+                }
+                (&m.name, row)
+            })
+            .collect();
+        if let Ok(bytes) = serde_json::to_vec(&rows)
+            && bytes.len() <= 1 << 20
+        {
+            let _ = write_at(&self.path, &bytes);
+        }
+    }
+}
+
+impl Routes {
+    pub(super) fn load_openrouter(&self) {
+        let cache = &self.openrouter;
+        cache.ready.set(false);
+        cache.next_ms.set(0);
+        if self.lookup("openrouter").as_ref().is_some_and(stock)
+            && let Some((rows, fresh_ms)) = cache.load(self.time.wall_ms())
+        {
+            self.driver.live_models("openrouter", rows);
+            cache.ready.set(true);
+            cache
+                .next_ms
+                .set(self.time.monotonic_ms().saturating_add(fresh_ms));
+        }
+    }
+
+    pub(super) async fn openrouter_models(&self) {
+        let cache = &self.openrouter;
+        if self.time.monotonic_ms() < cache.next_ms.get() {
+            return;
+        }
+        if cache.ready.get() {
+            if let Ok(guard) = cache.refresh.clone().try_lock_owned()
+                && let Some(routes) = self.weak.upgrade()
+            {
+                tokio::task::spawn_local(async move {
+                    routes.refresh_openrouter().await;
+                    drop(guard);
+                });
+            }
+        } else {
+            let _guard = cache.refresh.lock().await;
+            self.refresh_openrouter().await;
+        }
+    }
+
+    async fn refresh_openrouter(&self) {
+        let cache = &self.openrouter;
+        let now = self.time.monotonic_ms();
+        if now < cache.next_ms.get() || !self.lookup("openrouter").as_ref().is_some_and(stock) {
+            return;
+        }
+        let Some(preset) = preset("openrouter") else {
+            return;
+        };
+        let facts = ProviderFacts {
+            base_url: preset.base_url.into(),
+            ..ProviderFacts::default()
+        };
+        let Some(request) = catalog::model_request(*preset, &facts, None) else {
+            return;
+        };
+        let refreshed = self
+            .exchange(request, 15_000)
+            .await
+            .ok()
+            .and_then(|(code, body)| {
+                catalog::parse_models(CatalogSource::OpenRouter, code, &body).ok()
+            })
+            .filter(|models| !models.is_empty());
+        if !self.lookup("openrouter").as_ref().is_some_and(stock) {
+            return;
+        }
+        let keep_ms = if let Some(models) = refreshed {
+            cache.save(&models);
+            self.driver.live_models("openrouter", models);
+            cache.ready.set(true);
+            catalog::OPENROUTER_FRESH_MS
+        } else {
+            catalog::LIVE_FRESH_MS
+        };
+        cache
+            .next_ms
+            .set(self.time.monotonic_ms().saturating_add(keep_ms));
+    }
+
+    pub(super) async fn openrouter_status(&self, def: &Definition) -> Value {
+        let status = async {
+            let resolved = self.credentials.resolve(&def.id, None).await.ok()?;
+            resolved.credential.as_ref()?;
+            let facts = def.facts(def.preset_or_custom().style, &resolved);
+            let (request, _) = limits::usage_request(&facts, None, None)?;
+            match self.exchange(request, 4000).await {
+                Ok((401 | 403, _)) => {
+                    Some(json!({"auth_state":"rejected","is_authenticated":false}))
+                }
+                Ok((200..=299, body)) if body["data"].is_object() => {
+                    Some(json!({"auth_state":"verified","is_authenticated":true}))
+                }
+                _ => Some(json!({"auth_state":"degraded","is_authenticated":true})),
+            }
+        }
+        .await
+        .unwrap_or_else(unknown_status);
+        self.cache_status(def, status)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{NativeOptions, native_providers_with_http};
+    use std::{
+        collections::VecDeque,
+        pin::Pin,
+        task::{Context, Poll},
+    };
+    use vis_providers::{
+        ports::{Abort, ByteStream, HttpResponse, LocalFuture, Method, PortError},
+        presets::PRESETS,
+    };
+    use vis_testkit::assert_schema;
+
+    struct Body(Option<Vec<u8>>);
+    impl ByteStream for Body {
+        fn poll_chunk(
+            mut self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+        ) -> Poll<Option<Result<Vec<u8>, PortError>>> {
+            Poll::Ready(self.0.take().map(Ok))
+        }
+    }
+    impl Abort for Body {
+        fn abort(&self) {}
+    }
+
+    struct Script(RefCell<VecDeque<(&'static str, u16, Value)>>);
+    impl Script {
+        fn new(replies: impl IntoIterator<Item = (&'static str, u16, Value)>) -> Rc<Self> {
+            Rc::new(Self(RefCell::new(replies.into_iter().collect())))
+        }
+    }
+    impl HttpPort for Script {
+        fn send(&self, req: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
+            let (path, status, body) = self.0.borrow_mut().pop_front().expect("unexpected request");
+            assert_eq!(req.url, format!("https://openrouter.ai/api/v1/{path}"));
+            assert_eq!(req.method, Method::Get);
+            if path == "models" {
+                assert!(!req.headers.contains_key("authorization"));
+            } else {
+                assert_eq!(req.headers["authorization"], "Bearer fixture-key");
+            }
+            Box::pin(async move {
+                // Let other readers run while this request is in flight.
+                tokio::task::yield_now().await;
+                Ok(HttpResponse {
+                    status,
+                    headers: Default::default(),
+                    chunks: Box::pin(Body(Some(body.to_string().into_bytes()))),
+                    abort: Box::new(Body(None)),
+                })
+            })
+        }
+    }
+
+    fn config() -> ProviderConfig {
+        ProviderConfig {
+            providers: vec![ConfiguredProvider {
+                id: "openrouter".into(),
+                api_key: Some("fixture-key".into()),
+                ..ConfiguredProvider::default()
+            }],
+            suppressed: PRESETS
+                .iter()
+                .filter(|p| p.id != "openrouter")
+                .map(|p| p.id.into())
+                .collect(),
+            ..ProviderConfig::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn catalog_refresh_is_public_and_auth_checks_the_key() {
+        let home = tempfile::tempdir().unwrap();
+        let script = Rc::new(Script(RefCell::new(VecDeque::from([
+            (
+                "models",
+                200,
+                json!({"data":[{
+                    "id":"vendor/custom", "context_length":6144,
+                    "top_provider":{"context_length":4096,"max_completion_tokens":4096},
+                    "supported_parameters":["tools","reasoning"],
+                    "pricing":{"prompt":"0.000002","completion":"0.000004"}
+                }]}),
+            ),
+            ("key", 401, Value::Null),
+        ]))));
+        let host = native_providers_with_http(
+            config(),
+            NativeOptions::new(home.path().into()),
+            script.clone(),
+        );
+        for _ in 0..2 {
+            let models = host
+                .routes
+                .provider(
+                    ProviderOp::Models,
+                    Some("openrouter".into()),
+                    None,
+                    json!({"show_all":true}),
+                )
+                .await
+                .unwrap();
+            assert_schema("gateway", "provider_models", &models);
+            assert!(
+                models["models"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!("vendor/custom"))
+            );
+        }
+        let status = host
+            .routes
+            .provider(
+                ProviderOp::Status,
+                Some("openrouter".into()),
+                None,
+                Value::Null,
+            )
+            .await
+            .unwrap();
+        assert_eq!(status["status"]["auth_state"], "rejected");
+        assert!(script.0.borrow().is_empty());
+        // A new driver hydrates from the same disk catalog without a network request.
+        let host =
+            native_providers_with_http(config(), NativeOptions::new(home.path().into()), script);
+        let model = host
+            .driver
+            .fleet()
+            .remove(0)
+            .models
+            .into_iter()
+            .find(|row| row.name == "vendor/custom")
+            .unwrap();
+        assert_eq!(model.context, Some(4096));
+        assert_eq!(model.output_limit, Some(4096));
+        assert_eq!(model.tool_call, Some(true));
+        assert_eq!(model.reasoning, Some(true));
+        assert_eq!(model.pricing.unwrap()["input"], 2.0);
+    }
+
+    #[tokio::test]
+    async fn concurrent_limits_reads_share_one_refused_usage_call() {
+        let home = tempfile::tempdir().unwrap();
+        let script = Script::new([("key", 429, Value::Null)]);
+        let host = native_providers_with_http(
+            config(),
+            NativeOptions::new(home.path().into()),
+            script.clone(),
+        );
+        let read = || {
+            host.routes.provider(
+                ProviderOp::Limits,
+                Some("openrouter".into()),
+                None,
+                Value::Null,
+            )
+        };
+        // The script panics on a second usage request.
+        let (a, b, c) = tokio::join!(read(), read(), read());
+        let later = read().await.unwrap();
+        for report in [a.unwrap(), b.unwrap(), c.unwrap(), later] {
+            assert_schema("gateway", "provider_limits", &report);
+            assert_eq!(report["report"]["status"], "error");
+            assert_eq!(report["report"]["error"]["data"]["status"], 429);
+        }
+        assert!(script.0.borrow().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_flush_during_a_usage_check_drops_its_answer() {
+        let home = tempfile::tempdir().unwrap();
+        let used = |n: u32| json!({"data":{"limit":10,"usage":n}});
+        let script = Script::new([("key", 200, used(1)), ("key", 200, used(2))]);
+        let (_, routes) = crate::host::native_routes(
+            config(),
+            NativeOptions::new(home.path().into()),
+            script.clone(),
+        );
+        let read = || {
+            routes.provider(
+                ProviderOp::Limits,
+                Some("openrouter".into()),
+                None,
+                Value::Null,
+            )
+        };
+        let spent = |report: Value| report["report"]["dynamic"]["limits"][0]["used"].clone();
+        // The flush lands while the first usage request is in flight.
+        let (during, ()) = tokio::join!(read(), async { routes.forget_usage("openrouter") });
+        assert_eq!(spent(during.unwrap()), 1.0);
+        // The answer from before the flush is not kept: the next read asks again.
+        assert_eq!(spent(read().await.unwrap()), 2.0);
+        assert!(script.0.borrow().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_refused_usage_check_serves_the_last_good_report_without_asking_again() {
+        let home = tempfile::tempdir().unwrap();
+        let good = json!({"data":{"limit":10,"usage":1}});
+        let script = Script::new([("key", 200, good), ("key", 429, Value::Null)]);
+        let (_, routes) = crate::host::native_routes(
+            config(),
+            NativeOptions::new(home.path().into()),
+            script.clone(),
+        );
+        let read = || {
+            routes.provider(
+                ProviderOp::Limits,
+                Some("openrouter".into()),
+                None,
+                Value::Null,
+            )
+        };
+        assert_eq!(read().await.unwrap()["report"]["status"], "ok");
+        routes
+            .reports
+            .borrow_mut()
+            .get_mut("openrouter")
+            .unwrap()
+            .expires_at_ms = 0;
+        // The script panics on a third usage request.
+        for _ in 0..2 {
+            let report = read().await.unwrap();
+            assert_schema("gateway", "provider_limits", &report);
+            assert_eq!(report["report"]["status"], "ok");
+            assert_eq!(report["report"]["dynamic"]["limits"][0]["used"], 1.0);
+            assert_eq!(
+                report["report"]["dynamic"]["note"],
+                "Showing the last known usage; the provider's usage endpoint returned HTTP 429, so Vis is backing off."
+            );
+        }
+        assert!(script.0.borrow().is_empty());
+    }
+
+    #[tokio::test]
+    async fn stale_stored_catalog_survives_a_failed_background_fetch() {
+        let home = tempfile::tempdir().unwrap();
+        let cache = Cache::new(home.path());
+        write_at(
+            &cache.path,
+            br#"{"test/previous":{"context":1010,"output_limit":110,"is_tool_call":false}}"#,
+        )
+        .unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&cache.path)
+            .unwrap()
+            .set_modified(UNIX_EPOCH)
+            .unwrap();
+        let failed = Rc::new(Script(RefCell::new(VecDeque::from([(
+            "models",
+            503,
+            Value::Null,
+        )]))));
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let host = native_providers_with_http(
+                    config(),
+                    NativeOptions::new(home.path().into()),
+                    failed.clone(),
+                );
+                for _ in 0..3 {
+                    let models = host
+                        .routes
+                        .provider(
+                            ProviderOp::Models,
+                            Some("openrouter".into()),
+                            None,
+                            json!({"show_all":true}),
+                        )
+                        .await
+                        .unwrap();
+                    assert!(
+                        models["models"]
+                            .as_array()
+                            .unwrap()
+                            .contains(&json!("test/previous"))
+                    );
+                    tokio::task::yield_now().await;
+                }
+                assert!(failed.0.borrow().is_empty());
+                assert_eq!(cache.load(100).unwrap().0[0].tool_call, Some(false));
+            })
+            .await;
+        let mut override_config = config();
+        override_config.providers[0].base_url = Some("http://127.0.0.1:1/v1".into());
+        let host = native_providers_with_http(
+            override_config,
+            NativeOptions::new(home.path().into()),
+            failed,
+        );
+        assert!(
+            !host.driver.fleet()[0]
+                .models
+                .iter()
+                .any(|m| m.name == "test/previous")
+        );
+    }
+}

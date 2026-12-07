@@ -1,12 +1,11 @@
 // @vitest-environment jsdom
-import { attached } from '../lib/attach-test-fixture';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
 import { renderSessionScreen, subscriptionHub } from './session-screen-harness';
 import { DIFF_MEDIA } from '../lib/artifacts';
-import diffFixture from '../../../../packages/vis-contract/resources/vis-contract/fixtures/diff.json';
+import diffFixture from '../../../../contract/fixtures/diff.json';
 
 const ATTACHMENT_ID = '8e3a587d-232c-497d-a290-7d16cfcf0e02';
 const DIFF_ID = '7f477ec2-2c01-49bc-88eb-d0d7186179cf';
@@ -175,8 +174,9 @@ it('keeps a late view record after an older transcript read settles', async () =
   const transcript = vi.fn(() => pending);
   const filedViewTrace = vi.fn(async () => recorded);
   renderSessionScreen({client: {
-    cachedTranscript: () => [before], transcriptIfMoved: transcript, filedViewTrace,
+    cachedTranscript: () => [before], transcript, filedViewTrace,
   }, subscriptions});
+  await act(async () => subscriptions.emit({type: 'event.elided', event_type: 'replay', reason: 'replay_unavailable'}));
   await waitFor(() => expect(transcript).toHaveBeenCalled());
   await act(async () => subscriptions.emit({type: 'view.close', kind: 'live',
     view_id: 'late-view', record_turn_id: row.turn_id, seq: 7}));
@@ -203,12 +203,13 @@ function mountFiledViewTrace(isPending = false) {
   return { subscriptions, liveViews, filedViewTrace, close, finish: () => finish(recorded) };
 }
 
-it('reads a filed record from a missed close below the attach sequence', async () => {
+it('reads a filed record replayed below the view snapshot cursor', async () => {
   const { subscriptions, liveViews, filedViewTrace, close } = mountFiledViewTrace();
-  await act(async () => subscriptions.emit(attached('s1', { seq: 9 })));
-  expect(liveViews).toHaveBeenCalledOnce();
-  await act(async () => subscriptions.emit(attached('s1', { seq: 11, reset: false, missed: [close] })));
-  expect(liveViews).toHaveBeenCalledOnce();
+  await act(async () => subscriptions.emit({
+    type: 'subscription.ready', session_id: 's1', cursor: 9, tasks_seq: 12,
+  }));
+  expect(liveViews.mock.calls.length).toBeGreaterThan(1);
+  await act(async () => subscriptions.emit(close));
   expect(filedViewTrace).toHaveBeenCalledOnce();
   expect(screen.getByRole('button', { name: 'Open run Late Scan' })).toBeVisible();
 });
@@ -240,7 +241,7 @@ it('retries a replayed close after the trace and fallback fail', async () => {
   await act(async () => subscriptions.emit(close));
   expect(openingTranscript).toHaveBeenCalledOnce();
   expect(filedViewTrace).toHaveBeenCalledOnce();
-  await act(async () => subscriptions.emit(attached('s1', { seq: 9 })));
+  await act(async () => subscriptions.emit({type: 'subscription.ready', session_id: 's1', cursor: 9, tasks_seq: 10}));
   await act(async () => subscriptions.emit(close));
   expect(filedViewTrace).toHaveBeenCalledTimes(2);
   expect(screen.getByRole('button', { name: 'Open run Late Scan' })).toBeVisible();
@@ -251,7 +252,8 @@ it('reads a different record when a rewound gateway reuses a close sequence', as
   await act(async () => subscriptions.emit(close));
   expect(filedViewTrace).toHaveBeenCalledOnce();
   await act(async () => {
-    subscriptions.emit(attached('s1', { seq: 9 }));
+    subscriptions.emit({type: 'event.elided', session_id: 's1', event_type: 'replay', cursor: 9, reason: 'replay_unavailable'});
+    subscriptions.emit({type: 'subscription.ready', session_id: 's1', cursor: 9, tasks_seq: 10});
   });
   await act(async () => subscriptions.emit({...close, view_id: 'another-view'}));
   expect(filedViewTrace).toHaveBeenCalledTimes(2);
@@ -267,12 +269,12 @@ it('does not share a read between different views with the same turn and sequenc
   await act(async () => finish());
 });
 
-it('starts a new read for the same close key after a reset', async () => {
+it('starts a new read for the same close key after a cursor rewind', async () => {
   const { subscriptions, filedViewTrace, close, finish } = mountFiledViewTrace(true);
   await act(async () => subscriptions.emit(close));
   const firstSignal = filedViewTrace.mock.calls[0][2];
   await act(async () => {
-    subscriptions.emit(attached('s1', { seq: 9 }));
+    subscriptions.emit({ type: 'event.elided', session_id: 's1', event_type: 'replay', cursor: 9 });
     subscriptions.emit(close);
   });
   expect(firstSignal.aborted).toBe(true);
@@ -297,7 +299,7 @@ it('recovers a failed record read on a resume after the delivered close', async 
   expect(openingTranscript).toHaveBeenCalledOnce();
   expect(filedViewTrace).toHaveBeenCalledOnce();
   // The SSE transport has acknowledged frame 10. Normal resume is exclusive, so it will not send frame 10 again.
-  await act(async () => subscriptions.emit(attached('s1', { seq: 10, reset: false })));
+  await act(async () => subscriptions.emit({type: 'subscription.ready', session_id: 's1', cursor: 10, tasks_seq: 10}));
   expect(filedViewTrace).toHaveBeenCalledTimes(2);
   expect(screen.getByRole('button', { name: 'Open run Late Scan' })).toBeVisible();
 });
@@ -310,7 +312,7 @@ it('does not restart the retries of a close whose reads all failed when the clos
   const close = {type: 'view.close', kind: 'live', session_id: 's1', seq: 10, view_id: 'late-view', record_turn_id: row.turn_id};
   await act(async () => subscriptions.emit(close));
   for (let ready = 0; ready < 6; ready++) {
-    await act(async () => subscriptions.emit(attached('s1', { seq: 10, reset: false })));
+    await act(async () => subscriptions.emit({type: 'subscription.ready', session_id: 's1', cursor: 10, tasks_seq: 10}));
   }
   expect(filedViewTrace).toHaveBeenCalledTimes(5);
   await act(async () => subscriptions.emit(close));

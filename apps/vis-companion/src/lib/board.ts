@@ -1,4 +1,4 @@
-import viewSchema from '../../../../packages/vis-contract/resources/vis-contract/schema/view.json';
+import viewSchema from '../../../../contract/schema/view.json';
 import type { LiveTone } from './live-view';
 
 const defs = viewSchema.$defs;

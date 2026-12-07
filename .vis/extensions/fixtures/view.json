@@ -113,7 +113,7 @@
           "tone": "ok",
           "parent": "lint",
           "cells": [
-            "clj-kondo",
+            "clippy",
             "success",
             "44s"
           ]

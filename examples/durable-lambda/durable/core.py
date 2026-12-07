@@ -68,7 +68,7 @@ class Lease:
 
 # Caches and logs are not state. The next worker builds them again.
 # Vis extracts `.vis/native` and `.vis/python/vis-guest` from its binary at each start.
-UNSAVED = (".vis/logs", ".vis/models", ".vis/cache", ".vis/native", ".vis/python/vis-guest", ".m2", ".gitlibs", ".cache", ".clojure/.cpcache")
+UNSAVED = (".vis/logs", ".vis/models", ".vis/cache", ".vis/native", ".vis/python/vis-guest", ".cache")
 # The journal files of SQLite and the lock files. A checkpoint has a consistent copy
 # of each database, so these files stay out.
 JOURNALS = ("-wal", "-shm", "-journal", ".lock")

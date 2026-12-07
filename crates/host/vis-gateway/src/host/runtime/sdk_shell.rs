@@ -1,0 +1,550 @@
+//! Keep a confined process registry for each named lease and session.
+
+use super::Installed;
+use serde_json::{Value, json};
+use vis_core::{
+    ApiError, Request,
+    services::{ApiFuture, BashCall, BashHost, ExtensionShell, WorkCall},
+};
+
+fn denied(message: &'static str) -> ApiError {
+    ApiError::new(403, "permission-denied", message).public(message)
+}
+
+fn unavailable() -> ApiError {
+    ApiError::new(503, "bash-unavailable", "The Bash jail is unavailable.")
+}
+
+fn idle(call: BashCall) -> Result<Value, ApiError> {
+    match call {
+        BashCall::List => Ok(json!({"bash":[]})),
+        BashCall::Start(_) => Err(unavailable()),
+        _ => {
+            let message = "No such Bash process for this caller.";
+            Err(ApiError::new(404, "bash-not-found", message).public(message))
+        }
+    }
+}
+
+impl BashHost for Installed {
+    fn work<'a>(&'a self, session: String, call: WorkCall) -> ApiFuture<'a, Value> {
+        Box::pin(async move { self.shells.work(&session, call).await })
+    }
+
+    fn bash<'a>(
+        &'a self,
+        request: &'a Request,
+        session: String,
+        call: BashCall,
+    ) -> ApiFuture<'a, Value> {
+        Box::pin(async move {
+            let gateway = self
+                .gateway
+                .borrow()
+                .upgrade()
+                .filter(|gateway| gateway.has_named_lease(request))
+                .ok_or_else(|| denied("A live named SDK client lease is required"))?;
+            native::dispatch(self, &gateway, request, session, call).await
+        })
+    }
+
+    fn extension_bash<'a>(
+        &'a self,
+        session: String,
+        caller: ExtensionShell,
+        call: BashCall,
+    ) -> ApiFuture<'a, Value> {
+        Box::pin(async move {
+            let gateway = self.gateway.borrow().upgrade().ok_or_else(unavailable)?;
+            native::extension(self, &gateway, session, caller, call).await
+        })
+    }
+}
+
+mod native {
+    use super::*;
+    use crate::host::{
+        files,
+        runtime::{ShellEnv, ToolClock, turn_scratch},
+    };
+    use crate::server::NativeRandom;
+    use std::{
+        cell::RefCell,
+        collections::BTreeMap,
+        path::{Path, PathBuf},
+        rc::Rc,
+        sync::{Arc, PoisonError, RwLock},
+        time::Instant,
+    };
+    use vis_core::Gateway;
+    #[cfg(unix)]
+    use vis_jail_native::Jail;
+    use vis_jail_native::files::{Authority, Identity};
+    #[cfg(unix)]
+    use vis_policy::Egress;
+    use vis_policy::{Access, Policy};
+    use vis_tools::{
+        Random,
+        native::{ProcessLog, open_process_log},
+    };
+    use vis_tools_native::{JailedShell, ShellActor, ToolPorts};
+
+    fn safe_name(raw: &str) -> String {
+        let mut name: String = raw
+            .chars()
+            .take(100)
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        if name.is_empty() || matches!(name.as_str(), "." | "..") {
+            name = "_".into();
+        }
+        if name != raw {
+            use std::fmt::Write;
+            let hash =
+                ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, raw.as_bytes());
+            name.push('-');
+            for b in hash.as_ref().iter().take(4) {
+                let _ = write!(name, "{b:02x}");
+            }
+        }
+        name
+    }
+
+    fn log_files(home: PathBuf) -> Box<ProcessLog> {
+        Box::new(move |caller, alias, started_at| {
+            let date = crate::client::utc_date(started_at);
+            let session = safe_name(&caller.session);
+            let alias = safe_name(alias);
+            let parent = ["logs", date.as_str(), "shell", session.as_str()];
+            let first = open_process_log(&home, &parent, &format!("{alias}.log"));
+            if !first
+                .as_ref()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::AlreadyExists)
+            {
+                return first;
+            }
+            // A lease can reuse an alias, but cannot take the old generation's bytes.
+            let suffix = NativeRandom
+                .uuid()
+                .ok_or_else(|| std::io::Error::other("Cannot generate a log id"))?;
+            open_process_log(&home, &parent, &format!("{alias}-{suffix}.log"))
+        })
+    }
+
+    type Key = (String, String);
+    #[derive(Default)]
+    pub(crate) struct Shells(RefCell<BTreeMap<Key, Rc<Entry>>>);
+
+    struct Entry {
+        actor: ShellActor,
+        workspace: PathBuf,
+        authority: Arc<LivePolicy>,
+        scratch: PathBuf,
+    }
+
+    /// The session policy plus the paths that an extension declares for its own shell.
+    struct Granted {
+        inner: Source,
+        read: Vec<PathBuf>,
+        read_write: Vec<PathBuf>,
+    }
+    impl Authority for Granted {
+        fn policy(&self) -> Policy {
+            let mut policy = self.inner.policy();
+            policy.read_only.extend(self.read.iter().cloned());
+            policy.read_write.extend(self.read_write.iter().cloned());
+            policy
+        }
+        fn held(&self, path: &Path, identity: Option<Identity>) -> bool {
+            self.inner.held(path, identity)
+        }
+        fn gate(&self, access: Access, path: &Path) -> Result<(), String> {
+            let granted = |roots: &[PathBuf]| roots.iter().any(|root| path.starts_with(root));
+            if granted(&self.read_write) || access == Access::Read && granted(&self.read) {
+                Ok(())
+            } else {
+                self.inner.gate(access, path)
+            }
+        }
+    }
+
+    type Source = Arc<dyn Authority + Send + Sync>;
+    struct LivePolicy(RwLock<Source>);
+    impl Authority for LivePolicy {
+        fn policy(&self) -> Policy {
+            self.0
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .policy()
+        }
+        fn held(&self, path: &Path, identity: Option<Identity>) -> bool {
+            self.0
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .held(path, identity)
+        }
+        fn gate(&self, access: Access, path: &Path) -> Result<(), String> {
+            self.0
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .gate(access, path)
+        }
+    }
+
+    impl Shells {
+        pub(crate) fn release(&self, keep_out: impl Fn(&Key) -> bool) {
+            self.0.borrow_mut().retain(|key, _| !keep_out(key));
+        }
+
+        pub(super) async fn work(&self, sid: &str, call: WorkCall) -> Result<Value, ApiError> {
+            let entries: Vec<_> = self
+                .0
+                .borrow()
+                .iter()
+                .filter(|((_, session), _)| session == sid)
+                .map(|(_, entry)| Rc::clone(entry))
+                .collect();
+            match &call {
+                WorkCall::Tasks => {
+                    let mut tasks = Vec::new();
+                    for entry in entries {
+                        if let Some(rows) =
+                            entry.actor.work(WorkCall::Tasks).await?["tasks"].as_array_mut()
+                        {
+                            tasks.append(rows);
+                        }
+                    }
+                    tasks.sort_by_key(|row| row["started_at"].as_u64());
+                    Ok(json!({"tasks": tasks}))
+                }
+                WorkCall::Resources | WorkCall::ResourceLogs(_) | WorkCall::ResourceStop(_) => {
+                    let mut by_alias = BTreeMap::<String, (Value, Rc<Entry>)>::new();
+                    for entry in entries {
+                        let mut answer = entry.actor.work(WorkCall::Resources).await?;
+                        if let Some(rows) = answer["resources"].as_array_mut() {
+                            for row in rows.drain(..) {
+                                if let Some(alias) = row["id"].as_str()
+                                    && by_alias.get(alias).is_none_or(|(saved, _)| {
+                                        saved["created_at"].as_u64() <= row["created_at"].as_u64()
+                                    })
+                                {
+                                    by_alias.insert(alias.to_owned(), (row, Rc::clone(&entry)));
+                                }
+                            }
+                        }
+                    }
+                    match &call {
+                        WorkCall::ResourceLogs(id) | WorkCall::ResourceStop(id) => {
+                            match by_alias.remove(id) {
+                                Some((_, entry)) => entry.actor.work(call).await,
+                                None => call.offline(),
+                            }
+                        }
+                        _ => Ok(
+                            json!({"resources": by_alias.into_values().map(|(row, _)| row).collect::<Vec<_>>()}),
+                        ),
+                    }
+                }
+                _ => {
+                    for entry in entries {
+                        match entry.actor.work(call.clone()).await {
+                            Err(error) if error.status == 404 => (),
+                            answer => return answer,
+                        }
+                    }
+                    call.offline()
+                }
+            }
+        }
+    }
+
+    pub(super) fn confined(mut body: Value) -> Result<Value, ApiError> {
+        if body["allow_read_write"]
+            .as_array()
+            .is_some_and(|paths| !paths.is_empty())
+        {
+            return Err(denied(
+                "The SDK caller does not have permission for this operation.",
+            ));
+        }
+        let fields = body
+            .as_object_mut()
+            .ok_or_else(|| denied("This session requires a confined Bash process."))?;
+        // The SDK defaults to false. This port always uses the session jail.
+        fields.insert("is_jailed".into(), true.into());
+        Ok(body)
+    }
+
+    pub(super) async fn dispatch(
+        host: &Installed,
+        gateway: &Gateway,
+        request: &Request,
+        session: String,
+        call: BashCall,
+    ) -> Result<Value, ApiError> {
+        let lease = || denied("A live named SDK client lease is required");
+        let principal = request.headers.get("x-vis-client-id").ok_or_else(lease)?;
+        let key = (principal.to_owned(), session.clone());
+        let BashCall::Start(body) = call else {
+            let saved = host.shells.0.borrow().get(&key).cloned();
+            return if let Some(entry) = saved {
+                entry.actor.bash(call).await
+            } else {
+                idle(call)
+            };
+        };
+        let call = BashCall::Start(confined(body)?);
+        if !gateway.has_named_lease(request) {
+            return Err(lease());
+        }
+        let entry = open(host, gateway, key, session, None).await?;
+        if !gateway.has_named_lease(request) {
+            return Err(lease());
+        }
+        entry.actor.bash(call).await
+    }
+
+    /// Accept `allow_read_write` only for a jailed call and only under the session scratch,
+    /// the worker scratch or a declared read-write grant.
+    pub(super) fn extension_paths(roots: &[PathBuf], body: &Value) -> Result<(), ApiError> {
+        let refused = || denied("The SDK caller does not have permission for this operation.");
+        let paths = match &body["allow_read_write"] {
+            Value::Null => return Ok(()),
+            Value::Array(paths) if paths.is_empty() => return Ok(()),
+            Value::Array(paths) => paths,
+            _ => return Err(refused()),
+        };
+        if body["is_jailed"] != true {
+            return Err(refused());
+        }
+        for path in paths {
+            let path = path
+                .as_str()
+                .map(PathBuf::from)
+                .filter(|path| path.is_absolute())
+                .ok_or_else(refused)?;
+            let path = vis_jail_native::files::real_or_missing(&path).map_err(|_| refused())?;
+            if !roots.iter().any(|root| path.starts_with(root)) {
+                return Err(refused());
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) async fn extension(
+        host: &Installed,
+        gateway: &Gateway,
+        session: String,
+        caller: ExtensionShell,
+        call: BashCall,
+    ) -> Result<Value, ApiError> {
+        let key = (format!("extension:{}", caller.name), session.clone());
+        let real = |rows: &[String]| -> Vec<PathBuf> {
+            rows.iter()
+                .filter_map(|row| vis_jail_native::files::real_or_missing(Path::new(row)).ok())
+                .collect()
+        };
+        let read = real(&caller.read);
+        let mut read_write = real(&caller.read_write);
+        let worker_scratch = real(std::slice::from_ref(&caller.scratch));
+        let BashCall::Start(mut body) = call else {
+            let saved = host.shells.0.borrow().get(&key).cloned();
+            return if let Some(entry) = saved {
+                entry.actor.bash(call).await
+            } else {
+                idle(call)
+            };
+        };
+        let declared = read_write.clone();
+        read_write.extend(worker_scratch.iter().cloned());
+        let entry = open(host, gateway, key, session, Some((read, read_write))).await?;
+        let roots: Vec<PathBuf> = std::iter::once(entry.scratch.clone())
+            .chain(worker_scratch)
+            .chain(declared)
+            .collect();
+        extension_paths(&roots, &body)?;
+        // The worker runs in an OS jail, so its shell does too.
+        let fields = body
+            .as_object_mut()
+            .ok_or_else(|| denied("The Bash request must be an object."))?;
+        fields.insert("is_jailed".into(), true.into());
+        entry.actor.bash(BashCall::Start(body)).await
+    }
+
+    async fn open(
+        host: &Installed,
+        gateway: &Gateway,
+        key: Key,
+        session: String,
+        extra: Option<(Vec<PathBuf>, Vec<PathBuf>)>,
+    ) -> Result<Rc<Entry>, ApiError> {
+        let confinement = || denied("This session requires a confined Bash process.");
+        let mut grant = files::grant(
+            &*gateway.services().store,
+            &host.configuration,
+            session.clone(),
+        )
+        .await
+        .map_err(|error| match error.status {
+            403 => confinement(),
+            404 => error.public("No such session."),
+            _ => error,
+        })?;
+        let workspace = grant.scope.workspace.clone();
+        let current = gateway
+            .services()
+            .store
+            .session_get(session.clone())
+            .await?;
+        let source: Source = match extra {
+            Some((read, read_write)) => Arc::new(Granted {
+                inner: grant.live,
+                read,
+                read_write,
+            }),
+            None => grant.live,
+        };
+        if !current
+            .and_then(|facts| facts.workspace)
+            .is_some_and(|row| Path::new(&row.root) == workspace)
+        {
+            return Err(confinement());
+        }
+        let existing = host.shells.0.borrow().get(&key).cloned();
+        let entry = if let Some(entry) = existing.filter(|entry| entry.workspace == workspace) {
+            *entry
+                .authority
+                .0
+                .write()
+                .unwrap_or_else(PoisonError::into_inner) = source;
+            entry
+        } else {
+            if host.shells.0.borrow().len() >= 128 && !host.shells.0.borrow().contains_key(&key) {
+                return Err(unavailable());
+            }
+            let resources = host.resources.as_deref().ok_or_else(unavailable)?;
+            let (namespace, scratch) = turn_scratch().map_err(|_| unavailable())?;
+            #[cfg(unix)]
+            let jail = Jail::load(resources, &scratch).map_err(|_| unavailable())?;
+            grant.scope.namespace = namespace;
+            grant.scope.scratch = Some(scratch.clone());
+            let scope = grant.scope;
+            let authority = Arc::new(LivePolicy(RwLock::new(source)));
+            #[cfg(unix)]
+            let shell = Box::new(JailedShell {
+                jail,
+                scope: scope.clone(),
+                authority: authority.clone(),
+                temp: scratch.clone(),
+                environment: Box::new(ShellEnv(scope.home.clone())),
+                unix_connect: vec![],
+                egress: Egress::Off,
+            });
+            #[cfg(windows)]
+            let shell = Box::new(JailedShell {
+                resources: resources.to_owned(),
+                scope: scope.clone(),
+                authority: authority.clone(),
+                environment: Box::new(ShellEnv(scope.home.clone())),
+            });
+            let actor = ShellActor::start(
+                scope,
+                ToolPorts {
+                    authority: authority.clone(),
+                    random: Box::new(NativeRandom),
+                    clock: Box::new(ToolClock(Instant::now())),
+                    shell: Some((shell, scratch.clone())),
+                    bridge: Some(vis_tools::native::bridge::directory(&host.home)),
+                    shell_logs: Some(log_files(host.home.clone())),
+                    task_number: Some(host.store.shell_task_number()),
+                    attachments: None,
+                    other_callbacks: None,
+                },
+            )
+            .map_err(|_| unavailable())?;
+            let entry = Rc::new(Entry {
+                actor,
+                workspace,
+                authority,
+                scratch: scratch.clone(),
+            });
+            host.shells.0.borrow_mut().insert(key, entry.clone());
+            entry
+        };
+        Ok(entry)
+    }
+}
+
+pub(crate) use native::Shells;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, path::PathBuf};
+    use vis_core::ports::Random;
+
+    #[test]
+    fn an_extension_can_ask_for_write_paths_only_under_its_roots() {
+        let base = std::env::temp_dir().canonicalize().unwrap().join(format!(
+            "vis-ext-bash-{}",
+            crate::server::NativeRandom.uuid().unwrap()
+        ));
+        let [session, worker, grant, other] =
+            ["session", "worker", "grant", "other"].map(|name| base.join(name));
+        for dir in [&session, &worker, &grant, &other] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        let roots = [session.clone(), worker.clone(), grant.clone()];
+        let ask = |jailed: bool, paths: &[&PathBuf]| {
+            native::extension_paths(
+                &roots,
+                &json!({"command":"true","is_jailed":jailed,"allow_read_write":paths}),
+            )
+        };
+        let inside = [&session.join("a"), &worker, &grant.join("new/b")];
+        let accepted = ask(true, &inside);
+        let outside = ask(true, &[&other]);
+        let escape = ask(true, &[&worker.join("../other")]);
+        let trusted = ask(false, &[&worker]);
+        let _ = fs::remove_dir_all(&base);
+        assert!(accepted.is_ok(), "{accepted:?}");
+        for refused in [outside, escape, trusted] {
+            let error = refused.unwrap_err();
+            assert_eq!(error.status, 403);
+            assert_eq!(error.envelope()["error"]["type"], "permission-denied");
+        }
+        assert!(native::extension_paths(&roots, &json!({"command":"true"})).is_ok());
+    }
+
+    #[test]
+    fn sdk_bash_defaults_to_the_confined_launcher() {
+        for input in [
+            json!({"command":"true","is_jailed":false}),
+            json!({"command":"true"}),
+        ] {
+            assert_eq!(native::confined(input).unwrap()["is_jailed"], true);
+        }
+    }
+
+    #[test]
+    fn sdk_bash_uses_the_public_permission_refusal_for_ungranted_roots() {
+        let error = native::confined(json!({
+            "command":"true", "is_jailed":true, "allow_read_write":["/outside"]
+        }))
+        .unwrap_err();
+        assert_eq!(error.status, 403);
+        assert_eq!(
+            error.envelope(),
+            json!({"error":{
+                "type":"permission-denied", "is_public":true,
+                "message":"The SDK caller does not have permission for this operation."
+            }})
+        );
+    }
+}

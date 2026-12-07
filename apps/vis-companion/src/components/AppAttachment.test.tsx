@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // Issue #421: an app attachment opens one surface that reads the host state,
 // follows the session stream and saves through the view actions.
-import { attached } from '../lib/attach-test-fixture';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useCallback, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -65,7 +64,6 @@ function fakeHub() {
   const hub = {
     subscribeSession: (_sid: string, listener: (event: SseEvent) => void) => {
       listeners.add(listener);
-      listener(attached(_sid));
       return () => listeners.delete(listener);
     },
     subscribeConnection: (listener: (connected: boolean) => void) => {
@@ -217,12 +215,12 @@ describe('AppSurface', () => {
   });
 
   it('reads the app again after a reconnect', async () => {
-    const { hub, connect, emit } = fakeHub();
+    const { hub, connect } = fakeHub();
     const { client, liveView } = fakeClient([view(3), view(4)], async () => ({}));
     open(client, hub);
     await screen.findByText('Bumped it.');
     act(() => connect(false));
-    act(() => { connect(true); emit(attached('s1')); });
+    act(() => connect(true));
     await waitFor(() => expect(liveView).toHaveBeenCalledTimes(2));
   });
 
@@ -448,11 +446,8 @@ describe('session app list', () => {
     expect(screen.getByTestId('apps').textContent).toBe('Counter:open,Board:open');
     act(() => emit({ type: VIEW_CLOSE_EVENT, kind: 'live', view_id: 'app-2' }));
     expect(screen.getByTestId('apps').textContent).toBe('Counter:open,Board:closed');
-    expect(liveViews).toHaveBeenCalledTimes(2);
-    act(() => emit(attached('s1', { reset: false })));
-    expect(liveViews).toHaveBeenCalledTimes(2);
-    act(() => emit(attached('s1')));
-    await waitFor(() => expect(liveViews).toHaveBeenCalledTimes(3));
+    act(() => emit({ type: 'subscription.ready', session_id: 's1' }));
+    await waitFor(() => expect(liveViews).toHaveBeenCalledTimes(2));
   });
 });
 
@@ -1054,7 +1049,6 @@ it('keeps the app draft from the snapshot when an old open is replayed', async (
   const hub = {
     subscribeSession: (_sid: string, listener: typeof receive) => {
       receive = listener;
-      listener(attached(_sid));
       return () => {};
     },
   } as unknown as SessionSubscriptionHub;

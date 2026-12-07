@@ -1,0 +1,27 @@
+USAGE
+  vis-agent sessions <list|show|fork|delete|search|export|import> [...]
+
+DESCRIPTION
+  List, show, fork, delete, search, export or import persisted sessions.
+
+SUBCOMMANDS
+  list            List persisted sessions.
+  show            Show one session's metadata, turns, and fork states.
+  fork            Fork a session from its latest state.
+  delete          Delete a session tree from persistent storage.
+  export          Export a session as Markdown, ATIF JSON, HTML, or a snapshot.
+  import          Import a .vissnap snapshot or ATIF JSON as a new session.
+  search          Transcript search with the same matching semantics as the TUI session navigator.
+
+EXAMPLES
+  $ vis-agent sessions
+  $ vis-agent sessions list
+  $ vis-agent sessions show 3a7b2c1d
+  $ vis-agent sessions fork 3a7b2c1d --title "Branch A"
+  $ vis-agent sessions export 3a7b2c1d --md
+  $ vis-agent sessions export 3a7b2c1d --html out.html
+  $ vis-agent sessions export 3a7b2c1d --snapshot work.vissnap
+  $ vis-agent sessions import work.vissnap
+  $ vis-agent sessions search "foo bar"
+
+Run "vis-agent sessions <subcommand> --help" for more details.

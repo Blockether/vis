@@ -1,0 +1,462 @@
+use super::tests::{Ids, TestPolicy, args, caller};
+use super::*;
+use std::cell::{Cell, RefCell};
+use vis_core::ports::LocalBoxFuture;
+use vis_testkit::{assert_schema, load_fixture};
+
+struct Time(Cell<u64>);
+impl Clock for Time {
+    fn wall_ms(&self) -> u64 {
+        self.0.get()
+    }
+    fn monotonic_ms(&self) -> u64 {
+        self.0.get()
+    }
+    fn sleep(&self, ms: u64) -> LocalBoxFuture<'_, ()> {
+        Box::pin(async move {
+            self.0.set(self.0.get() + ms);
+        })
+    }
+}
+struct Fake<'a> {
+    clock: &'a Time,
+    log: Vec<u8>,
+    stop: Cell<bool>,
+    timeout_ms: Cell<Option<u64>>,
+    retires: Cell<usize>,
+    input: RefCell<Vec<u8>>,
+    has_bridge: bool,
+}
+impl Processes for Fake<'_> {
+    fn start(&self, _: &Caller, r: &ShellRequest) -> Result<Started, Error> {
+        self.timeout_ms.set(r.timeout_ms);
+        Ok(Started {
+            process: "job".into(),
+            pid: 9,
+            log_path: None,
+            started_at: 0,
+            has_bridge: self.has_bridge,
+        })
+    }
+    fn snapshot(&self, _: &str) -> Result<ProcessSnapshot, Error> {
+        let at = self.clock.wall_ms();
+        let timed_out = self.timeout_ms.get().is_some_and(|ms| at >= ms);
+        let state = if timed_out || self.stop.get() {
+            ProcessState::Stopped {
+                exit: Some(143),
+                finished_at: at,
+                timed_out,
+            }
+        } else if at >= 1500 {
+            ProcessState::Exited {
+                exit: 7,
+                finished_at: at,
+            }
+        } else {
+            ProcessState::Running
+        };
+        Ok(ProcessSnapshot {
+            state,
+            log: self.log.clone(),
+            cpu_ms: None,
+            cpu_percent: None,
+            rss_bytes: None,
+            waiting_for_input: false,
+        })
+    }
+    fn cancel(&self, _: &str) -> Result<bool, Error> {
+        Ok(!self.stop.replace(true))
+    }
+    fn send(&self, _: &str, data: &[u8]) -> Result<(), Error> {
+        self.input.borrow_mut().extend_from_slice(data);
+        Ok(())
+    }
+    fn pause(&self, ms: u64) {
+        self.clock.0.set(self.clock.wall_ms() + ms);
+    }
+    fn retire(&self, _: &str) {
+        self.retires.set(self.retires.get() + 1);
+    }
+}
+
+fn rig(clock: &Time, log: Vec<u8>) -> Fake<'_> {
+    Fake {
+        clock,
+        log,
+        stop: Cell::new(false),
+        timeout_ms: Cell::new(None),
+        retires: Cell::new(0),
+        input: RefCell::new(Vec::new()),
+        has_bridge: false,
+    }
+}
+
+#[test]
+fn terminal_log_keeps_the_last_frame_and_tracks_escape_state_across_pages() {
+    let text =
+        b"\x1b[?1h\x1b=first longer\rlast\x08\x1b[m\r\n\r\x1b[K\x1b[?1l\x1b>--- status ---\r";
+    assert_eq!(shell_log::bounded(text), ("last\n--- status ---".into(), 0));
+    let log = b"\x1b]title\x1b\\shown";
+    let mut reader = shell_log::Reader::default();
+    let first = reader.chunk(log, Some(0), 0, Some(4));
+    let second = reader.chunk(log, Some(4), 0, Some(4));
+    let third = reader.chunk(log, Some(8), 0, None);
+    assert!(first.text.is_empty() && second.text.is_empty());
+    assert_eq!(third.text, "shown");
+    assert_eq!(shell_log::chunk(log, Some(4), 0, None).text, "shown");
+}
+
+#[test]
+fn shell_log_fixture() {
+    let fixture = load_fixture("shell-handle");
+    let line_log = (1..=12)
+        .map(|i| format!("line{i}\n"))
+        .collect::<String>()
+        .into_bytes();
+    let utf8_log = "zażółć gęślą\n".as_bytes();
+    let cases = [
+        (0, None, 0, None),
+        (1, Some(-5), 0, None),
+        (2, Some(0), 10, None),
+        (3, Some(-5), 2, None),
+        (4, None, 2, None),
+        (5, None, 2, None),
+        (6, None, 2, None),
+        (7, None, 0, None),
+        (8, Some(12), 0, None),
+        (9, Some(12), 2, None),
+        (10, Some(24), -2, None),
+        (11, None, -2, None),
+        (12, Some(12), -9, None),
+        (13, None, 0, Some(20)),
+        (14, Some(0), 0, Some(20)),
+        (15, Some(0), 0, Some(3)),
+        (16, Some(1_000_000_000), 0, None),
+        (17, None, 0, Some(0)),
+        (19, None, 3, Some(10)),
+        (20, Some(-5), 0, Some(10)),
+        (21, Some(0), 0, Some(5)),
+        (22, Some(3), 0, Some(6)),
+        (23, None, 0, Some(3)),
+    ];
+    for (i, offset, lines, limit) in cases {
+        let log = if i < 21 { &line_log } else { utf8_log };
+        let chunk = shell_log::chunk(log, offset, lines, limit);
+        assert_eq!(
+            json!([chunk.text, chunk.offset, chunk.next, chunk.eof, 0]),
+            fixture["cases"][i]["expect"],
+            "{}",
+            fixture["cases"][i]["name"]
+        );
+    }
+    let long = (1..=5000).map(|i| format!("{i}\n")).collect::<String>();
+    let c = shell_log::chunk(long.as_bytes(), None, 0, None);
+    assert_eq!(
+        json!([c.text.len(), &c.text[..12], c.offset, c.next, c.eof, 0]),
+        fixture["cases"][24]["expect"]
+    );
+}
+
+#[test]
+fn task_lifecycle_checks_capability_schema_and_timeout() {
+    use super::tests::{TestFile, call};
+    let owner = caller("owner");
+    let other = caller("other");
+    for (options, expect) in [(json!({}), "done"), (json!({"timeout":1}), "cancelled")] {
+        let id = Ids::default();
+        let clock = Time(Cell::new(0));
+        let processes = rig(&clock, b"one\ntwo\n".to_vec());
+        let file = TestFile(RefCell::new(Vec::new()), None);
+        let mut tools = Tools::new(&file, &TestPolicy, &id).with_processes(&processes, &clock);
+        let start = call(&mut tools, &owner, "bash", json!(["test"]), options);
+        assert_eq!(start["__vis_shell_task__"]["id"], "t1");
+        assert_eq!(
+            start["__vis_shell_task__"]["snapshot"]["attach"],
+            Value::Null
+        );
+        assert_schema(
+            "shell-result",
+            "shell_result",
+            &start["__vis_shell_task__"]["snapshot"],
+        );
+        assert!(matches!(
+            tools.call(&other, "snapshot", args(json!([start]), Value::Null)),
+            Some(HostResult::Error { .. })
+        ));
+        let v = call(&mut tools, &owner, "wait", json!([start, 10]), Value::Null);
+        assert_eq!(v, json!({"state":"running"}));
+        assert!(!processes.stop.get());
+        let again = call(
+            &mut tools,
+            &owner,
+            "bash",
+            json!([]),
+            json!({"op":"attach","id":start["__vis_shell_task__"]["snapshot"]["id"]}),
+        );
+        assert_eq!(
+            again["__vis_shell_task__"]["snapshot"]["already_running"],
+            true
+        );
+        assert_eq!(
+            again["__vis_shell_task__"]["id"],
+            start["__vis_shell_task__"]["id"]
+        );
+        let v = call(
+            &mut tools,
+            &owner,
+            "wait",
+            json!([start, 2000]),
+            Value::Null,
+        );
+        assert_schema("shell-result", "shell_result", &v["snapshot"]);
+        assert_eq!(v["state"], expect);
+        assert_eq!(v["snapshot"]["timed_out"], expect == "cancelled");
+        let page = call(
+            &mut tools,
+            &owner,
+            "logs",
+            json!([start]),
+            json!({"offset":0,"limit":4}),
+        );
+        let page = &page["__vis_page__"];
+        assert_eq!(page["data"]["out"], "one\n");
+        assert_schema("shell-result", "shell_result", &page["data"]);
+        let next = call(
+            &mut tools,
+            &owner,
+            "__vis_page_call__",
+            json!([page["next"]]),
+            Value::Null,
+        );
+        assert_eq!(next["__vis_page__"]["data"]["out"], "two\n");
+        tools.close();
+        assert_eq!(processes.retires.get(), 1);
+    }
+}
+
+#[test]
+fn send_defaults_to_enter_and_labels_control_keys() {
+    use super::tests::{TestFile, call};
+    let id = Ids::default();
+    let clock = Time(Cell::new(0));
+    let process = rig(&clock, Vec::new());
+    let owner = caller("send");
+    let file = TestFile(RefCell::new(Vec::new()), None);
+    let mut tools = Tools::new(&file, &TestPolicy, &id).with_processes(&process, &clock);
+    let started = call(
+        &mut tools,
+        &owner,
+        "bash",
+        json!(["test"]),
+        json!({"stdin":"tty"}),
+    );
+    let sent = call(
+        &mut tools,
+        &owner,
+        "send",
+        json!([started]),
+        json!({"text":"y\u{3}"}),
+    );
+    assert_schema("shell-result", "shell_result", &sent);
+    assert_eq!(sent["keys"], "\"y\" C-c ↵");
+    assert_eq!(process.input.borrow().as_slice(), b"y\x03\n");
+    let sent = call(
+        &mut tools,
+        &owner,
+        "send",
+        json!([started]),
+        json!({"text":"n","is_enter":false}),
+    );
+    assert_eq!(sent["keys"], "\"n\"");
+    assert_eq!(process.input.borrow().as_slice(), b"y\x03\nn");
+}
+
+#[test]
+fn shell_sdk_uses_the_admitted_generation_and_different_origin_does_not_attach() {
+    use super::tests::{TestFile, call};
+    let id = Ids::default();
+    let clock = Time(Cell::new(0));
+    let process = rig(&clock, b"one\ntwo\n".to_vec());
+    let owner = caller("extension");
+    let file = TestFile(RefCell::new(Vec::new()), None);
+    let mut tools = Tools::new(&file, &TestPolicy, &id).with_processes(&process, &clock);
+    let first = call(
+        &mut tools,
+        &owner,
+        "__vis_host_jailed_shell__",
+        json!([{"command":"FOO=1 /bin/tool run","id":"demo"}]),
+        Value::Null,
+    );
+    let descriptor = &first["__vis_shell_task__"];
+    assert_eq!(descriptor["snapshot"]["id"], "demo");
+    let refusal = tools.call(
+        &owner,
+        "__vis_host_shell__",
+        args(json!([{"op":"attach","id":"demo"}]), Value::Null),
+    );
+    assert_eq!(
+        refusal,
+        Some(HostResult::Error {
+            error: "Bash process 'demo' was started by a different trust origin.".into(),
+            error_data: None,
+            cancelled: None
+        })
+    );
+    let result = call(
+        &mut tools,
+        &owner,
+        "__vis_host_shell_task__",
+        json!([descriptor["token"],"await",{"timeout_ms":1800}]),
+        Value::Null,
+    );
+    assert_eq!(result["value"]["exit"], 7);
+    let logs = call(
+        &mut tools,
+        &owner,
+        "_bash_logs",
+        json!(["demo",{"token":descriptor["token"],"start":0,"n":1}]),
+        Value::Null,
+    );
+    assert_eq!(logs["__vis_page__"]["data"]["out"], "one\n");
+}
+
+#[test]
+fn sdk_bash_missing_cwd_is_public() {
+    use super::tests::TestFile;
+    use vis_core::services::BashCall;
+    struct MissingCwd;
+    impl Policy for MissingCwd {
+        fn tool(&self, _: &Caller, _: &str) -> Result<(), Error> {
+            Ok(())
+        }
+        fn path(&self, _: &Caller, _: Access, _: &str) -> Result<PathGrant, Error> {
+            Err(Error::file(
+                "FileNotFoundError",
+                "Cannot find /private/fixture",
+            ))
+        }
+    }
+    let id = Ids::default();
+    let clock = Time(Cell::new(0));
+    let process = rig(&clock, vec![]);
+    let file = TestFile(RefCell::new(Vec::new()), None);
+    let mut tools = Tools::new(&file, &MissingCwd, &id).with_processes(&process, &clock);
+    let error = tools
+        .sdk_bash(
+            &caller("owner"),
+            BashCall::Start(json!({"command":"true","cwd":"private/fixture","is_jailed":true})),
+            || false,
+        )
+        .unwrap_err();
+    assert_eq!(error.status, 400);
+    let body = error.envelope();
+    assert_schema("gateway", "error_response", &body);
+    assert_eq!(
+        body,
+        json!({"error":{"message":"Bash cwd does not exist.","is_public":true,"type":"bash-cwd-not-found"}})
+    );
+}
+
+#[test]
+fn sdk_bash_start_reports_the_current_snapshot() {
+    use super::tests::TestFile;
+    use vis_core::services::BashCall;
+    let id = Ids::default();
+    let clock = Time(Cell::new(20));
+    let mut process = rig(&clock, b"ready\n".to_vec());
+    process.has_bridge = true;
+    let owner = caller("extension");
+    let file = TestFile(RefCell::new(Vec::new()), None);
+    let mut tools = Tools::new(&file, &TestPolicy, &id).with_processes(&process, &clock);
+    let start = |id| BashCall::Start(json!({"id":id,"command":"printf ready","is_jailed":true}));
+
+    let live = tools.sdk_bash(&owner, start("live"), || false).unwrap();
+    assert_schema("gateway", "sdk_bash", &live);
+    assert_eq!(live["id"], "t1");
+    assert_eq!(live["status"], "running");
+    assert_eq!(live["out"], "ready\n");
+    assert_eq!(live["duration_ms"], 20);
+    assert_eq!(live["next_offset"], 6);
+    assert_eq!(live["is_eof"], false);
+    assert_eq!(live["attach"], "vis-agent extension bash attach live");
+
+    clock.0.set(1500);
+    let done = tools.sdk_bash(&owner, start("done"), || false).unwrap();
+    assert_schema("gateway", "sdk_bash", &done);
+    assert_eq!(done["id"], "t2");
+    assert_eq!(done["status"], "exited");
+    assert_eq!(done["exit"], 7);
+    assert_eq!(done["out"], "ready\n");
+    assert!(done["attach"].is_null());
+}
+
+#[test]
+fn managed_resources_and_tasks_share_the_session_process() {
+    use super::tests::{TestFile, call};
+    use vis_core::services::WorkCall;
+    let owner = caller("owner");
+    let clock = Time(Cell::new(0));
+    let processes = rig(&clock, b"one\r\ntwo\r\n".to_vec());
+    let file = TestFile(RefCell::new(Vec::new()), None);
+    let id = Ids::default();
+    let mut tools = Tools::new(&file, &TestPolicy, &id).with_processes(&processes, &clock);
+    let start = call(
+        &mut tools,
+        &owner,
+        "bash",
+        json!(["test"]),
+        json!({"id":"resource"}),
+    );
+    let id = start["__vis_shell_task__"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let work = |request| tools.managed_work(&owner.session, request).unwrap();
+    let list = work(WorkCall::Tasks);
+    assert_schema("gateway", "task_list", &list);
+    assert_eq!(list["tasks"][0]["id"], id);
+    let resources = work(WorkCall::Resources);
+    assert_schema("gateway", "session_resources", &resources);
+    assert_eq!(resources["resources"][0]["id"], "resource");
+    let resource_log = work(WorkCall::ResourceLogs("resource".into()));
+    assert_schema("gateway", "session_resource_logs", &resource_log);
+    assert_eq!(resource_log["lines"], json!(["one", "two"]));
+    assert_eq!(
+        tools
+            .managed_work("another-session", WorkCall::Resources)
+            .unwrap(),
+        json!({"resources":[]})
+    );
+    assert!(
+        tools
+            .managed_work("another-session", WorkCall::TaskCancel(id.clone()))
+            .is_err()
+    );
+    assert!(!processes.stop.get());
+    assert_eq!(
+        work(WorkCall::TaskAcknowledge(id.clone())),
+        json!({"acknowledged":false})
+    );
+    let stop = work(WorkCall::ResourceStop("resource".into()));
+    assert_schema("gateway", "session_resource_stop", &stop);
+    assert_eq!(stop["result"], "stopped");
+    assert!(processes.stop.get());
+    let row = work(WorkCall::Task {
+        id: id.clone(),
+        include_record: true,
+    });
+    assert_schema("gateway", "task_status", &row);
+    assert_eq!(row["task"]["state"], "cancelled");
+    assert_eq!(row["task"]["cancel_reason"], "person");
+    let cancel = work(WorkCall::TaskCancel(id.clone()));
+    assert_schema("gateway", "task_cancel", &cancel);
+    assert_eq!(cancel, json!({"requested":false,"reason":"already_ended"}));
+    let task_log = work(WorkCall::TaskLog(id.clone()));
+    assert_schema("gateway", "task_log", &task_log);
+    assert_eq!(task_log, resource_log);
+    assert_eq!(
+        work(WorkCall::TaskAcknowledge(id)),
+        json!({"acknowledged":true})
+    );
+    assert_eq!(work(WorkCall::Tasks), json!({"tasks":[]}));
+}

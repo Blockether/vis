@@ -1,69 +1,73 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="logo.png">
-    <img src="logo.png" alt="vis logo" width="240"/>
-  </picture>
+  <img src="logo.png" alt="Vis logo" width="240"/>
 </p>
-
-<div align="center">
-  <h2>
-    <a href="https://clojars.org/com.blockether/vis"><img src="https://img.shields.io/clojars/v/com.blockether/vis?color=%23007ec6&label=clojars" alt="Clojars version"></a>
-    <a href="https://pypi.org/project/vis-agent/"><img src="https://img.shields.io/pypi/v/vis-agent?color=%23007ec6&label=PyPI%20SDK" alt="Vis Python SDK version on PyPI"></a>
-    <a href="https://github.com/Blockether/vis/blob/main/LICENSE">
-      <img src="https://img.shields.io/badge/license-Apache%202.0-green" alt="License - Apache 2.0">
-    </a>
-    <a href="https://vis.blockether.com/"><img src="https://img.shields.io/badge/Documentation-teal" alt="Documentation"></a>
-    <a href="https://vis.blockether.com/extensions/"><img src="https://img.shields.io/badge/Extension_Center-dimgray" alt="Extension Center"></a>
-  </h2>
-</div>
 
 # Vis
 
 Vis is a coding agent that you adapt to your tools and your workflow. Give it tools for your
 project. Measure the results on real tasks. Use each failure to improve the tools and the checks.
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/vis-loop-dark.png">
-    <img src=".github/assets/vis-loop-light.png" width="100%" alt="The improvement loop. First, build tools for your project. Then run real tasks, measure the results, inspect the failures, and improve the tools and checks. Then run the tasks again.">
-  </picture>
-</p>
+Follow the work from your terminal, browser, desktop or phone. Each client shows the same sessions.
 
-Run the same tasks again after each change, and compare the results.
+Vis is written in Rust. One gateway runs the agent. The terminal client, the Companion app and the
+SDK talk to the gateway over HTTP and server-sent events.
 
-Follow the work from your terminal, browser, desktop, or phone. Each client shows the same sessions.
+## Editions
+
+| Edition | What it contains |
+| --- | --- |
+| `vis-micro` | The gateway without local inference: no decision models, no speech recognition (ASR), no speech synthesis (TTS). It uses model providers over the network. |
+| `vis` | The full gateway: `vis-micro` plus local inference for decision models, ASR and TTS. |
+
+Both editions come from one package (`crates/host/vis-gateway`). The `vis` edition is the `full`
+Cargo feature. Each edition also builds for the browser (`wasm32-unknown-unknown`).
 
 ## Install
 
-The installer supports macOS on Apple silicon and Linux on x64 or ARM64. On Windows, use WSL2.
-[Read the installer](https://github.com/Blockether/vis/releases/download/installer/install-vis-agent) before you run it.
+Each release has one archive for each edition and each platform: macOS (arm64 and x64),
+Linux (arm64 and x64) and Windows (x64). The terminal client has its own archive.
 
-```bash
-curl -fsSL https://github.com/Blockether/vis/releases/download/installer/install-vis-agent | bash
+`vis-agent` installs, starts and updates Vis. On macOS and Linux, `install.sh` installs a release
+archive:
+
+```sh
+python3 install.sh --edition vis-micro
+python3 install.sh --edition vis
 ```
 
-Then run `vis-agent tui` for the Rust terminal client, `vis-agent web` for the browser, or
-`vis-agent desktop` for the desktop app.
+Read `install.sh --help` for the options, for example `--version` and `--rollback`.
 
-<p>
-<a class="store-windows" href="https://github.com/Blockether/vis/releases/download/v0.10.1/vis-companion-0.10.1-windows-x64.msi"><img src="resources/vis-docs/assets/install-windows.png" alt="Download Vis for Windows x64" height="40"></a>
-<a class="store-macos" href="https://github.com/Blockether/vis/releases/download/v0.10.1/vis-companion-0.10.1-macos-universal.dmg"><img src="resources/vis-docs/assets/install-macos.png" alt="Download Vis for macOS" height="40"></a>
-<a class="store-linux" href="https://github.com/Blockether/vis/releases/download/v0.10.1/vis-companion-0.10.1-linux-x64.AppImage"><img src="resources/vis-docs/assets/install-linux.png" alt="Download Vis for Linux x64" height="40"></a>
-<a class="store-apple" href="https://testflight.apple.com/join/4anYT4Wk"><img src="resources/vis-docs/assets/install-testflight.png" alt="TestFlight for iOS and iPadOS" height="40"></a>
-<a class="store-android" href="https://play.google.com/apps/testing/com.blockether.viscompanion"><img src="resources/vis-docs/assets/install-google-play.png" alt="Google Play beta for Android" height="40"></a>
-</p>
+## Layout
 
-[Linux ARM64](https://github.com/Blockether/vis/releases/download/v0.10.1/vis-companion-0.10.1-linux-arm64.AppImage) · [All packages](https://github.com/Blockether/vis/releases/latest) · [Other installation options](resources/vis-docs/distributions.md) · [Pair a phone](resources/vis-docs/quickstart.md#pair-a-phone)
+| Path | Contents |
+| --- | --- |
+| `crates/` | The gateway: one Cargo workspace. `crates/README.md` files tell the groups. |
+| `apps/vis-tui/` | The terminal client (Rust crates in the same workspace, golden grids, end-to-end checks). |
+| `apps/vis-companion/` | The Companion app for desktop, browser, iOS and Android. |
+| `apps/vis-companion-relay/` | The relay that connects a phone to a gateway. |
+| `apps/vis-docs/` | The public documentation site and the Extension Center. |
+| `contract/` | Wire schemas, fixtures and engine resources. Every client reads them. |
+| `resources/vis-docs/` | The user manual (Markdown). |
+| `tests/golden/` | Recorded golden exchanges. The gateway must replay them. |
+| `web/` | The browser host of the gateway. |
+| `docs/` | Design and maintenance notes. |
+| `bin/`, `tools/` | Build, check, release and test tools. |
 
-## [Documentation](https://vis.blockether.com/)
+## Commands
 
-Use the [Python SDK guide](https://vis.blockether.com/python-sdk.html) to connect a script to Vis or embed an agent.
+```sh
+cargo check --locked -j2 -p vis-gateway   # quick check
+cargo test --locked -j2 -p vis-tui        # terminal client tests
+bin/check                                 # the final check: format, lints, tests, both editions, Wasm, sizes
+bin/golden check-required target/release/vis-micro   # replay the recorded golden exchanges
+bin/release <target>                      # build and pack both editions for one target
+bin/web-package [--full]                  # browser editions in target/web and target/web-full
+```
 
-## [Benchmarks](https://blockether.github.io/curated-terminal-benchmark/)
+## Documentation
+
+The manual is at <https://vis.blockether.com/>. Its source is in `resources/vis-docs/`.
 
 ## License
 
-Vis uses the Apache License 2.0. See [LICENSE](LICENSE).
-
-The speech service can install third-party models that have their own license terms.
-[THIRD_PARTY_MODELS.md](THIRD_PARTY_MODELS.md) lists their authors and licenses.
+Apache License 2.0. See `LICENSE`.

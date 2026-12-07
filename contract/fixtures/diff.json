@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "patch": "diff --git a/search.lua b/search.lua\n--- a/search.lua\n+++ b/search.lua\n@@ -1 +1 @@\n-(search title)\n+(search title {:archived true})\n",
+  "source": {
+    "type": "workspace",
+    "label": "session-search",
+    "base_revision": "0123456789abcdef"
+  },
+  "comments": [
+    {
+      "quote": "+(search title {:archived true})",
+      "body": "Keep archived sessions optional."
+    }
+  ]
+}

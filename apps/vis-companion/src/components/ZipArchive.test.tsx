@@ -49,11 +49,11 @@ describe('ZIP archive view', () => {
   });
 
   it('shows a CSV entry as a table', async () => {
-    const buffer = await buildZip([{ name: 'coverage.csv', data: bytes('file,lines\ncore.clj,92\n') }]);
+    const buffer = await buildZip([{ name: 'coverage.csv', data: bytes('file,lines\ncore.rs,92\n') }]);
     const view = render(<ZipArchive blob={new Blob([buffer])} name="results.zip" />);
 
     fireEvent.click(await view.findByText('coverage.csv'));
-    await waitFor(() => expect(view.getByRole('grid')).toHaveTextContent('core.clj'));
+    await waitFor(() => expect(view.getByRole('grid')).toHaveTextContent('core.rs'));
     view.unmount();
   });
 
@@ -67,7 +67,7 @@ describe('ZIP archive view', () => {
 
   it.each([
     ['photo.PNG', 'image/png'],
-    ['src/main.clj', 'text/plain'],
+    ['src/main.rs', 'text/plain'],
     ['docs/README.md', 'text/markdown'],
     ['coverage.csv', 'text/csv'],
     ['inner.zip', 'application/zip'],

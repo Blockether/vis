@@ -1,0 +1,502 @@
+//! Native file adapter for the Vis event journal.
+
+mod markers;
+
+use std::{
+    collections::HashMap,
+    fs::{self, File, OpenOptions},
+    io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write},
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
+use tokio::{
+    sync::{mpsc, oneshot},
+    task, time,
+};
+use vis_events::{
+    Event,
+    journal::{
+        Journal, JournalError, JournalFuture, JournalReceipt, JournalRecord, JournalSnapshot,
+        MAX_JOURNAL_BYTES, RESERVATION_COUNT, WRITE_TIMEOUT_MS, WRITER_CAPACITY,
+    },
+    session_id,
+};
+
+const WRITE_TIMEOUT: Duration = Duration::from_millis(WRITE_TIMEOUT_MS);
+// Drain ready work only. Do not wait to fill the batch before writing a row.
+const WRITER_BATCH: usize = 16;
+static FLOOR_LOCK: Mutex<()> = Mutex::new(());
+static REPLACEMENT_ID: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Debug)]
+struct WriteRow {
+    event: Event,
+    stored: bool,
+    done: Option<oneshot::Sender<bool>>,
+}
+
+#[derive(Debug)]
+enum WriteWork {
+    Row(WriteRow),
+    Forget(String, oneshot::Sender<io::Result<()>>),
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct FileStamp(Option<FileGeneration>);
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct FileGeneration {
+    identity: Option<(u64, u64)>,
+    size: u64,
+    modified: Option<std::time::SystemTime>,
+}
+
+/// The host supplies VIS_HOME, a process UUID, and a PID. Open this adapter
+/// inside its tokio runtime. Dropping every sender lets the writer drain and end.
+#[derive(Debug)]
+pub struct FileJournal {
+    dir: PathBuf,
+    ranges: Arc<Mutex<HashMap<String, (u64, u64)>>>,
+    writer: mpsc::Sender<WriteWork>,
+}
+
+impl FileJournal {
+    pub fn new(home: &Path, producer: String, pid: i64) -> Self {
+        Self::with_pid_check(home, producer, pid, |_| true)
+    }
+
+    pub fn with_pid_check(
+        home: &Path,
+        producer: String,
+        pid: i64,
+        pid_alive: fn(i64) -> bool,
+    ) -> Self {
+        let dir = home.join("gateway/events");
+        let (writer, mut queue) = mpsc::channel::<WriteWork>(WRITER_CAPACITY);
+        let output = dir.clone();
+        tokio::spawn(async move {
+            let mut batch = Vec::with_capacity(WRITER_BATCH);
+            while queue.recv_many(&mut batch, WRITER_BATCH).await != 0 {
+                let output = output.clone();
+                let producer = producer.clone();
+                batch = task::spawn_blocking(move || {
+                    for work in batch.drain(..) {
+                        match work {
+                            WriteWork::Row(row) => {
+                                let written =
+                                    write_event(&output, &row.event, &producer, pid, row.stored)
+                                        .is_ok();
+                                if let Some(gateway) = output.parent() {
+                                    markers::update(gateway, &row.event, pid, written, pid_alive);
+                                }
+                                if let Some(done) = row.done {
+                                    let _ = done.send(written);
+                                }
+                            }
+                            WriteWork::Forget(sid, done) => {
+                                let _ = done.send(remove_session(&output, &sid));
+                            }
+                        }
+                    }
+                    batch
+                })
+                .await
+                .unwrap_or_else(|_| Vec::with_capacity(WRITER_BATCH));
+            }
+        });
+        Self {
+            dir,
+            ranges: Arc::default(),
+            writer,
+        }
+    }
+
+    /// Avoid reading a quiet journal again. Compare metadata from the file
+    /// descriptor, so a concurrent rotation cannot label bytes as the new file.
+    pub async fn read_changed(
+        &self,
+        sid: &str,
+        previous: FileStamp,
+    ) -> Result<Option<(FileStamp, JournalSnapshot)>, JournalError> {
+        let dir = self.dir.clone();
+        let sid = sid.to_owned();
+        blocking(move || {
+            let base = session_base(&dir, &sid)?;
+            let file = match File::open(base.with_extension("ndjson")) {
+                Ok(file) => file,
+                Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                    return Ok(previous
+                        .0
+                        .is_some()
+                        .then_some((FileStamp::default(), JournalSnapshot::default())));
+                }
+                Err(err) => return Err(err),
+            };
+            let metadata = file.metadata()?;
+            let identity = file_identity(&metadata);
+            let stamp = Some(FileGeneration {
+                identity,
+                size: metadata.len(),
+                modified: metadata.modified().ok(),
+            });
+            if stamp == previous.0 {
+                return Ok(None);
+            }
+            Ok(Some((
+                FileStamp(stamp),
+                read_open_snapshot(file, identity, metadata.len())?,
+            )))
+        })
+        .await
+    }
+
+    pub async fn sessions(&self) -> Result<Vec<String>, JournalError> {
+        let dir = self.dir.clone();
+        blocking(move || {
+            let files = match fs::read_dir(dir) {
+                Ok(files) => files,
+                Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+                Err(err) => return Err(err),
+            };
+            Ok(files
+                .filter_map(Result::ok)
+                .filter_map(|entry| {
+                    let name = entry.file_name();
+                    let id = name.to_str()?.strip_suffix(".ndjson")?;
+                    session_id(id).filter(|normal| normal == id)
+                })
+                .collect())
+        })
+        .await
+    }
+
+    pub async fn forget(&self, sid: &str) -> Result<(), JournalError> {
+        self.ranges
+            .lock()
+            .map_err(|_| JournalError("Journal ranges unavailable".into()))?
+            .remove(sid);
+        let (done, removed) = oneshot::channel();
+        self.writer
+            .send(WriteWork::Forget(sid.to_owned(), done))
+            .await
+            .map_err(|_| JournalError("Journal writer stopped".into()))?;
+        removed
+            .await
+            .map_err(|e| JournalError(e.to_string()))?
+            .map_err(|e| JournalError(e.to_string()))
+    }
+}
+
+impl Journal for FileJournal {
+    fn high_water<'a>(&'a self, sid: &'a str) -> JournalFuture<'a, u64> {
+        let dir = self.dir.clone();
+        let sid = sid.to_owned();
+        blocking(move || {
+            let base = session_base(&dir, &sid)?;
+            let floor = read_floor(&base).unwrap_or_default();
+            let saved = read_snapshot(&base).map_or(0, |snapshot| snapshot.high_water());
+            Ok(floor.max(saved))
+        })
+    }
+
+    fn reserve<'a>(&'a self, sid: &'a str, previous: u64) -> JournalFuture<'a, u64> {
+        // A hit needs no file I/O. If a refill owns the lock, wait off the gateway thread.
+        if let Ok(next) = next_after(previous)
+            && let Ok(ranges) = self.ranges.try_lock()
+            && ranges
+                .get(sid)
+                .is_some_and(|(first, last)| (*first..=*last).contains(&next))
+        {
+            return Box::pin(async move { Ok(next) });
+        }
+        let dir = self.dir.clone();
+        let ranges = self.ranges.clone();
+        let sid = sid.to_owned();
+        blocking(move || {
+            let base = session_base(&dir, &sid)?;
+            let next = next_after(previous)?;
+            let mut ranges = ranges
+                .lock()
+                .map_err(|_| io::Error::other("Journal ranges unavailable"))?;
+            if ranges
+                .get(&sid)
+                .is_some_and(|(first, last)| (*first..=*last).contains(&next))
+            {
+                return Ok(next);
+            }
+            let _guard = FLOOR_LOCK
+                .lock()
+                .map_err(|_| io::Error::other("Journal lock unavailable"))?;
+            fs::create_dir_all(&dir)?;
+            let lock = OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(dir.join(".seq.lock"))?;
+            record_lock(&lock)?;
+            let first = next.max(next_after(read_floor(&base)?)?);
+            let last = first
+                .checked_add(RESERVATION_COUNT - 1)
+                .filter(|n| *n <= i64::MAX as u64)
+                .ok_or_else(|| io::Error::other("Journal sequence exhausted"))?;
+            write_floor(&base, last)?;
+            ranges.insert(sid, (first, last));
+            Ok(first)
+        })
+    }
+
+    fn submit(&self, event: Event, stored: bool) -> JournalFuture<'_, Option<JournalReceipt>> {
+        if !stored {
+            let _ = self.writer.try_send(WriteWork::Row(WriteRow {
+                event,
+                stored,
+                done: None,
+            }));
+            return Box::pin(async { Ok(None) });
+        }
+        let (done, receipt) = oneshot::channel();
+        let pending = self.writer.try_send(WriteWork::Row(WriteRow {
+            event,
+            stored,
+            done: Some(done),
+        }));
+        let writer = self.writer.clone();
+        Box::pin(async move {
+            match pending {
+                Err(mpsc::error::TrySendError::Closed(_)) => return Ok(None),
+                Err(mpsc::error::TrySendError::Full(row)) => {
+                    if !matches!(
+                        time::timeout(WRITE_TIMEOUT, writer.send(row)).await,
+                        Ok(Ok(()))
+                    ) {
+                        return Ok(None);
+                    }
+                }
+                Ok(()) => (),
+            }
+            let receipt: JournalReceipt = Box::pin(async move {
+                Ok(matches!(
+                    time::timeout(WRITE_TIMEOUT, receipt).await,
+                    Ok(Ok(true))
+                ))
+            });
+            Ok(Some(receipt))
+        })
+    }
+
+    fn read<'a>(&'a self, sid: &'a str) -> JournalFuture<'a, JournalSnapshot> {
+        let dir = self.dir.clone();
+        let sid = sid.to_owned();
+        blocking(move || read_snapshot(&session_base(&dir, &sid)?))
+    }
+}
+
+fn remove_session(dir: &Path, sid: &str) -> io::Result<()> {
+    let base = session_base(dir, sid)?;
+    for ext in ["ndjson", "seq"] {
+        match fs::remove_file(base.with_extension(ext)) {
+            Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
+            _ => (),
+        }
+    }
+    if let Some(gateway) = dir.parent() {
+        markers::forget(gateway, sid);
+    }
+    Ok(())
+}
+
+fn blocking<'a, T, F>(f: F) -> JournalFuture<'a, T>
+where
+    T: Send + 'static,
+    F: FnOnce() -> io::Result<T> + Send + 'static,
+{
+    // Copy request coordinates before this call; a worker does not hold a
+    // reference into the local gateway.
+    Box::pin(async move {
+        let result = task::spawn_blocking(f)
+            .await
+            .map_err(|e| JournalError(e.to_string()))?;
+        result.map_err(|e| JournalError(e.to_string()))
+    })
+}
+
+fn next_after(previous: u64) -> io::Result<u64> {
+    previous
+        .checked_add(1)
+        .filter(|n| *n <= i64::MAX as u64)
+        .ok_or_else(|| io::Error::other("Journal sequence exhausted"))
+}
+
+fn session_base(dir: &Path, sid: &str) -> io::Result<PathBuf> {
+    let normal = session_id(sid)
+        .filter(|normal| normal == sid)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Invalid journal session ID"))?;
+    Ok(dir.join(normal))
+}
+
+#[cfg(unix)]
+fn record_lock(file: &File) -> io::Result<()> {
+    use rustix::{
+        fs::{FlockOperation, fcntl_lock},
+        io::Errno,
+    };
+    loop {
+        match fcntl_lock(file, FlockOperation::LockExclusive) {
+            Err(Errno::INTR) => (),
+            result => return result.map_err(Into::into),
+        }
+    }
+}
+
+#[cfg(windows)]
+fn record_lock(file: &File) -> io::Result<()> {
+    file.lock()
+}
+
+#[cfg(not(any(unix, windows)))]
+fn record_lock(_: &File) -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "Journal file lock unavailable",
+    ))
+}
+
+fn read_floor(base: &Path) -> io::Result<u64> {
+    match fs::read_to_string(base.with_extension("seq")) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(0),
+        data => data?
+            .trim()
+            .parse::<i64>()
+            .map(|n| n.max(0) as u64)
+            .map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidData, "Invalid journal sequence floor")
+            }),
+    }
+}
+
+fn write_floor(base: &Path, floor: u64) -> io::Result<()> {
+    let tmp = base.with_extension("seq.tmp");
+    fs::write(&tmp, floor.to_string())?;
+    fs::rename(tmp, base.with_extension("seq"))
+}
+
+fn read_snapshot(base: &Path) -> io::Result<JournalSnapshot> {
+    let file = match File::open(base.with_extension("ndjson")) {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(JournalSnapshot::default()),
+        Err(e) => return Err(e),
+    };
+    let metadata = file.metadata()?;
+    read_open_snapshot(file, file_identity(&metadata), metadata.len())
+}
+
+fn file_identity(metadata: &fs::Metadata) -> Option<(u64, u64)> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some((metadata.dev(), metadata.ino()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = metadata;
+        None
+    }
+}
+
+fn read_open_snapshot(
+    file: File,
+    identity: Option<(u64, u64)>,
+    size: u64,
+) -> io::Result<JournalSnapshot> {
+    let mut bytes = Vec::new();
+    file.take(size).read_to_end(&mut bytes)?;
+    Ok(JournalSnapshot::new(identity, bytes))
+}
+
+fn write_event(
+    dir: &Path,
+    event: &Event,
+    producer: &str,
+    pid: i64,
+    stored: bool,
+) -> io::Result<()> {
+    let base = session_base(dir, event.sid())?;
+    fs::create_dir_all(dir)?;
+    let file = base.with_extension("ndjson");
+    let row = JournalRecord::encode(event, producer, pid, stored);
+    if event.name() == "turn.started" {
+        return rotate(&file, &[], &row);
+    }
+    let mut handle = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(&file)?;
+    let len = handle.metadata()?.len();
+    if len > MAX_JOURNAL_BYTES {
+        let mut head = Vec::new();
+        BufReader::new(handle.take(len)).read_until(b'\n', &mut head)?;
+        if head.last() != Some(&b'\n') {
+            head.clear();
+        }
+        return rotate(&file, &head, &row);
+    }
+    let complete = complete_length(&mut handle, len)?;
+    if complete < len {
+        handle.set_len(complete)?;
+    }
+    handle.seek(SeekFrom::Start(complete))?;
+    handle.write_all(&row)
+}
+
+fn complete_length(file: &mut File, len: u64) -> io::Result<u64> {
+    if len == 0 {
+        return Ok(0);
+    }
+    file.seek(SeekFrom::Start(len - 1))?;
+    let mut last = [0u8; 1];
+    file.read_exact(&mut last)?;
+    if last[0] == b'\n' {
+        return Ok(len);
+    }
+    let mut end = len - 1;
+    let mut chunk = [0; 8192];
+    while end != 0 {
+        let start = end.saturating_sub(chunk.len() as u64);
+        let bytes = &mut chunk[..(end - start) as usize];
+        file.seek(SeekFrom::Start(start))?;
+        file.read_exact(bytes)?;
+        if let Some(pos) = bytes.iter().rposition(|b| *b == b'\n') {
+            return Ok(start + pos as u64 + 1);
+        }
+        end = start;
+    }
+    Ok(0)
+}
+
+fn rotate(file: &Path, head: &[u8], row: &[u8]) -> io::Result<()> {
+    let dir = file.parent().expect("journal directory");
+    loop {
+        let n = REPLACEMENT_ID.fetch_add(1, Ordering::Relaxed);
+        let tmp = dir.join(format!("journal-{}-{n}.rotate", std::process::id()));
+        let mut replacement = match OpenOptions::new().write(true).create_new(true).open(&tmp) {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        };
+        let result = replacement
+            .write_all(head)
+            .and_then(|_| replacement.write_all(row));
+        drop(replacement);
+        let result = result.and_then(|_| fs::rename(&tmp, file));
+        if result.is_err() {
+            let _ = fs::remove_file(tmp);
+        }
+        return result;
+    }
+}

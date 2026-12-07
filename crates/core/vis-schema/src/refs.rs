@@ -1,0 +1,295 @@
+use crate::regex::Regex;
+use crate::{Problem, regex, uri};
+use serde_json::Value;
+use std::{collections::BTreeMap, sync::OnceLock};
+
+pub(crate) const META: &str = "https://json-schema.org/draft/2020-12/schema";
+pub(crate) const DEPTH: usize = 192;
+
+pub(crate) fn bundled() -> &'static [Value] {
+    static DOCS: OnceLock<Vec<Value>> = OnceLock::new();
+    DOCS.get_or_init(|| {
+        serde_json::from_str(include_str!("meta.json")).expect("bundled meta-schema JSON")
+    })
+}
+
+#[derive(Clone)]
+pub(crate) struct Entry<'a> {
+    pub schema: &'a Value,
+    pub base: String,
+}
+
+pub(crate) struct Index<'a> {
+    pub root: Entry<'a>,
+    resources: BTreeMap<String, Entry<'a>>,
+    dynamic: BTreeMap<String, BTreeMap<&'a str, Entry<'a>>>,
+    patterns: BTreeMap<&'a str, Regex>,
+    pub annotate: bool,
+}
+
+impl<'a> Index<'a> {
+    pub fn build(
+        root: &'a Value,
+        bundled: &'a [Value],
+        registry: &[(&str, &'a Value)],
+    ) -> Result<Self, Problem> {
+        let mut this = Self {
+            root: Entry {
+                schema: root,
+                base: base_of("", root),
+            },
+            resources: BTreeMap::new(),
+            dynamic: BTreeMap::new(),
+            patterns: BTreeMap::new(),
+            annotate: false,
+        };
+        for doc in bundled {
+            this.walk(doc, "", &mut String::new(), 0)?;
+        }
+        for &(uri, doc) in registry {
+            let entry = Entry {
+                schema: doc,
+                base: uri.to_owned(),
+            };
+            this.resources.insert(uri.to_owned(), entry);
+            this.walk(doc, uri, &mut String::new(), 0)?;
+        }
+        this.walk(root, "", &mut String::new(), 0)?;
+        this.resources.insert(String::new(), this.root.clone());
+        this.resources
+            .insert(this.root.base.clone(), this.root.clone());
+        Ok(this)
+    }
+
+    fn pattern(&mut self, text: &'a str, path: &str) -> Result<(), Problem> {
+        if !self.patterns.contains_key(text) {
+            let pattern = regex::compile(text).map_err(|why| {
+                problem(
+                    path,
+                    "pattern",
+                    format!("invalid regular expression at {path}: {why}"),
+                )
+            })?;
+            self.patterns.insert(text, pattern);
+        }
+        Ok(())
+    }
+
+    pub fn matches(&self, pattern: &str, text: &str) -> bool {
+        self.patterns.get(pattern).is_some_and(|p| p.is_match(text))
+    }
+
+    fn walk(
+        &mut self,
+        schema: &'a Value,
+        parent: &str,
+        path: &mut String,
+        depth: usize,
+    ) -> Result<(), Problem> {
+        if depth > DEPTH {
+            return Err(problem(path, "", "schema recursion did not terminate"));
+        }
+        let Some(map) = schema.as_object() else {
+            return Ok(());
+        };
+        if let Some(pattern) = schema["pattern"].as_str() {
+            let len = path.len();
+            uri::push(path, "pattern");
+            self.pattern(pattern, path)?;
+            path.truncate(len);
+        }
+        let base = base_of(parent, schema);
+        let mut empty = String::new();
+        let path = if schema["$id"].is_string() {
+            self.resources.insert(
+                base.clone(),
+                Entry {
+                    schema,
+                    base: base.clone(),
+                },
+            );
+            &mut empty
+        } else {
+            path
+        };
+        for key in ["$anchor", "$dynamicAnchor"] {
+            if let Some(a) = schema[key].as_str() {
+                let entry = Entry {
+                    schema,
+                    base: base.clone(),
+                };
+                self.resources
+                    .insert([&base, "#", a].concat(), entry.clone());
+                if key == "$dynamicAnchor" {
+                    self.dynamic
+                        .entry(base.clone())
+                        .or_default()
+                        .insert(a, entry);
+                }
+            }
+        }
+        for (key, value) in map {
+            let len = path.len();
+            uri::push(path, key);
+            match key.as_str() {
+                "additionalProperties"
+                | "contains"
+                | "contentSchema"
+                | "else"
+                | "if"
+                | "not"
+                | "propertyNames"
+                | "then"
+                | "unevaluatedItems"
+                | "unevaluatedProperties"
+                | "additionalItems" => {
+                    self.annotate |= key.starts_with("unevaluated");
+                    self.walk(value, &base, path, depth + 1)?;
+                }
+                "allOf" | "anyOf" | "oneOf" | "prefixItems" | "items" if value.is_array() => {
+                    for (i, child) in value.as_array().into_iter().flatten().enumerate() {
+                        let parent = path.len();
+                        uri::push(path, &i.to_string());
+                        self.walk(child, &base, path, depth + 1)?;
+                        path.truncate(parent);
+                    }
+                }
+                "items" => self.walk(value, &base, path, depth + 1)?,
+                "$defs" | "definitions" | "dependencies" | "dependentSchemas"
+                | "patternProperties" | "properties" => {
+                    for (name, child) in value.as_object().into_iter().flatten() {
+                        let parent = path.len();
+                        uri::push(path, name);
+                        if key == "patternProperties" {
+                            self.pattern(name, path)?;
+                        }
+                        self.walk(child, &base, path, depth + 1)?;
+                        path.truncate(parent);
+                    }
+                }
+                _ => (),
+            }
+            path.truncate(len);
+        }
+        Ok(())
+    }
+
+    pub fn lookup(&self, u: &str) -> Option<Entry<'a>> {
+        let (base, fragment) = uri::fragment(u);
+        if let Some(entry) = self.resources.get(u) {
+            return Some(entry.clone());
+        }
+        let mut entry = self.resources.get(base)?.clone();
+        if fragment.is_empty() {
+            return Some(entry);
+        }
+        for token in fragment.strip_prefix('/')?.split('/') {
+            let key = uri::token(token);
+            entry.schema = if let Some(a) = entry.schema.as_array() {
+                a.get(if let Some(k) = key.strip_prefix('+') {
+                    k.parse().ok()?
+                } else {
+                    key.parse::<usize>().ok()?
+                })?
+            } else {
+                entry.schema.get(key.as_ref())?
+            };
+            if entry.schema["$id"].is_string() {
+                entry.base = base_of(&entry.base, entry.schema);
+            }
+        }
+        Some(entry)
+    }
+
+    pub fn target(&self, u: &str, dynamic: bool, scope: &[String]) -> Option<Entry<'a>> {
+        let entry = self.lookup(u);
+        let (_, fragment) = uri::fragment(u);
+        if dynamic
+            && !fragment.is_empty()
+            && !fragment.starts_with('/')
+            && entry
+                .as_ref()
+                .is_none_or(|e| e.schema["$dynamicAnchor"].as_str() == Some(fragment))
+        {
+            for base in scope {
+                if let Some(anchor) = self.dynamic.get(base).and_then(|a| a.get(fragment)) {
+                    return Some(anchor.clone());
+                }
+            }
+        }
+        entry
+    }
+
+    pub fn check_refs(&self) -> Result<(), Vec<Problem>> {
+        let mut errors = Vec::new();
+        self.walk_refs(self.root.schema, "", &mut String::new(), 0, &mut errors);
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors)
+        }
+    }
+
+    fn walk_refs(
+        &self,
+        node: &Value,
+        base: &str,
+        path: &mut String,
+        depth: usize,
+        errors: &mut Vec<Problem>,
+    ) {
+        if depth > DEPTH {
+            errors.push(problem(path, "", "schema recursion did not terminate"));
+            return;
+        }
+        let len = path.len();
+        if let Some(object) = node.as_object() {
+            let base = base_of(base, node);
+            if let Some(r) = node["$ref"].as_str()
+                && self.lookup(&uri::resolve(&base, r)).is_none()
+            {
+                let message = format!(
+                    "cannot resolve $ref {} (only references inside the schema resolve)",
+                    crate::eval::quoted(r)
+                );
+                if !errors.iter().any(|e| e.message == message) {
+                    uri::push(path, "$ref");
+                    errors.push(problem(path, "$ref", message));
+                    path.truncate(len);
+                }
+            }
+            for (key, child) in object {
+                if matches!(key.as_str(), "const" | "default" | "enum" | "examples") {
+                    continue;
+                }
+                uri::push(path, key);
+                self.walk_refs(child, &base, path, depth + 1, errors);
+                path.truncate(len);
+            }
+        } else if let Some(array) = node.as_array() {
+            for (i, child) in array.iter().enumerate() {
+                uri::push(path, &i.to_string());
+                self.walk_refs(child, base, path, depth + 1, errors);
+                path.truncate(len);
+            }
+        }
+    }
+}
+
+pub(crate) fn problem(path: &str, keyword: &str, message: impl Into<String>) -> Problem {
+    Problem {
+        instance_path: String::new(),
+        schema_path: path.to_owned(),
+        keyword: keyword.to_owned(),
+        message: message.into(),
+        params: Box::default(),
+    }
+}
+
+pub(crate) fn base_of(base: &str, schema: &Value) -> String {
+    if let Some(id) = schema["$id"].as_str() {
+        uri::fragment(&uri::resolve(base, id)).0.to_owned()
+    } else {
+        base.to_owned()
+    }
+}

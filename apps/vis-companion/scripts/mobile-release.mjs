@@ -2,7 +2,7 @@
 /**
  * Trigger a two-store companion release without inventing an app version.
  *
- * VIS_VERSION is always the marketing version. A regular `vX.Y.Z` tag releases
+ * The product version is always the marketing version. A regular `vX.Y.Z` tag releases
  * that exact commit automatically. App-only follow-ups keep X.Y.Z and create an
  * immutable `companion-vX.Y.Z-build.N` tag, where N is the git-derived store build
  * number. Each tag push runs the same mobile-release workflow exactly once.
@@ -72,7 +72,7 @@ if (
   command('git', ['merge-base', '--is-ancestor', regularCommit, head], { allowFailure: true })
     .status !== 0
 ) {
-  die(`${regularTag} is not an ancestor of HEAD; VIS_VERSION cannot describe this branch`);
+  die(`${regularTag} is not an ancestor of HEAD; the product version cannot describe this branch`);
 }
 
 const remoteTagObject =

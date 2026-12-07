@@ -96,9 +96,6 @@ also grant access to `~/.vis`. Declare the state directory only to change its ac
 
 Vis gives jailed processes read-only access to these host files:
 
-- **Java installations.** Vis checks the host JVM, host `JAVA_HOME`, and first absolute `java`
-  on the host `PATH`. It resolves symlinks and checks for a Java installation layout. It does not
-  run launchers, scan other versions, or grant the full toolchain manager directory.
 - **The global Git configuration.** To let `git` work in the jail, Vis grants `~/.gitconfig`,
   `~/.config/git/config`, `~/.config/git/ignore`, `~/.config/git/attributes`, and their `include`
   files. Vis respects `XDG_CONFIG_HOME` and `GIT_CONFIG_GLOBAL`. This grant does not give access to Git credential files.
@@ -107,13 +104,8 @@ These entries are not in `session["workspace"]["filesystem_roots"]`, because def
 skip them and they have no Python name. They do not widen access for Python filesystem tools. Explicit roots keep their access and search settings, and deny rules take precedence. After
 a host toolchain change, run `/reload` to update an existing session.
 
-If a language call or `environment:` sets `JAVA_HOME`, Vis puts that JDK's `bin` first on the
-child's `PATH`. Vis also grants the jailed child read access to that directory. The launcher,
-the JVMs it starts, and `tools.deps` then use your chosen JDK.
-
-If the environment sets or unsets `PATH`, that change takes precedence. If the `bin` directory has no executable
-`java`, `JAVA_HOME` does not select a JDK. Other environment overrides do not grant access.
-Add an explicit grant for a different or unrecognized toolchain.
+Environment overrides do not grant access. Add an explicit grant for a toolchain outside the
+allowed roots.
 
 ### Deny specific files
 
@@ -232,12 +224,12 @@ jail:
 Use `methods` for an explicit method list and `allow` for exceptions by method and path. `ports`
 applies to HTTP CONNECT, SOCKS, and ordinary HTTP.
 
-For HTTPS inspection, common HTTP clients get CA environment variables and managed JVMs get a
-trust store. Both use a temporary session CA. Raw TCP uses SOCKS5 on the same proxy port. The
+For HTTPS inspection, common HTTP clients get CA environment variables that name a temporary
+session CA. Raw TCP uses SOCKS5 on the same proxy port. The
 proxy checks the host and port but not HTTP methods or paths. If a program ignores proxy variables,
 like `ssh`, configure the proxy in that program.
 
-Some clients, such as Java HTTP clients, omit proxy credentials. Each Python worker gets its own
+Some HTTP clients omit proxy credentials. Each Python worker gets its own
 proxy port for that reason. The port stays assigned until the gateway stops, even if the session
 ends. After 256 ports, new Python workers use the shared proxy. Clients that omit credentials then
 get a 407 error until you restart the gateway.
@@ -259,8 +251,6 @@ jail:
   network:
     inbound_ports: [5273]
 ```
-
-Managed nREPL uses its own preselected loopback port and does not inherit this list.
 
 ### Local servers and child processes
 
@@ -321,7 +311,7 @@ VIS_RUNTIME_DIR="$TASK/runtime" HOME="$TASK/home" vis-agent -p "Fix the failing 
 ```
 
 An engine started with the Python SDK's `Client.stdio()` inherits the SDK process's environment,
-including `VIS_RUNTIME_DIR`. The JVM property `-Dvis.runtime.dir` overrides the variable. Vis refuses to start and reports the cause if the directory fails any of
+including `VIS_RUNTIME_DIR`. Vis refuses to start and reports the cause if the directory fails any of
 these checks. It does not fall back to `/tmp`.
 
 - Use an absolute path to an existing directory.

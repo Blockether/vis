@@ -1,0 +1,21 @@
+[package]
+name = "vis-events"
+description = "Vis event envelope, subscriptions and replay. No I/O."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+futures-core = { version = "0.3", default-features = false }
+serde_json = "1"
+vis-codec = { path = "../vis-codec" }
+
+[dev-dependencies]
+vis-testkit = { path = "../../test/vis-testkit" }
+
+[package.metadata.vis]
+wasm = true
+
+[lints]
+workspace = true

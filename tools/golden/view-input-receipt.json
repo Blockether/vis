@@ -1,0 +1,178 @@
+{
+  "require_token": true,
+  "headers": {
+    "accept": "application/json",
+    "content-type": "application/json",
+    "authorization": "Bearer ${token}",
+    "x-vis-gateway-secret": "${token}",
+    "x-vis-protocol": "23",
+    "x-vis-min-gateway-protocol": "22",
+    "x-vis-client": "vis-sdk"
+  },
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/clients",
+        "body": {
+          "name": "golden-view-owner"
+        }
+      },
+      "capture": {
+        "lease": "/body/json/client_id"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/clients",
+        "body": {
+          "name": "golden-view-other"
+        }
+      },
+      "capture": {
+        "other": "/body/json/client_id"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions",
+        "body": {
+          "channel": "tui",
+          "root": "${workspace}",
+          "title": "Views",
+          "runtime_id": "python",
+          "extensions": [],
+          "idempotency_key": "tui:${idempotency}"
+        },
+        "headers": {
+          "x-vis-client-id": "${lease}"
+        }
+      },
+      "capture": {
+        "sid": "/body/json/id"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions/${sid}/views/input",
+        "body": {
+          "title": "Name",
+          "timeout_ms": 30000,
+          "nodes": [
+            {
+              "id": "name",
+              "name": "name",
+              "type": "plaintext",
+              "label": "Name",
+              "is_required": true
+            }
+          ]
+        },
+        "headers": {
+          "x-vis-client-id": "${lease}"
+        }
+      },
+      "capture": {
+        "form": "/body/json/request_id"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/${sid}/views/input",
+        "headers": {
+          "x-vis-client-id": "${lease}"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/${sid}/views/input/${form}",
+        "headers": {
+          "x-vis-client-id": "${other}"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/${sid}/views/input/${form}",
+        "headers": {
+          "x-vis-client-id": "${lease}"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions/${sid}/views/${form}/actions",
+        "body": {
+          "action": "submit",
+          "values": {
+            "name": "Robin"
+          }
+        },
+        "headers": {
+          "x-vis-client-id": "${lease}"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/${sid}/views/input/${form}",
+        "headers": {
+          "x-vis-client-id": "${lease}"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions/${sid}/views/input",
+        "body": {
+          "title": "Name",
+          "timeout_ms": 30000,
+          "nodes": [
+            {
+              "id": "name",
+              "name": "name",
+              "type": "plaintext",
+              "label": "Name",
+              "is_required": true
+            }
+          ]
+        },
+        "headers": {
+          "x-vis-client-id": "${lease}"
+        }
+      },
+      "capture": {
+        "cancel": "/body/json/request_id"
+      }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "path": "/v1/sessions/${sid}/views/input/${cancel}",
+        "headers": {
+          "x-vis-client-id": "${lease}"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/${sid}/views/input/${cancel}",
+        "headers": {
+          "x-vis-client-id": "${lease}"
+        }
+      }
+    }
+  ],
+  "provider": true
+}

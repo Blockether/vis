@@ -88,6 +88,15 @@ describe('a cold start reopens only the transcript the app died on', () => {
     view.unmount();
   });
 
+  it('ignores the subscription list, which remembers every session ever visited', async () => {
+    seed('vis.sessionSubscriptions', JSON.stringify({ [LAPTOP]: ['s1'] }));
+    const view = coldStart();
+
+    expect(await screen.findByText('Session one')).toBeVisible();
+    expect(screen.queryByLabelText('Message Vis')).toBeNull();
+    view.unmount();
+  });
+
   it('forgets the transcript the moment the user goes back to the list', async () => {
     const view = coldStart();
     fireEvent.click(await screen.findByText('Session one'));

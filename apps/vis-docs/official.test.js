@@ -164,7 +164,7 @@ test('cards show the repository name and badge, then owner and version, then sta
 });
 
 test('the Center accepts the shared v2 fixture and rejects its invalid variants', () => {
-  const fixtures = '../../packages/vis-contract/resources/vis-contract/fixtures/';
+  const fixtures = '../../contract/fixtures/';
   const valid = readFileSync(fixtures + 'extension-v2.json', 'utf8');
   const descriptor = extensionContract(valid);
   expect(descriptor.executables).toEqual([{ name: 'probe', reason: 'Check the input file.' }]);
@@ -183,7 +183,7 @@ test('the Center accepts the shared v2 fixture and rejects its invalid variants'
 });
 
 test('the Center checks package result references', () => {
-  const path = '../../packages/vis-contract/resources/vis-contract/fixtures/extension-definitions.json';
+  const path = '../../contract/fixtures/extension-definitions.json';
   const fixture = JSON.parse(readFileSync(path, 'utf8'));
   expect(extensionContract(JSON.stringify(fixture))).toEqual(fixture);
   fixture.tools[0].result.$ref = '#/$defs/Absent';

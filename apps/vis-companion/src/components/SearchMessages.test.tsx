@@ -2,7 +2,7 @@
 import { render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-import councilWake from '../../../../packages/vis-contract/resources/vis-contract/fixtures/council-wake.json';
+import councilWake from '../../../../contract/fixtures/council-wake.json';
 import { STORY_SESSION_SEARCH_MATCH } from '../dev/story-data';
 import type { SessionMatch } from '../lib/gateway';
 import { SearchMessages } from './SearchMessages';

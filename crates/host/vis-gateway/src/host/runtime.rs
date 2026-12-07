@@ -1,0 +1,2171 @@
+//! Start the installed worker on its first tool call. Text turns need no worker.
+
+mod automation;
+pub(crate) mod checkpoint;
+mod cli;
+mod digest;
+pub(crate) mod doctor;
+mod extension_scope;
+mod format;
+mod migration;
+mod prompt_inspector;
+#[cfg(test)]
+mod proof;
+pub(super) mod provider_scope;
+mod retained;
+mod sdk_shell;
+mod session_facts;
+pub(super) mod setting_owner;
+use super::tokenizer;
+pub(crate) use cli::{alias as cli_alias, run as cli};
+
+pub(crate) fn cli_alias_available(name: &str) -> bool {
+    migration::distribution()["runtime_cli_aliases"]
+        .get(name)
+        .is_some_and(Value::is_object)
+}
+
+use super::callbacks::TaskHandles;
+#[cfg(windows)]
+use crate::compat::fs::{DirBuilderExt, canonicalize};
+use crate::{policy_settings, server::NativeRandom};
+use serde_json::{Value, json};
+use std::{
+    cell::{Cell, RefCell},
+    collections::BTreeMap,
+    env, fs, io,
+    path::{Path, PathBuf},
+    rc::{Rc, Weak},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+#[cfg(unix)]
+use std::{fs::canonicalize, os::unix::fs::DirBuilderExt};
+use tokio::sync::Mutex;
+use vis_config::{Config, ConfigSources};
+use vis_core::{
+    ApiError,
+    ports::{Clock, Random},
+    services::Configuration,
+    store::{ModelPin, NewSession, SessionFacts, Store},
+};
+use vis_engine::{
+    driver::{Invocation, Run, Tools},
+    prompt,
+    transcript::ToolResult,
+};
+use vis_guest::{
+    Namespace,
+    runtime::{self, Descriptor, Object, Operation, Role, StateFormat, package},
+};
+use vis_guest_native::{Package, PackageRuntime, Target, discover_installed, file_bindings};
+use vis_jail_native::files::{Authority, Identity};
+#[cfg(unix)]
+use vis_jail_native::{Jail, Launcher};
+/// Windows loads one copy-in jail per spawn from these resources.
+#[cfg(windows)]
+type Jail = PathBuf;
+#[cfg(unix)]
+use vis_policy::Egress;
+use vis_policy::{Access, Policy, Rule};
+use vis_providers::{canonical::ToolDefinition, ports::LocalFuture};
+use vis_tools_native::{RuntimeFactory, Scope, Session, ToolPorts};
+#[cfg(target_os = "linux")]
+use {vis_guest_native::LaunchPurpose, vis_policy::WorkerPaths};
+
+use crate::store::{
+    NativeStore,
+    guest_files::{Active as AttachmentOwner, GuestFiles},
+};
+
+pub(crate) struct Installed {
+    store: NativeStore,
+    home: PathBuf,
+    configuration: Configuration,
+    packages: Vec<Arc<Package>>,
+    pinned_versions: RefCell<BTreeMap<(String, String), Arc<Package>>>,
+    active_prompts: RefCell<BTreeMap<String, Weak<crate::turns::LiveCapabilities>>>,
+    resources: Option<PathBuf>,
+    tokenizer: tokenizer::Cache,
+    pub(crate) shells: sdk_shell::Shells,
+    gateway: RefCell<Weak<vis_core::Gateway>>,
+    provider_scopes: provider_scope::Scopes,
+    retained: retained::Cache,
+    automation_runtimes: RefCell<automation::RuntimeCatalog>,
+    extension_reload: Mutex<()>,
+    extension_scopes: extension_scope::Scopes,
+}
+
+type Tool = (
+    Rc<LazyWorker>,
+    ToolDefinition,
+    String,
+    String,
+    crate::turns::RuntimePrompt,
+);
+
+impl Installed {
+    pub(super) async fn discover(
+        home: PathBuf,
+        configuration: Configuration,
+        store: NativeStore,
+    ) -> Self {
+        let discover_from = home.clone();
+        let (packages, resources) = crate::host::spawn_blocking(move || discover(&discover_from))
+            .await
+            .unwrap_or_default();
+        Self {
+            store,
+            home,
+            configuration,
+            packages: packages.into_iter().map(Arc::new).collect(),
+            pinned_versions: Default::default(),
+            resources,
+            active_prompts: Default::default(),
+            tokenizer: Default::default(),
+            shells: Default::default(),
+            gateway: RefCell::default(),
+            provider_scopes: Default::default(),
+            retained: Default::default(),
+            automation_runtimes: Default::default(),
+            extension_reload: Default::default(),
+            extension_scopes: Default::default(),
+        }
+    }
+
+    pub(super) fn attach(self: &Rc<Self>, gateway: &Rc<vis_core::Gateway>) {
+        let previous = self.gateway.replace(Rc::downgrade(gateway));
+        if previous.strong_count() == 0 {
+            self.schedule_scope_reaper();
+        }
+    }
+
+    pub(crate) fn release_session(&self, id: &str) {
+        self.retained.release(id);
+        self.shells.release(|(_, session)| session == id);
+        super::extensions::release_worker_views(id);
+    }
+
+    pub(super) fn reload_extensions<'a>(
+        &'a self,
+        workspace: Option<String>,
+    ) -> vis_core::services::ApiFuture<'a, vis_core::extensions::Reload> {
+        Box::pin(async move {
+            use super::extensions::directories;
+            let _load = self.extension_reload.lock().await;
+            let failed = || {
+                ApiError::new(
+                    503,
+                    "extensions-unavailable",
+                    "The extension runtime is not available",
+                )
+            };
+            let mut paths = self.configuration.paths.clone();
+            paths.root.clone_from(&workspace);
+            let id = Config::read(
+                self.configuration.files.clone(),
+                paths,
+                ConfigSources::default(),
+            )
+            .await
+            .map_err(|_| config_error())?
+            .runtime()
+            .map_err(|_| config_error())?;
+            let root = workspace.map(PathBuf::from);
+            self.retained.clear();
+            self.provider_scopes.invalidate(root.as_deref());
+            super::extensions::clear_loose_discovery();
+            let canonical = root.as_deref().and_then(|path| canonicalize(path).ok());
+            super::extensions::reload_worker_views(canonical.as_deref().or(root.as_deref()));
+            self.extension_scopes.reload(root.as_deref()).await;
+            let gateway = self.gateway.borrow().upgrade();
+            if let Some(gw) = &gateway {
+                gw.views().retire_extension_views(gw, None).await;
+            }
+            let (home, user) = host_roots(&self.home).map_err(|_| failed())?;
+            let mut report = vis_core::extensions::Reload::default();
+            for (scope, path) in directories(&home, &user, root.as_deref()) {
+                let mut catalog = BTreeMap::new();
+                let mut complete = self.resources.is_some() && !self.packages.is_empty();
+                let mut loaded = Vec::new();
+                let mut failed_count = 0;
+                for package in &self.packages {
+                    if self.resources.is_some() {
+                        let scope_root = root.clone().filter(|_| scope == "project");
+                        let bound = self
+                            .extension_scope(
+                                "",
+                                scope_root,
+                                ConfigSources {
+                                    global: scope == "global",
+                                    project: scope == "project",
+                                },
+                                package.clone(),
+                            )
+                            .await
+                            .map_err(|_| failed())?;
+                        let rows = &bound.declarations;
+                        let failures = bound.failed.len();
+                        let runtime = &package.descriptor().id;
+                        if runtime == &id {
+                            loaded = rows
+                                .iter()
+                                .filter_map(|row| row["name"].as_str().map(str::to_owned))
+                                .collect();
+                            failed_count = failures;
+                        }
+                        complete &= failures == 0;
+                        for row in rows {
+                            if let Some(name) = row["name"].as_str() {
+                                catalog.insert(name.to_owned(), (runtime.clone(), row.clone()));
+                            }
+                        }
+                    }
+                }
+                let owner_root = root.as_deref().filter(|_| scope == "project");
+                self.sync_automations(owner_root, catalog, complete).await?;
+                report.loaded += loaded.len() as u64;
+                report.failed += failed_count as u64;
+                report.scopes.push(json!({"scope":scope,"dirs":[path],"loaded":loaded.len(),"failed":failed_count,"extensions":loaded}));
+            }
+            Ok(report)
+        })
+    }
+
+    pub(crate) fn runtimes(&self) -> Vec<Value> {
+        let mut rows = BTreeMap::new();
+        for package in self.packages.iter().filter(|p| can_run(p)) {
+            let desc = package.descriptor();
+            if let Some(session) = &desc.session {
+                let persistent = matches!(&session.state, package::State::Stored { .. });
+                rows.insert(
+                    desc.id.clone(),
+                    public_descriptor(
+                        desc,
+                        &session.tool.name,
+                        persistent,
+                        self.resources.is_some(),
+                    ),
+                );
+            }
+        }
+        rows.into_values().collect()
+    }
+
+    pub(crate) async fn prepare_session(
+        &self,
+        mut input: NewSession,
+    ) -> Result<NewSession, ApiError> {
+        let mut paths = self.configuration.paths.clone();
+        if input.root.is_some() {
+            paths.root.clone_from(&input.root);
+        }
+        let raw_sources = input.sources.as_ref().map(|value| json!(value));
+        let sources = ConfigSources::from_saved(raw_sources.as_ref());
+        let config = Config::read(self.configuration.files.clone(), paths, sources)
+            .await
+            .map_err(|_| config_error())?;
+        let id = match input.runtime_id.take() {
+            Some(id) => id,
+            None => config.runtime().map_err(|_| config_error())?,
+        };
+        let package = if let Some(pin) = input.runtime_artifact_digest.take() {
+            let (package, _) = self.select_pin(&id, &pin).await?;
+            input.runtime_artifact_digest = Some(pin);
+            package
+        } else if let Some(package) = self.package(&id) {
+            if !can_run(&package) || self.resources.is_none() {
+                return Err(runtime_unavailable(&id));
+            }
+            let store = self.home.join("runtimes");
+            let selected = Arc::clone(&package);
+            let pin = crate::host::spawn_blocking(move || {
+                let digest = selected.review_and_pin(&store)?;
+                Ok::<_, io::Error>(format!("{}/{}", selected.descriptor().version, digest))
+            })
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .ok_or_else(|| runtime_unavailable(&id))?;
+            input.runtime_artifact_digest = Some(pin);
+            package
+        } else {
+            return Err(ApiError::new(
+                400,
+                "unknown-runtime",
+                format!("Unknown session runtime: {}", json!(id)),
+            )
+            .extra("runtime_id", id));
+        };
+        let mut names = super::extensions::builtin_names();
+        let root = input.root.as_deref().map(PathBuf::from);
+        if let Some(resources) = &self.resources
+            && package.descriptor().roles.contains(&Role::Extension)
+            && (input.client_extensions.is_some()
+                || package.descriptor().discovery.is_some()
+                    && input.model.is_none()
+                    && input.model_pref.is_none())
+        {
+            let (installed, extensions, _) = super::extensions::Installed::load_report(
+                self.home.clone(),
+                root,
+                resources,
+                sources,
+                package,
+                super::extensions::InstalledContext {
+                    store: self.store.clone(),
+                    session: String::new(),
+                    attachments: Default::default(),
+                    gateway: Weak::new(),
+                },
+            )
+            .await
+            .map_err(|_| config_error())?;
+            if input.client_extensions.is_some() {
+                names.extensions = extensions
+                    .iter()
+                    .filter_map(|row| row["name"].as_str().map(str::to_owned))
+                    .collect();
+                names
+                    .symbols
+                    .extend(installed.names().map(|name| name.replace('/', ".")));
+            }
+            if input.model.is_none() && input.model_pref.is_none() {
+                let config = config.providers();
+                let provider = config.default_provider.as_deref().or_else(|| {
+                    installed.provider_ids().find(|id| {
+                        installed
+                            .provider(id)
+                            .is_some_and(|row| row["is_managed"] == true)
+                            || config.providers.iter().any(|entry| entry.id == *id)
+                    })
+                });
+                if let Some(provider) = provider
+                    && let Some(row) = installed.provider(provider)
+                    && let Some(model) = config.default_model.as_deref().or_else(|| {
+                        row["preset"]["default_models"]
+                            .get(0)
+                            .and_then(Value::as_str)
+                    })
+                {
+                    input.model = Some(ModelPin {
+                        provider: provider.into(),
+                        model: model.into(),
+                    });
+                }
+            }
+        }
+        if let Some(wire) = input.client_extensions.as_ref() {
+            vis_core::extensions::client::Manifest::check(wire.clone(), &names)?;
+        }
+        input.runtime_id = Some(id);
+        Ok(input)
+    }
+
+    pub(super) async fn session_extension_names(
+        &self,
+        facts: &SessionFacts,
+        names: &mut vis_core::extensions::Names,
+    ) -> Result<(), ApiError> {
+        let Some(resources) = &self.resources else {
+            return Ok(());
+        };
+        let id = &facts.session.runtime_id;
+        let selected = if let Some(pin) = &facts.session.runtime_artifact_digest {
+            Some(self.select_pin(id, pin).await?.0)
+        } else {
+            self.package(id)
+        };
+        let Some(package) = selected else {
+            return Ok(());
+        };
+        let settings = self
+            .store
+            .settings_read(vis_core::store::SettingOwner::Session(
+                facts.session.id.clone(),
+            ))
+            .await?;
+        super::extensions::loose_names(
+            &self.home,
+            facts
+                .workspace
+                .as_ref()
+                .map(|workspace| Path::new(&workspace.root)),
+            &package,
+            resources,
+            ConfigSources::from_saved(settings.get(vis_config::SESSION_SOURCES)),
+            names,
+        )
+        .await
+        .map_err(|_| config_error())
+    }
+
+    pub(crate) async fn run_block(
+        &self,
+        facts: SessionFacts,
+        source: String,
+    ) -> Result<(String, bool), ApiError> {
+        let id = NativeRandom
+            .uuid()
+            .ok_or_else(|| ApiError::new(500, "internal-error", "Cannot make a block ID."))?;
+        let (worker, definition, _, _, _) =
+            self.tool(&facts, &id, None).await?.ok_or_else(|| {
+                ApiError::new(
+                    503,
+                    "runtime-unavailable",
+                    "Select an available session runtime.",
+                )
+            })?;
+        let result = worker
+            .evaluate(Invocation {
+                run: vis_engine::driver::Run {
+                    session_id: facts.session.id,
+                    turn_id: id.clone(),
+                    run_id: id.clone(),
+                },
+                iteration: 0,
+                index: 0,
+                call: vis_providers::canonical::ToolCall {
+                    id,
+                    name: definition.name,
+                    input: Value::Null,
+                },
+                source,
+                provider: None,
+            })
+            .await
+            .map_err(|_| migration::failed(&facts.session.runtime_id))?;
+        let mut output = result.stdout.unwrap_or_default();
+        output.truncate(output.trim_end().len());
+        let is_error = result.error.is_some();
+        if let Some(error) = result.error {
+            if !output.is_empty() {
+                output.push('\n');
+            }
+            output.push_str(&error);
+        }
+        Ok((output, is_error))
+    }
+
+    fn package(&self, id: &str) -> Option<Arc<Package>> {
+        self.packages
+            .iter()
+            .find(|p| p.descriptor().id == id)
+            .cloned()
+    }
+
+    async fn pinned(&self, id: &str, pin: &str) -> Result<Arc<Package>, ApiError> {
+        let unavailable =
+            || migration::unavailable(id, pin.rsplit_once('/').map_or(pin, |(_, digest)| digest));
+        let (version, digest) = pin.split_once('/').ok_or_else(unavailable)?;
+        let digest = runtime::Sha256::try_from(digest.to_owned()).map_err(|_| unavailable())?;
+        let digest = digest.as_str();
+        let key = (id.to_owned(), version.to_owned());
+        let same_version = self
+            .package(id)
+            .filter(|p| p.descriptor().version == version)
+            .or_else(|| self.pinned_versions.borrow().get(&key).cloned());
+        let cached = same_version.is_some();
+        let (home, runtime_id, version, digest) = (
+            self.home.clone(),
+            id.to_owned(),
+            version.to_owned(),
+            digest.to_owned(),
+        );
+        let package = crate::host::spawn_blocking(move || {
+            let package = match same_version {
+                Some(package) => package,
+                None => Arc::new(
+                    Package::resolve_at(&home, &runtime_id, &version, Target::host()?)
+                        .ok()?
+                        .with_sha256(digest::sha256),
+                ),
+            };
+            if !can_run(&package) {
+                return None;
+            }
+            package
+                .verify_admission(&home.join("runtimes"), &digest)
+                .ok()?;
+            Some(package)
+        })
+        .await
+        .ok()
+        .flatten()
+        .ok_or_else(unavailable)?;
+        if !cached {
+            let mut versions = self.pinned_versions.borrow_mut();
+            if versions.len() >= 8 {
+                versions.pop_first();
+            }
+            versions.insert(key, package.clone());
+        }
+        Ok(package)
+    }
+
+    async fn select_pin(
+        &self,
+        id: &str,
+        pin: &str,
+    ) -> Result<(Arc<Package>, Option<migration::Pin>), ApiError> {
+        if let Some(target) = migration::configured(id, pin) {
+            if pin.contains('/') {
+                self.pinned(id, pin).await?;
+            } else {
+                migration::verify_archive(&self.home, id, pin).await?;
+            }
+            let package = self.pinned(id, &target).await?;
+            let stored = package
+                .descriptor()
+                .session
+                .as_ref()
+                .is_some_and(|s| matches!(&s.state, package::State::Stored { .. }));
+            if !stored {
+                return Err(migration::failed(id));
+            }
+            return Ok((
+                package,
+                Some(migration::Pin {
+                    old: pin.to_owned(),
+                    new: target,
+                }),
+            ));
+        }
+        if let Some(package) = self.package(id).filter(|p| migration::accepts(p, pin)) {
+            migration::verify_archive(&self.home, id, pin).await?;
+            let path = self.home.join("runtimes");
+            let candidate = Arc::clone(&package);
+            let digest = crate::host::spawn_blocking(move || candidate.review(&path))
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .ok_or_else(|| migration::unavailable(id, pin))?;
+            let migration = migration::Pin {
+                old: pin.to_owned(),
+                new: format!("{}/{}", package.descriptor().version, digest),
+            };
+            return Ok((package, Some(migration)));
+        }
+        Ok((self.pinned(id, pin).await?, None))
+    }
+
+    pub(crate) async fn prepare_fork(
+        &self,
+        id: String,
+        through: Option<String>,
+    ) -> Result<(), ApiError> {
+        let facts = self
+            .store
+            .fork_facts(id, through)
+            .await
+            .map_err(|_| ApiError::new(409, "fork-failed", "Could not fork this session"))?;
+        let Some(facts) = facts else { return Ok(()) };
+        let runtime = &facts.session.runtime_id;
+        if let Some(pin) = &facts.session.runtime_artifact_digest {
+            let (_, migration) = self.select_pin(runtime, pin).await?;
+            if migration.is_some() {
+                self.tool(&facts, "fork", None).await?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) async fn tool(
+        &self,
+        facts: &SessionFacts,
+        activation: &str,
+        turn: Option<&vis_engine::queue::Turn>,
+    ) -> Result<Option<Tool>, ApiError> {
+        let id = &facts.session.runtime_id;
+        let (package, migration) = if let Some(pin) = &facts.session.runtime_artifact_digest {
+            self.select_pin(id, pin).await?
+        } else if let Some(package) = self.package(id) {
+            (package, None)
+        } else {
+            return Ok(None);
+        };
+        if !can_run(&package) {
+            return Err(runtime_unavailable(id));
+        }
+        let Some(resources) = &self.resources else {
+            return if migration.is_some() {
+                Err(migration::failed(id))
+            } else {
+                Ok(None)
+            };
+        };
+        let (mut definition, source_key, language, prompt) =
+            package_tool(package.descriptor()).ok_or_else(|| runtime_unavailable(id))?;
+        let gateway = self.gateway.borrow().clone();
+        let guides = prompt_inspector::BuiltinGuides::read(&gateway, facts).await;
+        let (lease, prior) = self.retained.checkout(&facts.session.id);
+        let prior = prior.filter(|_| turn.is_some() && migration.is_none());
+        let sources = self.prompt_sources(facts).await?;
+        let catalog = if package.descriptor().roles.contains(&Role::Extension) {
+            self.extension_scope(
+                &facts.session.id,
+                facts.workspace.as_ref().map(|w| PathBuf::from(&w.root)),
+                sources,
+                package.clone(),
+            )
+            .await
+            .ok()
+        } else {
+            None
+        };
+        let (extensions, attachment_owner) = if let Some(catalog) = &catalog {
+            (catalog.workers.clone(), catalog.attachments.clone())
+        } else {
+            (
+                Default::default(),
+                prior
+                    .as_ref()
+                    .map_or_else(AttachmentOwner::default, |entry| entry.owner.clone()),
+            )
+        };
+        if let Some(text) = &mut definition.description {
+            extensions.description(text);
+        }
+        let prompts = extensions.prompts(facts).await;
+        if let Some(catalog) = &catalog {
+            catalog.prompts.replace(Some(prompts.clone()));
+        }
+        let projects = extensions.guidance_roots.clone();
+        let live = Rc::new(RefCell::new(None));
+        let folds = Rc::default();
+        let mut lazy = LazyWorker {
+            store: self.store.clone(),
+            attachment_owner,
+            home: self.home.clone(),
+            configuration: self.configuration.clone(),
+            facts: facts.clone(),
+            package,
+            resources: resources.clone(),
+            tool_name: definition.name.clone(),
+            worker: Mutex::new(None),
+            lease,
+            prior: RefCell::new(prior),
+            extensions,
+            catalog,
+            gateway,
+            activation: activation.into(),
+            turn_id: turn.map(|turn| turn.turn_id.clone()),
+            live_turn: turn.is_some(),
+            position: turn.and_then(|turn| turn.position),
+            session_context: Default::default(),
+            live: live.clone(),
+            folds: Rc::clone(&folds),
+            bound_tools: RefCell::default(),
+            display_checked: Cell::new(false),
+            fold_count: Rc::default(),
+        };
+        if let Some(pin) = migration {
+            lazy.facts.session.runtime_artifact_digest = Some(pin.new.clone());
+            let files = lazy.files().await.map_err(|_| migration::failed(id))?;
+            let worker = lazy.start(&files, Some(&pin)).await.map_err(|error| {
+                eprintln!("Cannot migrate the session runtime: {error}");
+                migration::failed(id)
+            })?;
+            *lazy.worker.get_mut() = Some((worker, files));
+        }
+        let (mut input, standing) = self.prompt_input(facts, sources, projects).await?;
+        input.extensions = prompts;
+        guides.add(&mut input, &prompt, &standing, false);
+        prompt_inspector::apply_standing(&mut input, &standing, &prompt);
+        let mut active = self.active_prompts.borrow_mut();
+        active.retain(|_, entry| entry.strong_count() != 0);
+        active.insert(facts.session.id.clone(), Rc::downgrade(&live));
+        Ok(Some((
+            Rc::new(lazy),
+            definition,
+            source_key,
+            language,
+            crate::turns::RuntimePrompt {
+                runtime: prompt,
+                input,
+                live,
+                folds,
+            },
+        )))
+    }
+}
+
+fn can_run(package: &Package) -> bool {
+    package.descriptor().roles.contains(&Role::Session)
+        && !package.operation_unavailable(package::PackageOperation::Session)
+}
+
+fn config_error() -> ApiError {
+    ApiError::new(
+        400,
+        "invalid-runtime",
+        "Select a valid session runtime in the configuration.",
+    )
+}
+
+fn runtime_unavailable(id: &str) -> ApiError {
+    ApiError::new(
+        400,
+        "runtime-unavailable",
+        format!("Session runtime is not available: {}", json!(id)),
+    )
+    .extra("runtime_id", id)
+}
+
+fn public_descriptor(d: &Descriptor, tool_name: &str, persistent: bool, available: bool) -> Value {
+    json!({"id":d.id,"display_name":d.display_name,"language":d.language,"version":d.version,
+        "guest_protocol":d.protocol_version,"tool_name":tool_name,
+        "persistence":if persistent { "persistent" } else { "ephemeral" },"available":available})
+}
+
+fn package_tool(desc: &Descriptor) -> Option<(ToolDefinition, String, String, prompt::Runtime)> {
+    let session = desc.session.as_ref()?;
+    let tool = &session.tool;
+    let core = &session.prompts.core;
+    let prompt = prompt::Runtime {
+        id: desc.id.clone(),
+        display_name: desc.display_name.clone(),
+        tool_name: tool.name.clone(),
+        core: [core.clone(), core.clone()],
+        sandbox_tag: "sandbox-shims".into(),
+        sandbox_body: session.prompts.capabilities.clone(),
+        presentation: session
+            .presentation
+            .as_ref()
+            .map_or_else(Default::default, |value| {
+                use prompt::Guide;
+                let mut guides: [Option<String>; 8] = Default::default();
+                #[expect(
+                    clippy::indexing_slicing,
+                    reason = "Guide has eight values and the array has eight slots"
+                )]
+                if let Some(value) = &value.guides {
+                    guides[Guide::CouncilLead as usize] = value.council_lead.clone();
+                    guides[Guide::CouncilChild as usize] = value.council_child.clone();
+                    guides[Guide::ParentHistory as usize] = value.parent_history_hint.clone();
+                    guides[Guide::Shell as usize] = value.shell.clone();
+                    guides[Guide::CouncilMessages as usize] = value.council_messages.clone();
+                    guides[Guide::CouncilReply as usize] = value.council_reply.clone();
+                    guides[Guide::History as usize] = value.history.clone();
+                    guides[Guide::Mcp as usize] = value.mcp.clone();
+                }
+                prompt::Presentation {
+                    context_intro: value.context_intro.clone(),
+                    fold_call: value.fold_call.clone(),
+                    guides,
+                }
+            }),
+    };
+    let key = tool.source_parameter.clone();
+    let definition = ToolDefinition {
+        name: tool.name.clone(),
+        description: Some(tool.description.clone()),
+        schema: json!({"type":"object","properties":{(&key):{"type":"string"}}, "required":[key], "additionalProperties":false}),
+    };
+    Some((definition, key, desc.language.clone(), prompt))
+}
+
+pub(super) fn bundle_resources(bundle: &Path) -> io::Result<PathBuf> {
+    env::var_os("VIS_GATEWAY_RESOURCES")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            if bundle.join("vis-jail").is_dir() {
+                bundle.to_owned()
+            } else {
+                bundle.join("resources")
+            }
+        })
+        .canonicalize()
+}
+
+fn discover(home: &Path) -> (Vec<Package>, Option<PathBuf>) {
+    let resources = env::current_exe()
+        .ok()
+        .and_then(|path| bundle_resources(path.parent()?).ok());
+    let packages = discover_installed(home)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|package| package.with_sha256(digest::sha256))
+        .collect();
+    (packages, resources)
+}
+
+pub(super) struct LazyWorker {
+    store: NativeStore,
+    attachment_owner: AttachmentOwner,
+    home: PathBuf,
+    configuration: Configuration,
+    facts: SessionFacts,
+    package: Arc<Package>,
+    resources: PathBuf,
+    tool_name: String,
+    worker: Mutex<Option<(retained::Worker, Value)>>,
+    lease: retained::Lease,
+    prior: RefCell<Option<retained::Entry>>,
+    extensions: Rc<super::extensions::Installed>,
+    catalog: Option<Rc<extension_scope::Catalog>>,
+    gateway: Weak<vis_core::Gateway>,
+    activation: String,
+    turn_id: Option<String>,
+    live_turn: bool,
+    position: Option<u64>,
+    session_context: RefCell<Value>,
+    live: Rc<crate::turns::LiveCapabilities>,
+    folds: Rc<RefCell<Vec<vis_engine::fold::Intent>>>,
+    fold_count: Rc<Cell<u64>>,
+    bound_tools: RefCell<Object>,
+    /// The running worker already formatted the display copy of the next block.
+    display_checked: Cell<bool>,
+}
+
+impl Drop for LazyWorker {
+    fn drop(&mut self) {
+        let entry = if let Some((mut worker, _)) = self.worker.get_mut().take() {
+            if let Some(saved) = &mut worker.continuity {
+                saved.capabilities.clone_from(&self.live.borrow());
+            }
+            worker.retire(self.attachment_owner.clone())
+        } else {
+            self.prior.get_mut().take()
+        };
+        if let Some(entry) = entry {
+            self.lease.park(entry);
+            self.lease.arm();
+        }
+    }
+}
+
+impl Tools for LazyWorker {
+    fn preflight(&self, call: &Invocation) -> Option<String> {
+        (call.run.session_id != self.facts.session.id || call.call.name != self.tool_name)
+            .then(|| "This tool cannot run in this session.".into())
+    }
+    fn cancelled_activity(&self, run: &Run, iteration: u64, index: usize) -> Option<Value> {
+        self.extensions.cancelled_activity(run, iteration, index)
+    }
+    fn display_source(&self, call: &Invocation) -> LocalFuture<'_, Option<String>> {
+        let source = call.source.clone();
+        Box::pin(async move {
+            let slot = self.worker.lock().await;
+            let (worker, _) = slot.as_ref().filter(|(worker, _)| !worker.is_stopped())?;
+            worker
+                .package_capabilities()
+                .filter(|cap| cap.supports(runtime::FORMAT_SOURCE) && source.len() <= 1_048_576)?;
+            self.display_checked.set(true);
+            let reply = worker
+                .worker()
+                .request(Operation::FormatSource {
+                    source: source.clone(),
+                })
+                .await
+                .ok()?;
+            format_display_code(&source, reply)
+        })
+    }
+    fn run(&self, call: Invocation) -> LocalFuture<'_, ToolResult> {
+        Box::pin(async move {
+            self.evaluate(call)
+                .await
+                .unwrap_or_else(|error| failed(error.to_string()))
+        })
+    }
+}
+
+impl LazyWorker {
+    fn evaluate(
+        &self,
+        call: Invocation,
+    ) -> LocalFuture<'_, Result<ToolResult, checkpoint::Unimported>> {
+        Box::pin(async move {
+            if let Some(error) = self.preflight(&call) {
+                return Ok(failed(error));
+            }
+            let mut slot = self.worker.lock().await;
+            let Ok(files) = self.files().await else {
+                self.prior.replace(None);
+                *slot = None;
+                return Ok(failed("Cannot load the session file grants.".into()));
+            };
+            if slot
+                .as_ref()
+                .is_none_or(|(worker, applied)| worker.is_stopped() || applied != &files)
+            {
+                *slot = None;
+                self.live.replace(None);
+                match self.start(&files, None).await {
+                    Ok(worker) => *slot = Some((worker, files)),
+                    Err(error) => {
+                        eprintln!("Cannot start the confined worker: {error}");
+                        if let Some(refusal) = checkpoint::Unimported::from_io(&error) {
+                            return Err(refusal);
+                        }
+                        return Ok(failed_start(&error));
+                    }
+                }
+            }
+            #[expect(
+                clippy::expect_used,
+                reason = "the block above sets the slot or returns"
+            )]
+            let (worker, _) = slot.as_mut().expect("Session worker");
+            worker.saved = false;
+            if let Some(cap) = worker.package_capabilities()
+                && cap.supports(runtime::SESSION_SERVICES)
+                && let Some(gw) = self.gateway.upgrade()
+            {
+                let owners = crate::turns::mcp_owners(&self.facts);
+                let catalogs = super::mcp::catalogs(&gw.services().mcp, &owners).await;
+                if let Err(fault) = worker
+                    .worker()
+                    .request(Operation::BindData {
+                        slots: Object::from_iter([("session_mcp_catalogs".into(), catalogs)]),
+                    })
+                    .await
+                {
+                    *slot = None;
+                    self.live.replace(None);
+                    return Ok(failed(fault.message));
+                }
+            }
+            let display_source = worker
+                .package_capabilities()
+                .filter(|cap| {
+                    cap.supports(runtime::FORMAT_SOURCE) && call.source.len() <= 1_048_576
+                })
+                .map(|_| call.source.clone());
+            if let Some(cap) = worker.package_capabilities()
+                && cap.supports(runtime::SESSION_CONTEXT)
+                && let Err(error) = self.refresh_session_context(worker, &call).await
+            {
+                eprintln!("Cannot bind the session context: {error}");
+                *slot = None;
+                self.live.replace(None);
+                return Ok(failed("Cannot bind the session context.".into()));
+            }
+            let owner = self.attachment_owner.begin(&call);
+            self.fold_count.set(0);
+            let mut result = worker.run(call).await;
+            result.fold_count = self.fold_count.replace(0);
+            self.extensions.clear_activity();
+            drop(owner);
+            // A cold worker did not format the block before it ran. Do it here.
+            if !self.display_checked.replace(false)
+                && !result.fatal
+                && result.display_code.is_none()
+                && let Some(source) = display_source
+            {
+                result.display_code = format::package_display(
+                    &self.home,
+                    &self.resources,
+                    Arc::clone(&self.package),
+                    source,
+                )
+                .await;
+            }
+            if !result.fatal
+                && let (Some(format), Some(cap)) =
+                    (self.state_format(), worker.package_capabilities())
+                && checkpoint::save(
+                    &self.store,
+                    &self.home,
+                    &self.facts.session.id,
+                    self.turn_id.clone(),
+                    &format,
+                    cap,
+                    worker.worker(),
+                )
+                .await
+                .is_err()
+            {
+                // A failed capture can leave an incomplete transfer. Restart from the old state.
+                *slot = None;
+                self.live.replace(None);
+                return Ok(failed("Cannot save the session runtime state.".into()));
+            }
+            if !result.fatal {
+                self.refresh_prompt(worker).await;
+                worker.saved = true;
+            } else {
+                self.live.replace(None);
+            }
+            Ok(result)
+        })
+    }
+}
+
+#[inline(never)]
+fn text_fields(value: Value, keys: &[&str], out: &mut [String]) -> Option<()> {
+    debug_assert_eq!(keys.len(), out.len());
+    match value {
+        Value::Object(mut object) if object.len() == keys.len() => {
+            for (key, slot) in keys.iter().zip(out) {
+                let Value::String(value) = object.remove(*key)? else {
+                    return None;
+                };
+                *slot = value;
+            }
+        }
+        Value::Array(values) if values.len() == keys.len() => {
+            for (value, slot) in values.into_iter().zip(out) {
+                let Value::String(value) = value else {
+                    return None;
+                };
+                *slot = value;
+            }
+        }
+        _ => return None,
+    }
+    Some(())
+}
+
+fn prompt_capabilities(value: Value) -> Option<String> {
+    let mut fields = [String::new(), String::new()];
+    text_fields(value, &["core", "capabilities"], &mut fields)?;
+    let [core, capabilities] = fields;
+    let within_limit = [core.as_str(), capabilities.as_str()]
+        .into_iter()
+        .all(|text| text.chars().take(32_769).count() <= 32_768);
+    within_limit.then_some(capabilities)
+}
+
+fn format_display_code(source: &str, value: Value) -> Option<String> {
+    let mut replacement = String::new();
+    text_fields(value, &["source"], std::slice::from_mut(&mut replacement))?;
+    (!replacement.trim().is_empty() && replacement != source).then_some(replacement)
+}
+
+/// A new directory for the output logs and hang evidence of one session worker:
+/// `logs/<UTC date>/runtime-<uuid>` under the Vis home.
+fn worker_log_dir(home: &Path) -> Option<PathBuf> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_millis() as u64;
+    let id = NativeRandom.uuid()?;
+    Some(
+        home.join("logs")
+            .join(crate::client::utc_date(now))
+            .join(format!("runtime-{id}")),
+    )
+}
+
+/// Add the boolean settings of one runtime to its worker hello limits. Other
+/// values can hold credentials or host paths, so they stay in the host.
+pub(crate) fn worker_settings(raw: &Value, runtime: &str, limits: &mut Object) {
+    let Some(settings) = raw["runtime_settings"]
+        .get(runtime)
+        .and_then(Value::as_object)
+    else {
+        return;
+    };
+    let flags: Object = settings
+        .iter()
+        .filter(|(_, value)| value.is_boolean())
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    if !flags.is_empty() {
+        limits.insert("settings".into(), Value::Object(flags));
+    }
+}
+
+fn failed(error: String) -> ToolResult {
+    ToolResult {
+        error: Some(error),
+        ..Default::default()
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn start_fault(phase: &'static str, fault: runtime::Fault) -> io::Error {
+    let kind = if fault.code == "runtime-timeout" {
+        io::ErrorKind::TimedOut
+    } else {
+        io::ErrorKind::Other
+    };
+    io::Error::new(kind, format!("{phase} ({}): {}", fault.code, fault.message))
+}
+
+#[cold]
+#[inline(never)]
+fn failed_start(error: &io::Error) -> ToolResult {
+    if error.kind() == io::ErrorKind::TimedOut {
+        return ToolResult {
+            is_timeout: true,
+            ..failed("Cannot start the confined session worker before its deadline.".into())
+        };
+    }
+    failed("Cannot start the confined session worker.".into())
+}
+
+impl LazyWorker {
+    fn state_format(&self) -> Option<StateFormat> {
+        let descriptor = self.package.descriptor();
+        let package::State::Stored {
+            format_id,
+            format_version,
+            ..
+        } = &descriptor.session.as_ref()?.state
+        else {
+            return None;
+        };
+        Some(StateFormat {
+            runtime_id: descriptor.id.clone(),
+            format_id: format_id.clone(),
+            format_version: (*format_version).try_into().ok()?,
+        })
+    }
+
+    async fn refresh_session_context(&self, worker: &Session, call: &Invocation) -> io::Result<()> {
+        let Some(gw) = self.gateway.upgrade() else {
+            return Ok(());
+        };
+        let sid = &self.facts.session.id;
+        let mut data = self.session_context.borrow().clone();
+        let Some(fields) = data["session"].as_object_mut() else {
+            return Ok(());
+        };
+        if let Some(position) = self.position {
+            fields.insert("turn".into(), json!(position));
+            fields.insert(
+                "scope".into(),
+                json!({
+                    "turn":position,"iter":call.iteration,"next_form":call.index.saturating_add(1),
+                }),
+            );
+        }
+        if let Some(facts) = gw
+            .services()
+            .store
+            .session_scope(sid.clone())
+            .await
+            .map_err(|error| io::Error::other(format!("{error:?}")))?
+            && let Some(goal) = facts.session.goal
+        {
+            crate::turns::goals::context_fields(fields, &goal);
+        }
+        let child = self.store.agent_get(sid.clone()).await.ok().flatten();
+        let mut agent = json!({
+            "role": if child.is_some() { "subagent" } else { "leader" },
+            "session_id":sid, "leader_id":sid, "interactive":self.facts.session.channel != "cli",
+        });
+        if let Some(child) = child {
+            for key in [
+                "parent_id",
+                "leader_id",
+                "team_id",
+                "iteration_budget",
+                "iterations_used",
+                "status",
+                "allowed_models",
+                "files",
+            ] {
+                if let Some(value) = child.get(key)
+                    && let Some(agent) = agent.as_object_mut()
+                {
+                    agent.insert(key.into(), value.clone());
+                }
+            }
+            if let (Some(limit), Some(used)) = (
+                child["iteration_budget"].as_i64(),
+                child["iterations_used"].as_i64(),
+            ) && let Some(notice) = vis_core::agents::budget_notice(limit, used)
+            {
+                agent["budget_notice"] = notice.into();
+            }
+        }
+        fields.insert("agent".into(), agent);
+        if let Ok(group) = vis_core::council::group(&gw, sid, None).await {
+            let mut pending = self
+                .store
+                .guest_council_replies(sid.clone(), self.activation.clone(), group.clone())
+                .await
+                .map_err(|error| io::Error::other(format!("{error:?}")))?;
+            for reply in &mut pending {
+                reply["due_iteration"] = call.iteration.saturating_add(1).into();
+            }
+            fields.insert(
+                "council".into(),
+                json!({"default_group_id":group,"pending_replies":pending}),
+            );
+        }
+        // The worker's admitted workspace, not a path it cannot read.
+        let root = fields
+            .get("workspace")
+            .and_then(|workspace| workspace.pointer("/filesystem_roots/0/path"))
+            .and_then(Value::as_str)
+            .map(PathBuf::from);
+        let mut environment =
+            session_facts::environment(root, ToolClock(Instant::now()).wall_ms()).await;
+        if let Some(facts) = environment.as_object_mut() {
+            facts.insert(
+                "extensions".into(),
+                extension_scope::context_digest(self.catalog.as_deref()),
+            );
+        }
+        let mut public = Object::from_iter([("session_env".into(), environment.clone())]);
+        fields.insert("env".into(), environment);
+        if let Some(is_jailed) = fields
+            .get("access")
+            .and_then(|access| access["is_jailed"].as_bool())
+        {
+            public.insert(
+                "session_access".into(),
+                json!({"is_jailed":is_jailed,"changes_require":"reload"}),
+            );
+        }
+        public.insert(
+            "session_council".into(),
+            fields.get("council").cloned().unwrap_or(Value::Null),
+        );
+        worker
+            .worker()
+            .request(Operation::BindData {
+                slots: Object::from_iter([(runtime::SESSION_CONTEXT.into(), data)]),
+            })
+            .await
+            .map_err(|fault| io::Error::other(fault.message))?;
+        if self.live_turn
+            && let Err(error) = self
+                .store
+                .merge_turn_context(call.run.clone(), public)
+                .await
+        {
+            eprintln!("Cannot save the session context: {error:?}");
+        }
+        Ok(())
+    }
+
+    async fn refresh_prompt(&self, worker: &Session) {
+        if !worker
+            .package_capabilities()
+            .is_some_and(|caps| caps.supports(runtime::PROMPT_SECTIONS))
+        {
+            return;
+        }
+        let facts = self.bound_tools.borrow().clone();
+        let result = worker
+            .worker()
+            .request(Operation::PromptSections { facts })
+            .await;
+        let body = result.ok().and_then(prompt_capabilities);
+        self.live.replace(body);
+    }
+
+    async fn files(&self) -> Result<Value, ApiError> {
+        let Some(gw) = self.gateway.upgrade() else {
+            return Ok(Value::Null);
+        };
+        Ok(gw
+            .services()
+            .store
+            .agent_get(self.facts.session.id.clone())
+            .await?
+            .map_or(Value::Null, |mut row| row["files"].take()))
+    }
+
+    async fn bindings(&self) -> super::callbacks::Bindings {
+        let mut bindings = super::callbacks::Bindings::default();
+        if let Some(gw) = self.gateway.upgrade() {
+            let sid = &self.facts.session.id;
+            let owners = super::mcp::owners(&self.facts);
+            let configured = gw
+                .services()
+                .mcp
+                .effective(&owners)
+                .await
+                .is_ok_and(|rows| !rows.is_empty());
+            bindings = super::callbacks::Bindings::from_client(&gw, sid);
+            bindings.council = vis_core::council::enabled(&gw).await.unwrap_or(false);
+            bindings.subagents = vis_core::agents::enabled(&gw, &self.facts).await.is_ok();
+            bindings.goal = true;
+            bindings.task_door = bindings.subagents;
+            if bindings.task_door && self.live_turn {
+                bindings.ticker = Some(super::callbacks::TaskTicker::new(
+                    self.attachment_owner.clone(),
+                    self.package.descriptor().language.clone(),
+                ));
+            }
+            bindings.fold = Some(super::callbacks::FoldBinding {
+                store: self.store.clone(),
+                active: self.attachment_owner.clone(),
+                ledger: Rc::clone(&self.folds),
+                count: Rc::clone(&self.fold_count),
+            });
+            bindings.mcp = configured.then_some(owners);
+        }
+        bindings.installed = Some(self.extensions.clone());
+        bindings
+    }
+
+    fn callbacks(
+        &self,
+        bindings: super::callbacks::Bindings,
+    ) -> Arc<dyn vis_guest_native::HostCalls> {
+        super::callbacks::start(
+            self.gateway.clone(),
+            self.facts.session.id.clone(),
+            self.activation.clone(),
+            bindings,
+        )
+    }
+
+    async fn start(
+        &self,
+        files: &Value,
+        migration: Option<&migration::Pin>,
+    ) -> io::Result<retained::Worker> {
+        let _lock = if let Some(pin) = migration {
+            let id = &self.facts.session.id;
+            let lock = checkpoint::lock(&self.home, id).await?;
+            let observed = self
+                .store
+                .session_get(id.clone())
+                .await
+                .map_err(|_| io::Error::other("Cannot read the session package pin."))?
+                .and_then(|row| row.session.runtime_artifact_digest);
+            if !matches!(observed.as_ref(), Some(value) if value == &pin.old || value == &pin.new) {
+                return Err(io::Error::other(
+                    "The session package pin changed before migration.",
+                ));
+            }
+            Some(lock)
+        } else {
+            None
+        };
+
+        let mut paths = self.configuration.paths.clone();
+        paths.root = self.facts.workspace.as_ref().map(|w| w.root.clone());
+        let config = Config::read(
+            self.configuration.files.clone(),
+            paths,
+            ConfigSources::default(),
+        )
+        .await
+        .map_err(io::Error::other)?;
+        let global = config.global_raw();
+        let raw = config.raw();
+        let mut limits = Object::new();
+        worker_settings(&raw, &self.facts.session.runtime_id, &mut limits);
+        let resources = self.resources.clone();
+        let home = self.home.clone();
+        let workspace = self
+            .facts
+            .workspace
+            .as_ref()
+            .map(|w| PathBuf::from(&w.root));
+        let sid = self.facts.session.id.clone();
+        let files = files.clone();
+        let pinned = self.facts.session.runtime_artifact_digest.as_deref();
+        let warm = migration.is_none()
+            && self
+                .prior
+                .borrow()
+                .as_ref()
+                .is_some_and(retained::Entry::live);
+        {
+            let package = self.package.clone();
+            let store = self.home.join("runtimes");
+            let pin = pinned.map(str::to_owned);
+            let migrate = migration.is_some();
+            crate::host::spawn_blocking(move || {
+                if let Some(pin) = pin {
+                    let (_, expected) = pin
+                        .rsplit_once('/')
+                        .ok_or_else(|| io::Error::other("Invalid package pin."))?;
+                    if migrate {
+                        package.pin(&store, expected)?;
+                    } else if warm {
+                        package.verify_admission(&store, expected)?;
+                    } else {
+                        package.verify(&store, expected)?;
+                    }
+                } else {
+                    package.review(&store)?;
+                }
+                Ok::<_, io::Error>(())
+            })
+            .await
+            .map_err(io::Error::other)??;
+        }
+        let mut bindings = self.bindings().await;
+        let declarations = bindings.declarations();
+        let pin =
+            pinned.filter(|_| files.is_null() && self.live_turn && self.state_format().is_some());
+        let prior = self.prior.take();
+        if let Some(mut entry) = prior
+            && let Some(pin) = pin
+            && entry.live()
+            && let Some(saved) = entry.worker.continuity.as_mut()
+        {
+            let key = &saved.key;
+            if key.pin == pin
+                && key.runtime_id == self.facts.session.runtime_id
+                && key.tool == self.tool_name
+                && key.declarations == declarations
+                && key.workspace_id.as_deref()
+                    == self.facts.workspace.as_ref().map(|w| w.id.as_str())
+            {
+                let root = workspace.clone();
+                let saved_root = key.workspace.clone();
+                let state = home.clone();
+                let global = global.clone();
+                let raw = raw.clone();
+                let admitted = crate::host::spawn_blocking(move || {
+                    let (state, home) = host_roots(&state)?;
+                    let root = root.map_or(Ok(saved_root), canonicalize)?;
+                    let policy = filesystem_policy(&state, &home, &root, &global, &raw)?;
+                    let inode = retained::inode(&root)?;
+                    Ok::<_, io::Error>((home, root, policy, inode))
+                })
+                .await
+                .map_err(io::Error::other)?;
+                if let Ok((home, root, policy, inode)) = admitted
+                    && key.workspace_inode == Some(inode)
+                    && key.permits(&home, &root, &policy)
+                    && self.lease.current()
+                {
+                    bindings.handles = saved.handles.clone();
+                    saved.relay.replace(Some(self.callbacks(bindings)));
+                    self.session_context.replace(saved.context.clone());
+                    self.bound_tools.replace(saved.bound_tools.clone());
+                    self.live.replace(saved.capabilities.take());
+                    return Ok(entry.worker);
+                }
+            }
+        }
+        let cold_package = self.package.clone();
+        let pin_on_miss = pinned.filter(|_| warm).map(str::to_owned);
+        let (jail, scope, authority, scratch) = crate::host::spawn_blocking(move || {
+            if let Some(pin) = pin_on_miss {
+                let (_, expected) = pin
+                    .rsplit_once('/')
+                    .ok_or_else(|| io::Error::other("Invalid package pin."))?;
+                cold_package.verify(&home.join("runtimes"), expected)?;
+            }
+            let (jail, scope, mut authority, scratch) =
+                prepare(&home, workspace, sid, &resources, &global, &raw)?;
+            if !files.is_null() {
+                let grants = super::files::grants(&files, &scope.workspace, &scope.home)?;
+                authority.policy = authority.policy.restrict(grants, &scope.workspace);
+            }
+            Ok::<_, io::Error>((jail, scope, authority, scratch))
+        })
+        .await
+        .map_err(io::Error::other)??;
+        let package = self.package.clone();
+        let authority = Arc::new(authority);
+        let launcher = Arc::new(launcher(
+            jail.clone(),
+            scope.clone(),
+            authority.clone(),
+            scratch.clone(),
+            vec![package.root().to_owned()],
+        ));
+        let namespace = scope.namespace.clone();
+        let descriptor = package.descriptor().clone();
+        let (cwd, run) = (scope.workspace.clone(), scratch.clone());
+        let logs = worker_log_dir(&self.home);
+        let factory: RuntimeFactory = Box::new(move |host| {
+            let runtime = PackageRuntime::new(package, cwd, run, launcher, host, namespace);
+            Box::new(match logs {
+                Some(logs) => runtime.with_logs(logs),
+                None => runtime,
+            })
+        });
+        let workspace = scope.workspace.clone();
+        let policy = authority.policy();
+        let admitted = |access| {
+            policy
+                .file_refusal(
+                    vis_policy::Scope {
+                        workspace: &workspace,
+                        scratch: Some(&scratch),
+                    },
+                    &workspace,
+                    access,
+                    false,
+                )
+                .is_none()
+        };
+        let (can_read, can_write) = (admitted(Access::Read), admitted(Access::Write));
+        let authority_enabled = policy.enabled;
+        let continuity = pin.map(|pin| retained::Continuity {
+            key: retained::Key {
+                home: scope.home.clone(),
+                workspace: workspace.clone(),
+                workspace_id: self.facts.workspace.as_ref().map(|w| w.id.clone()),
+                workspace_inode: retained::inode(&workspace).ok(),
+                policy: policy.clone(),
+                pin: pin.into(),
+                runtime_id: self.facts.session.runtime_id.clone(),
+                tool: self.tool_name.clone(),
+                declarations: declarations.clone(),
+            },
+            relay: Arc::default(),
+            handles: bindings.handles.clone(),
+            context: Value::Null,
+            bound_tools: Object::new(),
+            capabilities: None,
+        });
+        let mut write = policy.read_write;
+        #[cfg(target_os = "macos")]
+        let shell = Some((
+            Box::new(vis_tools_native::JailedShell {
+                jail,
+                scope: scope.clone(),
+                authority: authority.clone(),
+                temp: scratch.clone(),
+                environment: Box::new(ShellEnv(scope.home.clone())),
+                unix_connect: vec![],
+                egress: Egress::Off,
+            }) as Box<dyn vis_tools::native::Launcher + Send>,
+            scratch,
+        ));
+        #[cfg(windows)]
+        let shell = Some((
+            Box::new(vis_tools_native::JailedShell {
+                resources: jail,
+                scope: scope.clone(),
+                authority: authority.clone(),
+                environment: Box::new(ShellEnv(scope.home.clone())),
+            }) as Box<dyn vis_tools::native::Launcher + Send>,
+            scratch,
+        ));
+        #[cfg(not(any(target_os = "macos", windows)))]
+        let shell = None;
+        let has_shell = shell.is_some();
+        let bridge = self.callbacks(bindings);
+        let callbacks = if let Some(saved) = &continuity {
+            saved.relay.replace(Some(bridge));
+            saved.relay.clone()
+        } else {
+            bridge
+        };
+        let ports = ToolPorts {
+            authority,
+            random: Box::new(NativeRandom),
+            clock: Box::new(ToolClock(Instant::now())),
+            shell,
+            bridge: Some(vis_tools::native::bridge::directory(&self.home)),
+            shell_logs: None,
+            task_number: Some(self.store.shell_task_number()),
+            attachments: Some(Box::new(GuestFiles {
+                store: self.store.clone(),
+                active: self.attachment_owner.clone(),
+            })),
+            other_callbacks: Some(callbacks),
+        };
+        let mut session = Session::start(
+            scope,
+            ports,
+            factory,
+            descriptor,
+            self.tool_name.clone(),
+            Object::from_iter([("timeout_ms".into(), 300_000.into())]),
+            |_, _| {},
+        )
+        .await
+        .map_err(|fault| start_fault("Start worker", fault))?;
+        if can_write && !write.contains(&workspace) {
+            write.push(workspace.clone());
+        }
+        limits.insert(
+                "filesystem".into(),
+                json!({"read":can_read.then_some(&workspace).into_iter().collect::<Vec<_>>(), "write":write}),
+        );
+        let cap = session
+            .worker()
+            .hello(runtime::Hello {
+                role: Role::Session,
+                protocol_version: runtime::PROTOCOL_VERSION,
+                limits,
+            })
+            .await
+            .map_err(|fault| start_fault("Worker hello", fault))?;
+        if cap.supports(runtime::SESSION_CONTEXT) {
+            let filesystem_roots = if can_read {
+                vec![
+                    json!({"name":"workspace","path":workspace,"mode":if can_write { "read-write" } else { "read-only" }}),
+                ]
+            } else {
+                vec![]
+            };
+            let sid = &self.facts.session.id;
+            let id = &self.facts.session.runtime_id;
+            self.session_context
+                .replace(json!({"session":{"id":sid,"runtime_id":id,
+                    "workspace":{"root":workspace,"filesystem_roots":filesystem_roots},
+                    "access":{"is_jailed":authority_enabled}},
+                    "filesystem_roots":filesystem_roots}));
+        }
+        let mut add = declarations;
+        if cap.supports(runtime::SESSION_SERVICES) {
+            add.extend(file_bindings());
+            if has_shell {
+                add.extend(vis_tools::Tools::session_shell_bindings());
+            }
+            add.push(super::input::binding());
+        }
+        if cap.supports(runtime::PROMPT_SECTIONS) {
+            let mut ids: Vec<_> = add.iter().map(|binding| binding.tool.as_str()).collect();
+            ids.sort_unstable();
+            ids.dedup();
+            self.bound_tools.replace(if ids.len() <= 1024 {
+                Object::from_iter([("bound_tools".into(), json!(ids))])
+            } else {
+                Object::new()
+            });
+        }
+        if !add.is_empty() {
+            session
+                .worker()
+                .request(Operation::BindTools {
+                    add,
+                    remove: vec![],
+                })
+                .await
+                .map_err(|fault| start_fault("Bind worker tools", fault))?;
+        }
+        if let Some(format) = self.state_format() {
+            checkpoint::restore(
+                &self.home,
+                &self.facts.session.id,
+                &format,
+                &cap,
+                session.worker(),
+            )
+            .await?;
+        }
+        session.use_package(cap);
+        if let Some(pin) = migration
+            && !self
+                .store
+                .compare_runtime_pin(
+                    self.facts.session.id.clone(),
+                    pin.old.clone(),
+                    pin.new.clone(),
+                )
+                .await
+                .map_err(|_| io::Error::other("Cannot save the migrated package pin."))?
+        {
+            return Err(io::Error::other(
+                "The session package pin changed during migration.",
+            ));
+        }
+        Ok(retained::Worker {
+            session,
+            continuity: continuity.map(|mut saved| {
+                saved.context = self.session_context.borrow().clone();
+                saved.bound_tools = self.bound_tools.borrow().clone();
+                saved
+            }),
+            saved: false,
+        })
+    }
+}
+
+type Prepared = (Jail, Scope, WorkerAuthority, PathBuf);
+
+pub(super) fn prepare(
+    state: &Path,
+    workspace: Option<PathBuf>,
+    sid: String,
+    resources: &Path,
+    global: &Value,
+    raw: &Value,
+) -> io::Result<Prepared> {
+    let (state, home) = host_roots(state)?;
+    let (namespace, scratch) = turn_scratch()?;
+    let cleanup = ScratchDir(scratch.clone());
+    let workspace = workspace.map_or_else(|| Ok(scratch.clone()), canonicalize)?;
+    let policy = filesystem_policy(&state, &home, &workspace, global, raw)?;
+    let scope = Scope {
+        session: sid,
+        namespace,
+        workspace,
+        scratch: Some(scratch.clone()),
+        home,
+    };
+    #[cfg(unix)]
+    let jail = Jail::load(resources, &scratch)?;
+    #[cfg(windows)]
+    let jail = resources.to_path_buf();
+    Ok((
+        jail,
+        scope,
+        WorkerAuthority {
+            _scratch: Some(cleanup),
+            ..WorkerAuthority::new(policy, None)
+        },
+        scratch,
+    ))
+}
+
+fn turn_scratch() -> io::Result<(Namespace, PathBuf)> {
+    let id = NativeRandom
+        .uuid()
+        .ok_or_else(|| io::Error::other("Cannot generate a worker directory ID."))?;
+    let scratch = canonicalize(env::temp_dir())?.join(format!("vis-turn-{id}"));
+    fs::DirBuilder::new().mode(0o700).create(&scratch)?;
+    Ok((Namespace(id), scratch))
+}
+
+pub(super) fn host_roots(state: &Path) -> io::Result<(PathBuf, PathBuf)> {
+    let state = canonicalize(state)?;
+    let home = canonicalize(
+        env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| state.clone()),
+    )?;
+    Ok((state, home))
+}
+
+pub(super) fn filesystem_policy(
+    state: &Path,
+    home: &Path,
+    workspace: &Path,
+    global: &Value,
+    raw: &Value,
+) -> io::Result<Policy> {
+    if !workspace.is_dir()
+        || workspace.starts_with(state)
+        || state.starts_with(workspace)
+        || home.starts_with(workspace)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "The workspace must not contain the user home or overlap gateway state.",
+        ));
+    }
+    let default_on = |input: &Value| {
+        let mut raw = input.clone();
+        if raw["jail"].is_null() {
+            raw["jail"] = json!({});
+        }
+        if raw["jail"].is_object() && raw["jail"].get("enabled").is_none() {
+            raw["jail"]["enabled"] = json!(true);
+        }
+        raw
+    };
+    let global = policy_settings::policy(&default_on(global), workspace, home, state)?;
+    let mut policy = policy_settings::policy(&default_on(raw), workspace, home, state)?;
+    global
+        .require_bounded(&policy, workspace)
+        .map_err(io::Error::other)?;
+    if !global.enabled || !policy.enabled {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "A session worker requires the OS jail.",
+        ));
+    }
+    for paths in [&mut policy.read_write, &mut policy.read_only] {
+        paths.retain(|p| !p.starts_with(state) && !state.starts_with(p));
+    }
+    policy
+        .deny_write
+        .push(Rule::literal(state.to_owned()).map_err(io::Error::other)?);
+    policy.keychain = false;
+    policy.network.inbound.clear();
+    Ok(policy)
+}
+
+/// A scoped `fs/access` runner for a worker or session file grant. Calls can
+/// run off the gateway thread. A refusal cannot expand the native policy.
+pub(crate) trait FileGate: Send + Sync {
+    fn check(&self, access: Access, path: &Path) -> Result<(), String>;
+}
+
+pub(crate) struct WorkerAuthority {
+    policy: Policy,
+    gate: Option<Arc<dyn FileGate>>,
+    // The launcher and the tool dispatcher both hold this authority.
+    _scratch: Option<ScratchDir>,
+}
+
+struct ScratchDir(PathBuf);
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+impl WorkerAuthority {
+    pub(crate) fn new(policy: Policy, gate: Option<Arc<dyn FileGate>>) -> Self {
+        Self {
+            policy,
+            gate,
+            _scratch: None,
+        }
+    }
+}
+
+impl Authority for WorkerAuthority {
+    fn policy(&self) -> Policy {
+        self.policy.clone()
+    }
+    fn held(&self, _: &Path, _: Option<Identity>) -> bool {
+        false
+    }
+    fn gate(&self, access: Access, path: &Path) -> Result<(), String> {
+        self.gate
+            .as_ref()
+            .map_or(Ok(()), |gate| gate.check(access, path))
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn launcher(
+    jail: Jail,
+    scope: Scope,
+    authority: Arc<dyn Authority + Send + Sync>,
+    scratch: PathBuf,
+    boot: Vec<PathBuf>,
+) -> Launcher {
+    vis_tools_native::worker_launcher(jail, scope, authority, scratch, boot, None)
+}
+
+#[cfg(windows)]
+fn launcher(
+    jail: Jail,
+    scope: Scope,
+    authority: Arc<dyn Authority + Send + Sync>,
+    _scratch: PathBuf,
+    boot: Vec<PathBuf>,
+) -> vis_tools_native::WorkerLauncher {
+    vis_tools_native::worker_launcher(jail, scope, authority, boot)
+}
+
+#[cfg(target_os = "linux")]
+fn launcher(
+    jail: Jail,
+    scope: Scope,
+    authority: Arc<dyn Authority + Send + Sync>,
+    scratch: PathBuf,
+    boot: Vec<PathBuf>,
+) -> Launcher {
+    let home = scope.home.clone();
+    Launcher::new(
+        jail,
+        move |purpose: &LaunchPurpose| {
+            let mut profile = authority
+                .policy()
+                .profile(
+                    std::slice::from_ref(&scope.workspace),
+                    scope.scratch.as_deref(),
+                    Egress::Off,
+                )
+                .ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "The worker jail is not enabled.",
+                    )
+                })?;
+            if let LaunchPurpose::Worker {
+                control_socket,
+                run_dir,
+            } = purpose
+            {
+                let paths = WorkerPaths {
+                    run_directory: run_dir.clone(),
+                    control_socket: control_socket.clone(),
+                    boot_read_paths: boot.clone(),
+                };
+                profile = profile
+                    .for_worker(&paths, &paths, None)
+                    .map_err(io::Error::other)?;
+            } else {
+                profile.read_only.extend(boot.iter().cloned());
+            }
+            Ok(profile)
+        },
+        home,
+        scratch,
+    )
+}
+
+struct ToolClock(Instant);
+impl Clock for ToolClock {
+    fn wall_ms(&self) -> u64 {
+        crate::server::wall_ms()
+    }
+    fn monotonic_ms(&self) -> u64 {
+        self.0.elapsed().as_millis().try_into().unwrap_or(u64::MAX)
+    }
+    fn sleep(&self, ms: u64) -> LocalFuture<'_, ()> {
+        Box::pin(tokio::time::sleep(Duration::from_millis(ms)))
+    }
+}
+
+struct ShellEnv(PathBuf);
+impl vis_tools_native::Environment for ShellEnv {
+    fn base(
+        &self,
+        _: &vis_tools::Caller,
+        _: &Path,
+    ) -> Result<std::collections::BTreeMap<String, String>, vis_tools::Error> {
+        #[cfg(windows)]
+        {
+            let home = self.0.to_string_lossy().into_owned();
+            let system = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+            let programs =
+                std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".into());
+            let path = format!(
+                r"{programs}\PowerShell\7;{system}\System32;{system};{system}\System32\WindowsPowerShell\v1.0"
+            );
+            Ok([
+                ("HOME", home.clone()),
+                ("USERPROFILE", home),
+                ("PATH", path),
+                ("PATHEXT", ".COM;.EXE;.BAT;.CMD;.PS1".into()),
+                ("SystemRoot", system.clone()),
+                ("windir", system.clone()),
+                ("ComSpec", format!(r"{system}\System32\cmd.exe")),
+                ("ProgramFiles", programs),
+            ]
+            .map(|(key, value)| (key.into(), value))
+            .into())
+        }
+        #[cfg(not(windows))]
+        Ok([
+            ("HOME".into(), self.0.to_string_lossy().into_owned()),
+            ("PATH".into(), "/usr/bin:/bin".into()),
+        ]
+        .into())
+    }
+    fn source(
+        &self,
+        _: &vis_tools::Caller,
+        _: &Path,
+        _: &str,
+        _: &str,
+        _: &serde_json::Map<String, Value>,
+    ) -> Option<String> {
+        None
+    }
+}
+
+#[cfg(test)]
+mod file_gate_tests {
+    use super::*;
+
+    #[test]
+    fn prompt_sections_require_bounded_text_fields() {
+        let text = "ą".repeat(32_768);
+        assert_eq!(
+            prompt_capabilities(json!({"core":"Fixed rules", "capabilities":text})),
+            Some(text.clone())
+        );
+        for value in [
+            json!({"core":text.clone() + "!", "capabilities":"Tools"}),
+            json!({"core":"Fixed rules", "capabilities":text + "!"}),
+            json!({"capabilities":"Missing rules"}),
+            json!({"core":"Fixed rules", "capabilities":[]} ),
+        ] {
+            assert_eq!(prompt_capabilities(value), None);
+        }
+    }
+
+    #[test]
+    fn formatted_display_requires_changed_source() {
+        let source = "x=1";
+        assert_eq!(
+            format_display_code(source, json!({"source":"x = 1"})).as_deref(),
+            Some("x = 1")
+        );
+        for value in [
+            json!({"source":source}),
+            json!({"source":"  "}),
+            json!({"source":0}),
+            Value::Null,
+        ] {
+            assert_eq!(format_display_code(source, value), None);
+        }
+    }
+
+    #[test]
+    fn cold_text_replies_accept_the_same_values_as_serde() {
+        for value in [
+            json!({"core":"Rules", "capabilities":"Tools"}),
+            json!({"capabilities":"Tools", "core":"Rules"}),
+            json!(["Rules", "Tools"]),
+            json!(["Rules"]),
+            json!(["Rules", "Tools", "Extra"]),
+            json!({"core":"Rules", "other":"Tools"}),
+            json!({"core":"Rules", "capabilities":"Tools", "extra":"text"}),
+            json!({"core":123, "capabilities":"Tools"}),
+            json!("Rules"),
+            Value::Null,
+        ] {
+            let derived = serde_json::from_value::<runtime::PromptSections>(value.clone())
+                .ok()
+                .map(|reply| reply.capabilities);
+            assert_eq!(prompt_capabilities(value), derived);
+        }
+        for value in [
+            json!({"source":"updated"}),
+            json!(["updated"]),
+            json!({"source":"original"}),
+            json!({"source":" "}),
+            json!({"source":null}),
+            json!({"source":"updated", "extra":"text"}),
+            json!({"other":"updated"}),
+            json!([]),
+            json!(["updated", "extra"]),
+            Value::Null,
+        ] {
+            let derived = serde_json::from_value::<runtime::Source>(value.clone())
+                .ok()
+                .map(|reply| reply.source)
+                .filter(|text| !text.trim().is_empty() && text != "original");
+            assert_eq!(format_display_code("original", value), derived);
+        }
+    }
+
+    struct Gate;
+    impl FileGate for Gate {
+        fn check(&self, access: Access, path: &Path) -> Result<(), String> {
+            if access == Access::Write && path.ends_with("blocked") {
+                Err("The installed gate refused this write.".into())
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    #[test]
+    fn delegates_only_when_a_scoped_gate_is_installed() {
+        let path = Path::new("/fixture/blocked");
+        let authority = WorkerAuthority::new(Policy::default(), Some(Arc::new(Gate)));
+        assert!(authority.gate(Access::Write, path).is_err());
+        assert!(authority.gate(Access::Read, path).is_ok());
+        assert!(
+            WorkerAuthority::new(Policy::default(), None)
+                .gate(Access::Write, path)
+                .is_ok()
+        );
+    }
+}
+
+#[cfg(test)]
+mod worker_settings_tests {
+    use super::*;
+
+    #[test]
+    fn hello_limits_carry_only_the_boolean_settings_of_the_runtime() {
+        let raw = json!({"runtime_settings":{
+            "python":{"strict":true,"debug":false,"token":"secret","root_alias":"notes","depth":2},
+            "other":{"strict":false}}});
+        let mut limits = Object::from_iter([("timeout_ms".into(), 5.into())]);
+        worker_settings(&raw, "python", &mut limits);
+        assert_eq!(
+            Value::Object(limits),
+            json!({"timeout_ms":5,"settings":{"strict":true,"debug":false}})
+        );
+        let mut limits = Object::new();
+        worker_settings(
+            &json!({"runtime_settings":{"python":{"token":"x"}}}),
+            "python",
+            &mut limits,
+        );
+        worker_settings(&json!({}), "python", &mut limits);
+        assert!(limits.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod repair_tests {
+    use super::*;
+    use vis_engine::driver::{Invocation, Run};
+    use vis_guest::runtime::{
+        Capabilities, Descriptor, Operation, Role, Runtime, RuntimeFuture, RuntimeWorker,
+    };
+
+    struct Worker;
+    impl RuntimeWorker for Worker {
+        fn abort(&self) {}
+        fn request(&self, op: Operation) -> RuntimeFuture<'_, Value> {
+            let reply = match op {
+                Operation::CheckSource(_) => {
+                    json!({"problems":[],"source":"print(sum([1,\n 1\n]))"})
+                }
+                Operation::Eval(_) => json!({"stdout":"2\n","settled":true}),
+                other => panic!("Unexpected operation {other:?}"),
+            };
+            Box::pin(async move { Ok(reply) })
+        }
+    }
+    struct Start;
+    impl Runtime for Start {
+        fn start(&self, _: Descriptor, _: Role) -> RuntimeFuture<'_, Box<dyn RuntimeWorker>> {
+            Box::pin(async { Ok(Box::new(Worker) as Box<dyn RuntimeWorker>) })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_repaired_block_tells_the_model_what_the_runtime_added() {
+        let root = std::env::temp_dir();
+        let descriptor: Descriptor = serde_json::from_value(json!({
+            "descriptor_version":1,"id":"fixture","version":"0.1.0","display_name":"Fixture",
+            "language":"fixture","protocol_version":runtime::PROTOCOL_VERSION,"roles":["session"]
+        }))
+        .unwrap();
+        let mut session = Session::start(
+            Scope {
+                session: "session".into(),
+                namespace: Namespace("worker".into()),
+                workspace: root.clone(),
+                scratch: None,
+                home: root,
+            },
+            ToolPorts {
+                authority: Arc::new(WorkerAuthority::new(Policy::default(), None)),
+                random: Box::new(NativeRandom),
+                clock: Box::new(ToolClock(Instant::now())),
+                shell: None,
+                bridge: None,
+                shell_logs: None,
+                task_number: None,
+                attachments: None,
+                other_callbacks: None,
+            },
+            Box::new(|_| Box::new(Start)),
+            descriptor,
+            "eval".into(),
+            Object::new(),
+            |_, _| {},
+        )
+        .await
+        .unwrap();
+        session.use_package(Capabilities {
+            protocol_version: runtime::PROTOCOL_VERSION,
+            capabilities: vec![runtime::CHECK_SOURCE.into()],
+        });
+        let result = session
+            .run(Invocation {
+                run: Run {
+                    session_id: "session".into(),
+                    turn_id: "turn".into(),
+                    run_id: "run".into(),
+                },
+                iteration: 1,
+                index: 0,
+                call: vis_providers::canonical::ToolCall {
+                    id: "call".into(),
+                    name: "eval".into(),
+                    input: json!({}),
+                },
+                source: "print(sum([1,\n 1".into(),
+                provider: None,
+            })
+            .await;
+        assert_eq!(result.error, None);
+        assert_eq!(
+            result.stdout.as_deref(),
+            Some("Vis repaired this block before running it. It added `]))` at the end.\n2\n")
+        );
+        assert!(result.is_repaired, "{result:?}");
+        assert_eq!(result.error, None);
+    }
+}

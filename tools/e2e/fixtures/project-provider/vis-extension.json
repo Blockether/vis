@@ -1,0 +1,25 @@
+{
+  "contract_version": 2,
+  "name": "fixture-provider",
+  "version": "1.0.0",
+  "description": "Check the project provider registration.",
+  "category": "providers",
+  "tools": [],
+  "settings": [{"id": "fixture_provider_project_rate", "label": "Project rate", "default": false}],
+  "providers": [{
+    "id": "fixture-provider",
+    "label": "Project Fixture",
+    "is_managed": true,
+    "preset": {"base_url": "__LOOPBACK__", "api_style": "openai", "default_models": ["scoped-model"]},
+    "callbacks": {
+      "get_token_fn": "token",
+      "auth_fn": "sign_in",
+      "auth_prompt_fn": "instructions",
+      "logout_fn": "sign_out",
+      "status_fn": "status",
+      "limits_fn": "limits",
+      "enrich_models_fn": "models"
+    }
+  }],
+  "implementations": {"fixture-runtime": "extension.py"}
+}

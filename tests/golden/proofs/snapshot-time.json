@@ -1,0 +1,724 @@
+{
+  "pin": "cbc6919500bec57fc49550e7b8e85980ebbc69df",
+  "set": "turns",
+  "a": {
+    "16": {
+      "request": {
+        "method": "GET",
+        "path": "/v1/events",
+        "query": "sids=${session}:${cursor}&app_patches=elided&app_opens=summary",
+        "headers": {
+          "accept": "text/event-stream",
+          "accept-encoding": "identity",
+          "authorization": "Bearer ${token}",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "${client_pid}",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "sse_until": [
+          "turn.progress"
+        ],
+        "sse_match": {
+          "progress": "provider-call",
+          "turn_id": "${held}"
+        }
+      },
+      "expect": {
+        "/body/stop_event": "turn.progress",
+        "/status": 200
+      },
+      "sent": {
+        "headers": {
+          "accept": "text/event-stream",
+          "accept-encoding": "identity",
+          "authorization": "Bearer <token>",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "<pid-1>",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "GET",
+        "path": "/v1/events",
+        "query": "sids=<uuid-2>:27&app_patches=elided&app_opens=summary",
+        "sse_match": {
+          "progress": "provider-call",
+          "turn_id": "<uuid-11>"
+        },
+        "sse_until": [
+          "turn.progress"
+        ]
+      },
+      "response": {
+        "body": {
+          "sse": [
+            {
+              "data": {
+                "json": {
+                  "agent_name": "Vis",
+                  "audit_after_ms": 300000,
+                  "current_turn_id": "<uuid-11>",
+                  "cursor": 27,
+                  "goal": null,
+                  "is_live": true,
+                  "server_time_ms": "<timestamp-ms>",
+                  "session_id": "<uuid-2>",
+                  "tasks": [],
+                  "tasks_seq": 28,
+                  "type": "subscription.ready"
+                }
+              },
+              "fields": [
+                "id: 27",
+                "event: subscription.ready"
+              ]
+            },
+            {
+              "data": {
+                "json": {
+                  "council": null,
+                  "display_request": null,
+                  "idempotency_key": "golden-held",
+                  "request": "Golden held turn.",
+                  "request_kind": "user",
+                  "schema": 1,
+                  "seq": 28,
+                  "session_id": "<uuid-2>",
+                  "started_at": "<timestamp-ms>",
+                  "ts": "<timestamp-ms>",
+                  "turn_id": "<uuid-11>",
+                  "type": "turn.started"
+                }
+              },
+              "fields": [
+                "id: 28",
+                "event: turn.started"
+              ]
+            },
+            {
+              "data": {
+                "json": {
+                  "created_at": "<timestamp-ms>",
+                  "iteration": 1,
+                  "model": "golden-chat",
+                  "position": 3,
+                  "progress": "provider-call",
+                  "reason": "user-submit",
+                  "schema": 1,
+                  "seq": 29,
+                  "session_id": "<uuid-2>",
+                  "ts": "<timestamp-ms>",
+                  "turn_id": "<uuid-11>",
+                  "type": "turn.progress"
+                }
+              },
+              "fields": [
+                "id: 29",
+                "event: turn.progress"
+              ]
+            }
+          ],
+          "stop_event": "turn.progress",
+          "stopped": true
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "cache-control": [
+            "no-cache, no-transform"
+          ],
+          "content-type": [
+            "text/event-stream"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 200
+      }
+    },
+    "20": {
+      "request": {
+        "method": "GET",
+        "path": "/v1/events",
+        "query": "sids=${session}:${cursor}&app_patches=elided&app_opens=summary",
+        "headers": {
+          "accept": "text/event-stream",
+          "accept-encoding": "identity",
+          "authorization": "Bearer ${token}",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "${client_pid}",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "sse_until": [
+          "turn.cancelled",
+          "turn.failed",
+          "turn.completed"
+        ],
+        "sse_match": {
+          "turn_id": "${held}"
+        }
+      },
+      "expect": {
+        "/body/stop_event": "turn.cancelled",
+        "/status": 200
+      },
+      "sent": {
+        "headers": {
+          "accept": "text/event-stream",
+          "accept-encoding": "identity",
+          "authorization": "Bearer <token>",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "<pid-1>",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "GET",
+        "path": "/v1/events",
+        "query": "sids=<uuid-2>:27&app_patches=elided&app_opens=summary",
+        "sse_match": {
+          "turn_id": "<uuid-11>"
+        },
+        "sse_until": [
+          "turn.cancelled",
+          "turn.failed",
+          "turn.completed"
+        ]
+      },
+      "response": {
+        "body": {
+          "sse": [
+            {
+              "data": {
+                "json": {
+                  "agent_name": "Vis",
+                  "audit_after_ms": 300000,
+                  "current_turn_id": "<uuid-11>",
+                  "cursor": 27,
+                  "goal": null,
+                  "is_live": true,
+                  "latest_iteration": 1,
+                  "server_time_ms": "<timestamp-ms>",
+                  "session_id": "<uuid-2>",
+                  "tasks": [],
+                  "tasks_seq": 31,
+                  "type": "subscription.ready"
+                }
+              },
+              "fields": [
+                "id: 27",
+                "event: subscription.ready"
+              ]
+            },
+            {
+              "data": {
+                "json": {
+                  "council": null,
+                  "display_request": null,
+                  "idempotency_key": "golden-held",
+                  "request": "Golden held turn.",
+                  "request_kind": "user",
+                  "schema": 1,
+                  "seq": 28,
+                  "session_id": "<uuid-2>",
+                  "started_at": "<timestamp-ms>",
+                  "ts": "<timestamp-ms>",
+                  "turn_id": "<uuid-11>",
+                  "type": "turn.started"
+                }
+              },
+              "fields": [
+                "id: 28",
+                "event: turn.started"
+              ]
+            },
+            {
+              "data": {
+                "json": {
+                  "created_at": "<timestamp-ms>",
+                  "iteration": 1,
+                  "model": "golden-chat",
+                  "position": 3,
+                  "progress": "provider-call",
+                  "reason": "user-submit",
+                  "schema": 1,
+                  "seq": 29,
+                  "session_id": "<uuid-2>",
+                  "ts": "<timestamp-ms>",
+                  "turn_id": "<uuid-11>",
+                  "type": "turn.progress"
+                }
+              },
+              "fields": [
+                "id: 29",
+                "event: turn.progress"
+              ]
+            },
+            {
+              "data": {
+                "json": {
+                  "deliver": "turn_end",
+                  "idempotency_key": "golden-queued",
+                  "request": "Golden queued turn.",
+                  "request_preview": "Golden queued turn.",
+                  "schema": 1,
+                  "seq": 30,
+                  "session_id": "<uuid-2>",
+                  "ts": "<timestamp-ms>",
+                  "turn_id": "<uuid-12>",
+                  "type": "turn.queued"
+                }
+              },
+              "fields": [
+                "id: 30",
+                "event: turn.queued"
+              ]
+            },
+            {
+              "data": {
+                "json": {
+                  "reason": "cancelled",
+                  "request": "Golden queued turn.",
+                  "schema": 1,
+                  "seq": 31,
+                  "session_id": "<uuid-2>",
+                  "ts": "<timestamp-ms>",
+                  "turn_id": "<uuid-12>",
+                  "type": "turn.queued.deleted"
+                }
+              },
+              "fields": [
+                "id: 31",
+                "event: turn.queued.deleted"
+              ]
+            },
+            {
+              "data": {
+                "json": {
+                  "created_at": "<timestamp-ms>",
+                  "idempotency_key": "golden-held",
+                  "position": 3,
+                  "request_kind": "user",
+                  "schema": 1,
+                  "seq": 32,
+                  "session_id": "<uuid-2>",
+                  "status": "cancelled",
+                  "subagent": false,
+                  "ts": "<timestamp-ms>",
+                  "turn_id": "<uuid-11>",
+                  "type": "turn.cancelled"
+                }
+              },
+              "fields": [
+                "id: 32",
+                "event: turn.cancelled"
+              ]
+            }
+          ],
+          "stop_event": "turn.cancelled",
+          "stopped": true
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "cache-control": [
+            "no-cache, no-transform"
+          ],
+          "content-type": [
+            "text/event-stream"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 200
+      }
+    }
+  },
+  "late": {
+    "16": {
+      "request": {
+        "method": "GET",
+        "path": "/v1/events",
+        "query": "sids=${session}:${cursor}&app_patches=elided&app_opens=summary",
+        "headers": {
+          "accept": "text/event-stream",
+          "accept-encoding": "identity",
+          "authorization": "Bearer ${token}",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "${client_pid}",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "sse_until": [
+          "turn.progress"
+        ],
+        "sse_match": {
+          "progress": "provider-call",
+          "turn_id": "${held}"
+        }
+      },
+      "expect": {
+        "/body/stop_event": "turn.progress",
+        "/status": 200
+      },
+      "sent": {
+        "headers": {
+          "accept": "text/event-stream",
+          "accept-encoding": "identity",
+          "authorization": "Bearer <token>",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "<pid-1>",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "GET",
+        "path": "/v1/events",
+        "query": "sids=<uuid-2>:27&app_patches=elided&app_opens=summary",
+        "sse_match": {
+          "progress": "provider-call",
+          "turn_id": "<uuid-11>"
+        },
+        "sse_until": [
+          "turn.progress"
+        ]
+      },
+      "response": {
+        "body": {
+          "sse": [
+            {
+              "data": {
+                "json": {
+                  "agent_name": "Vis",
+                  "audit_after_ms": 300000,
+                  "current_turn_id": "<uuid-11>",
+                  "cursor": 27,
+                  "goal": null,
+                  "is_live": true,
+                  "latest_iteration": 1,
+                  "server_time_ms": "<timestamp-ms>",
+                  "session_id": "<uuid-2>",
+                  "tasks": [],
+                  "tasks_seq": 29,
+                  "type": "subscription.ready"
+                }
+              },
+              "fields": [
+                "id: 27",
+                "event: subscription.ready"
+              ]
+            },
+            {
+              "data": {
+                "json": {
+                  "council": null,
+                  "display_request": null,
+                  "idempotency_key": "golden-held",
+                  "request": "Golden held turn.",
+                  "request_kind": "user",
+                  "schema": 1,
+                  "seq": 28,
+                  "session_id": "<uuid-2>",
+                  "started_at": "<timestamp-ms>",
+                  "ts": "<timestamp-ms>",
+                  "turn_id": "<uuid-11>",
+                  "type": "turn.started"
+                }
+              },
+              "fields": [
+                "id: 28",
+                "event: turn.started"
+              ]
+            },
+            {
+              "data": {
+                "json": {
+                  "created_at": "<timestamp-ms>",
+                  "iteration": 1,
+                  "model": "golden-chat",
+                  "position": 3,
+                  "progress": "provider-call",
+                  "reason": "user-submit",
+                  "schema": 1,
+                  "seq": 29,
+                  "session_id": "<uuid-2>",
+                  "ts": "<timestamp-ms>",
+                  "turn_id": "<uuid-11>",
+                  "type": "turn.progress"
+                }
+              },
+              "fields": [
+                "id: 29",
+                "event: turn.progress"
+              ]
+            }
+          ],
+          "stop_event": "turn.progress",
+          "stopped": true
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "cache-control": [
+            "no-cache, no-transform"
+          ],
+          "content-type": [
+            "text/event-stream"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 200
+      }
+    },
+    "20": {
+      "request": {
+        "method": "GET",
+        "path": "/v1/events",
+        "query": "sids=${session}:${cursor}&app_patches=elided&app_opens=summary",
+        "headers": {
+          "accept": "text/event-stream",
+          "accept-encoding": "identity",
+          "authorization": "Bearer ${token}",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "${client_pid}",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "sse_until": [
+          "turn.cancelled",
+          "turn.failed",
+          "turn.completed"
+        ],
+        "sse_match": {
+          "turn_id": "${held}"
+        }
+      },
+      "expect": {
+        "/body/stop_event": "turn.cancelled",
+        "/status": 200
+      },
+      "sent": {
+        "headers": {
+          "accept": "text/event-stream",
+          "accept-encoding": "identity",
+          "authorization": "Bearer <token>",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "<pid-1>",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "GET",
+        "path": "/v1/events",
+        "query": "sids=<uuid-2>:27&app_patches=elided&app_opens=summary",
+        "sse_match": {
+          "turn_id": "<uuid-11>"
+        },
+        "sse_until": [
+          "turn.cancelled",
+          "turn.failed",
+          "turn.completed"
+        ]
+      },
+      "response": {
+        "body": {
+          "sse": [
+            {
+              "data": {
+                "json": {
+                  "agent_name": "Vis",
+                  "audit_after_ms": 300000,
+                  "current_turn_id": null,
+                  "cursor": 27,
+                  "goal": null,
+                  "is_live": false,
+                  "server_time_ms": "<timestamp-ms>",
+                  "session_id": "<uuid-2>",
+                  "tasks": [],
+                  "tasks_seq": 32,
+                  "type": "subscription.ready"
+                }
+              },
+              "fields": [
+                "id: 27",
+                "event: subscription.ready"
+              ]
+            },
+            {
+              "data": {
+                "json": {
+                  "council": null,
+                  "display_request": null,
+                  "idempotency_key": "golden-held",
+                  "request": "Golden held turn.",
+                  "request_kind": "user",
+                  "schema": 1,
+                  "seq": 28,
+                  "session_id": "<uuid-2>",
+                  "started_at": "<timestamp-ms>",
+                  "ts": "<timestamp-ms>",
+                  "turn_id": "<uuid-11>",
+                  "type": "turn.started"
+                }
+              },
+              "fields": [
+                "id: 28",
+                "event: turn.started"
+              ]
+            },
+            {
+              "data": {
+                "json": {
+                  "deliver": "turn_end",
+                  "idempotency_key": "golden-queued",
+                  "request": "Golden queued turn.",
+                  "request_preview": "Golden queued turn.",
+                  "schema": 1,
+                  "seq": 30,
+                  "session_id": "<uuid-2>",
+                  "ts": "<timestamp-ms>",
+                  "turn_id": "<uuid-12>",
+                  "type": "turn.queued"
+                }
+              },
+              "fields": [
+                "id: 30",
+                "event: turn.queued"
+              ]
+            },
+            {
+              "data": {
+                "json": {
+                  "reason": "cancelled",
+                  "request": "Golden queued turn.",
+                  "schema": 1,
+                  "seq": 31,
+                  "session_id": "<uuid-2>",
+                  "ts": "<timestamp-ms>",
+                  "turn_id": "<uuid-12>",
+                  "type": "turn.queued.deleted"
+                }
+              },
+              "fields": [
+                "id: 31",
+                "event: turn.queued.deleted"
+              ]
+            },
+            {
+              "data": {
+                "json": {
+                  "created_at": "<timestamp-ms>",
+                  "idempotency_key": "golden-held",
+                  "position": 3,
+                  "request_kind": "user",
+                  "schema": 1,
+                  "seq": 32,
+                  "session_id": "<uuid-2>",
+                  "status": "cancelled",
+                  "subagent": false,
+                  "ts": "<timestamp-ms>",
+                  "turn_id": "<uuid-11>",
+                  "type": "turn.cancelled"
+                }
+              },
+              "fields": [
+                "id: 32",
+                "event: turn.cancelled"
+              ]
+            }
+          ],
+          "stop_event": "turn.cancelled",
+          "stopped": true
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "cache-control": [
+            "no-cache, no-transform"
+          ],
+          "content-type": [
+            "text/event-stream"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 200
+      }
+    }
+  }
+}

@@ -32,7 +32,7 @@
         {
           "completedAt": "2026-08-18T14:10:23Z",
           "conclusion": "success",
-          "name": "Run ./.github/actions/setup-graalvm-25",
+          "name": "Run ./.github/actions/setup-rust",
           "number": 3,
           "startedAt": "2026-08-18T14:10:17Z",
           "status": "completed"
@@ -40,7 +40,7 @@
         {
           "completedAt": "2026-08-18T14:10:26Z",
           "conclusion": "success",
-          "name": "Run DeLaGuardo/setup-clojure@13.6.1",
+          "name": "Run Swatinem/rust-cache@v2",
           "number": 4,
           "startedAt": "2026-08-18T14:10:23Z",
           "status": "completed"
@@ -238,7 +238,7 @@
         {
           "completedAt": "2026-08-18T14:10:24Z",
           "conclusion": "success",
-          "name": "Run ./.github/actions/setup-graalvm-25",
+          "name": "Run ./.github/actions/setup-rust",
           "number": 3,
           "startedAt": "2026-08-18T14:10:17Z",
           "status": "completed"
@@ -250,7 +250,7 @@
       "completedAt": "2026-08-18T14:10:57Z",
       "conclusion": "success",
       "databaseId": 95742028809,
-      "name": "lint / clj-kondo",
+      "name": "lint / clippy",
       "startedAt": "2026-08-18T14:10:13Z",
       "status": "completed",
       "steps": [
@@ -273,7 +273,7 @@
         {
           "completedAt": "2026-08-18T14:10:24Z",
           "conclusion": "success",
-          "name": "Run ./.github/actions/setup-graalvm-25",
+          "name": "Run ./.github/actions/setup-rust",
           "number": 3,
           "startedAt": "2026-08-18T14:10:17Z",
           "status": "completed"
@@ -308,7 +308,7 @@
         {
           "completedAt": "2026-08-18T14:10:24Z",
           "conclusion": "success",
-          "name": "Run ./.github/actions/setup-graalvm-25",
+          "name": "Run ./.github/actions/setup-rust",
           "number": 3,
           "startedAt": "2026-08-18T14:10:17Z",
           "status": "completed"
@@ -343,7 +343,7 @@
         {
           "completedAt": "2026-08-18T14:10:24Z",
           "conclusion": "success",
-          "name": "Run ./.github/actions/setup-graalvm-25",
+          "name": "Run ./.github/actions/setup-rust",
           "number": 3,
           "startedAt": "2026-08-18T14:10:17Z",
           "status": "completed"

@@ -1,0 +1,109 @@
+{
+  "id": "receipt-test",
+  "iterations": [
+    {
+      "forms": [
+        {
+          "activity":
+          {
+            "rows": [
+              {
+                "evidence": [],
+                "id": "copy-shared",
+                "operation": "clj.run_tests",
+                "presentation":
+                {
+                  "content": [
+                    {
+                      "segments": [
+                        {
+                          "count": 41,
+                          "label": "passed",
+                          "tone": "ok"
+                        },
+                        {
+                          "count": 1,
+                          "label": "failed",
+                          "tone": "error"
+                        },
+                        {
+                          "count": 0,
+                          "label": "skipped",
+                          "tone": "idle"
+                        }],
+                      "total": 44,
+                      "type": "tally"
+                    },
+                    {
+                      "steps": [
+                        {
+                          "detail": "18 s",
+                          "id": "compile",
+                          "label": "Compile",
+                          "tone": "ok"
+                        },
+                        {
+                          "id": "run",
+                          "label": "Run",
+                          "tone": "running"
+                        }],
+                      "type": "steps"
+                    },
+                    {
+                      "badges": [
+                        {
+                          "id": "pg",
+                          "label": "needs postgres \u00d72",
+                          "tone": "warn"
+                        },
+                        {
+                          "id": "win",
+                          "label": "win32 only"
+                        }],
+                      "type": "badge"
+                    }],
+                  "headline": "Run backend tests",
+                  "sections": [
+                    {
+                      "content": [
+                        {
+                          "rows": [
+                            {
+                              "label": "form",
+                              "language": "clojure",
+                              "text": "(= :success (:status result))"
+                            },
+                            {
+                              "label": "expected",
+                              "text": ":success",
+                              "tone": "ok"
+                            },
+                            {
+                              "label": "actual",
+                              "text": "nil",
+                              "tone": "error"
+                            }],
+                          "type": "compare"
+                        }],
+                      "headline": "restores its committed files",
+                      "summary": "runtime_test.lua:103",
+                      "trail": ["runtime","run-turn!"]
+                    }],
+                  "summary": "1 failed, 41 passed",
+                  "verdict": "failed"
+                },
+                "presenter": "generic",
+                "resources": [],
+                "sequence": 1,
+                "signal": "observation",
+                "state": "failed",
+                "summary": "1 failed, 41 passed"
+              }]
+          }
+        }]
+    }],
+  "open": true,
+  "role": "assistant",
+  "text": "",
+  "width": 96
+}

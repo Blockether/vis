@@ -1,0 +1,408 @@
+use super::*;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use serde_json::Map;
+use std::cell::{Cell, RefCell};
+use vis_testkit::load_fixture;
+
+pub(crate) struct Ids(Cell<u64>);
+impl Default for Ids {
+    fn default() -> Self {
+        Self(Cell::new(0))
+    }
+}
+impl Random for Ids {
+    fn fill(&self, bytes: &mut [u8]) -> bool {
+        let n = self.0.get() + 1;
+        self.0.set(n);
+        bytes.fill(0);
+        bytes[..8].copy_from_slice(&n.to_le_bytes());
+        true
+    }
+}
+
+pub(crate) struct TestPolicy;
+impl Policy for TestPolicy {
+    fn tool(&self, _: &Caller, _: &str) -> Result<(), Error> {
+        Ok(())
+    }
+    fn path(&self, _: &Caller, _: Access, requested: &str) -> Result<PathGrant, Error> {
+        Ok(PathGrant {
+            path: format!("<root>/{requested}"),
+            display: requested.into(),
+        })
+    }
+}
+
+pub(crate) struct TestFile(pub RefCell<Vec<u8>>, pub Option<Error>);
+struct Edit<'a>(&'a TestFile, Vec<u8>);
+impl Files for TestFile {
+    fn read(&self, _: &Caller, _: &PathGrant, _: usize) -> Result<Vec<u8>, Error> {
+        self.1
+            .clone()
+            .map_or_else(|| Ok(self.0.borrow().clone()), Err)
+    }
+    fn open_edit(
+        &self,
+        caller: &Caller,
+        file: &PathGrant,
+        max: usize,
+    ) -> Result<Box<dyn EditFile + '_>, Error> {
+        Ok(Box::new(Edit(self, self.read(caller, file, max)?)))
+    }
+}
+impl EditFile for Edit<'_> {
+    fn bytes(&self) -> &[u8] {
+        &self.1
+    }
+    fn commit(
+        self: Box<Self>,
+        _: &dyn Policy,
+        _: &Caller,
+        _: &PathGrant,
+        replacement: &[u8],
+    ) -> Result<(), Error> {
+        self.0.0.replace(replacement.to_vec());
+        Ok(())
+    }
+}
+
+fn file(spec: &Value, error: Option<Error>) -> TestFile {
+    let data = match spec["state"].as_str() {
+        Some("large") => vec![b'a'; MAX_TEXT_BYTES + 1],
+        _ => spec
+            .get("text")
+            .and_then(Value::as_str)
+            .map(|s| s.as_bytes().to_vec())
+            .or_else(|| spec["base64"].as_str().map(|s| STANDARD.decode(s).unwrap()))
+            .unwrap_or_default(),
+    };
+    TestFile(RefCell::new(data), error)
+}
+
+pub(crate) fn caller(id: &str) -> Caller {
+    Caller {
+        session: id.into(),
+        namespace: Namespace(id.into()),
+        call: Some(CallId("block".into())),
+    }
+}
+
+pub(crate) fn args(args: Value, opts: Value) -> HostArguments {
+    HostArguments {
+        session: Some(Namespace("not-the-caller".into())),
+        args: args.as_array().unwrap().clone(),
+        kwargs: opts.as_object().cloned(),
+        tool_args: None,
+        call_display: None,
+    }
+}
+
+pub(crate) fn call(
+    tools: &mut Tools<'_>,
+    caller: &Caller,
+    name: &str,
+    a: Value,
+    opts: Value,
+) -> Value {
+    match tools.call(caller, name, args(a, opts)).expect("Known tool") {
+        HostResult::Value { value } => value,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn file_verb_fixture() {
+    let fixture = load_fixture("file-verbs");
+    for case in fixture["cases"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        // These cases exercise Python object conversion before the wire call.
+        if ["custom-", "path-conversion-before", "bad-path"]
+            .iter()
+            .any(|part| name.contains(part))
+        {
+            continue;
+        }
+        let expect = &case["expect"];
+        let error = match expect["error_type"].as_str() {
+            Some("FileNotFoundError") => Some(Error::file(
+                "FileNotFoundError",
+                expect["message"].as_str().unwrap(),
+            )),
+            Some("IsADirectoryError") => Some(Error::file(
+                "IsADirectoryError",
+                expect["message"].as_str().unwrap(),
+            )),
+            Some("PermissionError") => Some(Error::file(
+                "PermissionError",
+                expect["message"].as_str().unwrap(),
+            )),
+            _ => None,
+        };
+        let file = file(&case["file"], error);
+        let ids = Ids::default();
+        let mut tools = Tools::new(&file, &TestPolicy, &ids);
+        let caller = caller("session");
+        let path = case.get("input_path").unwrap_or(&fixture["path"]);
+        let request = &case["call"];
+        let tool = request["tool"].as_str().unwrap();
+        let (values, opts) = if tool == "show" {
+            let opts: Map<_, _> = ["start", "end", "limit"]
+                .into_iter()
+                .filter_map(|k| request.get(k).map(|v| (k.into(), v.clone())))
+                .collect();
+            (json!([path]), json!(opts))
+        } else {
+            (json!([path, request["old"], request["new"]]), Value::Null)
+        };
+        let result = call(&mut tools, &caller, tool, values, opts);
+        if !expect["error_type"].is_null() {
+            assert_eq!(
+                result["__vis_file_error__"],
+                json!({"kind":expect["error_type"],"message":expect["message"]}),
+                "{name}"
+            );
+        } else if tool == "show" {
+            let p = &result["__vis_page__"];
+            assert_eq!(p["text"], expect["text"], "{name}");
+            assert_eq!(p["next_offset"], expect["next_offset"], "{name}");
+            assert_eq!(p["data"]["footer"], expect["footer"], "{name}");
+            if let Some(window) = expect.get("window") {
+                assert_eq!(
+                    &call(
+                        &mut tools,
+                        &caller,
+                        "__vis_page_call__",
+                        json!([p["all"]]),
+                        Value::Null
+                    ),
+                    window,
+                    "{name}"
+                );
+            }
+        } else {
+            assert_eq!(
+                result,
+                json!({"__vis_print__":null, "value":expect["preview"]}),
+                "{name}"
+            );
+        }
+        if let Some(expected_file) = expect.get("file") {
+            assert_eq!(
+                *file.0.borrow(),
+                super::tests::file(expected_file, None).0.into_inner(),
+                "{name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn replay_refreshes_state_and_checks_namespace_and_token() {
+    let file = TestFile(RefCell::new(b"a\nb\nc\n".to_vec()), None);
+    let ids = Ids::default();
+    let mut tools = Tools::new(&file, &TestPolicy, &ids);
+    let owner = caller("one");
+    let first = call(
+        &mut tools,
+        &owner,
+        "show",
+        json!(["rows"]),
+        json!({"limit":1}),
+    );
+    let next = &first["__vis_page__"]["next"];
+    let other = Caller {
+        namespace: Namespace("other".into()),
+        ..owner.clone()
+    };
+    assert_eq!(
+        call(
+            &mut tools,
+            &other,
+            "__vis_page_call__",
+            json!([next]),
+            Value::Null
+        )["__vis_file_error__"]["kind"],
+        "ValueError"
+    );
+    let mut forged = next.clone();
+    forged["replay"] = json!({});
+    assert_eq!(
+        call(
+            &mut tools,
+            &owner,
+            "__vis_page_call__",
+            json!([forged]),
+            Value::Null
+        )["__vis_file_error__"]["kind"],
+        "ValueError"
+    );
+    file.0.replace(b"a\nchanged\nc\n".to_vec());
+    assert_eq!(
+        call(
+            &mut tools,
+            &owner,
+            "__vis_page_call__",
+            json!([next]),
+            Value::Null
+        )["__vis_page__"]["text"],
+        "rows  2-2 of 3\n2│ changed"
+    );
+}
+
+pub(crate) struct TestClock;
+impl Clock for TestClock {
+    fn wall_ms(&self) -> u64 {
+        0
+    }
+    fn monotonic_ms(&self) -> u64 {
+        0
+    }
+    fn sleep(&self, _: u64) -> vis_core::ports::LocalBoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
+}
+struct Index;
+impl Search for Index {
+    fn list(&self, _: &Caller, _: &PathGrant, _: &WalkOptions) -> Result<Listing, Error> {
+        let entry = |name: &str| Entry {
+            name: name.into(),
+            path: name.into(),
+            size: 0,
+            directory: false,
+            children: None,
+        };
+        Ok(Listing {
+            path: ".".into(),
+            entries: vec![
+                entry("row.txt"),
+                Entry {
+                    name: "src".into(),
+                    path: "src".into(),
+                    size: 0,
+                    directory: true,
+                    children: Some(vec![entry("lib.rs")]),
+                },
+            ],
+        })
+    }
+    fn candidates(&self, _: &Caller, _: &[PathGrant], _: &GrepSpec) -> Result<Candidates, Error> {
+        Ok(Candidates {
+            content: vec![Candidate {
+                path: "a.txt".into(),
+                display: "a.txt".into(),
+            }],
+            ..Candidates::default()
+        })
+    }
+}
+
+#[test]
+fn grep_pages_do_not_repeat_or_lose_matches() {
+    let bytes = (0..60)
+        .map(|i| format!("needle {i}\n"))
+        .collect::<String>()
+        .into_bytes();
+    let file = TestFile(RefCell::new(bytes), None);
+    let ids = Ids::default();
+    let mut tools = Tools::new(&file, &TestPolicy, &ids).with_search(&Index, &TestClock);
+    let caller = caller("session");
+    let page = call(
+        &mut tools,
+        &caller,
+        "grep",
+        json!([{"query": "needle", "context":0}]),
+        Value::Null,
+    );
+    let first = &page["__vis_page__"];
+    assert_eq!(first["next_offset"], 50);
+    assert!(first["text"].as_str().unwrap().ends_with("50│ needle 49"));
+    let second = call(
+        &mut tools,
+        &caller,
+        "__vis_page_call__",
+        json!([first["next"]]),
+        Value::Null,
+    );
+    let page = &second["__vis_page__"];
+    assert!(page["next_offset"].is_null());
+    assert!(page["text"].as_str().unwrap().contains("51│ needle 50"));
+    assert!(!page["text"].as_str().unwrap().contains("50│ needle 49"));
+    assert!(page["text"].as_str().unwrap().ends_with("60│ needle 59"));
+}
+
+#[test]
+fn grep_keeps_literal_smart_case_and_unicode_regex_classes() {
+    let file = TestFile(
+        RefCell::new(
+            "Key\nKEY\nkeymap\nſum\nsum\na+b\nαβ\nΣ\nς\nσ\n"
+                .as_bytes()
+                .to_vec(),
+        ),
+        None,
+    );
+    let ids = Ids::default();
+    let mut tools = Tools::new(&file, &TestPolicy, &ids).with_search(&Index, &TestClock);
+    let caller = caller("session");
+    for (query, regex, expected) in [
+        ("key", false, vec!["Key", "KEY", "keymap"]),
+        ("Key", false, vec!["Key"]),
+        ("sum,a+b", false, vec!["sum", "a+b"]),
+        (r"^\p{L}{2}$", true, vec!["αβ"]),
+        (r"^\p{Age=1.1}{2}$", true, vec!["αβ"]),
+        (r"^\p{Script_Extensions=Greek}{2}$", true, vec!["αβ"]),
+        (r"^\p{Word_Break=ALetter}{2}$", true, vec!["αβ"]),
+        (r"^\p{Alphabetic}{2}$", true, vec!["αβ"]),
+        (r"(?i)^σ$", true, vec!["Σ", "ς", "σ"]),
+    ] {
+        let page = call(
+            &mut tools,
+            &caller,
+            "grep",
+            json!([{"query": query, "is_regex": regex, "context": 0}]),
+            Value::Null,
+        );
+        let text = page["__vis_page__"]["text"].as_str().unwrap();
+        let rows: Vec<_> = text
+            .lines()
+            .filter_map(|row| row.split_once("│ ").map(|(_, hit)| hit))
+            .collect();
+        assert_eq!(rows, expected, "{query}: {text}");
+    }
+}
+
+#[test]
+fn ls_reopens_parent_on_next_page_and_preserves_input_root_for_paths() {
+    let file = TestFile(RefCell::new(Vec::new()), None);
+    let ids = Ids::default();
+    let mut tools = Tools::new(&file, &TestPolicy, &ids).with_search(&Index, &TestClock);
+    let caller = caller("session");
+    let page = call(
+        &mut tools,
+        &caller,
+        "ls",
+        json!(["."]),
+        json!({"limit":2,"depth":2}),
+    );
+    let first = &page["__vis_page__"];
+    assert_eq!(first["next_offset"], 2);
+    assert_eq!(first["text"], ".  1d 1f  1-2 of 3\nsrc/ 1  row.txt");
+    let second = call(
+        &mut tools,
+        &caller,
+        "__vis_page_call__",
+        json!([first["next"]]),
+        Value::Null,
+    );
+    assert_eq!(
+        second["__vis_page__"]["text"],
+        ".  1d 1f  3-3 of 3\nsrc/\n  lib.rs"
+    );
+    let paths = call(
+        &mut tools,
+        &caller,
+        "ls",
+        json!(["/cwd"]),
+        json!({"as_paths":true,"pattern":"*.rs"}),
+    );
+    assert_eq!(paths, json!(["/cwd/src/", "/cwd/src/lib.rs"]));
+}

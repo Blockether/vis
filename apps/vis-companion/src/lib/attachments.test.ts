@@ -9,7 +9,7 @@
  * @vitest-environment jsdom
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import gatewaySchema from '../../../../packages/vis-contract/resources/vis-contract/schema/gateway.json';
+import gatewaySchema from '../../../../contract/schema/gateway.json';
 
 const filePicker = vi.hoisted(() => ({
   pickFiles: vi.fn(),

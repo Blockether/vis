@@ -6,7 +6,7 @@ import {
   STORY_HEALTH_USAGE,
 } from '../dev/story-data';
 import { SessionStatsPanel } from './SessionList';
-import healthParity from '../../../../packages/vis-contract/resources/vis-contract/fixtures/session-health.json';
+import healthParity from '../../../../contract/fixtures/session-health.json';
 import type { SessionHealthData } from '../lib/types';
 
 const meta = {

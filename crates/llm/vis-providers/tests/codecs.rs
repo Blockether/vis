@@ -1,0 +1,742 @@
+use serde_json::{Value, json};
+use vis_providers::{
+    canonical::*,
+    codec::{ProviderFacts, StreamCodec, chat, gemini, messages, responses},
+    ports::HttpRequest,
+    sse::{Event, Reader},
+};
+
+fn decode(stream: &mut impl StreamCodec, wire: &[u8], chunk: usize) -> Vec<StreamEvent> {
+    let mut reader = Reader::default();
+    let mut events = Vec::new();
+    for bytes in wire.chunks(chunk) {
+        reader
+            .feed(bytes, |event| events.extend(stream.feed(event)))
+            .unwrap();
+    }
+    events.extend(stream.eof());
+    events
+}
+
+fn body(request: HttpRequest) -> Value {
+    serde_json::from_slice(&request.body).unwrap()
+}
+fn text(text: &str) -> Part {
+    Content::Text { text: text.into() }.into()
+}
+fn thinking(text: &str, signature: &str) -> Part {
+    Content::Thinking {
+        text: text.into(),
+        signature: Some(signature.into()),
+        redacted: false,
+    }
+    .into()
+}
+
+#[test]
+fn chat_preserves_content_and_emits_verbatim_fragments() {
+    let request = CanonicalRequest {
+        model: "model".into(),
+        messages: vec![Message::new(Role::User, vec![text("  code\n\n")])],
+        stream: true,
+        tools: vec![ToolDefinition::py3()],
+        ..CanonicalRequest::default()
+    };
+    let facts = ProviderFacts::default();
+    let actual = body(chat::build_request(&request, &facts));
+    assert_eq!(
+        actual,
+        json!({"model":"model","messages":[{"role":"user","content":"  code\n\n"}],"stream":true,"stream_options":{"include_usage":true},"tool_choice":"auto","tools":[{"type":"function","function":{"name":"py3","description":request.tools[0].description,"parameters":{"type":"object","properties":{"code":{"type":"string","description":"Python source."}},"required":["code"],"additionalProperties":false}}}]})
+    );
+    let mut stream = chat::Stream::new(&request, &facts);
+    let events = decode(&mut stream, include_bytes!("fixtures/chat.sse"), 1);
+    let call = ToolCall {
+        id: "call_1".into(),
+        name: "py3".into(),
+        input: json!({"code":"print(1)"}),
+    };
+    let usage = Usage {
+        input: 200,
+        output: 20,
+        cache_read: 120,
+        reasoning: 5,
+        ..Usage::default()
+    };
+    assert_eq!(
+        events,
+        vec![
+            StreamEvent::ThinkingDelta {
+                index: 0,
+                text: "Plan.".into()
+            },
+            StreamEvent::TextDelta {
+                index: 1,
+                text: "Use Python.".into()
+            },
+            StreamEvent::ToolCallStart {
+                index: 2,
+                id: "call_1".into(),
+                name: "py3".into()
+            },
+            StreamEvent::ToolCallDelta {
+                index: 2,
+                arguments: "{\"code\":".into()
+            },
+            StreamEvent::ToolCallDelta {
+                index: 2,
+                arguments: "\"print(1)\"}".into()
+            },
+            StreamEvent::ToolCallEnd { index: 2, call },
+            StreamEvent::Finish {
+                reason: FinishReason::ToolCalls
+            },
+            StreamEvent::Usage { usage }
+        ]
+    );
+    assert_eq!(
+        stream.response().continuation.terminal_kind,
+        Some(TerminalKind::Done)
+    );
+}
+
+#[test]
+fn provider_images_accept_only_complete_inline_raster_output() {
+    const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aBr8AAAAASUVORK5CYII=";
+    let feed = |stream: &mut dyn StreamCodec, data| {
+        stream.feed(Event::Json { name: None, data });
+    };
+    let expected = vec![GeneratedImage {
+        media_type: "image/png".into(),
+        data: PNG.into(),
+    }];
+    let item = json!({"type":"image_generation_call","result":PNG});
+    let mut responses = responses::Stream::default();
+    feed(
+        &mut responses,
+        json!({"type":"response.image_generation_call.partial_image","partial_image_b64":PNG}),
+    );
+    assert!(responses.response().generated_images.is_empty());
+    feed(
+        &mut responses,
+        json!({"type":"response.output_item.done","item":item}),
+    );
+    feed(
+        &mut responses,
+        json!({"type":"response.completed","response":{"output":[item]}}),
+    );
+    assert_eq!(responses.response().generated_images, expected);
+    assert!(responses.response().parts.is_empty());
+
+    let mut chat = chat::Stream::default();
+    feed(
+        &mut chat,
+        json!({"choices":[{"message":{"images":[
+            {"image_url":{"url":"https://invalid.example/image.png"}},
+            {"image_url":{"url":"data:image/png;base64,invalid"}},
+            {"image_url":{"url":format!("data:image/jpeg;base64,{PNG}")}},
+            {"image_url":{"url":format!("data:image/png;base64,{PNG}")}},
+        ]}}]}),
+    );
+    assert_eq!(chat.response().generated_images, expected);
+
+    let mut gemini = gemini::Stream::default();
+    feed(
+        &mut gemini,
+        json!({"candidates":[{"content":{"parts":[
+            {"inlineData":{"mimeType":"image/svg+xml","data":PNG}},
+            {"inlineData":{"mimeType":"image/png","data":PNG}},
+        ]}}]}),
+    );
+    assert_eq!(gemini.response().generated_images, expected);
+}
+
+#[test]
+fn responses_final_payload_fills_gaps_without_double_emission() {
+    let mut stream = responses::Stream::default();
+    let events = decode(&mut stream, include_bytes!("fixtures/responses.sse"), 3);
+    let mut one_chunk = responses::Stream::default();
+    assert_eq!(
+        events,
+        decode(
+            &mut one_chunk,
+            include_bytes!("fixtures/responses.sse"),
+            usize::MAX
+        )
+    );
+    let response = stream.response();
+    assert_eq!(response.finish, Some(FinishReason::ToolCalls));
+    assert_eq!(response.continuation.response_id.as_deref(), Some("resp_1"));
+    assert_eq!(response.usage.unwrap().regular_input(), 80);
+    assert_eq!(response.parts.len(), 3);
+    assert_eq!(response.parts[1], text("π"));
+    assert!(
+        matches!(&response.parts[0].content, Content::Thinking {signature: Some(signature), ..} if signature.contains("encrypted_content"))
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| matches!(e, StreamEvent::ToolCallEnd { .. }))
+            .count(),
+        1
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| matches!(e, StreamEvent::TextDelta { .. }))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn responses_separate_summary_parts_and_fill_missing_deltas_once() {
+    let mut stream = responses::Stream::default();
+    let first = json!({"type":"reasoning","id":"rs_one","encrypted_content":"one","summary":[{"text":"**First**"},{"text":"**Second**"}]});
+    let second = json!({"type":"reasoning","id":"rs_two","encrypted_content":"two","summary":[{"text":"**Third**"}]});
+    let mut emitted = String::new();
+    for data in [
+        json!({"type":"response.reasoning_summary_part.added","output_index":0,"summary_index":0}),
+        json!({"type":"response.reasoning_summary_text.delta","output_index":0,"summary_index":0,"delta":"**First**"}),
+        json!({"type":"response.reasoning_summary_text.done","output_index":0,"summary_index":0,"text":"**First**"}),
+        json!({"type":"response.reasoning_summary_part.added","output_index":0,"summary_index":1}),
+        json!({"type":"response.reasoning_summary_text.delta","output_index":0,"summary_index":1,"delta":"**Sec"}),
+        json!({"type":"response.reasoning_summary_part.done","output_index":0,"summary_index":1,"part":{"text":"**Second**"}}),
+        json!({"type":"response.output_item.done","output_index":0,"item":first}),
+        json!({"type":"response.reasoning_summary_part.added","output_index":1,"summary_index":0}),
+        json!({"type":"response.reasoning_summary_text.done","output_index":1,"summary_index":0,"text":"**Third**"}),
+        json!({"type":"response.output_item.done","output_index":1,"item":second}),
+        json!({"type":"response.completed","response":{"output":[first,second]}}),
+    ] {
+        for event in stream.feed(Event::Json { name: None, data }) {
+            if let StreamEvent::ThinkingDelta { text, .. } = event {
+                emitted.push_str(&text);
+            }
+        }
+    }
+    assert_eq!(emitted, "**First**\n\n**Second**\n\n**Third**");
+    assert_eq!(
+        stream.response().parts,
+        vec![
+            thinking("**First**\n\n**Second**", &first.to_string()),
+            thinking("\n\n**Third**", &second.to_string())
+        ],
+    );
+    let mut snapshot = responses::Stream::default();
+    snapshot.feed(Event::Json {
+        name: None,
+        data: json!({"type":"response.done","response":{"output":[first,second]}}),
+    });
+    assert_eq!(snapshot.response().parts, stream.response().parts);
+}
+
+#[test]
+fn responses_summary_after_a_tool_in_the_same_slot_does_not_panic() {
+    // A provider or proxy can reuse an output index. The summary start then points
+    // past the text of the slot.
+    let mut stream = responses::Stream::default();
+    for data in [
+        json!({"type":"response.reasoning_text.delta","output_index":0,"delta":"abc"}),
+        json!({"type":"response.reasoning_summary_part.added","output_index":0}),
+        json!({"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","call_id":"c","name":"f","arguments":"{}"}}),
+        json!({"type":"response.reasoning_summary_text.done","output_index":0,"text":"x"}),
+    ] {
+        stream.feed(Event::Json { name: None, data });
+    }
+}
+
+#[test]
+fn codex_http_sends_the_cache_key_as_the_session_affinity_header() {
+    let request = CanonicalRequest {
+        model: "gpt-6.2-sol".into(),
+        cache_key: Some("session-key".into()),
+        ..CanonicalRequest::default()
+    };
+    let codex = ProviderFacts {
+        provider: "openai-codex".into(),
+        ..ProviderFacts::default()
+    };
+    let wire = responses::build_request(&request, &codex);
+    assert_eq!(wire.headers["session-id"], "session-key");
+    assert_eq!(body(wire)["prompt_cache_key"], "session-key");
+
+    let caller = ProviderFacts {
+        headers: [("Session-Id".into(), "caller".into())].into(),
+        ..codex
+    };
+    let wire = responses::build_request(&request, &caller);
+    assert_eq!(wire.headers["session-id"], "caller");
+
+    let openai = ProviderFacts {
+        provider: "openai".into(),
+        ..ProviderFacts::default()
+    };
+    let wire = responses::build_request(&request, &openai);
+    assert!(!wire.headers.contains_key("session-id"));
+}
+
+#[test]
+fn codex_speed_changes_wire_and_price_for_only_that_preset() {
+    use vis_providers::presets::{CodexTier, PRESETS};
+
+    let legacy = json!({"service_tier":"PRIORITY","temperature":0.6});
+    for preset in PRESETS {
+        let codex = preset.id == "openai-codex";
+        for (feature, expected) in [
+            (Value::Null, Some(CodexTier::Fast)),
+            (json!({"codex_fast_mode":true}), Some(CodexTier::Fast)),
+            (
+                json!({"codex_fast_mode":"ultrafast"}),
+                Some(CodexTier::UltraFast),
+            ),
+            (json!({"codex_fast_mode":"normal"}), None),
+        ] {
+            let expected = if codex { expected } else { None };
+            let mut facts = ProviderFacts {
+                provider: preset.id.into(),
+                ..ProviderFacts::default()
+            };
+            CodexTier::merge_caller(
+                preset.id,
+                legacy.as_object(),
+                feature.as_object(),
+                &mut facts.extra_body,
+            );
+            assert_eq!(facts.extra_body["temperature"], 0.6);
+            let request = CanonicalRequest::default();
+            let wire = body(responses::build_request(&request, &facts));
+            assert_eq!(wire["service_tier"].as_str(), expected.map(CodexTier::wire));
+            let tier = CodexTier::requested(preset.id, legacy.as_object(), feature.as_object());
+            assert_eq!(tier, expected);
+        }
+    }
+}
+
+#[test]
+fn responses_stateless_replay_keeps_pairing_and_drops_bound_state() {
+    let request = CanonicalRequest {
+        model: "gpt-5.6".into(),
+        messages: vec![
+            Message::new(Role::System, vec![text("base")]),
+            Message::new(Role::System, vec![text("session")]),
+            Message::new(
+                Role::Assistant,
+                vec![
+                    thinking(
+                        "plan",
+                        r#"{"type":"reasoning","id":"rs_1","summary":[],"encrypted_content":"opaque"}"#,
+                    ),
+                    Content::ToolCall(ToolCall {
+                        id: "call_1|fc_1".into(),
+                        name: "py3".into(),
+                        input: json!({"code":"x"}),
+                    })
+                    .into(),
+                ],
+            ),
+        ],
+        ..CanonicalRequest::default()
+    };
+    let actual = body(responses::build_request(
+        &request,
+        &ProviderFacts {
+            stateless_items: true,
+            codex: true,
+            ..ProviderFacts::default()
+        },
+    ));
+    assert_eq!(
+        actual,
+        json!({"model":"gpt-5.6","instructions":"base","prompt_cache_key":"svar-auto-f4318c2a317f5194a675bfe48396eb76","stream":true,"store":false,"include":["reasoning.encrypted_content"],"reasoning":{"summary":"auto"},"text":{"verbosity":"low"},"input":[
+            {"type":"message","role":"developer","content":[{"type":"input_text","text":"session"}]},
+            {"type":"function_call","call_id":"call_1","name":"py3","arguments":"{\"code\":\"x\"}"},
+            {"type":"function_call_output","call_id":"call_1","output":"No result: the tool call did not complete (failed or interrupted)."}
+        ]})
+    );
+}
+
+#[test]
+fn messages_preserves_leading_signature_but_demotes_interior_thinking() {
+    let mut system = text("shared");
+    system.cache = Some(CacheTtl::OneHour);
+    let request = CanonicalRequest {
+        model: "claude-opus-4-8".into(),
+        messages: vec![
+            Message::new(Role::System, vec![system]),
+            Message::new(
+                Role::Assistant,
+                vec![
+                    thinking("lead", "sig-a"),
+                    text("visible"),
+                    thinking("later", "sig-b"),
+                ],
+            ),
+        ],
+        max_tokens: Some(1024),
+        stream: true,
+        ..CanonicalRequest::default()
+    };
+    let facts = ProviderFacts {
+        base_url: "https://api.anthropic.com/v1/".into(),
+        anthropic_thinking: Some(vis_providers::codec::AnthropicThinking::Budget(1024)),
+        ..ProviderFacts::default()
+    };
+    let http = messages::build_request(&request, &facts);
+    assert_eq!(
+        http.headers["anthropic-beta"],
+        "extended-cache-ttl-2025-04-11"
+    );
+    assert_eq!(
+        body(http),
+        json!({"model":"claude-opus-4-8","max_tokens":2048,"stream":true,"thinking":{"type":"enabled","budget_tokens":1024},
+        "system":[{"type":"text","text":"shared","cache_control":{"type":"ephemeral","ttl":"1h"}}],
+        "messages":[{"role":"assistant","content":[{"type":"thinking","thinking":"lead","signature":"sig-a"},{"type":"text","text":"visible"},{"type":"text","text":"later"}]}]})
+    );
+    let count = messages::build_count_request(&request, &facts);
+    assert_eq!(
+        count.url,
+        "https://api.anthropic.com/v1/messages/count_tokens"
+    );
+    assert_eq!(count.headers["anthropic-version"], "2023-06-01");
+    let count = body(count);
+    for key in ["max_tokens", "stream", "stream_options"] {
+        assert!(count.get(key).is_none());
+    }
+    assert_eq!(
+        count["thinking"],
+        json!({"type":"enabled","budget_tokens":1024})
+    );
+    assert_eq!(
+        messages::parse_count_response(200, br#"{"input_tokens":4242}"#),
+        Some(4242)
+    );
+    assert_eq!(
+        messages::parse_count_response(429, br#"{"input_tokens":4242}"#),
+        None
+    );
+    assert_eq!(messages::parse_count_response(200, b"{}"), None);
+}
+
+#[test]
+fn messages_merges_usage_deltas_and_keeps_signature_and_order() {
+    let mut stream = messages::Stream::default();
+    let events = decode(&mut stream, include_bytes!("fixtures/messages.sse"), 1);
+    let response = stream.response();
+    assert_eq!(response.finish, Some(FinishReason::ToolCalls));
+    assert_eq!(
+        response.usage.unwrap(),
+        Usage {
+            input: 180,
+            output: 20,
+            cache_write: 30,
+            cache_write_1h: 30,
+            cache_read: 100,
+            ..Usage::default()
+        }
+    );
+    assert_eq!(response.parts[0], thinking("Plan.", "sig"));
+    assert!(
+        matches!(&response.parts[1].content,Content::ToolCall(c) if c.input == json!({"code":"print(1)"}))
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| matches!(e, StreamEvent::ToolCallEnd { .. }))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn incomplete_is_not_truncated_and_broken_tools_do_not_complete() {
+    let mut stream = responses::Stream::default();
+    stream.feed(Event::Json { name:None, data:json!({"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"}}}) });
+    assert!(stream.eof().is_empty());
+    assert_eq!(stream.response().finish, Some(FinishReason::MaxTokens));
+    assert_eq!(
+        stream.response().continuation.terminal_kind,
+        Some(TerminalKind::Incomplete)
+    );
+    let mut stream = chat::Stream::default();
+    let events = stream.feed(Event::Json{ name:None, data:json!({"choices":[{"delta":{"tool_calls":[{"id":"bad","function":{"name":"py3","arguments":"{broken"}}]},"finish_reason":"tool_calls"}]}) });
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, StreamEvent::ToolCallEnd { .. }))
+    );
+    assert!(stream.response().parts.is_empty());
+    let mut stream = messages::Stream::default();
+    assert!(
+        matches!(&stream.eof()[0], StreamEvent::Error {failure} if failure.code.as_deref()==Some("stream_truncated"))
+    );
+}
+
+#[test]
+fn replay_and_image_wires_use_the_same_canonical_turn() {
+    let mut origin = Message::new(
+        Role::Assistant,
+        vec![
+            thinking(
+                "plan",
+                r#"{"type":"reasoning","id":"rs_1","encrypted_content":"fixture"}"#,
+            ),
+            Content::ToolCall(ToolCall {
+                id: "call_a|fc_a".into(),
+                name: "py3".into(),
+                input: json!({"code":"x"}),
+            })
+            .into(),
+        ],
+    );
+    origin.origin = Some(Route {
+        provider: "source".into(),
+        model: "gpt-6.2".into(),
+    });
+    let picture: Part = Content::Image {
+        url: "data:image/png;base64,AAA=".into(),
+        detail: None,
+    }
+    .into();
+    let request = CanonicalRequest {
+        model: "gpt-6.2".into(),
+        messages: vec![
+            Message::new(Role::System, vec![text("base")]),
+            origin,
+            Message::new(
+                Role::User,
+                vec![
+                    Content::ToolResult {
+                        id: "call_a|fc_a".into(),
+                        text: "ok".into(),
+                        is_error: false,
+                    }
+                    .into(),
+                ],
+            ),
+            Message::new(Role::User, vec![text("look"), picture]),
+        ],
+        stream: true,
+        ..CanonicalRequest::default()
+    };
+    let target = ProviderFacts {
+        provider: "target".into(),
+        ..ProviderFacts::default()
+    };
+    let chat = chat::build_request(&request, &target);
+    assert_eq!(chat.headers["accept-encoding"], "identity");
+    let chat = body(chat);
+    assert_eq!(chat["messages"][1]["tool_calls"][0]["id"], "call_a_fc_a");
+    assert_eq!(chat["messages"][2]["tool_call_id"], "call_a_fc_a");
+    assert_eq!(
+        chat["messages"][3]["content"][1],
+        json!({"type":"image_url","image_url":{"url":"data:image/png;base64,AAA="}})
+    );
+    let messages = body(messages::build_request(&request, &target));
+    assert_eq!(
+        messages["messages"][2]["content"][1],
+        json!({"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAA="}})
+    );
+    let responses = body(responses::build_request(&request, &target));
+    assert!(responses.get("instructions").is_none());
+    assert_eq!(responses["input"][0]["role"], "developer");
+    assert_eq!(responses["input"][1]["call_id"], "call_a");
+    assert!(responses["input"][1].get("id").is_none());
+    assert_eq!(responses["input"][2]["call_id"], "call_a");
+    assert_eq!(
+        responses["input"][3]["content"][1],
+        json!({"type":"input_image","image_url":"data:image/png;base64,AAA="})
+    );
+}
+
+#[test]
+fn cache_marks_the_shared_system_and_three_transcript_tails() {
+    let mut messages = vec![
+        Message::new(Role::System, vec![text("base")]),
+        Message::new(Role::System, vec![text("one session")]),
+        Message::new(Role::User, vec![text("old")]),
+        Message::new(Role::Assistant, vec![text("a"), thinking("b", "sig")]),
+        Message::new(Role::User, vec![text("new")]),
+        Message::new(Role::Assistant, vec![thinking("c", "sig")]),
+    ];
+    let private = |message: &Message| message.parts[0] == text("one session");
+    assert_eq!(cache_breakpoints(&messages, private), vec![0, 3, 4, 5]);
+    place_cache_breakpoints(&mut messages, CacheTtl::OneHour, private);
+    let marked: Vec<_> = messages
+        .iter()
+        .enumerate()
+        .flat_map(|(i, m)| {
+            m.parts
+                .iter()
+                .enumerate()
+                .filter_map(move |(j, p)| p.cache.map(|_| (i, j)))
+        })
+        .collect();
+    assert_eq!(marked, vec![(0, 0), (3, 0), (4, 0)]);
+}
+
+#[test]
+fn overload_after_answer_is_not_retryable() {
+    use vis_providers::error::{Category, Evidence, classify};
+    let mut stream = messages::Stream::default();
+    stream.feed(Event::Json { name:None, data:json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"partial"}}) });
+    let error = stream.feed(Event::Json {
+        name: None,
+        data: json!({"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}),
+    });
+    let StreamEvent::Error { failure } = &error[0] else {
+        panic!("expected stream error")
+    };
+    assert_eq!(failure.status, Some(529));
+    let classification = classify(&Evidence::from(failure), 0);
+    assert_eq!(classification.category, Category::GatewayUnavailable);
+    assert!(!classification.retryable);
+}
+
+#[test]
+fn progress_script_matches_sse_and_message_framing() {
+    let input = include_bytes!("fixtures/responses-progress.sse");
+    let mut sse = responses::Stream::default();
+    let from_bytes = decode(&mut sse, input, 1);
+    let mut frames = responses::Stream::default();
+    let from_frames: Vec<_> = core::str::from_utf8(input)
+        .unwrap()
+        .lines()
+        .filter_map(|line| {
+            serde_json::from_str(line.strip_prefix("data: ")?)
+                .ok()
+                .map(|data| Event::Json { name: None, data })
+        })
+        .flat_map(|event| frames.feed(event))
+        .collect();
+    assert_eq!(from_bytes, from_frames);
+    assert_eq!(sse.response(), frames.response());
+    assert_eq!(sse.response().parts[1], text("ok"));
+    let advances = from_bytes
+        .iter()
+        .filter(|e| !matches!(e, StreamEvent::Usage { .. }))
+        .count();
+    assert_eq!(advances, 3);
+}
+
+#[test]
+fn array_chat_delta_keeps_spaces_between_tokens() {
+    let mut stream = chat::Stream::default();
+    let events = stream.feed(Event::Json { name:None,data:json!({"choices":[{"delta":{"content":[{"type":"text","text":"foo = "},{"type":"text","text":"bar(baz)"}]}}]}) });
+    assert_eq!(
+        events,
+        vec![StreamEvent::TextDelta {
+            index: 1,
+            text: "foo = bar(baz)".into()
+        }]
+    );
+}
+
+#[test]
+fn schema_strip_keeps_property_names_that_read_like_keywords() {
+    let schema = json!({
+        "type": "object",
+        "strict": true,
+        "additionalProperties": false,
+        "properties": {
+            "strict": {"type": "boolean", "strict": false},
+            "additionalProperties": {"type": "string", "additionalProperties": false},
+            "properties": {"type": "object", "strict": true, "additionalProperties": false},
+            "nested": {
+                "type": "object",
+                "strict": true,
+                "properties": {
+                    "additionalProperties": {"type": "number"},
+                    "strict": {"type": "string", "additionalProperties": false},
+                },
+            },
+        },
+        "$defs": {
+            "strict": {"type": "object", "additionalProperties": false},
+            "plain": {"type": "string", "strict": true},
+        },
+        "dependencies": {
+            "strict": {"type": "object", "strict": true, "additionalProperties": false},
+            "plain": ["strict"],
+        },
+    });
+    let request = CanonicalRequest {
+        model: "model".into(),
+        tools: vec![ToolDefinition {
+            name: "gateway".into(),
+            description: None,
+            schema,
+        }],
+        ..CanonicalRequest::default()
+    };
+    let facts = ProviderFacts {
+        strip_additional_properties: true,
+        ..ProviderFacts::default()
+    };
+    assert_eq!(
+        body(chat::build_request(&request, &facts))["tools"][0]["function"]["parameters"],
+        json!({
+            "type": "object",
+            "properties": {
+                // A property NAME stays, its own schema keywords do not.
+                "strict": {"type": "boolean"},
+                "additionalProperties": {"type": "string"},
+                // A property named like a name map is still a schema.
+                "properties": {"type": "object"},
+                "nested": {
+                    "type": "object",
+                    "properties": {
+                        "additionalProperties": {"type": "number"},
+                        "strict": {"type": "string"},
+                    },
+                },
+            },
+            "$defs": {
+                "strict": {"type": "object"},
+                "plain": {"type": "string"},
+            },
+            // Draft-07 `dependencies` names properties too; an array value stays.
+            "dependencies": {
+                "strict": {"type": "object"},
+                "plain": ["strict"],
+            },
+        })
+    );
+}
+
+#[test]
+fn oversized_tool_arguments_are_reported_not_dropped() {
+    let limit = vis_providers::sse::MAX_EVENT_BYTES;
+    let request = CanonicalRequest {
+        model: "model".into(),
+        tools: vec![ToolDefinition::py3()],
+        ..CanonicalRequest::default()
+    };
+    let mut stream = chat::Stream::new(&request, &ProviderFacts::default());
+    let fragment = "x".repeat(limit / 2 + 1);
+    let frame = |arguments: &str| Event::Json {
+        name: None,
+        data: json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"py3","arguments":arguments}}]}}]}),
+    };
+    let started = stream.feed(frame(&fragment));
+    assert!(matches!(
+        started.as_slice(),
+        [
+            StreamEvent::ToolCallStart { .. },
+            StreamEvent::ToolCallDelta { .. }
+        ]
+    ));
+    assert_eq!(
+        stream.feed(frame(&fragment)),
+        vec![StreamEvent::Error {
+            failure: StreamFailure {
+                code: Some("tool_arguments_too_large".into()),
+                message: format!("Tool arguments are larger than the {limit} byte stream limit."),
+                status: None,
+                reached_output: false,
+            },
+        }]
+    );
+    assert!(
+        stream.response().parts.is_empty(),
+        "the truncated call must not reach the reply"
+    );
+}

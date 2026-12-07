@@ -1,0 +1,214 @@
+#!/usr/bin/env python3
+"""Report linked function and constant sizes from unstripped release artifacts."""
+
+import argparse
+from collections import defaultdict
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+
+class Wasm:
+    def __init__(self, data):
+        self.data = data
+        self.pos = 0
+
+    def take(self, n):
+        start = self.pos
+        self.pos += n
+        if self.pos > len(self.data):
+            raise ValueError("Invalid WASM section length")
+        return self.data[start:self.pos]
+
+    def number(self):
+        value = 0
+        for shift in range(0, 35, 7):
+            b = self.take(1)[0]
+            value |= (b & 127) << shift
+            if b < 128:
+                return value
+        raise ValueError("Invalid WASM u32")
+
+    def name(self):
+        return self.take(self.number()).decode()
+
+    def done(self):
+        return self.pos == len(self.data)
+
+
+def wasm_symbols(data, tools):
+    root = Wasm(data)
+    if root.take(8) != b"\x00asm\x01\x00\x00\x00":
+        raise ValueError("Invalid WASM header")
+    names = {}
+    sizes = []
+    imported = 0
+    sections = []
+    while not root.done():
+        kind = root.take(1)[0]
+        payload = root.take(root.number())
+        section = Wasm(payload)
+        label = section.name() if kind == 0 else str(kind)
+        sections.append((len(payload), label))
+        if kind == 0 and label == "name":
+            while not section.done():
+                subsection = section.take(1)[0]
+                entries = Wasm(section.take(section.number()))
+                if subsection == 1:
+                    names = {entries.number(): entries.name() for _ in range(entries.number())}
+        if kind == 2:
+            # Rust's gateway imports functions only. Count them to offset the name indices.
+            imported = section.number()
+            for _ in range(imported):
+                section.name()
+                section.name()
+                if section.take(1) != b"\x00":
+                    raise ValueError("Expected function-only WASM imports")
+                section.number()
+        if kind == 10:
+            for _ in range(section.number()):
+                size = section.number()
+                section.take(size)
+                sizes.append(size)
+    if not names:
+        raise ValueError("WASM has no names. Build with CARGO_PROFILE_RELEASE_STRIP=none.")
+    symbols = [names.get(i + imported, "(unnamed)") for i in range(len(sizes))]
+    symbols = subprocess.run([tools + "llvm-cxxfilt"], input="\n".join(symbols),
+                             text=True, capture_output=True, check=True).stdout.splitlines()
+    return list(zip(sizes, symbols)), sections
+
+
+def macho_data(path, tools, data, symbols, assets):
+    if data[:4] != b"\xcf\xfa\xed\xfe":
+        raise ValueError("Constant attribution needs a thin 64-bit Mach-O file.")
+    report = subprocess.check_output([tools + "llvm-readobj", "--sections", path], text=True)
+    at = defaultdict(list)
+    for name, addr in re.findall(r"^(.+) [a-zA-Z] ([0-9a-f]+)(?: [0-9a-f]+)?$", symbols, re.M):
+        at[int(addr, 16)].append(name)
+    sections, named, embedded = [], [], []
+    for name, segment, addr, size, offset in re.findall(
+        r"Name: (__(?:const|cstring)) [^\n]+\n\s+Segment: (\w+)[^\n]+\n"
+        r"\s+Address: (0x[0-9a-fA-F]+)\n\s+Size: (0x[0-9a-fA-F]+)\n\s+Offset: (\d+)", report
+    ):
+        start, length, offset = int(addr, 16), int(size, 16), int(offset)
+        label = f"{segment},{name}"
+        sections.append((length, label))
+        addrs = sorted(a for a in at if start <= a < start + length)
+        for a, end in zip(addrs, addrs[1:] + [start + length]):
+            name = min(at[a], key=lambda s: (s.startswith(("l_anon", "ltmp")), s))
+            named.append((end - a, f"{label} {name}"))
+        payload = data[offset:offset + length]
+        for asset, needle in assets:
+            count = payload.count(needle)
+            if count:
+                embedded.append((count * len(needle), f"{label} {asset}: {count} copy/copies"))
+    return [("Mach-O constant sections", sorted(sections, reverse=True)),
+            ("Mach-O spans to the next symbol (includes unnamed data)", sorted(named, reverse=True)),
+            ("Exact asset bytes in constant sections", sorted(embedded, reverse=True))]
+
+
+def native_symbols(path, tools, data, assets, constants):
+    headers = subprocess.check_output([tools + "llvm-objdump", "--section-headers", path], text=True)
+    symbols = subprocess.check_output([tools + "llvm-nm", "--defined-only", "--demangle",
+                                       "--format=posix", "--print-size", path], text=True)
+    sections = []
+    bounds = None
+    for label, size, address in re.findall(r"^\s*\d+ (\S+)\s+(\w+)\s+(\w+) ", headers, re.M):
+        sections.append((int(size, 16), label))
+        if label == "__text":
+            bounds = (int(address, 16), int(address, 16) + int(size, 16))
+    at = defaultdict(list)
+    for name, addr, size in re.findall(r"^(.+) [TtWw] ([0-9a-f]+) ([0-9a-f]+)$", symbols, re.M):
+        address = int(addr, 16)
+        if bounds is None or bounds[0] <= address < bounds[1]:
+            at[address].append((int(size, 16), name))
+    if not at:
+        raise ValueError("Native artifact has no symbols. Build with CARGO_PROFILE_RELEASE_STRIP=none.")
+    result = []
+    addresses = sorted(at)
+    for i, address in enumerate(addresses):
+        size, name = max(at[address])
+        if bounds is not None:
+            # Mach-O nm has no sizes. Count each span once, including alignment padding.
+            size = (addresses[i + 1] if i + 1 < len(addresses) else bounds[1]) - address
+        if size:
+            result.append((size, name))
+    tables = macho_data(path, tools, data, symbols, assets) if constants else []
+    return result, sections, tables
+
+
+# Within a symbol, an implementation's owner precedes its trait or type arguments.
+NAMES = re.compile(r"(?<![\w:])([A-Za-z_][A-Za-z0-9_]*)::")
+
+
+def family(symbol, sqlite):
+    name = symbol.lstrip("_")
+    if symbol in sqlite or name.startswith(("sqlite3", "fts5", "shellFts5")):
+        return "sqlite", "SQLite / FTS and API"
+    if name.startswith(("RING_", "ring_core_")):
+        return "ring", "ring / C and assembly"
+    # Ignore the trait argument to core::ptr::drop_in_place when assigning its owner.
+    if name.startswith("core::ptr::drop_in_place<"):
+        argument = name.removeprefix("core::ptr::drop_in_place<")
+        owner = NAMES.search(argument)
+        crate = owner[1] if owner else "core"
+        return crate, f"{crate} / drop glue"
+    owner = NAMES.search(name)
+    if not owner:
+        return "(C, shim or unknown)", "C, shim or unknown"
+    crate = owner[1]
+    tail = name[owner.end():]
+    area = re.match(r"(routes::\w+|views::\w+|\w+)", tail)
+    return crate, f"{crate}::{area[1]}" if area else crate
+
+
+def output(path, tools, limit, sqlite, assets, constants):
+    data = path.read_bytes()
+    if data.startswith(b"\x00asm"):
+        symbols, sections = wasm_symbols(data, tools)
+        tables = []
+    else:
+        symbols, sections, tables = native_symbols(path, tools, data, assets, constants)
+    crates, families = defaultdict(int), defaultdict(int)
+    for size, name in symbols:
+        crate, group = family(name, sqlite)
+        crates[crate] += size
+        families[group] += size
+    print(f"\n{path}: {len(data):,} file bytes; {sum(crates.values()):,} attributed function bytes")
+    for title, table in [("Section payloads", sorted(sections, reverse=True)),
+                         ("Crates", sorted(((v, k) for k, v in crates.items()), reverse=True)),
+                         ("Function families", sorted(((v, k) for k, v in families.items()), reverse=True)),
+                         ("Largest symbols", sorted(symbols, reverse=True)), *tables]:
+        print(f"\n{title} (bytes)")
+        for size, label in table[:limit]:
+            print(f"{size:10,d}  {label}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("artifacts", nargs="+", type=Path, help="Unstripped native or WASM files")
+    parser.add_argument("--llvm-prefix", default="", help="Path prefix for LLVM tools, including / if a directory")
+    parser.add_argument("--limit", type=int, default=20, help="Rows to print per table")
+    parser.add_argument("--sqlite-archive", type=Path, help="Bundled libsqlite3.a of the same build")
+    parser.add_argument("--macho-constants", action="store_true", help="Report Mach-O constant data spans")
+    parser.add_argument("--asset", type=Path, action="append", default=[],
+                        help="Find exact bytes of this file in Mach-O constant sections; can repeat")
+    args = parser.parse_args()
+    try:
+        sqlite = set()
+        if args.sqlite_archive:
+            symbols = subprocess.check_output([args.llvm_prefix + "llvm-nm", "--defined-only",
+                                               "--format=posix", args.sqlite_archive], text=True)
+            sqlite.update(re.findall(r"^(.+) [Tt] [0-9a-f]+ [0-9a-f]+$", symbols, re.M))
+        assets = [(str(asset), asset.read_bytes()) for asset in args.asset]
+        if any(not data for _, data in assets):
+            raise ValueError("An asset file is empty.")
+        for path in args.artifacts:
+            output(path, args.llvm_prefix, args.limit, sqlite, assets, args.macho_constants or bool(assets))
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        sys.exit(f"size-report: {error}")
+
+
+if __name__ == "__main__":
+    main()

@@ -26,8 +26,7 @@ function systemTheme(): ThemeChoice {
 /**
  * Painting a theme is setting ONE attribute.
  *
- * Every palette ships as static CSS (`themes.generated.css`, rendered from the
- * Clojure themes), so there is nothing to fetch, nothing to cache and no
+ * Every palette ships as static CSS (`themes.generated.css`), so there is nothing to fetch, nothing to cache and no
  * per-variable write: `[data-theme='<id>']` already holds the whole palette.
  */
 export function applyTheme(theme: ThemeChoice): void {

@@ -1,0 +1,197 @@
+use vis_cli::{
+    Command, GatewayClient, GatewayCommand, Globals, Local, LocalCommand, Output, dispatch, parse,
+};
+
+struct Stub;
+impl GatewayClient for Stub {
+    fn execute(&mut self, _: &Globals, _: GatewayCommand, _: vis_cli::Arguments) -> Output {
+        Output::unimplemented()
+    }
+}
+impl Local for Stub {
+    fn execute(&mut self, _: &Globals, _: LocalCommand, _: vis_cli::Arguments) -> Output {
+        Output::unimplemented()
+    }
+}
+
+fn invoke(args: &[&str]) -> Output {
+    let (globals, command) = parse(args.iter().map(|arg| (*arg).into()));
+    dispatch(&globals, command, "dev", &mut Stub, &mut Stub)
+}
+
+#[test]
+fn pinned_help_and_version_bytes() {
+    let examples: &[(&[&str], &str)] = &[
+        (&[], include_str!("fixtures/root-help.txt")),
+        (&["--help"], include_str!("fixtures/root-help.txt")),
+        (&["gateway"], include_str!("fixtures/gateway-help.txt")),
+        (
+            &["gateway", "start", "--help"],
+            include_str!("fixtures/start-help.txt"),
+        ),
+        (
+            &["gateway", "status", "-h"],
+            include_str!("fixtures/status-help.txt"),
+        ),
+        (
+            &["sessions", "--help"],
+            include_str!("fixtures/sessions-help.txt"),
+        ),
+        (
+            &["mcp", "add", "--help"],
+            include_str!("fixtures/mcp-add-help.txt"),
+        ),
+        (&["-p", "--help"], include_str!("fixtures/print-help.txt")),
+        (&["--version"], include_str!("fixtures/version.txt")),
+    ];
+    for (argv, expected) in examples {
+        assert_eq!(invoke(argv), Output::stdout(*expected), "{argv:?}");
+    }
+}
+
+#[test]
+fn pinned_usage_errors_use_the_correct_stream() {
+    let help = include_str!("fixtures/status-help.txt");
+    let cases = [
+        (
+            &["gateway", "status", "--json"][..],
+            format!(
+                "Unknown flag: --json\n\nAccepted flags: --db\n\nAlso accepted: --help, -h.\n\n{help}"
+            ),
+        ),
+        (
+            &["gateway", "status", "extra"][..],
+            format!("Unexpected argument: extra\n\n{help}"),
+        ),
+        (
+            &["gateway", "sttaus", "--help"][..],
+            format!(
+                "Unknown command: vis-agent gateway sttaus\n\n{}",
+                include_str!("fixtures/gateway-help.txt")
+            ),
+        ),
+        (
+            &["sesions"][..],
+            format!(
+                "{}\nUnknown command: sesions\nTo run a prompt: vis-agent -p \"prompt\"\n",
+                include_str!("fixtures/root-help.txt")
+            ),
+        ),
+        (
+            &["update"][..],
+            String::from(
+                "vis-agent: `update` is handled by the vis-agent command itself, not by the engine.\nRun it through the launcher on your PATH: vis-agent update\n",
+            ),
+        ),
+    ];
+    for (argv, stdout) in cases {
+        assert_eq!(
+            invoke(argv),
+            Output {
+                stdout,
+                code: 2,
+                ..Output::default()
+            },
+            "{argv:?}"
+        );
+    }
+    assert_eq!(
+        invoke(&["doctor", "--days", "abc"]),
+        Output::user_error("--days expects a whole number, got: abc")
+    );
+    let one_shot = invoke(&["-p", "--model", "--json", "--code", "task"]);
+    assert_eq!(one_shot.code, 2);
+    assert!(one_shot.stdout.is_empty());
+    assert_eq!(
+        one_shot.stderr,
+        "vis-agent: --model needs a value (got --json)\nvis-agent: name one output mode, not --code and --json\n  See the flag list:            vis-agent --help\n"
+    );
+    assert_eq!(invoke(&["sessions", "show", "id"]), Output::unimplemented());
+}
+
+#[test]
+fn global_selectors_and_child_arguments_stay_separate() {
+    let (globals, command) = parse(
+        [
+            "--gateway=server",
+            "gateway",
+            "tui",
+            "--runtime",
+            "python",
+            "--",
+            "vis-tui",
+            "--gateway",
+            "another",
+            "-h",
+        ]
+        .into_iter()
+        .map(str::to_owned),
+    );
+    assert_eq!(globals.gateway.as_deref(), Some("server"));
+    assert_eq!(globals.runtime.as_deref(), Some("python"));
+    let Command::Gateway(GatewayCommand::Tui, args) = command else {
+        panic!("expected TUI helper")
+    };
+    assert_eq!(args.raw, ["--", "vis-tui", "--gateway", "another", "-h"]);
+    let (globals, command) = parse(
+        ["python", "-m", "pytest", "--help", "--gateway", "another"]
+            .into_iter()
+            .map(str::to_owned),
+    );
+    assert!(globals.gateway.is_none());
+    let Command::Local(LocalCommand::Domain(&["python"]), args) = command else {
+        panic!("expected Python passthrough")
+    };
+    assert_eq!(args.raw, ["-m", "pytest", "--help", "--gateway", "another"]);
+}
+
+#[test]
+fn one_shot_keeps_resume_options_and_literal_prompt_separate() {
+    let (globals, command) = parse(
+        [
+            "--runtime=python",
+            "-p",
+            "--session-id",
+            "s",
+            "--tools",
+            "-tool",
+            "--",
+            "--json",
+            "output",
+        ]
+        .map(str::to_owned),
+    );
+    assert_eq!(globals.runtime.as_deref(), Some("python"));
+    let Command::Local(LocalCommand::OneShot, args) = command else {
+        panic!("expected one shot")
+    };
+    assert_eq!(args.value("prompt"), Some("--json output"));
+    assert_eq!(args.value("tools"), Some("-tool"));
+    assert!(args.flag("persist"));
+    let error = invoke(&["-p", "--session-id", "s", "--vanilla", "task"]);
+    assert_eq!(error.code, 2);
+    assert!(error.stderr.starts_with("vis-agent: --no-global, --no-project, --vanilla and --extensions apply only to a new session; do not use them with --session-id\n"));
+}
+
+#[test]
+fn package_command_keeps_its_arguments_and_runtime_ids_are_open() {
+    let (globals, command) = parse(
+        [
+            "--runtime",
+            "sample-2",
+            "runtime",
+            "sample-2",
+            "--gateway",
+            "a b",
+        ]
+        .map(str::to_owned),
+    );
+    assert_eq!(globals.runtime.as_deref(), Some("sample-2"));
+    assert_eq!(globals.gateway, None);
+    let Command::Local(LocalCommand::Domain(path), args) = command else {
+        panic!("Use the local runtime command")
+    };
+    assert_eq!(path, ["runtime"]);
+    assert_eq!(args.raw, ["sample-2", "--gateway", "a b"]);
+    assert_eq!(invoke(&["--runtime", "bad/runtime", "version"]).code, 2);
+}

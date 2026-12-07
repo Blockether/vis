@@ -1,0 +1,10 @@
+id: turn-not-found-inline
+language: rust
+severity: error
+message: Use ApiError::turn_not_found. Do not build the turn-not-found error again.
+rule:
+  pattern: ApiError::new(404, "turn-not-found", $$$ARGS)
+files:
+  - crates/**/*.rs
+ignores:
+  - crates/core/vis-core/src/http.rs

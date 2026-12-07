@@ -123,13 +123,13 @@ describe('the failed tool calls of an export', () => {
       },
       {
         turn_id: 'b',
-        iterations: [{ forms: [{ tool_name: 'py3', src: 'sleep(9)', display_language: 'clojure', error: 'timed out' }] }],
+        iterations: [{ forms: [{ tool_name: 'py3', src: 'sleep(9)', display_language: 'rust', error: 'timed out' }] }],
       },
     ]);
 
     expect(calls).toEqual([
       { turnId: 'a', scope: 't1/i2', code: 'patch(path, edits)', language: 'python', message: 'patch refused' },
-      { turnId: 'b', scope: 't2', code: 'sleep(9)', language: 'clojure', message: 'timed out' },
+      { turnId: 'b', scope: 't2', code: 'sleep(9)', language: 'rust', message: 'timed out' },
     ]);
   });
 });

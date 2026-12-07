@@ -1,0 +1,83 @@
+//! Select public context fields and add facts from the current session.
+
+use super::*;
+
+use vis_core::store::context::{Parent, Snapshot, Workspace, snapshot};
+
+impl NativeStore {
+    pub(crate) fn merge_turn_context(
+        &self,
+        run: vis_engine::driver::Run,
+        fields: serde_json::Map<String, Value>,
+    ) -> StoreFuture<'_, bool> {
+        self.call(move |w| w.db.turn_merge_ctx(&run.turn_id, &run.run_id, fields))
+    }
+}
+
+pub(super) struct Facts {
+    page: db::SessionPageFacts,
+    served: Option<(String, String)>,
+    scope: (i64, i64),
+    saved: Option<Value>,
+}
+
+pub(super) fn read(db: &db::SqliteStore, sid: &str) -> db::Result<Option<Facts>> {
+    let Some(page) = db.session_page_facts(&[sid.into()])?.remove(sid) else {
+        return Ok(None);
+    };
+    let saved = db.session_latest_ctx(sid)?;
+    let last = db.session_context_tail(sid)?;
+    let (turn, iter) = last
+        .as_ref()
+        .map_or((1, 1), |tip| (tip.position.max(1), tip.iteration));
+    Ok(Some(Facts {
+        page,
+        served: last.and_then(|tip| tip.provider.zip(tip.model)),
+        scope: (turn, iter),
+        saved,
+    }))
+}
+
+impl Facts {
+    pub(super) async fn project(self, sid: &str) -> Value {
+        let Self {
+            page,
+            served,
+            scope,
+            saved,
+        } = self;
+        let vcs_kind = match &page.workspace {
+            Some(w) => Some(crate::host::workspace_git::vcs_kind(&w.root).await),
+            None => None,
+        };
+        snapshot(Snapshot {
+            sid,
+            channel: &page.session.channel,
+            state_id: page.state_id.as_deref(),
+            workspace: page.workspace.as_ref().map(|w| Workspace {
+                id: &w.id,
+                root: &w.root,
+                label: w.label.as_deref(),
+            }),
+            vcs_kind,
+            parent: page.agent.as_ref().map(|child| Parent {
+                leader: &child.leader_id,
+                id: &child.parent_id,
+                team: &child.team_id,
+            }),
+            routing_locked: page.is_routing_locked,
+            routed: served
+                .as_ref()
+                .map(|(p, m)| (p.as_str(), m.as_str()))
+                .or_else(|| {
+                    page.session
+                        .provider
+                        .as_deref()
+                        .zip(page.session.model.as_deref())
+                }),
+            scope,
+            goal: page.session.goal.as_ref(),
+            saved: saved.as_ref(),
+        })
+    }
+}

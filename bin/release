@@ -1,0 +1,583 @@
+#!/usr/bin/env python3
+"""Build and pack both editions for a release target."""
+
+import argparse
+import datetime as dt
+import gzip
+import hashlib
+import json
+import os
+import platform
+import re
+import shutil
+import stat
+import subprocess as sp
+import sys
+import tarfile
+import tempfile
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+JAIL_PIN = json.loads((ROOT / "contract/engine/resources/vis-jail/release.json").read_bytes())
+JAIL_TAG = JAIL_PIN["tag"]
+JAIL_COMMIT = JAIL_PIN["commit"]
+TARGET_TAGS = {
+    "aarch64-apple-darwin": "darwin-arm64",
+    "x86_64-apple-darwin": "darwin-x64",
+    "aarch64-unknown-linux-gnu": "linux-arm64",
+    "x86_64-unknown-linux-gnu": "linux-x64",
+    "x86_64-pc-windows-msvc": "windows-x64",
+}
+TARGETS = {target: (tag, JAIL_PIN["sha256"][tag]) for target, tag in TARGET_TAGS.items()}
+TOKENIZER_NAME = "o200k_base.tiktoken"
+TOKENIZER_SHA256 = "446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d"
+VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9]+(?:[.-][a-zA-Z0-9]+)*)?")
+
+
+def run(*command, **kwargs):
+    return sp.run(command, cwd=ROOT, check=True, text=True, **kwargs).stdout
+
+
+def sha256(path):
+    with path.open("rb") as stream:
+        digest = hashlib.sha256()
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+        return digest.hexdigest()
+
+
+def jail_files(tag):
+    common = {"LICENSE", "visjail.h"}
+    if tag.startswith("darwin-"):
+        return common | {"libvisjail.dylib"}
+    if tag.startswith("linux-"):
+        return common | {
+            "libvisjail.so",
+            "licenses/bubblewrap-LGPL-2.1-or-later.txt",
+            "licenses/libcap-license.txt",
+            "sources/bubblewrap-0.12.0.tar.gz",
+            "sources/libcap-2.75.tar.xz",
+        }
+    return common | {"visjail.dll", "visjail-ui.exe"}
+
+
+def stage_jail(target, work):
+    tag, expected = TARGETS[target]
+    windows = tag.startswith("windows-")
+    work.mkdir(parents=True, exist_ok=True)
+    name = f"vis-jail-{tag}" + (".zip" if windows else ".tar.gz")
+    cache = os.getenv("VIS_RELEASE_CACHE")
+    cache_name = f"{JAIL_TAG}/{name}"
+    archive = Path(cache).resolve() / cache_name if cache else work / name
+    if not (cache and archive.is_file()):
+        archive = work / name
+        url = f"https://github.com/Blockether/vis-jail/releases/download/{JAIL_TAG}/{name}"
+        run("curl", "--fail", "--silent", "--show-error", "--location", "--retry", "3", "-o", archive, url)
+    if sha256(archive) != expected:
+        raise ValueError(f"Jail archive SHA-256 does not match the pin: {name}")
+    dest = work / "vis-jail/prebuilds" / tag
+    wanted = jail_files(tag)
+    with (zipfile.ZipFile(archive) if windows else tarfile.open(archive, "r:gz")) as source:
+        for entry in source.infolist() if windows else source:
+            path = entry.filename if windows else entry.name
+            if path not in wanted:
+                continue
+            regular = (not entry.is_dir() and not stat.S_ISLNK(entry.external_attr >> 16)) if windows else entry.isfile()
+            output = dest / path
+            if not regular or output.exists():
+                raise ValueError(f"Unexpected jail entry: {path}")
+            output.parent.mkdir(parents=True, exist_ok=True)
+            with (source.open(entry) if windows else source.extractfile(entry)) as data, output.open("xb") as out:
+                shutil.copyfileobj(data, out)
+            if output.suffix in {".so", ".dylib", ".dll", ".exe"}:
+                output.chmod(0o755)
+                output.with_suffix(output.suffix + ".sha256").write_text(sha256(output) + "\n")
+    missing = wanted - {path for path in wanted if (dest / path).is_file()}
+    if missing:
+        raise ValueError(f"Missing jail files: {', '.join(sorted(missing))}")
+    (dest / "release.json").write_text(json.dumps({
+        "tag": JAIL_TAG, "commit": JAIL_COMMIT, "archiveSha256": expected,
+    }, indent=2) + "\n")
+
+
+def stage_tokenizer(root):
+    """Install the exact vocabulary as a release file, not in the executable."""
+    destination = root / "tokenizer"
+    destination.mkdir(exist_ok=True)
+    output = destination / TOKENIZER_NAME
+    for name in ("LICENSE", "UNICODE-LICENSE", "categories.txt"):
+        shutil.copyfile(ROOT / "crates/host/vis-gateway/assets/tokenizer" / name, destination / name)
+    if output.is_file() and sha256(output) == TOKENIZER_SHA256:
+        return
+    cache = os.getenv("VIS_RELEASE_CACHE")
+    source = Path(cache) / TOKENIZER_NAME if cache else None
+    with tempfile.TemporaryDirectory(prefix="stage-", dir=destination) as tmp:
+        staged = Path(tmp) / TOKENIZER_NAME
+        if source is not None and source.is_file():
+            shutil.copyfile(source, staged)
+        else:
+            url = f"https://openaipublic.blob.core.windows.net/encodings/{TOKENIZER_NAME}"
+            run("curl", "--fail", "--silent", "--show-error", "--location", "--retry", "3", "-o", staged, url)
+        if sha256(staged) != TOKENIZER_SHA256:
+            raise ValueError(f"Tokenizer SHA-256 does not match the pin: {TOKENIZER_NAME}")
+        staged.replace(output)
+
+
+def bundle_files(root):
+    for path in sorted(root.rglob("*")):
+        if path.is_symlink() or not (path.is_dir() or path.is_file()):
+            raise ValueError(f"Release bundles use regular files only: {path.relative_to(root)}")
+        if path.is_file():
+            yield path
+
+
+def manual_id():
+    return run(ROOT / "bin/manual-id", capture_output=True).strip()
+
+
+def stage_manual(source, root, pin):
+    if source.is_symlink() or not source.is_dir():
+        raise ValueError(f"Missing staged manual directory: {source}")
+    files = {path.relative_to(source).as_posix(): path for path in bundle_files(source)}
+    if not {"index.html", "assets/search.json", "SOURCE"} <= files.keys():
+        raise ValueError("The staged manual is incomplete.")
+    if files["SOURCE"].read_text().strip() != pin:
+        raise ValueError("The staged manual must match the current manual SOURCE ID.")
+    for name, path in files.items():
+        output = root / "vis-docs" / name
+        output.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, output)
+
+
+def stage_inference(target, root, stub):
+    stage = ROOT / "bin/stage-inference"
+    if stub:
+        manifest = root / "inference/manifest.json"
+        manifest.parent.mkdir()
+        manifest.write_text(json.dumps({"target": target, "stub": True, "files": []}) + "\n")
+        return
+    if not stage.is_file():
+        raise ValueError("Missing bin/stage-inference. Use --inference-stub only for a local test.")
+    run(sys.executable, stage, target)
+    source = ROOT / "target/inference" / target / "inference"
+    if source.is_symlink() or not source.is_dir():
+        raise ValueError(f"Missing staged inference directory: {source}")
+    for path in bundle_files(source):
+        output = root / "inference" / path.relative_to(source)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, output)
+    manifest_path = root / "inference/manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    check_inference(target, manifest_path.parent, manifest)
+
+
+def check_inference(target, folder, manifest):
+    files = manifest.get("files") if isinstance(manifest, dict) else None
+    if not isinstance(files, list) or not files or manifest.get("target") != target or manifest.get("stub"):
+        raise ValueError("The inference manifest must list the real sidecars for this target.")
+    staged = {path.relative_to(folder).as_posix(): path for path in bundle_files(folder)}
+    paths = set()
+    for entry in files:
+        name = entry.get("file") if isinstance(entry, dict) else None
+        if (not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9._-]+", name)
+                or name not in staged or name in paths or name == "manifest.json"):
+            raise ValueError(f"Invalid inference manifest path: {name}")
+        path = staged[name]
+        size = entry.get("bytes")
+        if type(size) is not int or size < 1 or path.stat().st_size != size or sha256(path) != entry.get("sha256"):
+            raise ValueError(f"Incorrect inference file size or SHA-256: {name}")
+        paths.add(name)
+    if paths | {"manifest.json"} != staged.keys():
+        raise ValueError("The inference manifest does not describe the complete sidecar tree.")
+    if target.endswith("-msvc"):
+        libraries = {"onnxruntime.dll", "onnxruntime_providers_shared.dll", "sherpa-onnx-c-api.dll"}
+    else:
+        extension = "dylib" if target.endswith("-darwin") else "so"
+        libraries = {f"libonnxruntime.{extension}", f"libsherpa-onnx-c-api.{extension}"}
+    if not (libraries | {"onnxruntime-LICENSE", "onnxruntime-ThirdPartyNotices.txt", "sherpa-onnx-LICENSE"}) <= paths:
+        raise ValueError("Stage ONNX Runtime, Sherpa and their licenses in the inference tree.")
+
+
+def check_glibc(root):
+    for path in bundle_files(root):
+        with path.open("rb") as stream:
+            if stream.read(4) != b"\x7fELF":
+                continue
+        readelf = shutil.which("readelf") or shutil.which("llvm-readelf") or "readelf"
+        info = run(readelf, "--version-info", "--wide", path, capture_output=True,
+                   env=dict(os.environ, LC_ALL="C"))
+        needs = info.partition("Version needs section")[2]
+        for version in re.findall(r"Name: GLIBC_(\S+)", needs):
+            if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", version) or tuple(map(int, version.split("."))) > (2, 35):
+                raise ValueError(f"{path.relative_to(root)} needs unsupported glibc symbol version GLIBC_{version}")
+
+
+def pack(root, output, epoch):
+    if output.suffix == ".zip":
+        timestamp = dt.datetime.fromtimestamp(epoch, dt.timezone.utc).timetuple()[:6]
+        with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for path in bundle_files(root):
+                info = zipfile.ZipInfo(path.relative_to(root).as_posix(), timestamp)
+                info.create_system = 3
+                info.external_attr = (stat.S_IFREG | (0o755 if path.suffix in {".exe", ".dll"} else 0o644)) << 16
+                info.compress_type = zipfile.ZIP_DEFLATED
+                with path.open("rb") as data, archive.open(info, "w") as out:
+                    shutil.copyfileobj(data, out)
+    else:
+        with output.open("wb") as raw, gzip.GzipFile(filename="", fileobj=raw, mode="wb", mtime=epoch) as gz:
+            with tarfile.open(fileobj=gz, mode="w|") as archive:
+                for path in bundle_files(root):
+                    info = archive.gettarinfo(str(path), path.relative_to(root).as_posix())
+                    info.uid = info.gid = 0
+                    info.uname = info.gname = ""
+                    info.mtime = epoch
+                    info.mode = 0o755 if path.stat().st_mode & 0o111 else 0o644
+                    with path.open("rb") as data:
+                        archive.addfile(info, data)
+
+
+def build(edition, target, env):
+    command = ["bash", "bin/build", "--release", "--target", target,
+               "-p", "vis-gateway", "--bin", edition, "--no-default-features"]
+    if edition == "vis":
+        command += ["--features", "full"]
+    run(*command, env=env)
+    suffix = ".exe" if target.endswith("-msvc") else ""
+    return Path(env["CARGO_TARGET_DIR"]) / target / "release" / (edition + suffix)
+
+
+WEB_TARGET = "wasm32-unknown-unknown"
+
+
+def web_assets(work, version, commit, epoch, env, manual):
+    pin = manual_id()
+    source = manual or ROOT / "target/manual" / pin
+    if not (source / "SOURCE").is_file():
+        raise ValueError("Stage the manual in target/manual or give --manual-dir.")
+    env = dict(env, VIS_WEB_MANUAL_DIR=str(source.absolute()))
+    assets = []
+    for edition, features in (("vis-micro", ()), ("vis", ("--full",))):
+        root = work / f"{edition}-web"
+        web_env = dict(env, CARGO_TARGET_DIR=str(ROOT / "target"), VIS_WEB_PACKAGE_OUT=str(root))
+        run("bash", "bin/web-package", *features, env=web_env)
+        run("node", "web/sizes.mjs", *features, env=web_env)
+        shutil.copyfile(ROOT / "LICENSE", root / "LICENSE")
+        write_manifest(root, WEB_TARGET, edition, version, commit, [], [], False)
+        output = work / f"{edition}-{version}-web.tar.gz"
+        pack(root, output, epoch)
+        print(f"{output.name}: {output.stat().st_size} bytes", flush=True)
+        assets.append(output)
+    return assets
+
+
+def check_web(root, manifest):
+    edition = manifest["edition"]
+    if edition not in ("vis", "vis-micro") or manifest["runtimes"] or manifest["unavailable_runtimes"] or manifest["inference_stub"]:
+        raise ValueError("Invalid web edition manifest.")
+    files = {path.relative_to(root).as_posix() for path in bundle_files(root)}
+    required = {"index.html", "LICENSE", "worker.js", "pkg/boot-assets.js", "turns/vis_wasm_bg.wasm"}
+    required |= {"vis-docs/SOURCE", "vis-docs/index.html", "vis-docs/assets/search.json"}
+    if edition == "vis":
+        required |= {"inference-worker.js", "inference/manifest.json", "inference/ort/LICENSE",
+                     "inference/espeak/LICENSE", "inference/decisions/browser_decisions_bg.wasm",
+                     "decision-body.js", "decision-registry.js", "gliner.js", "inference/gliner-pin.js"}
+    elif any(path.startswith("inference/") or path.startswith("inference-") for path in files):
+        raise ValueError("Web vis-micro cannot include inference assets.")
+    if not required <= files:
+        raise ValueError("The web bundle is incomplete.")
+    boot = (root / "pkg/boot-assets.js").read_text()
+    # The splitter names the pair before its final optimization. The file
+    # manifest checks the SHA-256 of each optimized module.
+    stamps = set()
+    for label in ("boot", "routes"):
+        match = re.search(rf'export const {label} = "({label}-[0-9a-f]{{64}}\.wasm)";', boot)
+        if not match or f"pkg/{match[1]}" not in files:
+            raise ValueError(f"Missing web {label} module.")
+        stamps.add(match[1][len(label) + 1:-5])
+    if len(stamps) != 1:
+        raise ValueError("The web module pair has different stamps.")
+
+
+def finish_release(assets, out, *, native, stub, web=()):
+    sums = assets[0].with_name("SHA256SUMS")
+    sums.write_bytes("".join(f"{sha256(path)}  {path.name}\n" for path in sorted(assets)).encode())
+    for asset in assets:
+        if asset in web or not stub:
+            mode = "--text-only" if native and asset not in web else "--verify-only"
+            run(sys.executable, ROOT / "bin/test-release", asset, mode)
+    for asset in [*assets, sums]:
+        asset.replace(out / asset.name)
+
+
+def release(args):
+    target = args.target
+    web_only = getattr(args, "web_only", False)
+    with_web = getattr(args, "with_web", False)
+    if web_only and (args.micro_only or args.inference_stub):
+        raise ValueError("Web-only archives do not take native edition options.")
+    if getattr(args, "micro_only", False) and with_web:
+        raise ValueError("Use --with-web with both native editions.")
+    if args.inference_stub and os.getenv("GITHUB_ACTIONS") == "true":
+        raise ValueError("GitHub Actions cannot build an inference stub release.")
+    editions = ("vis-micro",) if args.micro_only else ("vis-micro", "vis")
+    if "vis" in editions and not web_only and not args.inference_stub and not (ROOT / "bin/stage-inference").is_file():
+        raise ValueError("Missing bin/stage-inference. Use --inference-stub only for a local test.")
+    version = args.version or re.search(r'^version = "([^"]+)"', (ROOT / "Cargo.toml").read_text(), re.M)[1]
+    if not VERSION.fullmatch(version):
+        raise ValueError("Use a numeric Vis release version, with an optional pre-release suffix.")
+    toolchain = re.search(r'^channel = "([^"]+)"', (ROOT / "rust-toolchain.toml").read_text(), re.M)[1]
+    rust = run("rustc", "-Vv", capture_output=True)
+    native = f"host: {target}" in rust.splitlines()
+    if f"release: {toolchain}" not in rust.splitlines() or not (native or args.cross or web_only):
+        raise ValueError(f"Use Rust {toolchain} on a native {target} host or supply --cross.")
+    if not args.inference_stub and run("git", "status", "--porcelain", capture_output=True):
+        raise ValueError("Build a release from a clean checkout.")
+    epoch = int(run("git", "show", "-s", "--format=%ct", "HEAD", capture_output=True))
+    commit = run("git", "rev-parse", "HEAD", capture_output=True).strip()
+    instant = dt.datetime.fromtimestamp(epoch, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    target_dir = Path(os.getenv("CARGO_TARGET_DIR", "target"))
+    env = dict(os.environ, VIS_VERSION=version, VIS_BUILD_ID=commit,
+               CARGO_TARGET_DIR=str((ROOT / target_dir).resolve()))
+    if web_only:
+        out = args.output.resolve() / WEB_TARGET
+        out.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="stage-", dir=out) as temporary:
+            web = web_assets(Path(temporary), version, commit, epoch, env, args.manual_dir)
+            finish_release(web, out, native=False, stub=False, web=web)
+        return
+    std = run("bash", "bin/build", "--release-std", target, env=env, capture_output=True).strip()
+    windows = target.endswith("-msvc")
+    extension = ".zip" if windows else ".tar.gz"
+    stamp = "beta" if "-" in version else "release"
+    out = args.output.resolve() / target
+    if args.micro_only and (out / f"vis-{version}-{target}{extension}").exists():
+        raise ValueError("Use a separate output directory for a micro-only release.")
+    out.mkdir(parents=True, exist_ok=True)
+    # Use the same volume so the final rename is atomic for each asset.
+    with tempfile.TemporaryDirectory(prefix="stage-", dir=out) as temporary:
+        work = Path(temporary)
+        stage_jail(target, work)
+        if not windows:
+            stage_tokenizer(work)
+        runtimes, unavailable = bundle_runtimes(target, work)
+        assets = []
+        for edition in editions:
+            root = work / edition
+            root.mkdir()
+            executable = root / ("vis-agent-native.exe" if windows else "vis-agent-native")
+            shutil.copy2(build(edition, target, env), executable)
+            if "-apple-" in target and native:
+                run("bin/sign-macos-release", executable)
+            size = executable.stat().st_size
+            (root / "vis-agent-native.build").write_bytes(f"{version} {commit} {stamp} {instant}\n".encode())
+            shutil.copyfile(ROOT / "LICENSE", root / "LICENSE")
+            shutil.copytree(work / "vis-jail", root / "vis-jail")
+            if not windows:
+                shutil.copytree(work / "tokenizer", root / "tokenizer")
+            shutil.copytree(work / "runtimes", root / "runtimes")
+            if args.manual_dir:
+                stage_manual(args.manual_dir, root, manual_id())
+            if edition == "vis":
+                stage_inference(target, root, args.inference_stub)
+            write_manifest(root, target, edition, version, commit, runtimes, unavailable, args.inference_stub)
+            if "-linux-" in target:
+                check_glibc(root)
+            smoke_home = work / "smoke-home"
+            smoke_home.mkdir(exist_ok=True)
+            smoke_env = dict(env, HOME=str(smoke_home), VIS_HOME=str(smoke_home / ".vis"), VIS_RUNTIME_DIR="")
+            if native:
+                if run(executable, "--version", env=smoke_env, capture_output=True) != f"vis-agent {version}\n":
+                    raise ValueError(f"Incorrect version output from {edition}")
+            else:
+                print(f"{edition}: run bin/test-release on a host that can execute {target}.")
+            asset = work / f"{edition}-{version}-{target}{extension}"
+            pack(root, asset, epoch)
+            print(f"{asset.name}: {asset.stat().st_size} bytes (executable: {size})", flush=True)
+            assets.append(asset)
+        web = web_assets(work, version, commit, epoch, env, args.manual_dir) if with_web else []
+        finish_release([*assets, *web], out, native=native, stub=args.inference_stub, web=web)
+
+
+RUNTIME_LOCK = ROOT / "contract/engine/runtimes.lock"
+# These exact runtime revisions have no checked Windows package.
+WINDOWS_UNAVAILABLE = {
+    "c4431a442e0b96e485644aa5db7761a5179db90c",
+    "1cf47bc14364ba152c96e1d1e90f28532798386e",
+    "dd563735a0f0090acd5a088891f37f9e95a601aa",
+    "46b69e281b33ce1f2235fd82c6addfda84983156",
+    "2ea8cee9476c0f87f0632877d89680ec9f102860",
+    "80581e8a231e17f119458072c9b145c9e56cfd36",
+    "be8e61a401e1a87328a4e2f62e946ba91dadcd94",
+}
+ID = re.compile(r"[a-z][a-z0-9-]{0,39}\Z")
+RUNTIME_VERSION = re.compile(r"[^/\\:\x00-\x1f\x7f]{1,80}\Z")
+REPO = re.compile(r"https://github\.com/Blockether/([a-zA-Z0-9-]+)\Z")
+SHA = re.compile(r"[a-f0-9]{40}\Z")
+
+
+def runtime_git(*args, cwd=None):
+    return sp.run(args, cwd=cwd, check=True, text=True, stdout=sp.PIPE).stdout.strip()
+
+
+def runtime_pins():
+    used = set()
+    for row in RUNTIME_LOCK.read_text().splitlines():
+        parts = row.split("#", 1)[0].split()
+        if not parts:
+            continue
+        if len(parts) != 2 or not (repo := REPO.fullmatch(parts[0])) or not SHA.fullmatch(parts[1]):
+            raise ValueError("Set a repository and exact commit in the runtime lock.")
+        name = repo[1]
+        if name in used:
+            raise ValueError("Use one pin per runtime repository.")
+        used.add(name)
+        yield name, parts[0], parts[1]
+
+
+def prepare_runtime(work, url, revision, target):
+    stage = work / "package"
+    # Cargo must not find the gateway workspace above the runtime source.
+    with tempfile.TemporaryDirectory(prefix="vis-runtime-source-") as temporary:
+        source = Path(temporary).resolve()
+        runtime_git("git", "init", "-q", source)
+        runtime_git("git", "-C", source, "fetch", "-q", "--depth=1", "--", url, revision)
+        runtime_git("git", "-C", source, "checkout", "-q", "--detach", "FETCH_HEAD")
+        if runtime_git("git", "-C", source, "rev-parse", "HEAD") != revision:
+            raise ValueError("The runtime source does not match the lock.")
+
+        def shell_path(path):
+            if os.name == "nt":
+                return runtime_git("cygpath", "-u", str(path))
+            return str(path)
+
+        env = dict(os.environ)
+        env.pop("CARGO_TARGET_DIR", None)
+        env["CARGO_BUILD_JOBS"] = os.getenv("VIS_BUILD_JOBS", "2")
+        sp.run(["bash", shell_path(source / "build-package"), target, shell_path(stage)],
+               cwd=source, env=env, check=True)
+        if runtime_git("git", "-C", source, "status", "--porcelain", "--untracked-files=no"):
+            raise ValueError("The runtime build changed its tracked source.")
+    if not stage.is_dir() or stage.resolve() != stage:
+        raise ValueError("Use a regular package directory.")
+    descriptor_path = stage / "vis-runtime.json"
+    if not stat.S_ISREG(descriptor_path.lstat().st_mode) or descriptor_path.stat().st_size > 65536:
+        raise ValueError("Use a regular package descriptor of at most 64 KiB.")
+    descriptor = json.loads(descriptor_path.read_text())
+    runtime, version = descriptor["id"], descriptor["version"]
+    if not ID.fullmatch(runtime) or not RUNTIME_VERSION.fullmatch(version) or version.strip() in ("", ".", ".."):
+        raise ValueError("Use a valid runtime ID and version.")
+    count, total = 1, 0
+    for path in stage.rglob("*"):
+        info = path.lstat()
+        if not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
+            raise ValueError("Use only regular files and directories in a runtime package.")
+        count += 1
+        total += info.st_size if stat.S_ISREG(info.st_mode) else 0
+        if count > 65536 or total > 8 * 1024**3:
+            raise ValueError("The runtime package exceeds the store limits.")
+    return stage, runtime, version
+
+
+def stage_runtime(store, name, url, revision, target):
+    import fcntl
+
+    with tempfile.TemporaryDirectory(prefix=".stage-", dir=store) as tmp:
+        stage, runtime, version = prepare_runtime(Path(tmp).resolve(), url, revision, target)
+        with os.fdopen(os.open(store / ".vis-claims.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600), "r+") as claim:
+            fcntl.lockf(claim, fcntl.LOCK_EX)
+            parent = store / runtime
+            parent.mkdir(mode=0o700, exist_ok=True)
+            if parent.is_symlink() or parent.resolve() != parent:
+                raise ValueError("Use a regular runtime ID directory.")
+            output = parent / version
+            if output.exists() or output.is_symlink():
+                raise ValueError("The runtime release is already installed. Use a new Vis home.")
+            stage.rename(output)
+        print(f"{name}@{revision}: {output}")
+
+
+def bundle_runtimes(target, work):
+    tag = TARGETS[target][0].replace("darwin-", "macos-")
+    store = work / "runtimes"
+    store.mkdir()
+    installed, unavailable = [], []
+    for name, url, revision in runtime_pins():
+        pin = {"repository": url, "revision": revision}
+        if tag == "windows-x64" and revision in WINDOWS_UNAVAILABLE:
+            unavailable.append(dict(pin, reason="No Windows package at the runtime pin."))
+            continue
+        with tempfile.TemporaryDirectory(prefix="runtime-", dir=work) as tmp:
+            package, runtime, version = prepare_runtime(Path(tmp).resolve(), url, revision, tag)
+            destination = store / runtime / version
+            destination.parent.mkdir(exist_ok=True)
+            if destination.exists():
+                raise ValueError(f"Duplicate runtime package: {runtime}/{version}")
+            package.rename(destination)
+            installed.append(dict(pin, id=runtime, version=version))
+    return installed, unavailable
+
+
+def write_manifest(root, target, edition, version, commit, runtimes, unavailable, inference_stub):
+    files = [{"file": path.relative_to(root).as_posix(), "bytes": path.stat().st_size,
+              "sha256": sha256(path)} for path in bundle_files(root)]
+    data = {"target": target, "edition": edition, "version": version, "commit": commit,
+            "inference_stub": inference_stub, "runtimes": runtimes,
+            "unavailable_runtimes": unavailable, "files": files}
+    (root / "manifest.json").write_bytes((json.dumps(data, indent=2) + "\n").encode())
+
+
+def stage_runtimes(argv):
+    parser = argparse.ArgumentParser(description="Install only unchanged runtime packages from the lock.")
+    parser.add_argument("home", type=Path, help="Use this Vis home; no default is used.")
+    parser.add_argument("--repository", action="append", help="Stage only this name from the lock.")
+    args = parser.parse_args(argv)
+    system = {"Darwin": "macos", "Linux": "linux"}.get(platform.system())
+    arch = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x64"}.get(platform.machine())
+    if system is None or arch is None:
+        parser.error("The locked build scripts require macOS or Linux on arm64 or x64.")
+    lock = list(runtime_pins())
+    wanted = set(args.repository or (name for name, _, _ in lock))
+    if wanted - {name for name, _, _ in lock}:
+        parser.error("Select runtime repositories from the lock.")
+    home = args.home.resolve()
+    store = home / "runtimes"
+    store.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if store.is_symlink() or store.resolve() != store:
+        parser.error("Use a regular runtime store directory.")
+    for name, url, revision in lock:
+        if name in wanted:
+            stage_runtime(store, name, url, revision, f"{system}-{arch}")
+
+
+
+def main():
+    if sys.argv[1:2] == ["--stage-runtimes"]:
+        stage_runtimes(sys.argv[2:])
+        return
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("target", nargs="?", choices=TARGETS, help="Defaults to the native Rust target.")
+    parser.add_argument("--version", default=os.getenv("VIS_RELEASE_VERSION"))
+    parser.add_argument("--output", type=Path, default=ROOT / "target/release-artifacts")
+    parser.add_argument("--cross", action="store_true", help="Use an installed cross toolchain; verify the archive on a target host.")
+    web = parser.add_mutually_exclusive_group()
+    web.add_argument("--with-web", action="store_true", help="Add both web editions to the native checksum manifest.")
+    web.add_argument("--web-only", action="store_true", help="Build only the two web editions.")
+    parser.add_argument("--manual-dir", type=Path, help="staged manual directory with a SOURCE file")
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--inference-stub", action="store_true", help="Local test only; omit model libraries.")
+    scope.add_argument("--micro-only", action="store_true", help="Build only vis-micro, without inference.")
+    try:
+        args = parser.parse_args()
+        if args.target is None:
+            rust = run("rustc", "-Vv", capture_output=True)
+            args.target = next((line[6:] for line in rust.splitlines() if line.startswith("host: ")), None)
+            if args.target not in TARGETS:
+                raise ValueError("No native release target for this host.")
+        release(args)
+    except (OSError, ValueError, sp.CalledProcessError) as err:
+        parser.exit(1, f"release: {err}\n")
+
+
+if __name__ == "__main__":
+    main()

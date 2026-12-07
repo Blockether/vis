@@ -1,0 +1,16 @@
+id: shared-get-mut-panic
+language: rust
+severity: error
+message: Do not stop the process when a shared value has another owner. Build the value first, then share it.
+note: |
+  Rc::get_mut and Arc::get_mut give None after a clone. ModelDriver options and the extension
+  tool map used this as a phase check at run time. ModelDriverBuilder and a local map made the
+  order a compile-time rule.
+rule:
+  any:
+    - pattern: Rc::get_mut($X).expect($$$M)
+    - pattern: Rc::get_mut($X).unwrap()
+    - pattern: Arc::get_mut($X).expect($$$M)
+    - pattern: Arc::get_mut($X).unwrap()
+files:
+  - crates/**/*.rs

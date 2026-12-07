@@ -1,0 +1,22 @@
+[package]
+name = "vis-events-native"
+description = "Native NDJSON and sequence files for the Vis gateway."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "sync", "time"] }
+vis-events = { path = "../vis-events" }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1", default-features = false, features = ["fs", "std"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "test-util"] }
+vis-testkit = { path = "../../test/vis-testkit" }
+
+[lints]
+workspace = true

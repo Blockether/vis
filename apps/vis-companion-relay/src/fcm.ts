@@ -117,8 +117,8 @@ export function fcmPayload(deviceToken: string, notification: Notification): str
  * Only a verdict on the REGISTRATION belongs here. `INVALID_ARGUMENT` (400) is
  * Google's verdict on the REQUEST — a field it dislikes, a payload over the
  * ceiling — and answering 410 to it would tell the gateway to forget a phone
- * that is alive and reachable, over one bad message. That is the same line
- * `gateway/fcm.clj` draws for a gateway pushing to Google directly.
+ * that is alive and reachable, over one bad message. A gateway that pushes to
+ * Google directly uses the same rule.
  */
 export const FCM_DEAD_REASONS = new Set(['UNREGISTERED', 'NOT_FOUND']);
 

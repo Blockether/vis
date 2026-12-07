@@ -7,8 +7,7 @@
  * front, so whoever reads it next recognises a Vis session and can hand it
  * straight to `read_session` / `get_session`, which strip the marker again.
  *
- * Mirrors `session-id-marker-prefix` in
- * `src/com/blockether/vis/internal/channel/header.clj`; the two must stay identical.
+ * The terminal client stamps the same prefix; the two must stay identical.
  */
 export const SESSION_ID_MARKER_PREFIX = 'vis_session_id#';
 

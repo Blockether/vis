@@ -1,0 +1,6 @@
+id: turn-not-found-inline
+valid:
+  - "fn f(t: &str) -> ApiError { ApiError::turn_not_found(t) }"
+  - 'fn f() -> ApiError { ApiError::new(404, "session-not-found", "unknown session") }'
+invalid:
+  - 'fn f(t: &str) -> ApiError { ApiError::new(404, "turn-not-found", "unknown turn").extra("turn_id", t) }'

@@ -1,0 +1,90 @@
+{
+  "live_view":
+  {
+    "cols": 96,
+    "content_top": 1,
+    "now_ms": 12000,
+    "panes": [
+      {
+        "disclosures":
+        {},
+        "expanded": [],
+        "fresh":
+        {
+          "items":
+          {},
+          "nodes": []
+        },
+        "is_following": true,
+        "offset": 0,
+        "total": 0,
+        "view":
+        {
+          "created_at": 0,
+          "description": "Blockether/vis \u00b7 32062760734",
+          "id": "view-1",
+          "nodes": [
+            {
+              "id": "now",
+              "label": "Now",
+              "text": "Polling the run",
+              "tone": "running",
+              "type": "status"
+            },
+            {
+              "columns": [
+                {
+                  "id": "job",
+                  "label": "Job"
+                },
+                {
+                  "id": "state",
+                  "label": "State"
+                },
+                {
+                  "id": "took",
+                  "label": "Took"
+                }],
+              "id": "jobs",
+              "label": "Jobs",
+              "max_rows": 500,
+              "rows": [
+                {
+                  "cells": ["job-0","success","0m0s"],
+                  "id": "job-0"
+                },
+                {
+                  "cells": ["job-1","success","1m0s"],
+                  "id": "job-1"
+                },
+                {
+                  "cells": ["job-2","success","2m0s"],
+                  "id": "job-2"
+                },
+                {
+                  "cells": ["job-3","success","3m0s"],
+                  "id": "job-3"
+                }],
+              "selected_ids": [],
+              "type": "table"
+            },
+            {
+              "default_expanded": true,
+              "id": "tail",
+              "label": "Output",
+              "lines": ["> pytest -q tests","Ran 314 tests"],
+              "total_lines": 2,
+              "type": "log",
+              "window_lines": 12
+            }],
+          "seq": 0,
+          "title": "CI \u00b7 fix(loop): move the session pick"
+        },
+        "visible": 0,
+        "widths":
+        {}
+      }],
+    "prompt_h": 3,
+    "rows": 26
+  }
+}

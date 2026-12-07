@@ -12,23 +12,23 @@ can connect to the control socket and send `vis-runtime/1` messages.
 ## Install and run the Echo package
 
 The [Echo example](https://github.com/Blockether/vis/tree/main/examples/runtime-echo) copies text or
-passes it to a bound tool. The example uses Java 25. To build it, use a JDK with `javac` and `jlink`
-for the same operating system and CPU as your gateway.
+passes it to a bound tool. The worker is a small Rust program with no dependencies. To build it,
+use Cargo on the same operating system and CPU as your gateway.
 
 1. In a checkout of Vis, review `examples/runtime-echo` before you install it. Install only
    worker code that you trust. Use macOS or Linux with a working process jail.
-2. Copy the package and build the worker in a new directory. If you set `VIS_HOME`, this command
+2. Build the worker and copy the package into a new directory. If you set `VIS_HOME`, this command
    uses that directory instead of `~/.vis`.
 
    ```bash
    (
      set -eu
      package="${VIS_HOME:-$HOME/.vis}/runtimes/runtime-echo/1.0.0"
+     cargo build --release --manifest-path examples/runtime-echo/Cargo.toml
      mkdir -p "$(dirname "$package")"
      mkdir "$package"
-     cp examples/runtime-echo/* "$package/"
-     jlink --add-modules java.base --output "$package/jre"
-     javac -d "$package" "$package/EchoWorker.java"
+     cp examples/runtime-echo/vis-runtime.json "$package/"
+     cp examples/runtime-echo/target/release/echo-worker "$package/"
    )
    ```
 
@@ -51,9 +51,7 @@ The built example has this layout:
 ```text
 runtime-echo/1.0.0/
   vis-runtime.json
-  EchoWorker.java
-  EchoWorker.class
-  jre/bin/java
+  echo-worker
 ```
 
 The gateway requires each command to start a regular file inside the package, with no symbolic
@@ -61,7 +59,7 @@ links in its path. This makes the example launcher part of the package, not a co
 
 ## Descriptor fields
 
-The [descriptor schema](https://github.com/Blockether/vis/blob/main/packages/vis-contract/resources/vis-contract/schema/runtime-package.json)
+The [descriptor schema](https://github.com/Blockether/vis/blob/main/contract/schema/runtime-package.json)
 sets the allowed fields and their limits.
 
 | Field | Value |
@@ -108,7 +106,7 @@ client. Send UTF-8 JSON with one object per line on the socket, not on standard 
 A request has an `id` and `op`. Its reply uses the same `id` and has either `value` or `error`.
 Each side has its own request ID sequence.
 
-The [protocol schema](https://github.com/Blockether/vis/blob/main/packages/vis-contract/resources/vis-contract/schema/runtime-protocol.json)
+The [protocol schema](https://github.com/Blockether/vis/blob/main/contract/schema/runtime-protocol.json)
 defines the message fields. The next examples show traffic from the Echo test. The test binds
 `echo_text` as a host tool. The examples replace block UUIDs with fixed IDs and omit unrelated tool bindings.
 

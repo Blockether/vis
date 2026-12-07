@@ -9,11 +9,12 @@ There is no Vis gateway, Python web server or browser database credential.
 
 ## Manual renderer and generated API reference
 
-`build.mjs` invokes the engine's documentation renderer, using its dependency pins and
+`build.mjs` runs the gateway manual renderer, `cargo run -p xtask -- manual --public`, on the
 canonical Markdown resources. The [documentation stylesheet](../../resources/vis-docs/assets/theme.css),
 font and highlighter are copied byte-for-byte.
-The build uses Git and GitHub to stage the packages in `runtimes.lock` on a cache miss.
+The build uses the runtime packages that `bin/golden stage` prepared for `contract/engine/runtimes.lock`.
 The renderer checks their manual pages and puts them in **Runtime manuals**.
+Without staged packages, the manual has no runtime pages and the runtime manual tests are skipped.
 Static pages use external CSS and scripts. The Content Security Policy blocks inline execution.
 The theme owns button typography and states alongside documentation shortcuts and store links.
 `web/style.css` adds catalog-specific layout, not another page theme or button system.
@@ -98,14 +99,13 @@ Changing the public canonical origin requires updating `web/discovery.js` and re
 
 ## Local development
 
-Requires Node 22.12+, npm, Python 3.12+, Clojure CLI and the repository-pinned GraalVM CE.
+Requires Node 22.12+, npm, Python 3.12+, and the Rust toolchain from `rust-toolchain.toml`.
 From the repository root, prepare the dependencies in an activated Python environment:
 
 ```sh
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install "$(bin/sdk-source)[docs]"
-clojure -X:deps prep
 ```
 
 The build uses `python3` from `PATH`; set `PYTHON` to choose another interpreter with
@@ -471,7 +471,7 @@ Wrangler harness loads the production routing, static assets and headers, includ
 home-page rewrite and documentation availability when the catalog database has no schema.
 Tests validate generated links/assets, shared CSS, CSP, SSR, cache, pinned previews,
 moderation, input bounds and metadata escaping. UI tests cover same-origin routing,
-keyboard/mobile navigation and asynchronous forms. SDK, JVM and native installation
+keyboard/mobile navigation and asynchronous forms. SDK and native installation
 suites remain the authority for executing installed extensions.
 
 `web/catalog.fixture.json` contains test/review examples, not live repositories. Preview

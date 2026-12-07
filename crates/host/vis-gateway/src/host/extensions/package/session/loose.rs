@@ -1,0 +1,420 @@
+//! Discover a declaration with a disposable worker and bind the same bytes.
+
+pub(super) mod managed;
+mod rules;
+mod scan;
+#[cfg(test)]
+mod tests;
+
+use super::*;
+use crate::host::extensions::loose_review::{self, worker};
+use crate::server::Canonical;
+use std::{cell::RefCell, collections::VecDeque};
+use vis_codec::etag::sha256_hex;
+use vis_guest::{
+    HostResult,
+    runtime::Capabilities,
+    runtime::{DISCOVER, Discover, PROTOCOL_VERSION},
+};
+use vis_guest_native::{CallbackCancel, HostCalls, HostFailure, HostRequest};
+
+#[derive(Clone, PartialEq, Eq)]
+struct Identity {
+    runtime: String,
+    release: String,
+    file: PathBuf,
+    source: String,
+}
+
+#[derive(Default)]
+struct Cache {
+    epoch: u64,
+    declarations: VecDeque<(Identity, Value, usize)>,
+    bytes: usize,
+}
+
+thread_local! {
+    static CACHE: RefCell<Cache> = RefCell::default();
+}
+
+pub(in crate::host) fn clear() {
+    CACHE.with_borrow_mut(|cache| {
+        cache.epoch = cache.epoch.wrapping_add(1);
+        cache.declarations.clear();
+        cache.bytes = 0;
+    });
+}
+
+struct NoCalls;
+impl HostCalls for NoCalls {
+    fn call(&self, _: HostRequest, _: CallbackCancel) -> Result<HostResult, HostFailure> {
+        Err(HostFailure)
+    }
+}
+
+#[cfg(windows)]
+pub(super) fn launcher(
+    jail: Jail,
+    _: PathBuf,
+    _: &Path,
+    boot: Vec<PathBuf>,
+    profile: vis_policy::Profile,
+) -> Launcher {
+    vis_tools_native::profile_launcher(&jail, profile, boot)
+}
+
+#[cfg(unix)]
+pub(super) fn launcher(
+    jail: Jail,
+    user: PathBuf,
+    run: &Path,
+    boot: Vec<PathBuf>,
+    profile: vis_policy::Profile,
+) -> Launcher {
+    Launcher::new(
+        jail,
+        move |purpose: &LaunchPurpose| {
+            let LaunchPurpose::Worker {
+                control_socket,
+                run_dir,
+            } = purpose
+            else {
+                return Err(bad("Expected a worker launch."));
+            };
+            let paths = WorkerPaths {
+                run_directory: run_dir.clone(),
+                control_socket: control_socket.clone(),
+                boot_read_paths: boot.clone(),
+            };
+            profile
+                .clone()
+                .for_worker(&paths, &paths, None)
+                .map_err(io::Error::other)
+        },
+        user,
+        run.to_owned(),
+    )
+}
+
+pub(super) fn load_jail(resources: &Path, run: &Path) -> io::Result<Jail> {
+    Jail::load(
+        resources,
+        run.parent()
+            .ok_or_else(|| bad("Use a private worker directory."))?,
+    )
+}
+
+pub(super) fn restricted_profile(
+    policy: &Policy,
+    boot: &[PathBuf],
+    run: &Path,
+    egress: Egress,
+    programs: &[PathBuf],
+) -> io::Result<vis_policy::Profile> {
+    let mut profile = policy
+        .profile(&[], None, egress)
+        .ok_or_else(|| bad("The OS jail is required."))?;
+    profile.exec_root = boot.first().cloned();
+    profile.exec_files = programs.to_vec();
+    profile.read_only.extend(boot.iter().cloned());
+    profile.read_write.push(run.to_owned());
+    for path in boot {
+        profile
+            .deny_write
+            .push(Rule::literal(path.clone()).map_err(io::Error::other)?);
+    }
+    Ok(profile)
+}
+
+fn staged(source: scan::Source, workspace: Option<&Path>) -> io::Result<Snapshot> {
+    let id = crate::server::NativeRandom
+        .uuid()
+        .ok_or_else(|| bad("Cannot generate a worker directory ID."))?;
+    let path = env::temp_dir().canonical()?.join(format!("vis-ext-{id}"));
+    fs::DirBuilder::new().mode(0o700).create(&path)?;
+    let scratch = Scratch(path);
+    let root = scratch.0.join("snapshot");
+    fs::create_dir(&root)?;
+    fs::create_dir(scratch.0.join("run"))?;
+    fs::write(root.join(&source.entry), &source.bytes)?;
+    let policy = Policy {
+        enabled: true,
+        read_only: vec![source.directory.clone()],
+        deny_write: vec![Rule::literal(source.directory.clone()).map_err(io::Error::other)?],
+        ..Policy::default()
+    };
+    Ok(Snapshot {
+        id,
+        scratch,
+        root,
+        installed: source.directory.join(&source.entry),
+        declaration: Value::Null,
+        implementation: source.entry,
+        prepared: Object::new(),
+        policy,
+        workspace: workspace.map(Path::to_owned),
+        project: source.project,
+        source_dir: Some(source.directory),
+        loose_review: None,
+        state_directory: None,
+    })
+}
+
+async fn declaration(
+    runtime: &Arc<Package>,
+    resources: &Path,
+    user: &Path,
+    snapshot: &Snapshot,
+    limits: Object,
+) -> io::Result<Value> {
+    let run = snapshot.scratch.0.join("run");
+    let boot = vec![runtime.root().into(), snapshot.root.clone()];
+    let profile = restricted_profile(&snapshot.policy, &boot, &run, Egress::Off, &[])?;
+    let jail = launcher(
+        load_jail(resources, &run)?,
+        user.into(),
+        &run,
+        boot,
+        profile,
+    );
+    let launcher = worker::Launch {
+        jail,
+        access: None,
+        proxy: None,
+        path: PathBuf::new(),
+    };
+    let descriptor = runtime.descriptor().clone();
+    let worker = PackageRuntime::new(
+        Arc::clone(runtime),
+        run.clone(),
+        run,
+        Arc::new(launcher),
+        Arc::new(NoCalls),
+        Namespace(snapshot.id.clone()),
+    )
+    .start(descriptor, Role::Extension)
+    .await
+    .map_err(|error| io::Error::other(error.message))?;
+    let answer = async {
+        let cap = worker
+            .hello(Hello {
+                protocol_version: PROTOCOL_VERSION,
+                role: Role::Extension,
+                limits,
+            })
+            .await
+            .map_err(|error| io::Error::other(error.message))?;
+        if !cap.supports(DISCOVER) {
+            return Err(bad("The runtime did not negotiate loose discovery."));
+        }
+        let mut response = worker
+            .request(Frame::Discover(Discover {
+                package_dir: text(&snapshot.root)?.into(),
+                entry: snapshot.implementation.clone(),
+                source_dir: snapshot
+                    .source_dir
+                    .as_deref()
+                    .map(text)
+                    .transpose()?
+                    .map(str::to_owned),
+            }))
+            .await
+            .map_err(|error| io::Error::other(error.message))?;
+        let declaration = response
+            .as_object_mut()
+            .filter(|row| row.len() == 1)
+            .and_then(|row| row.remove("declaration"))
+            .ok_or_else(|| bad("Use one discovery declaration."))?;
+        validate(
+            &runtime.descriptor().id,
+            &snapshot.implementation,
+            &declaration,
+        )?;
+        Ok(declaration)
+    }
+    .await;
+    let _ = worker.request(Frame::Stop {}).await;
+    answer
+}
+
+fn validate(runtime: &str, entry: &str, declaration: &Value) -> io::Result<()> {
+    if !rules::accepts(declaration)
+        || declaration
+            .get("runtime")
+            .is_some_and(|value| value != runtime)
+        || declaration["implementations"]
+            .as_object()
+            .is_none_or(|rows| rows.len() != 1 || rows.get(runtime).is_none_or(|e| e != entry))
+    {
+        return Err(bad(
+            "A discovered declaration must select its own source file.",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) async fn pick(
+    home: &Path,
+    user: &Path,
+    workspace: Option<&Path>,
+    realm: ConfigSources,
+    runtime: &Arc<Package>,
+    resources: &Path,
+) -> io::Result<(Vec<Snapshot>, Vec<LoadFailure>)> {
+    let Some(discovery) = runtime.descriptor().discovery.clone() else {
+        return Ok((vec![], vec![]));
+    };
+    let config = Config::read(
+        Rc::new(NativeConfigFiles::default()),
+        ConfigPaths {
+            home: text(home)?.into(),
+            root: workspace.map(text).transpose()?.map(str::to_owned),
+        },
+        realm,
+    )
+    .await
+    .map_err(io::Error::other)?;
+    let mut limits = Object::new();
+    crate::host::runtime::worker_settings(&config.raw(), &runtime.descriptor().id, &mut limits);
+    let config = [
+        vis_config::Tier::GlobalYaml,
+        vis_config::Tier::State,
+        vis_config::Tier::ProjectYaml,
+        vis_config::Tier::Overlay,
+    ]
+    .map(|tier| config.layer(tier).clone());
+    let (release, sources, mut failed, workspace) = {
+        let (home, user, workspace, runtime) = (
+            home.to_owned(),
+            user.to_owned(),
+            workspace.map(Path::to_owned),
+            Arc::clone(runtime),
+        );
+        tokio::task::spawn_blocking(move || {
+            let workspace = workspace.as_deref().map(Path::canonical).transpose()?;
+            let (sources, failed) = scan::scan(
+                &home,
+                &user,
+                workspace.as_deref(),
+                realm,
+                &config,
+                &discovery,
+            );
+            let release = if sources.is_empty() {
+                String::new()
+            } else {
+                runtime.review(&home.join("runtimes"))?
+            };
+            Ok::<_, io::Error>((release, sources, failed, workspace))
+        })
+        .await
+        .map_err(io::Error::other)??
+    };
+    let mut selected = BTreeMap::new();
+    let epoch = CACHE.with_borrow(|cache| cache.epoch);
+    for source in sources {
+        let key = Identity {
+            runtime: runtime.descriptor().id.clone(),
+            release: release.clone(),
+            source: sha256_hex(&source.bytes),
+            file: source.path.clone(),
+        };
+        let mut snapshot = match staged(source, workspace.as_deref()) {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                failed.push(LoadFailure::new(None, Some(key.file.clone()), &error));
+                continue;
+            }
+        };
+        let cached = CACHE.with_borrow(|cache| {
+            cache
+                .declarations
+                .iter()
+                .find(|row| row.0 == key)
+                .map(|row| row.1.clone())
+        });
+        snapshot.declaration = if let Some(value) = cached {
+            value
+        } else {
+            let value = match declaration(runtime, resources, user, &snapshot, limits.clone()).await
+            {
+                Ok(value) => value,
+                Err(error) => {
+                    failed.push(LoadFailure::new(None, Some(key.file.clone()), &error));
+                    continue;
+                }
+            };
+            let size = serde_json::to_vec(&value)?.len();
+            CACHE.with_borrow_mut(|cache| {
+                if cache.epoch != epoch {
+                    return;
+                }
+                while cache.declarations.len() >= 256 || cache.bytes + size > 32 * 1024 * 1024 {
+                    let Some((_, _, removed)) = cache.declarations.pop_front() else {
+                        break;
+                    };
+                    cache.bytes -= removed;
+                }
+                cache.bytes += size;
+                cache
+                    .declarations
+                    .push_back((key.clone(), value.clone(), size));
+            });
+            value
+        };
+        let Some(name) = snapshot.declaration["name"].as_str() else {
+            failed.push(LoadFailure::new(
+                None,
+                Some(key.file.clone()),
+                &"The extension declaration has no name.",
+            ));
+            continue;
+        };
+        snapshot.loose_review = Some((
+            home.to_owned(),
+            loose_review::Identity {
+                path: key.file,
+                source_digest: key.source,
+                runtime_id: key.runtime,
+                runtime_digest: key.release,
+                extension: name.to_owned(),
+            },
+        ));
+        selected.insert(name.to_owned(), snapshot);
+    }
+    Ok((selected.into_values().collect(), failed))
+}
+
+/// Collect names without binding workers or registering client code.
+pub(in crate::host) async fn names(
+    state: &Path,
+    workspace: Option<&Path>,
+    runtime: &Arc<Package>,
+    resources: &Path,
+    realm: ConfigSources,
+    names: &mut vis_core::extensions::Names,
+) -> io::Result<()> {
+    if runtime.descriptor().discovery.is_none()
+        || runtime.operation_unavailable(Operation::Extension)
+    {
+        return Ok(());
+    }
+    let (home, user) = crate::host::runtime::host_roots(state)?;
+    let (rows, _) = pick(&home, &user, workspace, realm, runtime, resources).await?;
+    for row in rows {
+        if let Some(name) = row.declaration["name"].as_str() {
+            names.extensions.push(name.into());
+        }
+        names.symbols.extend(
+            declared_tools(&row.declaration).filter_map(|(group, tool)| {
+                let id = tool["id"].as_str()?;
+                Some(
+                    group
+                        .map_or_else(|| id.into(), |group| format!("{group}.{id}"))
+                        .replace('-', "_"),
+                )
+            }),
+        );
+    }
+    Ok(())
+}

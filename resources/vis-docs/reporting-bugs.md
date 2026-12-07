@@ -25,7 +25,7 @@ sandbox escape, a credential leak, unauthenticated gateway access, or any other 
 
 Fill in the [issue template](#template) with these details:
 
-- The output of `vis-agent --version`, your OS, and whether you run the native or JVM build.
+- The output of `vis-agent --version`, your OS, and whether you run the `vis-micro` or `vis` edition.
 - The output of `vis-agent doctor`. Vis redacts credentials, but check the paths before you share it.
 - What you did, what happened, and what you expected.
 - A minimal reproduction in an empty directory if possible.
@@ -35,7 +35,7 @@ Fill in the [issue template](#template) with these details:
 ## What to leave out
 
 - API keys and tokens.
-- Configuration that holds credentials, such as `state.yml`, `gateway.token`, `devices.json`, and `devices.edn`.
+- Configuration that holds credentials, such as `state.yml`, `gateway.token`, and `devices.json`.
 - Session databases such as `vis.mdb`, and the raw event journals in `~/.vis/gateway/events/`.
 - Private source code, diffs, and API details. Use a minimal public example.
 - Employer names, client names, product names, internal hostnames, and private URLs.
@@ -63,7 +63,7 @@ only the bug.
 ## Template
 
 ```markdown
-**Version:** <vis-agent version, native or JVM, OS version, architecture>
+**Version:** <vis-agent version, vis-micro or vis, OS version, architecture>
 
 **What I did:** ran `/reload` after adding a Python extension.
 **What happened:** the tool disappeared from the session.

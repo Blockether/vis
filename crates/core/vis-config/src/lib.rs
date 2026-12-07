@@ -1,0 +1,29 @@
+//! Configuration data and file transactions shared by all gateway hosts.
+
+mod files;
+mod legacy;
+mod patterns;
+mod providers;
+mod schema;
+pub mod settings;
+#[cfg(any(not(target_arch = "wasm32"), feature = "browser-yaml"))]
+pub mod yaml;
+
+pub use files::{
+    Config, ConfigError, ConfigFiles, ConfigFuture, ConfigPaths, ConfigSources, FileEdit, FileSet,
+    MemoryConfigFiles, SESSION_SOURCES, Tier,
+};
+pub use providers::{Command, ConfiguredModel, ConfiguredProvider, ProviderConfig};
+pub use schema::{Problem, distribution_runtime, validate, validate_setting_value};
+
+pub use settings::SettingSpec;
+
+#[expect(
+    clippy::expect_used,
+    reason = "the build embeds these tables and the tests read them"
+)]
+fn read_generated(bytes: &[u8]) -> serde_json::Value {
+    let body = vis_codec::compression::decompress(bytes, 128 * 1024)
+        .expect("Valid generated settings data");
+    serde_json::from_slice(&body).expect("Valid generated settings JSON")
+}

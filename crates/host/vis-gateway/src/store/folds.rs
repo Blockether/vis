@@ -1,0 +1,444 @@
+//! Save fold intents in the active turn context. Project only model input.
+
+use super::*;
+use std::{collections::BTreeSet, ops::Range, sync::Arc};
+use vis_engine::{
+    fold::{self, FoldError, Intent, Scope},
+    request_health::HistoryEstimate,
+    transcript::fold_message,
+};
+use vis_providers::{canonical::Message, codec::chat::History as ChatHistory};
+
+#[derive(Clone, Default)]
+pub(crate) struct History {
+    pub messages: Vec<Message>,
+    pub estimate: HistoryEstimate,
+    pub chat: ChatHistory,
+    pub turns: Vec<(u64, Range<usize>)>,
+    pub steps: BTreeMap<Scope, Range<usize>>,
+    pub fingerprints: std::sync::Arc<Vec<vis_engine::cache::Fingerprint>>,
+}
+
+pub(crate) struct Prior {
+    pub start: usize,
+    pub count: usize,
+    pub history: Arc<History>,
+}
+
+impl Prior {
+    fn walk<'a>(
+        &self,
+        ledger: &'a [Intent],
+        mut part: impl FnMut(Range<usize>, Option<&'a Intent>),
+    ) {
+        for (position, span) in &self.history.turns {
+            let whole = fold::fold_owner(ledger, *position, None);
+            let mut cursor = span.start;
+            if let Some(owner) = whole {
+                part(cursor..cursor, Some(owner));
+            }
+            // Scope folds can replace replayed pairs, not just append a gist.
+            let scopes: BTreeSet<_> = ledger
+                .iter()
+                .flat_map(|intent| &intent.scopes)
+                .filter_map(|scope| Scope::parse(scope).filter(|scope| scope.turn == *position))
+                .collect();
+            for scope in scopes {
+                let Some(owner) = fold::fold_owner(ledger, *position, Some(scope)) else {
+                    continue;
+                };
+                if let Some(step) = self.history.steps.get(&scope) {
+                    if whole.is_none() {
+                        part(cursor..step.start, None);
+                    }
+                    part(step.clone(), Some(owner));
+                    cursor = step.end;
+                } else {
+                    // A stored turn without an iteration body can still show its gist.
+                    let at = cursor.max(span.start.saturating_add(1).min(span.end));
+                    if whole.is_none() {
+                        part(cursor..at, None);
+                    }
+                    part(at..at, Some(owner));
+                    cursor = at;
+                }
+            }
+            if whole.is_none() {
+                part(cursor..span.end, None);
+            }
+        }
+    }
+
+    pub fn project(&self, messages: &mut Vec<Message>, ledger: &[Intent]) {
+        if ledger.is_empty() || self.start + self.count > messages.len() {
+            return;
+        }
+        let Some(history) = messages.get(self.start..self.start + self.count) else {
+            return;
+        };
+        let mut output = Vec::new();
+        let mut shown: Vec<&Intent> = Vec::new();
+        self.walk(ledger, |span, owner| {
+            if let Some(owner) = owner {
+                if !shown.iter().any(|seen| std::ptr::eq(*seen, owner))
+                    && let Some(message) = fold_message(owner)
+                {
+                    shown.push(owner);
+                    output.push(message);
+                }
+            } else {
+                output.extend_from_slice(history.get(span).unwrap_or_default());
+            }
+        });
+        messages.splice(self.start..self.start + self.count, output);
+    }
+
+    pub fn current_folds(&self, ledger: &[Intent]) -> Vec<Intent> {
+        let mut current = ledger.to_vec();
+        self.walk(ledger, |_, owner| {
+            if let Some(index) =
+                owner.and_then(|owner| ledger.iter().position(|intent| std::ptr::eq(intent, owner)))
+                && let Some(intent) = current.get_mut(index)
+            {
+                intent.gist = None;
+            }
+        });
+        current
+    }
+}
+
+fn refusal(code: &'static str, message: &str) -> FoldError {
+    FoldError {
+        code,
+        message: message.into(),
+        suggested_key: None,
+    }
+}
+
+fn ledger(ctx: &Value) -> Result<Vec<Intent>, FoldError> {
+    let Some(raw) = ctx.get("session_summaries") else {
+        return Ok(vec![]);
+    };
+    serde_json::from_value(raw.clone()).map_err(|_| {
+        refusal(
+            "vis/fold-legacy-ledger",
+            "The saved fold selections use a format this gateway cannot project.",
+        )
+    })
+}
+
+impl NativeStore {
+    pub(crate) fn saved_folds(
+        &self,
+        sid: String,
+    ) -> StoreFuture<'_, Result<Vec<Intent>, FoldError>> {
+        self.call(move |w| Ok(ledger(&w.db.session_latest_ctx(&sid)?.unwrap_or_default())))
+    }
+
+    #[cfg(any(
+        all(
+            any(target_os = "macos", target_os = "linux"),
+            any(target_arch = "aarch64", target_arch = "x86_64")
+        ),
+        all(windows, target_arch = "x86_64")
+    ))]
+    pub(crate) fn fold_session(
+        &self,
+        run: vis_engine::driver::Run,
+        iteration: u64,
+        key: Value,
+        gist: Option<Value>,
+    ) -> StoreFuture<'_, Result<(String, Vec<Intent>), FoldError>> {
+        self.call(move |w| fold_session(&w.db, &run, iteration, key, gist))
+    }
+}
+
+#[cfg(any(
+    test,
+    any(
+        all(
+            any(target_os = "macos", target_os = "linux"),
+            any(target_arch = "aarch64", target_arch = "x86_64")
+        ),
+        all(windows, target_arch = "x86_64")
+    )
+))]
+fn fold_session(
+    db: &db::SqliteStore,
+    run: &vis_engine::driver::Run,
+    iteration: u64,
+    key: Value,
+    gist: Option<Value>,
+) -> db::Result<Result<(String, Vec<Intent>), FoldError>> {
+    let stale = || {
+        refusal(
+            "vis/fold-checkpoint-rejected",
+            "fold_session could not save its checkpoint; the turn changed or ended.",
+        )
+    };
+    if !db.turn_run_is_active(&run.turn_id, &run.run_id)? {
+        return Ok(Err(stale()));
+    }
+    let mut ctx = db
+        .session_latest_ctx(&run.session_id)?
+        .unwrap_or_else(|| json!({}));
+    let mut intents = match ledger(&ctx) {
+        Ok(intents) => intents,
+        Err(error) => return Ok(Err(error)),
+    };
+    let rows = db.turn_history(&run.session_id)?;
+    let Some((index, row)) = rows
+        .iter()
+        .enumerate()
+        .find(|(_, row)| row.session_turn_id == run.turn_id)
+    else {
+        return Ok(Err(stale()));
+    };
+    let position = row.turn_pos as u64 + 1;
+    let mut universe = fold::Universe {
+        current_turn: Some(position),
+        ..Default::default()
+    };
+    let scope_turns: Vec<_> = rows
+        .get(..=index)
+        .unwrap_or_default()
+        .iter()
+        .filter(|row| {
+            row.session_turn_id == run.turn_id
+                || (row.status != db::TurnStatus::Running
+                    && !row
+                        .user_request
+                        .as_ref()
+                        .is_some_and(|request| request.starts_with('/')))
+        })
+        .collect();
+    let ids: Vec<_> = scope_turns
+        .iter()
+        .map(|row| row.session_turn_id.clone())
+        .collect();
+    let mut steps = db.iterations_meta(&ids)?;
+    for row in scope_turns {
+        let turn = row.turn_pos as u64 + 1;
+        if turn < position {
+            universe.prior_turns.insert(turn);
+        }
+        for step in steps.remove(&row.session_turn_id).unwrap_or_default() {
+            if let Ok(index) = u64::try_from(step.position)
+                && step.status != db::TurnStatus::Running
+                && (turn < position || index < iteration)
+            {
+                universe.steps.insert(Scope {
+                    turn,
+                    iteration: index,
+                });
+            }
+        }
+    }
+    let selection = match fold::select(&universe, &key, gist.as_ref()) {
+        Ok(Some(selection)) => selection,
+        Ok(None) => return Ok(Ok(("fold_session: nothing to fold".into(), intents))),
+        Err(error) => return Ok(Err(error)),
+    };
+    let mut message = format!("folded {}", selection.label);
+    if let Some(gist) = &selection.intent.gist {
+        message.push_str(" → ");
+        message.push_str(gist);
+    }
+    intents.retain(|prior| {
+        !(prior.scopes.is_subset(&selection.intent.scopes)
+            && prior.turns.is_subset(&selection.intent.turns))
+    });
+    intents.push(selection.intent);
+    let Some(revision) = ctx["session_summaries_revision"]
+        .as_i64()
+        .unwrap_or_default()
+        .checked_add(1)
+    else {
+        return Ok(Err(stale()));
+    };
+    let Some(fields) = ctx.as_object_mut() else {
+        return Ok(Err(stale()));
+    };
+    fields.insert("session_summaries_revision".into(), json!(revision));
+    fields.insert("session_summaries".into(), serde_json::to_value(&intents)?);
+    if !db.turn_checkpoint_ctx(&run.turn_id, &run.run_id, &ctx)? {
+        return Ok(Err(stale()));
+    }
+    Ok(Ok((message, intents)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vis_engine::{driver::Run, transcript::text_message};
+    use vis_providers::canonical::Role;
+
+    #[test]
+    fn folds_are_owned_by_the_running_version_and_keep_saved_history() {
+        let db = db::SqliteStore::memory().unwrap();
+        let workspace = db
+            .workspace_insert(&db::NewWorkspace {
+                repo_id: "fold-fixture".into(),
+                root: "/fold-fixture".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let sid = db
+            .session_create(&db::NewSession {
+                workspace_id: workspace.id,
+                ..Default::default()
+            })
+            .unwrap();
+        let first = db
+            .turn_create(&db::NewTurn {
+                session_id: sid.clone(),
+                user_request: Some("Original question".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        let original = json!([{"type":"prose","text":"Original answer"}]);
+        db.turn_finish(
+            &first,
+            &db::FinishTurn {
+                status: Some(db::TurnStatus::Done),
+                content: Some(original.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let second = db
+            .turn_create(&db::NewTurn {
+                session_id: sid.clone(),
+                ..Default::default()
+            })
+            .unwrap();
+        let run = Run {
+            session_id: sid.clone(),
+            turn_id: second.clone(),
+            run_id: db.turn_states(&second).unwrap()[0].state_id.clone(),
+        };
+        let active = fold_session(&db, &run, 1, json!("t2/i1"), Some(json!("Not done")))
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(active.code, "vis/fold-session-active-turn");
+        assert!(db.session_latest_ctx(&sid).unwrap().is_none());
+        let (reply, selected) =
+            fold_session(&db, &run, 1, json!("t1"), Some(json!("Settled summary")))
+                .unwrap()
+                .unwrap();
+        assert_eq!(reply, "folded t1 → Settled summary");
+        assert_eq!(selected[0].turns, BTreeSet::from([1]));
+        assert_eq!(
+            db.session_turn(&sid, &first).unwrap().unwrap().content,
+            original
+        );
+        assert!(
+            db.turn_finish_run(
+                &second,
+                &run.run_id,
+                &db::FinishTurn {
+                    ctx: Some(json!({})),
+                    ..Default::default()
+                }
+            )
+            .unwrap()
+        );
+        let saved = db.session_latest_ctx(&sid).unwrap().unwrap();
+        assert_eq!(ledger(&saved).unwrap(), selected);
+        assert_eq!(
+            fold_session(&db, &run, 1, json!("t1"), None)
+                .unwrap()
+                .unwrap_err()
+                .code,
+            "vis/fold-checkpoint-rejected"
+        );
+        assert_eq!(db.session_latest_ctx(&sid).unwrap(), Some(saved));
+    }
+
+    #[test]
+    fn a_historical_scope_fold_replaces_only_the_selected_tool_pair() {
+        let prior = Prior {
+            start: 0,
+            count: 6,
+            history: Arc::new(History {
+                turns: vec![(1, 0..6)],
+                steps: BTreeMap::from([
+                    (
+                        Scope {
+                            turn: 1,
+                            iteration: 1,
+                        },
+                        1..3,
+                    ),
+                    (
+                        Scope {
+                            turn: 1,
+                            iteration: 2,
+                        },
+                        3..5,
+                    ),
+                ]),
+                ..History::default()
+            }),
+        };
+        let ledger = [Intent {
+            issued_turn: 2,
+            gist: Some("Second result".into()),
+            turns: BTreeSet::new(),
+            scopes: BTreeSet::from(["t1/i2".into()]),
+        }];
+        let mut messages = vec![
+            text_message(Role::User, "Prior question"),
+            text_message(Role::Assistant, "First tool call"),
+            text_message(Role::User, "First tool result"),
+            text_message(Role::Assistant, "Second tool call"),
+            text_message(Role::User, "Second tool result"),
+            text_message(Role::Assistant, "Prior answer"),
+            text_message(Role::User, "Current question"),
+        ];
+        let mut expected = messages.clone();
+        expected.splice(3..5, [fold_message(&ledger[0]).unwrap()]);
+        prior.project(&mut messages, &ledger);
+        assert_eq!(messages, expected);
+        assert_eq!(prior.current_folds(&ledger)[0].gist, None);
+    }
+
+    #[test]
+    fn projected_fold_replaces_a_prior_boundary_and_anchors_one_gist() {
+        let prior = Prior {
+            start: 1,
+            count: 4,
+            history: Arc::new(History {
+                turns: vec![(1, 0..2), (2, 2..4)],
+                ..History::default()
+            }),
+        };
+        let ledger = [Intent {
+            issued_turn: 3,
+            gist: Some("Settled summary".into()),
+            turns: BTreeSet::from([1]),
+            scopes: BTreeSet::from(["t1/i1".into(), "t3/i1".into()]),
+        }];
+        let mut messages = vec![
+            text_message(Role::System, "Rules"),
+            text_message(Role::User, "First question"),
+            text_message(Role::Assistant, "First answer"),
+            text_message(Role::User, "Second question"),
+            text_message(Role::Assistant, "Second answer"),
+            text_message(Role::User, "Current question"),
+        ];
+        let mut expected = messages.clone();
+        expected.splice(
+            1..3,
+            [text_message(
+                Role::User,
+                "# ⋯ folded t1/*,t3/i1 · Settled summary",
+            )],
+        );
+        prior.project(&mut messages, &ledger);
+        assert_eq!(messages, expected);
+        let current = prior.current_folds(&ledger);
+        assert_eq!(current[0].gist, None);
+        assert_eq!(current[0].scopes, ledger[0].scopes);
+    }
+}

@@ -1,0 +1,321 @@
+//! Keep reviewed extension workers in the scope that admitted them.
+
+use super::*;
+use crate::host::extensions::{Installed as Workers, InstalledContext};
+use std::collections::BTreeSet;
+use vis_core::{
+    services::ApiFuture,
+    store::SettingOwner,
+    views::{ViewHost, ViewReload},
+};
+
+#[derive(Default)]
+pub(super) struct Scopes {
+    rows: RefCell<Vec<ScopeRow>>,
+    loading: Mutex<()>,
+}
+
+#[derive(PartialEq, Eq)]
+struct Key {
+    session: String,
+    root: Option<PathBuf>,
+    runtime: PathBuf,
+    sources: ConfigSources,
+}
+
+struct ScopeRow {
+    key: Key,
+    catalog: Rc<Catalog>,
+    used: Instant,
+}
+
+impl Drop for ScopeRow {
+    fn drop(&mut self) {
+        self.catalog.workers.stop_provider_scope();
+    }
+}
+
+pub(super) struct Catalog {
+    pub workers: Rc<Workers>,
+    pub declarations: Vec<Value>,
+    pub failed: Vec<crate::host::extensions::LoadFailure>,
+    pub attachments: AttachmentOwner,
+    pub prompts: RefCell<Option<Vec<vis_engine::prompt::Extension>>>,
+    context_digest: Value,
+}
+
+pub(super) fn context_digest(catalog: Option<&Catalog>) -> Value {
+    catalog.map_or_else(|| extension_digest(&[]), |row| row.context_digest.clone())
+}
+
+fn extension_digest(declarations: &[Value]) -> Value {
+    let aliases: BTreeSet<_> = declarations
+        .iter()
+        .filter_map(Workers::advertised_alias)
+        .collect();
+    json!({"active_count": declarations.len(), "aliases": aliases})
+}
+
+impl Scopes {
+    pub(super) fn admitted(
+        &self,
+        sid: &str,
+        root: Option<&Path>,
+        sources: ConfigSources,
+        runtime: &Path,
+    ) -> Option<Rc<Catalog>> {
+        self.rows
+            .borrow()
+            .iter()
+            .find(|row| {
+                row.key.session == sid
+                    && row.key.root.as_deref() == root
+                    && row.key.sources == sources
+                    && row.key.runtime == runtime
+                    && row.catalog.workers.is_active()
+            })
+            .map(|row| row.catalog.clone())
+    }
+
+    fn discard(&self, retain: impl FnMut(&ScopeRow) -> bool) {
+        self.rows.borrow_mut().retain(retain);
+    }
+
+    pub(super) async fn reload(&self, root: Option<&Path>) {
+        let _load = self.loading.lock().await;
+        let root = root.map(|root| root.canonicalize().unwrap_or_else(|_| root.into()));
+        self.discard(|row| root.is_some() && row.key.root != root);
+    }
+
+    pub(super) async fn release(&self, sid: &str) {
+        let _load = self.loading.lock().await;
+        self.discard(|row| row.key.session != sid);
+    }
+
+    fn reap(&self, gateway: &vis_core::Gateway, ttl: Duration, max: usize) -> bool {
+        let Ok(_load) = self.loading.try_lock() else {
+            return false;
+        };
+        let now = Instant::now();
+        let mut rows = self.rows.borrow_mut();
+        let count = rows.len();
+        let busy = |row: &ScopeRow| {
+            gateway.services().events.working(&row.key.session)
+                || row.catalog.workers.is_busy()
+                || Rc::strong_count(&row.catalog) > 1
+        };
+        for row in rows.iter_mut() {
+            if !row.key.session.is_empty() && busy(row) {
+                row.used = now;
+            }
+        }
+        rows.retain(|row| {
+            row.key.session.is_empty()
+                || ttl.is_zero()
+                || now.duration_since(row.used) < ttl
+                || busy(row)
+                || gateway.views().owns_open_extension_view(&row.key.session)
+        });
+        if max != 0 {
+            while rows
+                .iter()
+                .filter(|row| !row.key.session.is_empty())
+                .count()
+                > max
+            {
+                let Some((index, _)) = rows
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, row)| !row.key.session.is_empty() && !busy(row))
+                    .min_by_key(|(_, row)| row.used)
+                else {
+                    break;
+                };
+                rows.swap_remove(index);
+            }
+        }
+        rows.len() != count
+    }
+}
+
+impl Installed {
+    pub(super) fn schedule_scope_reaper(self: &Rc<Self>) {
+        let limit = |name, default| {
+            env::var(name)
+                .ok()
+                .and_then(|value| value.trim().parse::<i64>().ok())
+                .unwrap_or(default)
+                .max(0) as u64
+        };
+        let ttl = Duration::from_millis(limit("VIS_ENV_IDLE_TTL_MS", 1_800_000));
+        let max = limit("VIS_ENV_CACHE_MAX", 128) as usize;
+        let period = Duration::from_millis(limit("VIS_ENV_REAPER_INTERVAL_MS", 60_000));
+        if period.is_zero() || (ttl.is_zero() && max == 0) {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        crate::server::spawn_local(Box::pin(async move {
+            loop {
+                tokio::time::sleep(period).await;
+                let Some(host) = weak.upgrade() else {
+                    break;
+                };
+                let gateway = host.gateway.borrow().upgrade();
+                let Some(gw) = gateway else {
+                    break;
+                };
+                if host.extension_scopes.reap(&gw, ttl, max) {
+                    host.provider_scopes.reap();
+                    gw.views().retire_extension_views(&gw, None).await;
+                }
+            }
+        }));
+    }
+
+    pub(super) fn extension_scope<'a>(
+        &'a self,
+        sid: &'a str,
+        root: Option<PathBuf>,
+        sources: ConfigSources,
+        runtime: Arc<Package>,
+    ) -> vis_core::ports::LocalBoxFuture<'a, io::Result<Rc<Catalog>>> {
+        Box::pin(async move {
+            let resources = self
+                .resources
+                .as_deref()
+                .ok_or_else(|| io::Error::other("The extension runtime is not available."))?;
+            let key = Key {
+                session: sid.into(),
+                root: root.map(|root| root.canonicalize().unwrap_or(root)),
+                runtime: runtime.root().into(),
+                sources,
+            };
+            let scopes = &self.extension_scopes;
+            let _load = scopes.loading.lock().await;
+            if let Some(catalog) = scopes
+                .rows
+                .borrow_mut()
+                .iter_mut()
+                .find(|row| row.key == key && row.catalog.workers.is_active())
+                .map(|row| {
+                    row.used = Instant::now();
+                    row.catalog.clone()
+                })
+            {
+                return Ok(catalog);
+            }
+            scopes.discard(|row| row.key != key && (sid.is_empty() || row.key.session != sid));
+            let attachments = AttachmentOwner::default();
+            let (workers, declarations, failed) = Workers::load_report(
+                self.home.clone(),
+                key.root.clone(),
+                resources,
+                sources,
+                runtime,
+                InstalledContext {
+                    store: self.store.clone(),
+                    session: sid.into(),
+                    attachments: attachments.clone(),
+                    // A project-scoped host worker cannot open a machine-wide app.
+                    gateway: if sid.is_empty() && key.root.is_some() {
+                        Weak::new()
+                    } else {
+                        self.gateway.borrow().clone()
+                    },
+                },
+            )
+            .await?;
+            let catalog = Rc::new(Catalog {
+                workers: Rc::new(workers),
+                context_digest: extension_digest(&declarations),
+                declarations,
+                failed,
+                attachments,
+                prompts: RefCell::default(),
+            });
+            scopes.rows.borrow_mut().push(ScopeRow {
+                key,
+                catalog: catalog.clone(),
+                used: Instant::now(),
+            });
+            Ok(catalog)
+        })
+    }
+
+    pub(crate) async fn release_extension_session(&self, sid: &str) {
+        self.extension_scopes.release(sid).await;
+        self.provider_scopes.release(sid);
+        let gateway = self.gateway.borrow().upgrade();
+        if let Some(gw) = gateway {
+            gw.views().retire_extension_views(&gw, Some(sid)).await;
+        }
+    }
+
+    async fn reconnect_extension(&self, call: ViewReload) -> Result<bool, ApiError> {
+        if let Some(sid) = call.session.as_deref() {
+            let Some(facts) = self.store.session_get(sid.into()).await? else {
+                return Ok(false);
+            };
+            if self
+                .gateway
+                .borrow()
+                .upgrade()
+                .is_some_and(|gw| gw.services().events.working(sid))
+            {
+                return Ok(false);
+            }
+            let id = &facts.session.runtime_id;
+            let package = if let Some(pin) = &facts.session.runtime_artifact_digest {
+                self.select_pin(id, pin).await.map(|p| p.0).ok()
+            } else {
+                self.package(id)
+            };
+            let Some(package) = package else {
+                return Ok(false);
+            };
+            let settings = self
+                .store
+                .settings_read(SettingOwner::Session(sid.into()))
+                .await?;
+            let sources = ConfigSources::from_saved(settings.get(vis_config::SESSION_SOURCES));
+            let root = facts.workspace.as_ref().map(|w| PathBuf::from(&w.root));
+            if let Ok(catalog) = self
+                .extension_scope(sid, root.clone(), sources, package)
+                .await
+            {
+                return Ok(catalog
+                    .workers
+                    .reopen_app(call, root.as_deref(), Some(&facts.session.channel))
+                    .await);
+            }
+            return Ok(false);
+        }
+        for package in &self.packages {
+            if let Ok(catalog) = self
+                .extension_scope(
+                    "",
+                    None,
+                    ConfigSources {
+                        global: true,
+                        project: false,
+                    },
+                    package.clone(),
+                )
+                .await
+                && catalog
+                    .declarations
+                    .iter()
+                    .any(|row| row["name"] == call.extension)
+            {
+                return Ok(catalog.workers.reopen_app(call, None, None).await);
+            }
+        }
+        Ok(false)
+    }
+}
+
+impl ViewHost for Installed {
+    fn reconnect(&self, call: ViewReload) -> ApiFuture<'_, bool> {
+        Box::pin(self.reconnect_extension(call))
+    }
+}

@@ -1,0 +1,158 @@
+#!/bin/sh
+# The final word before a push: format, lint, tests, both release binaries, wasm, sizes.
+set -eu
+cd "$(dirname "$0")/.."
+case "$#:${1:-}" in
+    0:) native_only=0 ;;
+    1:--native-only) native_only=1 ;;
+    *) echo "Usage: bin/check [--native-only]" >&2; exit 2 ;;
+esac
+JOBS="${VIS_BUILD_JOBS:-2}"
+# Check the stable fallback unless the caller asks for the small library.
+export VIS_RELEASE_STD="${VIS_RELEASE_STD:-stable}"
+# No build output in git: a tracked file is at most 1 MB, and a tracked executable is a script.
+git ls-files -z | xargs -0 wc -c | awk '$2 != "total" && $1 > 1048576 { print "tracked file over 1 MB: " $2; bad = 1 } END { exit bad }'
+git ls-files -s | awk '$1 == "100755" { print $4 }' | while read -r f; do
+    [ "$(head -c 2 "$f")" = "#!" ] || { echo "tracked executable is not a script: $f"; exit 1; }
+done
+cargo fmt --all -- --check
+cargo run -q -j"$JOBS" -p xtask -- check-layout
+cargo run -q -j"$JOBS" -p xtask -- gen --check
+bin/golden coverage
+cargo run -q -j"$JOBS" -p xtask -- runtime-names
+VIS_BUILD_JOBS="$JOBS" cargo run -q -j"$JOBS" -p xtask -- lint-ratchet
+# Structural rules: sgconfig.yml and tools/ast-grep. CI installs ast-grep; see docs/LINT.md.
+if command -v ast-grep >/dev/null 2>&1; then
+    ast-grep test --skip-snapshot-tests
+    ast-grep scan
+else
+    echo "ast-grep not run: install it with brew install ast-grep or npm install -g @ast-grep/cli"
+fi
+# CI installs these tools. Locally they are optional: see docs/LINT.md.
+for tool in deny shear; do
+    if command -v "cargo-$tool" >/dev/null 2>&1; then
+        case "$tool" in
+            deny) cargo deny --locked check ;;
+            shear) cargo shear ;;
+        esac
+    else
+        echo "cargo $tool not run: install it with cargo install --locked cargo-$tool"
+    fi
+done
+cargo clippy -j"$JOBS" --workspace --all-targets -- -D warnings
+cargo clippy -j"$JOBS" -p vis-gateway --all-targets --features full -- -D warnings
+cargo test -j"$JOBS" --workspace
+cargo test -j"$JOBS" -p vis-gateway --lib --features full
+# Check the production dependency closure, including dynamically loaded backends.
+# Full and micro must use separate builds: Cargo features apply to the package.
+no_local_inference() {
+    graph=$(cargo tree -e normal,features --no-default-features --prefix none --format '{p}' "$@") || return 1
+    if printf '%s\n' "$graph" | grep -Ei '^(vis-inference[^ ]*|ort[^ ]*|onnx[^ ]*|sherpa[^ ]*|tensorflow[^ ]*|tract[^ ]*|candle[^ ]*|tch|torch-sys) '; then
+        echo "Local inference dependency in $*" >&2
+        return 1
+    fi
+}
+no_local_inference -p vis-gateway
+no_local_inference -p vis-wasm --target wasm32-unknown-unknown
+full_graph=$(cargo tree -e normal,features -p vis-gateway --no-default-features --features full)
+printf '%s\n' "$full_graph" | grep -q 'ort feature "load-dynamic"'
+if printf '%s\n' "$full_graph" | grep -Eq 'ort(-sys)? feature "(download-binaries|copy-dylibs)"'; then
+    echo "The vis release must load the staged inference library" >&2
+    exit 1
+fi
+# build-std needs an explicit target. Keep the two host outputs separate.
+host_target=
+native_release=target/release
+if [ "${VIS_RELEASE_STD:-stable}" = small ]; then
+    host_target=$(rustc -vV | sed -n 's/^host: //p')
+    test -n "$host_target"
+    native_release=target/$host_target/release
+fi
+build_native() {
+    if [ -n "$host_target" ]; then set -- --target "$host_target" "$@"; fi
+    VIS_BUILD_JOBS="$JOBS" bin/build --release "$@"
+}
+build_native -p vis-gateway --bin vis-micro --no-default-features
+if [ -e tests/golden ]; then
+    VIS_RELEASE_STD=stable VIS_BUILD_JOBS="$JOBS" bin/build -p vis-golden
+fi
+VIS_BUILD_JOBS="$JOBS" bin/golden check-required "$native_release/vis-micro"
+build_native -p vis-gateway --bin vis --features full
+# SDK inputs require downloads. This gate runs offline when they are staged.
+sdk_mode=--quick
+if [ "${VIS_CHECK_SDK:-0}" = 1 ]; then
+    sdk_mode=--check-compat
+fi
+sdk_pin=$(awk '$1 ~ /\/vis-python-runtime$/ {print $2}' contract/engine/runtimes.lock)
+if [ -f "target/sdk-suite/$sdk_pin/ready" ]; then
+    VIS_SDK_MICRO="$native_release/vis-micro" VIS_SDK_FULL="$native_release/vis" \
+        tools/e2e/sdk-suite.sh "$sdk_mode"
+elif [ "$sdk_mode" = --check-compat ]; then
+    echo 'SDK inputs are missing: run tools/e2e/sdk-suite.sh --stage-only first.' >&2
+    exit 1
+else
+    echo 'SDK quick check skipped: run tools/e2e/sdk-suite.sh --stage-only first.'
+fi
+if [ -e tests/golden/REQUIRED-FULL ]; then
+    inference_target=$(rustc -vV | sed -n 's/^host: //p')
+    inference_dir="${VIS_INFERENCE_LIB_DIR:-target/inference/$inference_target/inference}"
+    if [ -d "$inference_dir" ]; then
+        VIS_INFERENCE_LIB_DIR="$inference_dir" bin/golden check-required --full "$native_release/vis"
+    elif [ "${VIS_GOLDEN_REQUIRE_INFERENCE:-0}" = 1 ]; then
+        echo "Full golden replay requires bin/stage-inference $inference_target" >&2
+        exit 1
+    else
+        echo "Full golden replay not staged: run bin/stage-inference $inference_target"
+    fi
+fi
+echo "native sizes (bytes):"
+wc -c "$native_release/vis-micro" "$native_release/vis"
+full_size=$(wc -c < "$native_release/vis")
+micro_size=$(wc -c < "$native_release/vis-micro")
+[ "$((full_size - micro_size))" -le 3145728 ] || { echo "vis adds more than 3 MiB to vis-micro" >&2; exit 1; }
+if [ "$native_only" = 1 ]; then exit 0; fi
+
+# Check only installed targets. The C dependencies need the matching LLVM-MinGW tools.
+if command -v rustup >/dev/null 2>&1; then
+    windows_targets=$(rustup target list --installed)
+    for target in x86_64-pc-windows-gnullvm aarch64-pc-windows-gnullvm; do
+        if printf '%s\n' "$windows_targets" | grep -Fxq "$target"; then
+            if command -v "${target%%-*}-w64-mingw32-clang" >/dev/null 2>&1; then
+                cargo check --locked -j"$JOBS" --target "$target" --workspace --all-targets --all-features
+                cargo clippy --locked -j"$JOBS" --target "$target" --workspace --all-targets --all-features -- -D warnings
+                if [ "$target" = x86_64-pc-windows-gnullvm ]; then
+                    VIS_BUILD_JOBS="$JOBS" cargo run -q -j"$JOBS" -p xtask -- lint-ratchet --target "$target"
+                fi
+            else
+                echo "Windows cross check not run: ${target%%-*}-w64-mingw32-clang is not on PATH."
+            fi
+        else
+            echo "Windows cross check not run: $target is not installed."
+        fi
+    done
+fi
+
+# Each crate that must run in a browser builds for wasm: `[package.metadata.vis] wasm = true`.
+WASM=""
+for manifest in crates/*/*/Cargo.toml crates/xtask/Cargo.toml; do
+    if grep -q '^wasm = true' "$manifest"; then WASM="$WASM -p $(basename "$(dirname "$manifest")")"; fi
+done
+# shellcheck disable=SC2086
+VIS_BUILD_JOBS="$JOBS" bin/build --release --target wasm32-unknown-unknown $WASM
+cargo clippy -j"$JOBS" --release --target wasm32-unknown-unknown -p vis-wasm --lib --example browser_storage -- -D warnings
+cargo clippy -j"$JOBS" --release --target wasm32-unknown-unknown -p vis-wasm --lib --features browser-turns -- -D warnings
+cargo clippy -j"$JOBS" --release --target wasm32-unknown-unknown -p vis-wasm --lib --features browser-turns,full -- -D warnings
+cargo clippy -j"$JOBS" --release --target wasm32-unknown-unknown -p vis-inference-laya \
+    --features browser-probe --example browser_decisions -- -D warnings
+# The Chromium fixtures are examples: CI builds them, so check them here too.
+cargo check -j"$JOBS" --target wasm32-unknown-unknown -p vis-wasm --features browser-test --examples
+VIS_BUILD_JOBS="$JOBS" bin/web-package
+node web/smoke.mjs
+node web/sizes.mjs
+VIS_BROWSER_SNAPSHOT_NATIVE="$native_release/vis-micro" VIS_BUILD_JOBS="$JOBS" bin/web-test
+if VIS_WEB_INFERENCE_TEST_MODEL= VIS_BUILD_JOBS="$JOBS" bin/web-test-inference; then
+    :
+else
+    code=$?
+    [ "$code" -eq 77 ] && [ "${VIS_GOLDEN_REQUIRE_INFERENCE:-0}" != 1 ] || exit "$code"
+fi

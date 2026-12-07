@@ -1,0 +1,1424 @@
+//! Local async driver. The host supplies the provider, tools, clock and stores.
+
+use crate::{
+    fold::Intent,
+    media::Media,
+    prompt::mark_cache,
+    provider_failure::Failure,
+    queue::{Event, Status, Turn},
+    reducer::{AnswerGate, Outcome, Reducer, Settled, bounded, form_payload},
+    transcript::{
+        Form, Step, ToolResult, answer_text, normalize_calls, progress_prose, push_current,
+        text_message,
+    },
+};
+use serde_json::{Value, json};
+use std::{
+    cell::{Cell, RefCell},
+    future::{Future, poll_fn},
+    pin::{Pin, pin},
+    sync::Arc,
+    task::{Context, Poll, Waker},
+};
+use vis_codec::etag::sha256_hex;
+use vis_providers::{
+    canonical::{
+        CacheTtl, CanonicalRequest, Content, FinalResponse, FinishReason, Message, Role, Route,
+        StreamEvent, StreamFailure, ToolCall,
+    },
+    error::Category,
+    ports::{LocalFuture, TokenizerPort},
+};
+
+pub trait Clock {
+    fn wall_ms(&self) -> u64;
+    fn sleep(&self, ms: u64) -> LocalFuture<'_, ()>;
+}
+
+pub trait Provider {
+    /// Load the counter only for output that exceeds the fast byte bound.
+    fn output_tokenizer(&self) -> LocalFuture<'_, Option<Arc<dyn TokenizerPort + Send + Sync>>> {
+        Box::pin(async { None })
+    }
+
+    /// A dropped request or stream must stop work. Terminate with one Reply or Failure.
+    fn request(
+        &self,
+        request: CallRequest,
+    ) -> LocalFuture<'_, Result<Pin<Box<dyn ProviderStream>>, StreamFailure>>;
+}
+
+pub trait ProviderStream {
+    fn poll_frame(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<ProviderFrame>>;
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ProviderFrame {
+    Event(StreamEvent),
+    /// The complete, authoritative reply; deltas do not authorize a call.
+    Reply(Box<FinalResponse>),
+    /// A successful request whose exact provider prefix can be kept for the next turn.
+    Cache(Box<crate::cache::Checkpoint>),
+    Failure(StreamFailure),
+    Classified(Box<Failure>),
+    /// A routing adapter can pass an approved pre-output retry to this clock.
+    Retry {
+        failure: Box<Failure>,
+        policy: Retry,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SettledHistory {
+    pub estimate: crate::request_health::EstimateSpan,
+    pub chat: Option<vis_providers::codec::chat::HistorySpan>,
+    pub fingerprints: Option<crate::cache::FingerprintSpan>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CallRequest {
+    pub run: Run,
+    pub iteration: u64,
+    pub route: Option<Route>,
+    pub attempt: usize,
+    pub request: Arc<CanonicalRequest>,
+    pub reasoning_default: Value,
+    pub standing_context: Option<String>,
+    pub extra_body: Option<serde_json::Map<String, Value>>,
+    pub turn_features: Option<serde_json::Map<String, Value>>,
+    pub cache: Option<Box<crate::cache::Pending>>,
+    pub history: Option<SettledHistory>,
+}
+
+impl CallRequest {
+    /// Update an unsent request, keeping any previously sent snapshot intact.
+    pub fn request_mut(&mut self) -> &mut CanonicalRequest {
+        Arc::make_mut(&mut self.request)
+    }
+}
+
+pub trait Tools {
+    /// Return a preflight error without entering the tool. A missing error allows the call.
+    fn preflight(&self, _call: &Invocation) -> Option<String> {
+        None
+    }
+    /// Read and release the final Activity projection after a cancelled form stops.
+    fn cancelled_activity(&self, _run: &Run, _iteration: u64, _index: usize) -> Option<Value> {
+        None
+    }
+    /// A formatted display copy of the source before the block runs. Use only a
+    /// worker that is already running; do not start one to format a block.
+    fn display_source(&self, _call: &Invocation) -> LocalFuture<'_, Option<String>> {
+        Box::pin(async { None })
+    }
+    /// On drop, stop work and revoke any authority to publish later results.
+    fn run(&self, call: Invocation) -> LocalFuture<'_, ToolResult>;
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Invocation {
+    pub run: Run,
+    pub iteration: u64,
+    pub index: usize,
+    pub call: ToolCall,
+    pub source: String,
+    /// The provider that returned this call, or none for a local block.
+    pub provider: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Run {
+    pub session_id: String,
+    pub turn_id: String,
+    /// Unique execution identity; a parked turn can resume under another identity.
+    pub run_id: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Record {
+    Start(Box<Turn>),
+    Step(Box<Step>),
+    End { outcome: Outcome, completed_at: u64 },
+    Park { iterations: u64, clean: bool },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RunError {
+    /// The run was replaced or another terminal path already claimed it.
+    StaleRun,
+    Store(String),
+    Events(String),
+}
+
+pub trait Store {
+    fn stores_generated_images(&self) -> bool {
+        false
+    }
+
+    /// A host checks ownership as part of the write. End or Park claims the terminal slot.
+    fn write<'a>(&'a self, run: &'a Run, record: Record) -> LocalFuture<'a, Result<(), RunError>>;
+}
+
+pub trait Events {
+    /// The host adds the session envelope and suppresses writes after run replacement.
+    /// Only turn.progress is transient in this slice.
+    fn emit<'a>(&'a self, run: &'a Run, event: Event) -> LocalFuture<'a, Result<(), RunError>>;
+}
+
+/// The host refreshes boundaries and supplies requests for the exact provider route.
+/// The defaults are for an ordinary interactive model turn without extensions or goals.
+#[allow(async_fn_in_trait)]
+pub trait Policy {
+    /// Run a host-owned command without calling a model. The host saves its audit step.
+    async fn local_turn(&self, _run: &Run, _turn: &Turn) -> Result<Option<Outcome>, RunError> {
+        Ok(None)
+    }
+    /// Goal halt wins over clean park and the child claim. User cancellation wins over both.
+    async fn goal_halt(&self) -> Option<Halt> {
+        None
+    }
+    fn park_requested(&self) -> bool {
+        false
+    }
+    async fn claim_iteration(&self) -> bool {
+        true
+    }
+    /// Return the current Council stop reason if a child could not claim another iteration.
+    fn child_stop_reason(&self) -> Option<String> {
+        None
+    }
+    /// Load images and await recording words through the media host. Store full words with the attachment.
+    /// A resume passes the stored descriptors and must reuse available transcription.
+    async fn media(&self, _run: &Run, _route: Option<&Route>, _attachments: &[Value]) -> Media {
+        Media::default()
+    }
+    fn active_goal(&self) -> bool {
+        false
+    }
+    /// Save the exact model input for delegation, including a retry projection.
+    fn before_send(&self, _request: &CallRequest) {}
+    /// Update goal accounting and exact utilization after an accepted reply, before tool work.
+    async fn accepted_reply(&self, _request: &CallRequest, _reply: &FinalResponse) {}
+    /// Save a confirmed provider prefix after a completed turn claims its terminal slot.
+    async fn finished_cache(&self, _checkpoint: &crate::cache::Checkpoint) {}
+    /// Update the goal that owned the run, after the terminal slot is claimed.
+    async fn finished_goal(&self, _run: &Run, _status: Status) {}
+    /// Atomically take queued/Council input for this request boundary.
+    async fn input(&self, _run: &Run, _iteration: u64) -> Vec<Message> {
+        Vec::new()
+    }
+    /// Refresh route, change the stable prompt, or compact the model projection before send.
+    fn project(&self, _request: &mut CallRequest) {}
+    /// Current semantic folds, read from the run's committed context snapshot.
+    fn folds(&self) -> Vec<Intent> {
+        Vec::new()
+    }
+    /// A structural delta joins the result message, keeping the prefix fixed.
+    fn result_delta(&self) -> Option<String> {
+        None
+    }
+    /// The operating budget for the exact pending request. It is not a provider limit.
+    fn operating_budget(&self, _request: &CallRequest) -> Option<u64> {
+        None
+    }
+    /// A proactive fold can remove settled steps, but not earlier turn boundaries.
+    fn budget_size(&self, _request: &CallRequest) -> Option<(u64, usize)> {
+        None
+    }
+    fn budget_projection(
+        &self,
+        _request: &CallRequest,
+        _units: usize,
+    ) -> Option<(u64, Vec<Message>)> {
+        None
+    }
+    /// Return the refused size and the number of oldest-first fold units.
+    fn overflow_size(&self, _request: &CallRequest) -> Option<(u64, usize)> {
+        None
+    }
+    /// Replace the projection only. Do not write a semantic fold or change canonical history.
+    fn overflow_projection(
+        &self,
+        _request: &CallRequest,
+        _units: usize,
+    ) -> Option<(u64, Vec<Message>)> {
+        None
+    }
+    /// Provider-specific recovery after the base stream retry ladder (for example overflow).
+    fn recover(&self, _request: &mut CallRequest, _failure: &StreamFailure) -> Option<Retry> {
+        None
+    }
+    /// Typed final answer selection and presentation repair have no normal iteration charge.
+    async fn presentation(&self, _reply: &FinalResponse) -> Option<Vec<Value>> {
+        None
+    }
+    /// Validate the candidate or convert it to progress; this is not a tool invocation.
+    async fn answer_gate(&self, _candidate: &[Value]) -> AnswerGate {
+        AnswerGate::Accept
+    }
+    /// Tell the host that the start event was published and the run claim checked.
+    fn started(&self) {}
+    /// Native hosts supply a unique stable ID for the saved answer block.
+    fn answer_block_id(&self) -> Option<String> {
+        None
+    }
+    /// The live session snapshot, published after terminal and before queue drain.
+    fn utilization(&self) -> Option<Value> {
+        None
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Halt {
+    pub status: Status,
+    pub content: Vec<Value>,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Retry {
+    pub delay_ms: u64,
+    pub max_retries: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Ordinary;
+impl Policy for Ordinary {}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TurnPlan {
+    pub turn: Turn,
+    pub run_id: String,
+    /// The ordered base includes stable prompt, settled prior turns, and the current user input.
+    pub base: Arc<CanonicalRequest>,
+    pub selected_route: Option<Route>,
+    pub source_key: String,
+    pub cache_ttl: Option<CacheTtl>,
+    pub standing_context: Option<String>,
+    pub workspace_root: Option<String>,
+    pub leader_id: Option<String>,
+    pub no_output_text: Option<String>,
+    pub display_language: Option<String>,
+    pub attachment_descriptors: Vec<Value>,
+    pub max_iterations: Option<u64>,
+    /// Set on restart even when there are no settled steps.
+    pub resumed: bool,
+    pub was_queued: bool,
+    pub steps: Vec<Step>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum RunResult {
+    Terminal(Outcome),
+    Parked { iterations: u64, clean: bool },
+}
+
+/// A one-run local stop token. Do not reuse it for another execution.
+#[derive(Debug, Default)]
+pub struct Cancel {
+    stopped: Cell<bool>,
+    draining: Cell<bool>,
+    waiter: RefCell<Option<Waker>>,
+}
+
+impl Cancel {
+    pub fn stop(&self) {
+        self.draining.set(false);
+        self.interrupt();
+    }
+
+    fn interrupt(&self) {
+        self.stopped.set(true);
+        let wake = self.waiter.borrow_mut().take();
+        if let Some(wake) = wake {
+            wake.wake();
+        }
+    }
+
+    /// Interrupt a wait to park at the last durable step, not to end the turn.
+    pub fn force_park(&self) {
+        if !self.stopped() {
+            self.draining.set(true);
+            self.interrupt();
+        }
+    }
+
+    pub fn stopped(&self) -> bool {
+        self.stopped.get()
+    }
+
+    /// Wait for one operation until this run stops. A run has only one active wait.
+    pub async fn race<T>(&self, future: impl Future<Output = T>) -> Option<T> {
+        let mut future = pin!(future);
+        let result = poll_fn(|cx| {
+            if self.stopped() {
+                return Poll::Ready(None);
+            }
+            self.waiter.replace(Some(cx.waker().clone()));
+            match future.as_mut().poll(cx) {
+                _ if self.stopped() => Poll::Ready(None),
+                poll => poll.map(Some),
+            }
+        })
+        .await;
+        self.waiter.replace(None);
+        result
+    }
+}
+
+pub struct Ports<'a, P> {
+    pub provider: &'a dyn Provider,
+    pub tools: &'a dyn Tools,
+    pub store: &'a dyn Store,
+    pub events: &'a dyn Events,
+    pub clock: &'a dyn Clock,
+    pub policy: &'a P,
+}
+
+impl<P> std::fmt::Debug for Ports<'_, P> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Ports").finish_non_exhaustive()
+    }
+}
+
+/// A handler starts this future after reserving the session slot. Its caller owns queue drain.
+pub async fn run_turn<P: Policy>(
+    ports: Ports<'_, P>,
+    plan: TurnPlan,
+    cancel: &Cancel,
+) -> Result<RunResult, RunError> {
+    let run = Run {
+        session_id: plan.turn.session_id.clone(),
+        turn_id: plan.turn.turn_id.clone(),
+        run_id: plan.run_id.clone(),
+    };
+    let saved_steps = plan.steps.len() as u64;
+    let mut driver = Driver {
+        run,
+        ports,
+        cancel,
+        state: Reducer::new(
+            plan.turn.turn_id.clone(),
+            plan.steps.last().map_or(0, |step| step.position),
+        ),
+        plan,
+        last_tool_request: None,
+        prepared_cache: None,
+        output_recovery: None,
+        saved_steps,
+    };
+    driver.start().await?;
+    driver.ports.policy.started();
+    let mut result = if !cancel.stopped()
+        && let Some(local) = driver
+            .ports
+            .policy
+            .local_turn(&driver.run, &driver.plan.turn)
+            .await?
+    {
+        driver.saved_steps = local.iteration_count;
+        RunResult::Terminal(local)
+    } else {
+        driver.prepare_media().await;
+        driver.drive().await?
+    };
+    if let RunResult::Terminal(outcome) = &mut result {
+        if cancel.draining.get() && outcome.status == Status::Cancelled {
+            return driver.park(false).await;
+        }
+        driver.finish(outcome).await?;
+    }
+    Ok(result)
+}
+
+struct Driver<'a, P> {
+    ports: Ports<'a, P>,
+    run: Run,
+    plan: TurnPlan,
+    cancel: &'a Cancel,
+    state: Reducer,
+    last_tool_request: Option<CallRequest>,
+    prepared_cache: Option<Box<crate::cache::Checkpoint>>,
+    output_recovery: Option<Option<u64>>,
+    saved_steps: u64,
+}
+
+impl<P: Policy> Driver<'_, P> {
+    async fn emit(&self, mut event: Event) -> Result<(), RunError> {
+        if matches!(
+            event.kind,
+            "turn.progress"
+                | "content.block.started"
+                | "content.block.delta"
+                | "content.block.completed"
+                | "chunk.response-parse"
+                | "iteration.completed"
+                | "iteration.error"
+                | "block.started"
+                | "block.output"
+        ) {
+            event.payload["created_at"] = json!(self.plan.turn.created_at);
+            if let Some(position) = self.plan.turn.position {
+                event.payload["position"] = json!(position);
+            }
+        }
+        if matches!(event.kind, "block.started" | "block.output")
+            && let Some(index) = event.payload["form_index"].as_u64()
+        {
+            let turn = self.plan.turn.position.unwrap_or(1);
+            let iteration = self.state.iteration();
+            event.payload["scope"] = json!(format!("t{turn}/i{iteration}/f{}", index + 1));
+        }
+        self.ports.events.emit(&self.run, event).await
+    }
+    async fn emit_all(&self, events: Vec<Event>) -> Result<(), RunError> {
+        for event in events {
+            self.emit(event).await?;
+        }
+        Ok(())
+    }
+    async fn state_event(&self, kind: &'static str, payload: Value) -> Result<(), RunError> {
+        self.emit(self.state.event(kind, payload)).await
+    }
+
+    async fn start(&self) -> Result<(), RunError> {
+        let turn = &self.plan.turn;
+        let mut payload = json!({"turn_id":turn.turn_id, "request":turn.presentation.request,
+            "request_kind":turn.request_kind, "council":null, "display_request":turn.presentation.display_request,
+            "started_at":turn.started_at.unwrap_or_else(||self.ports.clock.wall_ms())});
+        if let Some(key) = &turn.presentation.idempotency_key {
+            payload["idempotency_key"] = json!(key);
+        }
+        if self.plan.resumed {
+            payload["resumed"] = json!(true);
+        }
+        if self.plan.was_queued {
+            payload["is_queued"] = json!(true);
+        }
+        if !self.plan.attachment_descriptors.is_empty() {
+            payload["attachments"] = json!(self.plan.attachment_descriptors);
+        }
+        self.emit(Event::new("turn.started", payload)).await?;
+        self.ports
+            .store
+            .write(&self.run, Record::Start(Box::new(turn.clone())))
+            .await
+    }
+
+    async fn prepare_media(&mut self) {
+        if self.plan.attachment_descriptors.is_empty() {
+            return;
+        }
+        let media = self
+            .cancel
+            .race(self.ports.policy.media(
+                &self.run,
+                self.plan.selected_route.as_ref(),
+                &self.plan.attachment_descriptors,
+            ))
+            .await;
+        if let Some(media) = media
+            && let Some(user) = Arc::make_mut(&mut self.plan.base)
+                .messages
+                .iter_mut()
+                .rfind(|m| m.role == Role::User)
+        {
+            media.attach(user);
+        }
+    }
+
+    async fn drive(&mut self) -> Result<RunResult, RunError> {
+        loop {
+            if self.cancel.stopped() {
+                return Ok(RunResult::Terminal(self.state.cancel()));
+            }
+            let Some(halt) = self.cancel.race(self.ports.policy.goal_halt()).await else {
+                return Ok(RunResult::Terminal(self.state.cancel()));
+            };
+            if let Some(halt) = halt {
+                return Ok(RunResult::Terminal(self.state.stop(
+                    halt.status,
+                    halt.content,
+                    halt.error,
+                )));
+            }
+            if self.ports.policy.park_requested() {
+                return self.park(true).await;
+            }
+            if self
+                .plan
+                .max_iterations
+                .is_some_and(|max| self.state.iteration() >= max)
+            {
+                return Ok(RunResult::Terminal(self.state.stop_with_latest(
+                    Status::Failed,
+                    "The turn reached its iteration limit.".into(),
+                )));
+            }
+            let claim = self.cancel.race(self.ports.policy.claim_iteration()).await;
+            if claim.is_none() {
+                return Ok(RunResult::Terminal(self.state.cancel()));
+            }
+            if claim == Some(false) {
+                if let Some(reason) = self.ports.policy.child_stop_reason() {
+                    return Ok(RunResult::Terminal(
+                        self.state.child_stop(&reason, &self.run.session_id),
+                    ));
+                }
+                return Ok(RunResult::Terminal(self.state.stop_with_latest(
+                    Status::Failed,
+                    "The turn reached its iteration limit.".into(),
+                )));
+            }
+            let iteration = self.state.iteration() + 1;
+            let Some(input) = self
+                .cancel
+                .race(self.ports.policy.input(&self.run, iteration))
+                .await
+            else {
+                return Ok(RunResult::Terminal(self.state.cancel()));
+            };
+            let mut request = self.request(iteration, &input);
+            let repeated = self
+                .last_tool_request
+                .take()
+                .is_some_and(|prior| same_request(&prior, &request));
+            let model = request
+                .route
+                .as_ref()
+                .map_or(request.request.model.as_str(), |route| route.model.as_str());
+            let event = match self.state.begin(repeated, model) {
+                Ok(event) => event,
+                Err(outcome) => return Ok(RunResult::Terminal(outcome)),
+            };
+            self.state
+                .set_answer_id(self.ports.policy.answer_block_id());
+            self.emit(event).await?;
+            let mut initial = None;
+            let result = self.ask(&mut request, &mut initial).await?;
+            let (reply, elapsed_ms) = match result {
+                Asked::Cancelled => return Ok(RunResult::Terminal(self.state.cancel())),
+                Asked::Failed(failure) => {
+                    if let Some(outcome) = self.provider_failure(request, input, *failure).await? {
+                        return Ok(RunResult::Terminal(outcome));
+                    }
+                    continue;
+                }
+                Asked::Reply(reply, elapsed_ms) => (reply, elapsed_ms),
+            };
+            self.output_recovery = None;
+            if let Some(flush) = self.state.flush_text() {
+                self.emit(flush).await?;
+            }
+            let event = self.state.received();
+            self.emit(event).await?;
+            let Some(()) = self
+                .cancel
+                .race(self.ports.policy.accepted_reply(&request, &reply))
+                .await
+            else {
+                return Ok(RunResult::Terminal(self.state.cancel()));
+            };
+            match self.apply(&request, input, *reply, elapsed_ms).await? {
+                Settled::Continue => {
+                    if self
+                        .plan
+                        .steps
+                        .last()
+                        .is_some_and(|step| !step.forms.is_empty())
+                    {
+                        self.last_tool_request = Some(initial.unwrap_or(request));
+                    }
+                }
+                Settled::Stop(outcome) => return Ok(RunResult::Terminal(outcome)),
+            }
+        }
+    }
+
+    async fn parse_observation(&self, calls: &[Invocation], start: u64) -> Result<(), RunError> {
+        let count = calls.len();
+        let size: usize = calls
+            .iter()
+            .map(|call| call.source.encode_utf16().count())
+            .sum();
+        let iteration = self.state.iteration();
+        let duration = self.ports.clock.wall_ms().saturating_sub(start);
+        let detail = format!(
+            r#"{{"status":"done","iteration":{iteration},"duration_ms":{duration},"code_length":{size},"forms":{count},"code_observation":{{"form_count":0}}}}"#
+        );
+        self.state_event("chunk.response-parse", json!({"detail":detail}))
+            .await
+    }
+
+    fn request(&self, iteration: u64, input: &[Message]) -> CallRequest {
+        let mut request = self.plan.base.as_ref().clone();
+        request.stream = true;
+        if request.cache_key.is_none() {
+            request.cache_key = crate::cache::workspace_key(
+                self.plan.workspace_root.as_deref(),
+                self.plan.leader_id.as_deref(),
+            );
+        }
+        let ledger = self.ports.policy.folds();
+        push_current(
+            &mut request.messages,
+            &mut Vec::new(),
+            &self.plan.steps,
+            self.plan.turn.position.unwrap_or(1),
+            self.plan.selected_route.as_ref(),
+            &ledger,
+        );
+        request.messages.extend_from_slice(input);
+        let mut call = CallRequest {
+            run: self.run.clone(),
+            iteration,
+            route: self.plan.selected_route.clone(),
+            attempt: 0,
+            request: request.into(),
+            reasoning_default: self.plan.turn.input.reasoning_default.clone(),
+            standing_context: self.plan.standing_context.clone(),
+            extra_body: self.plan.turn.input.extra_body.clone(),
+            turn_features: self.plan.turn.input.turn_features.clone(),
+            cache: None,
+            history: None,
+        };
+        self.ports.policy.project(&mut call);
+        if !self.plan.attachment_descriptors.is_empty() {
+            call.history = None;
+        }
+        if let Some(Some(budget)) = self.output_recovery {
+            call.request_mut().max_tokens = Some(budget);
+            call.extra_body
+                .get_or_insert_with(Default::default)
+                .insert("max_tokens".into(), json!(budget));
+        }
+        if let Some((cap, (size, units))) = self
+            .ports
+            .policy
+            .operating_budget(&call)
+            .zip(self.ports.policy.budget_size(&call))
+            && cap > 0
+            && size >= cap
+            && let Some(messages) = crate::context::smallest_projection(units, cap, size, |n| {
+                self.ports
+                    .policy
+                    .budget_projection(&call, n)
+                    .filter(|(count, _)| *count <= cap)
+                    .map_or((u64::MAX, None), |(tokens, messages)| {
+                        (tokens, Some(messages))
+                    })
+            })
+            .flatten()
+        {
+            call.request_mut().messages = messages;
+            call.history = None;
+        }
+        if let Some(ttl) = self.plan.cache_ttl {
+            mark_cache(
+                &mut call.request_mut().messages,
+                ttl,
+                self.plan.standing_context.as_deref(),
+            );
+        }
+        call
+    }
+
+    async fn ask(
+        &mut self,
+        request: &mut CallRequest,
+        initial: &mut Option<CallRequest>,
+    ) -> Result<Asked, RunError> {
+        let started_at = self.ports.clock.wall_ms();
+        let mut recovery_attempt = 0;
+        let mut routing_attempt = 0;
+        let mut overflow_attempt = 0;
+        loop {
+            self.prepared_cache = None;
+            self.ports.policy.before_send(request);
+            let Some(attempt) = self
+                .cancel
+                .race(self.ports.provider.request(request.clone()))
+                .await
+            else {
+                return Ok(Asked::Cancelled);
+            };
+            let mut routing_retry = None;
+            let failure =
+                match attempt {
+                    Err(error) => Failure::from_stream(error, self.ports.clock.wall_ms()),
+                    Ok(mut stream) => loop {
+                        let Some(frame) = self
+                            .cancel
+                            .race(poll_fn(|cx| stream.as_mut().poll_frame(cx)))
+                            .await
+                        else {
+                            return Ok(Asked::Cancelled);
+                        };
+                        match frame {
+                            Some(ProviderFrame::Cache(checkpoint)) => {
+                                self.prepared_cache = Some(checkpoint);
+                            }
+                            Some(ProviderFrame::Reply(reply)) => {
+                                let elapsed = self.ports.clock.wall_ms().saturating_sub(started_at);
+                                return Ok(Asked::Reply(reply, elapsed));
+                            }
+                            Some(
+                                ProviderFrame::Failure(error)
+                                | ProviderFrame::Event(StreamEvent::Error { failure: error }),
+                            ) => break Failure::from_stream(error, self.ports.clock.wall_ms()),
+                            Some(ProviderFrame::Classified(error)) => break *error,
+                            Some(ProviderFrame::Retry { failure, policy }) => {
+                                routing_retry = Some(policy);
+                                break *failure;
+                            }
+                            Some(ProviderFrame::Event(event)) => {
+                                let events = self.state.stream(event);
+                                self.emit_all(events).await?;
+                            }
+                            None => {
+                                break Failure::from_stream(StreamFailure {
+                                code: Some("stream_truncated".into()),
+                                message: "The provider stream ended before the reply was complete."
+                                    .into(),
+                                status: None,
+                                reached_output: false,
+                            }, self.ports.clock.wall_ms());
+                            }
+                        }
+                    },
+                };
+            if failure.classification.category == Category::ContextLengthExceeded {
+                let size = (!self.state.has_provider_output() && !failure.stream.reached_output)
+                    .then(|| self.ports.policy.overflow_size(request))
+                    .flatten();
+                let repaired = size.and_then(|(size, units)| {
+                    let measured = failure
+                        .recovery
+                        .reported_input
+                        .zip(failure.recovery.reported_limit);
+                    let target = crate::context::rescue_target(overflow_attempt, size, measured)?;
+                    crate::context::smallest_projection(units, target, size, |n| {
+                        self.ports
+                            .policy
+                            .overflow_projection(request, n)
+                            .filter(|(count, _)| *count <= target)
+                            .map_or((u64::MAX, None), |(tokens, messages)| {
+                                (tokens, Some(messages))
+                            })
+                    })
+                    .flatten()
+                });
+                let Some(messages) = repaired else {
+                    return Ok(Asked::Failed(Box::new(failure)));
+                };
+                initial.get_or_insert_with(|| request.clone());
+                request.request_mut().messages = messages;
+                request.history = None;
+                if let Some(ttl) = self.plan.cache_ttl {
+                    mark_cache(
+                        &mut request.request_mut().messages,
+                        ttl,
+                        self.plan.standing_context.as_deref(),
+                    );
+                }
+                overflow_attempt += 1;
+                request.attempt += 1;
+                self.state.clear_partial();
+                continue;
+            }
+            let delay = if let Some((delay, event)) = self
+                .state
+                .retry(&failure.stream, failure.classification.category)
+            {
+                self.emit(event).await?;
+                delay
+            } else if let Some(retry) = routing_retry.filter(|retry| {
+                !self.state.has_partial()
+                    && !failure.stream.reached_output
+                    && failure.classification.retryable
+                    && routing_attempt < retry.max_retries.min(8)
+            }) {
+                routing_attempt += 1;
+                self.state.clear_partial();
+                let delay = retry
+                    .delay_ms
+                    .max(failure.classification.retry_after_ms.unwrap_or(0));
+                self.state_event("provider.retry",json!({"attempt":routing_attempt,"max_retries":retry.max_retries.min(8),"delay_ms":delay,"error":failure.details()})).await?;
+                delay
+            } else {
+                initial.get_or_insert_with(|| request.clone());
+                request.history = None;
+                let Some(retry) = self
+                    .ports
+                    .policy
+                    .recover(request, &failure.stream)
+                    .filter(|r| recovery_attempt < r.max_retries.min(8))
+                else {
+                    return Ok(Asked::Failed(Box::new(failure)));
+                };
+                recovery_attempt += 1;
+                self.state.clear_partial();
+                self.state_event("provider.retry", json!({"attempt":recovery_attempt,"max_retries":retry.max_retries,"delay_ms":retry.delay_ms})).await?;
+                retry.delay_ms
+            };
+            request.attempt += 1;
+            if self
+                .cancel
+                .race(self.ports.clock.sleep(delay))
+                .await
+                .is_none()
+            {
+                return Ok(Asked::Cancelled);
+            }
+        }
+    }
+
+    async fn provider_failure(
+        &mut self,
+        request: CallRequest,
+        input: Vec<Message>,
+        failure: Failure,
+    ) -> Result<Option<Outcome>, RunError> {
+        let error = if self.state.retry_count() == crate::reducer::REPLAY_DELAYS.len() {
+            format!(
+                "{} Automatic recovery stopped after {} retries.",
+                failure.stream.message,
+                self.state.retry_count()
+            )
+        } else {
+            failure.stream.message.clone()
+        };
+        let exhausted = failure.classification.category == Category::OutputBudgetExhausted;
+        let recover = exhausted && self.output_recovery.is_none();
+        let follow_up = if recover {
+            vec![text_message(
+                Role::User,
+                failure.output_feedback(request.iteration, &self.plan.turn.presentation.request),
+            )]
+        } else {
+            Vec::new()
+        };
+        let step = Step {
+            position: request.iteration,
+            turn_position: self.plan.turn.position,
+            result_delta: None,
+            duration_ms: None,
+            model_duration_ms: None,
+            no_output_text: self.plan.no_output_text.clone(),
+            assistant: Message::new(Role::Assistant, Vec::new()),
+            generated_images: Vec::new(),
+            assistant_prose: None,
+            forms: Vec::new(),
+            usage: failure.recovery.usage.clone(),
+            selected_route: request.route,
+            model_fallback: None,
+            routing_trace: Vec::new(),
+            input,
+            follow_up,
+            answer: None,
+            presentation: None,
+            error: Some(error.clone()),
+        };
+        self.persist_step(&step).await?;
+        if recover {
+            self.output_recovery = Some(failure.recovery.next_output_budget);
+            self.state.recover_iteration();
+            self.plan.steps.push(step);
+            self.state_event(
+                "iteration.error",
+                json!({"error":bounded(&error),"thinking":null,
+            "provider_error_data":failure.details()}),
+            )
+            .await?;
+            return Ok(None);
+        }
+        if let Some(payload) = failure.reauthentication_event(&error) {
+            self.state_event("iteration.error", payload).await?;
+        }
+        let id = format!("{}:error", self.run.turn_id);
+        let block = if exhausted {
+            let evidence = failure
+                .recovery
+                .usage
+                .as_ref()
+                .filter(|u| u.output > 0)
+                .map(|u| {
+                    let budget = failure
+                        .recovery
+                        .sent_output_budget
+                        .filter(|n| *n > 0)
+                        .map_or_else(
+                            || "sent no budget, so a provider or gateway default applied".into(),
+                            |n| format!("budget was {n}"),
+                        );
+                    format!(
+                        " The reply stopped at {} output tokens; the request {budget}.",
+                        u.output
+                    )
+                })
+                .unwrap_or_default();
+            json!({"id":id,"type":"error","code":"output_budget_exhausted","retryable":false,"message":format!("The provider exhausted its output budget again after a compact recovery request.{evidence} Try a smaller task or another model. No partial tool call was executed.")})
+        } else {
+            failure.card(&id, step.selected_route.as_ref(), &error)
+        };
+        Ok(Some(self.state.stop(
+            Status::Failed,
+            vec![block],
+            Some(error),
+        )))
+    }
+
+    async fn apply(
+        &mut self,
+        request: &CallRequest,
+        input: Vec<Message>,
+        mut reply: FinalResponse,
+        elapsed_ms: u64,
+    ) -> Result<Settled, RunError> {
+        let parse_start = self.ports.clock.wall_ms();
+        normalize_calls(&mut reply.parts);
+        let assistant = Message {
+            role: Role::Assistant,
+            parts: reply.parts.clone().into(),
+            origin: reply.route.clone().or_else(|| request.route.clone()),
+            finish: reply.finish.clone(),
+        };
+        let calls = self.invocations(&assistant);
+        self.parse_observation(&calls, parse_start).await?;
+        let mut step = Step {
+            position: request.iteration,
+            turn_position: self.plan.turn.position,
+            result_delta: None,
+            duration_ms: None,
+            model_duration_ms: Some(elapsed_ms),
+            no_output_text: self.plan.no_output_text.clone(),
+            assistant,
+            generated_images: if self.ports.store.stores_generated_images() {
+                core::mem::take(&mut reply.generated_images)
+            } else {
+                Vec::new()
+            },
+            assistant_prose: None,
+            forms: Vec::new(),
+            usage: reply.usage.clone(),
+            selected_route: reply
+                .continuation
+                .routing_trace
+                .first()
+                .and_then(|event| {
+                    Some(Route {
+                        provider: event["from-provider"].as_str()?.into(),
+                        model: event["from-model"].as_str()?.into(),
+                    })
+                })
+                .or_else(|| request.route.clone())
+                .or_else(|| {
+                    Some(Route {
+                        provider: reply.route.as_ref()?.provider.clone(),
+                        model: reply.continuation.model_fallback.as_ref()?.from.clone(),
+                    })
+                }),
+            model_fallback: reply.continuation.model_fallback.take(),
+            routing_trace: core::mem::take(&mut reply.continuation.routing_trace),
+            input,
+            follow_up: Vec::new(),
+            answer: None,
+            presentation: None,
+            error: None,
+        };
+        let prose = progress_prose(
+            &step.assistant,
+            calls.iter().map(|call| call.source.clone()),
+        );
+        let presentation = if calls.is_empty() && reply.finish == Some(FinishReason::Stop) {
+            let Some(content) = self
+                .cancel
+                .race(self.ports.policy.presentation(&reply))
+                .await
+            else {
+                return Ok(Settled::Stop(self.state.cancel()));
+            };
+            content.or_else(|| {
+                (!step.generated_images.is_empty() && answer_text(&step.assistant).is_none())
+                    .then(|| self.state.prose_content("Image attached.".into()))
+            })
+        } else {
+            None
+        };
+        step.presentation.clone_from(&presentation);
+        let candidate = self
+            .state
+            .plan_answer(&step.assistant, presentation.clone());
+        let gate = if let Some(answer) = &candidate {
+            let Some(gate) = self
+                .cancel
+                .race(self.ports.policy.answer_gate(answer))
+                .await
+            else {
+                return Ok(Settled::Stop(self.state.cancel()));
+            };
+            gate
+        } else {
+            AnswerGate::Accept
+        };
+        let gate =
+            if gate == AnswerGate::Accept && candidate.is_some() && self.ports.policy.active_goal()
+            {
+                AnswerGate::Continue {
+                    input: vec![text_message(
+                        Role::User,
+                        crate::prompt_text::goal_continuation(),
+                    )],
+                    is_progress: true,
+                }
+            } else {
+                gate
+            };
+        let show_prose = !calls.is_empty()
+            || matches!(
+                gate,
+                AnswerGate::Continue {
+                    is_progress: true,
+                    ..
+                }
+            );
+        step.assistant_prose = if show_prose { prose } else { None };
+        if let Some(text) = &step.assistant_prose {
+            let events = self.state.progress_prose(text);
+            self.emit_all(events).await?;
+        }
+        let start = self.ports.clock.wall_ms();
+        let executed = self
+            .execute(calls, &request.request.tools, &mut step)
+            .await?;
+        step.duration_ms = Some(self.ports.clock.wall_ms().saturating_sub(start));
+        if !executed {
+            if !step.forms.is_empty() {
+                self.persist_step(&step).await?;
+            }
+            return Ok(Settled::Stop(self.state.cancel()));
+        }
+        let result = if candidate.is_none()
+            && step.forms.is_empty()
+            && self.state.empty_limit_next()
+        {
+            match self.cancel.race(self.ports.policy.goal_halt()).await {
+                None => Settled::Stop(self.state.cancel()),
+                Some(Some(halt)) => {
+                    step.answer = Some(halt.content.clone());
+                    Settled::Stop(self.state.stop(halt.status, halt.content, halt.error))
+                }
+                Some(None) => {
+                    self.state
+                        .settle(&mut step, candidate, gate, self.ports.policy.active_goal())
+                }
+            }
+        } else {
+            self.state
+                .settle(&mut step, candidate, gate, self.ports.policy.active_goal())
+        };
+        self.persist_step(&step).await?;
+        let mut payload =
+            json!({"done":matches!(result, Settled::Stop(_)),"thinking":step.thinking()});
+        if let Some(prose) = &step.assistant_prose {
+            payload["assistant_prose"] = json!(prose);
+        }
+        if let Some(presentation) = presentation {
+            payload["presentation_content"] = json!(presentation);
+        }
+        let attachments: Vec<_> = step
+            .forms
+            .iter()
+            .flat_map(|f| f.result.attachments.iter())
+            .collect();
+        if !attachments.is_empty() {
+            payload["attachments"] = json!(attachments);
+        }
+        self.state_event("iteration.completed", payload).await?;
+        let events = self.state.close_blocks();
+        self.emit_all(events).await?;
+        step.generated_images.clear();
+        self.plan.steps.push(step);
+        Ok(result)
+    }
+
+    fn invocations(&self, assistant: &Message) -> Vec<Invocation> {
+        assistant
+            .parts
+            .iter()
+            .filter_map(|part| match &part.content {
+                Content::ToolCall(call) => Some(call),
+                _ => None,
+            })
+            .enumerate()
+            .map(|(index, call)| Invocation {
+                run: self.run.clone(),
+                iteration: self.state.iteration(),
+                index,
+                call: call.clone(),
+                provider: assistant
+                    .origin
+                    .as_ref()
+                    .map(|route| route.provider.clone()),
+                source: call
+                    .input
+                    .get(&self.plan.source_key)
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .into(),
+            })
+            .collect()
+    }
+
+    async fn execute(
+        &mut self,
+        calls: Vec<Invocation>,
+        tools: &[vis_providers::canonical::ToolDefinition],
+        step: &mut Step,
+    ) -> Result<bool, RunError> {
+        let admitted = |call: &Invocation| {
+            if tools.iter().any(|d| d.name == call.call.name) {
+                return if crate::queue::blank(&call.source) {
+                    Some(format!("{} requires non-blank code.", call.call.name))
+                } else {
+                    self.ports.tools.preflight(call)
+                };
+            }
+            Some(tools.first().map_or_else(
+                || "No tools are enabled for this request.".into(),
+                |d| format!("Use the session tool {}.", d.name),
+            ))
+        };
+        let calls: Vec<_> = calls
+            .into_iter()
+            .map(|call| {
+                let err = admitted(&call);
+                (call, err)
+            })
+            .collect();
+        let failed_preflight = calls.iter().any(|(_, err)| err.is_some());
+        for (call, error) in calls {
+            if self.cancel.stopped() {
+                return Ok(false);
+            }
+            let language = self.plan.display_language.as_deref();
+            let index = call.index;
+            let source = call.source.clone();
+            let identity = call.call.clone();
+            let mut started_at_ms = None;
+            let mut result = if let Some(error) = error {
+                ToolResult {
+                    error: Some(error),
+                    ..ToolResult::default()
+                }
+            } else {
+                let formatted = if failed_preflight {
+                    None
+                } else {
+                    let Some(display) = self
+                        .cancel
+                        .race(self.ports.tools.display_source(&call))
+                        .await
+                    else {
+                        return Ok(false);
+                    };
+                    display.filter(|code| !crate::queue::blank(code) && *code != source)
+                };
+                started_at_ms = Some(self.ports.clock.wall_ms());
+                if !failed_preflight {
+                    let mut payload = form_payload(index, "", &source, language);
+                    payload["started_at_ms"] = json!(started_at_ms);
+                    if let Some(code) = &formatted {
+                        payload["display_code"] = json!(code);
+                    }
+                    self.state_event("block.started", payload).await?;
+                    let mut progress = json!({"progress":"running-block"});
+                    if let Some(language) = language.filter(|value| !crate::queue::blank(value)) {
+                        progress["display_language"] = json!(language);
+                    }
+                    self.state_event("turn.progress", progress).await?;
+                }
+                let iteration = call.iteration;
+                let Some(result) = self.cancel.race(self.ports.tools.run(call)).await else {
+                    if !self.cancel.draining.get()
+                        && let Some(activity) = self
+                            .ports
+                            .tools
+                            .cancelled_activity(&self.run, iteration, index)
+                    {
+                        self.state_event(
+                            "block.activity",
+                            json!({"form_index":index,"activity":activity}),
+                        )
+                        .await?;
+                    }
+                    return Ok(false);
+                };
+                let mut result = result;
+                if result.display_code.is_none() {
+                    result.display_code = formatted;
+                }
+                result
+            };
+            if let Some(raw) = &result.stdout {
+                let tokenizer = if raw.len() > crate::stdout::TOKENS {
+                    self.ports.provider.output_tokenizer().await
+                } else {
+                    None
+                };
+                let count = |text: &str| tokenizer.as_ref()?.count("o200k_base", text);
+                if raw.len() > crate::stdout::TOKENS {
+                    result.stdout_preview = Some(crate::stdout::preview(raw, count).into_owned());
+                }
+                if result.model_text.is_none()
+                    && let Some(text) = crate::stdout::without_tables(raw)
+                {
+                    let mut text = crate::stdout::preview(&text, count).into_owned();
+                    if let Some(error) = &result.error {
+                        if !text.is_empty() {
+                            text.push('\n');
+                        }
+                        text.push_str(error);
+                    }
+                    result.model_text = Some(text);
+                }
+            }
+            let fatal = result.fatal;
+            let form = Form {
+                call: identity,
+                code: source,
+                display_language: language.map(str::to_owned),
+                started_at_ms,
+                finished_at_ms: self.ports.clock.wall_ms(),
+                result,
+            };
+            if let Some(activity) = &form.result.activity {
+                self.state_event(
+                    "block.activity",
+                    json!({"form_index":index,"activity":activity}),
+                )
+                .await?;
+            }
+            let mut output = self.state.block_output(index, &form, language);
+            if let Some(route) = &step.assistant.origin {
+                output.payload["llm_model"] = json!(route.model);
+            }
+            self.emit(output).await?;
+            step.forms.push(form);
+            if fatal {
+                break;
+            }
+        }
+        Ok(true)
+    }
+
+    async fn park(&self, clean: bool) -> Result<RunResult, RunError> {
+        let iterations = self.plan.steps.last().map_or(0, |step| step.position);
+        self.ports
+            .store
+            .write(&self.run, Record::Park { iterations, clean })
+            .await?;
+        Ok(RunResult::Parked { iterations, clean })
+    }
+
+    async fn persist_step(&mut self, step: &Step) -> Result<(), RunError> {
+        self.ports
+            .store
+            .write(&self.run, Record::Step(Box::new(step.clone())))
+            .await?;
+        self.saved_steps += 1;
+        Ok(())
+    }
+
+    async fn finish(&mut self, outcome: &mut Outcome) -> Result<(), RunError> {
+        outcome.iteration_count = self.saved_steps;
+        self.ports
+            .store
+            .write(
+                &self.run,
+                Record::End {
+                    outcome: outcome.clone(),
+                    completed_at: self.ports.clock.wall_ms(),
+                },
+            )
+            .await?;
+        if outcome.status == Status::Completed
+            && let Some(cache) = &self.prepared_cache
+        {
+            self.ports.policy.finished_cache(cache).await;
+        }
+        // The live answer and the saved transcript render plain Markdown independently.
+        if self.state.is_generated_prose(&outcome.content)
+            && let Some(id) = self.ports.policy.answer_block_id()
+            && let Some(block) = outcome.content.first_mut().and_then(Value::as_object_mut)
+        {
+            block.insert("id".into(), json!(id));
+        }
+        self.ports
+            .policy
+            .finished_goal(&self.run, outcome.status)
+            .await;
+        let events = self.state.close_blocks();
+        self.emit_all(events).await?;
+        let kind = match outcome.status {
+            Status::Failed => "turn.failed",
+            Status::Cancelled => "turn.cancelled",
+            _ => "turn.completed",
+        };
+        let turn = &self.plan.turn;
+        let mut payload = json!({"turn_id":self.run.turn_id,"status":outcome.status,"request_kind":turn.request_kind,"created_at":turn.created_at,"subagent":false});
+        if outcome.status != Status::Cancelled || !outcome.content.is_empty() {
+            payload["content"] = json!(outcome.content);
+        }
+        if let Some(position) = turn.position {
+            payload["position"] = json!(position);
+        }
+        if let Some(key) = &turn.presentation.idempotency_key {
+            payload["idempotency_key"] = json!(key);
+        }
+        if let Some(error) = &outcome.error {
+            payload["error"] = json!(bounded(error));
+        }
+        self.emit(Event::new(kind, payload)).await?;
+        if let Some(utilization) = self.ports.policy.utilization() {
+            self.emit(Event::new(
+                "context.updated",
+                json!({"utilization":utilization}),
+            ))
+            .await?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug)]
+enum Asked {
+    Reply(Box<FinalResponse>, u64),
+    Failed(Box<Failure>),
+    Cancelled,
+}
+
+fn same_request(prior: &CallRequest, current: &CallRequest) -> bool {
+    // Tool results normally add messages. Compare the full keys only if they cannot prove progress.
+    prior.request.messages.len() == current.request.messages.len()
+        && request_key(prior) == request_key(current)
+}
+
+fn request_key(call: &CallRequest) -> String {
+    let mut request = call.request.as_ref().clone();
+    for part in request.messages.iter_mut().flat_map(|m| &mut m.parts) {
+        part.cache = None;
+    }
+    #[expect(
+        clippy::expect_used,
+        reason = "the request has only string map keys, so it always serializes"
+    )]
+    let bytes = serde_json::to_vec(&json!([
+        request,
+        call.route,
+        call.extra_body,
+        call.turn_features
+    ]))
+    .expect("canonical request is JSON");
+    sha256_hex(&bytes)
+}

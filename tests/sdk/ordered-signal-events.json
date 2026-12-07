@@ -1,0 +1,166 @@
+{
+  "steps": [
+    {
+      "kind": "setup",
+      "request": {
+        "method": "POST",
+        "path": "/v1/clients",
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "body": {
+          "name": "alpha",
+          "kind": "test"
+        }
+      },
+      "status": 200,
+      "bind": {
+        "${alpha}": "/body/json/client_id"
+      },
+      "authenticate": true
+    },
+    {
+      "kind": "setup",
+      "request": {
+        "method": "POST",
+        "path": "/v1/clients",
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "body": {
+          "name": "beta",
+          "kind": "test"
+        }
+      },
+      "status": 200,
+      "bind": {
+        "${beta}": "/body/json/client_id"
+      },
+      "authenticate": true
+    },
+    {
+      "kind": "exchange",
+      "route": "POST /v1/events/subscriptions",
+      "index": 1,
+      "client": "${alpha}",
+      "bind": {
+        "d7aceec1-b415-47b3-ab06-531820445464": "/body/json/subscription_id"
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 200,
+      "request": {
+        "method": "POST",
+        "path": "/v1/events",
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23",
+          "x-vis-client-id": "${alpha}"
+        },
+        "body": {
+          "topic": "sdk.ordered",
+          "scope": "global",
+          "data": {
+            "k0": 0,
+            "k1": 1,
+            "k2": 2,
+            "k3": 3,
+            "k4": 4,
+            "k5": 5,
+            "k6": 6,
+            "k7": 7,
+            "k8": 8,
+            "k9": 9
+          }
+        }
+      }
+    },
+    {
+      "kind": "exchange",
+      "route": "GET /v1/events/subscriptions/:subscription-id",
+      "index": 1,
+      "client": "${alpha}"
+    },
+    {
+      "kind": "exchange",
+      "route": "DELETE /v1/events/subscriptions/:subscription-id",
+      "index": 1,
+      "client": "${alpha}"
+    },
+    {
+      "kind": "setup",
+      "status": 201,
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions",
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23",
+          "x-vis-client-id": "${alpha}"
+        },
+        "body": {
+          "root": "${workspace}",
+          "title": "Signal subscription"
+        }
+      },
+      "bind": {
+        "${session}": "/body/json/id"
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 201,
+      "request": {
+        "method": "POST",
+        "path": "/v1/events/subscriptions",
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23",
+          "x-vis-client-id": "${alpha}"
+        },
+        "body": {
+          "topic": "sample.*",
+          "scope": "session",
+          "session_id": "${session}"
+        }
+      },
+      "bind": {
+        "3879e65b-a5cb-4f7a-a604-0f371ef8291b": "/body/json/subscription_id"
+      }
+    },
+    {
+      "kind": "exchange",
+      "route": "GET /v1/events/subscriptions/:subscription-id",
+      "index": 2,
+      "client": "${beta}"
+    },
+    {
+      "kind": "setup",
+      "status": 200,
+      "request": {
+        "method": "DELETE",
+        "path": "/v1/events/subscriptions/3879e65b-a5cb-4f7a-a604-0f371ef8291b",
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23",
+          "x-vis-client-id": "${alpha}"
+        }
+      }
+    },
+    {
+      "kind": "exchange",
+      "route": "DELETE /v1/events/subscriptions/:subscription-id",
+      "index": 2,
+      "client": "${alpha}"
+    }
+  ]
+}

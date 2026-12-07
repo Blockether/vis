@@ -1,7 +1,0 @@
-#!/usr/bin/env bash
-# Check the pinned SDK against this Vis source tree.
-set -euo pipefail
-cd "$(dirname "${BASH_SOURCE[0]}")/.."
-sdk=$(bin/sdk-source)
-export VIS_SDK_TEST_INPUTS="$PWD"
-exec uv run --no-project --with "$sdk" python "$sdk/check_sdk.py" "$@"

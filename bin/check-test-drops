@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Find deleted tests that name an issue, a regression or a contract fixture.
 
-The script reads each commit from BASE to HEAD and finds the Clojure,
+The script reads each commit from BASE to HEAD and finds the Rust,
 JavaScript, TypeScript and Python tests that the commit deletes. A test stays
 when it moves to another file or keeps its body under a new name. It also stays
 when the commit gives its file a new test with a similar name (ratio 0.75).
 
 A deleted test is marked when one of these texts names an issue, a
-regression, a user report or a file in vis-contract/fixtures/:
+regression, a user report or a file in contract/fixtures/:
   - the test and the comment lines directly above it,
   - the start of each enclosing describe that the commit also deletes,
   - the whole file when the commit deletes the file.
@@ -35,7 +35,7 @@ PLACEHOLDER = "<reason>"
 SIMILAR = 0.75
 
 TEST_FILE = re.compile(
-    r"[^/]+_test\.clj[cs]?|[^/]+\.(?:test|spec)\.[cm]?[jt]sx?|test_[^/]+\.py|[^/]+_test\.py"
+    r"[^/]+\.rs|[^/]+\.(?:test|spec)\.[cm]?[jt]sx?|test_[^/]+\.py|[^/]+_test\.py"
 )
 
 MARKER = re.compile(
@@ -44,7 +44,7 @@ MARKER = re.compile(
     r"|\bissues?[ \t]*[#/]?[ \t]*\d+"
     r"|(?<![\w&'\"#/])#\d{2,5}\b"
     r"|\bBLO-\d+"
-    r"|vis-contract/fixtures/",
+    r"|contract/fixtures/",
     re.IGNORECASE,
 )
 
@@ -217,40 +217,62 @@ def nest(items: list[Item], groups: list[Item]) -> None:
         group.head_end = min(children, default=group.end)
 
 
-def clojure_mask(text: str) -> tuple[str, dict[int, int]]:
-    """Blank strings, comments and characters; keep string quotes. Return string spans."""
+def rust_mask(text: str) -> str:
+    """Blank strings, raw strings, characters and comments."""
     chars = list(text)
-    strings: dict[int, int] = {}
     i, n = 0, len(text)
     while i < n:
         c = text[i]
-        if c == '"' or (c == "#" and text.startswith('#"', i)):
-            start = i
-            i += 1 if c == '"' else 2
-            while i < n and text[i] != '"':
-                i += 2 if text[i] == "\\" else 1
-            i = min(i + 1, n)
-            strings[start] = i
-            blank(chars, start + 1, i - 1)
-        elif c == ";":
+        raw = re.match(r'b?r(#*)"', text[i:i + 260]) if c in "br" and (i == 0 or not text[i - 1].isalnum()) else None
+        if raw:
+            close = '"' + raw.group(1)
+            end = text.find(close, i + raw.end())
+            end = n if end < 0 else end + len(close)
+            blank(chars, i + raw.end(), end - len(close))
+            i = end
+        elif c == '"':
+            j = i + 1
+            while j < n and text[j] != '"':
+                j += 2 if text[j] == "\\" else 1
+            blank(chars, i + 1, j)
+            i = min(j + 1, n)
+        elif text.startswith("//", i):
             end = text.find("\n", i)
             end = n if end < 0 else end
             blank(chars, i, end)
             i = end
-        elif c == "\\":
-            end = i + 2
-            while end < n and text[end].isalnum():
-                end += 1
-            blank(chars, i, min(end, n))
+        elif text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            end = n if end < 0 else end + 2
+            blank(chars, i, end)
+            i = end
+        elif c == "'" and re.match(r"'(?:\\.|\\u\{[0-9a-fA-F]+\}|[^\\'])'", text[i:i + 12]):
+            end = text.index("'", i + 2) + 1 if text[i + 1] != "\\" else text.index("'", i + 3) + 1
+            blank(chars, i + 1, end - 1)
             i = end
         else:
             i += 1
-    return "".join(chars), strings
+    return "".join(chars)
 
 
-CLJ_FORM = re.compile(
-    r"\((?:[\w.*+!?<>=-]+/)?(it|expect-it|describe|defdescribe)(?=[\s,\"])"
+RUST_TEST = re.compile(
+    r"#\[(?:[\w:]+::)?test\b[^\]]*\]\s*(?:#\[[^\]]*\]\s*)*"
+    r"(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+(\w+)"
 )
+
+
+def parse_rust(text: str) -> Parsed:
+    masked = rust_mask(text)
+    pairs = close_map(masked)
+    tests = []
+    for m in RUST_TEST.finditer(masked):
+        body = masked.find("{", m.end())
+        end = pairs.get(body, len(text)) if body >= 0 else len(text)
+        item = Item("test", m.group(1), m.start(), end)
+        item.print_ = norm(text[m.end():end])
+        tests.append(item)
+    nest(tests, [])
+    return Parsed(text, tests, [])
 
 
 def form_name(
@@ -276,23 +298,6 @@ def form_name(
     while end < n and not masked[end].isspace() and masked[end] not in stops:
         end += 1
     return norm(text[i:end]), i, end
-
-
-def parse_clojure(text: str) -> Parsed:
-    masked, strings = clojure_mask(text)
-    pairs = close_map(masked)
-    tests, groups = [], []
-    for m in CLJ_FORM.finditer(masked):
-        start = m.start()
-        end = pairs.get(start, len(text))
-        name, name_start, name_end = form_name(
-            text, masked, strings, pairs, m.end(), '()[]{}"'
-        )
-        item = Item("group" if "describe" in m.group(1) else "test", name, start, end)
-        item.print_ = norm(text[start:name_start] + text[name_end:end])
-        (groups if item.kind == "group" else tests).append(item)
-    nest(tests + groups, groups)
-    return Parsed(text, tests, groups)
 
 
 JS_KEYWORDS = {
@@ -527,15 +532,15 @@ def parse_python(text: str) -> Parsed:
 
 
 COMMENTS = {
-    "clojure": (";",),
+    "rust": ("//", "/*", "*"),
     "js": ("//", "/*", "*"),
     "python": ("#",),
 }
 
 
 def language(path: str) -> str:
-    if re.search(r"\.clj[cs]?$", path):
-        return "clojure"
+    if path.endswith(".rs"):
+        return "rust"
     if path.endswith(".py"):
         return "python"
     return "js"
@@ -543,8 +548,8 @@ def language(path: str) -> str:
 
 def parse(path: str, text: str) -> Parsed:
     lang = language(path)
-    if lang == "clojure":
-        return parse_clojure(text)
+    if lang == "rust":
+        return parse_rust(text)
     if lang == "python":
         return parse_python(text)
     return parse_js(text)

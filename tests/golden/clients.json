@@ -1,0 +1,1615 @@
+{
+  "format": 1,
+  "engine": {
+    "build": "5cfd5c3e384a",
+    "commit": "5cfd5c3e384a48f8ecee9da551a8ceb111bc3116",
+    "min_client": 23,
+    "min_gateway": 22,
+    "protocol": 23,
+    "version": "dev"
+  },
+  "require_token": false,
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/clients",
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer ${token}",
+          "content-type": "application/json",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "${client_pid}",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "body": {
+          "kind": "tui-client"
+        }
+      },
+      "capture": {
+        "lease": "/body/json/client_id"
+      },
+      "sent": {
+        "body": {
+          "kind": "tui-client"
+        },
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer <token>",
+          "content-type": "application/json",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "<pid-1>",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "POST",
+        "path": "/v1/clients"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "client_id": "<uuid-1>",
+            "extensions": {
+              "failed": 0,
+              "failures": [],
+              "loaded": 0,
+              "packages": [],
+              "stage": "ready"
+            },
+            "status": {
+              "client_leases": 1,
+              "client_leases_reaped_total": 0,
+              "client_registrations_total": 1,
+              "client_releases_total": 0,
+              "client_replacements_total": 0,
+              "clients": 1,
+              "db": "<database-path>",
+              "host": "127.0.0.1",
+              "id": "<gateway-id-1>",
+              "managed": false,
+              "pid": "<pid-2>",
+              "port": "<port-1>",
+              "protocol": {
+                "build": "<engine-build>",
+                "min_client": 23,
+                "min_gateway": 22,
+                "protocol": 23,
+                "version": "<engine-version>"
+              },
+              "require_token": false,
+              "running_turns": 0,
+              "speech_models": {
+                "bytes": 0,
+                "idle_unload_seconds": 300,
+                "limit_bytes": 4294967296,
+                "models": []
+              },
+              "sse_clients": 0,
+              "status": "running"
+            }
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/capabilities",
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer ${token}",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-id": "${lease}",
+          "x-vis-client-pid": "${client_pid}",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        }
+      },
+      "sent": {
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer <token>",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-id": "<uuid-1>",
+          "x-vis-client-pid": "<pid-1>",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "GET",
+        "path": "/v1/capabilities"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "addresses": [
+              "http://<interface-address-1>:<port-1>",
+              "http://<interface-address-2>:<port-1>"
+            ],
+            "attachment_update_event": "turn.attachment_updated",
+            "compatibility": {
+              "behind": null,
+              "client_min_gateway": 22,
+              "client_name": "vis-tui",
+              "client_protocol": 23,
+              "client_version": "0.8.8",
+              "gateway_min_client": 23,
+              "gateway_protocol": 23,
+              "gateway_version": "<engine-version>",
+              "is_compatible": true,
+              "reason": "ok",
+              "upgrade": null
+            },
+            "features": {
+              "attachments": {
+                "audio_media_types": [
+                  "audio/aac",
+                  "audio/aiff",
+                  "audio/amr",
+                  "audio/flac",
+                  "audio/mp4",
+                  "audio/mpeg",
+                  "audio/ogg",
+                  "audio/wav",
+                  "audio/x-caf"
+                ],
+                "enabled": true,
+                "max_audio_bytes": 67108864,
+                "max_file_bytes": 26214400,
+                "max_files": 8,
+                "max_video_bytes": 33554432,
+                "media_types": [
+                  "image/jpeg",
+                  "image/png",
+                  "image/gif",
+                  "image/webp",
+                  "image/bmp",
+                  "image/heic",
+                  "image/heif",
+                  "image/avif",
+                  "application/csv",
+                  "application/gzip",
+                  "application/pdf",
+                  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                  "application/x-csv",
+                  "application/x-gzip",
+                  "application/x-ndjson",
+                  "application/x-zip",
+                  "application/x-zip-compressed",
+                  "application/xhtml+xml",
+                  "application/zip",
+                  "text/comma-separated-values",
+                  "text/csv",
+                  "text/html",
+                  "text/markdown",
+                  "text/tab-separated-values",
+                  "text/tsv",
+                  "text/x-csv",
+                  "text/x-markdown",
+                  "text/x-tsv",
+                  "video/mp4",
+                  "video/quicktime",
+                  "audio/aac",
+                  "audio/aiff",
+                  "audio/amr",
+                  "audio/flac",
+                  "audio/mp4",
+                  "audio/mpeg",
+                  "audio/ogg",
+                  "audio/wav",
+                  "audio/x-caf"
+                ],
+                "transport": "inline-base64",
+                "video_media_types": [
+                  "video/mp4",
+                  "video/quicktime"
+                ]
+              },
+              "chat": {
+                "enabled": true
+              },
+              "push": {
+                "apns": {
+                  "environment": "production",
+                  "is_available": false,
+                  "key_source": "file",
+                  "missing": [
+                    "key",
+                    "key_id",
+                    "team_id",
+                    "topic"
+                  ],
+                  "topic": null
+                },
+                "devices": 0,
+                "environment": "production",
+                "fcm": {
+                  "is_available": false,
+                  "missing": [
+                    "service_account",
+                    "client_email",
+                    "project_id"
+                  ],
+                  "project_id": null,
+                  "source": null
+                },
+                "is_available": true,
+                "missing": [
+                  "key",
+                  "key_id",
+                  "team_id",
+                  "topic"
+                ],
+                "provider": "relay",
+                "relay": {
+                  "is_available": true,
+                  "is_insecure": false,
+                  "source": "default",
+                  "url": "https://vis.relay.blockether.com"
+                },
+                "topic": null,
+                "web_push": {
+                  "application_server_key": "<web-push-public-key-1>",
+                  "is_available": true,
+                  "missing": [],
+                  "source": "generated",
+                  "subject": "mailto:vis@localhost"
+                }
+              },
+              "speech": {
+                "engines": [
+                  {
+                    "id": "piper-local",
+                    "label": "Piper (local)",
+                    "voices": [
+                      {
+                        "id": "kristin",
+                        "is_sample_preparable": true,
+                        "label": "Kristin (en-US)",
+                        "language": "en-US",
+                        "license": "LicenseRef-public-domain",
+                        "model": {
+                          "status": "absent"
+                        },
+                        "source_url": "https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/kristin/medium"
+                      },
+                      {
+                        "id": "cori",
+                        "is_sample_preparable": true,
+                        "label": "Cori (en-GB)",
+                        "language": "en-GB",
+                        "license": "LicenseRef-public-domain",
+                        "model": {
+                          "status": "absent"
+                        },
+                        "source_url": "https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_GB/cori/high"
+                      },
+                      {
+                        "id": "john",
+                        "is_sample_preparable": true,
+                        "label": "John (en-US)",
+                        "language": "en-US",
+                        "license": "LicenseRef-public-domain",
+                        "model": {
+                          "status": "absent"
+                        },
+                        "source_url": "https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/john/medium"
+                      },
+                      {
+                        "id": "ljspeech",
+                        "is_sample_preparable": true,
+                        "label": "LJ (en-US)",
+                        "language": "en-US",
+                        "license": "LicenseRef-public-domain",
+                        "model": {
+                          "status": "absent"
+                        },
+                        "source_url": "https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/ljspeech/high"
+                      },
+                      {
+                        "id": "ryan",
+                        "is_opt_in": true,
+                        "label": "Ryan (en-US, high)",
+                        "language": "en-US",
+                        "license": "CC-BY-NC-SA-4.0",
+                        "model": {
+                          "status": "absent"
+                        },
+                        "notice": "RyanSpeech is CC BY-NC-SA 4.0: non-commercial use only, with attribution, and anything derived from it carries the same licence. Vis never mirrors this voice and never installs it on its own.",
+                        "source_url": "https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/ryan/high"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "pocket-tts-local",
+                    "is_voice_import": true,
+                    "label": "Pocket TTS (local)",
+                    "voices": [
+                      {
+                        "clip_text": "How am I doing? How's it going? How can I help? Need anything? Not right now. Sorry, I can't. Maybe later. I'm afraid not. I couldn't.",
+                        "id": "alba",
+                        "is_sample_preparable": true,
+                        "label": "Alba (English)",
+                        "language": "en"
+                      },
+                      {
+                        "clip_text": "know if it's the first ten seconds or the last ten seconds that you're going to use. It says it's the last ten seconds, and if that's the case and I'd showed up previously, there would just be ten seconds.",
+                        "id": "marius",
+                        "is_sample_preparable": true,
+                        "label": "Marius (English)",
+                        "language": "en"
+                      },
+                      {
+                        "clip_text": "I would like to buy an avocado. One that is green on the outside and green",
+                        "id": "javert",
+                        "is_sample_preparable": true,
+                        "label": "Javert (English)",
+                        "language": "en"
+                      },
+                      {
+                        "clip_text": "If the red of the second bow falls upon the green of the first, the result is to give a bow with an abnormally wide yellow band, since red and green light when mixed form yellow.",
+                        "id": "fantine",
+                        "is_sample_preparable": true,
+                        "label": "Fantine (English)",
+                        "language": "en"
+                      },
+                      {
+                        "clip_text": "If the red of the second bow falls upon the green of the first, the result is to give a bow with an abnormally wide yellow band, since red and green light when mixed form yellow.",
+                        "id": "eponine",
+                        "is_sample_preparable": true,
+                        "label": "Eponine (English)",
+                        "language": "en"
+                      },
+                      {
+                        "clip_text": "If the red of the second bow falls upon the green of the first, the result is to give a bow with an abnormally wide yellow band, since red and green light when mixed form yellow.",
+                        "id": "azelma",
+                        "is_sample_preparable": true,
+                        "label": "Azelma (English)",
+                        "language": "en"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "vibevoice-local",
+                    "label": "VibeVoice (local)",
+                    "voices": [
+                      {
+                        "id": "carter",
+                        "is_sample_preparable": true,
+                        "label": "Carter (English)",
+                        "language": "en"
+                      },
+                      {
+                        "id": "emma",
+                        "is_sample_preparable": true,
+                        "label": "Emma (English)",
+                        "language": "en"
+                      },
+                      {
+                        "id": "davis",
+                        "is_sample_preparable": true,
+                        "label": "Davis (English)",
+                        "language": "en"
+                      },
+                      {
+                        "id": "frank",
+                        "is_sample_preparable": true,
+                        "label": "Frank (English)",
+                        "language": "en"
+                      },
+                      {
+                        "id": "grace",
+                        "is_sample_preparable": true,
+                        "label": "Grace (English)",
+                        "language": "en"
+                      },
+                      {
+                        "id": "mike",
+                        "is_sample_preparable": true,
+                        "label": "Mike (English)",
+                        "language": "en"
+                      },
+                      {
+                        "id": "samuel",
+                        "is_sample_preparable": true,
+                        "label": "Samuel (Indian English)",
+                        "language": "en-IN"
+                      },
+                      {
+                        "id": "de-man",
+                        "is_sample_preparable": true,
+                        "label": "German man",
+                        "language": "de"
+                      },
+                      {
+                        "id": "de-woman",
+                        "is_sample_preparable": true,
+                        "label": "German woman",
+                        "language": "de"
+                      },
+                      {
+                        "id": "sp-man",
+                        "is_sample_preparable": true,
+                        "label": "Spanish man",
+                        "language": "es"
+                      },
+                      {
+                        "id": "sp-woman",
+                        "is_sample_preparable": true,
+                        "label": "Spanish woman",
+                        "language": "es"
+                      },
+                      {
+                        "id": "fr-man",
+                        "is_sample_preparable": true,
+                        "label": "French man",
+                        "language": "fr"
+                      },
+                      {
+                        "id": "fr-woman",
+                        "is_sample_preparable": true,
+                        "label": "French woman",
+                        "language": "fr"
+                      },
+                      {
+                        "id": "it-man",
+                        "is_sample_preparable": true,
+                        "label": "Italian man",
+                        "language": "it"
+                      },
+                      {
+                        "id": "it-woman",
+                        "is_sample_preparable": true,
+                        "label": "Italian woman",
+                        "language": "it"
+                      },
+                      {
+                        "id": "jp-man",
+                        "is_sample_preparable": true,
+                        "label": "Japanese man",
+                        "language": "ja"
+                      },
+                      {
+                        "id": "jp-woman",
+                        "is_sample_preparable": true,
+                        "label": "Japanese woman",
+                        "language": "ja"
+                      },
+                      {
+                        "id": "kr-man",
+                        "is_sample_preparable": true,
+                        "label": "Korean man",
+                        "language": "ko"
+                      },
+                      {
+                        "id": "kr-woman",
+                        "is_sample_preparable": true,
+                        "label": "Korean woman",
+                        "language": "ko"
+                      },
+                      {
+                        "id": "nl-man",
+                        "is_sample_preparable": true,
+                        "label": "Dutch man",
+                        "language": "nl"
+                      },
+                      {
+                        "id": "nl-woman",
+                        "is_sample_preparable": true,
+                        "label": "Dutch woman",
+                        "language": "nl"
+                      },
+                      {
+                        "id": "pl-man",
+                        "is_sample_preparable": true,
+                        "label": "Polish man",
+                        "language": "pl"
+                      },
+                      {
+                        "id": "pl-woman",
+                        "is_sample_preparable": true,
+                        "label": "Polish woman",
+                        "language": "pl"
+                      },
+                      {
+                        "id": "pt-man",
+                        "is_sample_preparable": true,
+                        "label": "Portuguese man",
+                        "language": "pt"
+                      },
+                      {
+                        "id": "pt-woman",
+                        "is_sample_preparable": true,
+                        "label": "Portuguese woman",
+                        "language": "pt"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "qwen3-tts-local",
+                    "is_voice_import": true,
+                    "label": "Qwen3-TTS (local)",
+                    "voices": [
+                      {
+                        "id": "ryan",
+                        "label": "Ryan (lively man, English)",
+                        "language": "en",
+                        "model": {
+                          "status": "absent"
+                        }
+                      },
+                      {
+                        "id": "aiden",
+                        "label": "Aiden (American man)",
+                        "language": "en",
+                        "model": {
+                          "status": "absent"
+                        }
+                      },
+                      {
+                        "id": "serena",
+                        "label": "Serena (warm woman, Chinese)",
+                        "language": "zh",
+                        "model": {
+                          "status": "absent"
+                        }
+                      },
+                      {
+                        "id": "vivian",
+                        "label": "Vivian (bright woman, Chinese)",
+                        "language": "zh",
+                        "model": {
+                          "status": "absent"
+                        }
+                      },
+                      {
+                        "id": "uncle_fu",
+                        "label": "Uncle Fu (deep man, Chinese)",
+                        "language": "zh",
+                        "model": {
+                          "status": "absent"
+                        }
+                      },
+                      {
+                        "id": "dylan",
+                        "label": "Dylan (Beijing man)",
+                        "language": "zh",
+                        "model": {
+                          "status": "absent"
+                        }
+                      },
+                      {
+                        "id": "eric",
+                        "label": "Eric (Sichuan man)",
+                        "language": "zh",
+                        "model": {
+                          "status": "absent"
+                        }
+                      },
+                      {
+                        "id": "ono_anna",
+                        "label": "Ono Anna (Japanese woman)",
+                        "language": "ja",
+                        "model": {
+                          "status": "absent"
+                        }
+                      },
+                      {
+                        "id": "sohee",
+                        "label": "Sohee (Korean woman)",
+                        "language": "ko",
+                        "model": {
+                          "status": "absent"
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "inline_max_chars": 280,
+                "is_async": true,
+                "is_enabled": true,
+                "max_chars": 20000,
+                "model": {
+                  "status": "absent"
+                },
+                "phases": [
+                  "uploading",
+                  "queued",
+                  "preparing",
+                  "synthesizing",
+                  "done",
+                  "failed"
+                ],
+                "progress": "sse",
+                "progress_event": "speech.job",
+                "selected": "piper-local",
+                "synthesis": "gateway-local",
+                "transport": "audio/wav"
+              },
+              "voice": {
+                "enabled": true,
+                "engines": [
+                  {
+                    "id": "parakeet-local",
+                    "label": "Parakeet (local)"
+                  },
+                  {
+                    "id": "vibevoice-asr-local",
+                    "label": "VibeVoice ASR (local)"
+                  }
+                ],
+                "is_async": true,
+                "model": {
+                  "status": "absent"
+                },
+                "phases": [
+                  "uploading",
+                  "queued",
+                  "preparing",
+                  "transcribing",
+                  "done",
+                  "failed"
+                ],
+                "progress": "sse",
+                "progress_event": "voice.job",
+                "selected": "parakeet-local",
+                "transcription": "gateway-local",
+                "transport": "audio/wav"
+              }
+            },
+            "owner_turn_wait": true,
+            "protocol": {
+              "build": "<engine-build>",
+              "min_client": 23,
+              "min_gateway": 22,
+              "protocol": 23,
+              "version": "<engine-version>"
+            },
+            "session_create_client_extensions": true,
+            "session_runtime_selection": true,
+            "version": 1
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/clients",
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "content-type": "application/json",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "${client_pid}",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "body": {
+          "kind": "python-sdk",
+          "name": "golden-sdk"
+        }
+      },
+      "sent": {
+        "body": {
+          "kind": "python-sdk",
+          "name": "golden-sdk"
+        },
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "content-type": "application/json",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "<pid-1>",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "POST",
+        "path": "/v1/clients"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "error": {
+              "message": "A named SDK client needs the gateway token",
+              "type": "permission-denied"
+            }
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 403
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/capabilities",
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer ${token}",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-id": "gone",
+          "x-vis-client-pid": "${client_pid}",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        }
+      },
+      "sent": {
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer <token>",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-id": "gone",
+          "x-vis-client-pid": "<pid-1>",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "GET",
+        "path": "/v1/capabilities"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "addresses": [
+              "http://<interface-address-1>:<port-1>",
+              "http://<interface-address-2>:<port-1>"
+            ],
+            "attachment_update_event": "turn.attachment_updated",
+            "compatibility": {
+              "behind": null,
+              "client_min_gateway": 22,
+              "client_name": "vis-tui",
+              "client_protocol": 23,
+              "client_version": "0.8.8",
+              "gateway_min_client": 23,
+              "gateway_protocol": 23,
+              "gateway_version": "<engine-version>",
+              "is_compatible": true,
+              "reason": "ok",
+              "upgrade": null
+            },
+            "features": {
+              "attachments": {
+                "audio_media_types": [
+                  "audio/aac",
+                  "audio/aiff",
+                  "audio/amr",
+                  "audio/flac",
+                  "audio/mp4",
+                  "audio/mpeg",
+                  "audio/ogg",
+                  "audio/wav",
+                  "audio/x-caf"
+                ],
+                "enabled": true,
+                "max_audio_bytes": 67108864,
+                "max_file_bytes": 26214400,
+                "max_files": 8,
+                "max_video_bytes": 33554432,
+                "media_types": [
+                  "image/jpeg",
+                  "image/png",
+                  "image/gif",
+                  "image/webp",
+                  "image/bmp",
+                  "image/heic",
+                  "image/heif",
+                  "image/avif",
+                  "application/csv",
+                  "application/gzip",
+                  "application/pdf",
+                  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                  "application/x-csv",
+                  "application/x-gzip",
+                  "application/x-ndjson",
+                  "application/x-zip",
+                  "application/x-zip-compressed",
+                  "application/xhtml+xml",
+                  "application/zip",
+                  "text/comma-separated-values",
+                  "text/csv",
+                  "text/html",
+                  "text/markdown",
+                  "text/tab-separated-values",
+                  "text/tsv",
+                  "text/x-csv",
+                  "text/x-markdown",
+                  "text/x-tsv",
+                  "video/mp4",
+                  "video/quicktime",
+                  "audio/aac",
+                  "audio/aiff",
+                  "audio/amr",
+                  "audio/flac",
+                  "audio/mp4",
+                  "audio/mpeg",
+                  "audio/ogg",
+                  "audio/wav",
+                  "audio/x-caf"
+                ],
+                "transport": "inline-base64",
+                "video_media_types": [
+                  "video/mp4",
+                  "video/quicktime"
+                ]
+              },
+              "chat": {
+                "enabled": true
+              },
+              "push": {
+                "apns": {
+                  "environment": "production",
+                  "is_available": false,
+                  "key_source": "file",
+                  "missing": [
+                    "key",
+                    "key_id",
+                    "team_id",
+                    "topic"
+                  ],
+                  "topic": null
+                },
+                "devices": 0,
+                "environment": "production",
+                "fcm": {
+                  "is_available": false,
+                  "missing": [
+                    "service_account",
+                    "client_email",
+                    "project_id"
+                  ],
+                  "project_id": null,
+                  "source": null
+                },
+                "is_available": true,
+                "missing": [
+                  "key",
+                  "key_id",
+                  "team_id",
+                  "topic"
+                ],
+                "provider": "relay",
+                "relay": {
+                  "is_available": true,
+                  "is_insecure": false,
+                  "source": "default",
+                  "url": "https://vis.relay.blockether.com"
+                },
+                "topic": null,
+                "web_push": {
+                  "application_server_key": "<web-push-public-key-1>",
+                  "is_available": true,
+                  "missing": [],
+                  "source": "generated",
+                  "subject": "mailto:vis@localhost"
+                }
+              },
+              "speech": {
+                "engines": [
+                  {
+                    "id": "piper-local",
+                    "label": "Piper (local)",
+                    "voices": [
+                      {
+                        "id": "kristin",
+                        "is_sample_preparable": true,
+                        "label": "Kristin (en-US)",
+                        "language": "en-US",
+                        "license": "LicenseRef-public-domain",
+                        "model": {
+                          "status": "absent"
+                        },
+                        "source_url": "https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/kristin/medium"
+                      },
+                      {
+                        "id": "cori",
+                        "is_sample_preparable": true,
+                        "label": "Cori (en-GB)",
+                        "language": "en-GB",
+                        "license": "LicenseRef-public-domain",
+                        "model": {
+                          "status": "absent"
+                        },
+                        "source_url": "https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_GB/cori/high"
+                      },
+                      {
+                        "id": "john",
+                        "is_sample_preparable": true,
+                        "label": "John (en-US)",
+                        "language": "en-US",
+                        "license": "LicenseRef-public-domain",
+                        "model": {
+                          "status": "absent"
+                        },
+                        "source_url": "https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/john/medium"
+                      },
+                      {
+                        "id": "ljspeech",
+                        "is_sample_preparable": true,
+                        "label": "LJ (en-US)",
+                        "language": "en-US",
+                        "license": "LicenseRef-public-domain",
+                        "model": {
+                          "status": "absent"
+                        },
+                        "source_url": "https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/ljspeech/high"
+                      },
+                      {
+                        "id": "ryan",
+                        "is_opt_in": true,
+                        "label": "Ryan (en-US, high)",
+                        "language": "en-US",
+                        "license": "CC-BY-NC-SA-4.0",
+                        "model": {
+                          "status": "absent"
+                        },
+                        "notice": "RyanSpeech is CC BY-NC-SA 4.0: non-commercial use only, with attribution, and anything derived from it carries the same licence. Vis never mirrors this voice and never installs it on its own.",
+                        "source_url": "https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/ryan/high"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "pocket-tts-local",
+                    "is_voice_import": true,
+                    "label": "Pocket TTS (local)",
+                    "voices": [
+                      {
+                        "clip_text": "How am I doing? How's it going? How can I help? Need anything? Not right now. Sorry, I can't. Maybe later. I'm afraid not. I couldn't.",
+                        "id": "alba",
+                        "is_sample_preparable": true,
+                        "label": "Alba (English)",
+                        "language": "en"
+                      },
+                      {
+                        "clip_text": "know if it's the first ten seconds or the last ten seconds that you're going to use. It says it's the last ten seconds, and if that's the case and I'd showed up previously, there would just be ten seconds.",
+                        "id": "marius",
+                        "is_sample_preparable": true,
+                        "label": "Marius (English)",
+                        "language": "en"
+                      },
+                      {
+                        "clip_text": "I would like to buy an avocado. One that is green on the outside and green",
+                        "id": "javert",
+                        "is_sample_preparable": true,
+                        "label": "Javert (English)",
+                        "language": "en"
+                      },
+                      {
+                        "clip_text": "If the red of the second bow falls upon the green of the first, the result is to give a bow with an abnormally wide yellow band, since red and green light when mixed form yellow.",
+                        "id": "fantine",
+                        "is_sample_preparable": true,
+                        "label": "Fantine (English)",
+                        "language": "en"
+                      },
+                      {
+                        "clip_text": "If the red of the second bow falls upon the green of the first, the result is to give a bow with an abnormally wide yellow band, since red and green light when mixed form yellow.",
+                        "id": "eponine",
+                        "is_sample_preparable": true,
+                        "label": "Eponine (English)",
+                        "language": "en"
+                      },
+                      {
+                        "clip_text": "If the red of the second bow falls upon the green of the first, the result is to give a bow with an abnormally wide yellow band, since red and green light when mixed form yellow.",
+                        "id": "azelma",
+                        "is_sample_preparable": true,
+                        "label": "Azelma (English)",
+                        "language": "en"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "vibevoice-local",
+                    "label": "VibeVoice (local)",
+                    "voices": [
+                      {
+                        "id": "carter",
+                        "is_sample_preparable": true,
+                        "label": "Carter (English)",
+                        "language": "en"
+                      },
+                      {
+                        "id": "emma",
+                        "is_sample_preparable": true,
+                        "label": "Emma (English)",
+                        "language": "en"
+                      },
+                      {
+                        "id": "davis",
+                        "is_sample_preparable": true,
+                        "label": "Davis (English)",
+                        "language": "en"
+                      },
+                      {
+                        "id": "frank",
+                        "is_sample_preparable": true,
+                        "label": "Frank (English)",
+                        "language": "en"
+                      },
+                      {
+                        "id": "grace",
+                        "is_sample_preparable": true,
+                        "label": "Grace (English)",
+                        "language": "en"
+                      },
+                      {
+                        "id": "mike",
+                        "is_sample_preparable": true,
+                        "label": "Mike (English)",
+                        "language": "en"
+                      },
+                      {
+                        "id": "samuel",
+                        "is_sample_preparable": true,
+                        "label": "Samuel (Indian English)",
+                        "language": "en-IN"
+                      },
+                      {
+                        "id": "de-man",
+                        "is_sample_preparable": true,
+                        "label": "German man",
+                        "language": "de"
+                      },
+                      {
+                        "id": "de-woman",
+                        "is_sample_preparable": true,
+                        "label": "German woman",
+                        "language": "de"
+                      },
+                      {
+                        "id": "sp-man",
+                        "is_sample_preparable": true,
+                        "label": "Spanish man",
+                        "language": "es"
+                      },
+                      {
+                        "id": "sp-woman",
+                        "is_sample_preparable": true,
+                        "label": "Spanish woman",
+                        "language": "es"
+                      },
+                      {
+                        "id": "fr-man",
+                        "is_sample_preparable": true,
+                        "label": "French man",
+                        "language": "fr"
+                      },
+                      {
+                        "id": "fr-woman",
+                        "is_sample_preparable": true,
+                        "label": "French woman",
+                        "language": "fr"
+                      },
+                      {
+                        "id": "it-man",
+                        "is_sample_preparable": true,
+                        "label": "Italian man",
+                        "language": "it"
+                      },
+                      {
+                        "id": "it-woman",
+                        "is_sample_preparable": true,
+                        "label": "Italian woman",
+                        "language": "it"
+                      },
+                      {
+                        "id": "jp-man",
+                        "is_sample_preparable": true,
+                        "label": "Japanese man",
+                        "language": "ja"
+                      },
+                      {
+                        "id": "jp-woman",
+                        "is_sample_preparable": true,
+                        "label": "Japanese woman",
+                        "language": "ja"
+                      },
+                      {
+                        "id": "kr-man",
+                        "is_sample_preparable": true,
+                        "label": "Korean man",
+                        "language": "ko"
+                      },
+                      {
+                        "id": "kr-woman",
+                        "is_sample_preparable": true,
+                        "label": "Korean woman",
+                        "language": "ko"
+                      },
+                      {
+                        "id": "nl-man",
+                        "is_sample_preparable": true,
+                        "label": "Dutch man",
+                        "language": "nl"
+                      },
+                      {
+                        "id": "nl-woman",
+                        "is_sample_preparable": true,
+                        "label": "Dutch woman",
+                        "language": "nl"
+                      },
+                      {
+                        "id": "pl-man",
+                        "is_sample_preparable": true,
+                        "label": "Polish man",
+                        "language": "pl"
+                      },
+                      {
+                        "id": "pl-woman",
+                        "is_sample_preparable": true,
+                        "label": "Polish woman",
+                        "language": "pl"
+                      },
+                      {
+                        "id": "pt-man",
+                        "is_sample_preparable": true,
+                        "label": "Portuguese man",
+                        "language": "pt"
+                      },
+                      {
+                        "id": "pt-woman",
+                        "is_sample_preparable": true,
+                        "label": "Portuguese woman",
+                        "language": "pt"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "qwen3-tts-local",
+                    "is_voice_import": true,
+                    "label": "Qwen3-TTS (local)",
+                    "voices": [
+                      {
+                        "id": "ryan",
+                        "label": "Ryan (lively man, English)",
+                        "language": "en",
+                        "model": {
+                          "status": "absent"
+                        }
+                      },
+                      {
+                        "id": "aiden",
+                        "label": "Aiden (American man)",
+                        "language": "en",
+                        "model": {
+                          "status": "absent"
+                        }
+                      },
+                      {
+                        "id": "serena",
+                        "label": "Serena (warm woman, Chinese)",
+                        "language": "zh",
+                        "model": {
+                          "status": "absent"
+                        }
+                      },
+                      {
+                        "id": "vivian",
+                        "label": "Vivian (bright woman, Chinese)",
+                        "language": "zh",
+                        "model": {
+                          "status": "absent"
+                        }
+                      },
+                      {
+                        "id": "uncle_fu",
+                        "label": "Uncle Fu (deep man, Chinese)",
+                        "language": "zh",
+                        "model": {
+                          "status": "absent"
+                        }
+                      },
+                      {
+                        "id": "dylan",
+                        "label": "Dylan (Beijing man)",
+                        "language": "zh",
+                        "model": {
+                          "status": "absent"
+                        }
+                      },
+                      {
+                        "id": "eric",
+                        "label": "Eric (Sichuan man)",
+                        "language": "zh",
+                        "model": {
+                          "status": "absent"
+                        }
+                      },
+                      {
+                        "id": "ono_anna",
+                        "label": "Ono Anna (Japanese woman)",
+                        "language": "ja",
+                        "model": {
+                          "status": "absent"
+                        }
+                      },
+                      {
+                        "id": "sohee",
+                        "label": "Sohee (Korean woman)",
+                        "language": "ko",
+                        "model": {
+                          "status": "absent"
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "inline_max_chars": 280,
+                "is_async": true,
+                "is_enabled": true,
+                "max_chars": 20000,
+                "model": {
+                  "status": "absent"
+                },
+                "phases": [
+                  "uploading",
+                  "queued",
+                  "preparing",
+                  "synthesizing",
+                  "done",
+                  "failed"
+                ],
+                "progress": "sse",
+                "progress_event": "speech.job",
+                "selected": "piper-local",
+                "synthesis": "gateway-local",
+                "transport": "audio/wav"
+              },
+              "voice": {
+                "enabled": true,
+                "engines": [
+                  {
+                    "id": "parakeet-local",
+                    "label": "Parakeet (local)"
+                  },
+                  {
+                    "id": "vibevoice-asr-local",
+                    "label": "VibeVoice ASR (local)"
+                  }
+                ],
+                "is_async": true,
+                "model": {
+                  "status": "absent"
+                },
+                "phases": [
+                  "uploading",
+                  "queued",
+                  "preparing",
+                  "transcribing",
+                  "done",
+                  "failed"
+                ],
+                "progress": "sse",
+                "progress_event": "voice.job",
+                "selected": "parakeet-local",
+                "transcription": "gateway-local",
+                "transport": "audio/wav"
+              }
+            },
+            "owner_turn_wait": true,
+            "protocol": {
+              "build": "<engine-build>",
+              "min_client": 23,
+              "min_gateway": 22,
+              "protocol": 23,
+              "version": "<engine-version>"
+            },
+            "session_create_client_extensions": true,
+            "session_runtime_selection": true,
+            "version": 1
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ],
+          "x-vis-client-lease-unknown": [
+            "gone"
+          ]
+        },
+        "status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "path": "/v1/clients/${lease}",
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer ${token}",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "${client_pid}",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        }
+      },
+      "sent": {
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer <token>",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "<pid-1>",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "DELETE",
+        "path": "/v1/clients/<uuid-1>"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "released": true,
+            "status": {
+              "client_leases": 0,
+              "client_leases_reaped_total": 0,
+              "client_registrations_total": 1,
+              "client_releases_total": 1,
+              "client_replacements_total": 0,
+              "clients": 0,
+              "db": "<database-path>",
+              "host": "127.0.0.1",
+              "id": "<gateway-id-1>",
+              "managed": false,
+              "pid": "<pid-2>",
+              "port": "<port-1>",
+              "protocol": {
+                "build": "<engine-build>",
+                "min_client": 23,
+                "min_gateway": 22,
+                "protocol": 23,
+                "version": "<engine-version>"
+              },
+              "require_token": false,
+              "running_turns": 0,
+              "speech_models": {
+                "bytes": 0,
+                "idle_unload_seconds": 300,
+                "limit_bytes": 4294967296,
+                "models": []
+              },
+              "sse_clients": 0,
+              "status": "running"
+            }
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "path": "/v1/clients/${lease}",
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer ${token}",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "${client_pid}",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        }
+      },
+      "sent": {
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer <token>",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "<pid-1>",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "DELETE",
+        "path": "/v1/clients/<uuid-1>"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "released": true,
+            "status": {
+              "client_leases": 0,
+              "client_leases_reaped_total": 0,
+              "client_registrations_total": 1,
+              "client_releases_total": 1,
+              "client_replacements_total": 0,
+              "clients": 0,
+              "db": "<database-path>",
+              "host": "127.0.0.1",
+              "id": "<gateway-id-1>",
+              "managed": false,
+              "pid": "<pid-2>",
+              "port": "<port-1>",
+              "protocol": {
+                "build": "<engine-build>",
+                "min_client": 23,
+                "min_gateway": 22,
+                "protocol": 23,
+                "version": "<engine-version>"
+              },
+              "require_token": false,
+              "running_turns": 0,
+              "speech_models": {
+                "bytes": 0,
+                "idle_unload_seconds": 300,
+                "limit_bytes": 4294967296,
+                "models": []
+              },
+              "sse_clients": 0,
+              "status": "running"
+            }
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 200
+      }
+    }
+  ]
+}

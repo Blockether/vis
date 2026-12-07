@@ -1,0 +1,37 @@
+[package]
+name = "vis-tools"
+description = "Host tools for the Vis guest surface"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64 = "0.22"
+regex-automata = { version = "0.4", default-features = false, features = ["std", "meta", "unicode"] }
+regex-syntax = { version = "0.8", default-features = false }
+serde_json = { version = "1", features = ["arbitrary_precision"] }
+vis-core = { path = "../../core/vis-core" }
+vis-guest = { path = "../../guest/vis-guest" }
+
+[features]
+native = ["dep:ignore", "dep:rustix", "dep:uds_windows", "dep:windows-sys"]
+
+[target.'cfg(any(unix, windows))'.dependencies]
+ignore = { version = "0.4", optional = true }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["event", "fs", "process", "termios"], optional = true }
+
+[target.'cfg(windows)'.dependencies]
+uds_windows = { version = "1.2", optional = true }
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_IO"], optional = true }
+
+[dev-dependencies]
+vis-testkit = { path = "../../test/vis-testkit" }
+
+[package.metadata.vis]
+wasm = true
+
+[lints]
+workspace = true

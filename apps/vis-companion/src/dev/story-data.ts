@@ -24,16 +24,16 @@ import type { Automation, AutomationRun } from '../lib/automations';
 import type { AutomationsClient } from '../screens/AutomationsScreen';
 import { activityProjectionFromWire, type ActivityProjection } from '../lib/activity';
 import { answerExcerpt, outlineEntry, type OutlineEntry } from '../lib/transcript-outline';
-import activityWire from '../../../../packages/vis-contract/resources/vis-contract/fixtures/activity.json';
-import activityResults from '../../../../packages/vis-contract/resources/vis-contract/fixtures/activity-results.json';
-import activityTables from '../../../../packages/vis-contract/resources/vis-contract/fixtures/activity-tables.json';
+import activityWire from '../../../../contract/fixtures/activity.json';
+import activityResults from '../../../../contract/fixtures/activity-results.json';
+import activityTables from '../../../../contract/fixtures/activity-tables.json';
 import type { SessionArtifact } from '../lib/artifacts';
 import type { PendingAttachment } from '../lib/attachments';
 import { GatewayClient, type SessionMatch } from '../lib/gateway';
 import type { SessionSubscriptionHub } from '../lib/subscriptions';
 import { liveViewFromWire, type LiveView } from '../lib/live-view';
 import liveViewWire from '../lib/live-view.fixture.json';
-import livePrimitivesWire from '../../../../packages/vis-contract/resources/vis-contract/fixtures/live-primitives.json';
+import livePrimitivesWire from '../../../../contract/fixtures/live-primitives.json';
 import { createComposerPaste, type ComposerPaste } from '../lib/paste';
 import type {
   ContentBlock,
@@ -224,7 +224,7 @@ export const ACTIVITY_CHRONOLOGY = projection({
         { type: 'file', id: 'src/components/ActivityPanel.tsx' },
         { type: 'file', id: 'src/components/ChatContent.tsx' },
         { type: 'file', id: 'src/index.css' },
-        { type: 'file', id: 'src/com/blockether/vis/internal/channel/render.clj' },
+        { type: 'file', id: 'crates/core/vis-core/src/render.rs' },
         { type: 'file', id: 'src/lib/activity.ts' },
         { type: 'file', id: 'src/components/ui.tsx' },
       ],
@@ -786,7 +786,7 @@ export const STORY_HEALTH_USAGE: SessionUsage = {
 
 /**
  * THE ENGINE'S OWN VIEW. `live-view.fixture.json` is the projection
- * `gateway/human_input_test.clj` pins, so the panel here paints what a real run
+ * that the gateway tests pin, so the panel here paints what a real run
  * pushes — and a wire change breaks this story before it reaches a screen.
  */
 export const STORY_LIVE_VIEW: LiveView = (() => {
@@ -1455,17 +1455,17 @@ export const STORY_QUEUE_CLIENT = {
 /** One bounded window of a workspace file, standing where a pressed path pointed. */
 export const STORY_FILE_WINDOW: FileWindow = {
   kind: 'text',
-  path: 'src/com/blockether/vis/internal/gateway/server.clj',
+  path: 'crates/core/vis-core/src/routes/files.rs',
   line: 4902,
   first_line: 4897,
   lines: [
-    '(defn- read-file-handler',
-    '  "One bounded window of a workspace text file, around the line a press named."',
-    '  [request]',
-    '  (let [line (some-> request :query-params (get "line") parse-long)]',
-    '    (if-let [file (workspace-file request)]',
-    '      (json-response (file-window file line))',
-    '      (problem :not-a-file))))',
+    '/// One bounded window of a workspace text file, around the line a press named.',
+    'async fn read_file(request: Request) -> Response {',
+    '    let line = request.query("line").and_then(|value| value.parse().ok());',
+    '    match workspace_file(&request) {',
+    '        Some(file) => json_response(file_window(&file, line)),',
+    '        None => problem(Problem::NotAFile),',
+    '    }',
   ],
   is_truncated: false,
   size_bytes: 214118,
@@ -1816,16 +1816,9 @@ export const STORY_COMPOSER_CLIENT = new Proxy(composerStoryAnswers, {
   },
 }) as unknown as GatewayClient;
 export const STORY_COMPOSER_SUBSCRIPTIONS = {
-  subscribeSession: (sid: string, listener: (event: { type: string; session_id: string; reset: boolean; turn: null }) => void) => {
-    listener({ type: 'session.attached', session_id: sid, reset: true, turn: null });
-    return composerStoryNoop;
-  },
-  subscribeOpenSession: (sid: string, listener: (event: { type: string; session_id: string; reset: boolean; turn: null }) => void) => {
-    listener({ type: 'session.attached', session_id: sid, reset: true, turn: null });
-    return composerStoryNoop;
-  },
-  refreshSession: composerStoryNoop,
-  recovery: () => undefined,
+  hasEndedTurn: () => false,
+  resync: composerStoryNoop,
+  subscribeSession: () => composerStoryNoop,
   tasks: () => undefined,
   subscribeConnection: () => composerStoryNoop,
 } as unknown as SessionSubscriptionHub;

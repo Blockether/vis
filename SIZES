@@ -1,0 +1,3 @@
+# Size budgets in bytes; bin/check fails above them. A higher number needs a row in docs/SIZE.md.
+# vis-micro has no size budget: bin/check and bin/release only report its size.
+web_full_boot_gzip 413956

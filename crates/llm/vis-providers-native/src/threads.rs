@@ -1,0 +1,92 @@
+//! Short-lived Messages cursors. This is separate from credentials and replay rows.
+use crate::credentials::{random_tag, write_at};
+use serde_json::Value;
+use std::{
+    cell::Cell,
+    fs::{self, File},
+    io::Read,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+use vis_model::ThreadStore;
+
+const MAX_BYTES: u64 = 4096;
+const PRUNE: Duration = Duration::from_secs(300);
+
+pub(crate) struct ThreadFiles {
+    directory: PathBuf,
+    last_prune: Cell<Option<Instant>>,
+}
+
+impl ThreadFiles {
+    pub(crate) fn new(home: &Path) -> Self {
+        Self {
+            directory: home.join("provider-threads"),
+            last_prune: Cell::new(None),
+        }
+    }
+
+    fn path(&self, session: &str) -> Option<PathBuf> {
+        self.accepts(session).then(|| self.directory.join(session))
+    }
+
+    fn prune(&self) {
+        if self
+            .last_prune
+            .get()
+            .is_some_and(|time| time.elapsed() < PRUNE)
+        {
+            return;
+        }
+        self.last_prune.set(Some(Instant::now()));
+        if let Ok(files) = fs::read_dir(&self.directory) {
+            for file in files.flatten() {
+                let stale = file.metadata().is_ok_and(|meta| {
+                    meta.is_file()
+                        && meta
+                            .modified()
+                            .is_ok_and(|t| t.elapsed().is_ok_and(|age| age >= PRUNE))
+                });
+                if stale {
+                    let _ = fs::remove_file(file.path());
+                }
+            }
+        }
+    }
+}
+
+impl ThreadStore for ThreadFiles {
+    fn accepts(&self, session: &str) -> bool {
+        // A cursor key must be a session UUID, not a path or a route name.
+        vis_codec::id::is_uuid(session)
+    }
+
+    fn take(&self, session: &str) -> Option<Value> {
+        let file = self.path(session)?;
+        if !file.symlink_metadata().ok()?.is_file() {
+            return None;
+        }
+        // An atomic rename lets at most one gateway use a cursor for a request.
+        let consumed = self
+            .directory
+            .join(format!(".taken-{}", random_tag().ok()?));
+        fs::rename(file, &consumed).ok()?;
+        let mut bytes = Vec::new();
+        let read =
+            File::open(&consumed).and_then(|file| file.take(MAX_BYTES + 1).read_to_end(&mut bytes));
+        let _ = fs::remove_file(consumed);
+        (read.ok()? as u64 <= MAX_BYTES)
+            .then(|| serde_json::from_slice(&bytes).ok())
+            .flatten()
+    }
+
+    fn put(&self, session: &str, cursor: Value) {
+        if let Some(path) = self.path(session) {
+            let bytes = cursor.to_string();
+            if bytes.len() as u64 <= MAX_BYTES {
+                self.prune();
+                let _ = write_at(&path, bytes.as_bytes());
+            }
+        }
+    }
+}

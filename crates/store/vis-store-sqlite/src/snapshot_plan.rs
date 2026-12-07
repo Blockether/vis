@@ -1,0 +1,242 @@
+//! Validate snapshot rows and assign fresh local identifiers before restore.
+use std::collections::BTreeMap;
+use vis_codec::storage::StoredValue as S;
+
+pub(crate) struct Invalid(pub(crate) &'static str);
+pub(crate) const INVALID: Invalid = Invalid("The session snapshot tree is damaged");
+const INCOMPLETE: Invalid = Invalid("An attachment payload is not readable");
+pub(crate) type Fields = BTreeMap<String, S>;
+
+pub(crate) fn fields(value: &S) -> Result<Fields, Invalid> {
+    let S::Map(pairs) = value else {
+        return Err(INVALID);
+    };
+    pairs
+        .iter()
+        .map(|(key, value)| match key {
+            S::Keyword(None, key) | S::String(key) => Ok((key.clone(), value.clone())),
+            _ => Err(INVALID),
+        })
+        .collect()
+}
+
+pub(crate) fn value<'a>(row: &'a Fields, key: &str) -> &'a S {
+    row.get(key).unwrap_or(&S::Null)
+}
+
+pub(crate) fn text<'a>(row: &'a Fields, key: &str) -> Option<&'a str> {
+    match value(row, key) {
+        S::String(s) => Some(s),
+        _ => None,
+    }
+}
+
+pub(crate) fn vector(value: &S) -> Result<&[S], Invalid> {
+    match value {
+        S::Vector(rows) => Ok(rows),
+        _ => Err(INVALID),
+    }
+}
+
+pub(crate) fn set(row: &mut Fields, changes: &[(&str, S)]) {
+    row.extend(changes.iter().map(|(k, v)| (k.to_string(), v.clone())));
+}
+
+pub(crate) fn s(text: &str) -> S {
+    S::String(text.into())
+}
+
+fn settled(row: &mut Fields) {
+    if text(row, "status") == Some("running") {
+        row.insert("status".into(), s("interrupted"));
+    }
+}
+
+fn restore_turn<E: From<Invalid>>(
+    id: &mut impl FnMut() -> Result<String, E>,
+    emit: &mut impl FnMut(&'static str, Fields) -> Result<(), E>,
+    session_state: &str,
+    position: usize,
+    turn: &S,
+    blobs: &Fields,
+) -> Result<(), E> {
+    let turn = fields(turn)?;
+    let mut soul = fields(value(&turn, "soul"))?;
+    if text(&soul, "request_kind") == Some("council") {
+        return Err(Invalid("Council history is not supported in snapshot import.").into());
+    }
+    let turn_id = id()?;
+    set(
+        &mut soul,
+        &[
+            ("id", s(&turn_id)),
+            ("session_state_id", s(session_state)),
+            ("position", S::Integer(position as i64)),
+            ("council_entry_id", S::Null),
+        ],
+    );
+    emit("session_turn_soul", soul)?;
+    let mut iteration_ids = BTreeMap::new();
+    if !matches!(value(&turn, "state"), S::Null) {
+        let mut state = fields(value(&turn, "state"))?;
+        let state_id = id()?;
+        settled(&mut state);
+        set(
+            &mut state,
+            &[
+                ("id", s(&state_id)),
+                ("session_turn_soul_id", s(&turn_id)),
+                ("version", S::Integer(0)),
+                ("forked_from_session_turn_state_id", S::Null),
+            ],
+        );
+        emit("session_turn_state", state)?;
+        for (index, row) in vector(value(&turn, "iterations"))?.iter().enumerate() {
+            let mut row = fields(row)?;
+            let original = text(&row, "id").ok_or(INVALID)?.to_string();
+            let new = id()?;
+            if iteration_ids.insert(original, new.clone()).is_some() {
+                return Err(INVALID.into());
+            }
+            settled(&mut row);
+            set(
+                &mut row,
+                &[
+                    ("id", s(&new)),
+                    ("session_turn_state_id", s(&state_id)),
+                    ("position", S::Integer(index as i64 + 1)),
+                ],
+            );
+            emit("session_turn_iteration", row)?;
+        }
+    }
+    for old in vector(value(&turn, "attachments"))? {
+        let mut row = fields(old)?;
+        let data = match text(&row, "bytes_sha256").and_then(|sha| blobs.get(sha)) {
+            Some(S::Bytes(data)) => data.clone(),
+            _ => return Err(INCOMPLETE.into()),
+        };
+        let iteration = text(&row, "session_turn_iteration_id")
+            .map(|id| iteration_ids.get(id).map(|id| s(id)).ok_or(INVALID))
+            .transpose()?
+            .unwrap_or(S::Null);
+        set(
+            &mut row,
+            &[
+                ("id", s(&id()?)),
+                ("session_turn_soul_id", s(&turn_id)),
+                ("session_turn_iteration_id", iteration),
+                ("storage_uri", S::Null),
+                ("storage_codec", s("raw")),
+                ("size_bytes", S::Integer(data.len() as i64)),
+                ("bytes", S::Bytes(data)),
+                ("compaction_pending", S::Integer(0)),
+            ],
+        );
+        emit("session_attachment", row)?;
+    }
+    Ok(())
+}
+
+pub(crate) struct Plan {
+    entry: Fields,
+    soul: Fields,
+    state: Fields,
+    blobs: Fields,
+    pub(crate) original: String,
+}
+
+impl Plan {
+    pub(crate) fn read(tree: &S) -> Result<Self, Invalid> {
+        let tree = fields(tree)?;
+        let sessions = vector(value(&tree, "sessions"))?;
+        if sessions.is_empty() {
+            return Err(Invalid("The session snapshot has no sessions"));
+        }
+        let [session] = sessions else {
+            return Err(Invalid(
+                "Managed session trees are not supported in snapshot import.",
+            ));
+        };
+        let entry = fields(session)?;
+        if !matches!(value(&entry, "parent-id"), S::Null) {
+            return Err(INVALID);
+        }
+        let soul = fields(value(&entry, "soul"))?;
+        let state = fields(value(&entry, "state"))?;
+        let original = text(&soul, "id")
+            .filter(|id| text(&tree, "root-id") == Some(*id))
+            .ok_or(INVALID)?;
+        let blobs = fields(value(&tree, "blobs"))?;
+        for (sha, data) in &blobs {
+            if !matches!(data,S::Bytes(data) if vis_codec::etag::sha256_hex(data) == *sha) {
+                return Err(INVALID);
+            }
+        }
+        if let Ok(histories) = fields(value(&entry, "histories"))
+            && !histories.is_empty()
+        {
+            return Err(Invalid(
+                "Activity history is not supported in snapshot import.",
+            ));
+        }
+        if let Ok(council) = fields(value(&tree, "council"))
+            && !vector(value(&council, "entries"))?.is_empty()
+        {
+            return Err(Invalid(
+                "Council history is not supported in snapshot import.",
+            ));
+        }
+        Ok(Self {
+            original: original.into(),
+            entry,
+            soul,
+            state,
+            blobs,
+        })
+    }
+
+    pub(crate) fn soul(&self) -> Fields {
+        project(
+            &self.soul,
+            &[
+                "channel",
+                "runtime_id",
+                "llm_pref_model",
+                "llm_pref_provider",
+                "goal",
+                "created_at",
+                "origin",
+            ],
+        )
+    }
+
+    pub(crate) fn atif_model_name(&self) -> Option<&str> {
+        text(&self.entry, "atif-model-name")
+    }
+
+    pub(crate) fn state(&self) -> Fields {
+        project(
+            &self.state,
+            &["title", "llm_root_model", "llm_root_provider", "created_at"],
+        )
+    }
+
+    pub(crate) fn turns<E: From<Invalid>>(
+        &self,
+        state: &str,
+        mut id: impl FnMut() -> Result<String, E>,
+        mut emit: impl FnMut(&'static str, Fields) -> Result<(), E>,
+    ) -> Result<(), E> {
+        for (index, turn) in vector(value(&self.entry, "turns"))?.iter().enumerate() {
+            restore_turn(&mut id, &mut emit, state, index + 1, turn, &self.blobs)?;
+        }
+        Ok(())
+    }
+}
+
+fn project(fields: &Fields, keys: &[&str]) -> Fields {
+    keys.iter()
+        .filter_map(|&key| Some((key.into(), fields.get(key)?.clone())))
+        .collect()
+}

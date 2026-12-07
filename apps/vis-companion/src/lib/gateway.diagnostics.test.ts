@@ -97,7 +97,7 @@ describe('gateway request diagnostics', () => {
     });
   });
 
-  it('identifies the attach stream and records its cancellation', async () => {
+  it('identifies every session on an SSE attempt and records its cancellation', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(
@@ -112,17 +112,24 @@ describe('gateway request diagnostics', () => {
           }),
       ),
     );
-    const stop = new GatewayClient(conn).streamAttach(() => undefined);
+    const stop = new GatewayClient(conn).streamSessionEvents(
+      new Map([
+        ['session-one', -1],
+        ['session-two', 12],
+      ]),
+      () => undefined,
+    );
 
     await vi.waitFor(() =>
       expect(startGatewayRequestDiagnostic).toHaveBeenCalledWith({
         gateway: 'https://gateway.example.com',
         method: 'GET',
-        path: '/v1/attach',
+        path: '/v1/events',
         transport: 'sse',
         stream: 'sessions',
         attempt: 1,
         reason: 'subscribe',
+        session_ids: ['session-one', 'session-two'],
       }),
     );
     stop();

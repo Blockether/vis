@@ -6,7 +6,7 @@
  *
  *   vis-ios    read by scripts/ios-release.mjs  — App Store Connect API key,
  *              team id, optional Apple-ID fallback. Used to archive and upload.
- *   vis-apns   read by the GATEWAY (gateway/push.clj) — the APNs auth key that
+ *   vis-apns   read by the GATEWAY push service — the APNs auth key that
  *              signs every notification.
  *
  * Nothing is ever written to a file in this repo, nothing lands in shell

@@ -1,0 +1,207 @@
+//! Durable launch data and settled model input for native turn recovery.
+
+use super::*;
+use crate::discovery::pid_alive;
+use vis_codec::storage::StoredValue as S;
+use vis_engine::{
+    driver::Run,
+    queue::{Submission, Turn},
+    transcript::Step,
+};
+use vis_providers::canonical::Route;
+
+const OWNER: &str = "com.blockether.vis.internal.gateway.restart";
+const ITERATION: &str = "rust-model-step";
+
+pub(crate) struct Checkpoint {
+    pub turn: Turn,
+    input: Submission,
+    pub route: Option<Route>,
+    clean: bool,
+    resumes: u64,
+    crashes: u64,
+}
+
+impl Checkpoint {
+    pub(crate) fn initial(turn: &Turn, route: Option<Route>) -> Self {
+        Self {
+            turn: turn.clone(),
+            input: turn.input.clone(),
+            route,
+            clean: false,
+            resumes: 0,
+            crashes: 0,
+        }
+    }
+
+    fn encode(&self) -> db::Result<S> {
+        Ok(S::String(
+            json!({"format":1,"turn":self.turn,"input":self.input,
+            "route":self.route,"clean":self.clean,"resumes":self.resumes,"crashes":self.crashes})
+            .to_string(),
+        ))
+    }
+
+    pub(super) fn pending(&self) -> db::Result<db::PendingTurnInput> {
+        Ok(db::PendingTurnInput {
+            turn_id: self.turn.turn_id.clone(),
+            payload: self.encode()?,
+        })
+    }
+
+    fn read(row: &db::PendingTurn) -> Option<Self> {
+        let S::String(encoding) = &row.payload else {
+            return None;
+        };
+        let mut body: Value = serde_json::from_str(encoding).ok()?;
+        if body["format"] != 1 {
+            return None;
+        }
+        let mut turn: Turn = serde_json::from_value(body["turn"].take()).ok()?;
+        if turn.turn_id != row.turn_id || turn.session_id != row.session_id {
+            return None;
+        }
+        turn.input = serde_json::from_value(body["input"].take()).ok()?;
+        Some(Self {
+            input: turn.input.clone(),
+            turn,
+            route: serde_json::from_value(body["route"].take()).ok()?,
+            clean: body["clean"].as_bool()?,
+            resumes: body["resumes"].as_u64()?,
+            crashes: body["crashes"].as_u64()?,
+        })
+    }
+}
+
+pub(crate) struct Recovered {
+    pub checkpoint: Checkpoint,
+    pub state_id: String,
+    pub steps: Vec<Step>,
+}
+
+pub(super) fn replay_step(run: &Run, step: &Step) -> db::Result<db::NewAggregate> {
+    Ok(db::NewAggregate {
+        extension_id: OWNER.into(),
+        aggregate_key: S::String(step.position.to_string()),
+        kind: S::String(ITERATION.into()),
+        index_data: None,
+        content: Some(S::String(serde_json::to_string(step)?)),
+        scope: db::AggregateScope {
+            session_soul_id: Some(run.session_id.clone()),
+            session_turn_state_id: Some(run.run_id.clone()),
+            ..Default::default()
+        },
+    })
+}
+
+fn replay_filter(sid: &str, state: &str) -> db::AggregateFilter {
+    db::AggregateFilter {
+        extension_id: Some(OWNER.into()),
+        kind: Some(S::String(ITERATION.into())),
+        scope: db::AggregateScope {
+            session_soul_id: Some(sid.into()),
+            session_turn_state_id: Some(state.into()),
+            ..Default::default()
+        },
+        limit: Some(-1),
+        ..Default::default()
+    }
+}
+
+pub(super) fn forget(db: &db::SqliteStore, sid: &str, id: &str, state: &str) -> db::Result<()> {
+    db.delete_pending_turn(id)?;
+    db.extension_aggregate_delete(&replay_filter(sid, state))?;
+    Ok(())
+}
+
+pub(super) fn park(db: &db::SqliteStore, run: &Run, clean: bool) -> db::Result<bool> {
+    let Some(row) = db.parked_run(&run.turn_id)? else {
+        return Ok(false);
+    };
+    if row.owner.owner_pid != Some(i64::from(std::process::id()))
+        || row.session_id != run.session_id
+    {
+        return Ok(false);
+    }
+    let Some(mut checkpoint) = Checkpoint::read(&row) else {
+        return Ok(false);
+    };
+    checkpoint.clean = clean;
+    checkpoint.crashes = 0;
+    db.swap_parked_run(&row, &run.run_id, row.owner, &checkpoint.encode()?)
+}
+
+impl NativeStore {
+    pub(crate) fn pending_turns(&self) -> StoreFuture<'_, db::PendingTurns> {
+        self.call(|w| w.db.list_pending_turns())
+    }
+
+    pub(crate) fn resume_turn(
+        &self,
+        row: db::PendingTurn,
+        owner: db::PendingOwner,
+        cutoff: Option<u64>,
+    ) -> StoreFuture<'_, Option<Recovered>> {
+        self.call(move |w| {
+            if row.owner.owner_pid.is_some_and(pid_alive) {
+                return Ok(None);
+            };
+            let Some(mut checkpoint) = Checkpoint::read(&row) else {
+                return Ok(None);
+            };
+            let tid = &row.turn_id;
+            let sid = &row.session_id;
+            let mut versions = w.db.turn_states(tid)?.into_iter();
+            let initial = versions.next();
+            let stored = w.db.session_turn(sid, tid)?;
+            let Some((initial, stored)) = initial.zip(stored) else {
+                w.db.delete_pending_turn(tid)?;
+                return Ok(None);
+            };
+            if versions.next().is_some() || stored.meta.status != db::TurnStatus::Running {
+                forget(&w.db, sid, tid, &initial.state_id)?;
+                return Ok(None);
+            }
+            let newer =
+                w.db.session_turns_meta(sid)?
+                    .iter()
+                    .any(|turn| turn.position > stored.meta.position);
+            let expired = cutoff
+                .zip(checkpoint.turn.started_at)
+                .is_some_and(|(cutoff, start)| start <= cutoff);
+            if newer || expired || checkpoint.crashes >= 3 {
+                forget(&w.db, sid, tid, &initial.state_id)?;
+                w.db.interrupt_abandoned_run(sid, tid, &initial.state_id)?;
+                return Ok(None);
+            }
+            let mut steps = Vec::new();
+            for item in
+                w.db.extension_aggregate_list(&replay_filter(sid, &initial.state_id))?
+            {
+                let Some(S::String(body)) = item.content else {
+                    return Err(db::Error::Invalid("Missing model replay data."));
+                };
+                steps.push(serde_json::from_str::<Step>(&body)?);
+            }
+            steps.sort_unstable_by_key(|step| step.position);
+            if steps.len() as i64 != initial.iteration_count {
+                return Err(db::Error::Invalid("Incomplete model replay data."));
+            }
+            checkpoint.turn.position = u64::try_from(stored.meta.position).ok();
+            checkpoint.clean = false;
+            checkpoint.resumes = checkpoint.resumes.saturating_add(1);
+            checkpoint.crashes = checkpoint.crashes.saturating_add(1);
+            if !w
+                .db
+                .swap_parked_run(&row, &initial.state_id, owner, &checkpoint.encode()?)?
+            {
+                return Ok(None);
+            }
+            Ok(Some(Recovered {
+                checkpoint,
+                steps,
+                state_id: initial.state_id,
+            }))
+        })
+    }
+}

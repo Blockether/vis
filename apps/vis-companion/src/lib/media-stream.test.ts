@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import gatewayAnswers from '../../../../packages/vis-contract/resources/vis-contract/fixtures/gateway-answers.json';
+import gatewayAnswers from '../../../../contract/fixtures/gateway-answers.json';
 import { mediaStreamSrc } from './media-stream';
 
 const STREAM = 'http://10.0.2.2:7890/v1/sessions/s-1/fs/file/content?path=%2Ftmp%2Fa%20b.mp3&ticket=t-1';

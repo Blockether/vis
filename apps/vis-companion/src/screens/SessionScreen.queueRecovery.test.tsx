@@ -2,11 +2,10 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { attached } from '../lib/attach-test-fixture';
 import { renderSessionScreen, sessionFixture, subscriptionHub } from './session-screen-harness';
 import type { QueuedTurn, Session, SseEvent } from '../lib/types';
 import { clearDraftMessage, draftMessageKey } from '../lib/draft-messages';
-import gatewaySchema from '../../../../packages/vis-contract/resources/vis-contract/schema/gateway.json';
+import gatewaySchema from '../../../../contract/schema/gateway.json';
 
 afterEach(() => {
   cleanup();
@@ -37,9 +36,8 @@ const waiting = {
 const paused = { reason: 'turn_failed', held: 1 };
 
 describe('a queued turn after a failed request', () => {
-  it('reads queue rows and pause with one inclusive request on a cold attach', async () => {
+  it('refreshes the queued snapshot with one inclusive session reconciliation request', async () => {
     vi.useFakeTimers();
-    const events = subscriptionHub();
     let cachedRows: typeof waiting[] = [];
     let cachedPause: typeof paused | null = null;
     let reads = 0;
@@ -60,14 +58,11 @@ describe('a queued turn after a failed request', () => {
           cachedQueuePaused: () => cachedPause,
           queuedTurns,
         },
-        subscriptions: events,
       });
     });
     expect(screen.queryByText('Queue paused')).toBeNull();
 
-    await advance(5_000);
-    expect(readSession).toHaveBeenCalledTimes(1);
-    await act(async () => events.emit(attached('s1')));
+    await advance(5000);
     expect(readSession).toHaveBeenCalledTimes(2);
     expect(readSession).toHaveBeenLastCalledWith('s1', expect.any(AbortSignal), true);
     expect(queuedTurns).not.toHaveBeenCalled();
@@ -76,11 +71,11 @@ describe('a queued turn after a failed request', () => {
   });
 
   it.each([
-    ['first', 'queue.resumed'],
-    ['first', 'queue.paused'],
-    ['second', 'queue.resumed'],
-    ['second', 'queue.paused'],
-  ] as const)('keeps the %s cold read from undoing %s', async (source, type) => {
+    ['session', 'queue.resumed'],
+    ['session', 'queue.paused'],
+    ['backlog', 'queue.resumed'],
+    ['backlog', 'queue.paused'],
+  ] as const)('keeps an older %s read from undoing %s', async (source, type) => {
     vi.useFakeTimers();
     const events = subscriptionHub();
     const staleRead = deferred<void>();
@@ -89,7 +84,7 @@ describe('a queued turn after a failed request', () => {
     let reads = 0;
     const readSession = vi.fn(async () => {
       reads += 1;
-      if ((source === 'first' && reads === 1) || (source === 'second' && reads === 2)) {
+      if ((source === 'session' && reads === 1) || (source === 'backlog' && reads === 2)) {
         await staleRead.promise;
       }
       return sessionFixture();
@@ -109,8 +104,8 @@ describe('a queued turn after a failed request', () => {
       });
     });
     expect(readSession).toHaveBeenCalled();
-    if (source === 'second') {
-      await act(async () => events.emit(attached('s1')));
+    if (source === 'backlog') {
+      await advance(5000);
       expect(readSession).toHaveBeenCalledTimes(2);
       expect(queuedTurns).not.toHaveBeenCalled();
     }
@@ -138,8 +133,8 @@ describe('a queued turn after a failed request', () => {
     expect(screen.queryByText('Queue paused') !== null).toBe(!resumes);
     expect(screen.getByText('Next request')).toBeInTheDocument();
 
-    // A reset takes the canonical pause after the gateway loses the gap.
-    await act(async () => events.emit(attached('s1')));
+    // A later inclusive read still repairs a pause/resume whose live frame was missed.
+    await advance(5000);
     expect(screen.queryByText('Queue paused') !== null).toBe(resumes);
   });
 
@@ -147,11 +142,11 @@ describe('a queued turn after a failed request', () => {
   // live delta, so a queue read that started before a mark or unmark put the old
   // delivery mode back when it resolved.
   it.each([
-    ['first', 'next_iteration'],
-    ['first', 'turn_end'],
-    ['second', 'next_iteration'],
-    ['second', 'turn_end'],
-  ] as const)('the %s cold read keeps the newer %s delivery mode', async (source, deliver) => {
+    ['session', 'next_iteration'],
+    ['session', 'turn_end'],
+    ['backlog', 'next_iteration'],
+    ['backlog', 'turn_end'],
+  ] as const)('an older %s read keeps the newer %s delivery mode', async (source, deliver) => {
     vi.useFakeTimers();
     const events = subscriptionHub();
     const staleRead = deferred<void>();
@@ -160,7 +155,7 @@ describe('a queued turn after a failed request', () => {
     let reads = 0;
     const readSession = vi.fn(async () => {
       reads += 1;
-      if ((source === 'first' && reads === 1) || (source === 'second' && reads === 2)) {
+      if ((source === 'session' && reads === 1) || (source === 'backlog' && reads === 2)) {
         await staleRead.promise;
       }
       return sessionFixture();
@@ -175,10 +170,12 @@ describe('a queued turn after a failed request', () => {
         subscriptions: events,
       });
     });
-    if (source === 'second') {
-      await act(async () => events.emit(attached('s1')));
+    if (source === 'backlog') {
+      await advance(5000);
       expect(readSession).toHaveBeenCalledTimes(2);
     }
+    expect(screen.queryByText('next iter') !== null).toBe(!marks);
+
     act(() =>
       events.emit({
         type: 'turn.queued.updated',
@@ -221,11 +218,13 @@ describe('a queued turn after a failed request', () => {
   });
 });
 
-// A resumed attach reports a queued turn that a step took while the stream was down.
+// `turn.queued.sent` is a live-only frame: the gateway does not store it, so a stream
+// that was down when the step took the row never replays it. The queue read repairs
+// the mirror, and a read older than the frame must not bring the row back.
 describe('a queued turn sent into the running turn', () => {
   const marked: QueuedTurn = { ...waiting, deliver: 'next_iteration' };
 
-  it('drops a row sent while the stream was down on a resumed attach', async () => {
+  it('drops a row sent while the stream was down at the next queue read', async () => {
     vi.useFakeTimers();
     const events = subscriptionHub();
     let rows: QueuedTurn[] = [marked];
@@ -242,10 +241,7 @@ describe('a queued turn sent into the running turn', () => {
     expect(screen.getByText('Next request')).toBeInTheDocument();
 
     rows = [];
-    act(() => events.emit(attached('s1', { reset: false, seq: 1, missed: [{
-      type: 'turn.queued.sent', turn_id: 'waiting', into_turn_id: 'running', iteration: 2, seq: 1,
-    }] })));
-    await advance(150);
+    await advance(5000);
     expect(screen.queryByText('Next request')).toBeNull();
   });
 
@@ -269,7 +265,7 @@ describe('a queued turn sent into the running turn', () => {
         subscriptions: events,
       });
     });
-    await act(async () => events.emit(attached('s1')));
+    await advance(5000);
     expect(readSession).toHaveBeenCalledTimes(2);
 
     act(() =>
@@ -328,13 +324,13 @@ describe('a queued turn that started while the app was away', () => {
     expect(forgetQueuedTurn).toHaveBeenCalledWith('s1', 'waiting');
   });
 
-  it('drops the row when a resumed attach reports the start of that turn', async () => {
+  it('drops the row when the stream replays the start of that turn', async () => {
     vi.useFakeTimers();
     const events = subscriptionHub();
     await act(async () => {
       renderSessionScreen({
         client: {
-          session: async () => sessionFixture(),
+          session: failedRead,
           cachedQueuedTurns: () => [waiting],
           cachedQueuePaused: () => null,
         },
@@ -344,10 +340,13 @@ describe('a queued turn that started while the app was away', () => {
     expect(screen.getByRole('region', { name: 'Queued messages' })).toBeInTheDocument();
 
     act(() =>
-      events.emit(attached('s1', { reset: false, seq: 1, missed: [{
-        type: 'turn.started', seq: 1, turn_id: 'waiting', request: 'Next request', is_queued: true,
-      }], turn: { turn_id: 'waiting', iteration: 0, is_truncated: false,
-        frames: [{ type: 'turn.started', turn_id: 'waiting', request: 'Next request' }] } })),
+      events.emit({
+        type: 'turn.started',
+        seq: 1,
+        turn_id: 'waiting',
+        request: 'Next request',
+        is_queued: true,
+      } as unknown as SseEvent),
     );
     await advance(150);
     expect(screen.queryByRole('region', { name: 'Queued messages' })).toBeNull();
@@ -407,7 +406,7 @@ describe('queue order', () => {
       });
     });
     const editor = screen.getByLabelText('Message Vis');
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit queued message 2' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit queued message 2' }));
     await waitFor(() => expect(editor).toHaveValue('Other request'));
     if (clear) fireEvent.change(editor, { target: { value: '' } });
     fireEvent.change(editor, { target: { value: 'New text' } });
@@ -431,7 +430,7 @@ describe('queue order', () => {
     };
     const view = renderSessionScreen({ client });
     const editor = () => screen.getByLabelText('Message Vis');
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit queued message 3' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit queued message 3' }));
     await waitFor(() => expect(editor()).toHaveValue('Last request'));
     fireEvent.click(screen.getByRole('button', { name: 'Edit queued message 1' }));
     await waitFor(() => expect(editor()).toHaveValue('Last request\n\nNext request'));
@@ -453,7 +452,7 @@ describe('queue order', () => {
       },
     });
     const editor = () => screen.getByLabelText('Message Vis');
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit queued message 2' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit queued message 2' }));
     expect(deleteQueuedTurn).toHaveBeenCalled();
     await act(async () => view.rerenderSession('s2'));
     await act(async () => reply.resolve());
@@ -541,12 +540,16 @@ describe('queue order', () => {
         subscriptions: events,
       });
     });
+    expect(queuedRow(1)).toHaveTextContent('Next request');
     const payload = { turn_id: 'other', queue: ['other', 'waiting'] };
     const schema = gatewaySchema.$defs.turn_queued_moved_payload;
     expect(Object.keys(payload).sort()).toEqual([...schema.required].sort());
     expect(typeof payload.queue[0]).toBe(schema.properties.queue.items.type);
     act(() => events.emit({ type: 'turn.queued.moved', seq: 1, ...payload }));
     await advance(150);
+    expect(queuedRow(1)).toHaveTextContent('Other request');
+    expect(queuedRow(3)).toHaveTextContent('Last request');
+
     await act(async () => staleRead.resolve(sessionFixture()));
     expect(queuedRow(1)).toHaveTextContent('Other request');
     expect(queuedRow(3)).toHaveTextContent('Last request');

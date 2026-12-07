@@ -1,0 +1,57 @@
+{
+  "headers": {
+    "x-vis-min-gateway-protocol": "22",
+    "x-vis-protocol": "23"
+  },
+  "steps": [
+    {
+      "kind": "setup",
+      "status": 200,
+      "request": {
+        "method": "POST",
+        "path": "/v1/clients",
+        "body": {
+          "name": "a",
+          "kind": "test"
+        },
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "authenticate": true,
+      "bind": {
+        "${a}": "/body/json/client_id"
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 201,
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions",
+        "body": {
+          "root": "${workspace}",
+          "title": "Owner wait"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "${a}"
+        }
+      },
+      "bind": {
+        "36e187ff-d709-4941-8014-685a774233e9": "/body/json/id"
+      }
+    },
+    {
+      "kind": "exchange",
+      "route": "GET /v1/sessions/:sid/turns/:tid",
+      "index": 4,
+      "client": "${a}"
+    },
+    {
+      "kind": "exchange",
+      "route": "GET /v1/sessions/:sid/turns/:tid",
+      "index": 5
+    }
+  ]
+}

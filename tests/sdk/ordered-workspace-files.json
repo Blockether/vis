@@ -1,0 +1,112 @@
+{
+  "steps": [
+    {
+      "kind": "setup",
+      "status": 200,
+      "authenticate": true,
+      "request": {
+        "method": "POST",
+        "path": "/v1/clients",
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "body": {
+          "name": "alpha",
+          "kind": "test"
+        }
+      },
+      "bind": {
+        "${owner}": "/body/json/client_id"
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 201,
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions",
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23",
+          "x-vis-client-id": "${owner}"
+        },
+        "body": {
+          "root": "${workspace}",
+          "title": "SDK route test"
+        }
+      },
+      "bind": {
+        "1702c70d-c502-4b50-8923-a6b5ea078e0e": "/body/json/id"
+      }
+    },
+    {
+      "kind": "exchange",
+      "route": "POST /v1/sessions/:sid/fs/actions/mkdir",
+      "index": 1,
+      "client": "${owner}"
+    },
+    {
+      "kind": "exchange",
+      "route": "POST /v1/sessions/:sid/fs/actions/write",
+      "index": 1,
+      "client": "${owner}"
+    },
+    {
+      "kind": "exchange",
+      "route": "POST /v1/sessions/:sid/fs/actions/read",
+      "index": 1,
+      "client": "${owner}"
+    },
+    {
+      "kind": "exchange",
+      "route": "POST /v1/sessions/:sid/fs/actions/read_text",
+      "index": 1,
+      "client": "${owner}"
+    },
+    {
+      "kind": "exchange",
+      "route": "POST /v1/sessions/:sid/fs/actions/list",
+      "index": 1,
+      "client": "${owner}"
+    },
+    {
+      "kind": "exchange",
+      "route": "POST /v1/sessions/:sid/fs/actions/copy",
+      "index": 1,
+      "client": "${owner}"
+    },
+    {
+      "kind": "exchange",
+      "route": "POST /v1/sessions/:sid/fs/actions/move",
+      "index": 1,
+      "client": "${owner}"
+    },
+    {
+      "kind": "exchange",
+      "route": "POST /v1/sessions/:sid/fs/actions/stat",
+      "index": 1,
+      "client": "${owner}"
+    },
+    {
+      "kind": "exchange",
+      "route": "POST /v1/sessions/:sid/fs/actions/remove",
+      "index": 1,
+      "client": "${owner}"
+    },
+    {
+      "kind": "exchange",
+      "route": "POST /v1/sessions/:sid/fs/actions/exists",
+      "index": 1,
+      "client": "${owner}"
+    },
+    {
+      "kind": "exchange",
+      "route": "POST /v1/sessions/:sid/fs/actions/write",
+      "index": 2,
+      "client": "${owner}"
+    }
+  ]
+}

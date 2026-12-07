@@ -1,0 +1,1 @@
+{"candidates":[{"content":{"role":"model","parts":[{"text":"plan","thought":true,"thoughtSignature":"sig-thought"},{"functionCall":{"name":"cat","args":{"path":"a"}},"thoughtSignature":"sig-call"},{"text":"","thoughtSignature":"sig-end"}]}}]}

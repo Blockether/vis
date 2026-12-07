@@ -1,0 +1,73 @@
+use super::{NativeStore, db};
+use serde_json::Value;
+use vis_core::{agents::NewAgent, store::StoreFuture};
+
+fn optional(agent: Option<db::Agent>) -> db::Result<Option<Value>> {
+    agent
+        .map(|agent| serde_json::to_value(agent).map_err(Into::into))
+        .transpose()
+}
+
+pub(super) fn get(store: &NativeStore, id: String) -> StoreFuture<'_, Option<Value>> {
+    store.call(move |w| optional(w.db.agent_info(&id)?))
+}
+
+pub(super) fn list(store: &NativeStore, leader: String) -> StoreFuture<'_, Vec<Value>> {
+    store.call(move |w| {
+        w.db.agent_list(Some(&leader))?
+            .into_iter()
+            .map(|a| Ok(serde_json::to_value(a)?))
+            .collect()
+    })
+}
+
+pub(super) fn create(store: &NativeStore, input: NewAgent) -> StoreFuture<'_, Value> {
+    store.call(move |w| {
+        let input = db::AgentCreate {
+            id: input.id,
+            state_id: input.state_id,
+            workspace_id: input.workspace_id,
+            parent: input.parent,
+            turn: input.turn,
+            task: input.task,
+            session_title: input.session_title,
+            title: input.title,
+            role: input.role,
+            status: input.status,
+            model: input.model,
+            provider: input.provider,
+            budget: input.budget,
+            inherited_turns: input.inherited_turns,
+            files: input.files,
+            allowed: input.allowed,
+            fallback: input.fallback,
+            key: input.key,
+            fingerprint: input.fingerprint,
+            checkpoint: input.checkpoint,
+            created_at: input.created_at,
+            after: input.after,
+        };
+        Ok(serde_json::to_value(w.db.agent_create(&input)?)?)
+    })
+}
+
+pub(super) fn extend(store: &NativeStore, id: String, n: i64) -> StoreFuture<'_, Option<Value>> {
+    store.call(move |w| optional(w.db.agent_extend_budget(&id, n)?))
+}
+
+pub(super) fn patch(
+    store: &NativeStore,
+    id: String,
+    patch: Value,
+) -> StoreFuture<'_, Option<Value>> {
+    store.call(move |w| optional(w.db.agent_update(&id, &serde_json::from_value(patch)?)?))
+}
+
+pub(super) fn resume(
+    store: &NativeStore,
+    id: String,
+    turns: i64,
+    at: i64,
+) -> StoreFuture<'_, Option<Value>> {
+    store.call(move |w| optional(w.db.agent_resume(&id, turns, at)?))
+}

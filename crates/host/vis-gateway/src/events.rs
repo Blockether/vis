@@ -1,0 +1,792 @@
+//! Native event publication, journal recovery, and fleet state.
+
+use crate::discovery::pid_alive;
+use serde_json::{Value, json};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    path::{Path, PathBuf},
+    rc::{Rc, Weak},
+    time::Duration,
+};
+use tokio::{
+    sync::{Mutex, Semaphore, SemaphorePermit},
+    time,
+};
+use vis_core::{
+    ApiError,
+    ports::{Clock, LocalBoxFuture},
+    services::{ApiFuture, Events, WorkCall},
+    store::{SessionFacts, Store},
+};
+use vis_events::{
+    Event, Fields, FleetSnapshot, Hub, Kind, ReadyMetadata,
+    journal::{Journal, JournalCursor, JournalError, JournalRecord},
+};
+use vis_events_native::{FileJournal, FileStamp};
+
+const ORPHAN_ERROR: &str = "gateway producer exited before the turn finished";
+
+#[derive(Default)]
+struct UsageTotals {
+    turns: u64,
+    tokens_input: i64,
+    tokens_output: i64,
+    cost_total: f64,
+}
+
+impl UsageTotals {
+    fn wire(&self) -> Value {
+        json!({"turns":self.turns,"tokens_input":self.tokens_input,"tokens_output":self.tokens_output,"cost_total":self.cost_total})
+    }
+
+    fn add(&mut self, input: i64, output: i64, cost: f64) {
+        self.turns += 1;
+        self.tokens_input += input;
+        self.tokens_output += output;
+        self.cost_total += cost;
+    }
+}
+
+#[derive(Default)]
+struct TurnMetrics {
+    totals: UsageTotals,
+    turns_failed: u64,
+    duration_ms_total: i64,
+    per_session: HashMap<String, UsageTotals>,
+}
+
+type QueueSnapshot = (Vec<Value>, Option<vis_engine::queue::HoldReason>);
+
+pub(crate) struct TurnSlots {
+    permits: Semaphore,
+    limit: usize,
+    waiting: Cell<usize>,
+}
+
+impl TurnSlots {
+    fn new(raw: Option<&str>) -> Self {
+        let limit = raw
+            .and_then(|s| s.trim().parse::<i32>().ok())
+            .filter(|n| *n > 0)
+            .map_or(vis_core::turns::DEFAULT_CONCURRENCY_LIMIT, |n| n as usize);
+        Self {
+            permits: Semaphore::new(limit),
+            limit,
+            waiting: Cell::new(0),
+        }
+    }
+
+    pub(crate) fn try_enter(&self) -> Option<SemaphorePermit<'_>> {
+        self.permits.try_acquire().ok()
+    }
+
+    pub(crate) async fn enter(
+        &self,
+        cancel: &vis_engine::driver::Cancel,
+    ) -> Option<SemaphorePermit<'_>> {
+        struct Wait<'a>(&'a Cell<usize>);
+        impl Drop for Wait<'_> {
+            fn drop(&mut self) {
+                self.0.set(self.0.get() - 1);
+            }
+        }
+        self.waiting.set(self.waiting.get() + 1);
+        let _wait = Wait(&self.waiting);
+        cancel.race(self.permits.acquire()).await?.ok()
+    }
+}
+
+pub(crate) struct NativeEvents {
+    hub: Hub,
+    journal: FileJournal,
+    store: Rc<dyn Store>,
+    clock: Rc<dyn Clock>,
+    producer: String,
+    push: RefCell<Weak<vis_core::Gateway>>,
+    home: PathBuf,
+    locks: RefCell<HashMap<String, Weak<Mutex<()>>>>,
+    tails: RefCell<HashMap<String, (JournalCursor, FileStamp)>>,
+    fleet_refresh: Mutex<()>,
+    fleet: RefCell<FleetSnapshot>,
+    delivered_fleet: RefCell<FleetSnapshot>,
+    queues: RefCell<HashMap<String, QueueSnapshot>>,
+    resumed: RefCell<HashMap<String, String>>,
+    running_turns: RefCell<HashMap<String, Value>>,
+    metrics: RefCell<TurnMetrics>,
+    pub(crate) turn_slots: TurnSlots,
+}
+
+impl NativeEvents {
+    pub(crate) fn new(
+        home: &Path,
+        producer: String,
+        store: Rc<dyn Store>,
+        clock: Rc<dyn Clock>,
+    ) -> Self {
+        Self {
+            hub: Hub::default(),
+            journal: FileJournal::with_pid_check(
+                home,
+                producer.clone(),
+                i64::from(std::process::id()),
+                pid_alive,
+            ),
+            store,
+            clock,
+            producer,
+            push: RefCell::default(),
+            home: home.to_owned(),
+            locks: RefCell::default(),
+            tails: RefCell::default(),
+            fleet_refresh: Mutex::default(),
+            fleet: RefCell::default(),
+            delivered_fleet: RefCell::default(),
+            queues: RefCell::default(),
+            resumed: RefCell::default(),
+            running_turns: RefCell::default(),
+            metrics: RefCell::default(),
+            turn_slots: TurnSlots::new(
+                std::env::var("VIS_GATEWAY_MAX_CONCURRENT_TURNS")
+                    .ok()
+                    .as_deref(),
+            ),
+        }
+    }
+
+    pub(crate) fn attach_push(&self, gateway: &Rc<vis_core::Gateway>) {
+        self.push.replace(Rc::downgrade(gateway));
+    }
+
+    pub(crate) fn record_turn(&self, sid: &str, finish: &vis_store_sqlite::FinishTurn) {
+        use vis_store_sqlite::TurnStatus;
+        let tokens = finish.tokens.as_ref();
+        let input = tokens.and_then(|t| t.input).unwrap_or_default();
+        let output = tokens.and_then(|t| t.output).unwrap_or_default();
+        let cost = finish
+            .cost
+            .as_ref()
+            .and_then(|c| c.total_cost)
+            .unwrap_or_default();
+        let mut metrics = self.metrics.borrow_mut();
+        metrics.totals.add(input, output, cost);
+        metrics
+            .per_session
+            .entry(sid.to_owned())
+            .or_default()
+            .add(input, output, cost);
+        metrics.turns_failed += u64::from(matches!(
+            finish.status,
+            Some(TurnStatus::Error | TurnStatus::Interrupted)
+        ));
+        metrics.duration_ms_total += finish.duration_ms.unwrap_or_default();
+    }
+
+    pub(crate) fn resuming(&self, sid: &str, tid: &str) {
+        self.resumed
+            .borrow_mut()
+            .insert(sid.to_owned(), tid.to_owned());
+    }
+
+    pub(crate) fn set_queue(
+        &self,
+        sid: &str,
+        turns: Vec<Value>,
+        held: Option<vis_engine::queue::HoldReason>,
+    ) {
+        let mut queues = self.queues.borrow_mut();
+        if turns.is_empty() && held.is_none() {
+            queues.remove(sid);
+        } else {
+            queues.insert(sid.to_owned(), (turns, held));
+        }
+    }
+
+    pub(crate) fn set_running_turn(&self, sid: &str, turn: Value) {
+        self.running_turns.borrow_mut().insert(sid.to_owned(), turn);
+    }
+
+    pub(crate) fn clear_running_turn(&self, sid: &str) {
+        self.running_turns.borrow_mut().remove(sid);
+    }
+
+    fn lock(&self, sid: &str) -> Rc<Mutex<()>> {
+        let mut locks = self.locks.borrow_mut();
+        locks.retain(|_, lock| lock.strong_count() != 0);
+        if let Some(lock) = locks.get(sid).and_then(Weak::upgrade) {
+            return lock;
+        }
+        let lock = Rc::new(Mutex::new(()));
+        locks.insert(sid.to_owned(), Rc::downgrade(&lock));
+        lock
+    }
+
+    async fn seed(&self, sid: &str) -> Result<(), JournalError> {
+        if self.hub.head(sid).is_none() {
+            let high_water = self.journal.high_water(sid).await?;
+            self.hub.ensure_session(sid, high_water);
+        }
+        Ok(())
+    }
+
+    /// Publish under the session lock, then wait for the journal outside it.
+    /// A failed receipt does not retract the event that subscribers saw.
+    pub(crate) async fn publish(
+        &self,
+        sid: &str,
+        kind: Kind,
+        fields: Fields,
+        stored: bool,
+        mirror: bool,
+    ) -> Result<bool, JournalError> {
+        self.publish_with(sid, stored, mirror, |seq| {
+            Event::new(kind, sid, seq, self.clock.wall_ms(), fields)
+        })
+        .await
+    }
+
+    pub(crate) async fn publish_parse(
+        &self,
+        sid: &str,
+        fields: Fields,
+    ) -> Result<bool, JournalError> {
+        self.publish_with(sid, true, true, |seq| {
+            Event::response_parse(sid, seq, self.clock.wall_ms(), fields)
+        })
+        .await
+    }
+
+    async fn publish_with(
+        &self,
+        sid: &str,
+        stored: bool,
+        mirror: bool,
+        make: impl FnOnce(u64) -> Event,
+    ) -> Result<bool, JournalError> {
+        let lock = self.lock(sid);
+        let guard = lock.lock().await;
+        let receipt = self.admit_with(sid, stored, mirror, make).await?;
+        drop(guard);
+        match receipt {
+            Some(receipt) => receipt.await,
+            None => Ok(false),
+        }
+    }
+
+    /// The caller holds the session lock until admission to the writer queue.
+    async fn admit(
+        &self,
+        sid: &str,
+        kind: Kind,
+        fields: Fields,
+        stored: bool,
+        mirror: bool,
+    ) -> Result<Option<vis_events::journal::JournalReceipt>, JournalError> {
+        self.admit_with(sid, stored, mirror, |seq| {
+            Event::new(kind, sid, seq, self.clock.wall_ms(), fields)
+        })
+        .await
+    }
+
+    async fn admit_with(
+        &self,
+        sid: &str,
+        stored: bool,
+        mirror: bool,
+        make: impl FnOnce(u64) -> Event,
+    ) -> Result<Option<vis_events::journal::JournalReceipt>, JournalError> {
+        self.seed(sid).await?;
+        if !self.tails.borrow().contains_key(sid) {
+            let (mut cursor, mut stamp) = (JournalCursor::default(), FileStamp::default());
+            if let Some((new_stamp, snapshot)) =
+                self.journal.read_changed(sid, stamp.clone()).await?
+            {
+                snapshot.after(&mut cursor, sid, &self.producer);
+                stamp = new_stamp;
+            }
+            self.tails
+                .borrow_mut()
+                .insert(sid.to_owned(), (cursor, stamp));
+        }
+        let seq = self
+            .journal
+            .reserve(sid, self.hub.head(sid).unwrap_or_default())
+            .await?;
+        let event = make(seq);
+        self.hub
+            .publish_reserved(event.clone(), stored)
+            .map_err(|error| JournalError(format!("Event sequence: {error:?}")))?;
+        if let Some(gateway) = self.push.borrow().upgrade() {
+            crate::push::on_event(gateway, &event);
+        }
+        if stored || mirror {
+            self.journal.submit(event, stored).await
+        } else {
+            Ok(None)
+        }
+    }
+
+    async fn ingest(&self, sid: &str, records: Vec<JournalRecord>) -> Result<(), JournalError> {
+        for row in records {
+            let seq = self
+                .journal
+                .reserve(sid, self.hub.head(sid).unwrap_or_default())
+                .await?;
+            self.hub
+                .ingest(row.event, row.stored, Some(seq))
+                .map_err(|error| JournalError(format!("Event sequence: {error:?}")))?;
+        }
+        Ok(())
+    }
+
+    /// Read the current generation under the session lock. A settled turn
+    /// comes from the transcript, not the in-flight stream.
+    async fn hydrate(&self, sid: &str, startup: bool) -> Result<(), JournalError> {
+        let lock = self.lock(sid);
+        let guard = lock.lock().await;
+        if self.hub.current_turn(sid).is_some() {
+            return Ok(());
+        }
+        let (stamp, snapshot) = self
+            .journal
+            .read_changed(sid, FileStamp::default())
+            .await?
+            .unwrap_or_default();
+        let mut cursor = JournalCursor::default();
+        let records = snapshot.after_all(&mut cursor, sid);
+        let recovered = records
+            .iter()
+            .filter(|row| row.event.kind() == Some(Kind::TaskEnded))
+            .map(|row| row.event.clone())
+            .collect();
+        let anchor = active_anchor(&records, &self.producer);
+        let dead_turn = anchor.and_then(|row| {
+            let tid = row.event.as_wire()["turn_id"].as_str()?;
+            let pid = row.pid?;
+            (pid > 0 && !pid_alive(pid)).then_some(tid)
+        });
+        if dead_turn.is_some_and(|tid| self.resumed.borrow().get(sid).is_some_and(|id| id == tid)) {
+            // Old input Views and in-flight output belong to the dead process.
+            self.seed(sid).await?;
+            self.tails
+                .borrow_mut()
+                .insert(sid.to_owned(), (cursor, stamp));
+            return Ok(());
+        }
+        if startup && dead_turn.is_none() {
+            return Ok(());
+        }
+        self.seed(sid).await?;
+        self.hub.set_recovered_task_ends(sid, recovered);
+        if let Some(tid) = dead_turn {
+            let fields = [
+                ("turn_id".into(), json!(tid)),
+                ("status".into(), json!("interrupted")),
+                ("error".into(), json!(ORPHAN_ERROR)),
+            ]
+            .into_iter()
+            .collect();
+            let receipt = self
+                .admit(sid, Kind::TurnFailed, fields, true, true)
+                .await?;
+            self.tails
+                .borrow_mut()
+                .insert(sid.to_owned(), (cursor, stamp));
+            // Keep the claim until the writer has landed the recovery terminal.
+            if let Some(receipt) = receipt {
+                receipt.await?;
+            }
+        } else {
+            if anchor.is_some() && !self.tails.borrow().contains_key(sid) {
+                self.ingest(
+                    sid,
+                    records
+                        .into_iter()
+                        .filter(|row| row.producer.as_deref() != Some(&self.producer))
+                        .collect(),
+                )
+                .await?;
+            }
+            // An existing cursor may still have unseen rows for the tailer.
+            self.tails
+                .borrow_mut()
+                .entry(sid.to_owned())
+                .or_insert((cursor, stamp));
+        }
+        drop(guard);
+        Ok(())
+    }
+
+    pub(crate) async fn recover(&self) {
+        if let Ok(sids) = self.journal.sessions().await {
+            for sid in sids {
+                if matches!(self.store.session_scope(sid.clone()).await, Ok(Some(_))) {
+                    let _ = self.hydrate(&sid, true).await;
+                }
+            }
+        }
+        self.refresh_fleet().await;
+    }
+
+    async fn tail(&self, sid: &str) -> Result<bool, JournalError> {
+        let lock = self.lock(sid);
+        let _guard = lock.lock().await;
+        if self.hub.head(sid).is_none() {
+            return Ok(false);
+        }
+        let (mut cursor, previous) = self.tails.borrow().get(sid).cloned().unwrap_or_default();
+        let Some((stamp, snapshot)) = self.journal.read_changed(sid, previous).await? else {
+            return Ok(false);
+        };
+        let records = snapshot.after(&mut cursor, sid, &self.producer);
+        let busy = !records.is_empty();
+        self.ingest(sid, records).await?;
+        self.tails
+            .borrow_mut()
+            .insert(sid.to_owned(), (cursor, stamp));
+        Ok(busy)
+    }
+
+    pub(crate) async fn tails_loop(&self) {
+        let mut quiet = 0u8;
+        loop {
+            let mut work = false;
+            for sid in self.hub.tracked_sessions() {
+                work |= self.tail(&sid).await.unwrap_or_default();
+            }
+            quiet = if work { 0 } else { quiet.saturating_add(1) };
+            time::sleep(Duration::from_millis(if quiet < 20 { 100 } else { 500 })).await;
+        }
+    }
+
+    pub(crate) async fn fleet_loop(&self) {
+        let mut ticks = time::interval(Duration::from_secs(1));
+        ticks.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
+        loop {
+            ticks.tick().await;
+            self.refresh_fleet().await;
+        }
+    }
+
+    async fn refresh_fleet(&self) {
+        let _guard = self.fleet_refresh.lock().await;
+        let home = self.home.clone();
+        let Ok(mut after) = tokio::task::spawn_blocking(move || read_fleet(&home)).await else {
+            return;
+        };
+        for sid in after.keys().cloned().collect::<Vec<_>>() {
+            if matches!(self.store.session_scope(sid.clone()).await, Ok(None)) {
+                after.remove(&sid);
+            }
+        }
+        let mut before = self.delivered_fleet.borrow_mut();
+        if self.hub.has_fleet_subscriber() {
+            let _ = self
+                .hub
+                .publish_fleet_changes(&before, &after, self.clock.wall_ms());
+            before.clone_from(&after);
+        } else {
+            before.clear();
+        }
+        *self.fleet.borrow_mut() = after;
+    }
+}
+
+fn active_anchor<'a>(records: &'a [JournalRecord], producer: &str) -> Option<&'a JournalRecord> {
+    if records
+        .iter()
+        .any(|row| row.event.kind().is_some_and(Kind::is_terminal))
+    {
+        return None;
+    }
+    let foreign = || {
+        records
+            .iter()
+            .filter(|row| row.producer.as_deref() != Some(producer))
+    };
+    foreign()
+        .rev()
+        .find(|row| row.event.kind() == Some(Kind::TurnStarted))
+        .or_else(|| {
+            foreign().rev().find(|row| {
+                row.event.kind() != Some(Kind::TurnAttachmentUpdated)
+                    && row.event.as_wire()["turn_id"].is_string()
+            })
+        })
+}
+
+fn read_fleet(home: &Path) -> FleetSnapshot {
+    let mut snapshot = FleetSnapshot::new();
+    for (name, live) in [("live", true), ("waiting", false)] {
+        let Ok(files) = std::fs::read_dir(home.join("gateway").join(name)) else {
+            continue;
+        };
+        for file in files.flatten() {
+            let path = file.path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+                continue;
+            }
+            let Some(marker) = std::fs::read(&path)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            else {
+                continue;
+            };
+            let (Some(sid), Some(pid)) = (marker["session_id"].as_str(), marker["pid"].as_i64())
+            else {
+                continue;
+            };
+            if !pid_alive(pid) || path.file_stem().and_then(|v| v.to_str()) != Some(sid) {
+                continue;
+            }
+            if live {
+                if let Some(tid) = marker["turn_id"].as_str() {
+                    let status = snapshot.entry(sid.to_owned()).or_default();
+                    status.is_live = true;
+                    status.current_turn_id = Some(tid.to_owned());
+                }
+            } else if let Some(requests) = marker["requests"].as_array() {
+                snapshot
+                    .entry(sid.to_owned())
+                    .or_default()
+                    .awaiting_input_count = requests.len() as u64;
+            }
+        }
+    }
+    snapshot
+}
+
+impl Events for NativeEvents {
+    fn metrics(&self) -> Fields {
+        let m = self.metrics.borrow();
+        let (sessions, replay) = self.hub.retention_counts();
+        let queued: usize = self
+            .queues
+            .borrow()
+            .values()
+            .map(|(turns, _)| turns.len())
+            .sum();
+        [
+            ("sessions_tracked", json!(sessions)),
+            ("replay_events_retained", json!(replay)),
+            ("turns_queued", json!(queued)),
+            ("turn_concurrency_limit", json!(self.turn_slots.limit)),
+            (
+                "turns_executing",
+                json!(self.turn_slots.limit - self.turn_slots.permits.available_permits()),
+            ),
+            ("turns_waiting", json!(self.turn_slots.waiting.get())),
+            ("turns_total", json!(m.totals.turns)),
+            ("tokens_input", json!(m.totals.tokens_input)),
+            ("tokens_output", json!(m.totals.tokens_output)),
+            ("cost_total", json!(m.totals.cost_total)),
+            ("turns_failed", json!(m.turns_failed)),
+            ("duration_ms_total", json!(m.duration_ms_total)),
+            (
+                "per_session",
+                Value::Object(
+                    m.per_session
+                        .iter()
+                        .map(|(sid, usage)| (sid.clone(), usage.wire()))
+                        .collect(),
+                ),
+            ),
+        ]
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), value))
+        .collect()
+    }
+
+    fn publish_view<'a>(
+        &'a self,
+        sid: Option<&'a str>,
+        kind: Kind,
+        ts: u64,
+        fields: Fields,
+        durable: bool,
+    ) -> ApiFuture<'a, ()> {
+        Box::pin(async move {
+            let failed =
+                || ApiError::new(500, "internal-error", "The event sequence is unavailable.");
+            match sid {
+                Some(sid) => {
+                    let input_changed = matches!(kind, Kind::ViewOpen | Kind::ViewClose)
+                        && fields.get("kind").and_then(Value::as_str) == Some("input");
+                    let written = self
+                        .publish(sid, kind, fields, durable, false)
+                        .await
+                        .map_err(|_| failed())?;
+                    if written && input_changed {
+                        // The journal receipt includes the waiting marker update.
+                        self.refresh_fleet().await;
+                    }
+                    Ok(())
+                }
+                None => {
+                    let reload = kind == Kind::ExtensionsReloaded;
+                    let replay = reload.then(|| fields.clone());
+                    self.hub
+                        .publish_fleet(kind, None, ts, fields)
+                        .map_err(|_| failed())?;
+                    if let Some(fields) = replay {
+                        for sid in self.hub.tracked_sessions() {
+                            self.publish(&sid, kind, fields.clone(), true, false)
+                                .await
+                                .map_err(|_| failed())?;
+                        }
+                    }
+                    Ok(())
+                }
+            }
+        })
+    }
+
+    fn hub(&self) -> &Hub {
+        &self.hub
+    }
+
+    fn current_turn(&self, sid: &str) -> Option<String> {
+        if self.hub.head(sid).is_some() {
+            self.hub.current_turn(sid)
+        } else {
+            self.fleet.borrow().get(sid)?.current_turn_id.clone()
+        }
+    }
+
+    fn running_turn(&self, sid: &str, turn: &str) -> Option<Value> {
+        let rows = self.running_turns.borrow();
+        let row = rows.get(sid)?;
+        (row["turn_id"] == turn).then(|| row.clone())
+    }
+
+    fn running_client(&self, sid: &str) -> Option<String> {
+        let turn = self.current_turn(sid)?;
+        self.running_turn(sid, &turn)?["idempotency_key"]
+            .as_str()
+            .map(str::to_owned)
+    }
+
+    fn queued(&self, sid: &str) -> Value {
+        self.queues
+            .borrow()
+            .get(sid)
+            .map_or_else(|| json!([]), |(turns, _)| json!(turns))
+    }
+
+    fn queue_paused(&self, sid: &str) -> Value {
+        self.queues
+            .borrow()
+            .get(sid)
+            .and_then(|(turns, hold)| {
+                hold.map(|reason| json!({"reason":reason,"held":turns.len()}))
+            })
+            .unwrap_or(Value::Null)
+    }
+
+    fn awaiting_count(&self, sid: &str) -> usize {
+        self.fleet
+            .borrow()
+            .get(sid)
+            .map_or(0, |status| status.awaiting_input_count as usize)
+    }
+
+    fn session_exists<'a>(&'a self, sid: &'a str) -> ApiFuture<'a, bool> {
+        Box::pin(async move { Ok(self.store.session_scope(sid.to_owned()).await?.is_some()) })
+    }
+
+    fn load_session<'a>(&'a self, sid: &'a str) -> ApiFuture<'a, bool> {
+        Box::pin(async move {
+            let Some(facts) = self.store.session_scope(sid.to_owned()).await? else {
+                return Ok(false);
+            };
+            self.hydrate(sid, false)
+                .await
+                .map_err(|_| ApiError::new(500, "internal-error", "Event journal unavailable"))?;
+            let gateway = self.push.borrow().upgrade();
+            let tasks = match gateway {
+                Some(gateway) => {
+                    gateway
+                        .services()
+                        .bash
+                        .work(sid.to_owned(), WorkCall::Tasks)
+                        .await?
+                }
+                None => Value::Null,
+            };
+            // Install the Task snapshot at the publication head, not at the
+            // reconnect cursor. The empty snapshot can track the current head.
+            let tasks = tasks
+                .get("tasks")
+                .and_then(Value::as_array)
+                .filter(|rows| !rows.is_empty())
+                .map(|rows| (self.hub.head(sid).unwrap_or_default(), rows.clone()));
+            self.hub.set_metadata(
+                sid,
+                ReadyMetadata {
+                    goal: facts.session.goal.unwrap_or(Value::Null),
+                    agent_name: Some("Vis".into()),
+                    tasks,
+                    ..ReadyMetadata::default()
+                },
+            );
+            Ok(true)
+        })
+    }
+
+    fn created(&self, facts: &SessionFacts) {
+        self.hub.ensure_session(&facts.session.id, 0);
+        let mut fields = Fields::new();
+        if let Some(w) = &facts.workspace {
+            fields.insert("root".into(), json!(w.root));
+        }
+        for (key, value) in [
+            ("project_id", &facts.session.project_id),
+            ("group_id", &facts.session.group_id),
+        ] {
+            if let Some(id) = value {
+                fields.insert(key.into(), json!(id));
+            }
+        }
+        let _ = self.hub.publish_fleet(
+            Kind::SessionCreated,
+            Some(&facts.session.id),
+            self.clock.wall_ms(),
+            fields,
+        );
+    }
+
+    fn renamed<'a>(&'a self, sid: &'a str, title: &'a str) -> LocalBoxFuture<'a, ()> {
+        Box::pin(async move {
+            let fields = [("title".into(), json!(title))].into_iter().collect();
+            let _ = self
+                .publish(sid, Kind::SessionTitleUpdated, fields, true, true)
+                .await;
+        })
+    }
+
+    fn deleted<'a>(&'a self, sessions: &'a [String]) -> LocalBoxFuture<'a, ()> {
+        Box::pin(async move {
+            for sid in sessions {
+                let lock = self.lock(sid);
+                let _guard = lock.lock().await;
+                let _ = self
+                    .admit(sid, Kind::SessionDeleted, Fields::new(), false, false)
+                    .await;
+                let _ = self.hub.publish_fleet(
+                    Kind::SessionDeleted,
+                    Some(sid),
+                    self.clock.wall_ms(),
+                    Fields::new(),
+                );
+                self.hub.forget(sid);
+                self.queues.borrow_mut().remove(sid);
+                self.clear_running_turn(sid);
+                self.tails.borrow_mut().remove(sid);
+                let _ = self.journal.forget(sid).await;
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,488 @@
+//! Find installed runtime packages. Manifests request resources, not authority.
+
+use crate::{PackageEnvironment, PackageSha256, Target, review::portable_sha256};
+use std::{
+    ffi::OsString,
+    fs::{self, File, OpenOptions},
+    io::{self, Read},
+    path::{Component, Path, PathBuf},
+    process::Command,
+};
+use vis_guest::runtime::{
+    Descriptor,
+    package::{
+        Commands, DescriptorError, MAX_DESCRIPTOR_BYTES, PackageOperation as Operation,
+        parse_descriptor, valid_id,
+    },
+};
+
+pub(crate) const NAME: &str = "vis-runtime.json";
+
+#[derive(Clone, Copy, Debug)]
+pub enum CommandKind {
+    Package,
+    Extension,
+    Session,
+}
+
+/// The one-shot command appended to the package tool argv.
+#[derive(Clone, Copy, Debug)]
+pub enum PackageOperation {
+    Inspect,
+    Files,
+    Prepare,
+}
+
+/// The host supplies these paths, not the package.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CommandPaths<'a> {
+    pub control_socket: Option<&'a Path>,
+    pub scratch_dir: Option<&'a Path>,
+    pub package_dir: Option<&'a Path>,
+}
+
+/// A selected package revision. This is not permission to start its commands.
+#[derive(Clone, Debug)]
+pub struct Package {
+    root: PathBuf,
+    descriptor: Descriptor,
+    commands: Commands,
+    target: Target,
+    pub(crate) manifest_sha256: String,
+    pub(crate) sha256: PackageSha256,
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub(crate) verified: std::sync::Arc<crate::review::Cache>,
+}
+
+impl Package {
+    /// Read one installed version. A failed selection never falls back to PATH
+    /// or to a different runtime or version.
+    pub fn resolve_at(home: &Path, id: &str, version: &str, target: Target) -> io::Result<Self> {
+        if !valid_id(id) || !segment(version) {
+            return Err(bad("Select a valid runtime ID and version"));
+        }
+        let store = directory(&home.join("runtimes"))?;
+        let id_dir = directory(&store.join(id))?;
+        Self::installed(&id_dir, id, version, target)
+    }
+
+    /// Select the newest installed revision per ID, without running any code.
+    pub fn discover_at(home: &Path, target: Target) -> io::Result<Vec<Self>> {
+        let store = directory(&home.join("runtimes"))?;
+        let mut packages = Vec::new();
+        for id_dir in directories(&store, 64)? {
+            let id = name(&id_dir)?;
+            if !valid_id(id) {
+                continue;
+            }
+            let mut best: Option<String> = None;
+            for version_dir in directories(&id_dir, 256)? {
+                match fs::symlink_metadata(version_dir.join(NAME)) {
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                    result => {
+                        result?;
+                    }
+                }
+                let version = name(&version_dir)?;
+                if best
+                    .as_ref()
+                    .is_none_or(|current| !newer_release(current, version))
+                {
+                    best = Some(version.to_owned());
+                }
+            }
+            if let Some(version) = best {
+                packages.push(Self::installed(&id_dir, id, &version, target)?);
+            }
+        }
+        Ok(packages)
+    }
+
+    fn installed(id_dir: &Path, id: &str, version: &str, target: Target) -> io::Result<Self> {
+        let result = Self::read_at(&id_dir.join(version), target)?;
+        if result.descriptor.id != id || result.descriptor.version != version {
+            return Err(bad(
+                "Match the id and version in vis-runtime.json to the directory names",
+            ));
+        }
+        Ok(result)
+    }
+
+    /// Check a package chosen explicitly by the host. This does not install it.
+    pub fn read_at(dir: &Path, target: Target) -> io::Result<Self> {
+        let root = directory(dir)?;
+        let path = root.join(NAME);
+        let mut bytes = Vec::new();
+        open_descriptor(&path)?
+            .take(MAX_DESCRIPTOR_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)?;
+        let descriptor = parse_descriptor(&bytes).map_err(|error| match error {
+            DescriptorError::TooLarge => bad("Reduce vis-runtime.json to its version byte limit"),
+            DescriptorError::InvalidJson => {
+                bad("Write one valid UTF-8 descriptor in vis-runtime.json")
+            }
+            DescriptorError::Version | DescriptorError::Fields => {
+                bad("Correct the version, name, roles and commands in vis-runtime.json")
+            }
+        })?;
+        check_descriptor(&descriptor)?;
+        let mut commands = descriptor.commands.clone().unwrap_or_default();
+        let platform = descriptor
+            .platforms
+            .as_ref()
+            .and_then(|p| p.get(target.tag()));
+        if let Some(patch) = platform.and_then(|p| p.commands.as_ref()) {
+            commands.package = patch.package.clone().or(commands.package);
+            commands.session = patch.session.clone().or(commands.session);
+            commands.extension = patch.extension.clone().or(commands.extension);
+        }
+        let unavailable = platform
+            .and_then(|p| p.unavailable.clone())
+            .unwrap_or_default();
+        for operation in &unavailable {
+            match operation {
+                Operation::Tool => commands.package = None,
+                Operation::Session => commands.session = None,
+                Operation::Extension => commands.extension = None,
+            }
+        }
+        let package = Self {
+            root,
+            descriptor,
+            commands,
+            target,
+            manifest_sha256: vis_codec::etag::sha256_hex(&bytes),
+            sha256: portable_sha256,
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            verified: Default::default(),
+        };
+        for argv in command_lists(&package.commands).into_iter().flatten() {
+            let program = argv.first().ok_or_else(empty_command)?;
+            package.executable(&expand(program, &package.root, CommandPaths::default())?)?;
+        }
+        Ok(package)
+    }
+
+    /// Use the host's SHA-256 backend without changing the bytes under review.
+    pub fn with_sha256(mut self, sha256: PackageSha256) -> Self {
+        self.sha256 = sha256;
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        {
+            self.verified = Default::default();
+        }
+        self
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+    pub fn descriptor(&self) -> &Descriptor {
+        &self.descriptor
+    }
+
+    pub fn operation_unavailable(&self, operation: Operation) -> bool {
+        self.argv(operation).is_none()
+    }
+
+    fn argv(&self, operation: Operation) -> Option<&[String]> {
+        match operation {
+            Operation::Tool => self.commands.package.as_deref(),
+            Operation::Session => self.commands.session.as_deref(),
+            Operation::Extension => self.commands.extension.as_deref(),
+        }
+    }
+
+    /// Construct argv directly. The caller still selects a confined launcher
+    /// and applies its own environment, directory, and grant policy.
+    pub fn command(&self, kind: CommandKind, paths: CommandPaths<'_>) -> io::Result<Command> {
+        let operation = match kind {
+            CommandKind::Package => Operation::Tool,
+            CommandKind::Session => Operation::Session,
+            CommandKind::Extension => Operation::Extension,
+        };
+        let Some(argv) = self.argv(operation) else {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                format!(
+                    "Runtime {} does not support {} on {}.",
+                    self.descriptor.id,
+                    operation.name(),
+                    self.target.tag(),
+                ),
+            ));
+        };
+        let (program, args) = argv.split_first().ok_or_else(empty_command)?;
+        let program = self.executable(&expand(program, &self.root, CommandPaths::default())?)?;
+        let mut command = Command::new(program);
+        command.env_clear();
+        for arg in args {
+            command.arg(expand(arg, &self.root, paths)?);
+        }
+        Ok(command)
+    }
+
+    /// Select a one-shot operation. The host still owns the request, jail and reply limits.
+    pub fn package_command(
+        &self,
+        operation: PackageOperation,
+        paths: CommandPaths<'_>,
+    ) -> io::Result<Command> {
+        let mut command = self.command(CommandKind::Package, paths)?;
+        command.current_dir(&self.root).arg(match operation {
+            PackageOperation::Inspect => "inspect",
+            PackageOperation::Files => "files",
+            PackageOperation::Prepare => "prepare",
+        });
+        Ok(command)
+    }
+
+    /// The caller verifies the package and confines this command before it starts.
+    pub fn cli_command(&self, args: &[String], paths: CommandPaths<'_>) -> io::Result<Command> {
+        let cli = self
+            .descriptor
+            .cli
+            .as_ref()
+            .ok_or_else(|| bad("This runtime has no command-line tool."))?;
+        let mut command = self.command(CommandKind::Package, paths)?;
+        command
+            .current_dir(&self.root)
+            .arg(&cli.operation)
+            .args(args);
+        Ok(command)
+    }
+
+    /// Use only values that the host approves for this package and launch.
+    pub fn environment(
+        &self,
+        home: &Path,
+        vis_home: &Path,
+        approved: impl FnMut(&str) -> Option<OsString>,
+    ) -> PackageEnvironment {
+        let requests = self
+            .descriptor
+            .sandbox
+            .as_ref()
+            .and_then(|s| s.environment.as_deref());
+        PackageEnvironment::resolve(requests.unwrap_or_default(), home, vis_home, approved)
+    }
+
+    fn executable(&self, argument: &OsString) -> io::Result<PathBuf> {
+        let path = self.root.join(argument);
+        let rejected = || {
+            bad(
+                "Set each command executable in vis-runtime.json to a regular file inside the runtime package, without links",
+            )
+        };
+        let relative = path.strip_prefix(&self.root).map_err(|_| rejected())?;
+        let mut result = self.root.clone();
+        for component in relative.components() {
+            match component {
+                Component::Normal(part) => {
+                    result.push(part);
+                    if linked(&fs::symlink_metadata(&result)?) {
+                        return Err(rejected());
+                    }
+                }
+                Component::CurDir => (),
+                _ => return Err(rejected()),
+            }
+        }
+        if result == self.root || !regular_file(&result)? {
+            return Err(rejected());
+        }
+        Ok(result)
+    }
+}
+
+fn bad(reason: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, reason)
+}
+
+fn linked(metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    metadata.file_type().is_symlink()
+}
+
+fn open_descriptor(path: &Path) -> io::Result<File> {
+    let error = || bad("Add vis-runtime.json as a regular file, not a link");
+    if !regular_file(path)? {
+        return Err(error());
+    }
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let input = options.open(path)?;
+    let opened = input.metadata()?;
+    if !opened.is_file() || linked(&opened) {
+        return Err(error());
+    }
+    Ok(input)
+}
+
+fn regular_file(path: &Path) -> io::Result<bool> {
+    let metadata = fs::symlink_metadata(path)?;
+    Ok(metadata.is_file() && !linked(&metadata))
+}
+
+fn directory(path: &Path) -> io::Result<PathBuf> {
+    let metadata = fs::symlink_metadata(path)?;
+    if linked(&metadata) || !metadata.is_dir() {
+        return Err(bad(
+            "Select an existing runtime package directory, not a link",
+        ));
+    }
+    path.canonicalize()
+}
+
+fn directories(path: &Path, limit: usize) -> io::Result<Vec<PathBuf>> {
+    let mut dirs = Vec::new();
+    for (i, entry) in fs::read_dir(path)?.enumerate() {
+        let p = entry?.path();
+        let metadata = fs::symlink_metadata(&p)?;
+        if i >= 256 || dirs.len() >= limit && metadata.is_dir() && !linked(&metadata) {
+            return Err(bad(
+                "Remove extra entries from the runtime package directory",
+            ));
+        }
+        if metadata.is_dir() && !linked(&metadata) {
+            dirs.push(p);
+        }
+    }
+    dirs.sort();
+    Ok(dirs)
+}
+
+fn name(path: &Path) -> io::Result<&str> {
+    path.file_name()
+        .and_then(|x| x.to_str())
+        .ok_or_else(|| bad("Use UTF-8 runtime package names"))
+}
+
+fn newer_release(a: &str, b: &str) -> bool {
+    fn parts(version: &str) -> Option<Vec<i64>> {
+        let prefix = version.trim().split(['-', '+']).next()?;
+        let mut parts = prefix
+            .split('.')
+            .map(|s| {
+                if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) {
+                    s.parse().ok()
+                } else {
+                    None
+                }
+            })
+            .collect::<Option<Vec<i64>>>()?;
+        while parts.last() == Some(&0) {
+            parts.pop();
+        }
+        Some(parts)
+    }
+    match (parts(a), parts(b)) {
+        (Some(a), Some(b)) => a > b,
+        _ => false,
+    }
+}
+
+fn segment(value: &str) -> bool {
+    !matches!(value.trim(), "" | "." | "..")
+        && !value.contains(['/', '\\', ':'])
+        && !value.chars().any(char::is_control)
+}
+
+/// The descriptor check accepts only command lists with 1 to 64 arguments.
+fn empty_command() -> io::Error {
+    bad("Correct the version, name, roles and commands in vis-runtime.json")
+}
+
+fn command_lists(c: &Commands) -> [Option<&[String]>; 3] {
+    [
+        c.package.as_deref(),
+        c.session.as_deref(),
+        c.extension.as_deref(),
+    ]
+}
+
+fn check_descriptor(d: &Descriptor) -> io::Result<()> {
+    if !segment(&d.version) {
+        return Err(bad("Use a runtime version that is a directory name."));
+    }
+    let lists = d
+        .commands
+        .iter()
+        .chain(d.platforms.iter().flat_map(|platforms| {
+            platforms
+                .values()
+                .filter_map(|platform| platform.commands.as_ref())
+        }));
+    let preview = Path::new(".");
+    for argv in lists.flat_map(command_lists).flatten() {
+        let (program, args) = argv.split_first().ok_or_else(empty_command)?;
+        expand(program, preview, CommandPaths::default())?;
+        for arg in args {
+            expand(
+                arg,
+                preview,
+                CommandPaths {
+                    control_socket: Some(preview),
+                    scratch_dir: Some(preview),
+                    package_dir: Some(preview),
+                },
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn expand(mut arg: &str, root: &Path, paths: CommandPaths<'_>) -> io::Result<OsString> {
+    if arg.contains('\0') {
+        return Err(bad("Runtime command contains a zero byte"));
+    }
+    let mut value = OsString::new();
+    let mut after_path = false;
+    while let Some((before, after)) = arg.split_once("${") {
+        push_argument(&mut value, before, after_path);
+        let (key, tail) = after
+            .split_once('}')
+            .ok_or_else(|| bad("Close the command placeholder in vis-runtime.json"))?;
+        let path = match key {
+            "runtime_dir" => Some(root),
+            "control_socket" => paths.control_socket,
+            "scratch_dir" => paths.scratch_dir,
+            "package_dir" => paths.package_dir,
+            _ => {
+                return Err(bad(
+                    "Remove the unknown command placeholder in vis-runtime.json",
+                ));
+            }
+        };
+        value.push(path.ok_or_else(|| bad("Supply a value for the runtime command placeholder"))?);
+        after_path = true;
+        arg = tail;
+    }
+    push_argument(&mut value, arg, after_path);
+    Ok(value)
+}
+
+fn push_argument(value: &mut OsString, part: &str, after_path: bool) {
+    // A verbatim Windows path recognizes backslash separators only.
+    if cfg!(windows) && after_path && part.starts_with('/') {
+        value.push(part.replace('/', "\\"));
+    } else {
+        value.push(part);
+    }
+}

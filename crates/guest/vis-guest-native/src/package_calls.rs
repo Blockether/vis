@@ -1,0 +1,112 @@
+//! Map package service payloads to the existing host tool dispatcher.
+
+use serde_json::{Value, json};
+use vis_guest::runtime::{Object, services::FILES};
+
+pub use vis_guest::runtime::services::{SESSION_ASK_FORM, file_bindings};
+
+pub(crate) fn arguments(
+    service: &str,
+    mut payload: Object,
+) -> Option<(Option<&'static str>, Vec<Value>, Option<Object>)> {
+    let Some((_, name, required, optional)) = FILES.iter().find(|row| row.0 == service) else {
+        return Some((None, vec![], Some(payload)));
+    };
+    if required.iter().any(|key| !payload.contains_key(*key))
+        || payload
+            .keys()
+            .any(|key| !required.contains(&key.as_str()) && !optional.contains(&key.as_str()))
+    {
+        return None;
+    }
+    let take = |payload: &mut Object, key| payload.remove(key).unwrap_or_default();
+    let (args, kwargs) = match *name {
+        "ls" => (
+            vec![take(&mut payload, "paths")],
+            payload
+                .remove("options")
+                .and_then(|v| v.as_object().cloned()),
+        ),
+        "show" => (vec![take(&mut payload, "path")], Some(payload)),
+        "edit" => (
+            vec![
+                take(&mut payload, "path"),
+                take(&mut payload, "old"),
+                take(&mut payload, "new"),
+            ],
+            None,
+        ),
+        "__vis_attach_page__" => {
+            let source = take(&mut payload, "source");
+            let mut input = match source {
+                Value::String(path) => Object::from_iter([("path".into(), json!(path))]),
+                Value::Object(input) => input
+                    .into_iter()
+                    .filter(|(k, _)| matches!(k.as_str(), "base64" | "filename" | "app"))
+                    .collect(),
+                _ => Object::new(),
+            };
+            input.insert("options".into(), take(&mut payload, "options"));
+            (vec![Value::Object(input)], None)
+        }
+        "list_attachments" => (vec![take(&mut payload, "filename")], None),
+        "__vis_get_attachment__" | "__vis_read_attachment__" => (
+            vec![
+                take(&mut payload, "target"),
+                take(&mut payload, "version"),
+                json!(true),
+            ],
+            None,
+        ),
+        _ => (vec![take(&mut payload, "request")], None),
+    };
+    Some((Some(*name), args, kwargs))
+}
+
+pub(crate) fn result(name: Option<&str>, value: Value) -> Option<Value> {
+    match name {
+        Some("__vis_attach_page__") => {
+            let decoded: Value = serde_json::from_str(value.as_str()?).ok()?;
+            match decoded.get("error") {
+                Some(error) => Some(json!({"__vis_file_error__":error})),
+                None => Some(decoded),
+            }
+        }
+        Some("__vis_get_attachment__" | "__vis_read_attachment__") if value.is_object() => Some(
+            json!({"__vis_file_error__":{"kind": value["version_error"], "message": value["message"]}}),
+        ),
+        Some("__vis_get_attachment__") => serde_json::from_str(value.as_str()?).ok(),
+        _ => Some(value),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn attachment_calls_use_the_session_file_port_contract() {
+        let source = json!({"source":{"base64":"eA==","filename":"a","ignored":1}, "options":{}});
+        let (door, args, _) =
+            arguments("session.attach", source.as_object().unwrap().clone()).unwrap();
+        assert_eq!(door, Some("__vis_attach_page__"));
+        assert_eq!(
+            args,
+            vec![json!({"base64":"eA==","filename":"a","options":{}})]
+        );
+        assert_eq!(
+            result(door, json!(r#"{"id":"test"}"#)),
+            Some(json!({"id":"test"}))
+        );
+        assert_eq!(
+            result(door, json!(r#"{"error":{"kind":"TypeError"}}"#)),
+            Some(json!({"__vis_file_error__":{"kind":"TypeError"}}))
+        );
+        let options =
+            Object::from_iter([("target".into(), json!("a")), ("version".into(), json!(-1))]);
+        let (door, args, _) = arguments("session.read_attachment", options).unwrap();
+        assert_eq!(door, Some("__vis_read_attachment__"));
+        assert_eq!(args, vec![json!("a"), json!(-1), json!(true)]);
+        assert_eq!(result(door, json!("eA==")), Some(json!("eA==")));
+    }
+}

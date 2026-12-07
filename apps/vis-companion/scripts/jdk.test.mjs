@@ -32,8 +32,8 @@ describe('pickJdk', () => {
     expect(found).toBe('/opt/temurin-21');
   });
 
-  // The everyday state of this repo: the toolchain pins GraalVM 25 and exports it as
-  // JAVA_HOME, while the only JDK that can build the bundle sits in SDKMAN. Inheriting
+  // A common machine state: a GraalVM 25 is JAVA_HOME, while the only JDK that can
+  // build the bundle sits in SDKMAN. Inheriting
   // JAVA_HOME would fail inside AGP's JdkImageTransform, minutes into the release.
   it('walks past a GraalVM JAVA_HOME to the stock 21 in SDKMAN', () => {
     const found = pickJdk(

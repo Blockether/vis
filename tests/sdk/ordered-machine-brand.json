@@ -1,0 +1,55 @@
+{
+  "steps": [
+    {
+      "kind": "setup",
+      "request": {
+        "method": "POST",
+        "path": "/v1/clients",
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "body": {
+          "name": "fixture",
+          "kind": "test"
+        }
+      },
+      "status": 200,
+      "bind": {
+        "${fixture}": "/body/json/client_id"
+      },
+      "authenticate": true
+    },
+    {
+      "kind": "exchange",
+      "route": "GET /v1/settings/:id",
+      "index": 1,
+      "client": "${fixture}"
+    },
+    {
+      "kind": "exchange",
+      "route": "POST /v1/settings",
+      "index": 1,
+      "client": "${fixture}"
+    },
+    {
+      "kind": "exchange",
+      "route": "GET /v1/web/brand",
+      "index": 1,
+      "client": "${fixture}"
+    },
+    {
+      "kind": "exchange",
+      "route": "PUT /v1/web/brand",
+      "index": 1,
+      "client": "${fixture}"
+    },
+    {
+      "kind": "exchange",
+      "route": "DELETE /v1/web/brand",
+      "index": 1,
+      "client": "${fixture}"
+    }
+  ]
+}

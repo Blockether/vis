@@ -66,7 +66,7 @@ export function BackgroundTasks(props: BackgroundProps) {
       previous = rows;
       setNow(Date.now());
       notify();
-    });
+    }, { replay: false });
   }, [subscriptions, sid]);
   const snapshot = useCallback(() => subscriptions.tasks(sid), [subscriptions, sid]);
   const all = useSyncExternalStore(subscribe, snapshot);

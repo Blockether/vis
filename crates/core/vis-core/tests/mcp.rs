@@ -1,0 +1,612 @@
+use serde_json::{Value, json};
+use std::{
+    cell::{Cell, RefCell},
+    collections::BTreeMap,
+    rc::Rc,
+};
+use vis_core::{
+    ApiError, Body, Config, Gateway, Ports, Request,
+    mcp::{Catalog, Connection, Definition, Host, MemoryHost, Registry},
+    ports::Readiness,
+    services::{ApiFuture, Services},
+    store::{SettingChanges, SettingOwner, Settings, Store, StoreError, StoreFuture},
+    testing::{CountedIds, InlineSpawner, ManualClock, ready},
+};
+use vis_testkit::assert_schema;
+
+#[derive(Default)]
+struct Fixture(MemoryHost, Cell<usize>);
+
+impl Host for Fixture {
+    fn definitions(&self, owner: SettingOwner) -> ApiFuture<'_, Vec<Definition>> {
+        self.0.definitions(owner)
+    }
+    fn write(&self, owner: SettingOwner, name: String, def: Option<Value>) -> ApiFuture<'_, ()> {
+        self.0.write(owner, name, def)
+    }
+    fn connect(&self, def: Definition) -> ApiFuture<'_, Rc<dyn Connection>> {
+        Box::pin(async move {
+            self.1.set(self.1.get() + 1);
+            let needed = def.spec["url"] == "http://127.0.0.1/auth";
+            let tools = if needed {
+                vec![]
+            } else {
+                vec![
+                    json!({"name":"echo","description":"Return a value","inputSchema":{"type":"object"}}),
+                    json!({"name":"private","_meta":{"ui":{"visibility":["model"]}}}),
+                ]
+            };
+            Ok(Rc::new(Peer(Catalog {
+                tools,
+                needs_auth: needed,
+                ..Catalog::default()
+            })) as Rc<dyn Connection>)
+        })
+    }
+}
+
+#[derive(Default)]
+struct FirstConnectWaits(Cell<bool>);
+
+impl Host for FirstConnectWaits {
+    fn connect(&self, _: Definition) -> ApiFuture<'_, Rc<dyn Connection>> {
+        if self.0.replace(true) {
+            Box::pin(async { Ok(Rc::new(Peer(Catalog::default())) as Rc<dyn Connection>) })
+        } else {
+            Box::pin(std::future::pending())
+        }
+    }
+}
+
+#[test]
+fn a_cancelled_stdio_start_does_not_hold_the_link_open() {
+    use std::{
+        future::Future,
+        task::{Context, Poll, Waker},
+    };
+    let registry = Registry::new(Rc::new(FirstConnectWaits::default()));
+    let owner = SettingOwner::Global;
+    let def = Definition {
+        name: "fixture".into(),
+        spec: json!({"transport":"stdio","command":"fixture"}),
+        managed: true,
+    };
+    let mut cancelled = Box::pin(registry.start(owner.clone(), def.clone()));
+    assert!(matches!(
+        cancelled
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop())),
+        Poll::Pending
+    ));
+    drop(cancelled);
+    ready(registry.start(owner.clone(), def.clone()));
+    assert_eq!(
+        registry.summary(std::slice::from_ref(&owner), &owner, &def, "global")["is_connected"],
+        true
+    );
+}
+
+#[derive(Default)]
+struct RestartHost {
+    definitions: MemoryHost,
+    opened: Cell<usize>,
+    calls: Rc<Cell<usize>>,
+    fail_handshake: bool,
+}
+
+impl Host for RestartHost {
+    fn definitions(&self, owner: SettingOwner) -> ApiFuture<'_, Vec<Definition>> {
+        self.definitions.definitions(owner)
+    }
+    fn connect(&self, _: Definition) -> ApiFuture<'_, Rc<dyn Connection>> {
+        let first = self.opened.get() == 0;
+        self.opened.set(self.opened.get() + 1);
+        let calls = self.calls.clone();
+        let fail = self.fail_handshake;
+        Box::pin(async move {
+            if first && fail {
+                return Err(ApiError::new(503, "mcp/unavailable", "Handshake failed."));
+            }
+            Ok(Rc::new(RestartPeer {
+                catalog: Catalog::default(),
+                is_first: first,
+                closed: Cell::new(false),
+                calls,
+            }) as Rc<dyn Connection>)
+        })
+    }
+}
+
+struct RestartPeer {
+    catalog: Catalog,
+    is_first: bool,
+    closed: Cell<bool>,
+    calls: Rc<Cell<usize>>,
+}
+impl Connection for RestartPeer {
+    fn catalog(&self) -> &Catalog {
+        &self.catalog
+    }
+    fn is_closed(&self) -> bool {
+        self.closed.get()
+    }
+    fn call<'a>(&'a self, _: &'a str, _: Value) -> ApiFuture<'a, Value> {
+        Box::pin(async move {
+            self.calls.set(self.calls.get() + 1);
+            if self.is_first {
+                self.closed.set(true);
+                return Err(ApiError::new(
+                    400,
+                    "mcp/timeout",
+                    "The MCP server timed out.",
+                ));
+            }
+            Ok(json!({"resources": []}))
+        })
+    }
+}
+
+#[test]
+fn background_reconcile_repairs_global_links_but_respects_kill_and_scope() {
+    let host = Rc::new(RestartHost {
+        fail_handshake: true,
+        ..Default::default()
+    });
+    let registry = Registry::new(host.clone());
+    let owner = SettingOwner::Global;
+    let name = "fixture".to_owned();
+    let spec = json!({"transport":"stdio","command":"fixture"});
+    ready(
+        host.definitions
+            .write(owner.clone(), name.clone(), Some(spec.clone())),
+    )
+    .unwrap();
+    ready(host.definitions.write(
+        SettingOwner::Session("session".into()),
+        "private".into(),
+        Some(spec.clone()),
+    ))
+    .unwrap();
+    ready(registry.reconcile_global()).unwrap();
+    assert_eq!(host.opened.get(), 1);
+    ready(registry.reconcile_global()).unwrap();
+    let def = ready(registry.own(&owner)).unwrap().remove(&name).unwrap();
+    let summary = || registry.summary(std::slice::from_ref(&owner), &owner, &def, "global");
+    assert_eq!(summary()["is_connected"], true);
+    ready(registry.reconcile_global()).unwrap();
+    assert_eq!(host.opened.get(), 2);
+    ready(host.definitions.write(owner.clone(), name.clone(), None)).unwrap();
+    ready(registry.reconcile_global()).unwrap();
+    assert_eq!(summary()["is_connected"], false);
+    ready(
+        host.definitions
+            .write(owner.clone(), name.clone(), Some(spec)),
+    )
+    .unwrap();
+    ready(registry.reconcile_global()).unwrap();
+    assert_eq!(host.opened.get(), 3);
+    ready(registry.disconnect(owner.clone(), name, true));
+    ready(registry.reconcile_global()).unwrap();
+    assert_eq!(host.opened.get(), 3);
+    assert_eq!(summary()["is_killed"], true);
+}
+
+#[test]
+fn a_closed_connection_is_replaced_without_retrying_the_failed_request() {
+    let host = Rc::new(RestartHost::default());
+    let registry = Registry::new(host.clone());
+    let owner = SettingOwner::Global;
+    let name = "fixture";
+    ready(host.definitions.write(
+        owner.clone(),
+        name.into(),
+        Some(json!({"transport":"stdio","command":"fixture"})),
+    ))
+    .unwrap();
+    let owners = std::slice::from_ref(&owner);
+    let call = || ready(registry.call(owners, name, "resources/list", json!({}), false));
+    assert!(call().is_err());
+    assert_eq!((host.opened.get(), host.calls.get()), (1, 1));
+    let def = ready(registry.effective(owners))
+        .unwrap()
+        .remove(name)
+        .unwrap()
+        .1;
+    let row = registry.summary(owners, &owner, &def, "global");
+    assert_eq!(row["status"], "unhealthy");
+    assert_eq!(row["is_connected"], false);
+    assert_eq!(call().unwrap(), json!({"resources": []}));
+    assert_eq!((host.opened.get(), host.calls.get()), (2, 2));
+}
+
+#[test]
+fn a_failed_handshake_does_not_block_the_next_request() {
+    let host = Rc::new(RestartHost {
+        fail_handshake: true,
+        ..Default::default()
+    });
+    let registry = Registry::new(host.clone());
+    let owner = SettingOwner::Global;
+    ready(host.definitions.write(
+        owner.clone(),
+        "fixture".into(),
+        Some(json!({"transport":"stdio","command":"fixture"})),
+    ))
+    .unwrap();
+    let call = || {
+        ready(registry.call(
+            std::slice::from_ref(&owner),
+            "fixture",
+            "resources/list",
+            json!({}),
+            false,
+        ))
+    };
+    assert!(call().is_err());
+    assert_eq!((host.opened.get(), host.calls.get()), (1, 0));
+    assert_eq!(call().unwrap(), json!({"resources": []}));
+    assert_eq!((host.opened.get(), host.calls.get()), (2, 1));
+}
+
+struct Peer(Catalog);
+impl Connection for Peer {
+    fn catalog(&self) -> &Catalog {
+        &self.0
+    }
+    fn call<'a>(&'a self, _: &'a str, params: Value) -> ApiFuture<'a, Value> {
+        Box::pin(async move {
+            Ok(json!({"content":[{"type":"text","text":params["arguments"]["value"]}]}))
+        })
+    }
+}
+
+fn setup() -> Gateway {
+    Gateway::with_services(
+        Config::default(),
+        Ports {
+            clock: Rc::new(ManualClock::default()),
+            random: Rc::new(CountedIds::default()),
+            spawner: Rc::new(InlineSpawner),
+        },
+        Readiness::Ready,
+        Services {
+            mcp: Rc::new(Registry::new(Rc::new(Fixture::default()))),
+            ..Services::default()
+        },
+    )
+}
+
+fn request(g: &Gateway, method: &str, path: &str, body: Value, status: u16, schema: &str) -> Value {
+    let mut r = Request::new(method, path);
+    if !body.is_null() {
+        r = r.with_body(serde_json::to_vec(&body).unwrap());
+    }
+    r.headers.insert("x-vis-protocol", "23");
+    let response = ready(g.handle(r));
+    let Body::Bytes(bytes) = response.body else {
+        panic!("expected a finite reply");
+    };
+    let result: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(response.status, status, "{result}");
+    assert_schema("gateway", schema, &result);
+    result
+}
+
+const SERVERS: &str = "/v1/mcp/servers";
+const ROW: &str = "/v1/mcp/servers/figma-dev";
+
+#[test]
+fn inventory_save_preserves_credentials_and_lifecycle_holds_down_server() {
+    let g = setup();
+    let write = |method, route, name, with_secrets| {
+        let mut server =
+            json!({"transport":"stdio","command":"fixture-mcp","args":["mode"],"timeout_ms":1400});
+        if with_secrets {
+            server["env"] = json!({"PRIVATE_KEY":"marker-value"});
+        }
+        request(
+            &g,
+            method,
+            route,
+            json!({"name":name,"server":server}),
+            200,
+            "mcp_server",
+        )
+    };
+    let first = write("POST", SERVERS, "Fígma DEV", true);
+    assert_eq!(first["name"], "figma-dev");
+    assert_eq!(first["status"], "connecting");
+    let edited = write("PUT", ROW, "ignored", false);
+    assert_eq!(edited["env_names"], json!(["PRIVATE_KEY"]));
+    assert!(!edited.to_string().contains("marker-value"));
+    let inventory = request(&g, "GET", SERVERS, Value::Null, 200, "mcp_servers");
+    assert_eq!(inventory["servers"], json!([edited]));
+    let row = |operation, body| {
+        request(
+            &g,
+            "POST",
+            &format!("{ROW}/actions/{operation}"),
+            body,
+            200,
+            "mcp_server",
+        )
+    };
+    assert_eq!(row("kill", Value::Null)["is_killed"], true);
+    assert!(
+        ready(g.services().mcp.call(
+            &[SettingOwner::Global],
+            "figma Dev",
+            "tools/list",
+            json!({}),
+            false
+        ))
+        .is_err()
+    );
+    assert_eq!(row("start", Value::Null)["tools"], 2);
+    for (app, method) in [(true, "prompts/get"), (false, "ping")] {
+        let error = ready(g.services().mcp.call(
+            &[SettingOwner::Global],
+            "figma-dev",
+            method,
+            json!({}),
+            app,
+        ))
+        .unwrap_err();
+        assert_eq!(error.status, 403);
+    }
+    let list = ready(g.services().mcp.call(
+        &[SettingOwner::Global],
+        "figma-dev",
+        "tools/list",
+        json!({}),
+        true,
+    ))
+    .unwrap();
+    assert_eq!(list["tools"].as_array().unwrap().len(), 1);
+    assert!(
+        ready(g.services().mcp.call(
+            &[SettingOwner::Global],
+            "figma-dev",
+            "tools/call",
+            json!({"name":"private"}),
+            true
+        ))
+        .is_err()
+    );
+    assert_eq!(
+        row("enable", json!({"enabled":false}))["status"],
+        "disabled"
+    );
+    assert_eq!(row("start", Value::Null)["status"], "disabled");
+    assert_eq!(
+        request(&g, "DELETE", ROW, Value::Null, 200, "mcp_deleted")["is_deleted"],
+        true
+    );
+    assert_eq!(
+        request(&g, "GET", SERVERS, Value::Null, 200, "mcp_servers")["servers"],
+        json!([])
+    );
+}
+
+#[test]
+fn probe_asks_for_oauth_without_writing_and_missing_flow_is_typed() {
+    let g = setup();
+    let test = request(
+        &g,
+        "POST",
+        &format!("{SERVERS}/actions/test"),
+        json!({"name":"remote","server":{"transport":"streamable_http","url":"http://127.0.0.1/auth"}}),
+        200,
+        "mcp_test",
+    );
+    assert_eq!(
+        test,
+        json!({"name":"remote","is_connected":false,"needs_auth":true,"tools":[]})
+    );
+    assert_eq!(
+        request(&g, "GET", SERVERS, Value::Null, 200, "mcp_servers")["servers"],
+        json!([])
+    );
+    request(
+        &g,
+        "POST",
+        SERVERS,
+        json!({"name":"remote","server":{"transport":"streamable_http","url":"http://127.0.0.1/auth"}}),
+        200,
+        "mcp_server",
+    );
+    let mode = request(
+        &g,
+        "POST",
+        &format!("{SERVERS}/remote/auth/start"),
+        json!({"callback_mode":7}),
+        400,
+        "error_response",
+    );
+    assert_eq!(mode["error"]["type"], "oauth-error");
+    let flow = |op, status, schema| {
+        request(
+            &g,
+            "POST",
+            &format!("{ROW}/auth/{op}"),
+            json!({"flow_id":" nonexistent "}),
+            status,
+            schema,
+        )
+    };
+    assert_eq!(
+        flow("poll", 404, "error_response")["error"]["type"],
+        "oauth-flow-not-found"
+    );
+    assert_eq!(
+        flow("cancel", 200, "mcp_auth_cancelled"),
+        json!({"flow_id":"nonexistent","is_cancelled":true})
+    );
+    let error = request(
+        &g,
+        "POST",
+        &format!("{ROW}/actions/kill?scope=project"),
+        Value::Null,
+        400,
+        "error_response",
+    );
+    assert_eq!(error["error"]["type"], "global-only");
+}
+
+#[derive(Default)]
+struct Scopes {
+    values: RefCell<BTreeMap<SettingOwner, Settings>>,
+    reject_write: Cell<bool>,
+}
+
+impl Store for Scopes {
+    fn settings_read(&self, owner: SettingOwner) -> StoreFuture<'_, Settings> {
+        Box::pin(async move {
+            Ok(self
+                .values
+                .borrow()
+                .get(&owner)
+                .cloned()
+                .unwrap_or_default())
+        })
+    }
+
+    fn settings_write(
+        &self,
+        owner: SettingOwner,
+        expected: Settings,
+        changes: SettingChanges,
+    ) -> StoreFuture<'_, Settings> {
+        Box::pin(async move {
+            let mut rows = self.values.borrow_mut();
+            let values = rows.entry(owner).or_default();
+            if self.reject_write.replace(false) {
+                values.insert("sounds".into(), json!(false));
+            }
+            if *values != expected {
+                return Err(StoreError::Conflict);
+            }
+            for (key, value) in changes {
+                match value {
+                    Some(v) => {
+                        values.insert(key, v);
+                    }
+                    None => {
+                        values.remove(&key);
+                    }
+                }
+            }
+            Ok(values.clone())
+        })
+    }
+}
+
+#[test]
+fn scoped_definitions_keep_the_pinned_keys_and_reveal_inherited_rows() {
+    let store = Rc::new(Scopes::default());
+    let group = SettingOwner::Group("group".into());
+    let session = SettingOwner::Session("session".into());
+    let owners = [SettingOwner::Global, group.clone(), session.clone()];
+    let host = Rc::new(MemoryHost::default());
+    let make = || Registry::new(host.clone()).with_scoped_store(store.clone());
+    let registry = make();
+    let group_spec = json!({"transport":"stdio","command":"group"});
+    let session_spec = json!({"transport":"streamable_http","url":"https://mcp.invalid",
+        "auth":{"client_secret":"${MCP_FIXTURE_SECRET}"}});
+    ready(store.settings_write(
+        group.clone(),
+        Settings::new(),
+        SettingChanges::from([
+            (
+                "config:mcp/servers:Local Tool".into(),
+                Some(group_spec.clone()),
+            ),
+            ("config:engines:local-tool".into(), Some(json!(true))),
+        ]),
+    ))
+    .unwrap();
+    store.reject_write.set(true);
+    ready(registry.write(group.clone(), "local-tool".into(), Some(group_spec.clone()))).unwrap();
+    let group_settings = ready(store.settings_read(group.clone())).unwrap();
+    assert_eq!(group_settings.len(), 3);
+    assert_eq!(group_settings["sounds"], false);
+    assert_eq!(group_settings["config:mcp/servers:local-tool"], group_spec);
+    assert!(!group_settings.contains_key("config:mcp/servers:Local Tool"));
+
+    ready(registry.write(
+        session.clone(),
+        "local-tool".into(),
+        Some(session_spec.clone()),
+    ))
+    .unwrap();
+    let mut literal = session_spec.clone();
+    literal["auth"]["client_secret"] = json!("fixture-literal");
+    assert_eq!(
+        ready(registry.write(session.clone(), "local-tool".into(), Some(literal)))
+            .unwrap_err()
+            .status,
+        503
+    );
+
+    let reopened = make();
+    let effective = ready(reopened.effective(&owners)).unwrap();
+    assert_eq!(effective["local-tool"].0, session);
+    assert_eq!(effective["local-tool"].1.spec, session_spec);
+    ready(reopened.write(session, "local-tool".into(), None)).unwrap();
+    let inherited = ready(reopened.effective(&owners)).unwrap();
+    assert_eq!(inherited["local-tool"].0, group);
+    assert_eq!(inherited["local-tool"].1.spec, group_spec);
+    ready(reopened.set_available(owners[1].clone(), "local-tool".into(), false)).unwrap();
+    let key = vis_core::mcp::resource_setting("local-tool");
+    assert_eq!(
+        key,
+        "mcp_11b9cfe814ff451d741d8a1bb49fdba1dd52d876b6ab178711192a65e2e68a53"
+    );
+    assert_eq!(ready(store.settings_read(group)).unwrap()[&key], false);
+    let reopened = make();
+    let effective = ready(reopened.effective(&owners)).unwrap();
+    assert!(!reopened.enabled(&owners, &effective["local-tool"].1));
+    ready(reopened.set_available(owners[2].clone(), "local-tool".into(), true)).unwrap();
+    let effective = ready(reopened.effective(&owners)).unwrap();
+    assert!(reopened.enabled(&owners, &effective["local-tool"].1));
+}
+
+#[test]
+fn group_servers_connect_once_per_session_and_refresh_after_edits() {
+    let host = Rc::new(Fixture::default());
+    let registry = Registry::new(host.clone());
+    let group = SettingOwner::Group("group".into());
+    let scope = |id: &str| {
+        [
+            SettingOwner::Global,
+            group.clone(),
+            SettingOwner::Session(id.into()),
+        ]
+    };
+    let name = "echo";
+    ready(registry.write(
+        group.clone(),
+        name.into(),
+        Some(json!({"transport":"stdio","command":"fixture"})),
+    ))
+    .unwrap();
+    let list = |id| ready(registry.call(&scope(id), name, "tools/list", json!({}), false)).unwrap();
+    assert_eq!(list("first")["tools"][0]["name"], name);
+    list("first");
+    list("second");
+    assert_eq!(host.1.get(), 2);
+    ready(registry.release_session("first"));
+    list("second");
+    assert_eq!(host.1.get(), 2);
+    list("first");
+    assert_eq!(host.1.get(), 3);
+    ready(registry.write(
+        group.clone(),
+        name.into(),
+        Some(json!({"transport":"stdio","command":"new-fixture"})),
+    ))
+    .unwrap();
+    list("first");
+    list("second");
+    assert_eq!(host.1.get(), 5);
+}

@@ -1,0 +1,6 @@
+id: header-lookup-inline
+valid:
+  - "fn f(h: &Headers) -> Option<&str> { header(h, \"retry-after\") }"
+  - "fn f(h: &Headers) -> Option<&String> { h.get(\"retry-after\") }"
+invalid:
+  - "fn f(h: &Headers) -> Option<&str> { h.iter().find(|(k, _)| k.eq_ignore_ascii_case(\"retry-after\")).map(|(_, v)| v.as_str()) }"

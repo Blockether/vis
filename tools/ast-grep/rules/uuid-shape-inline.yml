@@ -1,0 +1,21 @@
+id: uuid-shape-inline
+language: rust
+severity: error
+message: Use vis_codec::id::is_uuid. Do not write a new UUID shape check.
+note: |
+  Eleven copies of this check existed. vis-schema and vis-testkit do not depend on vis-codec,
+  and the decision trainer accepts lower case only, so they keep their own copy.
+rule:
+  pattern: $A && $B
+  all:
+    - has: { pattern: $T.len() == 36, stopBy: end }
+    - has: { pattern: $I.enumerate(), stopBy: end }
+  not:
+    inside: { pattern: $C && $D, stopBy: neighbor }
+files:
+  - crates/**/*.rs
+ignores:
+  - crates/core/vis-codec/src/id.rs
+  - crates/core/vis-schema/src/formats.rs
+  - crates/test/vis-testkit/src/lib.rs
+  - crates/inference/vis-inference-native/src/decision_training.rs

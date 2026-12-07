@@ -6,7 +6,7 @@ import { renderOpenBands } from '../../test-settings';
 import { GatewayClient } from '../../lib/gateway';
 import type { RouterProvider, SettingValue, SettingsResponse, SettingsTarget, Toggle } from '../../lib/types';
 import { ScopedSettingsDialog } from './ScopedSettingsDialog';
-import fixture from '../../../../../packages/vis-contract/resources/vis-contract/fixtures/setting-models.json';
+import fixture from '../../../../../contract/fixtures/setting-models.json';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 

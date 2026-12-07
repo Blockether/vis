@@ -1,0 +1,140 @@
+{
+  "steps": [
+    {
+      "kind": "setup",
+      "status": 200,
+      "request": {
+        "method": "POST",
+        "path": "/v1/clients",
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "fixture",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "body": {
+          "kind": "test"
+        }
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 201,
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions",
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "fixture",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "body": {
+          "root": "${workspace}",
+          "title": "SDK fixture"
+        }
+      },
+      "bind": {
+        "e90ac360-aa8d-4304-ae55-00585da64a9f": "/body/json/id"
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 201,
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions",
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "fixture",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "body": {
+          "root": "${workspace}",
+          "title": "Second SDK fixture"
+        }
+      },
+      "bind": {
+        "1d10676d-28c5-4a1c-88e2-caff6f167913": "/body/json/id"
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 200,
+      "request": {
+        "method": "POST",
+        "path": "/v1/projects/actions/ensure",
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "fixture",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "body": {
+          "root": "${workspace}"
+        }
+      },
+      "bind": {
+        "0784b43f-884c-4875-ac9a-c13db7476a1f": "/body/json/id"
+      }
+    },
+    {
+      "kind": "exchange",
+      "route": "POST /v1/session-groups",
+      "index": 1,
+      "bind": {
+        "04b1807c-8847-4792-b43c-2fd8334b994d": "/body/json/id"
+      }
+    },
+    {
+      "kind": "exchange",
+      "route": "GET /v1/session-groups",
+      "index": 1
+    },
+    {
+      "kind": "exchange",
+      "route": "PATCH /v1/session-groups/:gid",
+      "index": 1
+    },
+    {
+      "kind": "setup",
+      "status": 200,
+      "request": {
+        "method": "PUT",
+        "path": "/v1/sessions/e90ac360-aa8d-4304-ae55-00585da64a9f/group",
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "fixture",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "body": {
+          "group_id": "04b1807c-8847-4792-b43c-2fd8334b994d"
+        }
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 200,
+      "request": {
+        "method": "PUT",
+        "path": "/v1/sessions/1d10676d-28c5-4a1c-88e2-caff6f167913/group",
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "fixture",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "body": {
+          "group_id": "04b1807c-8847-4792-b43c-2fd8334b994d"
+        }
+      }
+    },
+    {
+      "kind": "exchange",
+      "route": "DELETE /v1/session-groups/:gid",
+      "index": 1
+    }
+  ]
+}

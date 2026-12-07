@@ -1,0 +1,166 @@
+//! Runtime-neutral extension contributions supplied by a host.
+
+use crate::{ApiError, automation::AutomationRunner, services::ApiFuture, store::SessionFacts};
+use serde_json::Value;
+use std::sync::Arc;
+
+pub mod client;
+pub mod packages;
+
+/// Reload the host catalogs and tell subscribed clients when the reload ends.
+pub async fn reload(
+    g: &crate::Gateway,
+    root: Option<String>,
+) -> Result<(String, Reload), ApiError> {
+    let id = g.ports().random.uuid().ok_or_else(|| {
+        ApiError::new(
+            503,
+            "extensions-unavailable",
+            "The extension runtime is not available",
+        )
+    })?;
+    let report = g.services().extensions.reload(root).await?;
+    g.services()
+        .events
+        .publish_view(
+            None,
+            vis_events::Kind::ExtensionsReloaded,
+            g.ports().clock.wall_ms(),
+            [("reload_id".into(), serde_json::json!(id))]
+                .into_iter()
+                .collect(),
+            false,
+        )
+        .await?;
+    Ok((id, report))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Channel {
+    Web,
+    Tui,
+}
+
+#[derive(Debug)]
+pub struct Keybinding {
+    pub extension: String,
+    pub group: String,
+    pub key: String,
+}
+
+#[derive(Debug, Default)]
+pub struct Reload {
+    pub loaded: u64,
+    pub failed: u64,
+    pub scopes: Vec<Value>,
+}
+
+/// Public operations on an approved provider binding. Credential callbacks are
+/// not part of this port.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProviderCallback {
+    Status,
+    Limits,
+    EnrichModels,
+    Auth,
+    AuthPrompt,
+    Logout,
+}
+
+impl ProviderCallback {
+    pub const fn slot(self) -> &'static str {
+        match self {
+            Self::Status => "status_fn",
+            Self::Limits => "limits_fn",
+            Self::EnrichModels => "enrich_models_fn",
+            Self::Auth => "auth_fn",
+            Self::AuthPrompt => "auth_prompt_fn",
+            Self::Logout => "logout_fn",
+        }
+    }
+}
+
+/// Accept a line from the worker during its active sign-in call.
+pub type AuthPrint = Arc<dyn Fn(&str) + Send + Sync>;
+
+/// One lease of the approved registrations for an admitted session. The host
+/// supplies trusted callback context, enforces revocation, and bounds calls.
+pub trait ProviderBindings {
+    fn live(&self) -> bool {
+        true
+    }
+    fn cached(&self, _id: &str, _callback: ProviderCallback) -> Option<Value> {
+        None
+    }
+    fn provider(&self, id: &str) -> Option<&Value>;
+
+    fn call<'a>(&'a self, id: &'a str, callback: ProviderCallback) -> ApiFuture<'a, Value>;
+
+    fn authorize<'a>(&'a self, id: &'a str, _print: AuthPrint) -> ApiFuture<'a, Value> {
+        self.call(id, ProviderCallback::Auth)
+    }
+}
+
+/// The host controls package trust, loading and code execution. A catalog read
+/// never evaluates a declaration. Errors must not include package credentials.
+pub trait Host {
+    /// Installed, model-free automation callbacks. An absent runner must not
+    /// fall back to a model request.
+    fn automation_runner(&self) -> Option<&dyn AutomationRunner> {
+        None
+    }
+    fn commands<'a>(
+        &'a self,
+        _session: &'a SessionFacts,
+        _channel: Channel,
+    ) -> ApiFuture<'a, Vec<Value>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+    fn keybindings<'a>(&'a self, _session: &'a SessionFacts) -> ApiFuture<'a, Vec<Value>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+    fn keybinding<'a>(
+        &'a self,
+        _session: &'a SessionFacts,
+        _binding: &'a Keybinding,
+    ) -> ApiFuture<'a, Option<Value>> {
+        Box::pin(async { Ok(None) })
+    }
+    fn reload(&self, _workspace: Option<String>) -> ApiFuture<'_, Reload> {
+        Box::pin(async {
+            Err(ApiError::new(
+                503,
+                "extensions-unavailable",
+                "The extension runtime is not available",
+            ))
+        })
+    }
+    /// Existing extension and public symbol names in the session environment.
+    fn names<'a>(&'a self, _session: &'a SessionFacts) -> ApiFuture<'a, Names> {
+        Box::pin(async { Ok(Names::default()) })
+    }
+    /// Resolve result attachments in the same session, in upload ID order.
+    fn attachments<'a>(
+        &'a self,
+        _session: &'a SessionFacts,
+        ids: &'a [String],
+    ) -> ApiFuture<'a, Vec<Value>> {
+        Box::pin(async move {
+            if ids.is_empty() {
+                Ok(vec![])
+            } else {
+                Err(client::invalid_manifest(None))
+            }
+        })
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Names {
+    pub extensions: Vec<String>,
+    pub symbols: Vec<String>,
+}
+
+#[derive(Debug)]
+pub struct Offline;
+impl Host for Offline {}

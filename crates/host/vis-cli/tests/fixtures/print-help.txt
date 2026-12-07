@@ -1,0 +1,72 @@
+Usage: vis-agent -p [FLAGS] "prompt"
+
+Flags:
+  --runtime ID      Use python or babashka for a new session.
+  -p, --print       Run one-shot agent work. Required for a prompt.
+  --json            Print result as a single JSON envelope.
+  --code            Print only [:code] block contents from the
+                    parsed Markdown. Concatenated in source order;
+                    no fences, no language tags. Pipes cleanly
+                    into editors / interpreters. Errors when
+                    the answer contains no [:code] blocks.
+  --json-schema JSON|@FILE
+                    Make the final answer one JSON document that
+                    validates against this JSON Schema (2020-12).
+                    Give the schema inline or as @path/to/file.json.
+                    Vis checks the schema before the run, then asks
+                    the model again for an invalid answer (3 tries).
+                    Stdout gets only the JSON; with --json, the
+                    envelope's structured field holds it. Exit 2:
+                    unusable schema. Exit 1: no valid answer.
+  --raw             Render the answer as raw text (no markdown
+                    bold/italics/heading bars). This is also the
+                    auto-default when stdout is not a TTY (piped
+                    or redirected), so `vis-agent ... > out.txt`
+                    produces clean text without ANSI noise.
+  --toggles LIST    Comma-separated NAME=VALUE pairs setting any
+                    registered snake_case toggle id for this run only, e.g.
+                    --toggles reasoning_level=deep
+                    A VALUE cannot contain a comma.
+  --full-trace-stream
+                    Stream a pretty terminal trace while the run is
+                    happening, then print the answer.
+  --full-trace-json-stream
+                    Stream raw JSON trace frames, one object per line.
+                    Append the delta of each text frame. A text frame
+                    with its full text replaces the text so far.
+  --trajectory PATH Write the run to PATH as an ATIF trajectory (JSON).
+                    Known credentials become [REDACTED]. Only you can
+                    read the file.
+  --debug           Enable verbose debug logging.
+  --provider PROVIDER  Use this provider (e.g. openai, anthropic).
+  --model MODEL        Override the configured model. Also accepts
+                       provider/name (e.g. openai/gpt-4o).
+  --reasoning-effort E  Exact provider-native effort that the model offers (e.g. low or xhigh).
+  --name NAME          Set the agent name (default: cli).
+  --db PATH|:memory    Override the SQLite store directory (or :memory).
+  --session-id ID      Continue an existing persisted session.
+  --persist            Write this run to the --db store (default
+                       ~/.vis/vis.mdb) as a resumable :cli session.
+                       Without it a run is ephemeral: no resume.
+  --no-global          Skip ~/.vis config, extensions, AGENTS.md and skills.
+  --no-project         Skip the project config, extensions, AGENTS.md and skills.
+  --vanilla            Both --no-global and --no-project. Providers stay.
+  --extensions LIST    Use only these extensions (gh,py), all but these
+                       (-spel,-uplink) or none. Env: VIS_EXTENSIONS,
+                       VIS_SOURCES=global|project|none.
+  --tools LIST         Keep only these tools of their extensions
+                       (py.lint_code,py.repl_*) or turn these off
+                       (-py.repl_stop). Env: VIS_TOOLS. With --session-id,
+                       replace the saved list of that session.
+  --                   End flag parsing: every later word is prompt
+                       text, dashes and all.
+
+Examples:
+  vis-agent -p --provider zai-coding-plan --model glm-5.3 --reasoning-effort high --json "Task"
+  vis-agent -p "Throwaway one-shot probe"
+  vis-agent -p --json --model gpt-4o "Explain auth flow"
+  vis-agent -p --json-schema @city.json "Name the capital of Poland"
+  vis-agent -p --toggles reasoning_level=deep "Run the test suite and fix failures"
+  vis-agent -p --toggles reasoning_level=balanced "Refactor carefully"
+  vis-agent -p --persist --provider anthropic --model claude-sonnet-4-20250514 "Keep this"
+  vis-agent -p --vanilla --json-schema @city.json "Name the capital of Poland"

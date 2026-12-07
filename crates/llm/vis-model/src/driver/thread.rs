@@ -1,0 +1,825 @@
+//! An Anthropic thread is an optional cache of canonical session history.
+use super::*;
+use serde_json::json;
+use vis_codec::etag::sha256_hex;
+use vis_providers::ports::HttpRequest;
+
+/// The host removes a saved cursor before returning it. A failure is a cache miss.
+pub trait ThreadStore {
+    fn accepts(&self, _session: &str) -> bool {
+        true
+    }
+    fn take(&self, session: &str) -> Option<Value>;
+    fn put(&self, session: &str, cursor: Value);
+}
+
+const BETA: &str = "message-threads-2026-08-12";
+const TTL: u64 = 300_000;
+const MAX_SESSIONS: usize = 32;
+const MAX_HISTORY_BYTES: usize = 256 * 1024;
+
+#[derive(Default)]
+pub(super) struct Pool {
+    states: BTreeMap<String, State>,
+    durable: Option<(Rc<dyn ThreadStore>, Rc<dyn ClockPort>)>,
+}
+
+struct State {
+    touched: u64,
+    identity: Identity,
+    cursor: Option<Cursor>,
+    disabled: bool,
+    invalid_thinking: usize,
+    refused: Vec<Refused>,
+}
+
+#[derive(PartialEq)]
+struct Identity {
+    url: String,
+    headers: Headers,
+    fields: Value,
+}
+
+struct Cursor {
+    id: String,
+    history: Vec<Value>,
+    replayed: bool,
+    paused: bool,
+}
+
+struct Refused {
+    prefix: Vec<Value>,
+    start: usize,
+}
+
+pub(super) struct Plan {
+    identity: Identity,
+    body: Value,
+    starting_history: Vec<Value>,
+    invalid_thinking: usize,
+    refuse_from: usize,
+    refused: Vec<Refused>,
+    invalid_input: bool,
+    delta: Option<(usize, Cursor)>,
+    disabled: bool,
+    replayed: bool,
+    bypass: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Repair {
+    Miss,
+    Create,
+    Disable,
+}
+
+impl Repair {
+    pub(super) fn from_code(code: &str) -> Option<Self> {
+        match code {
+            "thread_not_found" => Some(Self::Miss),
+            "thread_already_continued" | "thread_continue_in_flight" => Some(Self::Create),
+            "thread_unsupported_request" => Some(Self::Disable),
+            _ => None,
+        }
+    }
+}
+
+impl Pool {
+    pub(super) fn persistent(store: Rc<dyn ThreadStore>, clock: Rc<dyn ClockPort>) -> Self {
+        Self {
+            states: BTreeMap::new(),
+            durable: Some((store, clock)),
+        }
+    }
+
+    pub(super) fn store(&self) -> Option<Rc<dyn ThreadStore>> {
+        self.durable.as_ref().map(|(store, _)| store.clone())
+    }
+
+    pub(super) fn plan(&mut self, session: &str, wire: &HttpRequest, now: u64) -> Option<Plan> {
+        let mut body: Value = serde_json::from_slice(&wire.body).ok()?;
+        let flags = body.as_object_mut()?.remove("thread");
+        let bypass = flags == Some(Value::Null) || body.get("fallbacks").is_some();
+        if bypass {
+            self.states.remove(session);
+        }
+        let starting_history: Vec<_> = body
+            .get("messages")?
+            .as_array()?
+            .iter()
+            .map(comparable)
+            .collect();
+        let fields = [
+            "model",
+            "system",
+            "tools",
+            "tool_choice",
+            "thinking",
+            "context_management",
+            "output_config",
+            "cache_control",
+        ]
+        .into_iter()
+        .filter_map(|k| body.get(k).map(|v| (k.into(), v.clone())))
+        .collect();
+        let identity = Identity {
+            url: wire.url.clone(),
+            headers: wire.headers.clone(),
+            fields: Value::Object(fields),
+        };
+        let found = self.states.remove(session);
+        let previous_prefix_changed = found.as_ref().is_some_and(|s| {
+            s.identity.fields["system"] != identity.fields["system"]
+                || s.identity.fields["tools"] != identity.fields["tools"]
+        });
+        let invalid_thinking = if previous_prefix_changed {
+            starting_history.len()
+        } else {
+            found.as_ref().map_or(0, |s| s.invalid_thinking)
+        };
+        let mut state = found
+            .filter(|state| state.identity == identity && now.saturating_sub(state.touched) < TTL);
+        let durable = self
+            .durable
+            .as_ref()
+            .filter(|(store, _)| store.accepts(session));
+        let saved = durable.and_then(|(store, clock)| {
+            let row = store.take(session)?;
+            let fresh = row["at"]
+                .as_i64()
+                .and_then(|at| clock.wall_ms().checked_sub(at))
+                .and_then(|age| u64::try_from(age).ok())
+                .is_some_and(|age| age < TTL);
+            (!bypass && fresh && row["version"] == 1).then_some(row)
+        });
+        let invalid_thinking = if saved
+            .as_ref()
+            .is_some_and(|row| row["standing"] != identity.standing())
+        {
+            starting_history.len()
+        } else {
+            invalid_thinking
+        };
+        let disabled = bypass || state.as_ref().is_some_and(|s| s.disabled);
+        let matching = saved.filter(|row| !disabled && row["identity"] == identity.digest());
+        let cursor = if durable.is_some() {
+            // No in-memory copy may bypass the durable consume operation.
+            matching
+                .as_ref()
+                .and_then(|row| Cursor::restore(row, &starting_history))
+        } else {
+            state.as_mut().and_then(|state| state.cursor.take())
+        };
+        let invalid_input = !disabled
+            && cursor.as_ref().map_or_else(
+                || {
+                    starting_history.is_empty()
+                        || matching.as_ref().is_some_and(|row| row["paused"] == true)
+                },
+                |cursor| {
+                    let matches = starting_history.starts_with(&cursor.history);
+                    if cursor.paused {
+                        !matches || starting_history.len() != cursor.history.len()
+                    } else {
+                        matches && starting_history.len() == cursor.history.len()
+                    }
+                },
+            );
+        if invalid_input {
+            // Nothing was sent. A valid continuation can still consume this cursor.
+            if let (Some((store, _)), Some(row)) = (durable, matching) {
+                store.put(session, row);
+            }
+            if let Some(mut state) = state {
+                state.cursor = cursor;
+                self.states.insert(session.into(), state);
+            }
+            return Some(Plan {
+                identity,
+                body,
+                starting_history,
+                invalid_thinking,
+                refuse_from: 0,
+                refused: Vec::new(),
+                invalid_input,
+                delta: None,
+                disabled,
+                replayed: false,
+                bypass,
+            });
+        }
+        let refused = state.map_or_else(Vec::new, |s| s.refused);
+        let delta = cursor.and_then(|cursor| {
+            let count = cursor.history.len();
+            (!disabled && starting_history.starts_with(&cursor.history)).then_some((count, cursor))
+        });
+        let refuse_from = delta.as_ref().map_or_else(
+            || starting_history.len().saturating_sub(1),
+            |(count, _)| *count,
+        );
+        Some(Plan {
+            identity,
+            body,
+            starting_history,
+            invalid_thinking,
+            refuse_from,
+            refused,
+            invalid_input,
+            delta,
+            disabled,
+            replayed: false,
+            bypass,
+        })
+    }
+
+    pub(super) fn accept(
+        &mut self,
+        session: &str,
+        plan: Plan,
+        reply: Option<&FinalResponse>,
+        was_refused: bool,
+        now: u64,
+    ) {
+        if plan.bypass {
+            return;
+        }
+        let mut refused = plan.refused;
+        let cursor = if was_refused {
+            if small_history(&plan.starting_history) {
+                if refused.len() == 2 {
+                    refused.remove(0);
+                }
+                refused.push(Refused {
+                    prefix: plan.starting_history,
+                    start: plan.refuse_from,
+                });
+            }
+            None
+        } else if plan.disabled {
+            None
+        } else {
+            reply.and_then(|reply| {
+                let id = reply
+                    .continuation
+                    .response_id
+                    .as_ref()
+                    .filter(|id| !id.is_empty())?;
+                let paused = reply.continuation.raw_finish_reason.as_deref() == Some("pause_turn");
+                if !paused
+                    && !matches!(
+                        reply.finish,
+                        Some(
+                            FinishReason::Stop | FinishReason::ToolCalls | FinishReason::MaxTokens
+                        )
+                    )
+                {
+                    return None;
+                }
+                if reply
+                    .route
+                    .as_ref()
+                    .and_then(|route| {
+                        plan.identity.fields["model"]
+                            .as_str()
+                            .map(|model| model != route.model)
+                    })
+                    .unwrap_or(false)
+                {
+                    return None;
+                }
+                // Compare the caller's transcript, not the cleaned replay body.
+                let mut history = plan.starting_history;
+                if let Some(assistant) = messages::assistant_wire(&reply.parts) {
+                    history.push(comparable(&assistant));
+                } else if !paused {
+                    return None;
+                }
+                small_history(&history).then(|| Cursor {
+                    id: id.clone(),
+                    history,
+                    replayed: plan.replayed,
+                    paused,
+                })
+            })
+        };
+        let state = State {
+            touched: now,
+            identity: plan.identity,
+            cursor,
+            disabled: plan.disabled,
+            invalid_thinking: plan.invalid_thinking,
+            refused,
+        };
+        if let Some((store, clock)) = &self.durable
+            && store.accepts(session)
+            && let Some(cursor) = &state.cursor
+            && let Some(row) = cursor.snapshot(&state.identity, clock.wall_ms())
+        {
+            store.put(session, row);
+        }
+        if self.states.len() >= MAX_SESSIONS
+            && let Some(key) = self
+                .states
+                .iter()
+                .min_by_key(|(_, s)| s.touched)
+                .map(|(key, _)| key.clone())
+        {
+            self.states.remove(&key);
+        }
+        self.states.insert(session.into(), state);
+    }
+}
+
+impl Identity {
+    fn standing(&self) -> String {
+        let fields = json!([self.fields["system"], self.fields["tools"]]).to_string();
+        sha256_hex(fields.as_bytes())
+    }
+
+    fn digest(&self) -> String {
+        // Fixed wire fields include all headers. Never save their original values.
+        let bytes = json!([self.url, self.headers, self.fields]).to_string();
+        sha256_hex(bytes.as_bytes())
+    }
+}
+
+fn history_digest(history: &[Value]) -> Option<String> {
+    let encoded = serde_json::to_string(history).ok()?;
+    (encoded.len() <= MAX_HISTORY_BYTES).then(|| sha256_hex(encoded.as_bytes()))
+}
+
+impl Cursor {
+    fn valid_id(id: &str) -> bool {
+        !id.is_empty() && id.len() <= 512 && id.bytes().all(|byte| byte.is_ascii_graphic())
+    }
+
+    fn snapshot(&self, identity: &Identity, now: i64) -> Option<Value> {
+        if !Self::valid_id(&self.id) {
+            return None;
+        }
+        Some(
+            json!({"version":1,"at":now,"identity":identity.digest(),"count":self.history.len(),
+            "history":history_digest(&self.history)?,"standing":identity.standing(),
+            "id":self.id,"replayed":self.replayed,"paused":self.paused}),
+        )
+    }
+
+    fn restore(row: &Value, history: &[Value]) -> Option<Self> {
+        let count = usize::try_from(row["count"].as_u64()?).ok()?;
+        let prefix = history.get(..count)?;
+        let id = row["id"].as_str().filter(|id| Self::valid_id(id))?;
+        if count == 0 || row["history"] != history_digest(prefix)? {
+            return None;
+        }
+        Some(Self {
+            id: id.into(),
+            history: prefix.to_vec(),
+            replayed: row["replayed"].as_bool()?,
+            paused: row["paused"].as_bool()?,
+        })
+    }
+}
+
+fn small_history(history: &[Value]) -> bool {
+    history
+        .iter()
+        .map(|message| message.to_string().len())
+        .sum::<usize>()
+        <= MAX_HISTORY_BYTES
+}
+
+impl Plan {
+    pub(super) fn invalid_input(&self) -> bool {
+        self.invalid_input
+    }
+
+    /// Only bypass leaves the full prompt and its cache markers unchanged.
+    pub(super) fn can_replay(&self) -> bool {
+        self.bypass
+    }
+
+    pub(super) fn wire(&self, original: &HttpRequest) -> HttpRequest {
+        let mut wire = original.clone();
+        let mut body = self.body.clone();
+        // `plan` accepts only an object body with a message array.
+        let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else {
+            return wire;
+        };
+        if let Some((count, cursor)) = &self.delta {
+            messages.drain(..*count);
+            if let Some(fields) = body.as_object_mut() {
+                fields.remove("system");
+                fields.remove("tools");
+                fields.insert(
+                    "thread".into(),
+                    serde_json::json!({"type":"continue", "previous_message_id":cursor.id}),
+                );
+            }
+        } else if !self.bypass {
+            let invalid_thinking = self.invalid_thinking;
+            let refused = &self.refused;
+            let original = &self.starting_history;
+            let mut index = 0;
+            messages.retain_mut(|message| {
+                let i = index;
+                index += 1;
+                if refused.iter().any(|r| {
+                    i >= r.start
+                        && i <= r.prefix.len()
+                        && original.len() > r.prefix.len()
+                        && original.starts_with(&r.prefix)
+                }) {
+                    return false;
+                }
+                if let Some(parts) = message["content"].as_array_mut() {
+                    if i < self.refuse_from && (self.replayed || invalid_thinking != 0) {
+                        for block in &mut *parts {
+                            if let Some(fields) = block.as_object_mut() {
+                                fields.remove("cache_control");
+                            }
+                        }
+                    }
+                    if i < invalid_thinking {
+                        parts.retain(|block| {
+                            !matches!(
+                                block["type"].as_str(),
+                                Some("thinking" | "redacted_thinking")
+                            )
+                        });
+                    }
+                }
+                true
+            });
+            if !self.disabled {
+                body["thread"] = serde_json::json!({"type":"create"});
+            }
+        }
+        if !self.disabled {
+            let beta = wire.headers.entry("anthropic-beta".into()).or_default();
+            if !beta.split(',').any(|v| v.trim() == BETA) {
+                if !beta.is_empty() {
+                    beta.push(',');
+                }
+                beta.push_str(BETA);
+            }
+        }
+        wire.body = body.to_string().into_bytes();
+        wire
+    }
+
+    pub(super) fn recover(&mut self, action: Repair) -> bool {
+        if self.disabled {
+            return false;
+        }
+        if action == Repair::Disable
+            || (action == Repair::Miss && self.delta.as_ref().is_some_and(|(_, c)| c.replayed))
+        {
+            self.disabled = true;
+        } else if self.delta.is_none() {
+            return false;
+        }
+        self.delta = None;
+        self.replayed = true;
+        true
+    }
+}
+
+// Cache markers are wire hints, not new messages. Leave tool arguments intact.
+fn comparable(message: &Value) -> Value {
+    let mut message = message.clone();
+    if let Some(parts) = message["content"].as_array_mut() {
+        for block in &mut *parts {
+            if let Some(fields) = block.as_object_mut() {
+                fields.remove("cache_control");
+            }
+        }
+        if let [part] = parts.as_slice()
+            && part["type"] == "text"
+            && part.as_object().is_some_and(|fields| fields.len() == 2)
+        {
+            message["content"] = part["text"].clone();
+        }
+    }
+    message
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use vis_providers::{canonical::Part, ports::Method};
+
+    fn wire(messages: Value) -> HttpRequest {
+        HttpRequest {
+            method: Method::Post,
+            url: "http://loopback.test/v1/messages".into(),
+            headers: Headers::from([("anthropic-beta".into(), "cache-beta".into())]),
+            body: json!({"model":"test", "system":"system", "tools":[{"name":"run"}], "messages":messages}).to_string().into_bytes(),
+        }
+    }
+
+    fn input() -> Value {
+        json!([{"role":"user","content":"first"}])
+    }
+
+    fn request_with_delta() -> Value {
+        json!([
+            {"role":"user","content":[{"type":"text","text":"first","cache_control":{"type":"ephemeral"}}]},
+            {"role":"assistant","content":"reply"},
+            {"role":"user","content":"next"},
+        ])
+    }
+
+    fn accepted() -> FinalResponse {
+        FinalResponse {
+            parts: vec![Part::from(Content::Text {
+                text: "reply".into(),
+            })],
+            finish: Some(FinishReason::Stop),
+            continuation: vis_providers::canonical::ContinuationFacts {
+                response_id: Some("message_1".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
+    fn body(wire: HttpRequest) -> Value {
+        serde_json::from_slice(&wire.body).unwrap()
+    }
+
+    #[derive(Default)]
+    struct Saved(RefCell<BTreeMap<String, Value>>);
+
+    impl ThreadStore for Saved {
+        fn take(&self, session: &str) -> Option<Value> {
+            self.0.borrow_mut().remove(session)
+        }
+        fn put(&self, session: &str, cursor: Value) {
+            self.0.borrow_mut().insert(session.into(), cursor);
+        }
+    }
+
+    struct Time(i64);
+    impl ClockPort for Time {
+        fn wall_ms(&self) -> i64 {
+            self.0
+        }
+        fn monotonic_ms(&self) -> u64 {
+            0
+        }
+    }
+
+    #[test]
+    fn a_restart_consumes_one_cursor_and_rejects_mismatches() {
+        for (case, wall) in [
+            ("match", 10),
+            ("early", 8),
+            ("old", 9 + TTL as i64),
+            ("account", 10),
+            ("history", 10),
+        ] {
+            let saved = Rc::new(Saved::default());
+            let mut first = Pool::persistent(saved.clone(), Rc::new(Time(9)));
+            let mut input = wire(input());
+            input
+                .headers
+                .insert("x-api-key".into(), "sample-key".into());
+            let plan = first.plan("a", &input, 0).unwrap();
+            first.accept("a", plan, Some(&accepted()), false, 0);
+            let mut next = wire(request_with_delta());
+            next.headers.insert(
+                "x-api-key".into(),
+                if case == "account" {
+                    "another"
+                } else {
+                    "sample-key"
+                }
+                .into(),
+            );
+            if case == "history" {
+                let mut value = body(next.clone());
+                value["messages"][0]["content"][0]["text"] = json!("changed");
+                next.body = value.to_string().into_bytes();
+            }
+            let mut restarted = Pool::persistent(saved.clone(), Rc::new(Time(wall)));
+            let plan = restarted.plan("a", &next, 0).unwrap();
+            let send = body(plan.wire(&next));
+            assert_eq!(
+                send["thread"]["type"],
+                if case == "match" {
+                    "continue"
+                } else {
+                    "create"
+                },
+                "{case}"
+            );
+            assert!(saved.take("a").is_none());
+        }
+    }
+
+    #[test]
+    fn a_rejected_resume_does_not_consume_a_saved_pause() {
+        let saved = Rc::new(Saved::default());
+        let mut first = Pool::persistent(saved.clone(), Rc::new(Time(9)));
+        let plan = first.plan("a", &wire(input()), 0).unwrap();
+        let mut paused = accepted();
+        paused.continuation.raw_finish_reason = Some("pause_turn".into());
+        first.accept("a", plan, Some(&paused), false, 0);
+        let mut restarted = Pool::persistent(saved.clone(), Rc::new(Time(10)));
+        let wrong = wire(json!([{"role":"user","content":"wrong history"}]));
+        assert!(restarted.plan("a", &wrong, 0).unwrap().invalid_input());
+        let resume =
+            wire(json!([{"role":"user","content":"first"},{"role":"assistant","content":"reply"}]));
+        let plan = restarted.plan("a", &resume, 0).unwrap();
+        assert!(!plan.invalid_input());
+        let send = body(plan.wire(&resume));
+        assert_eq!(send["thread"]["previous_message_id"], "message_1");
+        assert_eq!(send["messages"], json!([]));
+        assert!(saved.take("a").is_none());
+    }
+
+    #[test]
+    fn creates_then_sends_only_the_verified_suffix() {
+        let mut pool = Pool::default();
+        let original = wire(input());
+        let plan = pool.plan("a", &original, 0).unwrap();
+        let first = plan.wire(&original);
+        assert_eq!(
+            first.headers["anthropic-beta"],
+            format!("cache-beta,{BETA}")
+        );
+        assert_eq!(body(first)["thread"], json!({"type":"create"}));
+        pool.accept("a", plan, Some(&accepted()), false, 0);
+        let next = wire(request_with_delta());
+        let plan = pool.plan("a", &next, 1).unwrap();
+        let delta = body(plan.wire(&next));
+        assert_eq!(
+            delta["thread"],
+            json!({"type":"continue", "previous_message_id":"message_1"})
+        );
+        assert_eq!(delta["messages"], json!([{"role":"user","content":"next"}]));
+        assert!(delta.get("system").is_none());
+        assert!(delta.get("tools").is_none());
+        // A cancelled or rejected attempt cannot send the same cursor again.
+        let plan = pool.plan("a", &next, 2).unwrap();
+        assert_eq!(body(plan.wire(&next))["thread"]["type"], "create");
+    }
+
+    #[test]
+    fn expiry_context_changes_and_other_sessions_never_reuse_the_cursor() {
+        for case in [
+            "elapsed",
+            "different-system",
+            "different-key",
+            "changed-history",
+            "another-session",
+        ] {
+            let mut pool = Pool::default();
+            let original = wire(input());
+            let plan = pool.plan("a", &original, 0).unwrap();
+            pool.accept("a", plan, Some(&accepted()), false, 0);
+            let mut next = wire(request_with_delta());
+            let mut fields = body(next.clone());
+            if case == "different-system" {
+                fields["system"] = json!("changed");
+            }
+            if case == "different-key" {
+                next.headers
+                    .insert("x-api-key".into(), "another-key".into());
+            }
+            if case == "changed-history" {
+                fields["messages"][0]["content"][0]["text"] = json!("changed");
+            }
+            next.body = fields.to_string().into_bytes();
+            let plan = pool
+                .plan(
+                    if case == "another-session" { "b" } else { "a" },
+                    &next,
+                    if case == "elapsed" { TTL } else { 1 },
+                )
+                .unwrap();
+            assert_eq!(body(plan.wire(&next))["thread"]["type"], "create", "{case}");
+        }
+    }
+
+    #[test]
+    fn recover_miss_with_full_history_and_unsupported_without_beta() {
+        let mut pool = Pool::default();
+        let original = wire(input());
+        let plan = pool.plan("a", &original, 0).unwrap();
+        pool.accept("a", plan, Some(&accepted()), false, 0);
+        let next = wire(request_with_delta());
+        let mut plan = pool.plan("a", &next, 1).unwrap();
+        assert!(plan.recover(Repair::Miss));
+        assert!(!plan.recover(Repair::Miss));
+        let replay = body(plan.wire(&next));
+        let mut full = request_with_delta();
+        full[0]["content"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("cache_control");
+        assert_eq!(replay["messages"], full);
+        assert_eq!(replay["thread"]["type"], "create");
+        assert!(plan.recover(Repair::Disable));
+        let bypass = plan.wire(&next);
+        assert_eq!(bypass.headers, next.headers);
+        assert_eq!(body(bypass)["messages"], full);
+        pool.accept("a", plan, Some(&accepted()), false, 1);
+        let plan = pool.plan("a", &next, 2).unwrap();
+        assert_eq!(plan.wire(&next), next);
+    }
+
+    #[test]
+    fn pause_validates_empty_delta_without_consuming_cursor_on_bad_input() {
+        let mut pool = Pool::default();
+        let original = wire(input());
+        let plan = pool.plan("a", &original, 0).unwrap();
+        let mut paused = accepted();
+        paused.continuation.raw_finish_reason = Some("pause_turn".into());
+        pool.accept("a", plan, Some(&paused), false, 0);
+        let next = wire(request_with_delta());
+        assert!(pool.plan("a", &next, 1).unwrap().invalid_input());
+        let resume =
+            wire(json!([{"role":"user","content":"first"},{"role":"assistant","content":"reply"}]));
+        let plan = pool.plan("a", &resume, 2).unwrap();
+        assert!(!plan.invalid_input());
+        let resumed = body(plan.wire(&resume));
+        assert_eq!(resumed["thread"]["previous_message_id"], "message_1");
+        assert_eq!(resumed["messages"], json!([]));
+    }
+
+    #[test]
+    fn refusal_does_not_continue_and_removes_matching_refused_span() {
+        let mut pool = Pool::default();
+        let first = wire(input());
+        let plan = pool.plan("a", &first, 0).unwrap();
+        pool.accept("a", plan, Some(&accepted()), false, 0);
+        let refusal = wire(request_with_delta());
+        let plan = pool.plan("a", &refusal, 1).unwrap();
+        assert_eq!(body(plan.wire(&refusal))["thread"]["type"], "continue");
+        pool.accept("a", plan, None, true, 1);
+        let mut next = request_with_delta();
+        next.as_array_mut().unwrap().extend([
+            json!({"role":"assistant","content":"refusal"}),
+            json!({"role":"user","content":"different"}),
+        ]);
+        let next = wire(next);
+        let plan = pool.plan("a", &next, 2).unwrap();
+        let replay = body(plan.wire(&next));
+        assert_eq!(replay["thread"]["type"], "create");
+        assert_eq!(replay["messages"].as_array().unwrap().len(), 3);
+        assert_eq!(replay["messages"][2]["content"], "different");
+    }
+
+    #[test]
+    fn free_fields_keep_the_cursor_but_new_tools_remove_old_signatures() {
+        let mut pool = Pool::default();
+        let original = wire(input());
+        for changed in ["max_tokens", "tools"] {
+            let plan = pool.plan("a", &original, 0).unwrap();
+            pool.accept("a", plan, Some(&accepted()), false, 0);
+            let next = wire(request_with_delta());
+            let mut fields = body(next.clone());
+            if changed == "tools" {
+                fields["tools"] = json!([{"name":"new-tool"}]);
+                fields["messages"][1]["content"] = json!([
+                    {"type":"thinking","thinking":"old","signature":"sig"},
+                    {"type":"redacted_thinking","data":"old"},
+                    {"type":"text","text":"reply"}
+                ]);
+            } else {
+                fields["max_tokens"] = json!(100);
+            }
+            let next = HttpRequest {
+                body: fields.to_string().into_bytes(),
+                ..next
+            };
+            let plan = pool.plan("a", &next, 1).unwrap();
+            let planned = body(plan.wire(&next));
+            if changed == "tools" {
+                assert_eq!(planned["thread"]["type"], "create");
+                assert_eq!(
+                    planned["messages"][1]["content"],
+                    json!([{"type":"text","text":"reply"}])
+                );
+            } else {
+                assert_eq!(planned["thread"]["type"], "continue");
+                assert_eq!(planned["max_tokens"], 100);
+            }
+        }
+    }
+
+    #[test]
+    fn explicit_null_removes_the_thread_field_without_enabling_the_beta() {
+        let mut pool = Pool::default();
+        let mut original = wire(input());
+        let mut fields = body(original.clone());
+        fields["thread"] = Value::Null;
+        original.body = fields.to_string().into_bytes();
+        let plan = pool.plan("a", &original, 0).unwrap();
+        let output = plan.wire(&original);
+        assert_eq!(output.headers, original.headers);
+        assert!(body(output).get("thread").is_none());
+    }
+}

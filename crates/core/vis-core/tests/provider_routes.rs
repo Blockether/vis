@@ -1,0 +1,329 @@
+use serde_json::{Value, json};
+use std::{cell::RefCell, rc::Rc};
+use vis_core::{
+    Body, Config, Gateway, Ports, Request, Response,
+    ports::Readiness,
+    services::{ApiFuture, ProviderOp, ProviderRoutes, Routing, Services},
+    store::{ModelPin, Session, SessionFacts, Store, StoreFuture},
+    testing::{CountedIds, InlineSpawner, ManualClock, ready},
+};
+use vis_testkit::assert_schema;
+
+const SID: &str = "00000000-0000-4000-8000-000000000033";
+
+#[derive(Default)]
+struct Host {
+    calls: RefCell<Vec<(ProviderOp, Value)>>,
+    pin: RefCell<Option<ModelPin>>,
+    secret: RefCell<Option<String>>,
+}
+
+impl ProviderRoutes for Host {
+    fn provider(
+        &self,
+        op: ProviderOp,
+        _: Option<String>,
+        _: Option<String>,
+        input: Value,
+    ) -> ApiFuture<'_, Value> {
+        self.calls.borrow_mut().push((op, input));
+        Box::pin(async move {
+            Ok(match op {
+                ProviderOp::Presets => json!({"presets":[]}),
+                ProviderOp::Add => json!({"providers":[]}),
+                ProviderOp::Remove => json!({"providers":[],"is_removed":true}),
+                ProviderOp::AuthStart => {
+                    json!({"flow_id":"f","provider_id":"p","kind":"api-key","expires_at":1})
+                }
+                ProviderOp::AuthComplete | ProviderOp::Logout => json!({"status":"ok"}),
+                ProviderOp::AuthCancel => json!({"status":"cancelled"}),
+                ProviderOp::AuthPoll => json!({"status":"pending"}),
+                ProviderOp::Limits => {
+                    json!({"report":{"provider_id":"p","status":"unsupported","fetched_at_ms":1,"static":{},"dynamic":{"limits":[]}}})
+                }
+                ProviderOp::Models => json!({"models":["test"],"hidden_count":0}),
+                ProviderOp::ResetCredits => json!({"outcome":"reset"}),
+                ProviderOp::Status => {
+                    json!({"status":{"auth_state":"unverified","is_authenticated":false}})
+                }
+                ProviderOp::Catalog => json!({"providers":[],"models":[]}),
+                ProviderOp::Select => {
+                    json!({"default_provider":"p","default_model":"test","fallback_provider":null,"fallback_model":null})
+                }
+            })
+        })
+    }
+
+    fn session_pin(&self, _: String, pin: Option<ModelPin>) -> ApiFuture<'_, ()> {
+        self.pin.replace(pin);
+        Box::pin(async { Ok(()) })
+    }
+    fn reveal_secret(&self, _: String) -> ApiFuture<'_, Option<String>> {
+        Box::pin(async { Ok(self.secret.borrow().clone()) })
+    }
+    fn forget_secret(&self, _: String) -> ApiFuture<'_, bool> {
+        Box::pin(async { Ok(self.secret.take().is_some()) })
+    }
+}
+
+impl Store for Host {
+    fn session_get(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
+        Box::pin(async move {
+            Ok((id == SID).then(|| SessionFacts {
+                session: Session {
+                    id,
+                    kind: "vis".into(),
+                    channel: "desktop".into(),
+                    runtime_id: "python".into(),
+                    runtime_artifact_digest: None,
+                    external_id: None,
+                    title: None,
+                    goal: None,
+                    model: None,
+                    version: 0,
+                    created_at: 0,
+                    owner_id: None,
+                    project_id: None,
+                    project_position: 0,
+                    group_id: None,
+                    favorite_rank: None,
+                    archived_at: None,
+                    origin: None,
+                    imported_from: None,
+                    provider: None,
+                    project_name: None,
+                    model_pref: self.pin.borrow().as_ref().map(|pin| json!(pin)),
+                    forked_from: None,
+                },
+                workspace: None,
+                last_activity_ms: 0,
+                answer_count: 0,
+                turn_count: 0,
+                is_claimed: false,
+                was_failed: false,
+                was_interrupted: false,
+                is_routing_locked: false,
+            }))
+        })
+    }
+}
+
+impl Routing for Host {
+    fn validate_pin(&self, pin: ModelPin) -> ApiFuture<'_, ModelPin> {
+        Box::pin(async { Ok(pin) })
+    }
+}
+
+fn gateway() -> (Gateway, Rc<Host>) {
+    let host = Rc::new(Host::default());
+    let g = Gateway::with_services(
+        Config {
+            token: "test-token".into(),
+            ..Config::default()
+        },
+        Ports {
+            clock: Rc::new(ManualClock::default()),
+            random: Rc::new(CountedIds::default()),
+            spawner: Rc::new(InlineSpawner),
+        },
+        Readiness::Ready,
+        Services {
+            providers: host.clone(),
+            store: host.clone(),
+            routing: host.clone(),
+            ..Services::default()
+        },
+    );
+    (g, host)
+}
+
+fn request(method: &str, path: &str, body: Value) -> Request {
+    let mut request = Request::new(method, path).with_body(body.to_string().into_bytes());
+    request.headers.insert("x-vis-protocol", "23");
+    request
+}
+
+fn value(response: &Response) -> Value {
+    let Body::Bytes(bytes) = &response.body else {
+        panic!("expected JSON bytes")
+    };
+    serde_json::from_slice(bytes).unwrap()
+}
+
+fn success(g: &Gateway, req: Request, schema: &str) -> Value {
+    let label = format!("{} {}", req.method, req.path);
+    let res = ready(g.handle(req));
+    let value = value(&res);
+    assert_eq!(res.status, 200, "{label}: {value}");
+    assert_schema("gateway", schema, &value);
+    value
+}
+
+#[test]
+fn fleet_routes_dispatch_and_write_contract_values() {
+    let (g, host) = gateway();
+    for (method, path, body, schema) in [
+        (
+            "GET",
+            "/v1/provider-presets",
+            Value::Null,
+            "provider_presets",
+        ),
+        (
+            "POST",
+            "/v1/providers",
+            json!({"id":" p ","base_url":"http://localhost/","api_key":"ignored"}),
+            "router_fleet",
+        ),
+        ("DELETE", "/v1/providers/p", Value::Null, "router_fleet"),
+        (
+            "POST",
+            "/v1/providers/p/auth/start",
+            Value::Null,
+            "provider_auth",
+        ),
+        (
+            "POST",
+            "/v1/providers/p/auth/complete?flow_id=f",
+            json!({"api_key":"sample"}),
+            "provider_auth",
+        ),
+        (
+            "POST",
+            "/v1/providers/p/auth/poll",
+            json!({"flow_id":"f"}),
+            "provider_auth",
+        ),
+        (
+            "POST",
+            "/v1/providers/p/auth/cancel",
+            json!({"flow_id":"f"}),
+            "provider_auth",
+        ),
+        (
+            "GET",
+            "/v1/providers/p/limits",
+            Value::Null,
+            "provider_limits",
+        ),
+        (
+            "POST",
+            "/v1/providers/p/logout",
+            Value::Null,
+            "provider_auth",
+        ),
+        (
+            "GET",
+            "/v1/providers/p/models?show_all=YeS",
+            Value::Null,
+            "provider_models",
+        ),
+        (
+            "POST",
+            "/v1/providers/p/reset-credits/consume",
+            json!({"account_id":"acct","idempotency_key":"once"}),
+            "provider_reset_outcome",
+        ),
+        (
+            "GET",
+            "/v1/providers/p/status",
+            Value::Null,
+            "provider_status",
+        ),
+        ("GET", "/v1/models", Value::Null, "models_catalog"),
+        (
+            "PATCH",
+            "/v1/router",
+            json!({"role":" FALLBACK "}),
+            "router_patch",
+        ),
+    ] {
+        success(&g, request(method, path, body), schema);
+    }
+    let calls = host.calls.borrow();
+    assert_eq!(
+        calls[1],
+        (
+            ProviderOp::Add,
+            json!({"id":"p","base_url":"http://localhost"})
+        )
+    );
+    assert_eq!(
+        calls[4],
+        (
+            ProviderOp::AuthComplete,
+            json!({"flow_id":"f","input":"sample"})
+        )
+    );
+    assert_eq!(calls[9], (ProviderOp::Models, json!({"show_all":true})));
+    assert_eq!(calls[13].1["role"], "fallback");
+}
+
+#[test]
+fn reads_the_pin_and_clears_it_for_the_next_turn() {
+    let (g, _) = gateway();
+    let path = format!("/v1/sessions/{SID}/model");
+    let pin = json!({"provider":"p","model":"m"});
+    assert_eq!(
+        success(&g, request("PATCH", &path, pin.clone()), "session_model")["model"],
+        pin
+    );
+    assert_eq!(
+        success(&g, request("GET", &path, Value::Null), "session_model")["model"],
+        pin
+    );
+    assert!(
+        success(
+            &g,
+            request("PATCH", &path, json!({"model":" "})),
+            "session_model"
+        )["model"]
+            .is_null()
+    );
+}
+
+#[test]
+fn vault_needs_a_live_named_lease_and_refuses_caching() {
+    let (g, host) = gateway();
+    host.secret.replace(Some("test secret".into()));
+    let path = "/v1/secrets/vis-secret:example/reveal";
+    assert_eq!(
+        ready(g.handle(request("POST", path, json!({})))).status,
+        403
+    );
+    let mut lease = request("POST", "/v1/clients", json!({"name":"sdk"}));
+    lease.headers.insert("authorization", "Bearer test-token");
+    let lease = value(&ready(g.handle(lease)))["client_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let named = |method, path| {
+        let mut req = request(method, path, json!({}));
+        req.headers.insert("x-vis-client-id", &lease);
+        req
+    };
+    let res = ready(g.handle(named("POST", path)));
+    assert_eq!(res.headers.get("cache-control"), Some("no-store"));
+    let revealed = value(&res);
+    assert_schema("gateway", "sdk_secret_value", &revealed);
+    assert_eq!(revealed["value"], "test secret");
+    for expected in [true, false] {
+        let res = ready(g.handle(named("DELETE", "/v1/secrets/vis-secret:example/cache")));
+        assert_eq!(res.headers.get("cache-control"), Some("no-store"));
+        let forgot = value(&res);
+        assert_schema("gateway", "sdk_fs_boolean", &forgot);
+        assert_eq!(forgot["value"], expected);
+    }
+}
+
+#[test]
+fn a_session_id_with_no_record_has_no_model_pair() {
+    let (g, _) = gateway();
+    let path = "/v1/sessions/00000000-0000-4000-8000-000000000034/model";
+    assert_eq!(
+        success(&g, request("GET", path, Value::Null), "session_model"),
+        json!({"model": null, "default": null})
+    );
+    let response = ready(g.handle(request("GET", "/v1/sessions/bad/model", Value::Null)));
+    assert_eq!(response.status, 404);
+}

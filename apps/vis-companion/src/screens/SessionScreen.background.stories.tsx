@@ -19,17 +19,17 @@ const agent = (id: string, ago: number, row: Partial<Agent>): Agent => ({
 });
 const team: Agent[] = [
   agent('bg-review', 40_000, { role: 'verify', title: 'Review the background dock', activity: 'Read BackgroundTasks.tsx' }),
-  agent('bg-tui', 95_000, { role: 'implement', title: 'Port the chip to the TUI', iterations_used: 31, activity: 'Patched footer.clj' }),
+  agent('bg-tui', 95_000, { role: 'implement', title: 'Show the chip in the TUI', iterations_used: 31, activity: 'Patched footer.rs' }),
 ];
 const client = new Proxy({}, {
   get(_, key) {
     if (key === 'cachedAgents') return () => team;
-    if (key === 'taskLog') return async () => ['Running tests…', 'com.blockether.vis.internal.task-test', '  ✓ 42 cases', 'Ran 1204 tests, 0 failures.'];
+    if (key === 'taskLog') return async () => ['Running tests…', 'vis-gateway: tasks', '  ✓ 42 cases', 'test result: ok. 1204 passed; 0 failed'];
     return Reflect.get(baseClient as object, key);
   },
 }) as GatewayClient;
 const tasks = [
-  { id: 'a', session_id: session.id, name: 't22 bash', label: 'clojure -M:test', kind: 'bash', state: 'running', view_ids: [], started_at: now - 134_000 },
+  { id: 'a', session_id: session.id, name: 't22 bash', label: 'cargo test --workspace', kind: 'bash', state: 'running', view_ids: [], started_at: now - 134_000 },
   { id: 'c', session_id: session.id, name: 't18 linear.list_issues', label: 'linear.list_issues', kind: 'mcp', state: 'running', view_ids: [], started_at: now - 410_000 },
   { id: 's1', session_id: session.id, name: 'bg-review', kind: 'subagent', state: 'running', view_ids: [], started_at: now - 40_000 },
   { id: 's2', session_id: session.id, name: 'bg-tui', kind: 'subagent', state: 'running', view_ids: [], started_at: now - 95_000 },

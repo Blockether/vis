@@ -1,0 +1,13 @@
+#!/bin/sh
+# Stage the locked native jail and session package for tests on Linux.
+set -eu
+ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+DEST="${1:?Supply a staging directory}"
+mkdir -p "$DEST"
+DEST=$(CDPATH='' cd -- "$DEST" && pwd)
+cd "$ROOT"
+resources=$(bin/golden stage --resources-only)
+cp -pR "$resources/vis-jail" "$DEST/"
+if [ ! -d "$DEST/runtimes" ]; then
+    bin/stage-runtime-packages "$DEST" --repository vis-python-runtime
+fi

@@ -1,0 +1,21 @@
+USAGE
+  vis-agent gateway start [--port 7890] [--host 127.0.0.1] [--token-file PATH] [--pair] [--advertise URL]
+
+DESCRIPTION
+  Start the long-lived gateway daemon (HTTP + SSE runtime) in the foreground, always on THIS machine.
+
+FLAGS
+  --port PORT              TCP port to listen on (default 7890).
+  --host HOST              Bind host (default 127.0.0.1, or a phone-reachable host when --pair is given; non-loopback always requires the token).
+  --token-file TOKEN-FILE  Bearer-token file (default ~/.vis/gateway.token, minted on first run).
+  --db DB                  SQLite DB path this daemon owns (default ~/.vis/vis.mdb or VIS_DB_PATH).
+  --require-token          Require the bearer token on loopback too (auth is OFF by default on 127.0.0.1; a non-loopback bind always requires it).
+  --pair                   Print a VIS companion pairing QR (URL + bearer token). Implies a phone-reachable bind (Tailscale IP, else 0.0.0.0) unless --host says otherwise.
+  --advertise ADVERTISE    Address the pairing link should carry instead of the detected one, as HOST, HOST:PORT or a full URL. Use it when the client must dial a port forward, a proxy, or the single address your network allows. Set VIS_GATEWAY_ADVERTISE, or `gateway: advertise:` in the Vis config, to apply the same address to every start on this machine.
+
+EXAMPLES
+  $ vis-agent gateway start
+  $ vis-agent gateway start
+  $ vis-agent gateway start --port 8080
+  $ vis-agent gateway start --pair
+  $ vis-agent gateway start --host 0.0.0.0 --require-token --pair

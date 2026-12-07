@@ -245,7 +245,7 @@ it('crosses the real rows, hook and HTTP client; refreshes quotas and retries a 
   expect(client.hasPendingProviderReset('openai-codex', 'account-1')).toBe(false);
 });
 
-// Run against provider-reset-test/with-codex-backend in a separate JVM. Only
+// Run against a gateway with a simulated Codex backend. Only
 // the catalog row is a UI fixture; status, quota and mutation use real HTTP.
 it.runIf(!!process.env.VIS_CODEX_RESET_E2E_URL)(
   'end to end through the real gateway and simulated Codex',
@@ -315,7 +315,7 @@ it.each([false, true])(
       fallback_model: null,
       status: { is_authenticated: true, auth_state: 'verified' },
     };
-    // Current gateway shape: provider-limits-presentation-test in gateway/server_test.clj.
+    // The current gateway shape of the provider limits.
     const limits = () => ({
       status: 'ok',
       dynamic: {

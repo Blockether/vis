@@ -1,0 +1,109 @@
+{
+  "format": 1,
+  "engine": {
+    "build": "5cfd5c3e384a",
+    "commit": "5cfd5c3e384a48f8ecee9da551a8ceb111bc3116",
+    "min_client": 23,
+    "min_gateway": 22,
+    "protocol": 23,
+    "version": "dev"
+  },
+  "require_token": false,
+  "runtime_packages": true,
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/settings",
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer ${token}",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "${client_pid}",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        }
+      },
+      "expect": {
+        "/status": 200
+      },
+      "settings_group": "extension:golden-loose-access",
+      "sent": {
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer <token>",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "<pid-1>",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "GET",
+        "path": "/v1/settings"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "groups": [
+              {
+                "extension": {
+                  "access_review": {
+                    "count": 1,
+                    "id": "<loose-review-1>"
+                  },
+                  "name": "golden-loose-access",
+                  "origin": "global",
+                  "path": "~/.vis/extensions/loose_access.py",
+                  "status": "loaded"
+                },
+                "id": "extension:golden-loose-access",
+                "title": "golden-loose-access",
+                "toggles": []
+              }
+            ],
+            "label": "Global",
+            "lineage": [
+              {
+                "label": "Machine",
+                "scope": "global"
+              }
+            ],
+            "revision": "f084a0f29a3f0504fcd153b3a775d051c7656fa17e80a5d0bb34e7d8cb0fac88",
+            "scope": "global",
+            "target_id": null
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 200
+      }
+    }
+  ]
+}

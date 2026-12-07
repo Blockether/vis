@@ -1,0 +1,483 @@
+use crate::{Access, Caller, Error, Page, PathGrant, Policy, Replay, Window, integer, page_count};
+use serde_json::{Map, Value, json};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+#[derive(Clone, Debug, Default)]
+pub struct WalkOptions {
+    pub depth: usize,
+    pub hidden: bool,
+    pub ignored: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Entry {
+    pub name: String,
+    /// A path usable for authorization, not necessarily the display path.
+    pub path: String,
+    pub size: u64,
+    pub directory: bool,
+    pub children: Option<Vec<Entry>>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Listing {
+    pub path: String,
+    pub entries: Vec<Entry>,
+}
+
+pub(crate) fn sort_and_filter(
+    entries: &mut Vec<Entry>,
+    policy: &dyn Policy,
+    caller: &Caller,
+    matches: &dyn Fn(&str) -> bool,
+) {
+    entries.retain_mut(|entry| {
+        if policy.path(caller, Access::Read, &entry.path).is_err() {
+            return false;
+        }
+        if let Some(children) = &mut entry.children {
+            sort_and_filter(children, policy, caller, matches);
+        }
+        matches(&entry.name)
+            || entry
+                .children
+                .as_ref()
+                .is_some_and(|children| !children.is_empty())
+    });
+    entries.sort_by(|a, b| {
+        (!a.directory)
+            .cmp(&!b.directory)
+            .then_with(|| a.name.encode_utf16().cmp(b.name.encode_utf16()))
+    });
+}
+
+fn options(opts: &Map<String, Value>) -> Result<WalkOptions, Error> {
+    let depth = match opts.get("depth") {
+        None => 1,
+        Some(v) => integer(v)
+            .and_then(|s| s.parse::<i64>().ok())
+            .ok_or_else(|| Error::tool("ls: depth must be a non-negative integer"))?
+            as usize,
+    };
+    for key in ["is_hidden", "is_ignored", "as_paths", "hidden"] {
+        if let Some(v) = opts.get(key)
+            && !(v.is_boolean() || key == "hidden" && v.is_null())
+        {
+            return Err(Error::tool(format!("ls: {key} must be a boolean")));
+        }
+    }
+    let hidden = opts
+        .get("hidden")
+        .and_then(Value::as_bool)
+        .or_else(|| opts.get("is_hidden").and_then(Value::as_bool))
+        .unwrap_or(false);
+    Ok(WalkOptions {
+        depth,
+        hidden,
+        ignored: opts
+            .get("is_ignored")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+    })
+}
+
+fn count(label: &str, value: &Value, min: usize, nullable: bool) -> Result<Option<usize>, Error> {
+    if nullable && value.is_null() {
+        return Ok(None);
+    }
+    integer(value)
+        .map(|s| s.parse::<usize>().unwrap_or(usize::MAX))
+        .filter(|n| *n >= min)
+        .map(Some)
+        .ok_or_else(|| {
+            Error::tool(format!(
+                "ls: {label} must be an int >= {min}{}, got {}",
+                if nullable { " or None" } else { "" },
+                crate::python_text(value)
+            ))
+        })
+}
+
+fn entry_name(entry: &Entry) -> String {
+    let name = &entry.name;
+    if name.is_empty()
+        || name.starts_with(['"', '+'])
+        || name.contains(|c: char| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c))
+    {
+        json!(name).to_string()
+    } else {
+        name.clone()
+    }
+}
+
+fn size_label(size: u64) -> String {
+    let mut n = size as f64 / 1024.0;
+    let units = ["k", "M", "G", "T"];
+    let mut i = 0;
+    while n >= 1000.0 && i < units.len() - 1 {
+        i += 1;
+        n /= 1024.0;
+    }
+    let unit = units.get(i).unwrap_or(&"T");
+    if n < 10.0 {
+        format!("{n:.1}{unit}")
+    } else {
+        format!("{n:.0}{unit}")
+    }
+}
+
+fn label(entry: &Entry) -> String {
+    let name = entry_name(entry);
+    if entry.directory {
+        entry.children.as_ref().map_or_else(
+            || format!("{name}/"),
+            |children| format!("{name}/ {}", children.len()),
+        )
+    } else if entry.size >= 64 * 1024 {
+        format!("{name} {}", size_label(entry.size))
+    } else {
+        name
+    }
+}
+
+fn later_label(later: &[&Entry]) -> String {
+    let mut kinds = BTreeMap::new();
+    for entry in later {
+        let kind = if entry.directory {
+            "dirs"
+        } else {
+            entry
+                .name
+                .rfind('.')
+                .filter(|i| *i != 0)
+                .and_then(|i| entry.name.get(i..))
+                .unwrap_or("other")
+        };
+        *kinds.entry(kind).or_insert(0) += 1;
+    }
+    let mut kinds: Vec<_> = kinds.into_iter().collect();
+    kinds.sort_by(|(a, n), (b, m)| m.cmp(n).then_with(|| a.cmp(b)));
+    let words: Vec<_> = kinds
+        .iter()
+        .take(4)
+        .map(|&(kind, n)| {
+            format!(
+                "{n} {}",
+                if kind == "dirs" && n == 1 {
+                    "dir"
+                } else {
+                    kind
+                }
+            )
+        })
+        .collect();
+    format!(
+        "+{} more ({}{})",
+        later.len(),
+        words.join(", "),
+        if kinds.len() > 4 { ", …" } else { "" }
+    )
+}
+
+struct Rows<'a> {
+    shown: BTreeSet<&'a [usize]>,
+    later: BTreeSet<&'a [usize]>,
+    opened: BTreeSet<&'a [usize]>,
+}
+
+fn tree_lines(entries: &[Entry], id: &mut Vec<usize>, rows: &Rows<'_>, output: &mut String) {
+    let mut labels = Vec::new();
+    let mut later = Vec::new();
+    let indent = "  ".repeat(id.len());
+    for (i, entry) in entries.iter().enumerate() {
+        id.push(i);
+        if rows.shown.contains(id.as_slice()) && !rows.opened.contains(id.as_slice()) {
+            labels.push(label(entry));
+        }
+        if rows.later.contains(id.as_slice()) {
+            later.push(entry);
+        }
+        id.pop();
+    }
+    if !later.is_empty() {
+        labels.push(later_label(&later));
+    }
+    if !labels.is_empty() {
+        output.push_str(&format!("\n{indent}{}", labels.join("  ")));
+    }
+    for (i, entry) in entries.iter().enumerate() {
+        id.push(i);
+        if rows.opened.contains(id.as_slice()) {
+            output.push_str(&format!("\n{indent}{}/", entry_name(entry)));
+            if let Some(children) = &entry.children {
+                tree_lines(children, id, rows, output);
+            }
+        }
+        id.pop();
+    }
+}
+
+fn section(list: &Listing, offset: usize, limit: Option<usize>) -> (String, Option<usize>) {
+    let path = &list.path;
+    if list.entries.is_empty() {
+        return (format!("{path}  empty"), None);
+    }
+    let mut queue: VecDeque<_> = list
+        .entries
+        .iter()
+        .enumerate()
+        .map(|(i, e)| (vec![i], e))
+        .collect();
+    let mut flat = Vec::new();
+    while let Some((id, entry)) = queue.pop_front() {
+        if let Some(children) = &entry.children {
+            queue.extend(children.iter().enumerate().map(|(i, e)| {
+                let mut path = id.clone();
+                path.push(i);
+                (path, e)
+            }));
+        }
+        flat.push(id);
+    }
+    let total = flat.len();
+    let dirs = list.entries.iter().filter(|e| e.directory).count();
+    let files = list.entries.len() - dirs;
+    if offset >= total {
+        return (
+            format!("{path}  {dirs}d {files}f  · offset {offset} is past the last entry ({total})"),
+            None,
+        );
+    }
+    let hi = limit.map_or(total, |n| offset.saturating_add(n).min(total));
+    let next = (hi < total).then_some(hi);
+    let mut text = if next.is_some() || offset != 0 {
+        format!("{path}  {dirs}d {files}f  {}-{hi} of {total}", offset + 1)
+    } else {
+        path.clone()
+    };
+    let page = flat.get(offset..hi).unwrap_or_default();
+    let shown = page.iter().map(Vec::as_slice).collect();
+    let later = flat
+        .get(hi..)
+        .unwrap_or_default()
+        .iter()
+        .map(Vec::as_slice)
+        .collect();
+    let opened = page
+        .iter()
+        .flat_map(|id| (1..id.len()).filter_map(|n| id.get(..n)))
+        .collect();
+    tree_lines(
+        &list.entries,
+        &mut Vec::new(),
+        &Rows {
+            shown,
+            later,
+            opened,
+        },
+        &mut text,
+    );
+    (text, next)
+}
+
+fn flat_paths(root: &str, entries: &[Entry], output: &mut Vec<String>) {
+    for entry in entries {
+        let slash = if root.is_empty() || root.ends_with('/') {
+            ""
+        } else {
+            "/"
+        };
+        let path = format!("{root}{slash}{}", entry.name);
+        output.push(if entry.directory {
+            format!("{path}/")
+        } else {
+            path.clone()
+        });
+        if let Some(children) = &entry.children {
+            flat_paths(&path, children, output);
+        }
+    }
+}
+
+pub(crate) fn ls(
+    tools: &crate::Tools<'_>,
+    caller: &Caller,
+    args: &Replay,
+) -> Result<Window, Error> {
+    let opts = args.options_after(1);
+    options(&opts)?;
+    let paths = if args.arg(0).is_null() {
+        json!(".")
+    } else {
+        args.arg(0).clone()
+    };
+    let batch = paths.is_array();
+    let specs = paths
+        .as_array()
+        .cloned()
+        .unwrap_or_else(|| vec![paths.clone()]);
+    let max_pages = page_count(opts.get("max_pages"))?;
+    let as_paths = opts
+        .get("as_paths")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if as_paths && (opts.contains_key("limit") || opts.contains_key("offset")) {
+        return Err(Error::tool(
+            "ls: limit and offset require a text page, not as_paths=True",
+        ));
+    }
+    if specs.is_empty() {
+        return Err(Error::tool("ls `paths` must be a non-empty array of paths"));
+    }
+    let limit = count("limit", opts.get("limit").unwrap_or(&json!(250)), 1, true)?;
+    let raw_offset = opts.get("offset").cloned().unwrap_or(json!(0));
+    let offsets = if let Some(offsets) = raw_offset
+        .as_array()
+        .filter(|v| batch && v.len() == specs.len())
+    {
+        offsets
+            .iter()
+            .map(|n| count("offset", n, 0, false).map(Option::unwrap_or_default))
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        vec![count("offset", &raw_offset, 0, false)?.unwrap_or_default(); specs.len()]
+    };
+    let requests = specs
+        .iter()
+        .map(|spec| {
+            let path = spec
+                .as_str()
+                .or_else(|| spec["path"].as_str())
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| {
+                    Error::tool(
+                        "ls `paths` entries must be a path string or a {\"path\": …} object",
+                    )
+                })?;
+            let mut per_path = opts.clone();
+            if let Some(per) = spec.as_object() {
+                per_path.extend(per.clone());
+            }
+            let walk = options(&per_path)?;
+            let pattern = match per_path.get("pattern") {
+                None | Some(Value::Null) => None,
+                Some(p) => Some(
+                    p.as_str()
+                        .ok_or_else(|| Error::tool("ls: `pattern` must be a glob string or None"))?
+                        .to_owned(),
+                ),
+            };
+            let grant = tools
+                .policy
+                .path(caller, Access::List, path)
+                .map_err(|e| Error::tool(format!("ls blocked: {e}")))?;
+            Ok::<_, Error>((path.to_owned(), grant, walk, pattern))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let adapter = tools
+        .search
+        .ok_or_else(|| Error::tool("Directory listing is not available on this host."))?;
+    let listings = requests
+        .iter()
+        .map(|(_, grant, walk, pattern)| {
+            let pattern = pattern
+                .as_ref()
+                .map(|p| crate::glob::Pattern::new(p))
+                .transpose()?;
+            let mut list = adapter.list(caller, grant, walk)?;
+            sort_and_filter(&mut list.entries, tools.policy, caller, &|name| {
+                pattern.as_ref().is_none_or(|p| p.matches(name))
+            });
+            Ok::<_, Error>(list)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if let Some(activity) = tools.activity {
+        activity.listing(
+            caller,
+            &listings,
+            &requests
+                .iter()
+                .map(|(_, _, _, pattern)| pattern.clone())
+                .collect::<Vec<_>>(),
+        );
+    }
+    if as_paths {
+        let mut out = Vec::new();
+        for (request, listing) in requests.iter().zip(listings) {
+            flat_paths(&request.0, &listing.entries, &mut out);
+        }
+        return Ok(Window::Value(json!(out)));
+    }
+    let is_window = opts.contains_key("max_pages");
+    let window_limit = if is_window {
+        limit.zip(max_pages).map(|(a, b)| a.saturating_mul(b))
+    } else {
+        limit
+    };
+    let (texts, cursors): (Vec<_>, Vec<_>) = listings
+        .iter()
+        .zip(offsets)
+        .map(|(list, offset)| section(list, offset, window_limit))
+        .unzip();
+    let mut text = texts.join("\n\n");
+    let cursor = if batch {
+        json!(cursors)
+    } else {
+        json!(cursors.first())
+    };
+    let mut next_opts = opts.clone();
+    next_opts.remove("max_pages");
+    let all = Replay::new("ls", vec![paths.clone()], next_opts.clone());
+    let active: Vec<_> = specs
+        .into_iter()
+        .zip(cursors)
+        .filter_map(|(spec, at)| Some((spec, at?)))
+        .collect();
+    if is_window {
+        if let Some(n) = max_pages
+            && let Some((_, first)) = active.first()
+        {
+            let start = if batch {
+                String::new()
+            } else {
+                format!("ls(..., offset={first}), ")
+            };
+            text.push_str(&format!("\n… stopped after {n} pages — more entries remain: {start}a higher max_pages, or limit=None."));
+        }
+        return Ok(Window::Value(json!(text)));
+    }
+    let next = if active.is_empty() {
+        None
+    } else if batch {
+        let (specs, offsets): (Vec<_>, Vec<_>) = active.into_iter().unzip();
+        next_opts.insert("offset".into(), json!(offsets));
+        Some(Replay::new("ls", vec![json!(specs)], next_opts))
+    } else {
+        next_opts.insert("offset".into(), cursor.clone());
+        Some(Replay::new("ls", vec![paths], next_opts))
+    };
+    Ok(Window::Page(Box::new(Page {
+        text,
+        cursor,
+        next,
+        all,
+        data: json!({}),
+    })))
+}
+
+/// Listing and search data are facts from the host. A tool cannot use a listing
+/// or a match to bypass a live policy check.
+pub trait Search {
+    fn list(
+        &self,
+        caller: &Caller,
+        root: &PathGrant,
+        options: &WalkOptions,
+    ) -> Result<Listing, Error>;
+    fn candidates(
+        &self,
+        caller: &Caller,
+        roots: &[PathGrant],
+        options: &crate::GrepSpec,
+    ) -> Result<crate::Candidates, Error>;
+}

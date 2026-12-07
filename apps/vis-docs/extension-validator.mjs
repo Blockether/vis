@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 
 // Workers cannot compile code at runtime. Compile the Vis schema at build time.
 const schemaDirectory = new URL(
-  '../../packages/vis-contract/resources/vis-contract/schema/',
+  '../../contract/schema/',
   import.meta.url,
 );
 const base = 'https://vis.blockether.com/schema/';

@@ -1,70 +1,62 @@
 # Vis guidance
 
-Only decisions that the code cannot show. Contracts live in namespaces, invariants in tests.
+Only decisions that the code cannot show. Contracts live in code and schemas, invariants in tests.
 
 ## Invariants
-- `apps/vis-tui-rs/` is a separate project: gateway over HTTP, never the engine.
-- `packages/vis-contract/` schemas own shared wire keys, vocabulary and bounds. No paired catalogs.
-- Owners: `extension/core.clj` tool descriptions, params and wire keys; `config/` merged configuration;
-  `resources/vis-docs/site.json` doc titles and navigation.
-- `sandbox/` is host policy, `python/` host execution.
-  The runtime repository also owns its host shims and SDK.
-- `runtimes.lock` pins the bundled runtime packages. Runtime code lives in its own repository (for example, `~/vis-python-runtime`).
-- A `vis.ui` builder has one path `vis.ui.<domain>[.<part>]`, one lowercase word per part, no alias
-  (`test_ui_names.py`).
-- Gateway output -> `wire/->wire` and `wire/json-str`. A bad encoding can break event replay.
-- Gateway request -> `gateway-client/request!` (`com.blockether.vis.internal.gateway.client`): it starts the daemon and
-  adds authentication. No hand-built curl authentication.
+- One Cargo workspace, one `Cargo.lock`, one `rust-toolchain.toml`. Gateway crates are in
+  `crates/<group>/<crate>`, terminal client crates in `apps/vis-tui/crates/`. `xtask check-layout`
+  refuses a crate outside these folders.
+- Shared dependency versions of the terminal client are in the root `[workspace.dependencies]`.
+- `contract/` owns shared wire keys, vocabulary, bounds, fixtures and engine resources. No second
+  catalog in a client. A change in `contract/` changes the gateway, the terminal client, the
+  Companion and the SDK in the same work.
+- `vis-contract`, `vis-core` and each crate that they use compile to `wasm32-unknown-unknown`: no
+  sockets, files, threads, process calls or clocks there. Hosts (`vis-gateway`, `vis-wasm`) supply I/O.
+- One package gives two release binaries: `vis-micro` (no local inference, no decision models, no ASR,
+  no TTS) and `vis` (feature `full`).
+- Size is a feature. A new dependency needs a row in `docs/deps/<crate>.md`: reason, Wasm state, size cost.
+- The terminal client is a gateway client over HTTP and SSE. It links no gateway crate.
+- Guest runtimes, `vis-jail` and the SDK live in their own repositories. `contract/engine/runtimes.lock`
+  pins the runtime packages. A runtime ID is an open string. Runtime-specific text stays in the
+  runtime (`xtask runtime-names` limits it here).
+- `tests/golden/` holds recorded golden exchanges. The gateway must replay them. `apps/vis-tui/golden/`
+  holds the golden grids of the terminal client. Never edit a golden file by hand to make a test pass.
 - The Companion relay has no device-token store and accepts no OAuth callbacks.
-- GraalVM CE from `.graalvm-version` through `bin/require-graalvm`. Never Oracle GraalVM.
-- `apps/vis-docs/` is the public Extension Center, never a `doc()` page.
-- The gateway (`src/com/blockether/vis/internal/`) and `packages/vis-contract/` are runtime-neutral. Knowledge of
-  one runtime (including Python) lives in that runtime: dependency and classpath rules, entry files,
-  handler binding, language rules, prompt text. A runtime id is an open string. The gateway does not interpret
-  data under it. No runtime depends on another.
-- Runtime debt can only go down across repository paths and text, except in `runtimes.lock`,
-  the default runtime ID in `resources/META-INF/vis/distribution.json`, `audit/README.md`,
-  `CHANGELOG.md` and the two guard baselines (`runtime_neutral_test.clj`).
+- `apps/vis-docs/` is the public site and Extension Center, never a `doc()` page.
+  `resources/vis-docs/site.json` owns the manual titles and navigation.
 
 ## Decide
-- Request changes files -> verify, commit only its changes, push to `main`. Analysis-only, preview or
-  local-only -> no commit. Release or deploy -> only on request.
-- Touch a sibling repository -> finish it there too and update its pin in `deps.edn` or `runtimes.lock`.
-- Change `packages/vis-contract/` -> change engine, TUI, Companion and SDK with it.
-- Value that another program reads -> test it against a `packages/vis-contract/` schema or fixture.
-- Defect a person or a program would see -> test that fails without the fix. Constants, prose, styles,
-  markup, snapshots, delegation -> no test. Tests -> `lazytest.core`, `set-ns-context!`/`around-each`;
-  the runner ignores `clojure.test`.
-- Delete a test that names an issue, report or fixture -> `Drops-Test:` trailer. Before each push ->
-  `bin/check-test-drops` prints it.
-- Add a host shim -> `apropos-resource-test/regenerate!`.
-- Change `resources/vis-docs/` or the README -> read the `vis-docs` skill first.
-- Show or review an Activity or view design -> use engine fixtures and the production renderers.
-  Never use a hand-made HTML mock or hand-made story data. The engine writes the fixture from real
-  results (`shell-gallery-test/regenerate!` is the model). Companion shows it in a Storybook story,
-  the TUI in a PNG from the Rust `capture` example. Attach pictures from both clients for each theme that you change.
+- Request changes files -> verify, commit only its changes, push. Analysis, preview or local work -> no
+  commit. Release or deploy -> only on request.
+- Crate groups and subsystem owners: `docs/subsystems/README.md`.
+- Wire value that another program reads -> test it against a `contract/` schema or fixture, or a
+  recorded golden exchange.
+- Defect that a person or a program would see -> a test that fails without the fix. Constants, prose,
+  styles, markup and delegation -> no test.
+- Delete a test that names an issue, report or fixture -> `Drops-Test:` trailer. `bin/check-test-drops`
+  prints it.
+- Touch a sibling repository -> finish it there too and update its pin in `contract/engine/runtimes.lock`.
+- Change `resources/vis-docs/` or this README -> read `.agents/skills/vis-docs/SKILL.md` first.
+- Show or review an Activity or view design -> use contract fixtures and the production renderers:
+  Companion in a Storybook story, the terminal client in a golden grid or capture PNG. Attach
+  pictures from both clients in each changed theme.
 - Companion control -> `apps/vis-companion/src/components/ui.tsx`.
-- Tracked text (prompts, docs, commits) -> Simplified English, ASD-STE100. Chat -> exempt.
+- Tracked text (docs, comments, commits) -> Simplified English, ASD-STE100. Chat -> exempt.
 - Commit -> human identity, `type(scope): summary` under 72 characters, trailer `Vis-Session: <bare-uuid>`.
-  Not every change needs an issue. Do not make an issue only for a commit. When an issue exists, put
-  its number in the summary; after the push, comment on it and close it only when fully fixed.
-- Other sessions' changes -> keep them out of commits; cannot separate -> stop and report.
-- Check or hook fails -> fix it, never bypass. Full-build failure outside your diff -> report it.
-- `audit/README.md` -> only `clojure -M:audit` (network) writes it.
+  Not every change needs an issue. When an issue exists, put its number in the summary.
+- Other sessions' changes -> keep them out of commits. Stage files by path, never `git add -A`.
+  `bin/check` refuses a tracked file over 1 MB and a tracked executable that is not a script.
+- Check or hook fails -> fix it, never bypass.
+- Builds on a shared machine use at most 2 jobs (`cargo -j2`, `VIS_BUILD_JOBS=2`).
 
 ## Commands
-Run each project's tools from its own directory.
-- One namespace -> `clojure -M:test --namespace my.ns-test` or `--var my.ns-test/my-test`.
-- Full suite -> `clojure -M:test`, one JVM. Locally it skips `release-bundle-test` unless a launcher,
-  workflow or build file changed; CI and `VIS_TEST_ALL=1` run it. CI uses one JVM on macOS and one
-  JVM per Linux runner.
-- Selected parts in one JVM -> `VIS_TEST_PART=core,other clojure -M:test`.
-- Lint with reflection warnings -> `clojure -M:lint`.
-- Native -> `clojure -T:build native`, then `clojure -M:test-native`. JVM tests do not prove the binary.
-- Look at Activity -> Companion: `npm run storybook` in `apps/vis-companion`, story `Session/Activity`,
-  theme from the toolbar or `&globals=theme:<id>`. TUI: from `apps/vis-tui-rs`, run
-  `cargo run --locked -p vis-tui --example capture -- shell --theme <id> --out <dir>`.
-- TUI checks -> in `apps/vis-tui-rs`, run `cargo test --locked --workspace`,
-  `cargo clippy --locked --workspace --all-targets -- -D warnings`, and `cargo fmt --all --check`.
-- Coverage -> `bin/check-coverage engine|sdk`; the CI minimum needs the full suite.
+- Quick check -> `cargo check --locked -j2 -p vis-gateway` (or `-p vis-core`).
+- Terminal client -> `cargo test --locked -j2 -p vis-tui`; end-to-end replay: `apps/vis-tui/e2e/candidate.sh`.
+- Final word -> `VIS_BUILD_JOBS=2 bin/check`: format, Clippy, tests, both release binaries, Wasm, sizes.
+- Golden replay -> `bin/golden stage`, then `bin/golden check-required target/release/vis-micro`
+  (`docs/GOLDEN.md`).
+- Manual -> `bin/golden stage-docs` renders `resources/vis-docs` into `target/manual/$(bin/manual-id)`.
+- Lint count -> `cargo run -p xtask -- lint-ratchet`: a strict lint count must not go up (`docs/LINT.md`).
+- Release -> `bin/release <target>`; CI: `.github/workflows/release.yml`.
+- Companion -> `npm ci && npm run typecheck` in `apps/vis-companion`; Storybook: `npm run storybook`.
 - Companion Android Gradle -> stock JDK 21.

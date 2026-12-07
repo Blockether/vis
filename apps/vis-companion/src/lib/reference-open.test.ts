@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import gatewaySchema from '../../../../packages/vis-contract/resources/vis-contract/schema/gateway.json';
+import gatewaySchema from '../../../../contract/schema/gateway.json';
 import type { FileHost } from './artifact-save';
 import {
   handOffReference,

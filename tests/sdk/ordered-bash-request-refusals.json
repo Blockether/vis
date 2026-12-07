@@ -1,0 +1,138 @@
+{
+  "headers": {
+    "x-vis-min-gateway-protocol": "22",
+    "x-vis-protocol": "23"
+  },
+  "steps": [
+    {
+      "kind": "setup",
+      "status": 200,
+      "request": {
+        "method": "POST",
+        "path": "/v1/clients",
+        "body": {
+          "name": "a",
+          "kind": "test"
+        },
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "authenticate": true,
+      "bind": {
+        "${a}": "/body/json/client_id"
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 200,
+      "request": {
+        "method": "POST",
+        "path": "/v1/clients",
+        "body": {
+          "name": "b",
+          "kind": "test"
+        },
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "authenticate": true,
+      "bind": {
+        "${b}": "/body/json/client_id"
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 201,
+      "request": {
+        "method": "POST",
+        "path": "/v1/fs/actions/mkdir",
+        "body": {
+          "path": "${workspace}",
+          "name": "root"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "${a}"
+        }
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 201,
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions",
+        "body": {
+          "root": "${workspace}/root",
+          "title": "Bash cwd validation"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "${a}"
+        }
+      },
+      "bind": {
+        "826574c6-50e7-489b-b653-d8648d489ab4": "/body/json/id"
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 201,
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions",
+        "body": {
+          "root": "${workspace}/root",
+          "title": "Bash options validation"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "${a}"
+        }
+      },
+      "bind": {
+        "157fde07-c215-4362-be8e-e9fc9917404d": "/body/json/id"
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 200,
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/826574c6-50e7-489b-b653-d8648d489ab4/workspace",
+        "headers": {
+          "x-vis-client-id": "${a}"
+        }
+      },
+      "bind": {
+        "/fixture/work": "/body/json/workspace/root"
+      }
+    },
+    {
+      "kind": "exchange",
+      "route": "POST /v1/sessions/:sid/bash",
+      "index": 2,
+      "client": "${a}"
+    },
+    {
+      "kind": "exchange",
+      "route": "POST /v1/sessions/:sid/bash",
+      "index": 3,
+      "client": "${a}"
+    },
+    {
+      "kind": "exchange",
+      "route": "GET /v1/sessions/:sid/bash/:bash-id/log",
+      "index": 2,
+      "client": "${a}"
+    },
+    {
+      "kind": "exchange",
+      "route": "GET /v1/sessions/:sid/bash/:bash-id",
+      "index": 2,
+      "client": "${b}"
+    }
+  ]
+}

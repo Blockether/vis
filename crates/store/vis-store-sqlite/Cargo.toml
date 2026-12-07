@@ -1,0 +1,18 @@
+[package]
+name = "vis-store-sqlite"
+description = "Native SQLite store for the Vis gateway."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64 = "0.22.1"
+rusqlite = { version = "0.41", features = ["bundled", "fallible_uint", "functions"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10.9"
+vis-codec = { path = "../../core/vis-codec" }
+
+[lints]
+workspace = true

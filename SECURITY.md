@@ -7,11 +7,10 @@ We fix security problems in these versions:
 | Version | Supported |
 | --- | --- |
 | The latest stable release (`vX.Y.Z`) | Yes |
-| The current native beta (`beta-<commit>`) | Yes |
-| Older stable releases and betas | No |
-| The `dev` track (JVM source from `main`) | Fixes go to `main` |
+| Older stable releases | No |
+| The `main` branch | Fixes go to `main` |
 
-Run `vis-agent update` to get the latest release before you report a problem.
+Install the latest release before you report a problem.
 
 ## Report a vulnerability
 
@@ -47,7 +46,7 @@ These parts of Vis are in scope:
 
 - The engine and the gateway, including authentication and the HTTP and event API.
 - The process jail and the Python sandbox.
-- The installer, `vis-agent update` and the integrity of release assets.
+- The installer and the integrity of release assets.
 - The Companion apps (desktop, iOS and Android), the web app and the Companion relay.
 - Extension loading and the extension SDK.
 
@@ -68,18 +67,18 @@ We give credit to the reporter in the advisory, unless you ask us not to.
 
 ## Verify a release
 
-Each release, native beta and installer publishes a `SHA256SUMS` file. The installer and `vis-agent update` refuse a download that does not match it.
+Each release publishes a `SHA256SUMS` file. The installer refuses a download that does not match it.
 
 Each asset also has a [GitHub artifact attestation](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations). Sigstore signs it with the identity of the release workflow in this repository. Releases published before this policy have no attestation.
 
 To verify a downloaded asset, run this command with the [GitHub CLI](https://cli.github.com/):
 
 ```bash
-gh attestation verify vis-agent-macos-arm64.tar.gz --repo Blockether/vis
+gh attestation verify vis-micro-1.2.3-aarch64-apple-darwin.tar.gz --repo Blockether/vis
 ```
 
 The command fails if the file changed after the release workflow published it.
 
-The attestation proves which workflow, commit and tag published the asset. The macOS assets are built on a self-hosted runner, so the attestation does not prove an isolated build.
+The attestation proves which workflow, commit and tag published the asset.
 
-The macOS runtime and the macOS desktop app also have an Apple Developer ID signature and an Apple notarization. The Windows desktop installer has an Authenticode signature.
+The macOS gateway executable and the macOS desktop app also have an Apple Developer ID signature and an Apple notarization. The Windows desktop installer has an Authenticode signature.

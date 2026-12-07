@@ -64,7 +64,7 @@ export function groupedActivityHistoryPage(id: string, after = 0, query = ''): A
     presenter: 'observation',
     signal: 'observation',
     state: 'succeeded',
-    summary: `src/review-${index + 1}-${offset + 1}.clj`,
+    summary: `src/review-${index + 1}-${offset + 1}.rs`,
     resources: [],
     evidence: [{ kind: 'result', text: `Read result ${index + 1}-${offset + 1}` }],
   }));

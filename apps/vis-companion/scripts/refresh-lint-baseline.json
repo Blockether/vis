@@ -145,6 +145,7 @@
   "src/screens/settings/ExtensionSettings.tsx:hasExtensionNotice",
   "src/screens/settings/ExtensionSettings.tsx:isEngineToggle",
   "src/screens/settings/ExtensionSettings.tsx:isExtensionGroup",
+  "src/screens/settings/MachineSettings.tsx:appliesNote",
   "src/screens/settings/MachineSettings.tsx:lockNote",
   "src/screens/settings/MachineSettings.tsx:scopeTitle",
   "src/screens/settings/MachineSettings.tsx:searchMachine",

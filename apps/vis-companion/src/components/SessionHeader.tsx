@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import gatewaySchema from '../../../../packages/vis-contract/resources/vis-contract/schema/gateway.json';
+import gatewaySchema from '../../../../contract/schema/gateway.json';
 import type { SessionGoal } from '../lib/types';
 import { PathStep, type AgentPath } from './AgentCrumb';
 import { menuPosition, type AnchorBox, type MenuPosition } from '../lib/anchored-menu';

@@ -6,8 +6,8 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import councilWake from '../../../../packages/vis-contract/resources/vis-contract/fixtures/council-wake.json';
-import exportFixture from '../../../../packages/vis-contract/resources/vis-contract/fixtures/transcript-export.json';
+import councilWake from '../../../../contract/fixtures/council-wake.json';
+import exportFixture from '../../../../contract/fixtures/transcript-export.json';
 import { GatewayClient } from '../lib/gateway';
 import { parseTranscriptExport, SNAPSHOT_GATEWAY } from '../lib/transcript-export';
 import { TranscriptExport } from './TranscriptExport';

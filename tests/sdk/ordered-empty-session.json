@@ -1,0 +1,88 @@
+{
+  "steps": [
+    {
+      "kind": "setup",
+      "request": {
+        "method": "POST",
+        "path": "/v1/clients",
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "fixture",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "body": {
+          "pid": 1,
+          "kind": "test"
+        }
+      },
+      "status": 200
+    },
+    {
+      "kind": "setup",
+      "status": 201,
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions",
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "fixture",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "body": {
+          "root": "${workspace}",
+          "title": "SDK fixture"
+        }
+      },
+      "bind": {
+        "e90ac360-aa8d-4304-ae55-00585da64a9f": "/body/json/id"
+      }
+    },
+    {
+      "kind": "exchange",
+      "route": "GET /v1/sessions/:sid/artifacts",
+      "index": 1
+    },
+    {
+      "kind": "exchange",
+      "route": "GET /v1/sessions/:sid/model",
+      "index": 1
+    },
+    {
+      "kind": "exchange",
+      "route": "GET /v1/sessions/:sid/views/input",
+      "index": 1
+    },
+    {
+      "kind": "exchange",
+      "route": "GET /v1/sessions/:sid/views/live",
+      "index": 1
+    },
+    {
+      "kind": "exchange",
+      "route": "GET /v1/sessions/:sid/council/members",
+      "index": 1
+    },
+    {
+      "kind": "exchange",
+      "route": "GET /v1/sessions/:sid/council/entries",
+      "index": 1
+    },
+    {
+      "kind": "exchange",
+      "route": "GET /v1/sessions/:sid/council/threads",
+      "index": 1
+    },
+    {
+      "kind": "exchange",
+      "route": "GET /v1/sessions/:sid/events-since",
+      "index": 1
+    },
+    {
+      "kind": "exchange",
+      "route": "GET /v1/sessions/:sid/keybindings",
+      "index": 1
+    }
+  ]
+}

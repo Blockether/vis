@@ -1,0 +1,254 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/core/*",
+    "crates/llm/*",
+    "crates/inference/*",
+    "crates/tools/*",
+    "crates/guest/*",
+    "crates/store/*",
+    "crates/host/*",
+    "crates/test/*",
+    "crates/xtask",
+    "apps/vis-tui/crates/*",
+]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+rust-version = "1.100"
+
+# Shared dependency versions of the terminal client crates.
+[workspace.dependencies]
+ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
+crossterm = { version = "0.29.0", features = ["event-stream", "bracketed-paste"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync", "time", "io-util", "net", "fs", "process", "signal"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "stream", "http2", "gzip", "query"] }
+rustix = { version = "1.1.2", features = ["event", "fs"] }
+arboard = "3.7.0"
+futures = "0.3.34"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+pulldown-cmark = { version = "0.13.6", default-features = false }
+unicode-width = "0.2.3"
+unicode-segmentation = "1.13.3"
+regex = "1.13.2"
+anyhow = "1.0.105"
+thiserror = "2.0.21"
+tracing = "0.1.44"
+portable-pty = "0.9.0"
+alacritty_terminal = { version = "0.26.0", default-features = false }
+shell-words = "1.1.1"
+tiny_http = "0.12.0"
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+base64 = "0.23.1"
+re_mp4 = "0.5.1"
+rust_h264 = "0.4.0"
+url = "2.5.8"
+tempfile = "3.27.0"
+ab_glyph = "0.2.32"
+time = { version = "0.3.55", features = ["parsing", "formatting", "macros"] }
+sha2 = "0.11.0"
+cpal = "0.18.2"
+symphonia = { version = "0.6.1", default-features = false, features = ["aiff", "pcm", "wav"] }
+tokio-util = { version = "0.7.20", features = ["io"] }
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+vis-tui-grid = { path = "apps/vis-tui/crates/vis-tui-grid" }
+vis-tui-theme = { path = "apps/vis-tui/crates/vis-tui-theme" }
+vis-tui-wire = { path = "apps/vis-tui/crates/vis-tui-wire" }
+vis-tui-text = { path = "apps/vis-tui/crates/vis-tui-text" }
+vis-tui-width = { path = "apps/vis-tui/crates/vis-tui-width" }
+vis-tui-syntax = { path = "apps/vis-tui/crates/vis-tui-syntax" }
+vis-tui-mermaid = { path = "apps/vis-tui/crates/vis-tui-mermaid" }
+
+# Strict lints. docs/LINT.md tells how the set grows.
+# A lint here has no finding today. tools/lint-ratchet.json counts the strict lints
+# that still have findings; `cargo run -p xtask -- lint-ratchet` refuses a higher count.
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_debug_implementations = "warn"
+deprecated_safe_2024 = "deny"
+explicit_outlives_requirements = "deny"
+ffi_unwind_calls = "deny"
+macro_use_extern_crate = "deny"
+meta_variable_misuse = "deny"
+missing_unsafe_on_extern = "deny"
+non_ascii_idents = "deny"
+redundant_lifetimes = "deny"
+unit_bindings = "deny"
+unsafe_attr_outside_unsafe = "deny"
+unused_extern_crates = "deny"
+unused_import_braces = "deny"
+unused_lifetimes = "deny"
+unused_macro_rules = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+await_holding_refcell_ref = "deny"
+# Pedantic
+cast_ptr_alignment = "deny"
+cloned_instead_of_copied = "deny"
+collapsible_else_if = "deny"
+comparison_chain = "deny"
+copy_iterator = "deny"
+doc_broken_link = "deny"
+doc_comment_double_space_linebreaks = "deny"
+doc_link_with_quotes = "deny"
+expl_impl_clone_on_copy = "deny"
+explicit_deref_methods = "deny"
+explicit_into_iter_loop = "deny"
+filter_map_next = "deny"
+flat_map_option = "deny"
+fn_params_excessive_bools = "deny"
+ignore_without_reason = "deny"
+implicit_clone = "deny"
+implicit_hasher = "deny"
+index_refutable_slice = "deny"
+inefficient_to_string = "deny"
+inline_always = "deny"
+into_iter_without_iter = "deny"
+invalid_upcast_comparisons = "deny"
+ip_constant = "deny"
+iter_filter_is_ok = "deny"
+iter_filter_is_some = "deny"
+iter_not_returning_iterator = "deny"
+iter_without_into_iter = "deny"
+large_digit_groups = "deny"
+large_futures = "deny"
+large_types_passed_by_value = "deny"
+linkedlist = "deny"
+macro_use_imports = "deny"
+manual_assert = "deny"
+manual_assert_eq = "deny"
+manual_bit_width = "deny"
+manual_ilog2 = "deny"
+manual_instant_elapsed = "deny"
+manual_is_power_of_two = "deny"
+manual_midpoint = "deny"
+match_bool = "deny"
+match_wild_err_arm = "deny"
+mismatching_type_param_order = "deny"
+mut_mut = "deny"
+naive_bytecount = "deny"
+needless_bitwise_bool = "deny"
+no_effect_underscore_binding = "deny"
+no_mangle_with_rust_abi = "deny"
+non_std_lazy_statics = "deny"
+option_as_ref_cloned = "deny"
+overly_complex_bool_expr = "deny"
+ptr_as_ptr = "deny"
+ptr_cast_constness = "deny"
+ptr_offset_by_literal = "deny"
+pub_underscore_fields = "deny"
+range_minus_one = "deny"
+range_plus_one = "deny"
+redundant_else = "deny"
+ref_as_ptr = "deny"
+ref_binding_to_reference = "deny"
+ref_option_ref = "deny"
+same_functions_in_if_condition = "deny"
+same_length_and_capacity = "deny"
+self_only_used_in_recursion = "deny"
+should_panic_without_expect = "deny"
+single_char_pattern = "deny"
+str_split_at_newline = "deny"
+string_add_assign = "deny"
+transmute_ptr_to_ptr = "deny"
+unchecked_time_subtraction = "deny"
+unicode_not_nfc = "deny"
+unnecessary_box_returns = "deny"
+unnecessary_debug_formatting = "deny"
+unnecessary_join = "deny"
+unnecessary_literal_bound = "deny"
+unnecessary_trailing_comma = "deny"
+unnested_or_patterns = "deny"
+unsafe_derive_deserialize = "deny"
+unused_async = "deny"
+used_underscore_items = "deny"
+verbose_bit_mask = "deny"
+with_capacity_zero = "deny"
+# Nursery
+as_ptr_cast_mut = "deny"
+clear_with_drain = "deny"
+coerce_container_to_any = "deny"
+collection_is_never_read = "deny"
+debug_assert_with_mut_call = "deny"
+doc_link_code = "deny"
+fallible_impl_from = "deny"
+imprecise_flops = "deny"
+iter_on_empty_collections = "deny"
+needless_type_cast = "deny"
+non_send_fields_in_send_ty = "deny"
+path_buf_push_overwrite = "deny"
+read_zero_byte_vec = "deny"
+search_is_some = "deny"
+set_contains_or_insert = "deny"
+single_option_map = "deny"
+string_lit_as_bytes = "deny"
+trailing_empty_array = "deny"
+trait_duplication_in_bounds = "deny"
+transmute_undefined_repr = "deny"
+trivial_regex = "deny"
+type_repetition_in_bounds = "deny"
+uninhabited_references = "deny"
+unnecessary_struct_initialization = "deny"
+unused_rounding = "deny"
+volatile_composites = "deny"
+while_float = "deny"
+# Cargo. cargo deny checks duplicate versions.
+cargo_common_metadata = "deny"
+negative_feature_names = "deny"
+redundant_feature_names = "deny"
+wildcard_dependencies = "deny"
+# Restriction: crash, debug and unsafe hygiene
+dbg_macro = "deny"
+default_union_representation = "deny"
+doc_include_without_cfg = "deny"
+empty_drop = "deny"
+empty_structs_with_brackets = "deny"
+filetype_is_file = "deny"
+float_cmp_const = "deny"
+fn_to_numeric_cast_any = "deny"
+get_unwrap = "deny"
+large_include_file = "deny"
+lossy_float_literal = "deny"
+mem_forget = "deny"
+mixed_read_write_in_expression = "deny"
+mutex_atomic = "deny"
+non_zero_suggestions = "deny"
+pathbuf_init_then_push = "deny"
+pub_without_shorthand = "deny"
+rc_mutex = "deny"
+redundant_test_prefix = "deny"
+string_lit_chars_any = "deny"
+suspicious_xor_used_as_pow = "deny"
+todo = "deny"
+try_err = "deny"
+unimplemented = "deny"
+unnecessary_safety_comment = "deny"
+unnecessary_safety_doc = "deny"
+unnecessary_self_imports = "deny"
+unneeded_field_pattern = "deny"
+verbose_file_reads = "deny"
+
+# Size is a feature: both release binaries use this profile.
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+
+[profile.dev]
+debug = "line-tables-only"
+
+# The terminal client is tuned for speed, not size.
+[profile.release.package.vis-tui]
+opt-level = 3
+
+# cargo shear: idn.rs includes idn_props.rs as data.
+[workspace.metadata.cargo-shear]
+ignored-paths = ["crates/core/vis-schema/src/idn_props.rs"]

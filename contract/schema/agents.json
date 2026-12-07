@@ -1,0 +1,981 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vis.blockether.com/schema/agents.json",
+  "$ref": "#/$defs/agent",
+  "x-vis-max-active-children": 32,
+  "$comment": "The active child limit is enforced against persisted leader state, not one agent payload.",
+  "$defs": {
+    "spawn": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 65536,
+          "pattern": "\\S"
+        },
+        "title": {
+          "description": "A short label for people: one line of 1 to 60 characters. Without it, people see the child number, such as #2.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$"
+        },
+        "role": {
+          "$ref": "#/$defs/role",
+          "default": "implement"
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "provider": {
+          "type": "string",
+          "minLength": 1
+        },
+        "iteration_budget": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 120
+        },
+        "allowed_models": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/model_pair"
+          },
+          "minItems": 1,
+          "maxItems": 64,
+          "uniqueItems": true
+        },
+        "files": {
+          "$ref": "#/$defs/files"
+        },
+        "after": {
+          "description": "The tasks that must complete before this task starts: task ids such as a1, or session ids. Name only earlier tasks of the same call or existing children.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "maxItems": 128,
+          "uniqueItems": true
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "task"
+      ],
+      "dependentRequired": {
+        "model": [
+          "provider"
+        ],
+        "provider": [
+          "model"
+        ]
+      },
+      "additionalProperties": false
+    },
+      "run": {
+        "type": "object",
+        "properties": {
+          "tasks": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/spawn/properties/task"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "task": {
+                      "$ref": "#/$defs/spawn/properties/task"
+                    },
+                    "title": {
+                      "$ref": "#/$defs/spawn/properties/title"
+                    },
+                    "role": {
+                      "$ref": "#/$defs/spawn/properties/role"
+                    },
+                    "model": {
+                      "$ref": "#/$defs/spawn/properties/model"
+                    },
+                    "provider": {
+                      "$ref": "#/$defs/spawn/properties/provider"
+                    },
+                    "iteration_budget": {
+                      "$ref": "#/$defs/spawn/properties/iteration_budget"
+                    },
+                    "files": {
+                      "$ref": "#/$defs/spawn/properties/files"
+                    },
+                    "after": {
+                      "$ref": "#/$defs/spawn/properties/after"
+                    },
+                    "child": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "task"
+                  ],
+                  "dependentRequired": {
+                    "model": [
+                      "provider"
+                    ],
+                    "provider": [
+                      "model"
+                    ]
+                  },
+                  "additionalProperties": false,
+                  "allOf": [
+                    {
+                      "if": {
+                        "required": [
+                          "child"
+                        ]
+                      },
+                      "then": {
+                        "propertyNames": {
+                          "enum": [
+                            "task",
+                            "child",
+                            "files"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        "required": [
+          "tasks"
+        ],
+        "additionalProperties": false
+      },
+      "subagent_task": {
+        "type": "object",
+        "required": [
+          "task_id",
+          "id",
+          "session_id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "pattern": "^t[1-9][0-9]*$"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^a[1-9][0-9]*$"
+          },
+          "session_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "subagent_tasks": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/subagent_task"
+        }
+      },
+    "extend": {
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "iterations": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "session_id",
+        "iterations"
+      ],
+      "additionalProperties": false
+    },
+    "deny": {
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000,
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "session_id",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "answer": {
+      "$comment": "A person answers the open question of a subagent for its parent.",
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8192,
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "session_id",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "grant": {
+      "$comment": "Add file rules to the grant of a subagent. A child without write rules already writes where its parent writes, so a write grant changes nothing for it. A write rule under a read_only or deny rule of the child fails.",
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "files": {
+          "$ref": "#/$defs/files"
+        }
+      },
+      "required": [
+        "session_id",
+        "files"
+      ],
+      "additionalProperties": false
+    },
+    "ask_files": {
+      "type": "object",
+      "properties": {
+        "files": {
+          "$ref": "#/$defs/files"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000,
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "files",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "result": {
+      "$comment": "The arguments of council.result: the one-line result of a child's current task.",
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$"
+        },
+        "outcome": {
+          "description": "The verdict of a verify child: passed or failed.",
+          "enum": [
+            "passed",
+            "failed"
+          ]
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "route": {
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "provider": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "model",
+        "provider"
+      ],
+      "additionalProperties": false
+    },
+    "role": {
+      "description": "Choose the role by the result that you need: facts, changed files, or a pass or fail with findings.",
+      "$comment": "A role is a label for people and the leader. It sets no tool, file or model limit. The TUI writes the role name. The Companion writes it in capitals, in the ink of the role.",
+      "oneOf": [
+        {
+          "const": "research",
+          "title": "Finds facts",
+          "description": "Finds facts. Reads code, docs, logs and history, and answers one question with evidence. Use it before you decide or plan."
+        },
+        {
+          "const": "implement",
+          "title": "Changes files",
+          "description": "Changes files. Writes code, tests, docs or configuration and runs the checks for its change. Use it for one bounded change."
+        },
+        {
+          "const": "verify",
+          "title": "Proves it works",
+          "description": "Proves that something works. Runs tests, reproduces a bug or checks the app, and reports pass or fail with evidence. Also reviews the work and reports the risks and mistakes that it finds. Give it the work, not your conclusion."
+        }
+      ]
+    },
+    "model_pair": {
+      "type": "object",
+      "properties": {
+        "provider": {
+          "type": "string",
+          "minLength": 1
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "provider",
+        "model"
+      ],
+      "additionalProperties": false
+    },
+    "files": {
+      "$comment": "A subagent file grant. Each rule is a path or a glob, absolute, ~ or relative to the parent's workspace root. Rules also cover files that do not exist yet. deny wins over read_only, and read_only wins over write. With write rules, the child writes only there. An empty or missing list adds no rules.",
+      "type": "object",
+      "properties": {
+        "write": {
+          "$ref": "#/$defs/file_rules"
+        },
+        "read_only": {
+          "$ref": "#/$defs/file_rules"
+        },
+        "deny": {
+          "$ref": "#/$defs/file_rules"
+        }
+      },
+      "additionalProperties": false
+    },
+    "file_rules": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4096,
+        "pattern": "\\S"
+      },
+      "maxItems": 64,
+      "uniqueItems": true
+    },
+    "agent": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$comment": "The task id of the child under its parent: a1 for the first task, a2 for the next. Every child id argument also takes it.",
+          "type": "string",
+          "pattern": "^a[1-9][0-9]*$"
+        },
+        "session_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "parent_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "leader_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "team_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "task": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "$ref": "#/$defs/spawn/properties/title"
+        },
+        "role": {
+          "$ref": "#/$defs/role"
+        },
+        "status": {
+          "enum": [
+            "waiting",
+            "queued",
+            "running",
+            "completed",
+            "failed",
+            "cancelled",
+            "budget_limited",
+            "blocked"
+          ]
+        },
+        "after": {
+          "$comment": "The task ids that must complete before this task starts.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/agent/properties/id"
+          }
+        },
+        "iteration_budget": {
+          "$ref": "#/$defs/spawn/properties/iteration_budget"
+        },
+        "iterations_used": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "provider": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fallback_model": {
+          "$comment": "The model that the agent tries first when its model fails. Absent when it has none.",
+          "$ref": "#/$defs/model_pair"
+        },
+        "routing_locked": {
+          "type": "boolean"
+        },
+        "pending_input": {
+          "type": "boolean"
+        },
+        "pending_input_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "question": {
+          "type": "string",
+          "minLength": 1
+        },
+        "question_entry_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "budget_request": {
+          "type": "object",
+          "properties": {
+            "iterations": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "reason": {
+              "type": "string"
+            }
+          }
+        },
+        "files_request": {
+          "type": "object",
+          "properties": {
+            "files": {
+              "$ref": "#/$defs/files"
+            },
+            "reason": {
+              "type": "string"
+            }
+          }
+        },
+        "activity": {
+          "$comment": "The latest Activity line of a queued or running agent, such as Patched ~/src/a.rs.",
+          "type": "string",
+          "minLength": 1
+        },
+        "note": {
+          "$comment": "The newest progress note of a queued or running agent: the prose of its newest step, as its leader reads it.",
+          "type": "string",
+          "minLength": 1
+        },
+        "result": {
+          "$comment": "The one-line result of a finished task: from council.result, else the first line of the answer.",
+          "type": "string",
+          "minLength": 1
+        },
+        "outcome": {
+          "$ref": "#/$defs/result/properties/outcome"
+        },
+        "usage": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "files": {
+          "$ref": "#/$defs/files"
+        },
+        "created_at": {
+          "$comment": "Epoch ms of the spawn.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "resumed_at": {
+          "$comment": "Epoch ms of the last follow-up Council ping.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "finished_at": {
+          "$comment": "Epoch ms when the current task ended.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "turn_ids": {
+          "$comment": "The leader turns in which the agent worked, oldest first: the turn that started it (team_id), then the turn of each follow-up Council ping. A client shows the agent in the team block of each of these turns.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "worked_ms": {
+          "$comment": "The time in ms of the tasks of the agent that ended. The time of a task is from its first model iteration to its end, so the time in the queue is not work. The store adds the time of a task when the task ends. A client shows this value, and while busy_since is present it adds the time from busy_since to now. So a follow-up Council ping adds to the time, and the time stops while the agent does not work.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "busy_since": {
+          "$comment": "Epoch ms of the first model iteration of the task that runs now. Absent while the agent does not work: its task waits in the queue or ended. The store is the one writer, as for team_clock.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "runs": {
+          "$comment": "The earlier tasks of the agent, oldest first. A follow-up Council ping adds the task that ended before it. The current task is not in the list. A client draws each run in the color of its status, so a failed run stays visible after a resume.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["start", "end", "status"],
+            "properties": {
+              "start": {
+                "$comment": "Epoch ms when the task started.",
+                "type": "integer",
+                "minimum": 0
+              },
+              "end": {
+                "$comment": "Epoch ms when the task ended.",
+                "type": "integer",
+                "minimum": 0
+              },
+              "status": {
+                "enum": ["completed", "failed", "cancelled", "budget_limited"]
+              },
+              "outcome": {
+                "$ref": "#/$defs/result/properties/outcome"
+              }
+            }
+          }
+        }
+      },
+      "required": [
+        "session_id",
+        "parent_id",
+        "leader_id",
+        "team_id",
+        "task",
+        "status",
+        "iteration_budget",
+        "iterations_used"
+      ],
+      "additionalProperties": true
+    },
+    "team_clock": {
+      "$comment": "The stored time of one team: the agents that worked in one leader turn, with all their tasks. The store is the one writer. It joins the tasks of the agents, so two agents that work at the same time count once, and the time stops while no agent works. A client shows worked_ms, and while busy_since is present it adds the time from busy_since to now. A client never joins the times of the agent rows.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["turn_id", "worked_ms"],
+      "properties": {
+        "turn_id": {
+          "$comment": "The leader turn of the team: a value of turn_ids of its agents.",
+          "type": "string",
+          "minLength": 1
+        },
+        "worked_ms": {
+          "$comment": "The time in ms of the work of the team that ended.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "busy_since": {
+          "$comment": "Epoch ms when the work that runs now started. Absent while no agent of the team works.",
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "record": {
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/agent/properties/id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "enum": [
+            "waiting",
+            "queued",
+            "running",
+            "asking",
+            "held",
+            "completed",
+            "failed",
+            "cancelled",
+            "budget_limited",
+            "blocked",
+            "unknown"
+          ]
+        },
+        "after": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/agent/properties/after"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "result": {
+          "description": "The one-line result of the task.",
+          "type": ["string", "null"]
+        },
+        "outcome": {
+          "description": "The verifier's verdict, or null if there is no verifier verdict.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/result/properties/outcome"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "answer": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "question": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "question_entry_id": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "budget_request": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "iterations": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "iterations"
+          ],
+          "additionalProperties": false
+        },
+        "files_request": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "files": {
+              "$ref": "#/$defs/files"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "files"
+          ],
+          "additionalProperties": false
+        },
+        "files": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/files"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "iteration_budget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/spawn/properties/iteration_budget"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "iterations_used": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "notes": {
+          "description": "The new progress notes of a running child since the last wait. For a child that ended without an answer, its last progress notes.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "messages": {
+          "description": "The new Council messages of a running child since the last wait.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object",
+            "properties": {
+              "entry_id": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "content": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "entry_id",
+              "content"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "step_secs": {
+          "description": "The seconds that a running child is in its current step.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "elapsed_secs": {
+          "description": "The seconds since a running child started its current task.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "alerts": {
+          "description": "For a running child: slow_step after 300 s in one step, errors for three failed steps of the last five, budget at 80% of the iteration budget, awaits_person while a form of the child waits for the answer of the person in the leader session. A child with awaits_person has no slow_step.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "enum": [
+              "slow_step",
+              "errors",
+              "budget",
+              "awaits_person"
+            ]
+          }
+        },
+        "warning": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "error": {
+          "description": "Why a failed child stopped. Code rate_limited means a 429 from its provider. Code provider_failed means another provider failure. Code not_started means that its turn never started. Code interrupted means that its turn stopped before its end. Code dependency_failed means that a task in after did not complete, so a blocked child never started. Code turn_failed means that its turn ended with an error, for example an engine fault; message gives that error.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "code": {
+              "enum": [
+                "rate_limited",
+                "provider_failed",
+                "not_started",
+                "interrupted",
+                "dependency_failed",
+                "turn_failed"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "provider": {
+              "type": "string",
+              "minLength": 1
+            },
+            "model": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "code",
+            "message"
+          ],
+          "additionalProperties": false
+        },
+        "provider": {
+          "description": "The provider of the route of the child: its next request goes there.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "description": "The model of the route of the child.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "alternatives": {
+          "description": "Working provider and model routes for a new child, outside a rate-limit or authentication cooldown.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/model_pair"
+          }
+        }
+      },
+      "required": [
+        "session_id",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "records": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/record"
+      }
+    },
+    "timeline": {
+      "$comment": "GET /v1/sessions/:sid/agents/:child-id/timeline: the steps of one child, oldest first, from its turns, notes and Council messages.",
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "at": {
+                "$comment": "Epoch ms.",
+                "type": "integer",
+                "minimum": 0
+              },
+              "kind": {
+                "enum": [
+                  "started",
+                  "continued",
+                  "note",
+                  "message",
+                  "finished"
+                ]
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1
+              },
+              "status": {
+                "$ref": "#/$defs/agent/properties/status"
+              },
+              "outcome": {
+                "$ref": "#/$defs/result/properties/outcome"
+              }
+            },
+            "required": [
+              "at",
+              "kind"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "session_id",
+        "items"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

@@ -1,0 +1,521 @@
+//! The transport-neutral Vis gateway. Hosts supply ports and forward requests.
+
+pub mod activity;
+pub mod agents;
+mod coding;
+mod contract_data;
+pub mod council;
+pub use routes::{events, settings::session_setting};
+pub mod automation;
+pub mod devices;
+pub mod extensions;
+mod http;
+mod leases;
+pub mod mcp;
+pub mod ports;
+pub mod prompt;
+mod protocol;
+mod routes;
+pub mod services;
+pub mod snapshot;
+pub mod store;
+pub mod testing;
+pub mod turns;
+pub mod views;
+pub mod voice_pcm;
+pub mod voice_session;
+
+pub use http::{ApiError, Body, Headers, Peer, Request, Response, byte_range};
+// The generator uses the same gzip encoder as the gateway.
+#[doc(hidden)]
+pub use coding::gzip as gzip_for_generation;
+pub use protocol::Verdict;
+pub use vis_contract::{Method, routes::Params};
+
+use ports::{Clock, LocalBoxFuture, Random, Readiness, Spawner};
+use serde_json::{Value, json};
+use std::{
+    cell::{Cell, RefCell},
+    fmt,
+    rc::Rc,
+};
+use vis_contract::{
+    Route,
+    routes::{Audience, ROUTES, Security, match_path},
+};
+
+pub const DEFAULT_HOST: &str = "127.0.0.1";
+pub const DEFAULT_PORT: u16 = 7890;
+
+pub struct Config {
+    pub host: String,
+    pub port: u16,
+    pub db: Option<String>,
+    pub token: String,
+    pub force_token: bool,
+    pub managed: bool,
+    pub pid: Option<u32>,
+    pub version: Option<String>,
+    pub build: Option<String>,
+    pub machine_name: Option<String>,
+    /// A host can supply addresses in discovery order.
+    pub addresses: Vec<String>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            host: DEFAULT_HOST.into(),
+            port: DEFAULT_PORT,
+            db: None,
+            token: String::new(),
+            force_token: false,
+            managed: false,
+            pid: None,
+            version: None,
+            build: None,
+            machine_name: None,
+            addresses: Vec::new(),
+        }
+    }
+}
+
+impl fmt::Debug for Config {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Config")
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("managed", &self.managed)
+            .finish_non_exhaustive()
+    }
+}
+
+pub struct Ports {
+    pub clock: Rc<dyn Clock>,
+    pub random: Rc<dyn Random>,
+    pub spawner: Rc<dyn Spawner>,
+}
+
+impl fmt::Debug for Ports {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Ports { .. }")
+    }
+}
+
+pub type Handler = for<'a> fn(
+    &'a Gateway,
+    &'a Request,
+    Params<'a>,
+) -> LocalBoxFuture<'a, Result<Response, ApiError>>;
+
+#[derive(Debug)]
+pub struct Gateway {
+    config: Config,
+    ports: Ports,
+    services: services::Services,
+    id: String,
+    started_at: u64,
+    readiness: Cell<Readiness>,
+    leases: RefCell<leases::Leases>,
+    decision_upload: Cell<bool>,
+    subscriptions: routes::events::Subscriptions,
+    views: Rc<views::ViewRegistry>,
+    settings_secret_key: Cell<Option<[u8; 32]>>,
+    automation_rate: RefCell<automation::Rate>,
+    team: agents::Team,
+    launches: RefCell<std::collections::BTreeMap<String, u64>>,
+    ticket_key: routes::tickets::Key,
+    uploads: routes::transcripts::Uploads,
+}
+
+impl Gateway {
+    pub fn new(config: Config, ports: Ports, readiness: Readiness) -> Self {
+        Self::with_services(config, ports, readiness, services::Services::default())
+    }
+
+    pub fn with_services(
+        config: Config,
+        ports: Ports,
+        readiness: Readiness,
+        services: services::Services,
+    ) -> Self {
+        let fallback = format!("{}:{}", config.host, config.port);
+        let mut id =
+            vis_codec::etag::sha256_hex(config.db.as_deref().unwrap_or(&fallback).as_bytes());
+        id.truncate(16);
+        let started_at = ports.clock.monotonic_ms();
+        let ticket_key = routes::tickets::key(&config.token, ports.random.as_ref());
+        Self {
+            config,
+            ports,
+            services,
+            id,
+            started_at,
+            readiness: Cell::new(readiness),
+            leases: RefCell::default(),
+            decision_upload: Cell::new(false),
+            subscriptions: Default::default(),
+            views: Rc::new(views::ViewRegistry::default()),
+            settings_secret_key: Cell::new(None),
+            automation_rate: RefCell::default(),
+            team: agents::Team::default(),
+            launches: RefCell::default(),
+            ticket_key,
+            uploads: Default::default(),
+        }
+    }
+
+    pub fn events(&self) -> &vis_events::Hub {
+        self.services.events.hub()
+    }
+
+    pub(crate) fn settings_secret_key(&self) -> [u8; 32] {
+        if let Some(key) = self.settings_secret_key.get() {
+            return key;
+        }
+        let mut key = [0; 32];
+        if self.ports.random.fill(&mut key) {
+            self.settings_secret_key.set(Some(key));
+        }
+        key
+    }
+
+    pub fn ports(&self) -> &Ports {
+        &self.ports
+    }
+
+    /// Stable identifier also returned by the health route.
+    pub fn instance_id(&self) -> &str {
+        &self.id
+    }
+
+    pub fn services(&self) -> &services::Services {
+        &self.services
+    }
+
+    pub fn views(&self) -> &Rc<views::ViewRegistry> {
+        &self.views
+    }
+
+    pub fn team(&self) -> &agents::Team {
+        &self.team
+    }
+
+    pub fn has_named_lease(&self, request: &Request) -> bool {
+        request.headers.get("x-vis-client-id").is_some_and(|id| {
+            self.leases
+                .borrow()
+                .named(id, self.ports.clock.monotonic_ms())
+        })
+    }
+
+    pub async fn release_lease_resources(&self, ids: Vec<String>) {
+        if !ids.is_empty() {
+            self.services.events.release_leases(&ids);
+            self.subscriptions.release(&ids);
+            self.views.release(self, &ids).await;
+            self.services.client_extensions.release(&ids);
+            self.services.store.release_leases(ids.clone()).await;
+            self.services.sessions.release_leases(ids).await;
+        }
+    }
+
+    pub fn set_readiness(&self, readiness: Readiness) {
+        self.readiness.set(readiness);
+    }
+
+    pub fn requires_token(&self) -> bool {
+        self.config.force_token || self.config.host != DEFAULT_HOST
+    }
+
+    fn ready(&self) -> bool {
+        self.readiness.get() == Readiness::Ready
+    }
+
+    pub fn protocol(&self) -> Value {
+        protocol::handshake(self.config.version.as_deref(), self.config.build.as_deref())
+    }
+
+    pub fn verdict<'a>(&'a self, request: &'a Request) -> Verdict<'a> {
+        Verdict::new(request, self.config.version.as_deref())
+    }
+
+    /// Sweep expired leases. Return their ids so a host can release their resources.
+    pub fn reap_leases(&self, alive: &dyn Fn(i64) -> bool) -> Vec<String> {
+        self.leases
+            .borrow_mut()
+            .step(leases::Input::Reap {
+                now: self.ports.clock.monotonic_ms(),
+                alive,
+            })
+            .removed
+    }
+
+    /// A managed gateway stays up while a client or a live turn needs it.
+    pub fn managed_idle(&self) -> bool {
+        let leases = self.leases.borrow();
+        self.config.managed
+            && self.ready()
+            && leases.len() == 0
+            && self.services.turns.running_count() == 0
+            && (leases.registrations != 0
+                || self
+                    .ports
+                    .clock
+                    .monotonic_ms()
+                    .saturating_sub(self.started_at)
+                    >= 30_000)
+    }
+
+    fn authenticated(&self, request: &Request, trim: bool) -> bool {
+        if self.config.token.is_empty() {
+            return false;
+        }
+        let test = |name, expected: &str| {
+            request
+                .headers
+                .get(name)
+                .is_some_and(|s| secret_eq(expected, if trim { s.trim() } else { s }))
+        };
+        test("authorization", &format!("Bearer {}", self.config.token))
+            || test("x-vis-gateway-secret", &self.config.token)
+    }
+
+    /// Answers one request. Only the host knows how to send the bytes.
+    pub async fn handle(&self, mut request: Request) -> Response {
+        if request.method == "OPTIONS" {
+            let mut response = Response::empty(204);
+            cors(&request, &mut response);
+            return response;
+        }
+        let coding = request
+            .headers
+            .get("content-encoding")
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase();
+        let mut response = match coding.as_str() {
+            "" | "identity" => self.admit(&request).await,
+            "gzip" => {
+                request.use_gzip();
+                self.admit(&request).await
+            }
+            other => ApiError::new(
+                415,
+                "unsupported-content-encoding",
+                format!(
+                    "The gateway reads a request body as gzip or without a coding, not as {other}."
+                ),
+            )
+            .closing()
+            .response(),
+        };
+        response.headers.insert("accept-encoding", "gzip");
+        cors(&request, &mut response);
+        coding::compress(&request, &mut response);
+        if Method::parse(&request.method).is_some() {
+            let vary = response.headers.get("vary").unwrap_or("Origin");
+            if !vary
+                .split(',')
+                .any(|v| v.trim().eq_ignore_ascii_case("accept-encoding"))
+            {
+                response
+                    .headers
+                    .insert("vary", format!("Accept-Encoding, {vary}"));
+            }
+        }
+        response
+    }
+
+    async fn admit(&self, request: &Request) -> Response {
+        let path = request.path.as_str();
+        let method = Method::parse(&request.method);
+        let hook = path.starts_with("/v1/hooks/");
+        let media = routes::voice::upgrade(request);
+        let content_ticket = routes::tickets::presented(request);
+        if !(hook
+            || path.starts_with("/docs")
+            || media.is_some()
+            || content_ticket
+            || ROUTES.iter().any(|r| r.path == path && r.protocol_exempt))
+        {
+            let verdict = self.verdict(request);
+            if !verdict.compatible() {
+                return verdict.refusal(self.protocol());
+            }
+        }
+        if let Some(params) = media {
+            if !routes::voice::claim(self, request, params).await {
+                return routes::voice::invalid_ticket().response();
+            }
+            request.voice_claimed.set(true);
+        }
+        let open = hook
+            || path.starts_with("/docs/")
+            || ROUTES.iter().any(|route| {
+                route.path == path
+                    && (route.audience == Audience::Public
+                        || (Some(route.method) == method && route.security == Security::Public))
+            });
+        if self.requires_token()
+            && !open
+            && !content_ticket
+            && !request.voice_claimed.get()
+            && !request.is_owned_stdio()
+            && !self.authenticated(request, true)
+        {
+            return ApiError::new(401, "unauthorized", "missing or invalid bearer token")
+                .response();
+        }
+        let lost = request
+            .headers
+            .get("x-vis-client-id")
+            .filter(|id| !id.is_empty())
+            .filter(|id| {
+                self.leases
+                    .borrow_mut()
+                    .step(leases::Input::Touch {
+                        id,
+                        now: self.ports.clock.monotonic_ms(),
+                    })
+                    .unknown
+            });
+        let early = matches!(
+            (method, path),
+            (
+                Some(Method::Get),
+                "/healthz" | "/readyz" | "/v1/admin/status"
+            ) | (Some(Method::Post), "/v1/clients" | "/v1/admin/stop")
+        ) || (method == Some(Method::Delete) && path.starts_with("/v1/clients/"));
+        let mut response = if self.ready() || early {
+            self.route(request, method)
+                .await
+                .unwrap_or_else(|e| e.response())
+        } else {
+            ApiError::new(503, "store-starting", "The gateway store is starting.").response()
+        };
+        if let Some(error) = request.coding_refusal() {
+            return error.response();
+        }
+        if let Some(id) = lost {
+            response
+                .headers
+                .insert(contract_data::LEASE_UNKNOWN_HEADER, id);
+        }
+        response
+    }
+
+    async fn route(&self, request: &Request, method: Option<Method>) -> Result<Response, ApiError> {
+        let path = &request.path;
+        if let Some((pattern, params)) = ROUTES
+            .iter()
+            .find_map(|route| match_path(route.path, path).map(|p| (route.path, p)))
+        {
+            let route = ROUTES
+                .iter()
+                .find(|r| r.path == pattern && Some(r.method) == method)
+                .ok_or_else(|| ApiError::new(405, "method-not-allowed", "method not allowed"))?;
+            let handler = handler_for(route)
+                .or_else(|| events::producer_handler(route))
+                .ok_or_else(|| ApiError::new(501, "not-implemented", "route is not implemented"))?;
+            handler(self, request, params).await
+        } else {
+            let stripped = path.trim_end_matches('/');
+            if stripped.len() < path.len()
+                && ROUTES
+                    .iter()
+                    .any(|r| match_path(r.path, stripped).is_some())
+            {
+                let mut response = Response::empty(if method == Some(Method::Get) {
+                    301
+                } else {
+                    308
+                });
+                let mut location = format!("/{}", stripped.trim_start_matches('/'));
+                if let Some(query) = &request.raw_query {
+                    location.push('?');
+                    location.push_str(query);
+                }
+                response.headers.insert("location", location);
+                return Ok(response);
+            }
+            Err(ApiError::new(404, "not-found", "no such route"))
+        }
+    }
+
+    async fn status(&self) -> Value {
+        let service = &self.services.configuration;
+        let mut paths = service.paths.clone();
+        paths.root = None;
+        let name = vis_config::Config::read(
+            service.files.clone(),
+            paths,
+            vis_config::ConfigSources::default(),
+        )
+        .await
+        .ok()
+        .and_then(|config| vis_config::settings::effective_machine_name(&config));
+        let leases = self.leases.borrow();
+        let (sse, _) = self.services.events.hub().activity_counts();
+        let mut result = json!({
+            "status": "running", "id": self.id, "protocol": self.protocol(), "pid": self.config.pid,
+            "host": self.config.host, "port": self.config.port, "db": self.config.db,
+            "require_token": self.requires_token(), "managed": self.config.managed,
+            "clients": leases.len() + sse, "client_leases": leases.len(), "sse_clients": sse,
+            "client_registrations_total": leases.registrations, "client_releases_total": leases.releases,
+            "client_replacements_total": leases.replacements, "client_leases_reaped_total": leases.reaped,
+            "running_turns": self.services.turns.status_running_count(), "speech_models": {"models": [], "bytes": 0, "limit_bytes": 4294967296u64, "idle_unload_seconds": 300}
+        });
+        if let Some(name) = name.as_ref().or(self.config.machine_name.as_ref()) {
+            result["machine_name"] = json!(name);
+        }
+        result
+    }
+}
+
+/// Looks up the implemented handler for a contract operation.
+pub fn handler_for(route: &Route) -> Option<Handler> {
+    routes::AREAS
+        .iter()
+        .copied()
+        .flatten()
+        .find(|(method, path, _)| *method == route.method && *path == route.path)
+        .map(|(_, _, handler)| *handler)
+}
+
+/// Hash both inputs before comparison so work does not depend on a matching prefix.
+fn secret_eq(expected: &str, supplied: &str) -> bool {
+    let left = vis_codec::etag::sha256_hex(expected.as_bytes());
+    let right = vis_codec::etag::sha256_hex(supplied.as_bytes());
+    std::hint::black_box(
+        left.bytes()
+            .zip(right.bytes())
+            .fold(0, |diff, (a, b)| diff | (a ^ b)),
+    ) == 0
+}
+
+fn cors(request: &Request, response: &mut Response) {
+    let headers = &mut response.headers;
+    headers.insert(
+        "access-control-allow-methods",
+        "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+    );
+    headers.insert(
+        "access-control-allow-headers",
+        request
+            .headers
+            .get("access-control-request-headers")
+            .unwrap_or("Authorization, Content-Type, X-Vis-Gateway-Secret"),
+    );
+    headers.insert("access-control-expose-headers", "ETag, Accept-Encoding");
+    headers.insert("access-control-max-age", "600");
+    let origin = request.headers.get("origin");
+    headers.insert("access-control-allow-origin", origin.unwrap_or("*"));
+    if origin.is_some() {
+        headers.insert("access-control-allow-credentials", "true");
+    }
+    let vary = headers
+        .get("vary")
+        .map_or_else(|| "Origin".to_owned(), |value| format!("{value}, Origin"));
+    headers.insert("vary", vary);
+}

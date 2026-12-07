@@ -1,0 +1,532 @@
+//! Compose terminal chrome and route input through the last complete frame.
+
+pub(crate) mod attachments;
+pub mod compose;
+pub mod footer;
+mod global_apps;
+pub mod header;
+pub mod help;
+pub mod hit;
+pub(crate) mod layers;
+pub mod layout;
+pub mod paint;
+mod palette;
+pub mod paths;
+pub mod runtime;
+mod settings_editor;
+mod surfaces;
+pub(crate) mod viewport;
+
+use crate::composer::keymap::{BUILTIN, Keymap};
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind};
+use ratatui::{
+    buffer::Buffer,
+    layout::{Position, Rect},
+    style::Color,
+};
+use vis_tui_theme::{Palette, mix_color};
+use vis_tui_width::width;
+
+use footer::Footer;
+use header::Header;
+use hit::{Action, HitMap};
+use layout::{Heights, Layout, Slot};
+use paint::{Chrome, fill, ink, row, text};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Focus {
+    Sidebar,
+    #[default]
+    Chat,
+    Panel,
+}
+
+#[derive(Debug, Default)]
+pub struct ShellState {
+    pub focus: Focus,
+    pub pointer: Option<Position>,
+    pub session_picker: bool,
+    pub frame: FrameMeta,
+}
+
+#[derive(Debug, Default)]
+pub struct FrameMeta {
+    pub layout: Layout,
+    pub hits: HitMap,
+    pub cursor: Option<Position>,
+    pub dialog: Option<crate::dialogs::Painted>,
+    pub overlay_active: bool,
+    pub sidebar_active: bool,
+    pub panel_active: bool,
+}
+
+#[derive(Debug)]
+pub enum ShellMsg {
+    Painted(FrameMeta),
+    Input(Event),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Effect {
+    Repaint,
+    Resize,
+    Activate(Action),
+    Input(Slot, Event),
+}
+
+fn focus_slot(focus: Focus) -> Slot {
+    match focus {
+        Focus::Sidebar => Slot::Sidebar,
+        Focus::Chat => Slot::Composer,
+        Focus::Panel => Slot::Panel,
+    }
+}
+
+pub fn update(state: &mut ShellState, message: ShellMsg) -> Vec<Effect> {
+    match message {
+        ShellMsg::Painted(frame) => {
+            if (state.focus == Focus::Sidebar && !frame.sidebar_active)
+                || (state.focus == Focus::Panel && !frame.panel_active)
+            {
+                state.focus = Focus::Chat;
+            }
+            state.frame = frame;
+            Vec::new()
+        }
+        ShellMsg::Input(Event::Resize(_, _)) => vec![Effect::Resize],
+        ShellMsg::Input(Event::FocusLost) => {
+            state.pointer = None;
+            vec![Effect::Repaint]
+        }
+        ShellMsg::Input(Event::Key(key)) => route_key(state, key),
+        ShellMsg::Input(Event::Mouse(mouse)) if state.frame.overlay_active => {
+            state.pointer = Some(Position::new(mouse.column, mouse.row));
+            vec![Effect::Input(Slot::Overlay, Event::Mouse(mouse))]
+        }
+        ShellMsg::Input(Event::Mouse(mouse)) => {
+            let pos = Position::new(mouse.column, mouse.row);
+            let old = state.pointer;
+            state.pointer = Some(pos);
+            let slot = state.frame.layout.at(pos).unwrap_or(Slot::Transcript);
+            let mut effects = Vec::new();
+            if old != state.pointer
+                && (old.and_then(|p| state.frame.hits.hit(p)) != state.frame.hits.hit(pos))
+            {
+                effects.push(Effect::Repaint);
+            }
+            if matches!(mouse.kind, MouseEventKind::Down(_)) {
+                if let Some(region) = state.frame.hits.hit(pos) {
+                    if region.enabled
+                        && mouse.kind == MouseEventKind::Down(crossterm::event::MouseButton::Left)
+                    {
+                        effects.push(Effect::Activate(region.action.clone()));
+                    }
+                    return effects;
+                }
+                let focus = match slot {
+                    Slot::Sidebar => Focus::Sidebar,
+                    Slot::Panel => Focus::Panel,
+                    _ => Focus::Chat,
+                };
+                if focus != state.focus {
+                    state.focus = focus;
+                    effects.push(Effect::Repaint);
+                }
+            }
+            effects.push(Effect::Input(slot, Event::Mouse(mouse)));
+            effects
+        }
+        ShellMsg::Input(event) => vec![Effect::Input(
+            if state.frame.overlay_active {
+                Slot::Overlay
+            } else {
+                focus_slot(state.focus)
+            },
+            event,
+        )],
+    }
+}
+
+fn route_key(state: &mut ShellState, key: KeyEvent) -> Vec<Effect> {
+    if key.kind == KeyEventKind::Release {
+        return Vec::new();
+    }
+    if state.frame.overlay_active {
+        return vec![Effect::Input(Slot::Overlay, Event::Key(key))];
+    }
+    if (key.code, key.modifiers) == (KeyCode::Char('o'), KeyModifiers::CONTROL) {
+        let available: Vec<_> = [
+            (Focus::Sidebar, state.frame.sidebar_active),
+            (Focus::Chat, true),
+            (Focus::Panel, state.frame.panel_active),
+        ]
+        .into_iter()
+        .filter_map(|(focus, shown)| shown.then_some(focus))
+        .collect();
+        let i = available
+            .iter()
+            .position(|&f| f == state.focus)
+            .unwrap_or(0);
+        let next = available[(i + 1) % available.len()];
+        if next == state.focus {
+            return Vec::new();
+        }
+        state.focus = next;
+        return vec![Effect::Repaint];
+    }
+    vec![Effect::Input(focus_slot(state.focus), Event::Key(key))]
+}
+
+#[derive(Default)]
+pub struct Model<'a> {
+    pub header: Header,
+    pub footer: Footer,
+    pub zen: bool,
+    pub subagent: bool,
+    pub loading: bool,
+    pub building: bool,
+    pub cancelling: bool,
+    pub empty: bool,
+    pub echo: Option<&'a str>,
+    pub waiting: Option<&'a str>,
+    pub now_ms: u64,
+}
+
+/// The host measures optional feature slots, not the contents of the feature.
+/// A registered painter writes only within its rectangle.
+pub trait Features {
+    fn keymap(&self) -> &Keymap {
+        &BUILTIN
+    }
+    fn size(&self, _slot: Slot, _area: Rect) -> u16 {
+        0
+    }
+    fn shows(&self, _slot: Slot) -> bool {
+        false
+    }
+    fn foreground(
+        &mut self,
+        _layout: &Layout,
+        _buf: &mut Buffer,
+        _hits: &mut HitMap,
+        _palette: &dyn Palette,
+    ) -> Option<Position> {
+        None
+    }
+    fn paint(
+        &mut self,
+        _slot: Slot,
+        _area: Rect,
+        _buf: &mut Buffer,
+        _hits: &mut HitMap,
+        _palette: &dyn Palette,
+    ) -> Option<Position> {
+        None
+    }
+}
+
+impl Features for () {}
+
+pub fn render(
+    area: Rect,
+    buf: &mut Buffer,
+    state: &ShellState,
+    model: &Model<'_>,
+    features: &mut dyn Features,
+    palette: &dyn Palette,
+) -> FrameMeta {
+    let side = features.shows(Slot::Sidebar);
+    let panel_open = features.shows(Slot::Panel);
+    let overlay = features.shows(Slot::Overlay);
+    let rail = if side && !overlay {
+        features.size(Slot::Sidebar, area)
+    } else {
+        0
+    };
+    let available = Rect::new(
+        area.x + rail,
+        area.y,
+        area.width.saturating_sub(rail),
+        area.height,
+    );
+    let panel_width = if panel_open && !overlay {
+        features.size(Slot::Panel, available).min(available.width)
+    } else {
+        0
+    };
+    let docked = available.width.saturating_sub(panel_width) >= 60;
+    let (sidebar, base_chat, panel) =
+        layout::split_width(area, rail, if docked { panel_width } else { 0 });
+    let chat = if model.zen {
+        layout::zen_column(base_chat)
+    } else {
+        base_chat
+    };
+    let header = if model.zen { 0 } else { header::HEIGHT };
+    let footer = if model.zen { 0 } else { footer::HEIGHT };
+    let composer = if model.subagent {
+        0
+    } else if features.shows(Slot::Composer) {
+        features.size(Slot::Composer, chat)
+    } else {
+        3
+    };
+    let attachments = if model.subagent {
+        0
+    } else {
+        features.size(Slot::Attachments, chat)
+    };
+    let tray_budget = chat
+        .height
+        .saturating_sub(header + footer + 2 + composer + attachments + 6);
+    let dock = features.size(Slot::Dock, chat).min(tray_budget);
+    let queue = features.size(Slot::Queue, chat).min(tray_budget - dock);
+    let mut layout = layout::frame(
+        chat,
+        Heights {
+            header,
+            dock,
+            queue,
+            attachments,
+            composer,
+            footer,
+        },
+    );
+    layout.sidebar = sidebar;
+    layout.panel = if docked {
+        panel
+    } else {
+        let transcript = layout.area(Slot::Transcript);
+        Rect::new(
+            available.right() - panel_width,
+            transcript.y,
+            panel_width,
+            transcript.height,
+        )
+    };
+    layout.overlay = area;
+
+    let mut hits = HitMap::default();
+    hits.begin_frame();
+    let mut cursor = None;
+    fill(buf, area, " ", ink(palette, "text-fg"));
+    let transcript = layout.area(Slot::Transcript);
+    cursor = features
+        .paint(Slot::Transcript, transcript, buf, &mut hits, palette)
+        .or(cursor);
+    if model.empty {
+        render_empty(buf, transcript, model, palette);
+    }
+    header::render(
+        buf,
+        layout.area(Slot::Header),
+        &model.header,
+        model.now_ms,
+        &mut Chrome {
+            hits: &mut hits,
+            pointer: state.pointer,
+            palette,
+            keymap: features.keymap(),
+        },
+    );
+    for slot in [Slot::Dock, Slot::Queue, Slot::Attachments, Slot::Composer] {
+        if features.shows(slot) {
+            let next = features.paint(slot, layout.area(slot), buf, &mut hits, palette);
+            if slot == Slot::Composer && cursor.is_none() {
+                cursor = next;
+            }
+        } else if slot == Slot::Composer && !model.subagent {
+            let next = empty_prompt(buf, layout.area(slot), palette);
+            if cursor.is_none() {
+                cursor = next;
+            }
+        }
+    }
+    let mut chrome = Chrome {
+        hits: &mut hits,
+        pointer: state.pointer,
+        palette,
+        keymap: features.keymap(),
+    };
+    let echo = if model.cancelling {
+        Some("Cancelling... please wait")
+    } else if model.building {
+        Some("Starting session… type now; Enter sends when ready")
+    } else if model.loading {
+        Some("C-g / Esc cancel")
+    } else {
+        model.echo
+    };
+    footer::render_echo(buf, layout.area(Slot::Echo), echo, &mut chrome);
+    footer::render(
+        buf,
+        layout.area(Slot::Footer),
+        &model.footer,
+        model.now_ms,
+        false,
+        &mut chrome,
+    );
+    if !overlay {
+        for (slot, focused) in [
+            (Slot::Sidebar, state.focus == Focus::Sidebar),
+            (Slot::Panel, state.focus == Focus::Panel),
+        ] {
+            if !layout.area(slot).is_empty() {
+                let next = features.paint(slot, layout.area(slot), buf, &mut hits, palette);
+                if focused {
+                    cursor = next;
+                }
+            }
+        }
+        if !layout.panel.is_empty() {
+            fade_panel_focus(buf, area, &layout, state.focus, palette);
+        }
+        cursor = features
+            .foreground(&layout, buf, &mut hits, palette)
+            .or(cursor);
+    } else {
+        cursor = features.paint(Slot::Overlay, area, buf, &mut hits, palette);
+    }
+    hits.commit_frame();
+    FrameMeta {
+        layout,
+        hits,
+        cursor,
+        dialog: None,
+        overlay_active: overlay,
+        sidebar_active: side,
+        panel_active: panel_open,
+    }
+}
+
+fn fade_panel_focus(
+    buf: &mut Buffer,
+    area: Rect,
+    layout: &Layout,
+    focus: Focus,
+    palette: &dyn Palette,
+) {
+    let terminal = palette.color("terminal-bg").unwrap_or_default();
+    let text = palette.color("text-fg").unwrap_or_default();
+    for pos in area.intersection(buf.area).positions() {
+        let owner = if layout.sidebar.contains(pos) {
+            Focus::Sidebar
+        } else if layout.panel.contains(pos) {
+            Focus::Panel
+        } else {
+            Focus::Chat
+        };
+        if owner != focus {
+            let cell = &mut buf[pos];
+            let bg = if cell.bg == Color::Reset {
+                terminal
+            } else {
+                cell.bg
+            };
+            let fg = if cell.fg == Color::Reset {
+                text
+            } else {
+                cell.fg
+            };
+            cell.fg = mix_color(fg, bg, 0.45);
+            cell.bg = mix_color(bg, terminal, 0.25);
+        }
+    }
+}
+
+fn render_empty(buf: &mut Buffer, area: Rect, m: &Model<'_>, palette: &dyn Palette) {
+    let style = ink(palette, "text-fg");
+    if m.loading && !m.building {
+        let frame =
+            ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"][(m.now_ms / 100 % 10) as usize];
+        let label = format!("{frame}  Loading session…");
+        let x = usize::from(area.width).saturating_sub(width(&label)) / 2;
+        text(buf, row(area, area.height / 2), x, &label, style);
+    } else if let Some(waiting) = m.waiting {
+        text(
+            buf,
+            row(area, area.height.saturating_sub(2)),
+            2,
+            waiting,
+            ink(palette, "dialog-hint"),
+        );
+    }
+}
+
+fn empty_prompt(buf: &mut Buffer, area: Rect, palette: &dyn Palette) -> Option<Position> {
+    if area.height < 3 || area.width == 0 {
+        return None;
+    }
+    let style = ink(palette, "border-fg");
+    fill(buf, row(area, 0), "─", style);
+    fill(buf, row(area, area.height - 1), "─", style);
+    fill(
+        buf,
+        Rect::new(area.x, area.y + 1, area.width, area.height - 2),
+        " ",
+        paint::colors(palette, "box-fg", "box-bg"),
+    );
+    Some(Position::new(
+        area.x + 2.min(area.width.saturating_sub(1) / 2),
+        area.y + 1,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::event::{MouseButton, MouseEvent};
+
+    fn press(state: &mut ShellState, ch: char, modifiers: KeyModifiers) -> Vec<Effect> {
+        update(
+            state,
+            ShellMsg::Input(Event::Key(KeyEvent::new(KeyCode::Char(ch), modifiers))),
+        )
+    }
+
+    #[test]
+    fn focus_cycles_only_through_visible_panes_and_repairs_on_close() {
+        let mut state = ShellState::default();
+        assert!(press(&mut state, 'o', KeyModifiers::CONTROL).is_empty());
+        state.frame.sidebar_active = true;
+        state.frame.panel_active = true;
+        for focus in [Focus::Panel, Focus::Sidebar, Focus::Chat, Focus::Panel] {
+            assert_eq!(
+                press(&mut state, 'o', KeyModifiers::CONTROL),
+                [Effect::Repaint]
+            );
+            assert_eq!(state.focus, focus);
+        }
+        update(&mut state, ShellMsg::Painted(FrameMeta::default()));
+        assert_eq!(state.focus, Focus::Chat);
+    }
+
+    #[test]
+    fn modal_preempts_chrome_keys_and_mouse() {
+        let mut state = ShellState::default();
+        state.frame.overlay_active = true;
+        state.frame.sidebar_active = true;
+        let key = KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL);
+        assert_eq!(
+            press(&mut state, 'o', KeyModifiers::CONTROL),
+            [Effect::Input(Slot::Overlay, Event::Key(key))]
+        );
+        assert_eq!(state.focus, Focus::Chat);
+        let click = Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 0,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(
+            update(&mut state, ShellMsg::Input(click.clone())),
+            [Effect::Input(Slot::Overlay, click)]
+        );
+        assert_eq!(state.pointer, Some(Position::new(0, 0)));
+        assert_eq!(state.focus, Focus::Chat);
+        assert_eq!(
+            update(&mut state, ShellMsg::Input(Event::Resize(120, 40))),
+            [Effect::Resize]
+        );
+    }
+}

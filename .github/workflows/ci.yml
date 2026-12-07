@@ -1,422 +1,134 @@
-name: CI
-
+name: ci
 on:
-  # No test reads `examples/`, so a change of only an example starts no run.
   push:
-    branches: [main]
-    paths-ignore: ['examples/**']
+    branches: [main, vis1]
   pull_request:
-    branches: [main]
-    paths-ignore: ['examples/**']
-  workflow_call:
-    inputs:
-      verify-tla:
-        type: boolean
-        default: false
-# New branch pushes supersede older checks. A reusable release check has its
-# caller's workflow/ref, so it neither waits for nor cancels ordinary main CI.
-# Tagged release verification must finish even when main advances.
+  workflow_dispatch:
+  schedule:
+    - cron: '21 3 * * *'
+permissions:
+  contents: read
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/')) }}
-
+  group: ci-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: never
 jobs:
-  tla:
-    if: inputs.verify-tla
-    uses: ./.github/workflows/tla.yml
-
-  # Full test suite on Linux + macOS only. vis embeds CPython (FFM),
-  # so tests use the build JDK from .graalvm-version
-  # via ./.github/actions/setup-graalvm-25, i.e. the exact JDK the
-  # native binary is built with. JVM users may use any JDK 25+ distribution.
-  # Linux runs six shards, each in one JVM on its own runner.
-  # macOS runs the full suite in one JVM. Windows is not supported.
-  #
-  # Only main pushes use the local Mac; all pull requests stay on hosted runners.
-  tests:
-    name: tests / ${{ matrix.name }}
-    # Wait for the cache, so parallel cold jobs do not all download from Maven Central.
-    needs: deps
-    runs-on: ${{ matrix.host }}
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: linux python-cli, host: ubuntu-latest, part: python-cli }
-          - { name: linux python-uv, host: ubuntu-latest, part: python-uv }
-          - { name: linux python-ext, host: ubuntu-latest, part: python-ext }
-          - { name: linux python, host: ubuntu-latest, part: python }
-          - { name: linux core, host: ubuntu-latest, part: core }
-          - { name: linux other, host: ubuntu-latest, part: other }
-          - name: macos
-            host: ${{ github.event_name == 'push' && fromJSON('["self-hosted","macOS","ARM64","vis-macos-arm64"]') || 'macos-26' }}
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
-      # CI fixtures must never overwrite the self-hosted user's Vis state.
-      # A self-hosted runner can keep empty directories of an earlier home. An empty
-      # package directory imports as a namespace package and hides a missing install.
-      - name: Create isolated CI home
-        run: |
-          rm -rf "$RUNNER_TEMP/vis-ci-home"
-          mkdir -p "$RUNNER_TEMP/vis-ci-home"
-          echo "HOME=$RUNNER_TEMP/vis-ci-home" >> "$GITHUB_ENV"
-          # The runtime build runs cargo. Keep the runner's Rust toolchains.
-          echo "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}" >> "$GITHUB_ENV"
-          echo "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}" >> "$GITHUB_ENV"
-          # The classpath resolver and execution JVM must use the same home.
-          echo "JAVA_TOOL_OPTIONS=-Duser.home=$RUNNER_TEMP/vis-ci-home" >> "$GITHUB_ENV"
-          # Keep Clojure dependencies outside the isolated home: where the cache
-          # restores them on a GitHub-hosted runner, and in a store that stays
-          # between jobs on a self-hosted runner. Remove recorded download failures,
-          # because the resolver does not try those artifacts again.
-          deps="$HOME"
-          if [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then deps="$RUNNER_TOOL_CACHE/vis-clojure-deps"; fi
-          for dir in .m2 .gitlibs; do
-            mkdir -p "$deps/$dir"
-            ln -s "$deps/$dir" "$RUNNER_TEMP/vis-ci-home/$dir"
-          done
-          find "$deps/.m2" \( -name '*.lastUpdated' -o -name resolver-status.properties \) -delete
-      # Every workflow shares the self-hosted workspace. Git cannot unshallow a
-      # treeless partial clone there, so start that workspace from a fresh clone.
-      - name: Drop a partial clone from the shared workspace
-        if: runner.environment == 'self-hosted'
-        run: |
-          config="$GITHUB_WORKSPACE/.git/config"
-          if [ -f "$config" ] && git config --file "$config" --get remote.origin.promisor >/dev/null; then
-            rm -rf "$GITHUB_WORKSPACE/.git"
-          fi
-      - uses: actions/checkout@v7
-      - name: Fetch the stable launcher used in upgrade tests
-        if: runner.os == 'macOS' || matrix.part == 'python-cli'
-        run: git fetch --depth=1 origin tag v0.9.2
-      # Oracle GraalVM's 25.1 feature train is GDS-token gated (not on the free
-      # download channel) and setup-graalvm's CE resolver predates the 25.1
-      # innovation naming, so we install the pinned graalvm-ce-builds asset
-      # directly. Bump the version inside the action together with
-      # `.graalvm-version` — native-image and its metadata are version-bound.
-      - uses: ./.github/actions/setup-graalvm-25
-      - uses: ./.github/actions/setup-clojure
-      - uses: actions/cache/restore@v6
-        if: runner.environment == 'github-hosted'
-        with:
-          path: |
-            ~/.m2/repository
-            ~/.gitlibs
-            ~/.clojure/.cpcache
-          key: deps-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.CLOJURE_CLI_VERSION }}-${{ hashFiles('deps.edn', 'apps/**/deps.edn', 'packages/**/deps.edn') }}
-          restore-keys: deps-v2-${{ runner.os }}-${{ runner.arch }}-
-      # Several unit tests resolve the provider router. Seed the machine-owned
-      # YAML state store with a minimal provider; transport-facing tests mock IO.
-      - name: Seed a minimal AI provider config + harness fixtures
-        shell: bash
-        run: |
-          mkdir -p "$HOME/.vis"
-          cat > "$HOME/.vis/state.yml" <<'YAML'
-          providers:
-            - id: anthropic-coding-plan
-              models:
-                - name: claude-opus-4-8
-              base_url: https://api.anthropic.com/v1
-              api_key: ci-dummy-key
-          YAML
-          # Harness discovery scans ~/.claude/{agents,skills}; the dev machine
-          # always has some. Seed the fixtures the harness tests expect.
-          mkdir -p "$HOME/.claude/agents" "$HOME/.claude/skills/ci-skill"
-          cat > "$HOME/.claude/agents/code-reviewer.md" <<'MD'
-          ---
-          name: code-reviewer
-          description: CI fixture agent.
-          model: sonnet
-          ---
-          You are a code reviewer.
-          MD
-          cat > "$HOME/.claude/skills/ci-skill/SKILL.md" <<'MD'
-          ---
-          name: ci-skill
-          description: CI fixture skill.
-          ---
-          Do the thing.
-          MD
-      - name: Install bubblewrap + passt (Linux jail enforcer + filtered egress)
-        if: runner.os == 'Linux'
-        # Ubuntu 24.04 ships an AppArmor policy that denies UNPRIVILEGED user
-        # namespaces, so an installed `bwrap` can still fail to create the
-        # namespace the Linux jail E2E contract requires (the suite then fails
-        # on `sandbox-applicable?`). Relax the knob, then PROVE a real namespace
-        # launches here so a denied kernel is a clear setup failure, not a
-        # mysterious test failure 4 minutes later.
-        run: |
-          set -euo pipefail
-          # Both packages come from Ubuntu, not the runner's unrelated browser repositories.
-          apt_options=(
-            -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources
-            -o Dir::Etc::sourceparts=-
-          )
-          sudo apt-get "${apt_options[@]}" update
-          sudo apt-get "${apt_options[@]}" install -y bubblewrap passt
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
-          sudo sysctl -w kernel.unprivileged_userns_clone=1 || true
-          bwrap --unshare-all --ro-bind / / /bin/true
-      # The suite-wide network guard refuses native runtime downloads. Provision
-      # Python and sherpa-onnx before the guarded suite, including on a cold home.
-      - uses: actions/cache@v6
-        with:
-          path: ~/.vis/native
-          key: vis-native-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deps.edn', 'src/com/blockether/vis/internal/speech/sherpa.clj') }}
-          restore-keys: vis-native-${{ runner.os }}-${{ runner.arch }}-
-      # Extension fixtures import the vis-agent SDK, which needs its schema packages.
-      # Install them into the shared sandbox packages before the guarded suite.
-      # One JVM does all of this: each JVM start costs about 15 seconds on a hosted runner.
-      - name: Prepare git dependencies and provision native runtimes and vis-agent packages
-        run: |
-          bin/prepare-jvm
-          clojure -M -e "(require '[com.blockether.vis.internal.speech.sherpa :as sherpa] '[com.blockether.vis.internal.python.runtime :as python-runtime]) (prn (sherpa/ensure-native!)) (prn (python-runtime/ensure-library!)) (let [r (python-runtime/pip-install! [\"jsonschema>=4.23,<5\" \"pydantic==2.14.1\" \"referencing>=0.28.4\"])] (println (:out r)) (System/exit (int (:exit r))))"
-      - name: Stage bundled runtime test fixtures
-        if: runner.os == 'macOS' || matrix.part == 'core' || matrix.part == 'other'
-        run: bin/stage-runtime-packages --fixtures target/runtime-fixtures
-      - uses: astral-sh/setup-uv@v7
-        with:
-          version: "0.9.2"
-          enable-cache: false
-      # The project-runner regression shells real pytest, not embedded Python.
-      # Use a disposable environment rather than the runner's global packages.
-      # A self-hosted runner keeps $RUNNER_TEMP between jobs. Replace a leftover environment.
-      - name: Provision pytest for project-runner tests
-        run: |
-          uv venv --clear "$RUNNER_TEMP/vis-project-pytest" --python python3
-          uv pip install --python "$RUNNER_TEMP/vis-project-pytest/bin/python" pytest
-          "$RUNNER_TEMP/vis-project-pytest/bin/python" -m pytest --version
-          echo "$RUNNER_TEMP/vis-project-pytest/bin" >> "$GITHUB_PATH"
-      # A main push skips `release-bundle-test` when no file that it reads differs from
-      # the last green main commit. `test_selection.clj` has the paths. A release call, a
-      # pull request and a run without that commit run the test.
-      - name: Fetch the last green main commit
-        id: green
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          sha="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=1" \
-            -q '.workflow_runs[0].head_sha // empty' || true)"
-          if [ -n "$sha" ] && git fetch --quiet --depth=1 origin "$sha"; then
-            echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Run test suite
-        env:
-          # These are hard CI contracts, not best-effort coverage: macOS must
-          # execute fresh Seatbelt/socket E2E; Linux must execute real bwrap +
-          # pasta enforcement. The test namespace fails if either runner cannot.
-          VIS_REQUIRE_MACOS_SANDBOX_E2E: ${{ runner.os == 'macOS' && '1' || '0' }}
-          VIS_REQUIRE_LINUX_SANDBOX_E2E: ${{ runner.os == 'Linux' && '1' || '0' }}
-          VIS_REQUIRE_PINNED_RUNTIME_E2E: ${{ (runner.os == 'macOS' || matrix.part == 'other') && '1' || '0' }}
-          # Every runner needs an explicit heap: GitHub's hosted macOS image has
-          # less memory than Linux, whose default quarter-RAM heap also exhausted.
-          JAVA_TOOL_OPTIONS: ${{ env.JAVA_TOOL_OPTIONS }} ${{ runner.os == 'macOS' && '-Xmx5g' || '-Xmx10g' }}
-          VIS_TEST_PART: ${{ matrix.part }}
-          VIS_TEST_BASE: ${{ steps.green.outputs.sha }}
-        run: |
-          if [ "$RUNNER_OS" = macOS ]; then
-            bin/check-coverage engine
-          else
-            clojure -M:test
-          fi
-      - name: Check gateway idle threads
-        if: runner.os == 'macOS' && runner.environment == 'self-hosted'
-        timeout-minutes: 3
-        env:
-          VIS_HOME: ${{ runner.temp }}/vis-ci-home/gateway-thread-check
-          VIS_DECISION_WARMUP: 'off'
-        # 56 entries in jcmd Thread.print on the M4 Max with GraalVM CE 25.1.3,
-        # measured at baf502194, 3 seconds after startup. JVM service threads vary by host.
-        run: |
-          unset VIS_GATEWAY_URL VIS_GATEWAY_TOKEN VIS_GATEWAY_BIND VIS_GATEWAY_PORT VIS_DB_PATH
-          clojure -J-XX:+IgnoreUnrecognizedVMOptions -J--enable-native-access=ALL-UNNAMED \
-            -J--enable-preview -J-XX:+G1PeriodicGCInvokesConcurrent -J-XX:G1PeriodicGCInterval=60000 \
-            -J-Xmx5g -J-XX:+UseStringDeduplication -M bin/check-idle-threads.clj 56
-
-  thread-diff:
-    name: threads / source diff
-    runs-on: ubuntu-latest
+      - uses: actions/checkout@v6
+      - name: Install the audio headers of the terminal client
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all -- --check
+      - run: cargo run --locked -j2 -p xtask -- check-layout
+      - run: cargo run --locked -j2 -p xtask -- gen --check
+      - run: cargo run --locked -j2 -p xtask -- runtime-names
+      - run: cargo run --locked -j2 -p xtask -- lint-ratchet
+      - run: bin/golden coverage
+      - run: npm install -g @ast-grep/cli@0.51.3
+      - run: ast-grep test --skip-snapshot-tests
+      - run: ast-grep scan
+      - run: bin/test-release
+  deps:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v6
+      - name: Install the audio headers of the terminal client
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
         with:
-          fetch-depth: 0
-      - name: Check for new concurrency primitives
-        env:
-          THREAD_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          tool: cargo-deny,cargo-shear,cargo-hack
+      - run: cargo deny --locked check
+      - run: cargo shear
+      - run: cargo hack check --locked -j2 --each-feature -p vis-gateway
+      - run: cargo hack check --locked -j2 --each-feature -p vis-wasm --target wasm32-unknown-unknown
+  miri:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - run: rustup toolchain install nightly --profile minimal --component miri,rust-src
+      - run: cargo +nightly miri test -j2 -p vis-policy --lib
+  golden:
+    name: golden replay (vis-micro)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - uses: Swatinem/rust-cache@v2
+      - name: Enable the user namespace for the jailed golden replays
         run: |
-          if [ "${GITHUB_EVENT_NAME}" = pull_request ]; then
-            THREAD_BASE="$(git merge-base "$THREAD_BASE" HEAD)"
-          elif [ -z "$THREAD_BASE" ] || [ "$THREAD_BASE" = 0000000000000000000000000000000000000000 ]; then
-            THREAD_BASE="$(git rev-parse HEAD^)"
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
-          bin/check-thread-diff "$THREAD_BASE" HEAD
-
-  # The TUI uses recorded gateway responses. It does not need the engine.
+          unshare --user --map-root-user --mount true
+      - name: Stage the runtime packages, jail and vocabulary
+        run: bin/golden stage
+      - name: Build vis-micro and the golden tool
+        run: |
+          VIS_RELEASE_STD=stable VIS_BUILD_JOBS=2 bin/build --release -p vis-gateway --bin vis-micro --no-default-features
+          VIS_RELEASE_STD=stable VIS_BUILD_JOBS=2 bin/build -p vis-golden
+      - name: Replay the recorded golden exchanges
+        run: VIS_BUILD_JOBS=2 bin/golden check-required target/release/vis-micro
   tui:
     name: tui / ${{ matrix.name }}
     runs-on: ${{ matrix.host }}
-    timeout-minutes: 30
-    defaults:
-      run:
-        working-directory: apps/vis-tui-rs
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: linux, host: ubuntu-latest }
-          - name: macos
-            host: ${{ github.event_name == 'push' && fromJSON('["self-hosted","macOS","ARM64","vis-macos-arm64"]') || 'macos-26' }}
-    env:
-      CARGO_BUILD_JOBS: 4
+          - { name: linux, host: ubuntu-24.04 }
+          - { name: macos, host: macos-15 }
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v6
       - name: Isolate terminal state
         run: |
           vis_home="$(mktemp -d "$RUNNER_TEMP/vis-tui.XXXXXX")"
           {
             echo "VIS_HOME=$vis_home"
             echo "TUIDIFF_WORKSPACE=$vis_home/project"
-            echo "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}"
-            echo "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}"
           } >> "$GITHUB_ENV"
-          echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libasound2-dev cmake
-      - uses: actions/cache@v6
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev cmake
+      - uses: Swatinem/rust-cache@v2
         with:
-          path: |
-            ${{ env.CARGO_HOME }}/registry
-            ${{ env.CARGO_HOME }}/git
-          key: tui-ci-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/vis-tui-rs/rust-toolchain.toml', 'apps/vis-tui-rs/Cargo.lock') }}
-      - name: Check Rust format and lint
-        run: |
-          cargo fmt --all --check
-          cargo clippy --locked --workspace --all-targets -- -D warnings
-      - name: Run Rust tests
-        run: cargo test --locked --workspace
+          key: tui
+      - name: Lint the terminal client
+        run: >-
+          cargo clippy --locked -j2 --all-targets -p vis-tui -p vis-tui-grid -p vis-tui-theme -p vis-tui-wire
+          -p vis-tui-text -p vis-tui-width -p vis-tui-syntax -p vis-tui-mermaid -p tuidiff -- -D warnings
+      - name: Test the terminal client
+        run: >-
+          cargo test --locked -j2 -p vis-tui -p vis-tui-grid -p vis-tui-theme -p vis-tui-wire
+          -p vis-tui-text -p vis-tui-width -p vis-tui-syntax -p vis-tui-mermaid -p tuidiff
       - name: Replay gateway responses in both terminal themes
+        working-directory: apps/vis-tui
         run: |
-          cargo build --locked -p vis-tui -p tuidiff
+          cargo build --locked -j2 -p vis-tui -p tuidiff
           e2e/candidate.sh empty dark "$VIS_HOME/empty-dark"
           e2e/candidate.sh empty light "$VIS_HOME/empty-light"
           e2e/candidate.sh session dark "$VIS_HOME/session-dark"
           e2e/candidate.sh session light "$VIS_HOME/session-light"
-          python3 e2e/check-standalone.py target/debug/vis-tui
+          python3 e2e/check-standalone.py ../../target/debug/vis-tui
       - name: Remove isolated terminal state
         if: always() && env.VIS_HOME != ''
         run: rm -r -- "$VIS_HOME"
-
-  # The only job that saves the Clojure dependency cache. Other jobs only restore it,
-  # so a partial resolution or a recorded download failure cannot become the cache.
-  deps:
-    name: deps / cache
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup-clojure
-      - id: deps
-        uses: actions/cache/restore@v6
-        with:
-          path: |
-            ~/.m2/repository
-            ~/.gitlibs
-            ~/.clojure/.cpcache
-          key: deps-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.CLOJURE_CLI_VERSION }}-${{ hashFiles('deps.edn', 'apps/**/deps.edn', 'packages/**/deps.edn') }}
-          lookup-only: true
-      - if: steps.deps.outputs.cache-hit != 'true'
-        uses: ./.github/actions/setup-graalvm-25
-      - name: Resolve every classpath that CI and the release workflows read
-        if: steps.deps.outputs.cache-hit != 'true'
-        # Maven Central can refuse a burst of downloads, and the resolver then reports
-        # an artifact that exists as missing. Remove that record before each new attempt.
-        run: |
-          resolve() {
-            clojure -X:deps prep &&
-              for alias in test lint audit vis native test-native; do clojure -P -M:"$alias" || return 1; done &&
-              clojure -P -M:test:coverage &&
-              clojure -P -T:build
-          }
-          clean() { find ~/.m2 \( -name '*.lastUpdated' -o -name resolver-status.properties \) -delete; }
-          for attempt in 1 2 3; do
-            if resolve; then clean; exit 0; fi
-            clean
-            echo "::warning::Dependency resolution attempt $attempt failed"
-            sleep $((attempt * 30))
-          done
-          exit 1
-      - if: steps.deps.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: |
-            ~/.m2/repository
-            ~/.gitlibs
-            ~/.clojure/.cpcache
-          key: ${{ steps.deps.outputs.cache-primary-key }}
-
-  # Every deps.edn project in the tree must resolve cleanly on its own — catches
-  # a stale :local/root path or a missing sibling the aggregate run would mask.
-  classpath:
-    name: classpath / ${{ matrix.path }}
-    needs: deps
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        path:
-          - .
-    steps:
-      - uses: actions/checkout@v7
-      # Install the pinned CE build toolchain directly.
-      - uses: ./.github/actions/setup-graalvm-25
-      - uses: ./.github/actions/setup-clojure
-      - uses: actions/cache/restore@v6
-        with:
-          path: |
-            ~/.m2/repository
-            ~/.gitlibs
-            ~/.clojure/.cpcache
-          key: deps-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.CLOJURE_CLI_VERSION }}-${{ hashFiles('deps.edn', 'apps/**/deps.edn', 'packages/**/deps.edn') }}
-          restore-keys: deps-v2-${{ runner.os }}-${{ runner.arch }}-
-      - name: Resolve ${{ matrix.path }} classpath
-        run: cd ${{ matrix.path }} && clojure -X:deps prep && clojure -Spath > /dev/null
-
-  # The cheapest gate there is (~6 s for the whole tree) and the one a beta build
-  # must not skip: clj-kondo through the repo's own :lint alias. It runs beside
-  # the suite rather than after it — a lint error is worth reporting while the
-  # tests are still going.
-  lint:
-    name: lint / clj-kondo
-    needs: deps
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup-graalvm-25
-      - uses: ./.github/actions/setup-clojure
-      - uses: actions/cache/restore@v6
-        with:
-          path: |
-            ~/.m2/repository
-            ~/.gitlibs
-            ~/.clojure/.cpcache
-          key: deps-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.CLOJURE_CLI_VERSION }}-${{ hashFiles('deps.edn', 'apps/**/deps.edn', 'packages/**/deps.edn') }}
-          restore-keys: deps-v2-${{ runner.os }}-${{ runner.arch }}-
-      - name: Lint the whole tree
-        run: clojure -X:deps prep && clojure -M:lint
-
-  # The release builds the Companion web bundle with `tsc -b`. The Android workflow
-  # runs its type check only after its unit tests pass, and a release does not wait
-  # for that workflow. This job finds a type error in the main run, before a tag.
-  companion-typecheck:
+  companion:
     name: companion / tsc
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: apps/vis-companion
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
         with:
           node-version: "^24.15.0"
@@ -425,77 +137,203 @@ jobs:
       - run: npm ci
       - name: Type check the Companion
         run: npm run typecheck
-  # The official MCP client conformance suite, against the MCP client of Vis with
-  # its real configuration and OAuth code. The suite brings its own MCP and
-  # authorization servers on loopback, so the job needs no secret and no account.
-  # `bin/mcp-conformance` pins the suite version. A failed check or a warning
-  # fails the job.
-  mcp-conformance:
-    name: mcp / client conformance
-    needs: deps
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+  full-check:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 180
+    env:
+      # Each optional stage must be present. A missing stage fails the check.
+      VIS_GOLDEN_REQUIRE_RUNTIME: 1
+      VIS_GOLDEN_REQUIRE_INFERENCE: 1
+      VIS_GOLDEN_REQUIRE_MODELS: 1
+      # INT8 decision scores depend on the CPU kernels (tools/golden/compat.py).
+      VIS_GOLDEN_CPU_SCORES: 1
+      LLVM_MINGW: llvm-mingw-20261202-ucrt-ubuntu-22.04-aarch64
+      LLVM_MINGW_SHA256: b2cf20bc5e8ca2a1c9a15b4d060ab8de51cde47df4c98dd3eb4e7fab755bf4b7
+      DECISIONS_REVISION: 67b9166ace4f1dc85dc656180c6a01ca35ebeb7e
     steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup-graalvm-25
-      - uses: ./.github/actions/setup-clojure
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '22'
-      - uses: actions/cache/restore@v6
-        with:
-          path: |
-            ~/.m2/repository
-            ~/.gitlibs
-            ~/.clojure/.cpcache
-          key: deps-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.CLOJURE_CLI_VERSION }}-${{ hashFiles('deps.edn', 'apps/**/deps.edn', 'packages/**/deps.edn') }}
-          restore-keys: deps-v2-${{ runner.os }}-${{ runner.arch }}-
-      - name: Run the MCP client conformance suite
-        run: bin/prepare-jvm && bin/mcp-conformance
-  # AOT gate: compile EVERY namespace (core + every extension) exactly as the
-  # native build's prepare-native-classes! does. This is what catches compile
-  # errors (e.g. an unresolved symbol in an extension) BEFORE the slow, gated
-  # native-image build ever starts — `clojure -M:test` alone does not compile
-  # namespaces no test loads. Native Image runs only after this is green.
-  aot:
-    name: build / aot uberjar
-    needs: deps
-    runs-on: ubuntu-latest
-    # Independent compilation catches errors while the slower test suites run.
-    steps:
-      - uses: actions/checkout@v7
-      # Install the pinned CE build toolchain directly.
-      - uses: ./.github/actions/setup-graalvm-25
-      - uses: ./.github/actions/setup-clojure
-      - uses: actions/cache/restore@v6
-        with:
-          path: |
-            ~/.m2/repository
-            ~/.gitlibs
-            ~/.clojure/.cpcache
-          key: deps-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.CLOJURE_CLI_VERSION }}-${{ hashFiles('deps.edn', 'apps/**/deps.edn', 'packages/**/deps.edn') }}
-          restore-keys: deps-v2-${{ runner.os }}-${{ runner.arch }}-
-      - name: AOT-compile all namespaces, refusing reflection or boxed math
-        env:
-          # The action above already installed the pinned CE. If build.clj still sees
-          # the wrong JDK, that is a BROKEN SETUP — fail loudly instead of silently
-          # SDKMAN-installing a second GraalVM inside the runner.
-          VIS_AUTO_INSTALL_GRAALVM: "0"
-        # `*warn-on-reflection*` and `*unchecked-math* :warn-on-boxed` only PRINT,
-        # so a namespace that reflects stays green until somebody reads a build
-        # log. This is the one pass that compiles EVERY namespace, and the same
-        # AOT classes a native image is built from — make the warning the failure
-        # here or it reaches a published binary.
+      - name: Free disk space for the model packs
         run: |
-          set -o pipefail
-          bin/prepare-jvm
-          clojure -T:build uber 2>&1 | tee aot.log
-          if grep -E 'Reflection warning|Boxed math warning' aot.log; then
-            echo "::error::AOT emitted reflection or boxed-math warnings (listed above)"
-            exit 1
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: actions/checkout@v6
+      - name: Install the audio headers of the terminal client
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Chromium for the browser tests
+        run: |
+          # Google Chrome has no Linux arm64 build. Use the pinned Playwright Chromium.
+          npx -y playwright@1.65.2 install --with-deps chromium
+          chromium=$(find ~/.cache/ms-playwright -path '*chrome-linux*' -name chrome -type f -perm -u+x | head -n1)
+          test -x "$chromium"
+          echo "VIS_CHROMIUM=$chromium" >> "$GITHUB_ENV"
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: contract/engine/runtimes.lock
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny,cargo-shear
+      - name: Install the LLVM-MinGW tools and the Windows gnullvm targets
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/llvm-mingw.tar.xz" \
+            "https://github.com/mstorsjo/llvm-mingw/releases/download/20261202/$LLVM_MINGW.tar.xz"
+          echo "$LLVM_MINGW_SHA256  $RUNNER_TEMP/llvm-mingw.tar.xz" | sha256sum -c -
+          tar -C "$RUNNER_TEMP" -xJf "$RUNNER_TEMP/llvm-mingw.tar.xz"
+          rm "$RUNNER_TEMP/llvm-mingw.tar.xz"
+          echo "$RUNNER_TEMP/$LLVM_MINGW/bin" >> "$GITHUB_PATH"
+          rustup target add x86_64-pc-windows-gnullvm aarch64-pc-windows-gnullvm
+      - run: bin/setup-binaryen
+      - run: tools/check-build
+      - name: Remove old stages that the Rust cache can restore
+        run: |
+          rm -rf target/golden-runtime target/golden-packages target/manual target/sdk-suite \
+            target/inference target/cover-assets target/web target/web-split target/web-full \
+            target/web-full-split
+      - name: Restore the inference archives
+        id: inference
+        uses: actions/cache/restore@v6
+        with:
+          path: target/inference-cache
+          key: inference-${{ runner.arch }}-${{ hashFiles('packaging/inference.json') }}
+      - name: Stage the runtime packages, jail and vocabulary
+        run: bin/golden stage
+      - name: Render the manual
+        run: bin/golden stage-docs
+      - name: Stage the inference libraries
+        run: bin/stage-inference aarch64-unknown-linux-gnu
+      - name: Save the inference archives
+        if: steps.inference.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: target/inference-cache
+          key: ${{ steps.inference.outputs.cache-primary-key }}
+      - name: Stage the model packs
+        run: |
+          for profile in batch live decisions decision-register decision-training; do
+            bin/golden stage-models "$profile"
+          done
+          du -sh target/cover-assets
+          df -h /
+      - name: Prepare the pinned offline decision trainer
+        run: |
+          trainer="$RUNNER_TEMP/vis-decisions"
+          git init -q "$trainer"
+          git -C "$trainer" fetch -q --depth 1 https://github.com/Blockether/vis-decisions "$DECISIONS_REVISION"
+          git -C "$trainer" checkout -q --detach FETCH_HEAD
+          (cd "$trainer" && uv sync --frozen --no-dev)
+          # Keep the environment path. Its interpreter link must not be resolved.
+          echo "VIS_GOLDEN_TRAINING_PYTHON=$(ls "$trainer"/.venv/bin/py*3)" >> "$GITHUB_ENV"
+      - name: Stage the pinned SDK suite
+        run: tools/e2e/sdk-suite.sh --stage-only
+      - name: Enable the user namespace for the jailed golden replays
+        run: |
+          # Ubuntu 24.04 restricts unprivileged user namespaces under AppArmor.
+          # Without them the session worker cannot start in the jail.
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
-
-  # The installed distributions and real HTTP/stdio SDK lifecycle share one gate.
-  python-package:
-    needs: deps
-    uses: ./.github/workflows/python-packages.yml
+          unshare --user --map-root-user --mount true
+      - run: VIS_BUILD_JOBS=2 bin/check
+      - run: node web/sizes.mjs --storage
+  linux-jail:
+    name: Linux jail and gateway (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    env:
+      VIS_BUILD_JOBS: 2
+      VIS_REQUIRE_LINUX_JAIL: 1
+    steps:
+      - uses: actions/checkout@v6
+      - uses: Swatinem/rust-cache@v2
+      - name: Enable the user namespace for this runner
+        run: |
+          # Ubuntu 24.04 restricts unprivileged user namespaces under AppArmor.
+          # This runner is disposable. The worker runs without sudo.
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          if [ -e /proc/sys/kernel/unprivileged_userns_clone ]; then
+            sudo sysctl -w kernel.unprivileged_userns_clone=1
+          fi
+          unshare --user --map-root-user --mount true
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Stage the pinned jail and session package
+        run: |
+          # The Rust cache can restore a part of an old stage. Stage again.
+          rm -rf target/golden-runtime
+          bin/stage-linux-jail-test "$RUNNER_TEMP/vis-linux-jail"
+      - name: Assert the kernel jail runs and enforces the policy
+        run: |
+          export VIS_JAIL_TEST_RESOURCES="$RUNNER_TEMP/vis-linux-jail"
+          VIS_TEST_SESSION_PACKAGE="$(find "$VIS_JAIL_TEST_RESOURCES/runtimes" -name vis-runtime.json -exec dirname {} \;)"
+          export VIS_TEST_SESSION_PACKAGE
+          cargo test --locked -j2 -p vis-jail-native --test real_jail -- --nocapture
+      - name: Build both editions
+        run: |
+          bin/build --release -p vis-gateway --no-default-features --bin vis-micro
+          bin/build --release -p vis-gateway --no-default-features --features full --bin vis
+          wc -c target/release/vis-micro target/release/vis
+      - name: Run loopback turns and recovery with both editions
+        run: |
+          pip install vis-agent==0.9.2
+          jail="$RUNNER_TEMP/vis-linux-jail"
+          # Select the default session package by the distribution, not by its name.
+          runtime=$(jq -r .runtime contract/engine/resources/META-INF/vis/distribution.json)
+          package=$(dirname "$(ls "$jail/runtimes/$runtime"/*/vis-runtime.json)")
+          smoke() {
+            python tools/e2e/live-providers.py --binary "target/release/$edition" \
+              --packages "$jail/runtimes" --resources "$jail" "$@"
+          }
+          for edition in vis-micro vis; do
+            smoke
+            smoke --restart
+            smoke --graceful
+            smoke --sdk
+            python tools/e2e/sdk-bash.py --binary "target/release/$edition" --resources "$jail"
+            python tools/e2e/extensions.py --sdk-bash --binary "target/release/$edition" \
+              --runtime "$package" --resources "$jail"
+          done
+  windows-portable:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      VIS_BUILD_JOBS: 2
+    steps:
+      - uses: actions/checkout@v6
+      - uses: Swatinem/rust-cache@v2
+      - run: rustup target add x86_64-pc-windows-msvc
+      - run: cargo check --locked -j2 --target x86_64-pc-windows-msvc --workspace --all-targets --all-features
+      - run: cargo test --locked -j2 --target x86_64-pc-windows-msvc -p vis-guest-native -p vis-jail-native -p vis-guest -p vis-policy -p vis-events-native
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Test the pinned Windows copy-in provider
+        shell: pwsh
+        run: |
+          py -3.12 -c "from pathlib import Path; import runpy; runpy.run_path('bin/release')['stage_jail']('x86_64-pc-windows-msvc', Path('target/windows-jail').resolve())"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:VIS_WINDOWS_JAIL_TEST_RESOURCES = (Resolve-Path target/windows-jail).Path
+          cargo test --locked -j2 --target x86_64-pc-windows-msvc -p vis-jail-native --lib native_windows_copy_in_pipes_conpty_and_job_cleanup -- --ignored
+      - run: cargo test --locked -j2 --target x86_64-pc-windows-msvc -p vis-gateway --lib discovery::tests
+      - run: cargo test --locked -j2 --target x86_64-pc-windows-msvc -p vis-gateway --lib windows_cli_rejects_host_directory_and_network_grants
+      - run: cargo test --locked -j2 --target x86_64-pc-windows-msvc -p vis-golden --bin vis-golden
+      - name: Build vis-micro
+        id: windows-build
+        shell: bash
+        run: bin/build --release -p vis-gateway --no-default-features --bin vis-micro --target x86_64-pc-windows-msvc
+      - name: Run a loopback text turn without a jail
+        run: python tools/e2e/live-providers.py --text-only --style chat --binary target/x86_64-pc-windows-msvc/release/vis-micro.exe
+      - name: Report the executable size
+        if: ${{ !cancelled() && steps.windows-build.outcome == 'success' }}
+        shell: bash
+        run: |
+          echo "Windows x86-64 vis-micro: $(wc -c < target/x86_64-pc-windows-msvc/release/vis-micro.exe) bytes"

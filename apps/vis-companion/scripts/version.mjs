@@ -2,14 +2,14 @@
 /**
  * ONE version for the whole product.
  *
- * The repo-root `VIS_VERSION` file is the single source of truth. A regular Vis
- * release tag must match it exactly, and the CLI/native image and companion app
- * all read that same value. App-only store rebuilds keep the marketing version
+ * The workspace version in the repo-root `Cargo.toml` is the single source of
+ * truth. A regular Vis release tag must match it exactly, and the gateway, the
+ * terminal client and the companion app all read that same value. App-only store rebuilds keep the marketing version
  * and get a new git-derived build number instead of inventing an app version.
  *
  * `package.json` and the root package in `package-lock.json` still need valid
  * npm versions because Vite injects the package value as `__VIS_APP_VERSION__`.
- * They are MIRRORS that `syncPackageVersion()` stamps from `VIS_VERSION`; every
+ * They are MIRRORS that `syncPackageVersion()` stamps from that version; every
  * prepare/release/build entry point calls it first.
  *
  * Run directly to sync + print:  node scripts/version.mjs
@@ -21,21 +21,23 @@ import { fileURLToPath } from 'node:url';
 const scriptsDir = dirname(fileURLToPath(import.meta.url));
 export const appDir = join(scriptsDir, '..');
 export const repoRoot = join(appDir, '..', '..');
-export const visVersionFile = join(repoRoot, 'VIS_VERSION');
+export const visVersionFile = join(repoRoot, 'Cargo.toml');
 const packageFile = join(appDir, 'package.json');
 const packageLockFile = join(appDir, 'package-lock.json');
-/** The product version, straight from the repo-root VIS_VERSION file. */
+/** The product version: `[workspace.package] version` in the repo-root Cargo.toml. */
 export function visVersion() {
-  const raw = readFileSync(visVersionFile, 'utf8').trim();
+  const manifest = readFileSync(visVersionFile, 'utf8');
+  const section = /^\[workspace\.package\]\s*$([\s\S]*?)(?=^\[|(?![\s\S]))/m.exec(manifest)?.[1] ?? '';
+  const raw = /^version\s*=\s*"([^"]*)"/m.exec(section)?.[1] ?? '';
   if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(raw)) {
-    throw new Error(`${visVersionFile} holds "${raw}", which is not a version`);
+    throw new Error(`${visVersionFile} has workspace version "${raw}", which is not a version`);
   }
   // Store-facing marketing versions are numeric-only; a `-SNAPSHOT`-style
   // qualifier is a local build, so drop it rather than fail the release.
   return raw.split('-')[0];
 }
 
-/** Mirror VIS_VERSION into npm metadata. Returns the version. */
+/** Mirror the product version into npm metadata. Returns the version. */
 export function syncPackageVersion({ quiet = false } = {}) {
   const version = visVersion();
   const text = readFileSync(packageFile, 'utf8');
@@ -63,15 +65,15 @@ export function syncPackageVersion({ quiet = false } = {}) {
     changed = true;
   }
 
-  if (changed && !quiet) console.log(`✓ npm version mirrors ${version} (from VIS_VERSION)`);
+  if (changed && !quiet) console.log(`✓ npm version mirrors ${version} (from Cargo.toml)`);
   return version;
 }
 
 // The desktop install badges download the installers of the current release.
-const installerLinkFiles = [join(repoRoot, 'README.md'), join(repoRoot, 'resources', 'vis-docs', 'quickstart.md')];
+const installerLinkFiles = [join(repoRoot, 'resources', 'vis-docs', 'quickstart.md')];
 
 /**
- * Point the desktop installer links in `files` at the VIS_VERSION release.
+ * Point the desktop installer links in `files` at the product version release.
  * The docs site test rejects drift, so a release commit must carry them.
  */
 export function syncInstallerLinks({ quiet = false, files = installerLinkFiles } = {}) {

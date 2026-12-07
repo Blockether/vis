@@ -2,7 +2,6 @@
 // Regression, user report: in a pause on a phone, a double tap on the one-time
 // code could not paste, the keyboard jumped at every digit, and a short trip out
 // of the app erased every answer typed so far.
-import { attached } from '../lib/attach-test-fixture';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
@@ -184,16 +183,15 @@ describe('a one-time code on a phone', () => {
 
 /** A gateway that serves one open request and a stream that can reconnect. */
 function harness(request: HumanInputRequest) {
-  const events = new Map<(event: SseEvent) => void, string>();
+  const events = new Set<(event: SseEvent) => void>();
   let served = request;
   const client = {
     inputViews: () => Promise.resolve([served]),
     viewAction: () => Promise.resolve({ is_accepted: true }),
   } as unknown as GatewayClient;
   const subscriptions = {
-    subscribeSession: (sid: string, listener: (event: SseEvent) => void) => {
-      events.set(listener, sid);
-      listener(attached(sid));
+    subscribeSession: (_sid: string, listener: (event: SseEvent) => void) => {
+      events.add(listener);
       return () => events.delete(listener);
     },
   } as unknown as SessionSubscriptionHub;
@@ -203,7 +201,7 @@ function harness(request: HumanInputRequest) {
     /** Read the request again as the gateway serves it after a reconnect: a new object. */
     reconnect: (next: HumanInputRequest = { ...served }) => {
       served = next;
-      for (const [listener, sid] of events) listener(attached(sid));
+      for (const listener of events) listener({ type: 'subscription.ready', is_live: false });
     },
   };
 }

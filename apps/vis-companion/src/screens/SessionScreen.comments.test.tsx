@@ -19,7 +19,7 @@ const review: LiveView = {
       node_id: 'review',
       thread_id: 't1',
       body: 'Rename this',
-      anchor: { path: 'src/a.clj', side: 'new', line: 4 },
+      anchor: { path: 'src/a.rs', side: 'new', line: 4 },
     },
   ],
 };
@@ -37,21 +37,21 @@ describe('review comments in the composer', () => {
       },
     });
     // The marker of the comment stands in the message, where the human can move it.
-    expect(await screen.findByText('[COMMENT a.clj:4]')).toBeInTheDocument();
+    expect(await screen.findByText('[COMMENT a.rs:4]')).toBeInTheDocument();
     expect(screen.getByText('Rename this')).toBeInTheDocument();
     const editor = screen.getByLabelText('Message Vis') as HTMLTextAreaElement;
-    await waitFor(() => expect(editor.value).toBe('[COMMENT a.clj:4]'));
-    fireEvent.change(editor, { target: { value: 'Look at [COMMENT a.clj:4] first' } });
+    await waitFor(() => expect(editor.value).toBe('[COMMENT a.rs:4]'));
+    fireEvent.change(editor, { target: { value: 'Look at [COMMENT a.rs:4] first' } });
 
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
 
     await waitFor(() =>
       expect(submitTurn).toHaveBeenCalledWith(
         expect.any(String),
-        'Look at [COMMENT a.clj:4] first',
+        'Look at [COMMENT a.rs:4] first',
         expect.objectContaining({
           comments: [
-            { view_id: 'app-1', node_id: 'review', thread_id: 't1', reference: '[COMMENT a.clj:4]' },
+            { view_id: 'app-1', node_id: 'review', thread_id: 't1', reference: '[COMMENT a.rs:4]' },
           ],
         }),
       ),
@@ -65,10 +65,10 @@ describe('review comments in the composer', () => {
       client: { viewAction, liveViews: () => Promise.resolve([review]) },
     });
     const editor = screen.getByLabelText('Message Vis') as HTMLTextAreaElement;
-    await waitFor(() => expect(editor.value).toBe('[COMMENT a.clj:4]'));
-    fireEvent.change(editor, { target: { value: 'Before [COMMENT a.clj:4] after' } });
+    await waitFor(() => expect(editor.value).toBe('[COMMENT a.rs:4]'));
+    fireEvent.change(editor, { target: { value: 'Before [COMMENT a.rs:4] after' } });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Remove comment on src/a.clj:4' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove comment on src/a.rs:4' }));
 
     expect(editor.value).toBe('Before after');
     expect(viewAction).toHaveBeenCalledWith(

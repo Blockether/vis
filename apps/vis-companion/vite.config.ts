@@ -105,7 +105,7 @@ export default defineConfig(async ({ command, mode }) => {
   return {
     // The app stamps its release version on every gateway request and shows it
     // on the version-mismatch screen. package.json is only a MIRROR of the
-    // repo-root VIS_VERSION file (stamped by `scripts/version.mjs`, run from
+    // workspace version in the repo-root Cargo.toml (stamped by `scripts/version.mjs`, run from
     // `prebuild`/`predev` and every release script) so app and gateway ship the
     // same number.
     define: {

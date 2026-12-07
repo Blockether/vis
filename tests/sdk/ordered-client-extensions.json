@@ -1,0 +1,64 @@
+{
+  "headers": {
+    "x-vis-min-gateway-protocol": "22",
+    "x-vis-protocol": "23"
+  },
+  "steps": [
+    {
+      "kind": "setup",
+      "status": 200,
+      "request": {
+        "method": "POST",
+        "path": "/v1/clients",
+        "body": {
+          "name": "a",
+          "kind": "test"
+        },
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "authenticate": true,
+      "bind": {
+        "${a}": "/body/json/client_id"
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 201,
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions",
+        "body": {
+          "root": "${workspace}",
+          "title": "Client extensions"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "${a}"
+        }
+      },
+      "bind": {
+        "efdfb483-24ae-407d-a5b1-13e603a43de9": "/body/json/id"
+      }
+    },
+    {
+      "kind": "exchange",
+      "route": "PUT /v1/sessions/:sid/client-extensions",
+      "index": 1,
+      "client": "${a}"
+    },
+    {
+      "kind": "exchange",
+      "route": "GET /v1/sessions/:sid/client-calls",
+      "index": 1,
+      "client": "${a}"
+    },
+    {
+      "kind": "exchange",
+      "route": "DELETE /v1/sessions/:sid/client-extensions",
+      "index": 1,
+      "client": "${a}"
+    }
+  ]
+}

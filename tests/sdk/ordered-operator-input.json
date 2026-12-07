@@ -1,0 +1,134 @@
+{
+  "steps": [
+    {
+      "kind": "setup",
+      "status": 200,
+      "authenticate": true,
+      "request": {
+        "method": "POST",
+        "path": "/v1/clients",
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "body": {
+          "name": "alpha"
+        }
+      },
+      "bind": {
+        "${alpha}": "/body/json/client_id"
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 200,
+      "authenticate": true,
+      "request": {
+        "method": "POST",
+        "path": "/v1/clients",
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "body": {
+          "name": "beta"
+        }
+      },
+      "bind": {
+        "${beta}": "/body/json/client_id"
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 201,
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions",
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23",
+          "x-vis-client-id": "${alpha}"
+        },
+        "body": {
+          "root": "${workspace}",
+          "title": "SDK route test"
+        }
+      },
+      "bind": {
+        "7610733b-6b74-4eef-95fd-aea551ef734e": "/body/json/id"
+      }
+    },
+    {
+      "kind": "exchange",
+      "route": "POST /v1/sessions/:sid/views/input",
+      "index": 1,
+      "client": "${alpha}",
+      "bind": {
+        "ae689205-d160-43bc-9ad7-138ea694c67a": "/body/json/request_id"
+      }
+    },
+    {
+      "kind": "exchange",
+      "route": "GET /v1/sessions/:sid/views/input/:view-id",
+      "index": 1,
+      "client": "${alpha}"
+    },
+    {
+      "kind": "exchange",
+      "route": "GET /v1/sessions/:sid/views/input/:view-id",
+      "index": 2,
+      "client": "${beta}"
+    },
+    {
+      "kind": "exchange",
+      "route": "POST /v1/sessions/:sid/views/:view-id/actions",
+      "index": 1,
+      "client": "${alpha}"
+    },
+    {
+      "kind": "setup",
+      "status": 201,
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions/7610733b-6b74-4eef-95fd-aea551ef734e/views/input",
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23",
+          "x-vis-client-id": "${alpha}"
+        },
+        "body": {
+          "title": "Name",
+          "timeout_ms": 5000,
+          "nodes": [
+            {
+              "label": "Name",
+              "id": "name",
+              "is_required": true,
+              "name": "name",
+              "type": "plaintext"
+            }
+          ]
+        }
+      },
+      "bind": {
+        "1c3b4944-69e6-4971-b3dc-e22047bfd946": "/body/json/request_id"
+      }
+    },
+    {
+      "kind": "exchange",
+      "route": "DELETE /v1/sessions/:sid/views/input/:view-id",
+      "index": 2,
+      "client": "${beta}"
+    },
+    {
+      "kind": "exchange",
+      "route": "DELETE /v1/sessions/:sid/views/input/:view-id",
+      "index": 1,
+      "client": "${alpha}"
+    }
+  ]
+}

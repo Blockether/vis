@@ -26,7 +26,7 @@ export function isGlobalAppFrame(event: SseEvent): boolean {
 
 /** The fleet stream is ready again. It carries no replay, so the apps must be read again. */
 function isFleetReady(event: SseEvent): boolean {
-  return event.type === 'stream.ready' || (event.type === 'event.elided' && event.scope === 'fleet');
+  return (event.type === 'subscription.ready' || event.type === 'event.elided') && event.scope === 'fleet';
 }
 
 /** What one fleet frame does to the global apps list. */
@@ -107,19 +107,13 @@ export function useGlobalApps(client: GatewayClient | null, hub: SessionSubscrip
   useEffect(() => {
     if (!client) return;
     const controller = new AbortController();
-    const before = new Set(held.current.map((one) => one.id));
     client
       .globalApps(controller.signal)
       .then((views) => {
         if (controller.signal.aborted) return;
-        // Keep apps that opened and patches that arrived during this read.
-        const now = new Map(held.current.map((one) => [one.id, one]));
-        const next = views.map((read) => {
-          const newer = newerAppView(now.get(read.id) ?? null, read);
-          now.delete(read.id);
-          return newer;
-        });
-        setApps([...next, ...[...now.values()].filter((one) => !before.has(one.id))]);
+        // A slow list never undoes a patch that arrived while it was read.
+        const now = held.current;
+        setApps(views.map((read) => newerAppView(now.find((one) => one.id === read.id) ?? null, read)));
       })
       .catch((error: unknown) => {
         if (!controller.signal.aborted) console.warn('global apps: list failed', error);
@@ -141,7 +135,15 @@ export function useGlobalApps(client: GatewayClient | null, hub: SessionSubscrip
       if (folded.apps !== held.current) setApps(folded.apps);
       if (folded.isReread) reread();
     });
-    return offEvents;
+    let wasStreaming: boolean | null = null;
+    const offState = hub.subscribeFleetState((streaming) => {
+      if (streaming && wasStreaming === false) reread();
+      wasStreaming = streaming;
+    });
+    return () => {
+      offEvents();
+      offState();
+    };
   }, [hub, setApps, reread]);
 
   return client ? apps : [];

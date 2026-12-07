@@ -1,0 +1,12 @@
+id: queue-error-wire
+valid:
+  - "fn f(e: QueueError, t: &str) -> ApiError { e.api_error(t) }"
+  - "fn f(e: QueueError) -> bool { match e { QueueError::Missing => true, _ => false } }"
+invalid:
+  - |
+    fn f(e: QueueError, t: &str) -> ApiError {
+        match e {
+            QueueError::NotOwner => ApiError::new(409, "not-owner", "the running turn was submitted by another client"),
+            _ => e.api_error(t),
+        }
+    }

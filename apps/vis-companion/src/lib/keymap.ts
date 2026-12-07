@@ -1,4 +1,4 @@
-import keymapSchema from '../../../../packages/vis-contract/resources/vis-contract/schema/keymap.json';
+import keymapSchema from '../../../../contract/schema/keymap.json';
 
 /**
  * THE C-x KEY MAP, SHARED WITH THE TUI.

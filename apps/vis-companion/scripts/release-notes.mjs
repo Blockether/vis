@@ -229,7 +229,7 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import
   };
   const has = (name) => args.includes(`--${name}`);
 
-  // Repo-root VIS_VERSION is the source of truth; npm metadata mirrors it.
+  // The repo-root Cargo.toml workspace version is the source of truth; npm metadata mirrors it.
   const version = flag('version') ?? syncPackageVersion();
   const build = flag('build') ?? capture('git', ['rev-list', '--count', 'HEAD']);
   const scope = flag('scope') ? [flag('scope')] : undefined;

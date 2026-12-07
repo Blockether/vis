@@ -782,7 +782,7 @@ const appGroupEntitlements = `<?xml version="1.0" encoding="UTF-8"?>
 // entry for this file.
 const gatewaySchema = JSON.parse(
   readFileSync(
-    join(root, '../../packages/vis-contract/resources/vis-contract/schema/gateway.json'),
+    join(root, '../../contract/schema/gateway.json'),
     'utf8',
   ),
 );

@@ -1,0 +1,192 @@
+{
+  "require_token": true,
+  "headers": {
+    "accept": "application/json",
+    "content-type": "application/json",
+    "authorization": "Bearer ${token}",
+    "x-vis-gateway-secret": "${token}",
+    "x-vis-protocol": "23",
+    "x-vis-min-gateway-protocol": "22",
+    "x-vis-client": "vis-sdk"
+  },
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/clients",
+        "body": {
+          "name": "golden-view-owner"
+        }
+      },
+      "capture": {
+        "lease": "/body/json/client_id"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions",
+        "body": {
+          "channel": "tui",
+          "root": "${workspace}",
+          "title": "Council",
+          "runtime_id": "python",
+          "extensions": [],
+          "idempotency_key": "tui:${idempotency}"
+        },
+        "headers": {
+          "x-vis-client-id": "${lease}"
+        }
+      },
+      "capture": {
+        "sid": "/body/json/id"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/${sid}/council",
+        "headers": {
+          "x-vis-client-id": "${lease}"
+        }
+      },
+      "capture": {
+        "gid": "/body/json/default_group_id"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/${sid}/council/members",
+        "headers": {
+          "x-vis-client-id": "${lease}"
+        },
+        "query": "group_id=${gid}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/${sid}/council/entries",
+        "headers": {
+          "x-vis-client-id": "${lease}"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions/${sid}/council/changed",
+        "headers": {
+          "x-vis-client-id": "${lease}"
+        },
+        "body": {}
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions/${sid}/council/entries",
+        "headers": {
+          "x-vis-client-id": "${lease}"
+        },
+        "body": {
+          "content": "An idle session cannot publish.",
+          "idempotency_key": "idle"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions/${sid}/council/wake",
+        "headers": {
+          "x-vis-client-id": "${lease}"
+        },
+        "body": {
+          "content": "Build report\nReady.",
+          "idempotency_key": "wake-once"
+        }
+      },
+      "capture": {
+        "entry": "/body/json/entry_id"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions/${sid}/council/wake",
+        "headers": {
+          "x-vis-client-id": "${lease}"
+        },
+        "body": {
+          "content": "Build report\nReady.",
+          "idempotency_key": "wake-once"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions/${sid}/council/wake",
+        "headers": {
+          "x-vis-client-id": "${lease}"
+        },
+        "body": {
+          "content": "Changed report.",
+          "idempotency_key": "wake-once"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/${sid}/council/entries/${entry}",
+        "headers": {
+          "x-vis-client-id": "${lease}"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/${sid}/council/threads",
+        "headers": {
+          "x-vis-client-id": "${lease}"
+        },
+        "query": "limit=1"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/${sid}/council/entries",
+        "headers": {
+          "x-vis-client-id": "${lease}"
+        },
+        "query": "thread_id=${entry}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/${sid}/council/entries",
+        "headers": {
+          "x-vis-client-id": "${lease}"
+        },
+        "query": "limit=bad"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sessions/${sid}/council",
+        "headers": {
+          "x-vis-client-id": "${lease}"
+        },
+        "query": "group_id=unknown"
+      }
+    }
+  ],
+  "provider": true
+}

@@ -426,7 +426,7 @@ Vis keeps each batch's tone when it merges updates or loads earlier pages. Tones
 in a known language, not for a mixed log.
 
 On the wire, only a log `append` op accepts `tone`. Log snapshots can hold `line_tones`, one tone
-or `null` per line. In Clojure, use `:tone` on a log append and `:line-tones` on a seeded log node.
+or `null` per line.
 The tone values do not accept CSS, arbitrary colors, HTML, or terminal commands.
 
 ### Add spinners and buttons

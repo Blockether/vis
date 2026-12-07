@@ -1,0 +1,459 @@
+use serde_json::json;
+use vis_providers::{
+    catalog::{Catalog, Model, model_request, parse_models},
+    limits::{parse_usage, present_report, rate_windows, reset_credit_detail},
+    presets::{ApiStyle, PRESETS, effective_base, picker, preset},
+    router::{
+        Admission, Health, Pick, Probe, ProbeCache, Provider, RoutePolicy, Tags, candidates,
+        fleet_row, selections,
+    },
+};
+use vis_testkit::assert_schema;
+
+#[test]
+fn picker_and_model_metadata_have_contract_shape() {
+    assert_eq!(PRESETS.len(), 15);
+    let rows = picker(&["openai"], &["github-copilot"]);
+    assert_schema("gateway", "provider_presets", &rows);
+    let rows = rows["presets"].as_array().unwrap();
+    assert_eq!(rows.len(), 13);
+    assert_eq!(rows[0]["id"], "anthropic");
+    assert_eq!(rows[11]["id"], "mistral");
+    assert_eq!(rows[12]["id"], "opencode-go");
+    let alibaba = *preset("alibaba-token-plan").unwrap();
+    let catalog = Catalog::default();
+    let m = catalog.lookup(alibaba, "qwen3.8-max");
+    assert_eq!(m.context, Some(1_000_000));
+    assert_eq!(m.output_limit, Some(131_072));
+    let openai = *preset("openai").unwrap();
+    let m = catalog.lookup(openai, "gpt-6.2-sol");
+    assert_eq!(m.style, Some(ApiStyle::Responses));
+    assert_eq!(
+        m.detail(openai)["reasoning_effort_options"],
+        json!(["low", "medium", "high", "xhigh", "max"])
+    );
+    assert_schema(
+        "provider",
+        "model",
+        &m.wire(
+            openai,
+            true,
+            true,
+            &vis_providers::limits::empty_report("openai", "unsupported", 17),
+        ),
+    );
+    let anthropic = *preset("anthropic").unwrap();
+    let haiku = catalog.lookup(anthropic, "claude-haiku-5-5");
+    assert_schema("provider", "pricing", haiku.pricing.as_ref().unwrap());
+}
+
+#[test]
+fn listing_uses_vendor_path_and_live_caps() {
+    let lm = *preset("lmstudio").unwrap();
+    let facts = lm.facts(
+        Some("http://localhost:9000/v1/"),
+        ApiStyle::Messages,
+        None,
+        None,
+    );
+    assert_eq!(facts.headers["x-api-key"], "lmstudio");
+    assert_eq!(
+        model_request(lm, &facts, None).unwrap().url,
+        "http://localhost:9000/api/v0/models"
+    );
+    let body = json!({"data":[{"id":"local-id","loaded_context_length":16000,"max_context_length":262144,"capabilities":["vision","tool_use"],"state":"loaded"}]});
+    let rows = parse_models(lm.catalog, 200, &body).unwrap();
+    assert_eq!(rows[0].context, Some(16000));
+    assert_eq!(rows[0].vision, Some(true));
+    assert_eq!(rows[0].loaded, Some(true));
+    let cp = *preset("github-copilot").unwrap();
+    let token_base = "https://api.business.githubcopilot.com/v1";
+    assert_eq!(
+        effective_base(cp, Some(cp.base_url), Some(token_base)),
+        token_base
+    );
+    assert_eq!(
+        effective_base(cp, Some("https://custom.test/"), Some(token_base)),
+        "https://custom.test"
+    );
+    assert_eq!(
+        model_request(
+            cp,
+            &cp.facts(Some(token_base), ApiStyle::Messages, Some("stub"), None),
+            None
+        )
+        .unwrap()
+        .url,
+        "https://api.business.githubcopilot.com/models"
+    );
+    let rows=parse_models(cp.catalog,200,&json!({"data":[{"id":"new-model","supported_endpoints":["/v1/responses"]},{"id":"gpt-5.2-codex"},{"id":"other-model","supported_endpoints":["/chat/completions"]}]})).unwrap();
+    assert_eq!(
+        cp.model_style(&rows[0].name, rows[0].style, &rows[0].endpoints),
+        ApiStyle::Responses
+    );
+    assert!(rows[0].visible(cp));
+    assert!(!rows[1].visible(cp));
+    assert!(!rows[2].visible(cp));
+    let p = *preset("openai-codex").unwrap();
+    assert!(
+        model_request(p, &p.facts(None, p.style, Some("test"), Some("acct")), None)
+            .unwrap()
+            .url
+            .ends_with("/codex/models?client_version=1.0.0")
+    );
+}
+
+fn provider(id: &str, models: &[&str]) -> Provider {
+    Provider {
+        id: id.into(),
+        label: id.into(),
+        models: models.iter().map(|name| Model::from_name(*name)).collect(),
+        reachable: true,
+        available: true,
+        ..Provider::default()
+    }
+}
+
+#[test]
+fn qualified_model_and_literal_slash_keep_the_correct_route() {
+    let fleet = [
+        provider("openai", &["one", "two"]),
+        provider("openrouter", &["first", "openai/two"]),
+        provider("mistral", &["other"]),
+    ];
+    let tags = Tags {
+        default_provider: Some("openrouter"),
+        default_model: Some("openai/two"),
+        fallback_provider: Some("mistral"),
+        fallback_model: Some("bad"),
+    };
+    let pick = Pick {
+        provider: "openrouter".into(),
+        model: "openai/two".into(),
+    };
+    assert_eq!(selections(&fleet, tags).0.as_ref(), Some(&pick));
+    let ordered = candidates(&fleet, tags, &RoutePolicy::default());
+    assert_eq!(ordered[0], pick);
+    assert_eq!(ordered[1].provider, "mistral");
+    let ordered = candidates(
+        &fleet,
+        tags,
+        &RoutePolicy {
+            fallback: Some(false),
+            pin: Some(&pick),
+            ..RoutePolicy::default()
+        },
+    );
+    assert_eq!(ordered, vec![pick]);
+    let (main, fallback) = selections(
+        &fleet,
+        Tags {
+            default_provider: Some("openrouter"),
+            default_model: Some("openai/one"),
+            fallback_provider: Some("openai"),
+            ..Tags::default()
+        },
+    );
+    assert_eq!(main.unwrap().provider, "openai");
+    assert!(fallback.is_none());
+}
+
+#[test]
+fn custom_models_need_no_capability_declaration_to_offer_tools() {
+    let mut custom = provider("private-api", &["unknown", "never", "yes"]);
+    custom.models[1].tool_call = Some(false);
+    custom.models[2].tool_call = Some(true);
+    let registered = provider("openai", &["unknown"]);
+    let ordered = candidates(
+        &[custom, registered],
+        Tags::default(),
+        &RoutePolicy {
+            needs_tools: true,
+            ..RoutePolicy::default()
+        },
+    );
+    assert_eq!(
+        ordered.iter().map(|p| p.model.as_str()).collect::<Vec<_>>(),
+        ["unknown", "yes"]
+    );
+    assert!(ordered.iter().all(|p| p.provider == "private-api"));
+}
+
+#[test]
+fn changed_probe_keeps_verdict_for_same_definition_until_auth_change() {
+    let definition = json!({"models":["one"],"hook":"opaque"});
+    let status = json!({"auth_state":"authenticated","is_authenticated":true});
+    let mut cache = ProbeCache::default();
+    assert!(cache.needs_probe("openai", &definition, Probe::Changed));
+    cache.record("openai".into(), definition.clone(), status.clone());
+    assert!(!cache.needs_probe("openai", &definition, Probe::Changed));
+    assert!(cache.needs_probe("openai", &definition, Probe::Live));
+    assert!(cache.needs_probe(
+        "openai",
+        &json!({"models":["two"],"hook":"opaque"}),
+        Probe::Changed
+    ));
+    assert!(!cache.needs_probe("openai", &json!({}), Probe::Cached));
+    assert_eq!(cache.cached("openai"), Some(&status));
+    cache.forget("openai");
+    assert!(cache.needs_probe("openai", &definition, Probe::Changed));
+    let mut p = provider("openai", &["one"]);
+    p.shared = Some("Two projects register this provider.".into());
+    let row = fleet_row(&p, None, None, &status, &json!(null));
+    assert_eq!(row["auth_kind"], "managed");
+    assert_eq!(row["status"]["auth_state"], "unverified");
+    assert_schema("gateway", "router_fleet", &json!({"providers":[row]}));
+}
+
+#[test]
+fn half_open_claim_and_auth_health_are_independent() {
+    let mut h = Health::default();
+    for i in 0..5 {
+        h.transient_failure("primary", i);
+    }
+    assert_eq!(
+        h.admission("primary", 50_000, true),
+        Admission::WaitUntil(60_004)
+    );
+    assert_eq!(h.claim("primary", 60_004, true), Admission::Trial);
+    assert_eq!(h.claim("primary", 60_004, true), Admission::Busy);
+    h.transient_failure("primary", 60_004);
+    assert_eq!(h.claim("primary", 120_004, true), Admission::Trial);
+    h.accepted("primary");
+    assert_eq!(h.admission("primary", 120_004, true), Admission::Ready);
+    for _ in 0..6 {
+        assert!(h.grant_forced_refresh("primary", 140_000));
+    }
+    assert!(!h.grant_forced_refresh("primary", 199_999));
+    assert!(h.grant_forced_refresh("primary", 200_000));
+    h.refreshed("primary", 200_000);
+    assert!(h.propagation("primary", 229_999));
+    assert!(!h.propagation("primary", 230_000));
+    assert_eq!(h.auth_failure("primary", 200_000), 500_000);
+    assert_eq!(h.admission("primary", 310_000, false), Admission::Ready);
+    assert_eq!(h.auth_failure("primary", 500_001), 1_100_001);
+    h.accepted("primary");
+    assert_eq!(h.auth_failure("primary", 600_000), 900_000);
+}
+
+#[test]
+fn quota_rows_without_display_value_are_dropped() {
+    let value = json!({"usage":{"rolling":{"status":"ok","percent":0,"resetsAt":"2026-11-02T03:04:05.321Z"},"weekly":{"status":"ok","resetsAt":"2026-11-08T03:04:05Z"}}});
+    let report = parse_usage("opencode-go", 200, &value, None, None, 17);
+    assert_eq!(report["dynamic"]["limits"].as_array().unwrap().len(), 2);
+    let presented = present_report("OpenCode Go", report);
+    let rows = presented["dynamic"]["limits"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["presentation"]["value"], "100% left");
+    assert_eq!(presented["dynamic"]["quota_mark"], "100%");
+    assert_schema("provider", "report", &presented);
+}
+
+#[test]
+fn quota_pool_lowest_and_codex_spark_are_not_guesses() {
+    let value = json!({"models":{"gemini-a":{"quotaInfo":{"remainingFraction":0.72}},"gemini-b":{"quotaInfo":{"remainingFraction":0.15,"resetTime":"2026-11-08T03:04:05Z"}},"gemini-c-disabled":{"quotaInfo":{"remainingFraction":0.0}}}});
+    let report = parse_usage("antigravity", 200, &value, None, None, 17);
+    assert_eq!(report["dynamic"]["limits"][0]["remaining"], 15.0);
+    assert_eq!(report["dynamic"]["limits"].as_array().unwrap().len(), 1);
+    let usage = json!({"rateLimit":{"primaryWindow":{"usedPercent":78}},"additionalRateLimits":[{"limitName":"GPT-5.3-Codex-Spark","rateLimit":{"secondaryWindow":{"usedPercent":3,"limitWindowSeconds":18000,"resetAfterSeconds":2}}}],"rateLimitResetCredits":{"availableCount":0}});
+    let report = parse_usage(
+        "openai-codex",
+        200,
+        &usage,
+        Some("gpt-5.3-codex-spark"),
+        Some("acct"),
+        17,
+    );
+    assert_eq!(report["dynamic"]["limits"][0]["id"], "codex-5h");
+    assert_eq!(report["dynamic"]["limits"][0]["used"], 3.0);
+    assert_eq!(
+        report["dynamic"]["limits"][0]["window"]["resets_at_ms"],
+        2017
+    );
+    assert_eq!(report["dynamic"]["reset_credits"]["available_count"], 0);
+    assert_eq!(
+        reset_credit_detail(200, &json!({}), "acct")["status"],
+        "error"
+    );
+    assert_eq!(
+        reset_credit_detail(404, &json!({}), "acct")["status"],
+        "unsupported"
+    );
+    assert_schema("provider", "report", &report);
+    assert_eq!(
+        parse_usage(
+            "zai-coding-plan",
+            200,
+            &json!({"success":false,"code":401}),
+            None,
+            None,
+            17
+        )["status"],
+        "unauthenticated"
+    );
+    let rates = rate_windows(
+        &[
+            ("X-Ratelimit-Reset-Requests".into(), "1m30s".into()),
+            ("Anthropic-Ratelimit-Tokens-Remaining".into(), "10".into()),
+            (
+                "anthropic-ratelimit-unified-reset".into(),
+                "1700003600".into(),
+            ),
+            (
+                "anthropic-ratelimit-tokens-reset".into(),
+                "1700003600000".into(),
+            ),
+        ]
+        .into(),
+        17,
+    );
+    assert_eq!(rates["requests"].resets_at_ms, Some(90_017));
+    assert_eq!(rates["tokens"].remaining, Some(10));
+    assert_eq!(rates["tokens"].resets_at_ms, Some(1_700_003_600_000));
+    assert_eq!(rates["unified"].resets_at_ms, Some(1_700_003_600_000));
+}
+
+#[test]
+fn copilot_uses_wire_specific_paths_and_transcript_headers() {
+    use vis_providers::{
+        canonical::{CanonicalRequest, Content, Message, Role},
+        codec::{chat, messages, responses},
+    };
+    let copilot = *preset("github-copilot").unwrap();
+    let mut request = CanonicalRequest {
+        model: "fixture".into(),
+        messages: vec![Message::new(
+            Role::User,
+            vec![Content::Text { text: "hi".into() }.into()],
+        )],
+        ..CanonicalRequest::default()
+    };
+    let base = "https://api.business.githubcopilot.com/custom/v1";
+    for (style, build, suffix) in [
+        (
+            ApiStyle::Chat,
+            chat::build_request
+                as fn(
+                    &CanonicalRequest,
+                    &vis_providers::codec::ProviderFacts,
+                ) -> vis_providers::ports::HttpRequest,
+            "/chat/completions",
+        ),
+        (ApiStyle::Messages, messages::build_request, "/v1/messages"),
+        (ApiStyle::Responses, responses::build_request, "/responses"),
+    ] {
+        let facts = copilot.facts(Some(base), style, Some("offline"), None);
+        let wire = build(&request, &facts);
+        assert_eq!(
+            wire.url,
+            format!("https://api.business.githubcopilot.com{suffix}")
+        );
+        assert_eq!(wire.headers["authorization"], "Bearer offline");
+        assert_eq!(wire.headers["openai-intent"], "conversation-edits");
+        assert_eq!(wire.headers["x-initiator"], "user");
+        assert_eq!(wire.headers["accept"], "text/event-stream");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&wire.body).unwrap()["stream"],
+            true
+        );
+    }
+    request.messages[0].parts.push(
+        Content::Image {
+            url: "https://example.test/a.png".into(),
+            detail: None,
+        }
+        .into(),
+    );
+    request.messages.insert(
+        0,
+        Message::new(
+            Role::Assistant,
+            vec![
+                Content::Text {
+                    text: "prior".into(),
+                }
+                .into(),
+            ],
+        ),
+    );
+    let mut facts = copilot.facts(Some(base), ApiStyle::Messages, Some("offline"), None);
+    let wire = messages::build_request(&request, &facts);
+    assert_eq!(wire.headers["x-initiator"], "agent");
+    assert_eq!(wire.headers["copilot-vision-request"], "true");
+    facts.headers.insert("X-Initiator".into(), "user".into());
+    assert_eq!(
+        messages::build_request(&request, &facts).headers["x-initiator"],
+        "user"
+    );
+}
+
+#[test]
+fn alibaba_token_plan_checks_key_without_claiming_quota() {
+    use vis_providers::limits::{key_plan_report, usage_request};
+    let token = *preset("alibaba-token-plan").unwrap();
+    let coding = *preset("alibaba-coding-plan").unwrap();
+    let facts = |preset: vis_providers::presets::Preset| {
+        preset.facts(None, ApiStyle::Chat, Some("offline"), None)
+    };
+    let (request, timeout) = usage_request(&facts(token), None, None).unwrap();
+    assert_eq!(request.url, format!("{}/models", token.base_url));
+    assert_eq!(request.headers["authorization"], "Bearer offline");
+    assert_eq!(timeout, 30_000);
+    assert!(usage_request(&facts(coding), None, None).is_none());
+    for (status, verdict) in [(200, "ok"), (401, "unauthenticated"), (500, "error")] {
+        let report = parse_usage(token.id, status, &serde_json::Value::Null, None, None, 42);
+        assert_eq!(report["status"], verdict);
+        assert_eq!(report["dynamic"]["limits"], json!([]));
+        assert_schema("gateway", "provider_limits", &json!({"report":report}));
+    }
+    assert_eq!(
+        key_plan_report(coding.id, true, Some(200), 42).unwrap()["status"],
+        "unsupported"
+    );
+    assert_eq!(
+        key_plan_report(token.id, false, None, 42).unwrap()["status"],
+        "unauthenticated"
+    );
+}
+
+#[test]
+fn a_refused_usage_check_backs_off_behind_the_last_good_report() {
+    use vis_providers::limits::{LIMITS_FRESH_MS, THROTTLED_FRESH_MS, settle};
+    let good = json!({"status":"ok","dynamic":{"limits":[],"note":"live usage"}});
+    let refused = |status: u16| {
+        json!({"status":"error","dynamic":{"limits":[]},
+               "error":{"type":"provider/limits-request-failed","data":{"status":status}}})
+    };
+    let fresh = settle(good.clone(), 300_000, 1_000, None);
+    assert_eq!(fresh.report, good);
+    assert_eq!(fresh.expires_at_ms, 301_000);
+    assert!(fresh.is_fresh(300_999) && !fresh.is_fresh(301_000));
+
+    let throttled = settle(refused(429), 300_000, 400_000, fresh.last_good.clone());
+    assert_eq!(throttled.expires_at_ms, 400_000 + THROTTLED_FRESH_MS);
+    assert_eq!(throttled.report["status"], "ok");
+    assert_eq!(
+        throttled.report["dynamic"]["note"],
+        "Showing the last known usage; the provider's usage endpoint returned HTTP 429, so Vis is backing off."
+    );
+    // The stand-in keeps the original good report for the next refusal.
+    assert_eq!(throttled.last_good, Some(good.clone()));
+
+    // A refusal without a good report still backs off, and shows the refusal.
+    let cold = settle(refused(503), 15_000, 0, None);
+    assert_eq!(cold.report, refused(503));
+    assert_eq!(cold.expires_at_ms, THROTTLED_FRESH_MS);
+
+    // A rejected credential is no refusal: ask again soon, show it as it is.
+    let mut rejected = refused(401);
+    rejected["status"] = json!("unauthenticated");
+    let signed_out = settle(rejected.clone(), 300_000, 0, Some(good.clone()));
+    assert_eq!(signed_out.report, rejected);
+    assert_eq!(signed_out.expires_at_ms, LIMITS_FRESH_MS);
+
+    // Another error is no refusal either: show it as it is and ask again soon.
+    let failed = settle(refused(400), 300_000, 0, Some(good.clone()));
+    assert_eq!(failed.report, refused(400));
+    assert_eq!(failed.expires_at_ms, LIMITS_FRESH_MS);
+    assert_eq!(failed.last_good, Some(good.clone()));
+}

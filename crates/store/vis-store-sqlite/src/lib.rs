@@ -1,0 +1,263 @@
+//! Synchronous native storage. Call on the host's store thread.
+mod activity;
+mod agents;
+mod aggregates;
+mod attachments;
+mod automation;
+mod connection;
+mod council;
+mod forks;
+mod history;
+mod iterations;
+mod navigation;
+mod payload;
+mod queue;
+mod search;
+mod sessions;
+mod settings;
+mod snapshot;
+mod snapshot_plan;
+pub use snapshot::RestoreSnapshot;
+mod tasks;
+mod turns;
+mod usage;
+mod workspaces;
+
+pub use activity::*;
+pub use agents::*;
+pub use aggregates::*;
+pub use attachments::*;
+pub use automation::*;
+pub use council::*;
+pub use forks::*;
+pub use history::{HistoryCursor, HistorySlice};
+pub use iterations::*;
+pub use navigation::*;
+pub use queue::*;
+pub use search::*;
+pub use sessions::*;
+pub use settings::*;
+pub use tasks::*;
+pub use turns::*;
+pub use usage::*;
+pub use workspaces::*;
+
+pub use connection::{GENERATION, SchemaError, SqliteStore};
+use rusqlite::{Connection, OptionalExtension, Params, Row};
+use serde::{Deserialize, Serialize};
+use std::fmt;
+
+#[derive(Debug)]
+pub enum Error {
+    Sqlite(rusqlite::Error),
+    Io(std::io::Error),
+    Json(serde_json::Error),
+    Storage(vis_codec::storage::Error),
+    Wire(vis_codec::wire::Error),
+    Schema(SchemaError),
+    Invalid(&'static str),
+    Closed,
+}
+
+impl Error {
+    /// Whether SQLite rejected the statement because of a constraint.
+    pub fn is_constraint_violation(&self) -> bool {
+        matches!(self, Self::Sqlite(error)
+            if error.sqlite_error_code() == Some(rusqlite::ErrorCode::ConstraintViolation))
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Sqlite(error) => error.fmt(f),
+            Self::Io(error) => error.fmt(f),
+            Self::Json(error) => error.fmt(f),
+            Self::Storage(error) => error.fmt(f),
+            Self::Wire(error) => error.fmt(f),
+            Self::Schema(error) => f.write_str(error.message()),
+            Self::Invalid(message) => f.write_str(message),
+            Self::Closed => f.write_str("The SQLite store is closed."),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+macro_rules! from_error {
+    ($kind:ident, $ty:ty) => {
+        impl From<$ty> for Error {
+            fn from(error: $ty) -> Self {
+                Self::$kind(error)
+            }
+        }
+    };
+}
+from_error!(Sqlite, rusqlite::Error);
+from_error!(Io, std::io::Error);
+from_error!(Json, serde_json::Error);
+from_error!(Storage, vis_codec::storage::Error);
+from_error!(Wire, vis_codec::wire::Error);
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |time| time.as_millis() as i64)
+}
+
+// Keep preparation and stepping out of each row decoder.
+type RowMap<'a> = dyn FnMut(&Row<'_>) -> rusqlite::Result<()> + 'a;
+
+fn one<T>(
+    db: &Connection,
+    sql: &str,
+    params: impl Params,
+    mut map: impl FnMut(&Row<'_>) -> rusqlite::Result<T>,
+) -> Result<Option<T>> {
+    let mut value = None;
+    select_one(db, sql, params, &mut |row| {
+        value = Some(map(row)?);
+        Ok(())
+    })?;
+    Ok(value)
+}
+
+#[inline(never)]
+fn select_one(db: &Connection, sql: &str, params: impl Params, map: &mut RowMap<'_>) -> Result<()> {
+    db.prepare_cached(sql)?.query_row(params, map).optional()?;
+    Ok(())
+}
+
+fn rows<T>(
+    db: &Connection,
+    sql: &str,
+    params: impl Params,
+    mut map: impl FnMut(&Row<'_>) -> rusqlite::Result<T>,
+) -> Result<Vec<T>> {
+    let mut values = Vec::new();
+    select_rows(db, sql, params, &mut |row| {
+        values.push(map(row)?);
+        Ok(())
+    })?;
+    Ok(values)
+}
+
+#[inline(never)]
+fn select_rows(
+    db: &Connection,
+    sql: &str,
+    params: impl Params,
+    map: &mut RowMap<'_>,
+) -> Result<()> {
+    let mut statement = db.prepare_cached(sql)?;
+    let mut cursor = statement.query(params)?;
+    while let Some(row) = cursor.next()? {
+        map(row)?;
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct StoreVersion {
+    pub generation: u64,
+    pub data_version: i64,
+}
+
+fn execute_cached(db: &Connection, sql: &str, params: impl Params) -> Result<usize> {
+    Ok(db.prepare_cached(sql)?.execute(params)?)
+}
+
+fn new_id(db: &Connection) -> Result<String> {
+    Ok(db
+        .prepare_cached(
+            "SELECT lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' ||
+        substr(hex(randomblob(2)),2) || '-' || substr('89ab', (random() & 3) + 1, 1) ||
+        substr(hex(randomblob(2)),2) || '-' || hex(randomblob(6)))",
+        )?
+        .query_row([], |r| r.get(0))?)
+}
+
+fn json_col(r: &Row<'_>, column: &str) -> rusqlite::Result<Option<serde_json::Value>> {
+    let raw: Option<String> = r.get(column)?;
+    raw.as_deref()
+        .map(serde_json::from_str)
+        .transpose()
+        .map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(
+                r.as_ref().column_index(column).unwrap_or(0),
+                rusqlite::types::Type::Text,
+                Box::new(error),
+            )
+        })
+}
+
+fn column_error(
+    r: &Row<'_>,
+    col: &str,
+    error: impl std::error::Error + Send + Sync + 'static,
+) -> rusqlite::Error {
+    let index = r.as_ref().column_index(col).unwrap_or(0);
+    let kind = r
+        .get_ref(index)
+        .map_or(rusqlite::types::Type::Null, |v| v.data_type());
+    rusqlite::Error::FromSqlConversionFailure(index, kind, Box::new(error))
+}
+fn blob_json(r: &Row<'_>, col: &str) -> rusqlite::Result<Option<serde_json::Value>> {
+    let blob: Option<Vec<u8>> = r.get(col)?;
+    blob.as_deref()
+        .map(payload::json)
+        .transpose()
+        .map_err(|e| column_error(r, col, e))
+}
+fn blob_text(r: &Row<'_>, col: &str) -> rusqlite::Result<Option<String>> {
+    let blob: Option<Vec<u8>> = r.get(col)?;
+    blob.as_deref()
+        .map(payload::text)
+        .transpose()
+        .map(Option::flatten)
+        .map_err(|e| column_error(r, col, e))
+}
+
+mod schema;
+mod sql;
+
+#[cfg(test)]
+mod query_tests {
+    use super::*;
+
+    #[test]
+    fn one_stops_after_the_first_row() {
+        let db = Connection::open_in_memory().unwrap();
+        let sql = "SELECT ?1 UNION ALL SELECT 'not an integer'";
+        assert_eq!(
+            one(&db, sql, [3], |row| row.get::<_, i64>(0)).unwrap(),
+            Some(3)
+        );
+        assert_eq!(
+            one(&db, "SELECT 1 WHERE 0", [], |row| row.get::<_, i64>(0)).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn mapped_rows_stop_at_an_error_and_release_the_statement() {
+        let db = Connection::open_in_memory().unwrap();
+        let sql = "SELECT ?1 UNION ALL SELECT ?2 UNION ALL SELECT ?3";
+        let mut count = 0;
+        let result = rows(&db, sql, rusqlite::params![2, "bad", 3], |row| {
+            count += 1;
+            row.get::<_, i64>(0)
+        });
+        assert!(matches!(
+            result,
+            Err(Error::Sqlite(rusqlite::Error::InvalidColumnType(..)))
+        ));
+        assert_eq!(count, 2);
+        assert_eq!(
+            rows(&db, sql, [4, 5, 6], |row| row.get::<_, i64>(0)).unwrap(),
+            [4, 5, 6]
+        );
+    }
+}

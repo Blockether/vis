@@ -1,0 +1,22 @@
+[package]
+name = "vis-model"
+description = "Local model driver and provider fleet. No I/O."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+websocket = []
+
+[dependencies]
+serde_json = "1"
+vis-codec = { path = "../../core/vis-codec" }
+vis-engine = { path = "../../core/vis-engine" }
+vis-providers = { path = "../vis-providers" }
+
+[package.metadata.vis]
+wasm = true
+
+[lints]
+workspace = true

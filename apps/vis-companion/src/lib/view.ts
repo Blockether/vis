@@ -1,6 +1,6 @@
 /** The shared lifecycle envelope for every operator-facing View. */
 
-import viewSchema from '../../../../packages/vis-contract/resources/vis-contract/schema/view.json';
+import viewSchema from '../../../../contract/schema/view.json';
 import type { BoardAction } from './board';
 import type { SseEvent } from './types';
 

@@ -3,7 +3,7 @@
  * wire parsers, the camera and the easing between two ticks. `LiveScene` draws it.
  */
 
-import viewSchema from '../../../../packages/vis-contract/resources/vis-contract/schema/view.json';
+import viewSchema from '../../../../contract/schema/view.json';
 
 export type Vec3 = [number, number, number];
 export type Face = [number, number, number];

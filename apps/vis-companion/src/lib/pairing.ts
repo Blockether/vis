@@ -1,5 +1,4 @@
-// Parse the gateway pairing link produced by `vis-agent gateway pair`
-// (src/com/blockether/vis/internal/gateway/pairing.clj). The QR encodes:
+// Parse the gateway pairing link produced by `vis-agent gateway pair`. The QR encodes:
 //
 //   vis://gateway?url=http%3A%2F%2F100.64.0.10%3A7890&alt=<urls>&token=<bearer>
 //

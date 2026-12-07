@@ -1,0 +1,523 @@
+use serde_json::json;
+use vis_engine::{
+    context::{self, Limits, SnapshotFormat},
+    fold::{self, Scope, Universe},
+    prompt::{
+        self, Audience, Extension, Guidance, GuidanceIndex, GuidanceScope, PromptInput, Runtime,
+    },
+    queue::{
+        Admission, Event, Landing, Previews, QueueEdit, QueueError, RoutePick, SessionQueue,
+        Status, validate_submission,
+    },
+};
+use vis_providers::{
+    canonical::{CacheTtl, Role},
+    ports::TokenizerPort,
+};
+use vis_testkit::assert_schema;
+
+fn admission(id: &str, text: &str, key: &str) -> Admission {
+    Admission {
+        turn_id: id.into(),
+        now: 42,
+        pick: RoutePick {
+            provider: Some("p".into()),
+            model: Some("m".into()),
+        },
+        input: validate_submission(json!({"request":text,"idempotency_key":key}), None).unwrap(),
+        previews: Previews::default(),
+    }
+}
+
+fn wire_event(event: &Event) {
+    let mut ev = event.payload.clone();
+    ev["type"] = json!(event.kind);
+    ev["seq"] = json!(1);
+    ev["schema"] = json!(1);
+    ev["ts"] = json!(42);
+    ev["session_id"] = json!("s");
+    assert_schema("gateway", "session_event", &ev);
+    assert_schema(
+        "gateway",
+        &format!("{}_payload", event.kind.replace('.', "_")),
+        &event.payload,
+    );
+}
+
+// Queued send-now is one ordered iteration input.
+#[test]
+fn queue_marks_moves_and_holds_a_sent_receipt() {
+    let mut q = SessionQueue::new("s".into());
+    assert_eq!(
+        q.submit(admission("r", "first", "r1"))
+            .unwrap()
+            .effects
+            .launch
+            .as_deref(),
+        Some("r")
+    );
+    for (id, text) in [("a", "a"), ("b", "b"), ("c", "/command")] {
+        let accepted = q.submit(admission(id, text, id)).unwrap();
+        assert_eq!(accepted.http_status(), 202);
+        assert_schema("gateway", "turn", &json!(accepted.turn));
+        accepted.effects.events.iter().for_each(wire_event);
+    }
+    let edit = QueueEdit::parse(&json!({"queue_position":1})).unwrap();
+    q.edit("b", edit).unwrap().iter().for_each(wire_event);
+    let sent = q.send_now();
+    assert_eq!(sent.marked, ["b", "a"]);
+    assert_eq!(sent.skipped, [("c".into(), "not_steerable")]);
+    sent.events.iter().for_each(wire_event);
+    assert!(q.send_now().events.is_empty());
+    assert_eq!(
+        q.edit(
+            "b",
+            QueueEdit::parse(&json!({"request":"! command"})).unwrap()
+        ),
+        Err(QueueError::NotSteerable)
+    );
+    let (delivery, events) = q.take_marked("r", 2, 50);
+    assert_eq!(
+        delivery
+            .iter()
+            .map(|d| d.turn_id.as_str())
+            .collect::<Vec<_>>(),
+        ["b", "a"]
+    );
+    assert_eq!(
+        events.iter().map(|e| e.kind).collect::<Vec<_>>(),
+        ["turn.queued.sent", "turn.queued.sent", "turn.input"]
+    );
+    events.iter().for_each(wire_event);
+    assert_eq!(
+        events[2].payload["messages"],
+        json!([{"queued_turn_id":"b","request":"b"},{"queued_turn_id":"a","request":"a"}])
+    );
+    let receipt = q.submit(admission("new", "other text", "b")).unwrap();
+    assert_eq!(receipt.http_status(), 200);
+    assert_eq!(receipt.turn.status, Status::Sent);
+    assert_eq!(receipt.turn.sent_at, Some(50));
+    assert_eq!(receipt.turn.iteration, Some(2));
+    assert_schema("gateway", "turn", &json!(receipt.turn));
+    assert_eq!(
+        q.queued().map(|t| t.turn_id.as_str()).collect::<Vec<_>>(),
+        ["c"]
+    );
+}
+
+// Stop drops pre-stop work immediately, not later arrivals.
+#[test]
+fn cancel_fence_orders_submissions_at_the_same_clock_tick() {
+    let mut q = SessionQueue::new("s".into());
+    q.submit(admission("r", "first", "key")).unwrap();
+    q.submit(admission("a", "before", "a")).unwrap();
+    assert_eq!(
+        q.interrupt("r", Some("different owner")),
+        Err(QueueError::NotOwner)
+    );
+    let deleted = q.interrupt("r", Some("key")).unwrap();
+    assert_eq!(deleted[0].payload["reason"], "cancelled");
+    deleted.iter().for_each(wire_event);
+    assert!(q.get("a").is_none());
+    q.submit(admission("b", "after", "a")).unwrap();
+    assert!(q.interrupt("r", None).unwrap().is_empty());
+    let landed = q.settle("r", Landing::UserCancelled, 60, 1, Vec::new());
+    assert_eq!(landed.launch.as_deref(), Some("b"));
+    landed.events.iter().for_each(wire_event);
+    assert!(
+        q.settle("r", Landing::Failed, 60, 1, Vec::new())
+            .events
+            .is_empty()
+    );
+}
+
+#[test]
+fn route_is_frozen_and_new_real_input_reopens_failed_queue() {
+    let mut q = SessionQueue::new("s".into());
+    q.submit(admission("r", "first", "r")).unwrap();
+    let mut a = admission("a", "queued", "a");
+    a.input.model = Some("explicit".into());
+    q.submit(a).unwrap();
+    let effects = q.settle("r", Landing::Failed, 70, 1, Vec::new());
+    effects.events.iter().for_each(wire_event);
+    assert!(q.is_paused());
+    assert_eq!(effects.launch, None);
+    let next = q.submit(admission("n", "fresh", "n")).unwrap();
+    assert_eq!(next.turn.input.provider.as_deref(), Some("p"));
+    assert_eq!(next.effects.launch.as_deref(), Some("n"));
+    assert_eq!(next.effects.events[0].payload["is_auto"], true);
+    next.effects.events.iter().for_each(wire_event);
+    let effects = q.settle("n", Landing::Completed, 72, 1, Vec::new());
+    effects.events.iter().for_each(wire_event);
+    assert_eq!(effects.launch.as_deref(), Some("a"));
+    let a = q.get("a").unwrap();
+    assert_eq!(a.input.provider, None);
+    assert_eq!(a.input.model.as_deref(), Some("explicit"));
+}
+
+#[test]
+fn submission_requires_text_after_composing_drafts() {
+    let body = json!({"request":"  ","display_request":"shown"});
+    assert_schema("gateway", "turn_request", &body);
+    assert_eq!(
+        validate_submission(body.clone(), None).unwrap_err().message,
+        "request must be a non-blank string"
+    );
+    let req = validate_submission(body, Some("draft")).unwrap();
+    assert_eq!(req.request, "draft");
+    assert_eq!(req.display_request.as_deref(), Some("shown\n\ndraft"));
+    assert!(validate_submission(json!({"request":42}), None).is_err());
+}
+
+fn runtime() -> Runtime {
+    Runtime {
+        id: "example".into(),
+        display_name: "Example".into(),
+        tool_name: "execute".into(),
+        core: [
+            "Use the CLI runtime.".into(),
+            "Use the interactive runtime.".into(),
+        ],
+        sandbox_tag: "sandbox-shims".into(),
+        sandbox_body: "shim rules".into(),
+        presentation: Default::default(),
+    }
+}
+
+#[test]
+fn package_snapshot_and_fold_preserve_pinned_text_and_quote_the_scope() {
+    let mut r = runtime();
+    let fields = serde_json::from_value(json!({"role":"leader"})).unwrap();
+    assert_eq!(
+        context::format_snapshot(&fields, r.snapshot_format()).unwrap(),
+        "Read-only session snapshot:\n```json\n{\"role\":\"leader\"}\n```"
+    );
+    assert_eq!(r.fold_call("t1"), "fold_session call with scope \"t1\"");
+    assert_eq!(
+        r.guide(prompt::Guide::CouncilLead, "Neutral lead"),
+        "Neutral lead"
+    );
+    r.presentation.context_intro = Some("Package snapshot:".into());
+    r.presentation.fold_call = Some("(fold {scope})".into());
+    r.presentation.guides[prompt::Guide::CouncilLead as usize] = Some("Package lead".into());
+    assert_eq!(
+        context::format_snapshot(&fields, r.snapshot_format()).unwrap(),
+        "Package snapshot:\n```json\n{\"role\":\"leader\"}\n```"
+    );
+    assert_eq!(r.fold_call("t1\"\n"), r#"(fold "t1\"\n")"#);
+    assert_eq!(
+        r.guide(prompt::Guide::CouncilLead, "Neutral lead"),
+        "Package lead"
+    );
+}
+
+struct Tokens;
+impl TokenizerPort for Tokens {
+    fn count(&self, encoding: &str, text: &str) -> Option<u64> {
+        assert_eq!(encoding, "o200k_base");
+        Some(text.split_ascii_whitespace().count() as u64)
+    }
+}
+
+// Report stable sections, not one opaque blob.
+#[test]
+fn inspection_and_send_share_order_parts_and_audience() {
+    let standing = context::format_snapshot(
+        json!({"workspace":{"root":"~/p"}}).as_object().unwrap(),
+        SnapshotFormat::Assignments {
+            prefix: "snapshot{\n",
+            suffix: "\n}",
+        },
+    )
+    .unwrap();
+    let runtime = runtime();
+    let extension = |name: &str, builtin| Extension {
+        name: name.into(),
+        alias: None,
+        builtin,
+        common: Some(format!("{name} common")),
+        leader: Some("leader only".into()),
+        subagent: Some("child only".into()),
+    };
+    let input = PromptInput {
+        agent_name: "Vis".into(),
+        guidance: vec![Guidance {
+            scope: GuidanceScope::Project,
+            name: "AGENTS.md".into(),
+            path: "~/p/AGENTS.md".into(),
+            body: "  Keep whitespace.\n".into(),
+        }],
+        added_roots: ["~/a", "~/b"]
+            .map(|root| GuidanceIndex {
+                root: root.into(),
+                path: format!("{root}/AGENTS.md"),
+            })
+            .into(),
+        extensions: vec![extension("plug", false), extension("core", true)],
+        standing_context: Some(standing),
+        ..PromptInput::default()
+    };
+    let sections = prompt::assemble(&input, &runtime, Audience::Subagent, false);
+    assert_eq!(
+        sections.iter().map(|s| s.tag).collect::<Vec<_>>(),
+        [
+            "system-prompt",
+            "project-instructions",
+            "turn-system-context",
+            "session-context"
+        ]
+    );
+    assert!(sections[0].content.contains("Use the CLI runtime."));
+    assert_eq!(
+        sections[0]
+            .parts
+            .iter()
+            .map(|p| (p.owner.as_str(), p.label.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("vis", "Agent name"),
+            ("vis", "Common rules"),
+            ("runtime:example", "Runtime rules")
+        ]
+    );
+    let interactive = prompt::assemble(&input, &runtime, Audience::Subagent, true);
+    assert!(interactive[0].content.contains("## Tell the user\n"));
+    assert!(
+        interactive[0]
+            .content
+            .contains("before the first tool call")
+    );
+    assert!(!sections[0].content.contains("## Tell the user"));
+    assert!(sections[1].content.contains("  Keep whitespace.\n"));
+    assert!(sections[1].content.contains("- AGENTS.md in ~/a, ~/b"));
+    assert_eq!(sections[2].parts[0].owner, "extension:core");
+    assert!(sections[2].content.contains("child only"));
+    assert!(!sections[2].content.contains("leader only"));
+    assert!(sections[3].content.starts_with("snapshot{"));
+    let wire = prompt::handle_session_prompt(
+        "s",
+        None,
+        Some("subagent"),
+        Some("false"),
+        || {
+            Some(prompt::SavedPrompt {
+                own_runtime: "example".into(),
+                default_interactive: true,
+                variants: vec![(runtime, input)],
+            })
+        },
+        &Tokens,
+    )
+    .unwrap();
+    assert_schema("gateway", "session_prompt", &wire);
+    assert_eq!(wire["audience"], "subagent");
+    assert_eq!(wire["messages"][1]["parts"][0]["path"], "~/p/AGENTS.md");
+    let mut messages = prompt::messages(&sections);
+    messages.push(vis_engine::transcript::text_message(Role::User, "request"));
+    prompt::mark_cache(
+        &mut messages,
+        CacheTtl::FiveMinutes,
+        Some(&sections[3].content),
+    );
+    assert_eq!(
+        messages
+            .iter()
+            .map(|m| m.parts[0].cache.is_some())
+            .collect::<Vec<_>>(),
+        [false, false, true, false, true]
+    );
+    assert_eq!(
+        prompt::Query::parse(None, None, Some("TRUE"))
+            .unwrap_err()
+            .code,
+        "invalid-query"
+    );
+}
+
+#[test]
+fn custom_prompt_precedence_preserves_source_attribution() {
+    let input = PromptInput {
+        agent_name: "Test".into(),
+        overrides: prompt::Overrides {
+            workspace_replace: Some(" \r\n  WORK  \r\n\r\n\r\n  END".into()),
+            global_replace: Some("global".into()),
+            config: Some("config".into()),
+            config_replaces: true,
+            caller: Some("caller".into()),
+            global_append: Some("append A".into()),
+            workspace_append: Some("append B".into()),
+        },
+        ..PromptInput::default()
+    };
+    let sections = prompt::assemble(&input, &runtime(), Audience::Leader, true);
+    assert_eq!(
+        sections[0].content,
+        ";; -- SYSTEM-PROMPT --\nWORK\n\nEND\n\ncaller\n\nappend A\n\nappend B\n"
+    );
+    assert_eq!(
+        sections[0]
+            .parts
+            .iter()
+            .map(|p| p.owner.as_str())
+            .collect::<Vec<_>>(),
+        ["custom", "turn", "file", "file"]
+    );
+}
+
+#[test]
+fn window_priority_and_pressure_do_not_mutate_exact_utilization() {
+    let budget = context::context_budget(
+        "azure/chatgpt-test",
+        Limits {
+            routed: Some(470000),
+            caller: Some(&json!("400000")),
+            served: [Some(&json!(123)), None],
+            ..Limits::default()
+        },
+    );
+    assert_eq!(
+        budget,
+        context::Budget {
+            model_input_limit: 400000,
+            auto_compress_above: 230000
+        }
+    );
+    assert_eq!(
+        context::context_budget("claude-5-opus", Limits::default()).auto_compress_above,
+        200000
+    );
+    let actual = context::utilization(budget, Some(229999), true, 4, 1, |key| {
+        format!("fold({key})")
+    });
+    assert!(actual.hint.as_deref().unwrap().starts_with("FOLD NOW"));
+    assert!(actual.hint.as_deref().unwrap().contains("fold(t2-t3)"));
+    let session=context::session_view(json!({"session_id":"s","session_turn":4,"session_workspace":{"root":"~/b","id":"internal"},
+        "session_env":{"host":{"clock":123,"os":"macos"}},"session_utilization":actual,"session_agent":{"session_id":"s","leader_id":"s","interactive":false},
+        "session_goal_status":"active"}).as_object().unwrap());
+    assert_eq!(
+        session["utilization"]["latest_measured_input_tokens"],
+        229999
+    );
+    assert_eq!(
+        context::delta_context(&session)["utilization"]["latest_measured_input_tokens"],
+        230000
+    );
+    assert_eq!(context::standing_context(&session),*json!({"workspace":{"root":"~/b"},"env":{"host":{"os":"macos"}},"agent":{"interactive":false}}).as_object().unwrap());
+    assert_eq!(
+        context::structural_delta(
+            json!({"env":{"host":{"old":1,"os":"macos"}}})
+                .as_object()
+                .unwrap(),
+            json!({"env":{"host":{"os":"linux"}},"next":true})
+                .as_object()
+                .unwrap()
+        )
+        .as_deref(),
+        Some(
+            "del session[\"env\"][\"host\"][\"old\"]\nsession[\"env\"][\"host\"][\"os\"] = \"linux\"\nsession[\"next\"] = True"
+        )
+    );
+}
+
+// Open ranges freeze and active scopes refuse.
+#[test]
+fn fold_open_range_excludes_future_steps_and_keep_live_boundaries() {
+    let universe = Universe {
+        current_turn: Some(3),
+        steps: ["t1/i1", "t3/i1", "t3/i2"]
+            .map(|s| Scope::parse(s).unwrap())
+            .into(),
+        prior_turns: [1, 2].into(),
+    };
+    let selected = fold::select(
+        &universe,
+        &json!({"key":"[\"-t2\",\"t3/i1-\"]","gist":" takeaways "}),
+        None,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        json!(selected.intent),
+        json!({"issued_turn":3,"gist":"takeaways","scopes":["t1/i1","t3/i1","t3/i2"],"turns":[1,2]})
+    );
+    let error = fold::select(&universe, &json!("-t3/i3"), None).unwrap_err();
+    assert_eq!(error.code, "vis/fold-session-active-turn");
+    assert_eq!(error.suggested_key.as_deref(), Some("-t3/i2"));
+    let exact = fold::select(&universe, &json!("t1/i1"), None)
+        .unwrap()
+        .unwrap();
+    assert!(exact.intent.turns.is_empty());
+    assert!(fold::fold_owner(&[selected.intent], 3, Scope::parse("t3/i3")).is_none());
+    assert_eq!(context::rescue_target(2, 1000, None), Some(100));
+    assert_eq!(
+        context::smallest_projection(12, 80, 100, |n| (100 - n as u64 * 5, n)),
+        Some(4)
+    );
+}
+
+#[test]
+fn standing_workspace_uses_compact_root_rows_and_omits_unbound_caches() {
+    let roots = (0..16)
+        .map(|n| format!("/projects/repository-{n}"))
+        .collect::<Vec<_>>();
+    let mut facts = roots
+        .iter()
+        .map(|path| context::Root {
+            path,
+            name: None,
+            read_only: false,
+            no_search: false,
+            description: Some("A sibling repository with its own release and pin."),
+        })
+        .collect::<Vec<_>>();
+    facts.push(context::Root {
+        path: "/caches/cache-0",
+        name: None,
+        read_only: true,
+        no_search: true,
+        description: None,
+    });
+    facts.push(context::Root {
+        path: "~/reference",
+        name: Some("reference"),
+        read_only: true,
+        no_search: true,
+        description: Some("Read this."),
+    });
+    let rows = context::filesystem_roots(&facts);
+    assert_eq!(rows.len(), 17);
+    assert_eq!(rows[16], "reference = ~/reference (read) — Read this.");
+    let view=context::session_view(json!({"session_workspace":{"root":"/projects/main","filesystem_roots":rows},"session_access":{"generation":"digest","network":{"mode":"off"}}}).as_object().unwrap());
+    let standing =
+        context::format_snapshot(&context::standing_context(&view), SnapshotFormat::Json).unwrap();
+    assert!(!standing.contains("/caches/"));
+    assert!(!standing.contains("digest"));
+    assert_eq!(standing.matches("/projects/repository-").count(), 16);
+}
+
+#[test]
+fn requested_child_audience_and_existing_child_each_select_the_child_guide() {
+    let mut input = PromptInput {
+        council: Some(prompt::CouncilGuide {
+            actual_child: false,
+            leader: "Guide for the leader.".into(),
+            child: "Guide for the child.".into(),
+        }),
+        ..Default::default()
+    };
+    for (actual, audience, text) in [
+        (false, Audience::Leader, "leader"),
+        (false, Audience::Subagent, "child"),
+        (true, Audience::Leader, "child"),
+    ] {
+        input.council.as_mut().unwrap().actual_child = actual;
+        let sections = prompt::assemble(&input, &runtime(), audience, true);
+        assert!(
+            sections
+                .last()
+                .unwrap()
+                .content
+                .contains(&format!("Guide for the {text}."))
+        );
+    }
+}

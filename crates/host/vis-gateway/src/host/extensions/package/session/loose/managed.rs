@@ -1,0 +1,248 @@
+//! Restart a loose peer when the approved request set changes.
+
+use super::*;
+use crate::host::extensions::loose_review::worker::{
+    Access, Environment, Launch, Proxy, Services, ShellHost, Shells,
+};
+use std::cell::{Cell, RefCell};
+use vis_guest::runtime::{Fault, RuntimeFuture};
+
+pub(in super::super) struct WorkerLaunch {
+    pub runtime: Arc<Package>,
+    pub home: PathBuf,
+    pub identity: loose_review::Identity,
+    pub user: PathBuf,
+    pub workspace: Option<PathBuf>,
+    pub sources: ConfigSources,
+    pub jail: Jail,
+    pub run: PathBuf,
+    pub policy: Policy,
+    pub boot: Vec<PathBuf>,
+    pub bind: Bind,
+    pub hello_limits: Object,
+    pub session: String,
+    pub namespace: Namespace,
+    pub services: Arc<dyn HostCalls>,
+}
+
+struct Live {
+    wire: Rc<dyn RuntimeWorker>,
+    approval_id: Option<String>,
+    _files: Scratch,
+}
+
+struct Managed {
+    launch: WorkerLaunch,
+    live: RefCell<Live>,
+    bound: Bound,
+    hello: Capabilities,
+    closed: Cell<bool>,
+    restart: tokio::sync::Mutex<()>,
+}
+
+impl WorkerLaunch {
+    pub async fn start(self) -> io::Result<(Box<dyn RuntimeWorker>, Capabilities, Bound)> {
+        let (live, hello, bound) = self.launch().await?;
+        let worker = Box::new(Managed {
+            launch: self,
+            live: RefCell::new(live),
+            bound: bound.clone(),
+            hello: hello.clone(),
+            closed: Cell::new(false),
+            restart: tokio::sync::Mutex::new(()),
+        });
+        Ok((worker, hello, bound))
+    }
+
+    async fn launch(&self) -> io::Result<(Live, Capabilities, Bound)> {
+        let (home, user, identity, declaration, runtime, mut policy) = (
+            self.home.clone(),
+            self.user.clone(),
+            self.identity.clone(),
+            Value::Object(self.bind.declaration.clone()),
+            self.runtime.clone(),
+            self.policy.clone(),
+        );
+        let environment = if declaration["env"]
+            .as_array()
+            .is_some_and(|names| !names.is_empty())
+        {
+            Environment::load(&home, self.workspace.as_deref(), self.sources).await
+        } else {
+            None
+        };
+        let (access, mut policy) = tokio::task::spawn_blocking(move || {
+            let access = Access::start(
+                home,
+                user,
+                identity,
+                &declaration,
+                &mut policy,
+                &runtime,
+                environment,
+            )?;
+            Ok::<_, io::Error>((access, policy))
+        })
+        .await
+        .map_err(io::Error::other)??;
+        let id = crate::server::NativeRandom
+            .uuid()
+            .ok_or_else(|| bad("Cannot generate a worker authority ID."))?;
+        let path = self
+            .run
+            .parent()
+            .ok_or_else(|| bad("Use a private worker directory."))?
+            .join(id);
+        fs::DirBuilder::new().mode(0o700).create(&path)?;
+        let files = Scratch(path);
+        let path = Launch::path(&access, &files.0, &mut policy)?;
+        let (proxy, egress) = if access.direct {
+            (None, Egress::Open)
+        } else {
+            let proxy = Arc::new(Proxy::start(access.clone()).await?);
+            let egress = Egress::Proxy {
+                port: proxy.port,
+                loopback: false,
+                loopback_deny: vec![],
+            };
+            (Some(proxy), egress)
+        };
+        let profile =
+            restricted_profile(&policy, &self.boot, &self.run, egress, &access.programs())?;
+        let shells = Shells::start(
+            ShellHost {
+                jail: self.jail.clone(),
+                profile: profile.clone(),
+                user: self.user.clone(),
+                run: self.run.clone(),
+                logs: files.0.join("shell-logs"),
+                session: self.session.clone(),
+                namespace: self.namespace.clone(),
+                path: path.clone(),
+                proxy: proxy.clone(),
+            },
+            access.clone(),
+        )?;
+        let jail = launcher(
+            self.jail.clone(),
+            self.user.clone(),
+            &self.run,
+            self.boot.clone(),
+            profile,
+        );
+        let services = Arc::new(Services {
+            inner: self.services.clone(),
+            access: access.clone(),
+            _proxy: proxy.clone(),
+            shells,
+        });
+        let launcher = Arc::new(Launch {
+            jail,
+            access: Some(access.clone()),
+            proxy: proxy.clone(),
+            path,
+        });
+        let wire = PackageRuntime::new(
+            self.runtime.clone(),
+            self.run.clone(),
+            self.run.clone(),
+            launcher,
+            services,
+            self.namespace.clone(),
+        )
+        .start(self.runtime.descriptor().clone(), Role::Extension)
+        .await
+        .map_err(fault_io)?;
+        let hello = wire
+            .hello(Hello {
+                protocol_version: PROTOCOL_VERSION,
+                role: Role::Extension,
+                limits: self.hello_limits.clone(),
+            })
+            .await
+            .map_err(fault_io)?;
+        let bound = wire.bind(self.bind.clone()).await.map_err(fault_io)?;
+        check_bind(&Value::Object(self.bind.declaration.clone()), &bound)?;
+        if let Some(proxy) = proxy {
+            proxy.bind();
+        }
+        Ok((
+            Live {
+                wire: Rc::from(wire),
+                approval_id: access.approval_id.clone(),
+                _files: files,
+            },
+            hello,
+            bound,
+        ))
+    }
+}
+
+fn fault_io(error: Fault) -> io::Error {
+    io::Error::other(error.message)
+}
+
+fn fault(error: io::Error) -> Fault {
+    Fault {
+        code: "extension-worker".into(),
+        message: error.to_string(),
+        data: None,
+    }
+}
+
+impl Managed {
+    async fn current(&self) -> Result<Rc<dyn RuntimeWorker>, Fault> {
+        let _restart = self.restart.lock().await;
+        if self.closed.get() {
+            return Err(fault(bad("The extension scope is closed.")));
+        }
+        let approved = self
+            .launch
+            .identity
+            .receipt(&self.launch.home)
+            .filter(|row| row.approval.is_some() && self.launch.identity.source_current())
+            .map(|row| row.id);
+        let prior = self.live.borrow().wire.clone();
+        if prior.is_active() && self.live.borrow().approval_id == approved {
+            return Ok(prior);
+        }
+        prior.abort();
+        let (next, hello, bound) = self.launch.launch().await.map_err(fault)?;
+        if self.closed.get() || self.hello != hello || self.bound != bound {
+            next.wire.abort();
+            return Err(fault(bad("The runtime binding changed after restart.")));
+        }
+        let wire = next.wire.clone();
+        self.live.replace(next);
+        Ok(wire)
+    }
+}
+
+impl RuntimeWorker for Managed {
+    fn abort(&self) {
+        self.closed.set(true);
+        self.live.borrow().wire.abort();
+    }
+    fn is_active(&self) -> bool {
+        !self.closed.get() && self.live.borrow().wire.is_active()
+    }
+    fn is_busy(&self) -> bool {
+        self.live.borrow().wire.is_busy()
+    }
+    fn request(&self, op: Frame) -> RuntimeFuture<'_, Value> {
+        Box::pin(async move { self.current().await?.request(op).await })
+    }
+    fn timed_call(&self, call: Call, timeout_ms: u64) -> RuntimeFuture<'_, Value> {
+        Box::pin(async move { self.current().await?.timed_call(call, timeout_ms).await })
+    }
+    fn nested_call(&self, call: Call, parent: Option<CallId>) -> RuntimeFuture<'_, Value> {
+        Box::pin(async move {
+            let peer = if parent.is_some() {
+                self.live.borrow().wire.clone()
+            } else {
+                self.current().await?
+            };
+            peer.nested_call(call, parent).await
+        })
+    }
+}

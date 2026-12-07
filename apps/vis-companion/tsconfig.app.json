@@ -21,7 +21,7 @@
     "noUncheckedSideEffectImports": true,
 
     // The human-input tests parse the ENGINE's own wire fixture
-    // (`src/lib/human-input.fixture.json`), which the Clojure suite re-derives.
+    // (`src/lib/human-input.fixture.json`).
     "resolveJsonModule": true
   },
   // `.storybook/*` is app-side TSX: it imports the app's components, its

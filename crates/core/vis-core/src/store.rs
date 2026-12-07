@@ -1,0 +1,396 @@
+//! Local storage port. Each method completes one store operation.
+
+use crate::{ApiError, ports::LocalBoxFuture};
+use serde::Serialize;
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+pub mod attachment;
+pub mod context;
+
+pub type StoreResult<T> = Result<T, StoreError>;
+pub type StoreFuture<'a, T> = LocalBoxFuture<'a, StoreResult<T>>;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StoreError {
+    Unavailable,
+    Failed,
+    Conflict,
+}
+
+impl From<StoreError> for ApiError {
+    fn from(error: StoreError) -> Self {
+        match error {
+            StoreError::Unavailable => {
+                Self::new(503, "store-unavailable", "The store is not available.")
+            }
+            StoreError::Failed | StoreError::Conflict => {
+                Self::new(500, "internal-error", "The store operation failed.")
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Archive {
+    #[default]
+    Exclude,
+    Include,
+    Only,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Project {
+    pub id: String,
+    pub owner_id: String,
+    pub name: String,
+    pub color: Option<String>,
+    pub position: i64,
+    pub created_at: i64,
+    pub archived_at: Option<i64>,
+    pub workspace_root: Option<String>,
+    pub session_count: i64,
+}
+
+#[derive(Clone, Debug)]
+pub struct NewProject {
+    pub name: String,
+    pub owner_id: Option<String>,
+    pub color: Option<String>,
+    pub workspace_root: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProjectPatch {
+    pub name: Option<String>,
+    pub color: Option<Option<String>>,
+    pub position: Option<i64>,
+    pub archived: Option<bool>,
+    pub workspace_root: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Group {
+    pub id: String,
+    pub project_id: String,
+    pub name: String,
+    pub color: String,
+    pub active_at: i64,
+    pub created_at: i64,
+    pub archived_at: Option<i64>,
+    pub session_count: i64,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct GroupPatch {
+    pub name: Option<String>,
+    pub color: Option<String>,
+    pub archived: Option<bool>,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct GroupDeletion {
+    pub group_id: String,
+    pub scattered_session_ids: Vec<String>,
+    pub deleted_session_ids: Vec<String>,
+    pub session_count: usize,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Workspace {
+    pub id: String,
+    pub root: String,
+    pub repo_id: String,
+    pub state: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ModelPin {
+    pub provider: String,
+    pub model: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Session {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub channel: String,
+    pub runtime_id: String,
+    pub runtime_artifact_digest: Option<String>,
+    pub external_id: Option<String>,
+    pub title: Option<String>,
+    pub goal: Option<Value>,
+    pub model: Option<String>,
+    pub version: i64,
+    pub created_at: i64,
+    pub owner_id: Option<String>,
+    pub project_id: Option<String>,
+    pub project_position: i64,
+    pub group_id: Option<String>,
+    pub favorite_rank: Option<i64>,
+    pub archived_at: Option<i64>,
+    pub origin: Option<Value>,
+    pub imported_from: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_pref: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub forked_from: Option<Value>,
+}
+
+#[derive(Clone, Debug)]
+pub struct SessionFacts {
+    pub session: Session,
+    pub workspace: Option<Workspace>,
+    pub last_activity_ms: i64,
+    pub answer_count: i64,
+    pub turn_count: i64,
+    pub is_claimed: bool,
+    pub was_failed: bool,
+    pub was_interrupted: bool,
+    pub is_routing_locked: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct SessionCreation {
+    pub facts: SessionFacts,
+    pub is_new: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct NewSession {
+    pub workspace_id: Option<String>,
+    pub root: Option<String>,
+    pub group_id: Option<String>,
+    pub channel: Option<String>,
+    pub runtime_id: Option<String>,
+    pub runtime_artifact_digest: Option<String>,
+    pub external_id: Option<String>,
+    pub title: Option<String>,
+    pub model: Option<ModelPin>,
+    /// A requested pin, so a Store can refuse unsupported creates before a write.
+    pub model_pref: Option<ModelPin>,
+    pub idempotency_key: Option<String>,
+    pub sources: Option<Vec<String>>,
+    pub extensions: Option<Vec<String>>,
+    pub tools: Option<Vec<String>>,
+    pub client_extensions: Option<Value>,
+}
+
+#[derive(Clone, Debug)]
+pub enum SessionPatch {
+    Title(String),
+    Favorite(bool),
+    Archive(bool),
+    Project(Option<String>),
+    Group(Option<String>),
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SessionLookup {
+    pub channel: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub enum ForkOutcome {
+    Created(Box<SessionFacts>),
+    NoTurns,
+    UnknownTurn,
+    RuntimeUnavailable,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TranscriptQuery {
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
+    pub attachments: TranscriptAttachments,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub enum TranscriptAttachments {
+    #[default]
+    InlineSmall,
+    Descriptors,
+    Full,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct TranscriptPage {
+    pub total: i64,
+    pub offset: i64,
+    pub rows: Vec<TranscriptTurn>,
+}
+
+#[derive(Clone, Debug)]
+pub struct TranscriptTurn {
+    pub id: String,
+    pub fields: Value,
+    pub iterations: Vec<Value>,
+}
+
+/// A complete projection at one Activity revision.
+#[derive(Clone, Debug)]
+pub struct ActivityPage {
+    pub after: i64,
+    pub next_after: Option<i64>,
+    pub revision: i64,
+    pub projection: Value,
+}
+
+#[derive(Clone, Debug)]
+pub struct ActivityQuery {
+    pub after: i64,
+    pub limit: usize,
+    pub search: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ArtifactBytes {
+    pub media_type: String,
+    pub bytes: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SettingOwner {
+    Global,
+    Project(String),
+    Group(String),
+    Session(String),
+}
+
+pub type Settings = BTreeMap<String, Value>;
+pub type SettingChanges = BTreeMap<String, Option<Value>>;
+
+macro_rules! store_methods {
+    ($($method:ident($($key:ident: $arg:ty),*) -> $ret:ty;)*) => {
+        $(fn $method(&self, $($key: $arg),*) -> StoreFuture<'_, $ret> {
+            $(let _ = $key;)*
+            Box::pin(async { Err(StoreError::Unavailable) })
+        })*
+    };
+}
+
+/// The core calls this port on its local executor. Its futures need not be `Send`.
+pub trait Store {
+    /// Look up session and workspace facts without transcript statistics.
+    fn session_scope(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
+        self.session_get(id)
+    }
+
+    store_methods! {
+        automations() -> Vec<crate::automation::Automation>;
+        automation_get(id: String) -> Option<crate::automation::Automation>;
+        automation_put(row: crate::automation::Automation) -> ();
+        automation_delete(id: String) -> bool;
+        automation_runs(filter: crate::automation::RunFilter) -> Vec<crate::automation::Run>;
+        automation_run(id: String) -> Option<crate::automation::Run>;
+        automation_claim(run: crate::automation::Run) -> Option<crate::automation::Run>;
+        automation_update(run: crate::automation::Run, expected: String) -> bool;
+        automation_delivery_put(row: crate::automation::Delivery) -> bool;
+        automation_delivery_due(now: i64, limit: i64) -> Vec<crate::automation::Delivery>;
+        automation_delivery_update(row: crate::automation::Delivery) -> bool;
+        project_get(id: String) -> Option<Project>;
+        project_by_root(owner: Option<String>, root: String) -> Option<Project>;
+        project_list(owner: Option<String>, archive: Archive) -> Vec<Project>;
+        project_ensure(owner: Option<String>, root: String, name: String) -> Project;
+        project_create(input: NewProject) -> Project;
+        project_patch(id: String, patch: ProjectPatch) -> Option<Project>;
+        project_delete(id: String) -> ();
+        project_members(id: String) -> Vec<String>;
+        project_reorder(id: String, order: Vec<String>) -> usize;
+        group_get(id: String) -> Option<Group>;
+        group_list(project: Option<String>, archive: Archive) -> Vec<Group>;
+        group_create(project: String, name: String, color: Option<String>) -> Group;
+        group_patch(id: String, patch: GroupPatch) -> Option<Group>;
+        group_members(id: String) -> Vec<String>;
+        group_delete(id: String, delete_sessions: bool) -> GroupDeletion;
+        session_get(id: String) -> Option<SessionFacts>;
+        session_list(filter: SessionLookup) -> Vec<SessionFacts>;
+        session_search(channel: Option<String>, query: String, scope: Option<Vec<String>>) -> BTreeMap<String, Value>;
+        session_usage(id: String) -> Option<Value>;
+        session_turns(id: String) -> Vec<Value>;
+        session_turn(id: String, turn: String) -> Option<Value>;
+        turn_trace(id: String, turn: String, before: Option<usize>, revision: Option<String>) -> Value;
+        session_fork(id: String, through: Option<String>) -> ForkOutcome;
+        session_create(input: NewSession) -> SessionCreation;
+        session_pin_model(id: String, pin: ModelPin) -> ();
+        session_patch(id: String, patch: SessionPatch) -> Option<SessionFacts>;
+        session_change_root(id: String, root: String) -> Option<SessionFacts>;
+        session_delete(id: String) -> Vec<String>;
+        session_context(id: String) -> Option<Value>;
+        session_mark_read(reader: String, id: String, seen: i64) -> Option<i64>;
+        session_read_marks(reader: String) -> BTreeMap<String, i64>;
+        session_seed_read_marks(reader: String, marks: BTreeMap<String, i64>) -> Vec<String>;
+        transcript(id: String, query: TranscriptQuery) -> TranscriptPage;
+        session_artifacts(id: String) -> Vec<Value>;
+        activity_page(id: String, activity: String, query: ActivityQuery) -> Option<ActivityPage>;
+        session_child_ids(id: String) -> Vec<String>;
+        artifact_bytes(id: String, iteration: String, index: usize) -> Option<ArtifactBytes>;
+        artifact_meta(id: String, iteration: String, index: usize) -> Option<Value>;
+        turn_attachment_bytes(id: String, turn: String, attachment: String) -> Option<ArtifactBytes>;
+        turn_attachments(id: String, turn: String, attachment: Option<String>, descriptors: bool) -> Option<Vec<Value>>;
+        agent_task_number(id: String) -> i64;
+        agent_get(id: String) -> Option<Value>;
+        agent_list(leader: String) -> Vec<Value>;
+        agent_create(input: crate::agents::NewAgent) -> Value;
+        agent_extend(id: String, iterations: i64) -> Option<Value>;
+        agent_patch(id: String, patch: Value) -> Option<Value>;
+        agent_claim(id: String, at: i64) -> bool;
+        agent_resume(id: String, turns: i64, at: i64) -> Option<Value>;
+        agent_timeline(id: String, since: i64) -> Vec<Value>;
+        agent_answer(id: String, after: i64) -> Option<Value>;
+        agent_checkpoint(id: String) -> Option<Value>;
+        council_skip_wake(id: i64, session: String, required: bool) -> ();
+        council_deliver_reply(session: String, id: i64) -> ();
+        council_get(id: i64) -> Option<Value>;
+        council_page(group: String, thread: Option<i64>, roots: bool, after: i64, limit: i64) -> Vec<Value>;
+        council_replay(session: String, key: String) -> Option<crate::council::Replay>;
+        council_insert(input: crate::council::Publication, members: Vec<crate::council::Member>) -> crate::council::Replay;
+        settings_read(owner: SettingOwner) -> Settings;
+        settings_write(owner: SettingOwner, expected: Settings, changes: SettingChanges) -> Settings;
+    }
+
+    /// Read the original answer for a retry, before any create-only work.
+    fn session_create_replay(&self, _key: String) -> StoreFuture<'_, Option<SessionFacts>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn attachment_note_put(
+        &self,
+        _sid: String,
+        _id: String,
+        _title: Option<String>,
+        _note: Option<String>,
+    ) -> StoreFuture<'_, ()> {
+        Box::pin(async { Err(StoreError::Unavailable) })
+    }
+
+    /// Read or write a scoped View snapshot and the full retained log.
+    fn view_get(
+        &self,
+        _sid: Option<String>,
+        _id: String,
+    ) -> StoreFuture<'_, Option<crate::views::ViewRecord>> {
+        Box::pin(async { Ok(None) })
+    }
+    fn view_list(&self, _sid: Option<String>) -> StoreFuture<'_, Vec<crate::views::ViewRecord>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+    fn view_put(&self, _row: crate::views::ViewRecord) -> StoreFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    /// The host releases any store resources associated with these leases.
+    fn release_leases(&self, _ids: Vec<String>) -> LocalBoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
+}
+
+pub(crate) struct UnavailableStore;
+impl Store for UnavailableStore {}

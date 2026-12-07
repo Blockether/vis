@@ -1,0 +1,176 @@
+{
+  "require_token": true,
+  "headers": {
+    "accept": "application/json",
+    "content-type": "application/json",
+    "authorization": "Bearer ${token}",
+    "x-vis-gateway-secret": "${token}",
+    "x-vis-protocol": "23",
+    "x-vis-min-gateway-protocol": "22",
+    "x-vis-client": "vis-sdk"
+  },
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/clients",
+        "body": {
+          "name": "golden-view-owner"
+        }
+      },
+      "capture": {
+        "lease": "/body/json/client_id"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/clients",
+        "body": {
+          "name": "golden-view-other"
+        }
+      },
+      "capture": {
+        "other": "/body/json/client_id"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/apps",
+        "body": {
+          "title": "Send",
+          "nodes": [
+            {
+              "id": "note",
+              "type": "plaintext",
+              "name": "note",
+              "label": "Note",
+              "is_required": false
+            },
+            {
+              "id": "send",
+              "type": "button",
+              "label": "Send",
+              "action": "submit",
+              "is_disabled": false
+            },
+            {
+              "id": "general",
+              "type": "thread",
+              "messages": []
+            }
+          ]
+        },
+        "headers": {
+          "x-vis-client-id": "${lease}"
+        }
+      },
+      "capture": {
+        "app": "/body/json/view_id"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/apps",
+        "query": "summary=true",
+        "headers": {
+          "x-vis-client-id": "${lease}"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/apps/${app}/actions",
+        "body": {
+          "action": "submit",
+          "node_id": "send",
+          "values": {
+            "note": "Ready"
+          },
+          "idempotency_key": "golden-send-1"
+        },
+        "headers": {
+          "x-vis-client-id": "${lease}"
+        }
+      },
+      "capture": {
+        "submission": "/body/json/submission/id"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/apps/${app}/actions",
+        "body": {
+          "action": "submit",
+          "node_id": "send",
+          "values": {
+            "note": "Ready"
+          },
+          "idempotency_key": "golden-send-1"
+        },
+        "headers": {
+          "x-vis-client-id": "${lease}"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/apps/${app}/submission",
+        "body": {
+          "submission_id": "${submission}",
+          "status": "delivered"
+        },
+        "headers": {
+          "x-vis-client-id": "${lease}"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/apps/${app}/reply",
+        "body": {
+          "node_id": "general",
+          "submission_id": "${submission}",
+          "body": "Received"
+        },
+        "headers": {
+          "x-vis-client-id": "${lease}"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/apps/${app}/archive",
+        "headers": {
+          "x-vis-client-id": "${lease}"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/apps",
+        "headers": {
+          "x-vis-client-id": "${lease}"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/apps",
+        "query": "archived=true",
+        "headers": {
+          "x-vis-client-id": "${lease}"
+        }
+      }
+    }
+  ]
+}

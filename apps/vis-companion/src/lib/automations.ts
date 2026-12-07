@@ -1,4 +1,4 @@
-import schema from '../../../../packages/vis-contract/resources/vis-contract/schema/automations.json';
+import schema from '../../../../contract/schema/automations.json';
 import { timeLabel } from './fleet';
 import { homeifyPath } from './path';
 

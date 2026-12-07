@@ -37,7 +37,7 @@ finally:
 ```
 
 The engine checks each object against the `component` schema in
-`packages/vis-contract/resources/vis-contract/schema/view.json` and refuses unknown keys. Clients
+`contract/schema/view.json` and refuses unknown keys. Clients
 draw the same text, values, and state in their own style. See how to [handle input events](live-views.md#collect-input-in-a-view).
 
 Text and status fields accept [inline Markdown](live-views.md#layout-and-text). A `tone` is one of
@@ -70,7 +70,7 @@ name. [App icons](live-views.md#apps) use a different list.
 lines. Each mark must name a line in the code.
 
 ```python
-ui.code("source", text, language="clojure", start_line=80, marks=[82])
+ui.code("source", text, language="python", start_line=80, marks=[82])
 ```
 
 ### Divider

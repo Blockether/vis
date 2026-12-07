@@ -1,0 +1,138 @@
+{
+  "format": 1,
+  "engine": {
+    "build": "5cfd5c3e384a",
+    "commit": "5cfd5c3e384a48f8ecee9da551a8ceb111bc3116",
+    "min_client": 23,
+    "min_gateway": 22,
+    "protocol": 23,
+    "version": "dev"
+  },
+  "require_token": true,
+  "model_assets": "decisions",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/systemone",
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer ${token}",
+          "content-type": "application/json",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "${client_pid}",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "${token}",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "body": {
+          "model": "laya-typed-decisions",
+          "precision": "int8",
+          "questions": {
+            "weather": {
+              "criteria": [
+                "sunny",
+                "rainy"
+              ],
+              "instructions": "Describe the weather.",
+              "type": "choice"
+            }
+          },
+          "state": "A clear blue sky."
+        }
+      },
+      "expect": {
+        "/status": 200
+      },
+      "sent": {
+        "body": {
+          "model": "laya-typed-decisions",
+          "precision": "int8",
+          "questions": {
+            "weather": {
+              "criteria": [
+                "sunny",
+                "rainy"
+              ],
+              "instructions": "Describe the weather.",
+              "type": "choice"
+            }
+          },
+          "state": "A clear blue sky."
+        },
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer <token>",
+          "content-type": "application/json",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "<pid-1>",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-gateway-secret": "<token>",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "POST",
+        "path": "/v1/systemone"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "answers": {
+              "weather": {
+                "action": {
+                  "act_probability": 1.0
+                },
+                "choice": "sunny",
+                "confidence": 0.5035,
+                "probabilities": {
+                  "rainy": 0.1089,
+                  "sunny": 0.8911
+                },
+                "type": "choice"
+              }
+            },
+            "model": "laya-rl-agent",
+            "routing": {
+              "model": "laya-typed-decisions",
+              "model_ref": "laya-typed-decisions",
+              "precision": "int8",
+              "revision": "dd079950600224fb459af2a0cb1d74e1e57ee9cf"
+            },
+            "usage": {
+              "input_tokens": 21,
+              "output_tokens": 0
+            }
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 200
+      }
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 
-const schema = new URL('../../../packages/vis-contract/resources/vis-contract/schema/view.json', import.meta.url);
+const schema = new URL('../../../contract/schema/view.json', import.meta.url);
 const output = new URL('../src/lib/live-vocabulary.generated.ts', import.meta.url);
 const { $defs: defs } = JSON.parse(readFileSync(schema, 'utf8'));
 const enums = Object.fromEntries([

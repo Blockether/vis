@@ -1,0 +1,319 @@
+//! Native delivery over the provider HTTP port. No credential is logged.
+use serde_json::{Value, json};
+use std::{
+    cell::RefCell,
+    path::PathBuf,
+    rc::{Rc, Weak},
+    time::Duration,
+};
+use vis_core::{
+    Gateway,
+    devices::{Alert, Device, PushSender, Verdict, usable_relay},
+    services::ApiFuture,
+};
+use vis_providers::ports::{Headers, HttpPort, HttpRequest, Method};
+use vis_providers_native::NativeHttp;
+
+mod alerts;
+pub(crate) mod apns;
+pub(crate) use alerts::on_event;
+pub(crate) mod fcm;
+mod mobile;
+pub(crate) mod web;
+
+pub const DEFAULT_RELAY: &str = "https://vis.relay.blockether.com";
+
+pub struct NativePush {
+    http: Rc<dyn HttpPort>,
+    relay: Option<String>,
+    state: Option<PathBuf>,
+    direct: Option<NativeHttp>,
+    fcm: mobile::Token,
+    apns: mobile::Token,
+}
+
+impl std::fmt::Debug for NativePush {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("NativePush { .. }")
+    }
+}
+
+impl NativePush {
+    pub fn new(http: Rc<dyn HttpPort>, relay: Option<String>) -> Self {
+        Self {
+            http,
+            relay: relay.and_then(|s| usable_relay(&s).map(str::to_owned)),
+            state: None,
+            direct: None,
+            fcm: mobile::Token::default(),
+            apns: mobile::Token::default(),
+        }
+    }
+
+    pub(crate) fn with_state(http: NativeHttp, state: PathBuf) -> Self {
+        Self {
+            http: Rc::new(http.clone()),
+            relay: None,
+            state: Some(state),
+            direct: Some(http),
+            fcm: mobile::Token::default(),
+            apns: mobile::Token::default(),
+        }
+    }
+
+    async fn relay(&self, url: &str, grant: &str, alert: &Alert) -> Verdict {
+        let mut payload =
+            json!({"title":alert.title,"body":alert.body,"data":alert.data,"is_mutable":true});
+        if let Some(thread) = alert.thread_id() {
+            payload["thread_id"] = json!(thread);
+        }
+        if let Some(collapse) = alert.collapse_id() {
+            payload["collapse_id"] = json!(collapse);
+        }
+        let headers = Headers::from([
+            ("authorization".into(), format!("Bearer {grant}")),
+            ("content-type".into(), "application/json".into()),
+        ]);
+        let request = HttpRequest {
+            method: Method::Post,
+            url: format!("{url}/v1/push"),
+            headers,
+            body: payload.to_string().into_bytes(),
+        };
+        let first = self.post(request.clone(), grant).await;
+        if matches!(first.status, 0 | 502 | 503 | 504) {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            return self.post(request, grant).await;
+        }
+        first
+    }
+
+    async fn post(&self, req: HttpRequest, grant: &str) -> Verdict {
+        let Some((status, v)) = mobile::request(&*self.http, req).await else {
+            return failed("transport-error");
+        };
+        // A relay response is not trusted to echo a grant or arbitrary text.
+        let reason = v["reason"]
+            .as_str()
+            .or_else(|| v["error"]["code"].as_str())
+            .unwrap_or_default();
+        let reason = if reason.len() <= 96
+            && !reason.contains(grant)
+            && reason
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+        {
+            reason
+        } else {
+            "relay-error"
+        };
+        Verdict {
+            status,
+            reason: reason.into(),
+            evict: matches!(status, 404 | 410),
+            environment: None,
+        }
+    }
+}
+
+fn failed(reason: &str) -> Verdict {
+    Verdict {
+        reason: reason.into(),
+        ..Verdict::default()
+    }
+}
+
+impl PushSender for NativePush {
+    fn send(&self, device: Device, alert: Alert) -> ApiFuture<'_, Verdict> {
+        Box::pin(async move {
+            let configured;
+            let mut relay = device
+                .relay_url
+                .as_deref()
+                .and_then(usable_relay)
+                .or(self.relay.as_deref());
+            if device.grant.is_some()
+                && relay.is_none()
+                && let Some(state) = &self.state
+            {
+                configured = crate::store::devices::relay_settings(state).0;
+                relay = usable_relay(&configured);
+            }
+            if let (Some(grant), Some(url)) = (device.grant.as_deref(), relay) {
+                return Ok(self.relay(url, grant, &alert).await);
+            }
+            if device.platform == "web"
+                && let (Some(http), Some(state)) = (&self.direct, &self.state)
+            {
+                return Ok(web::send(
+                    http,
+                    state,
+                    device.token.as_deref().unwrap_or_default(),
+                    &alert,
+                )
+                .await);
+            }
+            if device.platform == "android"
+                && let (Some(state), Some(token)) = (&self.state, device.token.as_deref())
+            {
+                return Ok(fcm::send(&*self.http, state, &self.fcm, token, &alert).await);
+            }
+            if matches!(device.platform.as_str(), Some("ios" | "ipados"))
+                && device.token.is_some()
+                && let (Some(http), Some(state)) = (&self.direct, &self.state)
+            {
+                return Ok(apns::send(http, state, &self.apns, &device, &alert).await);
+            }
+            Ok(device.unavailable())
+        })
+    }
+}
+
+/// The host can share this HTTP port with the native push sender and the model client.
+pub struct NativeCallbacks {
+    http: Rc<dyn HttpPort>,
+    gateway: RefCell<Weak<Gateway>>,
+}
+
+impl NativeCallbacks {
+    pub fn new(http: Rc<dyn HttpPort>) -> Self {
+        Self {
+            http,
+            gateway: RefCell::default(),
+        }
+    }
+
+    pub(crate) fn attach(&self, gateway: &Rc<Gateway>) {
+        self.gateway.replace(Rc::downgrade(gateway));
+    }
+}
+
+impl std::fmt::Debug for NativeCallbacks {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("NativeCallbacks { .. }")
+    }
+}
+
+impl vis_core::automation::AutomationIo for NativeCallbacks {
+    fn signal(&self, topic: &str, payload: Value) {
+        if let Some(gateway) = self.gateway.borrow().upgrade() {
+            gateway.publish_automation_signal(topic, payload);
+        }
+    }
+
+    fn callback(
+        &self,
+        url: String,
+        id: String,
+        timestamp: String,
+        signature: Option<String>,
+        payload: String,
+    ) -> ApiFuture<'_, Option<u16>> {
+        Box::pin(async move {
+            let mut headers = Headers::from([
+                ("content-type".into(), "application/json".into()),
+                ("user-agent".into(), "Vis-Automations".into()),
+                ("webhook-id".into(), id),
+                ("webhook-timestamp".into(), timestamp),
+            ]);
+            if let Some(s) = signature {
+                headers.insert("webhook-signature".into(), s);
+            }
+            let request = HttpRequest {
+                method: Method::Post,
+                url,
+                headers,
+                body: payload.into_bytes(),
+            };
+            Ok(
+                tokio::time::timeout(Duration::from_secs(10), self.http.send(request))
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .map(|response| response.status),
+            )
+        })
+    }
+}
+
+#[cfg(all(test, feature = "golden-test"))]
+mod tests {
+    use super::*;
+    use http_body_util::{BodyExt, Full};
+    use hyper::{
+        body::{Bytes, Incoming},
+        server::conn::http1,
+        service::service_fn,
+    };
+    use hyper_util::rt::TokioIo;
+    use std::{
+        convert::Infallible,
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+    };
+
+    #[tokio::test]
+    async fn relay_retries_transient_status_and_never_echoes_the_grant() {
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", server.local_addr().unwrap());
+        let count = Arc::new(AtomicUsize::new(0));
+        let seen = count.clone();
+        let worker = tokio::spawn(async move {
+            while let Ok((socket, _)) = server.accept().await {
+                let seen = seen.clone();
+                let handler = service_fn(move |request: hyper::Request<Incoming>| {
+                    let n = seen.fetch_add(1, Ordering::SeqCst);
+                    async move {
+                        assert_eq!(request.uri().path(), "/v1/push");
+                        assert_eq!(request.headers()["authorization"], "Bearer fixture-secret");
+                        assert_eq!(request.headers()["content-type"], "application/json");
+                        let bytes = request.into_body().collect().await.unwrap().to_bytes();
+                        let body: Value = serde_json::from_slice(&bytes).unwrap();
+                        assert_eq!(
+                            body,
+                            json!({"title":"Vis","body":"test","data":{"type":"test"},"is_mutable":true})
+                        );
+                        Ok::<_, Infallible>(
+                            hyper::Response::builder()
+                                .status(if n == 0 { 503 } else { 410 })
+                                .body(Full::new(Bytes::from_static(
+                                    br#"{"reason":"fixture-secret"}"#,
+                                )))
+                                .unwrap(),
+                        )
+                    }
+                });
+                // The native client can reconnect for its retry.
+                let _ = http1::Builder::new()
+                    .keep_alive(false)
+                    .serve_connection(TokioIo::new(socket), handler)
+                    .await;
+            }
+        });
+        let sender = NativePush::new(
+            Rc::new(vis_providers_native::NativeHttp::default()),
+            Some(url),
+        );
+        let verdict = sender
+            .send(
+                Device {
+                    grant: Some("fixture-secret".into()),
+                    ..Default::default()
+                },
+                Alert {
+                    title: "Vis".into(),
+                    body: "test".into(),
+                    data: json!({"type":"test"}),
+                },
+            )
+            .await
+            .unwrap();
+        worker.abort();
+        assert_eq!(count.load(Ordering::SeqCst), 2);
+        assert_eq!(verdict.status, 410);
+        assert!(verdict.evict);
+        assert_eq!(verdict.reason, "relay-error");
+    }
+}

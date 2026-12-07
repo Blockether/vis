@@ -1,0 +1,270 @@
+//! Read only the new turns after a verified model history prefix.
+
+use crate::iterations::replay_iterations_on;
+use crate::sql::TURN_JOIN;
+use crate::turns::{HISTORY_FIELDS, read_history, turn_history_on};
+use crate::{ReplayIteration, Result, SqliteStore, TurnHistory, TurnStatus, one, rows};
+use rusqlite::{Connection, params};
+use std::{
+    collections::BTreeMap,
+    sync::atomic::{AtomicI64, Ordering},
+};
+
+static NEXT_TIP: AtomicI64 = AtomicI64::new(1);
+
+#[derive(Debug)]
+pub struct HistoryCursor {
+    ticket: i64,
+    state: String,
+    before: i64,
+    ordinal: usize,
+    version: i64,
+}
+
+#[derive(Debug)]
+pub struct HistorySlice {
+    pub rows: Vec<TurnHistory>,
+    pub iterations: BTreeMap<String, Vec<ReplayIteration>>,
+    pub cursor: Option<HistoryCursor>,
+    pub appended: bool,
+}
+
+fn slice(
+    db: &Connection,
+    mut rows: Vec<TurnHistory>,
+    cursor: Option<HistoryCursor>,
+    appended: bool,
+) -> Result<HistorySlice> {
+    rows.retain(|row| {
+        row.status == TurnStatus::Done
+            && row
+                .user_request
+                .as_ref()
+                .is_some_and(|request| !request.trim().is_empty() && !request.starts_with('/'))
+    });
+    let ids = rows
+        .iter()
+        .filter(|row| row.iteration_count > 0)
+        .map(|row| row.session_turn_id.clone())
+        .collect::<Vec<_>>();
+    let iterations = replay_iterations_on(db, &ids)?;
+    Ok(HistorySlice {
+        rows,
+        iterations,
+        cursor,
+        appended,
+    })
+}
+
+const CURRENT_ROOT: &str = "SELECT q.session_state_id,q.position FROM session_turn_soul q
+    JOIN session_state x ON x.id=q.session_state_id
+    WHERE q.id=?2 AND x.parent_state_id IS NULL
+      AND x.id=(SELECT id FROM session_state WHERE session_soul_id=?1 ORDER BY version DESC LIMIT 1)
+      AND EXISTS(SELECT 1 FROM session_turn_state WHERE session_turn_soul_id=q.id)";
+
+fn install_guards(db: &Connection) -> Result<()> {
+    if one(
+        db,
+        "SELECT 1 FROM temp.sqlite_schema WHERE name='vis_history_tip'",
+        [],
+        |r| r.get::<_, i64>(0),
+    )?
+    .is_some()
+    {
+        return Ok(());
+    }
+    db.execute_batch(
+        "CREATE TEMP TABLE vis_history_tip (
+        ticket INTEGER PRIMARY KEY, state TEXT NOT NULL UNIQUE, before INTEGER NOT NULL
+    );",
+    )?;
+    for (table, columns) in [
+        (
+            "session_turn_soul",
+            "id,session_state_id,position,created_at,user_request",
+        ),
+        (
+            "session_turn_state",
+            "id,session_turn_soul_id,version,status,content_json",
+        ),
+        (
+            "session_turn_iteration",
+            "id,session_turn_state_id,position,code,tool_calls,llm_assistant_raw,llm_assistant_prose",
+        ),
+    ] {
+        for (event, name, changed) in [
+            ("INSERT".to_owned(), "ai", &["NEW"][..]),
+            ("DELETE".to_owned(), "ad", &["OLD"][..]),
+            (format!("UPDATE OF {columns}"), "au", &["OLD", "NEW"][..]),
+        ] {
+            let mut sql = format!(
+                "CREATE TEMP TRIGGER vis_history_{table}_{name} AFTER {event} ON main.{table} BEGIN "
+            );
+            for row in changed {
+                let predicate = match table {
+                    "session_turn_soul" => format!("state={row}.session_state_id AND before>{row}.position"),
+                    "session_turn_state" => format!("EXISTS(SELECT 1 FROM session_turn_soul q
+                        WHERE q.id={row}.session_turn_soul_id AND state=q.session_state_id AND before>q.position)"),
+                    _ => format!("EXISTS(SELECT 1 FROM session_turn_state s
+                        JOIN session_turn_soul q ON q.id=s.session_turn_soul_id
+                        WHERE s.id={row}.session_turn_state_id AND state=q.session_state_id AND before>q.position)"),
+                };
+                sql.push_str(&format!("DELETE FROM vis_history_tip WHERE {predicate}; "));
+            }
+            sql.push_str("END;");
+            db.execute_batch(&sql)?;
+        }
+    }
+    Ok(())
+}
+
+impl SqliteStore {
+    /// A tip is reusable only for the same root branch and SQLite snapshot.
+    /// Local writes invalidate a touched prefix through TEMP triggers. A write
+    /// through another connection changes the writer's main data version.
+    pub fn model_history_slice(
+        &self,
+        sid: &str,
+        current: &str,
+        old: Option<&HistoryCursor>,
+    ) -> Result<HistorySlice> {
+        self.writer_snapshot(|db| {
+            let Some((state, before)) = one(db, CURRENT_ROOT, params![sid, current], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+            })? else {
+                let rows = turn_history_on(db, sid)?.into_iter().take_while(|r| r.session_turn_id != current).collect();
+                return slice(db, rows, None, false);
+            };
+            let version = db.pragma_query_value(None, "data_version", |r| r.get(0))?;
+            install_guards(db)?;
+            let warm = match old {
+                Some(tip) if tip.state == state && tip.before <= before && tip.version == version => {
+                    one(db, "SELECT ticket FROM vis_history_tip WHERE ticket=?1", [tip.ticket], |r| r.get::<_, i64>(0))?.map(|_| tip)
+                }
+                _ => None,
+            };
+            let (first, ordinal) = warm.map_or((i64::MIN, 0), |tip| (tip.before, tip.ordinal));
+            let mut suffix = rows(db, &format!("SELECT {HISTORY_FIELDS} FROM session_turn_soul q {TURN_JOIN}
+                WHERE q.session_state_id=?1 AND q.position>=?2 AND q.position<?3 ORDER BY q.position"),
+                params![state, first, before], read_history)?;
+            for (i, row) in suffix.iter_mut().enumerate() {
+                row.turn_pos = ordinal.saturating_add(i);
+            }
+            let ticket = NEXT_TIP.fetch_add(1, Ordering::Relaxed);
+            db.execute("INSERT INTO vis_history_tip VALUES(?1,?2,?3)
+                ON CONFLICT(state) DO UPDATE SET ticket=excluded.ticket,before=excluded.before", params![ticket, state, before])?;
+            db.execute("DELETE FROM vis_history_tip WHERE ticket IN (
+                SELECT ticket FROM vis_history_tip ORDER BY ticket DESC LIMIT -1 OFFSET 8)", [])?;
+            let cursor = HistoryCursor { ticket, state, before, ordinal: ordinal.saturating_add(suffix.len()), version };
+            slice(db, suffix, Some(cursor), warm.is_some())
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{NewTurn, turns::create_on};
+
+    fn seed(store: &SqliteStore) {
+        store
+            .write(|db| {
+                db.execute_batch(
+                    "INSERT INTO session_soul(id,created_at) VALUES('session',0);
+                INSERT INTO workspace(id,repo_id,root,created_at) VALUES('work','repo','/',0);
+                INSERT INTO session_state(id,session_soul_id,workspace_id,version,created_at)
+                VALUES('branch','session','work',0,0);",
+                )?;
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    fn append(store: &SqliteStore, ids: std::ops::RangeInclusive<i64>) {
+        store
+            .write(|db| {
+                for i in ids.clone() {
+                    create_on(
+                        db,
+                        &NewTurn {
+                            id: Some(format!("turn-{i}")),
+                            session_id: "session".into(),
+                            user_request: Some(format!("Question {i}")),
+                            status: Some(TurnStatus::Done),
+                            ..Default::default()
+                        },
+                        i,
+                    )?;
+                }
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn replays_only_the_new_suffix_after_two_thousand_turns() {
+        let store = SqliteStore::memory().unwrap();
+        seed(&store);
+        append(&store, 1..=20);
+        let warm = store
+            .model_history_slice("session", "turn-20", None)
+            .unwrap();
+        assert_eq!(warm.rows.len(), 19);
+        append(&store, 21..=21);
+        let early = store
+            .model_history_slice("session", "turn-21", warm.cursor.as_ref())
+            .unwrap();
+        assert!(early.appended);
+        assert_eq!(early.rows.len(), 1);
+        let mut tip = early.cursor;
+        for n in 22..=2001 {
+            append(&store, n..=n);
+            let next = store
+                .model_history_slice("session", &format!("turn-{n}"), tip.as_ref())
+                .unwrap();
+            assert!(next.appended);
+            assert_eq!(next.rows.len(), 1);
+            assert_eq!(next.rows[0].turn_pos, (n - 2) as usize);
+            tip = next.cursor;
+        }
+        store
+            .turn_retry("turn-10", Some(TurnStatus::Error), None, None)
+            .unwrap();
+        let rebuilt = store
+            .model_history_slice("session", "turn-2001", tip.as_ref())
+            .unwrap();
+        assert!(!rebuilt.appended);
+        assert_eq!(rebuilt.rows.len(), 1999);
+        assert!(
+            rebuilt
+                .rows
+                .iter()
+                .all(|row| row.session_turn_id != "turn-10")
+        );
+    }
+
+    #[test]
+    fn discards_a_prefix_after_another_connection_writes() {
+        let path = std::env::temp_dir().join(format!(
+            "vis-history-{}-{}",
+            std::process::id(),
+            NEXT_TIP.fetch_add(1, Ordering::Relaxed)
+        ));
+        let store = SqliteStore::open(&path).unwrap();
+        seed(&store);
+        append(&store, 1..=2);
+        let first = store
+            .model_history_slice("session", "turn-2", None)
+            .unwrap();
+        let outside = Connection::open(path.join("store.db")).unwrap();
+        outside.execute("UPDATE session_turn_state SET status='interrupted' WHERE session_turn_soul_id='turn-1'", []).unwrap();
+        let second = store
+            .model_history_slice("session", "turn-2", first.cursor.as_ref())
+            .unwrap();
+        assert!(!second.appended);
+        assert!(second.rows.is_empty());
+        drop(outside);
+        drop(store);
+        std::fs::remove_dir_all(path).unwrap();
+    }
+}

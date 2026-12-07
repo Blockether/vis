@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import activityFixture from '../../../../packages/vis-contract/resources/vis-contract/fixtures/activity.json';
+import activityFixture from '../../../../contract/fixtures/activity.json';
 import { activityProjectionFromWire } from './activity';
 import {
   APP_MIN_GATEWAY_PROTOCOL,

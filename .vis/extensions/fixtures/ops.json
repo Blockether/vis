@@ -101,7 +101,7 @@
               "tone": "ok",
               "parent": "lint",
               "cells": [
-                "clj-kondo",
+                "clippy",
                 "success",
                 "44s"
               ]
@@ -194,7 +194,7 @@
             },
             {
               "id": "95742028781:3",
-              "label": "ubuntu-latest · Run ./.github/actions/setup-graalvm-25",
+              "label": "ubuntu-latest · Run ./.github/actions/setup-rust",
               "tone": "ok"
             }
           ],

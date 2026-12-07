@@ -1,0 +1,80 @@
+#!/bin/sh
+# Test the production browser at a private origin and profile.
+set -eu
+cd "$(dirname "$0")/.."
+if [ -z "${VIS_BROWSER:-}" ] && [ -z "${VIS_CHROMIUM:-}" ]; then
+    for browser in chromium chromium-browser google-chrome google-chrome-stable \
+        '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' \
+        '/Applications/Chromium.app/Contents/MacOS/Chromium'; do
+        if VIS_CHROMIUM=$(command -v "$browser"); then break; fi
+    done
+    if [ -z "${VIS_CHROMIUM:-}" ]; then
+        echo "Chromium tests skipped: no Chromium was found."
+        exit 0
+    fi
+fi
+export VIS_CHROMIUM
+# Use the same offline native stage as the native golden replay.
+if [ -z "${VIS_BROWSER_RUNTIME_PACKAGES:-}" ] || [ -z "${VIS_BROWSER_NATIVE_RESOURCES:-}" ]; then
+    stage_paths=$(bin/golden stage --paths)
+    if [ -n "$stage_paths" ]; then
+        VIS_BROWSER_RUNTIME_PACKAGES=$(printf '%s\n' "$stage_paths" | sed -n '1p')
+        VIS_BROWSER_NATIVE_RESOURCES=$(printf '%s\n' "$stage_paths" | sed -n '2p')
+    fi
+fi
+export VIS_BROWSER_RUNTIME_PACKAGES VIS_BROWSER_NATIVE_RESOURCES
+# Prompt inspection uses the pinned native vocabulary when it is staged.
+if [ -z "${VIS_BROWSER_TOKENIZER_FILE:-}" ] && [ -n "${VIS_BROWSER_NATIVE_RESOURCES:-}" ]; then
+    vocabulary="$VIS_BROWSER_NATIVE_RESOURCES/tokenizer/o200k_base.tiktoken"
+    if [ -f "$vocabulary" ]; then
+        export VIS_BROWSER_TOKENIZER_FILE="$vocabulary"
+    fi
+fi
+bin/web-package --provider-test
+node web/browser-recovery.mjs
+node web/browser-session-delete.mjs
+node web/browser-update.mjs
+node web/browser-soak.mjs
+node web/browser-durable.mjs
+node web/browser-provider.mjs
+node web/browser-turns.mjs
+node web/browser-runtime-package.mjs
+if [ -n "${VIS_BROWSER_SESSION_PACKAGE:-}" ]; then
+    node web/browser-session-package.mjs
+fi
+node web/browser-hosted.mjs
+node web/browser-wake.mjs
+VIS_RELEASE_STD=stable VIS_BUILD_JOBS="${VIS_BUILD_JOBS:-2}" bin/build -p vis-golden --example browser_replay
+node web/browser-golden.mjs auth
+have_native=false
+if [ -n "${VIS_BROWSER_RUNTIME_PACKAGES:-}" ] && [ -n "${VIS_BROWSER_NATIVE_RESOURCES:-}" ] &&
+    [ -x "${VIS_BROWSER_SNAPSHOT_NATIVE:-target/release/vis-micro}" ]; then
+    have_native=true
+    if [ -n "${VIS_BROWSER_SNAPSHOT_NATIVE:-}" ]; then
+        node web/browser-snapshot.mjs "$VIS_BROWSER_SNAPSHOT_NATIVE"
+    fi
+    node web/e2e-hosted.mjs
+elif [ "${VIS_BROWSER_REQUIRE_NATIVE:-0}" = 1 ]; then
+    echo 'Browser native stage is required: run bin/golden stage first.' >&2
+    exit 1
+else
+    echo 'Browser native replay and hosted end-to-end skipped: run bin/golden stage first.'
+fi
+have_manual=false
+if [ -f "${VIS_WEB_MANUAL_DIR:-target/manual/$(bin/manual-id)}/SOURCE" ]; then
+    have_manual=true
+elif [ "${VIS_GOLDEN_REQUIRE_DOCS:-0}" = 1 ]; then
+    echo 'Browser manual replay needs the staged manual in target/manual.' >&2
+    exit 1
+else
+    echo 'Browser manual replay skipped: no staged manual in target/manual.'
+fi
+set --
+while read -r name mode; do
+    case "$mode" in
+        native) "$have_native" || continue ;;
+        manual) "$have_manual" || continue ;;
+    esac
+    set -- "$@" "$name"
+done < web/REQUIRED
+node web/browser-golden.mjs --durable --stage-provider "$@"

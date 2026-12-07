@@ -44,7 +44,7 @@ SHERPA_VERSION="1.13.5" # only for generating; never shipped
 PYTHON_VERSION="3.12"
 SAMPLE_RATE=22050 # what every Piper voice in the manifest is trained at
 PACK_NAME="voice-samples"
-UPSTREAM="https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models"
+SOURCE_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models"
 
 # The sentence is plain on purpose: no proper nouns, no unusual words, one
 # comma-length pause, so what carries is the voice and not the reading.
@@ -106,7 +106,7 @@ mkdir -p "$pack_dir"
 
 echo "==> work  ${work_dir}"
 echo "==> out   ${out_dir}"
-echo "==> voice models: public domain, via ${UPSTREAM}"
+echo "==> voice models: public domain, via ${SOURCE_URL}"
 
 echo "==> creating the environment (python ${PYTHON_VERSION})"
 uv venv --quiet --python "$PYTHON_VERSION" "${work_dir}/venv"
@@ -123,7 +123,7 @@ while IFS='|' read -r id bundle model sha; do
   archive="${work_dir}/${bundle}.tar.bz2"
   if [[ ! -f "$archive" ]]; then
     echo "==> fetching ${bundle}"
-    curl -fsSL "${UPSTREAM}/${bundle}.tar.bz2" -o "$archive"
+    curl -fsSL "${SOURCE_URL}/${bundle}.tar.bz2" -o "$archive"
   fi
   actual="$(digest_of "$archive")"
   if [[ "$actual" != "$sha" ]]; then

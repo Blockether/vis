@@ -30,20 +30,20 @@ function review(): LiveView {
         old_revision: '4537230',
         new_revision: '9f1c2ab',
         patch: [
-          'diff --git a/src/app/view/core.clj b/src/app/view/core.clj',
-          '--- a/src/app/view/core.clj',
-          '+++ b/src/app/view/core.clj',
-          '@@ -10,4 +10,5 @@ (ns app.view.core)',
-          ' (defn open-live! [session-id view] (record-view session-id (normalize-live-view view)))',
-          '-(defn close-live! [id] (sink/close! id))',
-          '+(defn close-live! [id reason] (sink/close! id {:reason reason :at (System/currentTimeMillis)}))',
-          '+(defn archive-live! [id] (sink/archive! id))',
-          ' (defn live-events [id] (:items @(events id)))',
+          'diff --git a/src/app/view/core.rs b/src/app/view/core.rs',
+          '--- a/src/app/view/core.rs',
+          '+++ b/src/app/view/core.rs',
+          '@@ -10,4 +10,5 @@ mod live',
+          ' fn open_live(session_id: &str, view: View) { record_view(session_id, normalize_live_view(view)) }',
+          '-fn close_live(id: Id) { sink::close(id) }',
+          '+fn close_live(id: Id, reason: Reason) { sink::close(id, Close { reason, at: SystemTime::now() }) }',
+          '+fn archive_live(id: Id) { sink::archive(id) }',
+          ' fn live_events(id: Id) -> Vec<Event> { events(id).items() }',
         ].join('\n'),
         threads: [
           {
             id: 't1',
-            anchor: { path: 'src/app/view/core.clj', side: 'new', line: 11 },
+            anchor: { path: 'src/app/view/core.rs', side: 'new', line: 11 },
             messages: [
               {
                 id: 'm1',
@@ -121,7 +121,7 @@ export const Default: Story = {
     await userEvent.type(canvas.getByRole('textbox', { name: /^Comment on/ }), 'Why remove it?');
     await userEvent.click(canvas.getByRole('button', { name: 'Comment' }));
     await expect(args.app?.draft).toHaveBeenCalledWith('review', {
-      anchor: { path: 'src/app/view/core.clj', side: 'old', line: 11 },
+      anchor: { path: 'src/app/view/core.rs', side: 'old', line: 11 },
       body: 'Why remove it?',
     });
     await expect(canvas.queryByRole('textbox')).not.toBeInTheDocument();

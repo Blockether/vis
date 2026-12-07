@@ -1,0 +1,106 @@
+{
+  "headers": {
+    "x-vis-min-gateway-protocol": "22",
+    "x-vis-protocol": "23"
+  },
+  "steps": [
+    {
+      "kind": "setup",
+      "status": 200,
+      "authenticate": true,
+      "request": {
+        "method": "POST",
+        "path": "/v1/clients",
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "body": {
+          "name": "alpha"
+        }
+      },
+      "bind": {
+        "${alpha}": "/body/json/client_id"
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 200,
+      "authenticate": true,
+      "request": {
+        "method": "POST",
+        "path": "/v1/clients",
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "body": {
+          "name": "beta"
+        }
+      },
+      "bind": {
+        "${beta}": "/body/json/client_id"
+      }
+    },
+    {
+      "kind": "exchange",
+      "route": "GET /v1/apps",
+      "index": 1,
+      "client": "${alpha}"
+    },
+    {
+      "kind": "setup",
+      "request": {
+        "method": "POST",
+        "path": "/v1/apps",
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "${alpha}"
+        },
+        "body": {
+          "title": "Watch",
+          "nodes": [
+            {
+              "id": "status",
+              "type": "status",
+              "text": "Ready"
+            }
+          ]
+        }
+      },
+      "status": 201,
+      "bind": {
+        "c3b0536f-8209-419c-aec9-0f3fe750de2c": "/body/json/view_id"
+      }
+    },
+    {
+      "kind": "exchange",
+      "route": "POST /v1/apps/:view-id/watch",
+      "index": 1,
+      "client": "${alpha}",
+      "bind": {
+        "e2ffd3fa-eb68-4517-9931-eb1699faf18b": "/body/json/watch_id"
+      }
+    },
+    {
+      "kind": "exchange",
+      "route": "GET /v1/apps/:view-id/watch/:watch-id",
+      "index": 1,
+      "client": "${alpha}"
+    },
+    {
+      "kind": "exchange",
+      "route": "DELETE /v1/apps/:view-id/watch/:watch-id",
+      "index": 2,
+      "client": "${beta}"
+    },
+    {
+      "kind": "exchange",
+      "route": "DELETE /v1/apps/:view-id/watch/:watch-id",
+      "index": 1,
+      "client": "${alpha}"
+    }
+  ]
+}

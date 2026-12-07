@@ -1,0 +1,425 @@
+//! Goal transitions. Commit the returned row with a revision check before announcing it.
+
+use crate::{
+    queue::{Status as TurnStatus, blank},
+    transcript::trim_nonblank,
+};
+use serde::{Deserialize, Serialize};
+use vis_providers::canonical::Usage;
+
+pub const RULES: &str = include_str!("../../../../contract/engine/prompts/goal-rules.txt");
+pub const CONTINUATION: &str =
+    include_str!("../../../../contract/engine/prompts/goal-continuation.txt");
+const MAX_ITERATIONS: u64 = 9_007_199_254_740_991;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    Active,
+    Paused,
+    Blocked,
+    BudgetLimited,
+    Complete,
+    Cancelled,
+    Cleared,
+}
+impl Status {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Paused => "paused",
+            Self::Blocked => "blocked",
+            Self::BudgetLimited => "budget_limited",
+            Self::Complete => "complete",
+            Self::Cancelled => "cancelled",
+            Self::Cleared => "cleared",
+        }
+    }
+    pub fn visible(self) -> bool {
+        matches!(
+            self,
+            Self::Active | Self::Paused | Self::Blocked | Self::BudgetLimited
+        )
+    }
+}
+
+pub fn inspected_prompt(
+    interactive: bool,
+    saved: Option<&serde_json::Value>,
+) -> Option<&'static str> {
+    prompt(
+        interactive,
+        saved.and_then(|goal| Status::deserialize(goal.get("status")?).ok()),
+    )
+}
+
+pub fn prompt(interactive: bool, status: Option<Status>) -> Option<&'static str> {
+    (!interactive || status.is_some_and(Status::visible)).then(crate::prompt_text::goal_rules)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Goal {
+    pub id: String,
+    pub objective: String,
+    pub status: Status,
+    pub iteration_budget: Option<u64>,
+    pub iterations_used: u64,
+    pub tokens_used: u64,
+    pub time_used_ms: u64,
+    pub revision: u64,
+    pub version: u64,
+    pub created_at: u64,
+    pub updated_at: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GoalError(pub String);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Control {
+    Pause,
+    Resume,
+    Cancel,
+    Clear,
+}
+impl Control {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Pause => "pause",
+            Self::Resume => "resume",
+            Self::Cancel => "cancel",
+            Self::Clear => "clear",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command<'a> {
+    Set {
+        objective: &'a str,
+        budget: Option<u64>,
+    },
+    Control(Control),
+}
+
+/// Parse only this slash. Do not tokenize or rewrite the objective text.
+pub fn parse(request: &str) -> Option<Result<Command<'_>, GoalError>> {
+    let (name, args) = word(request.trim());
+    (name == "/goal").then(|| parse_args(args))
+}
+
+fn word(text: &str) -> (&str, &str) {
+    text.split_at(text.find(char::is_whitespace).unwrap_or(text.len()))
+}
+
+fn flag(text: &str) -> &str {
+    text.strip_prefix("--")
+        .or_else(|| text.strip_prefix(['—', '–']))
+        .unwrap_or("")
+}
+
+fn parse_args(args: &str) -> Result<Command<'_>, GoalError> {
+    let mut objective = args.trim();
+    let (head, rest) = word(objective);
+    if rest.is_empty() {
+        let control = match flag(head) {
+            "pause" => Some(Control::Pause),
+            "resume" => Some(Control::Resume),
+            "cancel" => Some(Control::Cancel),
+            "clear" => Some(Control::Clear),
+            _ => None,
+        };
+        if let Some(control) = control {
+            return Ok(Command::Control(control));
+        }
+    }
+    let number = |value: &str| {
+        value
+            .parse::<u64>()
+            .ok()
+            .filter(|n| *n <= MAX_ITERATIONS && *n > 0 && value.bytes().all(|c| c.is_ascii_digit()))
+            .ok_or_else(|| GoalError("Goal iteration budget must be a positive integer.".into()))
+    };
+    let mut budget = None;
+    if flag(head) == "budget" {
+        let (value, rest) = word(rest.trim_start());
+        budget = Some(number(value)?);
+        objective = rest.trim_start();
+    }
+    let (head, tail) = word(objective);
+    if head == "--" {
+        objective = tail.trim_start();
+    } else {
+        let mut words = objective.rsplitn(2, char::is_whitespace);
+        let last = words.next().unwrap_or_default();
+        let prefix = words.next().unwrap_or_default().trim_end();
+        let (start, candidate) = prefix
+            .rsplit_once(char::is_whitespace)
+            .unwrap_or(("", prefix));
+        if flag(last) == "budget" {
+            number("")?;
+        } else if flag(candidate) == "budget" {
+            if budget.is_some() {
+                return Err(GoalError(
+                    "Specify --budget only once, before or after the objective.".into(),
+                ));
+            }
+            budget = Some(number(last)?);
+            objective = start.trim_end();
+        }
+        if objective.starts_with("--") {
+            return Err(GoalError("Use /goal [--budget N] [--] <objective> or /goal <objective> --budget N, or --pause/--resume/--cancel/--clear.".into()));
+        }
+    }
+    Ok(Command::Set { objective, budget })
+}
+
+impl Goal {
+    pub fn replace(
+        old: Option<&Self>,
+        id: String,
+        objective: &str,
+        budget: Option<u64>,
+        now: u64,
+    ) -> Result<Self, GoalError> {
+        let objective = trim_nonblank(objective)
+            .filter(|s| s.encode_utf16().count() <= 44_000)
+            .ok_or_else(|| GoalError("Goal objective must contain 1–44000 characters.".into()))?;
+        if id.is_empty() || old.is_some_and(|g| g.id == id) {
+            return Err(GoalError("A new goal needs a new id.".into()));
+        }
+        if budget.is_some_and(|b| !(1..=MAX_ITERATIONS).contains(&b)) {
+            return Err(GoalError(
+                "Goal iteration budget must be an integer from 1 to 9007199254740991.".into(),
+            ));
+        }
+        Ok(Self {
+            id,
+            objective: objective.into(),
+            status: Status::Active,
+            iteration_budget: budget,
+            iterations_used: 0,
+            tokens_used: 0,
+            time_used_ms: 0,
+            revision: old.map_or(1, |g| g.revision + 1),
+            version: 1,
+            created_at: now,
+            updated_at: now,
+        })
+    }
+
+    pub fn reached(&self) -> bool {
+        self.iteration_budget
+            .is_some_and(|n| self.iterations_used >= n)
+    }
+
+    fn version_matches(&self, started: &Self) -> bool {
+        self.id == started.id && self.version == started.version
+    }
+
+    fn change(&self, now: u64, update: impl FnOnce(&mut Self)) -> Option<Self> {
+        let mut next = self.clone();
+        update(&mut next);
+        if next == *self {
+            return None;
+        }
+        next.revision += 1;
+        next.updated_at = now;
+        next.time_used_ms = self.active_elapsed(now);
+        Some(next)
+    }
+
+    pub fn active_elapsed(&self, now: u64) -> u64 {
+        self.time_used_ms
+            .saturating_add(if self.status == Status::Active {
+                now.saturating_sub(self.updated_at)
+            } else {
+                0
+            })
+    }
+
+    pub fn control(&self, action: Control, now: u64) -> Result<Option<Self>, GoalError> {
+        if self.status == Status::Cleared && action != Control::Clear {
+            return Err(GoalError(
+                "This session has no goal. Use /goal <objective>.".into(),
+            ));
+        }
+        let next = match action {
+            Control::Pause if self.status == Status::Active => Status::Paused,
+            Control::Resume if matches!(self.status, Status::Paused | Status::Blocked) => {
+                Status::Active
+            }
+            Control::Cancel if self.status != Status::Cancelled => Status::Cancelled,
+            Control::Clear => Status::Cleared,
+            _ => {
+                return Err(GoalError(format!(
+                    "Cannot {} a {} goal.",
+                    action.name(),
+                    self.status.name()
+                )));
+            }
+        };
+        if next == Status::Active && self.reached() {
+            return Err(GoalError(
+                "Goal iteration budget is exhausted. Set a new explicit goal and budget.".into(),
+            ));
+        }
+        Ok(self.set_status(next, now, true))
+    }
+
+    /// The caller excludes command-only, cancelled, resumed and Council turns.
+    pub fn resume_user(&self, observed: &Self, now: u64) -> Option<Self> {
+        (self.version_matches(observed)
+            && matches!(self.status, Status::Paused | Status::Blocked)
+            && !self.reached())
+        .then(|| self.set_status(Status::Active, now, true))
+        .flatten()
+    }
+
+    pub fn update_goal(&self, status: &str, now: u64) -> Result<Self, GoalError> {
+        let status = match status {
+            "complete" => Status::Complete,
+            "blocked" => Status::Blocked,
+            _ => {
+                return Err(GoalError(
+                    "Only complete or blocked may be declared by the model.".into(),
+                ));
+            }
+        };
+        let inactive = || {
+            GoalError(
+                "No goal is active. Read session['goal_status']; do not update stale work.".into(),
+            )
+        };
+        if self.status != Status::Active {
+            return Err(inactive());
+        }
+        // The new status is never Active, so it always changes.
+        self.set_status(status, now, true).ok_or_else(inactive)
+    }
+
+    /// Account once for a complete response, before any of its tools change the goal.
+    pub fn account_reply(&self, started: &Self, usage: Option<&Usage>, now: u64) -> Option<Self> {
+        if started.status != Status::Active || !self.version_matches(started) {
+            return None;
+        }
+        self.change(now, |g| {
+            g.iterations_used = g.iterations_used.saturating_add(1);
+            if let Some(usage) = usage {
+                g.tokens_used = g
+                    .tokens_used
+                    .saturating_add(usage.input)
+                    .saturating_add(usage.output);
+            }
+        })
+    }
+
+    /// Mark the budget exhausted at the next request boundary, after the tools settle.
+    pub fn check_budget(&self, started: &Self, now: u64) -> Option<Self> {
+        (started.status == Status::Active
+            && self.status == Status::Active
+            && self.version_matches(started)
+            && self.reached())
+        .then(|| self.set_status(Status::BudgetLimited, now, false))
+        .flatten()
+    }
+
+    pub fn pause_on_failure(&self, started: &Self, status: TurnStatus, now: u64) -> Option<Self> {
+        (self.version_matches(started)
+            && started.status == Status::Active
+            && self.status == Status::Active
+            && matches!(status, TurnStatus::Failed | TurnStatus::Cancelled))
+        .then(|| self.set_status(Status::Paused, now, true))
+        .flatten()
+    }
+
+    fn set_status(&self, status: Status, now: u64, bump: bool) -> Option<Self> {
+        if status == self.status {
+            return None;
+        }
+        self.change(now, |g| {
+            g.status = status;
+            g.version += u64::from(bump);
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Halt {
+    pub status: TurnStatus,
+    pub answer: &'static str,
+}
+
+pub fn halt(started: &Goal, current: Option<&Goal>) -> Option<Halt> {
+    if started.status != Status::Active {
+        return None;
+    }
+    let Some(goal) = current.filter(|g| g.id == started.id) else {
+        return Some(Halt {
+            status: TurnStatus::Cancelled,
+            answer: "Goal replaced; previous goal work stopped.",
+        });
+    };
+    if goal.status == Status::BudgetLimited {
+        return Some(Halt {
+            status: TurnStatus::Completed,
+            answer: "Goal iteration budget reached. Work stopped before the next model request; the goal is not complete. See the transcript for progress. Set a new explicit goal and iteration budget to continue.",
+        });
+    }
+    if matches!(
+        goal.status,
+        Status::Paused | Status::Cancelled | Status::Cleared
+    ) || (goal.status == Status::Active && goal.version != started.version)
+    {
+        return Some(Halt {
+            status: TurnStatus::Cancelled,
+            answer: "Goal stopped by the user.",
+        });
+    }
+    None
+}
+
+/// The ordinary progress reply does not need another sentence from the driver.
+pub fn continuation(active: bool) -> Option<&'static str> {
+    (active && !blank(CONTINUATION)).then_some(CONTINUATION)
+}
+
+#[cfg(test)]
+mod command_tests {
+    use super::*;
+
+    #[test]
+    fn parse_controls_and_keep_the_users_objective() {
+        assert_eq!(parse("/goals --pause"), None);
+        assert_eq!(
+            parse(" /goal —pause "),
+            Some(Ok(Command::Control(Control::Pause)))
+        );
+        for input in [
+            "/goal --budget 7 first \"quoted\"\nsecond",
+            "/goal first \"quoted\"\nsecond —budget   7",
+        ] {
+            assert_eq!(
+                parse(input),
+                Some(Ok(Command::Set {
+                    objective: "first \"quoted\"\nsecond",
+                    budget: Some(7)
+                }))
+            );
+        }
+        assert_eq!(
+            parse("/goal -- --pause"),
+            Some(Ok(Command::Set {
+                objective: "--pause",
+                budget: None
+            }))
+        );
+        for input in [
+            "/goal --budget 0 x",
+            "/goal x --budget",
+            "/goal --budget 1 x --budget 2",
+        ] {
+            assert!(parse(input).unwrap().is_err());
+        }
+    }
+}

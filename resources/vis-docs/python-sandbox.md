@@ -44,8 +44,8 @@ Language extensions check changed files after each block, even if the block rais
 They can repair invalid files and report fixes in the agent's next context. They do not intercept
 writes or roll back the block.
 
-The Clojure extension checks and repairs files in Python, without a JVM. The Clojure and Python
-formatters change layout, not program structure.
+Language extensions check and repair files in Python. Their formatters change layout, not program
+structure.
 
 ## Sandbox state after a restart
 
@@ -283,7 +283,7 @@ the session's tools and no model. See [Session operations](sessions-api.md#opera
 
 Use the command that matches the environment you want:
 
-- `vis-agent python uv sync --project PATH` runs upstream uv to prepare the project environment,
+- `vis-agent python uv sync --project PATH` runs the standard uv to prepare the project environment,
   normally `.venv`. It does not update shared packages.
 - From the project, `vis-agent python -m <module>` uses that environment with the embedded Python.
   If the environment is missing or incompatible, Vis reports an error instead of using shared packages.
@@ -329,7 +329,6 @@ components and handle a Send.
 
 | Runtime | Location |
 | --- | --- |
-| JVM | Git-pinned `vis-python-runtime` bridge, with the platform archive cached under `~/.vis/python/runtime/<version>/<platform>/` |
 | Native binary and release bundle | `vis-agent-python/` next to the executable |
 
 `VIS_PYTHON_NATIVE_PATH` selects a different copy of the library, and `VIS_PYTHON_HOME` a

@@ -1,0 +1,40 @@
+[package]
+name = "vis-inference-laya"
+description = "Host-neutral Laya model input and answers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.vis]
+wasm = true
+
+[dependencies]
+serde_json = "1"
+vis-core = { path = "../../core/vis-core" }
+tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+tokenizers = { version = "0.22", default-features = false, features = ["unstable_wasm"] }
+
+wasm-bindgen = { version = "=0.2.130", optional = true }
+
+[[example]]
+name = "browser_laya"
+crate-type = ["cdylib"]
+required-features = ["browser-probe"]
+
+[[example]]
+name = "browser_decisions"
+crate-type = ["cdylib"]
+required-features = ["browser-probe"]
+
+[features]
+browser-probe = ["dep:wasm-bindgen"]
+
+[lints]
+workspace = true
+
+# The browser probe examples need wasm-bindgen behind their feature.
+[package.metadata.cargo-shear]
+ignored = ["wasm-bindgen"]

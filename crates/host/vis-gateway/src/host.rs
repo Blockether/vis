@@ -1,0 +1,536 @@
+//! Bind the native service ports at one point for both executables.
+
+#[cfg(any(
+    all(
+        any(target_os = "macos", target_os = "linux"),
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(windows, target_arch = "x86_64")
+))]
+mod callbacks;
+pub(crate) mod extensions;
+#[cfg(any(
+    all(
+        any(target_os = "macos", target_os = "linux"),
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(windows, target_arch = "x86_64")
+))]
+mod files;
+#[cfg(any(
+    all(
+        any(target_os = "macos", target_os = "linux"),
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(windows, target_arch = "x86_64")
+))]
+mod input;
+mod mcp;
+mod providers;
+#[cfg(any(
+    all(
+        any(target_os = "macos", target_os = "linux"),
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(windows, target_arch = "x86_64")
+))]
+pub(crate) mod runtime;
+#[path = "host/runtime/tokenizer.rs"]
+mod tokenizer;
+pub(crate) mod workspace_git;
+
+use crate::{
+    config::NativeConfigFiles,
+    events::NativeEvents,
+    store::NativeStore,
+    turns::{Execution, Factories, NativeTurns},
+};
+use std::{io, path::PathBuf, rc::Rc};
+use vis_core::{
+    ports::Clock,
+    services::{ApiFuture, Configuration, ProviderRoutes, Services},
+    store::SessionFacts,
+};
+use vis_engine::{
+    driver::{Invocation, Tools},
+    queue::Turn,
+    transcript::ToolResult,
+};
+use vis_providers::{
+    canonical::{CanonicalRequest, Route},
+    ports::{HttpPort, LocalFuture},
+};
+use vis_providers_native::NativeHttp;
+
+// Share one Tokio task type across blocking host operations.
+type BlockingResult = Box<dyn std::any::Any + Send>;
+
+#[inline(never)]
+#[track_caller]
+fn spawn_erased(
+    task: Box<dyn FnOnce() -> BlockingResult + Send>,
+) -> tokio::task::JoinHandle<BlockingResult> {
+    tokio::task::spawn_blocking(task)
+}
+
+#[track_caller]
+pub(crate) fn spawn_blocking<T: Send + 'static>(
+    task: impl FnOnce() -> T + Send + 'static,
+) -> impl std::future::Future<Output = Result<T, tokio::task::JoinError>> {
+    let handle = spawn_erased(Box::new(move || Box::new(task())));
+    async move {
+        let value = handle.await?;
+        #[expect(
+            clippy::expect_used,
+            reason = "spawn_erased returns the boxed value of this task"
+        )]
+        let value = value.downcast::<T>().expect("blocking host result type");
+        Ok(*value)
+    }
+}
+
+pub(crate) async fn join(
+    home: PathBuf,
+    store: Rc<NativeStore>,
+    events: Rc<NativeEvents>,
+    clock: Rc<dyn Clock>,
+    owned_stdio: bool,
+) -> io::Result<(Services, NativeTurns)> {
+    #[cfg(any(unix, windows))]
+    let settings = Rc::new(crate::policy_settings::NativeSettingHost::new(home.clone()));
+    let configuration = Configuration {
+        files: Rc::new(NativeConfigFiles::default()),
+        paths: vis_config::ConfigPaths {
+            home: home.to_string_lossy().into_owned(),
+            root: std::env::current_dir()
+                .ok()
+                .map(|p| p.to_string_lossy().into_owned()),
+        },
+        #[cfg(any(unix, windows))]
+        settings: settings.clone(),
+        #[cfg(not(any(unix, windows)))]
+        settings: Rc::new(vis_core::services::NoSettingHost),
+    };
+    let native_http = NativeHttp::from_env()?;
+    let http: Rc<dyn HttpPort> = Rc::new(native_http.clone());
+    let callbacks = Rc::new(crate::push::NativeCallbacks::new(http.clone()));
+    let devices = Rc::new(crate::store::devices::NativeDevices::new(
+        store.clone(),
+        home.clone(),
+        Some(Rc::new(crate::push::NativePush::with_state(
+            native_http,
+            home.clone(),
+        ))),
+    ));
+    #[cfg(any(
+        all(
+            any(target_os = "macos", target_os = "linux"),
+            any(target_arch = "aarch64", target_arch = "x86_64")
+        ),
+        all(windows, target_arch = "x86_64")
+    ))]
+    let runtime = Rc::new(
+        runtime::Installed::discover(home.clone(), configuration.clone(), store.as_ref().clone())
+            .await,
+    );
+    #[cfg(any(
+        all(
+            any(target_os = "macos", target_os = "linux"),
+            any(target_arch = "aarch64", target_arch = "x86_64")
+        ),
+        all(windows, target_arch = "x86_64")
+    ))]
+    settings.extensions.replace(Rc::downgrade(&runtime));
+    let providers = providers::start(
+        configuration.clone(),
+        store.clone(),
+        events.clone(),
+        http.clone(),
+        owned_stdio,
+        #[cfg(any(
+            all(
+                any(target_os = "macos", target_os = "linux"),
+                any(target_arch = "aarch64", target_arch = "x86_64")
+            ),
+            all(windows, target_arch = "x86_64")
+        ))]
+        runtime.clone(),
+    )
+    .await?;
+    let execution = NativeExecution {
+        callbacks: callbacks.clone(),
+        provider: Rc::new(providers.driver),
+        routes: providers.routes.clone(),
+        #[cfg(any(
+            all(
+                any(target_os = "macos", target_os = "linux"),
+                any(target_arch = "aarch64", target_arch = "x86_64")
+            ),
+            all(windows, target_arch = "x86_64")
+        ))]
+        runtime: runtime.clone(),
+    };
+    let mcp = Rc::new(mcp::registry(
+        configuration.clone(),
+        store.clone(),
+        http,
+        clock.clone(),
+    ));
+    mcp::supervise(&mcp);
+    let turns =
+        NativeTurns::with_factories(store.clone(), events.clone(), clock, Rc::new(execution));
+    let sessions = crate::server::NativeSessionHost {
+        turns: Some(turns.clone()),
+        #[cfg(any(
+            all(
+                any(target_os = "macos", target_os = "linux"),
+                any(target_arch = "aarch64", target_arch = "x86_64")
+            ),
+            all(windows, target_arch = "x86_64")
+        ))]
+        runtime: Some(runtime.clone()),
+        ..Default::default()
+    };
+    #[cfg(any(
+        all(
+            any(target_os = "macos", target_os = "linux"),
+            any(target_arch = "aarch64", target_arch = "x86_64")
+        ),
+        all(windows, target_arch = "x86_64")
+    ))]
+    let files = Rc::new(files::SessionFiles {
+        configuration: configuration.clone(),
+        store: store.clone(),
+    });
+    let services = Services {
+        #[cfg(any(
+            all(
+                any(target_os = "macos", target_os = "linux"),
+                any(target_arch = "aarch64", target_arch = "x86_64")
+            ),
+            all(windows, target_arch = "x86_64")
+        ))]
+        council: files.clone(),
+        #[cfg(any(
+            all(
+                any(target_os = "macos", target_os = "linux"),
+                any(target_arch = "aarch64", target_arch = "x86_64")
+            ),
+            all(windows, target_arch = "x86_64")
+        ))]
+        bash: runtime.clone(),
+        #[cfg(any(
+            all(
+                any(target_os = "macos", target_os = "linux"),
+                any(target_arch = "aarch64", target_arch = "x86_64")
+            ),
+            all(windows, target_arch = "x86_64")
+        ))]
+        files,
+        sessions: Rc::new(sessions),
+        configuration,
+        mcp,
+        automation_io: Some(callbacks),
+        devices: Some(devices),
+        #[cfg(any(
+            all(
+                any(target_os = "macos", target_os = "linux"),
+                any(target_arch = "aarch64", target_arch = "x86_64")
+            ),
+            all(windows, target_arch = "x86_64")
+        ))]
+        views: runtime.clone(),
+        extensions: Rc::new(extensions::NativeExtensions {
+            #[cfg(any(
+                all(
+                    any(target_os = "macos", target_os = "linux"),
+                    any(target_arch = "aarch64", target_arch = "x86_64")
+                ),
+                all(windows, target_arch = "x86_64")
+            ))]
+            runtime,
+        }),
+        routing: providers.routing,
+        providers: providers.routes,
+        turns: Rc::new(turns.clone()),
+        store,
+        events,
+        ..Services::default()
+    };
+    Ok((services, turns))
+}
+
+struct NativeExecution {
+    callbacks: Rc<crate::push::NativeCallbacks>,
+    provider: Rc<vis_model::ModelDriver>,
+    routes: Rc<dyn ProviderRoutes>,
+    #[cfg(any(
+        all(
+            any(target_os = "macos", target_os = "linux"),
+            any(target_arch = "aarch64", target_arch = "x86_64")
+        ),
+        all(windows, target_arch = "x86_64")
+    ))]
+    runtime: Rc<runtime::Installed>,
+}
+
+fn pricing(fleet: Vec<vis_providers::router::Provider>, route: &Route) -> serde_json::Value {
+    let mut fallback = None::<(f64, serde_json::Value)>;
+    for provider in fleet {
+        for model in provider
+            .models
+            .into_iter()
+            .filter(|model| model.name == route.model)
+        {
+            let Some(pricing) = model.pricing else {
+                continue;
+            };
+            if provider.id == route.provider {
+                return pricing;
+            }
+            let total = pricing["input"].as_f64().unwrap_or_default()
+                + pricing["output"].as_f64().unwrap_or_default();
+            if total > 0.0 && fallback.as_ref().is_none_or(|(best, _)| total < *best) {
+                fallback = Some((total, pricing));
+            }
+        }
+    }
+    // Use the cheapest paid catalog rate when the route has no rate.
+    fallback.map_or_else(
+        || serde_json::json!({"input":5.0,"output":15.0}),
+        |(_, rate)| rate,
+    )
+}
+
+impl Factories for NativeExecution {
+    fn attach(&self, gateway: &Rc<vis_core::Gateway>) {
+        self.callbacks.attach(gateway);
+        #[cfg(any(
+            all(
+                any(target_os = "macos", target_os = "linux"),
+                any(target_arch = "aarch64", target_arch = "x86_64")
+            ),
+            all(windows, target_arch = "x86_64")
+        ))]
+        self.runtime.attach(gateway);
+    }
+
+    fn input_limit(&self, route: &Route, call: &vis_engine::driver::CallRequest) -> Option<i64> {
+        let fleet = self.provider.fleet();
+        let provider = fleet.iter().find(|p| p.id == route.provider)?;
+        let model = provider.models.iter().find(|m| m.name == route.model)?;
+        let reserve = call
+            .extra_body
+            .as_ref()
+            .and_then(|body| {
+                ["max_output_tokens", "max_tokens"]
+                    .iter()
+                    .find_map(|key| body.get(*key)?.as_u64())
+            })
+            .or(call.request.max_tokens)
+            .unwrap_or_else(|| model.output_budget());
+        i64::try_from(model.input_budget(reserve)).ok()
+    }
+
+    fn pricing(&self, route: &Route) -> Option<serde_json::Value> {
+        Some(pricing(self.provider.fleet(), route))
+    }
+
+    fn build<'a>(
+        &'a self,
+        facts: &'a SessionFacts,
+        turn: &'a Turn,
+        warmer: vis_model::cache_warmer::CacheWarmer,
+    ) -> ApiFuture<'a, Execution> {
+        Box::pin(async move {
+            #[allow(unused_mut)]
+            let mut route = facts.session.model_pref.as_ref().and_then(|pin| {
+                Some(Route {
+                    provider: pin["provider"].as_str()?.into(),
+                    model: pin["model"].as_str()?.into(),
+                })
+            });
+            let provider = self.provider.clone();
+            #[cfg(any(
+                all(
+                    any(target_os = "macos", target_os = "linux"),
+                    any(target_arch = "aarch64", target_arch = "x86_64")
+                ),
+                all(windows, target_arch = "x86_64")
+            ))]
+            let provider =
+                if let Some(lease) = self.runtime.provider_scope(&facts.session.id).await? {
+                    if route.is_none() {
+                        route = lease.session_default(facts).map(|pin| Route {
+                            provider: pin.provider,
+                            model: pin.model,
+                        });
+                    }
+                    Rc::new(providers::project::driver(&provider, lease).await)
+                } else {
+                    provider
+                };
+            #[cfg(any(
+                all(
+                    any(target_os = "macos", target_os = "linux"),
+                    any(target_arch = "aarch64", target_arch = "x86_64")
+                ),
+                all(windows, target_arch = "x86_64")
+            ))]
+            let tool = self.runtime.tool(facts, &turn.turn_id, Some(turn)).await?;
+            let route = match route {
+                Some(route) => Some(route),
+                None => self.routes.session_default(facts).await?.map(|pin| Route {
+                    provider: pin.provider,
+                    model: pin.model,
+                }),
+            };
+            #[cfg(not(any(
+                all(
+                    any(target_os = "macos", target_os = "linux"),
+                    any(target_arch = "aarch64", target_arch = "x86_64")
+                ),
+                all(windows, target_arch = "x86_64")
+            )))]
+            let (tools, definitions, source_key, language, runtime_prompt) = {
+                let _ = turn;
+                (
+                    Rc::new(Unavailable) as Rc<dyn Tools>,
+                    vec![],
+                    String::new(),
+                    None,
+                    None,
+                )
+            };
+            #[cfg(any(
+                all(
+                    any(target_os = "macos", target_os = "linux"),
+                    any(target_arch = "aarch64", target_arch = "x86_64")
+                ),
+                all(windows, target_arch = "x86_64")
+            ))]
+            let (tools, definitions, source_key, language, runtime_prompt) = tool.map_or_else(
+                || {
+                    (
+                        Rc::new(Unavailable) as Rc<dyn Tools>,
+                        vec![],
+                        String::new(),
+                        None,
+                        None,
+                    )
+                },
+                |(tools, definition, source_key, language, prompt)| {
+                    (
+                        tools as Rc<dyn Tools>,
+                        vec![definition],
+                        source_key,
+                        Some(language),
+                        Some(prompt),
+                    )
+                },
+            );
+            Ok(Execution {
+                provider: Rc::new(provider.warming(warmer, crate::server::spawn_local)),
+                tools,
+                request: CanonicalRequest {
+                    stream: true,
+                    tools: definitions,
+                    ..Default::default()
+                },
+                route,
+                source_key,
+                language,
+                runtime_prompt,
+            })
+        })
+    }
+}
+
+struct Unavailable;
+impl Tools for Unavailable {
+    fn preflight(&self, _: &Invocation) -> Option<String> {
+        Some("No confined worker for this session runtime is installed.".into())
+    }
+
+    fn run(&self, _: Invocation) -> LocalFuture<'_, ToolResult> {
+        Box::pin(async {
+            ToolResult {
+                error: Some("No confined worker for this session runtime is installed.".into()),
+                ..Default::default()
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blocking_task_starts_before_wait_and_returns_its_value() {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let (started, ready) = tokio::sync::oneshot::channel();
+                let task = spawn_blocking(move || {
+                    started.send(()).unwrap();
+                    String::from("result")
+                });
+                tokio::time::timeout(std::time::Duration::from_secs(5), ready)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(task.await.unwrap(), "result");
+
+                let failed = spawn_blocking(|| panic!("blocking task failed"));
+                assert!(failed.await.unwrap_err().is_panic());
+            });
+    }
+
+    #[test]
+    fn pricing_keeps_explicit_free_rates_and_uses_paid_fallbacks() {
+        use vis_providers::{catalog::Model, router::Provider};
+        let route = Route {
+            provider: "local".into(),
+            model: "model".into(),
+        };
+        let offer = |id: &str, pricing| Provider {
+            id: id.into(),
+            models: vec![Model {
+                name: route.model.clone(),
+                pricing,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let rate = serde_json::json!({"input":2.0,"output":3.0});
+        let free = serde_json::json!({"input":0.0,"output":0.0});
+        assert_eq!(
+            pricing(
+                vec![
+                    offer("remote", Some(rate.clone())),
+                    offer("local", Some(free.clone()))
+                ],
+                &route
+            ),
+            free
+        );
+        assert_eq!(
+            pricing(
+                vec![
+                    offer("remote", Some(rate.clone())),
+                    offer("other", Some(free)),
+                    offer("local", None)
+                ],
+                &route
+            ),
+            rate
+        );
+        assert_eq!(
+            pricing(vec![offer("local", None)], &route),
+            serde_json::json!({"input":5.0,"output":15.0})
+        );
+    }
+}

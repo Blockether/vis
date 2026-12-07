@@ -1,0 +1,1005 @@
+use super::{restart, *};
+use vis_engine::{
+    driver::{Record, Run},
+    queue::{HoldReason, Status, Turn},
+    transcript::Step,
+};
+
+pub(super) struct ReplayHistory {
+    cursor: db::HistoryCursor,
+    history: std::sync::Arc<folds::History>,
+    runtime_tool: Option<String>,
+    source_key: String,
+    last_read: Instant,
+}
+
+// Settled replay contains text and tool pairs, not uploaded media. Bound
+// retention by the estimated payload and the number of message allocations.
+const MAX_REPLAY_TOKENS: u64 = 2_000_000;
+const MAX_REPLAY_MESSAGES: usize = 32_768;
+
+const RECEIPT_OWNER: &str = "com.blockether.vis.internal.gateway.state";
+const SENT: &str = "sent-turn";
+const LAUNCHED: &str = "rust-launched-turn";
+
+fn receipt(turn: &Turn, kind: &str) -> db::Result<db::NewAggregate> {
+    use vis_codec::storage::{StoredValue as S, parse_document};
+    let content = parse_document(
+        json!({"version":1,"value":super::super::turns::live(turn)})
+            .to_string()
+            .as_bytes(),
+    )?;
+    Ok(db::NewAggregate {
+        extension_id: RECEIPT_OWNER.into(),
+        aggregate_key: S::String(turn.turn_id.clone()),
+        kind: S::String(kind.into()),
+        index_data: turn
+            .presentation
+            .idempotency_key
+            .as_ref()
+            .map(|key| json!({"idempotency_key":key})),
+        content: Some(content),
+        scope: db::AggregateScope {
+            session_soul_id: Some(turn.session_id.clone()),
+            ..Default::default()
+        },
+    })
+}
+
+// Rebuild the provider's tool pair from the stored form, not from its live ID or thinking.
+fn replay_settled_step(
+    step: db::ReplayIteration,
+    turn: u64,
+    runtime_tool: Option<&str>,
+    source_key: &str,
+) -> Vec<vis_providers::canonical::Message> {
+    use vis_engine::transcript::{Form, ToolResult};
+    use vis_providers::canonical::{Content, Message, Role, ToolCall};
+    let rows = step.forms;
+    if rows.is_empty() {
+        return vec![];
+    }
+    let mut parts = Vec::new();
+    if let Some(text) = step.assistant_prose {
+        parts.push(Content::Text { text }.into());
+    }
+    let mut forms = Vec::with_capacity(rows.len());
+    for row in rows {
+        let source = row["src"]
+            .as_str()
+            .or_else(|| row["source"].as_str())
+            .unwrap_or_default();
+        let id = row["tool_call_id"].as_str().unwrap_or_default();
+        let name = row["tool_name"].as_str().unwrap_or_default();
+        let call = ToolCall {
+            id: id.into(),
+            name: name.into(),
+            input: json!({ (source_key): source }),
+        };
+        if runtime_tool == Some(name) && !id.is_empty() {
+            parts.push(Content::ToolCall(call.clone()).into());
+        }
+        forms.push(Form {
+            call,
+            code: source.into(),
+            display_language: None,
+            started_at_ms: None,
+            finished_at_ms: 0,
+            result: ToolResult {
+                stdout: row["stdout"].as_str().map(str::to_owned),
+                stdout_preview: row["stdout_preview"].as_str().map(str::to_owned),
+                model_text: row["model_text"].as_str().map(str::to_owned),
+                error: row["error"].as_str().map(str::to_owned),
+                ..ToolResult::default()
+            },
+        });
+    }
+    Step {
+        position: step.position.max(0) as u64,
+        turn_position: Some(turn),
+        result_delta: None,
+        duration_ms: None,
+        model_duration_ms: None,
+        no_output_text: None,
+        assistant: Message::new(Role::Assistant, parts),
+        generated_images: vec![],
+        assistant_prose: None,
+        forms,
+        usage: None,
+        selected_route: None,
+        model_fallback: None,
+        routing_trace: Vec::new(),
+        input: vec![],
+        follow_up: vec![],
+        answer: None,
+        presentation: None,
+        error: None,
+    }
+    .replay(None, Some(turn))
+}
+
+fn integer(n: u64) -> i64 {
+    i64::try_from(n).unwrap_or(i64::MAX)
+}
+fn model_route(route: &vis_providers::canonical::Route) -> db::ModelRoute {
+    db::ModelRoute {
+        provider: Some(route.provider.clone()),
+        model: Some(route.model.clone()),
+    }
+}
+
+fn routing(step: &Step) -> Option<db::Routing> {
+    let selected = step.selected_route.as_ref();
+    let actual = step.assistant.origin.as_ref();
+    let mut trace = step.routing_events();
+    use vis_core::ports::Random;
+    for event in &mut trace {
+        if event.get("event/id").is_none()
+            && event.get("at-ms").is_some()
+            && let Some(id) = crate::server::NativeRandom.uuid()
+        {
+            event["event/id"] = json!(id);
+        }
+    }
+    Some(db::Routing {
+        selected: selected.map(model_route),
+        actual: actual.or(selected).map(model_route),
+        fallback: step.is_llm_fallback(),
+        trace,
+    })
+    .filter(|route| route.actual.is_some())
+}
+
+fn accounting(steps: &[db::IterationUsage]) -> (Option<db::Tokens>, Option<db::TurnCost>) {
+    if steps.is_empty() {
+        return (None, None);
+    }
+    let sum = |get: fn(&db::IterationUsage) -> i64| {
+        Some(steps.iter().map(get).fold(0_i64, i64::saturating_add))
+    };
+    let tokens = db::Tokens {
+        input: sum(|s| s.input_tokens),
+        output: sum(|s| s.output_tokens),
+        cached: sum(|s| s.input_cache_read_tokens),
+        cache_created: sum(|s| s.input_cache_write_tokens),
+        reasoning: sum(|s| s.output_reasoning_tokens),
+        input_regular: sum(|s| {
+            s.input_tokens
+                .saturating_sub(s.input_cache_write_tokens)
+                .saturating_sub(s.input_cache_read_tokens)
+                .max(0)
+        }),
+    };
+    let root = steps
+        .iter()
+        .find_map(|s| s.llm_routing.as_ref()?.actual.as_ref());
+    let cost = db::TurnCost {
+        total_cost: Some(steps.iter().map(|s| s.cost_usd).sum()),
+        model: root.and_then(|r| r.model.clone()),
+        provider: root.and_then(|r| r.provider.clone()),
+    };
+    (Some(tokens), Some(cost))
+}
+
+fn tokens(step: &Step) -> Option<db::Tokens> {
+    let u = step.usage.as_ref()?;
+    Some(db::Tokens {
+        input: Some(integer(u.input)),
+        input_regular: Some(integer(u.regular_input())),
+        output: Some(integer(u.output)),
+        reasoning: Some(integer(u.reasoning)),
+        cached: Some(integer(u.cache_read)),
+        cache_created: Some(integer(u.cache_write)),
+    })
+}
+
+fn user_attachment(row: serde_json::Map<String, Value>) -> Option<db::NewAttachment> {
+    let field = |key| row.get(key).and_then(Value::as_str).map(str::to_owned);
+    // A user row can supply inline bytes but cannot point at a host file or backend key.
+    Some(db::NewAttachment {
+        media_type: field("media_type")?,
+        kind: field("kind"),
+        filename: field("filename"),
+        reference: field("reference"),
+        base64: Some(field("base64")?),
+        ..db::NewAttachment::default()
+    })
+}
+
+impl NativeStore {
+    pub(crate) fn bind_council(
+        &self,
+        sid: String,
+        activation: String,
+        entry: i64,
+    ) -> StoreFuture<'_, usize> {
+        self.call(move |w| w.db.council_bind_wake(entry, &sid, &activation))
+    }
+
+    pub(crate) fn interrupt_council(
+        &self,
+        sid: String,
+        activation: String,
+    ) -> StoreFuture<'_, usize> {
+        self.call(move |w| w.db.council_interrupt(&sid, &activation))
+    }
+
+    pub(crate) fn council_input(
+        &self,
+        sid: String,
+        activation: String,
+        group: String,
+        after: i64,
+    ) -> StoreFuture<'_, Vec<db::CouncilPending>> {
+        self.call(move |w| w.db.council_pending(&sid, &activation, &group, after, 20))
+    }
+
+    pub(crate) fn acknowledge_council(&self, sid: String, ids: Vec<i64>) -> StoreFuture<'_, usize> {
+        self.call(move |w| w.db.council_delivered(&sid, &ids))
+    }
+
+    #[cfg(any(
+        all(
+            any(target_os = "macos", target_os = "linux"),
+            any(target_arch = "aarch64", target_arch = "x86_64")
+        ),
+        all(windows, target_arch = "x86_64")
+    ))]
+    pub(crate) fn guest_council_replies(
+        &self,
+        sid: String,
+        activation: String,
+        group: String,
+    ) -> StoreFuture<'_, Vec<Value>> {
+        self.call(move |w| w.db.council_guest_replies(&sid, &activation, &group))
+    }
+
+    pub(crate) fn unanswered_council(
+        &self,
+        sid: String,
+        ids: Vec<i64>,
+    ) -> StoreFuture<'_, Vec<i64>> {
+        self.call(move |w| w.db.council_unanswered(&sid, &ids))
+    }
+
+    pub(crate) fn prompt_cache(
+        &self,
+        sid: String,
+        turn: String,
+    ) -> StoreFuture<'_, (Option<String>, Option<vis_engine::cache::Checkpoint>)> {
+        self.call(move |w| {
+            let Some(turn) = w.db.session_turn(&sid, &turn)? else {
+                return Ok((None, None));
+            };
+            let state = turn.session_state_id;
+            let row = w.db.session_prompt_cache(&state).ok().flatten();
+            let checkpoint = row
+                .as_ref()
+                .and_then(vis_engine::cache::Checkpoint::from_stored);
+            Ok((Some(state), checkpoint))
+        })
+    }
+
+    pub(crate) fn save_prompt_cache(
+        &self,
+        state: String,
+        row: Value,
+        ttl_ms: i64,
+    ) -> StoreFuture<'_, ()> {
+        self.call(move |w| w.db.session_set_prompt_cache(&state, Some(&row), ttl_ms))
+    }
+
+    pub(crate) fn model_history(
+        &self,
+        sid: String,
+        current: String,
+        runtime_tool: Option<String>,
+        source_key: String,
+    ) -> StoreFuture<'_, std::sync::Arc<folds::History>> {
+        self.call(move |w| {
+            use vis_engine::transcript::text_message;
+            use vis_providers::canonical::Role;
+            let saved = w.replay_history.remove(&sid).filter(|cached| {
+                cached.runtime_tool == runtime_tool && cached.source_key == source_key
+            });
+            let slice = w.db.model_history_slice(
+                &sid,
+                &current,
+                saved.as_ref().map(|saved| &saved.cursor),
+            )?;
+            let mut history = saved
+                .filter(|_| slice.appended)
+                .map(|saved| saved.history)
+                .unwrap_or_default();
+            let mut steps = slice.iterations;
+            for row in slice.rows {
+                // The previous turn can still hold this snapshot.
+                let history = std::sync::Arc::make_mut(&mut history);
+                let start = history.messages.len();
+                let request = row.user_request.unwrap_or_default();
+                let turn = row.turn_pos as u64 + 1;
+                let reply = row
+                    .content
+                    .as_ref()
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter(|item| item["type"] == "prose")
+                    .filter_map(|item| item["text"].as_str().or_else(|| item["markdown"].as_str()))
+                    .collect::<Vec<_>>()
+                    .join("\n\n");
+                history.messages.push(text_message(Role::User, request));
+                for step in steps.remove(&row.session_turn_id).into_iter().flatten() {
+                    let iteration = step.position.max(0) as u64;
+                    let start = history.messages.len();
+                    history.messages.extend(replay_settled_step(
+                        step,
+                        turn,
+                        runtime_tool.as_deref(),
+                        &source_key,
+                    ));
+                    let end = history.messages.len();
+                    if start != end {
+                        history
+                            .steps
+                            .insert(vis_engine::fold::Scope { turn, iteration }, start..end);
+                    }
+                }
+                if !reply.trim().is_empty() {
+                    history.messages.push(text_message(Role::Assistant, reply));
+                }
+                if history.messages.len() <= vis_engine::cache::MESSAGE_LIMIT {
+                    std::sync::Arc::make_mut(&mut history.fingerprints).extend(
+                        history
+                            .messages
+                            .iter()
+                            .skip(start)
+                            .map(vis_engine::cache::fingerprint),
+                    );
+                } else {
+                    history.fingerprints = Default::default();
+                }
+                let suffix = history.messages.get(start..).unwrap_or_default();
+                history.estimate.extend(suffix);
+                history.chat.append_turn(turn, suffix);
+                history.turns.push((turn, start..history.messages.len()));
+            }
+            if let Some(cursor) = slice.cursor.filter(|_| {
+                history.messages.len() <= MAX_REPLAY_MESSAGES
+                    && history
+                        .estimate
+                        .estimated_tokens()
+                        .is_some_and(|tokens| tokens <= MAX_REPLAY_TOKENS)
+            }) {
+                if w.replay_history.len() >= 8
+                    && let Some(key) = w
+                        .replay_history
+                        .iter()
+                        .min_by_key(|(_, entry)| entry.last_read)
+                        .map(|(key, _)| key.clone())
+                {
+                    w.replay_history.remove(&key);
+                }
+                w.replay_history.insert(
+                    sid,
+                    ReplayHistory {
+                        cursor,
+                        history: history.clone(),
+                        runtime_tool,
+                        source_key,
+                        last_read: Instant::now(),
+                    },
+                );
+            }
+            Ok(history)
+        })
+    }
+
+    pub(crate) fn saved_turn(&self, sid: String, id: String) -> StoreFuture<'_, Option<db::Turn>> {
+        self.call(move |w| w.db.session_turn(&sid, &id))
+    }
+    pub(crate) fn turn_utilization(&self, turn: String) -> StoreFuture<'_, Value> {
+        self.call(move |w| {
+            let rows =
+                w.db.turn_iterations(&turn, db::IterationReadOptions::default())?;
+            let total = rows
+                .iter()
+                .map(|it| it.input_tokens.max(0) as u64)
+                .fold(0u64, u64::saturating_add);
+            Ok(rows
+                .iter()
+                .rev()
+                .find(|it| it.input_tokens > 0)
+                .and_then(|it| {
+                    Some(crate::turns::usage::utilization(
+                        it.request_health.as_ref()?,
+                        it.input_tokens as u64,
+                        total,
+                    ))
+                })
+                .unwrap_or(Value::Null))
+        })
+    }
+
+    pub(crate) fn model_rate(&self, turn: String) -> StoreFuture<'_, Option<f64>> {
+        self.call(move |w| {
+            let steps =
+                w.db.turn_iterations(&turn, db::IterationReadOptions::default())?;
+            let (time, output) = steps
+                .into_iter()
+                .filter_map(|s| {
+                    Some((
+                        s.llm_full_duration_ms.filter(|&ms| ms > 0)?,
+                        s.output_tokens,
+                    ))
+                })
+                .fold((0_i64, 0_i64), |(ms, n), (step_ms, tokens)| {
+                    (ms.saturating_add(step_ms), n.saturating_add(tokens))
+                });
+            Ok((time > 0 && output > 0).then(|| output as f64 * 1000.0 / time as f64))
+        })
+    }
+
+    pub(crate) fn save_queue(
+        &self,
+        sid: String,
+        turns: Vec<Turn>,
+        paused: Option<HoldReason>,
+        launch: Option<restart::Checkpoint>,
+        sent: Vec<Turn>,
+        owner: db::PendingOwner,
+    ) -> StoreFuture<'_, Option<db::TurnRun>> {
+        self.call(move |w| {
+            let turns = turns
+                .into_iter()
+                .map(|t| {
+                    Ok(db::PendingTurnInput {
+                        turn_id: t.turn_id.clone(),
+                        payload: vis_codec::storage::parse_document(
+                            json!({"version":1,"value":{"turn":t,"input":t.input}})
+                                .to_string()
+                                .as_bytes(),
+                        )
+                        .map_err(|_| db::Error::Invalid("Cannot store queued turn."))?,
+                    })
+                })
+                .collect::<db::Result<_>>()?;
+            let sent_receipts = sent
+                .iter()
+                .map(|turn| receipt(turn, SENT))
+                .collect::<db::Result<Vec<_>>>()?;
+            let update = db::QueueUpdate {
+                turns,
+                sent_receipts,
+                owner,
+                hold: paused
+                    .map(|reason| {
+                        vis_codec::storage::parse_document(
+                            json!({"version":1,"value":{"reason":reason}})
+                                .to_string()
+                                .as_bytes(),
+                        )
+                    })
+                    .transpose()?,
+                ..Default::default()
+            };
+            if let Some(checkpoint) = launch {
+                let pending = checkpoint.pending()?;
+                let turn = checkpoint.turn;
+                let mut row = receipt(&turn, LAUNCHED)?;
+                row.index_data.get_or_insert_with(|| json!({}))["owner_pid"] =
+                    json!(std::process::id());
+                w.db.claim_recoverable_turn(
+                    &db::NewTurn {
+                        id: Some(turn.turn_id),
+                        session_id: sid,
+                        user_request: Some(turn.presentation.request),
+                        request_kind: if turn.council_entry_id.is_some() {
+                            db::RequestKind::Council
+                        } else {
+                            db::RequestKind::User
+                        },
+                        council_entry_id: turn.council_entry_id,
+                        attachments: turn
+                            .input
+                            .attachments
+                            .into_iter()
+                            .filter_map(user_attachment)
+                            .collect(),
+                        status: Some(db::TurnStatus::Running),
+                        ..Default::default()
+                    },
+                    &update,
+                    Some(&row),
+                    Some(&pending),
+                )
+                .map(Some)
+            } else {
+                w.db.replace_session_queue(&sid, &update)?;
+                Ok(None)
+            }
+        })
+    }
+    pub(crate) fn turn_receipt(
+        &self,
+        sid: String,
+        key: String,
+        by_key: bool,
+    ) -> StoreFuture<'_, Option<Value>> {
+        self.call(move |w| {
+            use vis_codec::storage::{StoredValue as S, json_document};
+            let mut filter = db::AggregateFilter {
+                extension_id: Some(RECEIPT_OWNER.into()),
+                scope: db::AggregateScope {
+                    session_soul_id: Some(sid.clone()),
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            if by_key {
+                filter.index_data.insert("idempotency_key".into(), key);
+            } else {
+                filter.aggregate_key = Some(S::String(key));
+            }
+            for kind in [SENT, LAUNCHED] {
+                filter.kind = Some(S::String(kind.into()));
+                let Some(row) = w.db.extension_aggregate_get(&filter)? else {
+                    continue;
+                };
+                let Some(content) = row.content else { continue };
+                let mut doc: Value = serde_json::from_str(&json_document(&content)?)?;
+                let mut turn = doc["value"].take();
+                if kind == LAUNCHED {
+                    let Some(id) = turn["turn_id"].as_str() else {
+                        continue;
+                    };
+                    let Some(stored) = w.db.session_turn(&sid, id)? else {
+                        continue;
+                    };
+                    if let (Some(out), Value::Object(saved)) = (
+                        turn.as_object_mut(),
+                        super::super::turns::saved(&sid, stored),
+                    ) {
+                        out.extend(saved);
+                    }
+                }
+                return Ok(Some(turn));
+            }
+            Ok(None)
+        })
+    }
+
+    pub(crate) fn recover_turns(&self, include_this_process: bool) -> StoreFuture<'_, ()> {
+        self.call(move |w| {
+            use vis_codec::storage::StoredValue as S;
+            let active = w.db.extension_aggregate_list(&db::AggregateFilter {
+                extension_id: Some(RECEIPT_OWNER.into()),
+                kind: Some(S::String(LAUNCHED.into())),
+                limit: Some(-1),
+                ..Default::default()
+            })?;
+            for row in active {
+                let Some(pid) = row
+                    .index_data
+                    .as_ref()
+                    .and_then(|v| v["owner_pid"].as_i64())
+                else {
+                    continue;
+                };
+                if crate::discovery::pid_alive(pid)
+                    && !(include_this_process && pid == i64::from(std::process::id()))
+                {
+                    continue;
+                }
+                if let (Some(sid), Some(tid), Some(state)) = (
+                    row.scope.session_soul_id.as_deref(),
+                    row.aggregate_key.as_str(),
+                    row.scope.session_turn_state_id.as_deref(),
+                ) {
+                    w.db.interrupt_abandoned_run(sid, tid, state)?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    pub(crate) fn load_queue(
+        &self,
+        sid: String,
+    ) -> StoreFuture<'_, (Vec<Turn>, Option<HoldReason>)> {
+        self.call(move |w| {
+            let rows = w.db.list_pending_turns()?;
+            use vis_codec::storage::StoredValue as S;
+            let paused = rows.holds.get(&sid).map(|hold| {
+                if matches!(hold, S::Map(entries) if entries.iter().any(|(key, value)| {
+                    matches!(key, S::String(k) | S::Keyword(None, k) if k == "reason")
+                        && matches!(value, S::String(v) | S::Keyword(None, v) if v == "turn_interrupted")
+                })) {
+                    HoldReason::TurnInterrupted
+                } else {
+                    HoldReason::TurnFailed
+                }
+            });
+            let mut turns = Vec::new();
+            for row in rows
+                .turns
+                .into_iter()
+                .filter(|row| row.session_id == sid && row.kind == db::PendingKind::Queued)
+            {
+                let text = vis_codec::storage::json_document(&row.payload)
+                    .map_err(|_| db::Error::Invalid("Cannot read queued turn."))?;
+                let Ok(mut doc) = serde_json::from_str::<Value>(&text) else {
+                    continue;
+                };
+                let Some(data) = doc["value"].as_object_mut() else {
+                    continue;
+                };
+                let Some((turn, input)) = data.remove("turn").zip(data.remove("input")) else {
+                    continue;
+                };
+                let (Ok(mut turn), Ok(input)) = (
+                    serde_json::from_value::<Turn>(turn),
+                    serde_json::from_value(input),
+                ) else {
+                    continue;
+                };
+                turn.input = input;
+                turns.push(turn);
+            }
+            Ok((turns, paused))
+        })
+    }
+    pub(crate) fn load_goal(&self, sid: String) -> StoreFuture<'_, Option<vis_engine::goal::Goal>> {
+        self.call(move |w| {
+            w.db.session_goal(&sid)?
+                .map(serde_json::from_value)
+                .transpose()
+                .map_err(Into::into)
+        })
+    }
+
+    pub(crate) fn save_goal(&self, sid: String, goal: Value) -> StoreFuture<'_, bool> {
+        self.call(move |w| {
+            let revision = goal["revision"]
+                .as_i64()
+                .ok_or(db::Error::Invalid("Invalid goal revision."))?;
+            w.db.session_compare_goal(&sid, revision - 1, Some(&goal))
+        })
+    }
+
+    pub(crate) fn record_workspace_command(
+        &self,
+        run: Run,
+        request: String,
+        position: u64,
+        content: Vec<Value>,
+    ) -> StoreFuture<'_, ()> {
+        self.call(move |w| {
+            let saved = w.db.iteration_append_run(&db::NewIteration {
+                turn_id: run.turn_id,
+                code: request.clone(),
+                forms: vec![json!({"scope":format!("t{position}/i1/f1"),"tag":"user-slash","src":request})],
+                answer: Some(Value::Array(content)),
+                duration_ms: Some(0),
+                llm_full_duration_ms: Some(0),
+                ..Default::default()
+            }, &run.run_id)?;
+            if saved.is_none() {
+                return Err(db::Error::Invalid("The workspace command is not active."));
+            }
+            Ok(())
+        })
+    }
+
+    pub(crate) fn turn_record(
+        &self,
+        run: Run,
+        record: Record,
+        cost_usd: Option<f64>,
+        request_health: Option<crate::turns::usage::RequestHealth>,
+        selected: Option<vis_providers::canonical::Route>,
+    ) -> StoreFuture<'_, (bool, Option<db::FinishTurn>)> {
+        self.call(move |w| match record {
+            Record::Start(_) => Ok((w.db.turn_run_is_active(&run.turn_id, &run.run_id)?, None)),
+            Record::Step(mut step) => {
+                let replay = restart::replay_step(&run, &step)?;
+                let council_publications = w
+                    .council_publications
+                    .remove(&(run.run_id.clone(), step.position))
+                    .map(Value::Array);
+                let llm_routing = routing(&step);
+                let thinking = step.thinking();
+                let tokens = tokens(&step);
+                #[cfg(any(
+                    all(
+                        any(target_os = "macos", target_os = "linux"),
+                        any(target_arch = "aarch64", target_arch = "x86_64")
+                    ),
+                    all(windows, target_arch = "x86_64")
+                ))]
+                let mut attachments = w.take_attachments(&run, step.position);
+                #[cfg(not(any(
+                    all(
+                        any(target_os = "macos", target_os = "linux"),
+                        any(target_arch = "aarch64", target_arch = "x86_64")
+                    ),
+                    all(windows, target_arch = "x86_64")
+                )))]
+                let mut attachments = Vec::new();
+                attachments.extend(core::mem::take(&mut step.generated_images).into_iter().map(
+                    |image| db::NewAttachment {
+                        kind: Some("image".into()),
+                        media_type: image.media_type,
+                        audience: Some("user".into()),
+                        base64: Some(image.data),
+                        ..Default::default()
+                    },
+                ));
+                Ok((
+                    w.db.iteration_append_checkpoint(
+                        &db::NewIteration {
+                            turn_id: run.turn_id,
+                            code: step
+                                .forms
+                                .iter()
+                                .map(|f| f.code.as_str())
+                                .collect::<Vec<_>>()
+                                .join("\n\n"),
+                            forms: step.stored_forms(),
+                            thinking,
+                            assistant_prose: step.assistant_prose,
+                            answer: step.answer.clone().map(Value::Array),
+                            error: step.error.as_ref().map(|m| json!({"message":m})),
+                            tokens,
+                            cost_usd,
+                            prompt_cache_reusable_tokens: request_health
+                                .as_ref()
+                                .and_then(|health| health.cache.map(|(tokens, _)| tokens)),
+                            prompt_cache_continuity: request_health
+                                .as_ref()
+                                .and_then(|health| health.cache.map(|(_, tag)| tag.into())),
+                            request_health: request_health.map(|health| health.fields),
+                            duration_ms: step.duration_ms.map(integer),
+                            llm_full_duration_ms: step.model_duration_ms.map(integer),
+                            returned_empty_code: step.forms.is_empty() && step.error.is_none(),
+                            llm_routing,
+                            attachments,
+                            council_publications,
+                            ..Default::default()
+                        },
+                        &run.run_id,
+                        &replay,
+                    )?
+                    .is_some(),
+                    None,
+                ))
+            }
+            Record::End {
+                outcome,
+                completed_at,
+            } => {
+                #[cfg(any(
+                    all(
+                        any(target_os = "macos", target_os = "linux"),
+                        any(target_arch = "aarch64", target_arch = "x86_64")
+                    ),
+                    all(windows, target_arch = "x86_64")
+                ))]
+                w.discard_attachments(&run);
+                w.council_publications
+                    .retain(|(state, _), _| *state != run.run_id);
+                let (status, prior) = match outcome.status {
+                    Status::Cancelled => (db::TurnStatus::Interrupted, Some("cancelled".into())),
+                    Status::Failed => (db::TurnStatus::Error, None),
+                    Status::Suspended => (db::TurnStatus::Done, Some("complete".into())),
+                    _ => (db::TurnStatus::Done, None),
+                };
+                let steps =
+                    w.db.turns_iteration_usage(std::slice::from_ref(&run.turn_id))?;
+                let (tokens, mut cost) = accounting(
+                    steps
+                        .get(&run.turn_id)
+                        .map(Vec::as_slice)
+                        .unwrap_or_default(),
+                );
+                // A cancelled first call can have a route but no iteration or usage.
+                if let Some(route) = selected {
+                    let cost = cost.get_or_insert_with(Default::default);
+                    if cost.model.is_none() {
+                        cost.model = Some(route.model);
+                        cost.provider = Some(route.provider);
+                    }
+                }
+                let duration_ms = w.db.session_turn(&run.session_id, &run.turn_id)?.map(|t| {
+                    if t.meta.status == db::TurnStatus::Running && t.total_cost > 0.0 {
+                        let total = &mut cost.get_or_insert_with(Default::default).total_cost;
+                        *total = Some(total.unwrap_or_default() + t.total_cost);
+                    }
+                    integer(completed_at)
+                        .saturating_sub(t.meta.created_at)
+                        .max(0)
+                });
+                let finish = db::FinishTurn {
+                    status: Some(status),
+                    duration_ms,
+                    tokens,
+                    cost,
+                    prior_outcome: prior,
+                    iteration_count: Some(integer(outcome.iteration_count)),
+                    content: Some(Value::Array(outcome.content)),
+                    error: outcome.error.map(|m| json!({"message":m})),
+                    ..Default::default()
+                };
+                let written = w.db.turn_finish_run(&run.turn_id, &run.run_id, &finish)?;
+                if written
+                    && let Err(error) =
+                        restart::forget(&w.db, &run.session_id, &run.turn_id, &run.run_id)
+                {
+                    eprintln!("Cannot clear the finished turn checkpoint: {error}");
+                }
+                Ok((written, written.then_some(finish)))
+            }
+            Record::Park { clean, .. } => {
+                #[cfg(any(
+                    all(
+                        any(target_os = "macos", target_os = "linux"),
+                        any(target_arch = "aarch64", target_arch = "x86_64")
+                    ),
+                    all(windows, target_arch = "x86_64")
+                ))]
+                w.discard_attachments(&run);
+                w.council_publications
+                    .retain(|(state, _), _| *state != run.run_id);
+                Ok((restart::park(&w.db, &run, clean)?, None))
+            }
+        })
+    }
+}
+
+impl NativeStore {
+    pub(crate) fn sdk_state(
+        &self,
+        owner: String,
+        op: vis_core::turns::State,
+    ) -> StoreFuture<'_, Value> {
+        self.call(move |worker| state(worker, format!("sdk:{owner}"), op, true))
+    }
+
+    #[cfg(any(
+        all(
+            any(target_os = "macos", target_os = "linux"),
+            any(target_arch = "aarch64", target_arch = "x86_64")
+        ),
+        all(windows, target_arch = "x86_64")
+    ))]
+    pub(crate) fn extension_caller(
+        &self,
+        sid: String,
+        run: Option<String>,
+    ) -> vis_core::store::StoreResult<Value> {
+        self.call_blocking(move |w| {
+            let turn = match run {
+                Some(turn) => {
+                    w.db.session_turn(&sid, &turn)?
+                        .map_or(1, |row| row.meta.position)
+                }
+                None => 1,
+            };
+            let is_child = w.db.agent_info(&sid)?.is_some();
+            Ok(json!({"session_id":sid, "turn":turn, "is_child":is_child}))
+        })
+    }
+
+    #[cfg(any(
+        all(
+            any(target_os = "macos", target_os = "linux"),
+            any(target_arch = "aarch64", target_arch = "x86_64")
+        ),
+        all(windows, target_arch = "x86_64")
+    ))]
+    pub(crate) fn extension_state(
+        &self,
+        owner: String,
+        op: vis_core::turns::State,
+    ) -> StoreResult<Value> {
+        self.call_blocking(move |worker| state(worker, owner, op, false))
+    }
+}
+
+fn state(
+    worker: &Worker,
+    owner: String,
+    op: vis_core::turns::State,
+    sdk: bool,
+) -> db::Result<Value> {
+    use vis_codec::storage::{StoredValue as S, json_document, parse_document};
+    use vis_core::turns::State;
+    let root = db::AggregateFilter {
+        extension_id: Some(owner),
+        exact_scope: !sdk,
+        kind: Some(S::String("py-state".into())),
+        limit: Some(-1),
+        ..Default::default()
+    };
+    let by_key = |key: String| db::AggregateFilter {
+        aggregate_key: Some(S::String(key)),
+        ..root.clone()
+    };
+    let decode = |row: db::Aggregate| -> db::Result<Value> {
+        row.content.map_or(Ok(Value::Null), |data| {
+            if !sdk {
+                return db::aggregate_content_to_json(data);
+            }
+            let text = json_document(&data).map_err(|_| db::Error::Invalid("Invalid state."))?;
+            let doc: Value =
+                serde_json::from_str(&text).map_err(|_| db::Error::Invalid("Invalid state."))?;
+            Ok(doc.get("value").cloned().unwrap_or_default())
+        })
+    };
+    let save = |key: String, value: Value| -> db::Result<()> {
+        let content = if sdk {
+            parse_document(json!({"version":1,"value":value}).to_string().as_bytes())
+                .map_err(|_| db::Error::Invalid("Invalid SDK state."))?
+        } else {
+            db::aggregate_content_from_json(&value)
+        };
+        worker.db.extension_aggregate_put(&db::NewAggregate {
+            extension_id: root.extension_id.clone().unwrap_or_default(),
+            aggregate_key: S::String(key),
+            kind: S::String("py-state".into()),
+            index_data: None,
+            content: Some(content),
+            scope: Default::default(),
+        })?;
+        Ok(())
+    };
+    let value = match op {
+        State::List => {
+            let mut values = serde_json::Map::new();
+            for row in worker.db.extension_aggregate_list(&root)? {
+                if let Some(key) = row.aggregate_key.as_str().map(str::to_owned) {
+                    let value = decode(row)?;
+                    if sdk || !value.is_null() {
+                        values.insert(key, value);
+                    }
+                }
+            }
+            Value::Object(values)
+        }
+        State::Get(key) => {
+            let row = worker.db.extension_aggregate_get(&by_key(key))?;
+            let found = row.is_some();
+            let value = row.map(decode).transpose()?.unwrap_or_default();
+            return Ok(if sdk {
+                json!({"found":found,"value":value})
+            } else {
+                value
+            });
+        }
+        State::Set(key, value) => {
+            save(key, value)?;
+            Value::Null
+        }
+        State::Delete(key) => {
+            worker.db.extension_aggregate_delete(&by_key(key))?;
+            Value::Null
+        }
+        State::Clear => {
+            worker.db.extension_aggregate_delete(&root)?;
+            Value::Null
+        }
+        State::Update(values) => {
+            for (k, v) in values {
+                save(k, v)?;
+            }
+            Value::Null
+        }
+        State::Pop(key, fallback) => {
+            let filter = by_key(key);
+            let row = worker.db.extension_aggregate_get(&filter)?;
+            worker.db.extension_aggregate_delete(&filter)?;
+            row.map(decode).transpose()?.unwrap_or(fallback)
+        }
+    };
+    Ok(if sdk { json!({"value":value}) } else { value })
+}

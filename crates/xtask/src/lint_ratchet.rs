@@ -1,0 +1,313 @@
+//! Count the strict Clippy lints in non-test code and refuse a count that goes up.
+//!
+//! The lints in `LINTS` have findings today, so `Cargo.toml` cannot deny them yet.
+//! `tools/lint-ratchet.json` keeps the count per OS, lint and crate. A count can go down
+//! (then run `--lower`) but never up. When a lint has no finding in each crate,
+//! move it to `deny` in `[workspace.lints]` and remove it here.
+
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs, io,
+    io::BufRead as _,
+    path::Path,
+    process::{Command, Stdio},
+};
+
+const BASELINE: &str = "tools/lint-ratchet.json";
+/// `indexing_slicing` with a string literal key. See `keyed`.
+const KEYED: &str = "clippy::indexing_slicing_keyed";
+
+/// The ratchet lints: Clippy lints first, then rustc lints. Keep each part sorted.
+pub(crate) const LINTS: &[&str] = &[
+    "clippy::arithmetic_side_effects",
+    "clippy::as_conversions",
+    "clippy::cast_lossless",
+    "clippy::cast_possible_truncation",
+    "clippy::cast_possible_wrap",
+    "clippy::cast_precision_loss",
+    "clippy::cast_sign_loss",
+    "clippy::exit",
+    "clippy::expect_used",
+    "clippy::indexing_slicing",
+    "clippy::large_stack_arrays",
+    "clippy::multiple_unsafe_ops_per_block",
+    "clippy::panic",
+    "clippy::panic_in_result_fn",
+    "clippy::print_stderr",
+    "clippy::print_stdout",
+    "clippy::string_slice",
+    "clippy::undocumented_unsafe_blocks",
+    "clippy::unreachable",
+    "clippy::unwrap_in_result",
+    "clippy::unwrap_used",
+    "unreachable_pub",
+    "unused_qualifications",
+];
+
+/// Each run is one feature set. The diagnostics of all runs are merged.
+const RUNS: &[&[&str]] = &[
+    &["--workspace", "--lib", "--bins"],
+    &["-p", "vis-gateway", "--lib", "--bins", "--features", "full"],
+];
+
+type Counts = BTreeMap<String, BTreeMap<String, usize>>;
+
+/// `lint-ratchet [--lower] [--target <triple>]`. Each OS has its own counts:
+/// code under `cfg(target_os)` differs.
+pub(crate) fn check(root: &Path, args: &[&str]) -> io::Result<()> {
+    let (lower, target) = match args {
+        [] => (false, None),
+        ["--lower"] => (true, None),
+        ["--target", target] => (false, Some(*target)),
+        ["--lower", "--target", target] | ["--target", target, "--lower"] => (true, Some(*target)),
+        _ => {
+            return Err(io::Error::other(
+                "usage: xtask lint-ratchet [--lower] [--target <triple>]",
+            ));
+        }
+    };
+    let os = target.map_or(std::env::consts::OS, target_os);
+    let mut baseline: BTreeMap<String, Counts> =
+        serde_json::from_slice(&fs::read(root.join(BASELINE))?)?;
+    let allowed = baseline.get(os).ok_or_else(|| {
+        io::Error::other(format!(
+            "{BASELINE} has no counts for {os}. Run the ratchet on {os} with --lower once."
+        ))
+    });
+    let present = scan(root, target)?;
+    let (up, down) = match &allowed {
+        Ok(allowed) => compare(allowed, &present),
+        Err(_) if lower => (Vec::new(), Vec::new()),
+        Err(error) => return Err(io::Error::other(error.to_string())),
+    };
+    if !up.is_empty() {
+        return Err(io::Error::other(format!(
+            "Lint count went up on {os}. Fix the new findings in non-test code:\n{}",
+            up.join("\n")
+        )));
+    }
+    if lower {
+        baseline.insert(os.into(), present.clone());
+        let mut bytes = serde_json::to_vec_pretty(&json!(baseline))?;
+        bytes.push(b'\n');
+        fs::write(root.join(BASELINE), bytes)?;
+    } else if !down.is_empty() {
+        println!(
+            "Lint count went down on {os}. Lower the baseline: cargo run -p xtask -- lint-ratchet --lower\n{}",
+            down.join("\n")
+        );
+    }
+    for lint in LINTS.iter().chain([&KEYED]) {
+        let total: usize = present.get(*lint).map_or(0, |m| m.values().sum());
+        println!("{total:>6} {lint}");
+    }
+    Ok(())
+}
+
+fn target_os(triple: &str) -> &'static str {
+    ["linux", "windows", "android", "ios", "freebsd", "wasm32"]
+        .into_iter()
+        .find(|os| triple.contains(os))
+        .unwrap_or(if triple.contains("apple-darwin") {
+            "macos"
+        } else {
+            "other"
+        })
+}
+
+fn compare(allowed: &Counts, present: &Counts) -> (Vec<String>, Vec<String>) {
+    let (mut up, mut down) = (Vec::new(), Vec::new());
+    for lint in LINTS.iter().chain([&KEYED]) {
+        let old = allowed.get(*lint);
+        let new = present.get(*lint);
+        let crates: BTreeSet<&String> = old
+            .into_iter()
+            .chain(new)
+            .flat_map(BTreeMap::keys)
+            .collect();
+        for krate in crates {
+            let was = old.and_then(|m| m.get(krate)).copied().unwrap_or(0);
+            let now = new.and_then(|m| m.get(krate)).copied().unwrap_or(0);
+            let row = format!("  {lint} {krate}: {was} -> {now}");
+            match now.cmp(&was) {
+                std::cmp::Ordering::Greater => up.push(row),
+                std::cmp::Ordering::Less => down.push(row),
+                std::cmp::Ordering::Equal => {}
+            }
+        }
+    }
+    (up, down)
+}
+
+fn scan(root: &Path, target: Option<&str>) -> io::Result<Counts> {
+    let jobs = std::env::var("VIS_BUILD_JOBS").unwrap_or_else(|_| "2".into());
+    let mut flags = Vec::new();
+    for lint in LINTS {
+        flags.extend(["-W", lint]);
+    }
+    let mut seen = BTreeSet::new();
+    let mut counts = Counts::new();
+    for run in RUNS {
+        // A separate target directory keeps the cache of the -D warnings Clippy run.
+        let mut child = Command::new(env!("CARGO"))
+            .args(["clippy", "--locked", "--quiet", "--message-format=json"])
+            .arg(format!("-j{jobs}"))
+            .args(["--target-dir", "target/lint-ratchet"])
+            .args(
+                target
+                    .map(|target| ["--target", target])
+                    .into_iter()
+                    .flatten(),
+            )
+            .args(*run)
+            .arg("--")
+            .args(&flags)
+            .current_dir(root)
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| io::Error::other("No Clippy output."))?;
+        for line in io::BufReader::new(stdout).lines() {
+            let message: Value = match serde_json::from_str(&line?) {
+                Ok(value) => value,
+                Err(_) => continue,
+            };
+            if let Some((lint, krate, key)) = finding(&message)
+                && seen.insert(key)
+            {
+                *counts.entry(lint).or_default().entry(krate).or_default() += 1;
+            }
+        }
+        if !child.wait()?.success() {
+            return Err(io::Error::other("Clippy failed. Run it to see the errors."));
+        }
+    }
+    Ok(counts)
+}
+
+fn finding(message: &Value) -> Option<(String, String, String)> {
+    if message["reason"] != "compiler-message" {
+        return None;
+    }
+    let lint = message["message"]["code"]["code"].as_str()?;
+    if !LINTS.contains(&lint) {
+        return None;
+    }
+    let spans = message["message"]["spans"].as_array()?;
+    let span = spans
+        .iter()
+        .find(|span| span["is_primary"] == true)
+        .or_else(|| spans.first())?;
+    let krate = package_name(message["package_id"].as_str()?)?;
+    let lint = if lint == "clippy::indexing_slicing" && keyed(span) {
+        KEYED
+    } else {
+        lint
+    };
+    let key = format!(
+        "{lint} {} {}:{}",
+        span["file_name"].as_str()?,
+        span["line_start"],
+        span["column_start"]
+    );
+    Some((lint.into(), krate, key))
+}
+
+/// The text of a span, such as `value["id"]`.
+fn snippet(span: &Value) -> String {
+    let lines = span["text"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let last = lines.len().saturating_sub(1);
+    lines
+        .iter()
+        .enumerate()
+        .map(|(n, line)| {
+            let text = line["text"].as_str().unwrap_or_default();
+            let from = usize::try_from(line["highlight_start"].as_u64().unwrap_or(1))
+                .unwrap_or(1)
+                .saturating_sub(1);
+            let to = usize::try_from(line["highlight_end"].as_u64().unwrap_or(1))
+                .unwrap_or(1)
+                .saturating_sub(1);
+            let (from, to) = if n == last {
+                (from, to)
+            } else {
+                (from, text.len())
+            };
+            text.get(from..to).unwrap_or_default().to_owned()
+        })
+        .collect()
+}
+
+/// An index with a string literal: `value["id"]`. On a JSON value a read gives null
+/// and cannot panic, so it is counted apart from positional indexing.
+fn keyed(span: &Value) -> bool {
+    let text = snippet(span);
+    let text = text.trim_end();
+    text.ends_with("\"]") && text.contains("[\"")
+}
+
+/// `path+file:///a/crates/core/vis-core#0.0.1` or `...#vis-core@0.0.1` -> `vis-core`.
+fn package_name(id: &str) -> Option<String> {
+    let (path, fragment) = id.split_once('#')?;
+    let name = match fragment.split_once('@') {
+        Some((name, _)) => name,
+        None => path.rsplit('/').next()?,
+    };
+    Some(name.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn package_names_from_both_id_forms() {
+        assert_eq!(
+            package_name("path+file:///w/crates/core/vis-core#0.0.1").as_deref(),
+            Some("vis-core")
+        );
+        assert_eq!(
+            package_name("path+file:///w/crates/xtask#vis-x@0.0.1").as_deref(),
+            Some("vis-x")
+        );
+    }
+
+    #[test]
+    fn a_string_key_is_counted_apart() {
+        let span = |text: &str, from: u64, to: u64| json!({"text":[{"text":text,"highlight_start":from,"highlight_end":to}]});
+        assert!(keyed(&span("let a = row[\"id\"];", 9, 18)));
+        assert!(!keyed(&span("let a = rows[0];", 9, 16)));
+        assert!(!keyed(&span("let a = &s[..n];", 10, 16)));
+    }
+
+    #[test]
+    fn os_from_target() {
+        assert_eq!(target_os("x86_64-unknown-linux-gnu"), "linux");
+        assert_eq!(target_os("aarch64-apple-darwin"), "macos");
+        assert_eq!(target_os("x86_64-pc-windows-msvc"), "windows");
+    }
+
+    #[test]
+    fn only_a_higher_count_fails() {
+        let base: Counts = serde_json::from_value(
+            json!({"clippy::panic": {"a": 2, "b": 1}, "clippy::unwrap_used": {"a": 1}}),
+        )
+        .unwrap();
+        let now: Counts = serde_json::from_value(
+            json!({"clippy::panic": {"a": 1, "c": 1}, "clippy::unwrap_used": {"a": 1}}),
+        )
+        .unwrap();
+        let (up, down) = compare(&base, &now);
+        assert_eq!(up, ["  clippy::panic c: 0 -> 1"]);
+        assert_eq!(
+            down,
+            ["  clippy::panic a: 2 -> 1", "  clippy::panic b: 1 -> 0"]
+        );
+    }
+}

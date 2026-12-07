@@ -5,9 +5,6 @@ by `gh run view --json`, trimmed to six jobs and otherwise untouched — real id
 one job that fails and two that are still running when the first poll lands.
 
 `fixtures/ops.json` records the updates sent to the engine; `view.json` is the final picture.
-`test/com/blockether/vis/internal/view/gh_view_test.clj`
-replays that same `ops.json` through the engine's own live dispatch, so an op this extension emits
-that the engine would refuse turns a Clojure test red rather than failing in front of a human.
 """
 
 import json
@@ -41,9 +38,7 @@ def golden(name, actual):
     """The captured expectation — WRITTEN when the file is missing, compared when it is.
 
     A golden nobody can regenerate is a golden nobody dares to change. Delete the file,
-    run this suite, and read the diff before committing what it captured;
-    `gh_live_test.clj` then replays the re-captured `ops.json` through the engine, so
-    nothing this file re-blesses is blessed by this file alone.
+    run this suite, and read the diff before committing what it captured.
     """
     path = FIXTURES / name
     if not path.exists():
@@ -215,10 +210,10 @@ def test_a_poll_reads_as_the_seven_answers():
     assert shape["rows"][0]["parent"] == "tests"
     assert shape["rows"][1]["parent"] == "tests"
     # Regression, session 641fbdc0-44a9-46dd-86c9-3e8b9bdf878b: a parent with one leg
-    # stayed flat, so `lint / clj-kondo` sat unfolded among the folded matrices and was
+    # stayed flat, so `lint / clippy` sat unfolded among the folded matrices and was
     # the only row still saying its parent. Every parent folds, one leg or five.
     lint = next(row for row in shape["rows"] if row["id"] == "95742028809")
-    assert (lint["parent"], lint["cells"][0]) == ("lint", "clj-kondo")
+    assert (lint["parent"], lint["cells"][0]) == ("lint", "clippy")
     # The row under a group says only the variant: the group above it already said the rest.
     assert shape["rows"][0]["cells"][0] == "macos-latest"
     # Every concurrently running job is selected; the elapsed column waits for its end.

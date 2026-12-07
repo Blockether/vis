@@ -38,7 +38,7 @@ LOG = logging.getLogger("durable")
 # `edit`, `show` or a plain `open`, so no other name is needed here.
 STEPS = ["py3"]
 # Directories that are not the work of a session.
-SKIPPED = {".git", "__pycache__", "node_modules", ".cpcache", ".venv", "target", ".pytest_cache", ".ruff_cache", ".clj-kondo", ".lsp"}
+SKIPPED = {".git", "__pycache__", "node_modules", ".venv", "target", ".pytest_cache", ".ruff_cache", ".lsp"}
 # Entries of /tmp that belong to the worker (it names them) or to Vis and the tools.
 PRIVATE_TMP = set(os.environ.get("DURABLE_PRIVATE_TMP", "").split(":"))
 INTERNAL_TMP = (".", "vis-gateway-", "vis-turn-trace-", "vis-lang-", "uv-", "hsperfdata_")

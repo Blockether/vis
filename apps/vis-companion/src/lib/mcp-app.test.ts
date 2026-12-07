@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import gatewaySchema from '../../../../packages/vis-contract/resources/vis-contract/schema/gateway.json';
-import fixture from '../../../../packages/vis-contract/resources/vis-contract/fixtures/mcp-app.json';
+import gatewaySchema from '../../../../contract/schema/gateway.json';
+import fixture from '../../../../contract/fixtures/mcp-app.json';
 import {
   McpAppBridge,
   MCP_APP_VIEW_SANDBOX,

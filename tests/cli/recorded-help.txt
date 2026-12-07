@@ -1,0 +1,1392 @@
+# Rendered built-in Vis CLI help at 21fe5a13815220dd64e01328aa3ade859766b126
+@@ <root>
+  Vis - a coding agent that edits, runs and verifies code in your repo, with a persistent sandboxed runtime.
+
+USAGE
+  vis-agent -p [FLAGS] "prompt"  Run one-shot agent work.
+  vis-agent <command> [args...]  Run a command.
+  vis-agent <command> --help     Show command help.
+  vis-agent [--help|--version]   Show this help, or the version.
+
+ONE-SHOT FLAGS
+  -p, --print                    Run one-shot agent work; required for a prompt.
+  --json                         Print result as JSON.
+  --code                         Print only final answer code blocks.
+  --json-schema JSON|@FILE       Return answer JSON that matches a schema.
+  --raw                          Print plain text, no markdown styling.
+  --toggles NAME=VAL[,..]        Set registered toggles for this run only.
+  --full-trace-stream            Stream pretty human trace.
+  --full-trace-json-stream       Stream raw JSON trace frames.
+  --trajectory PATH              Write an ATIF trajectory file.
+  --provider PROVIDER            Override provider.
+  --model MODEL                  Override model, or use provider/model.
+  --reasoning-effort E           Exact provider-native effort that the model offers.
+  --name NAME                    Agent name for this run.
+  --db PATH|:memory              SQLite store directory or in-memory DB.
+  --session-id ID                Continue an existing persisted session.
+  --persist                      Persist as a :cli session.
+  --no-global                    Skip ~/.vis config, extensions, AGENTS.md and skills.
+  --no-project                   Skip project config, extensions, AGENTS.md and skills.
+  --vanilla                      Both --no-global and --no-project. Providers stay.
+  --extensions LIST              Only these (gh,py), all but these (-spel) or none.
+  --tools LIST                   Only these tools (py.lint_code) or all but these (-py.repl_stop).
+  --debug, --verbose, -v         Enable verbose debug logging.
+  --                             End flags: every later word is prompt text.
+  --help, -h                     Show help.
+
+RUNTIME
+  --runtime ID                   Select the runtime for new sessions in this start.
+
+GATEWAY (WHICH DAEMON RUNS THE WORK)
+  --gateway HOST[:PORT]|URL      Drive another machine's gateway (VIS_GATEWAY_URL).
+  --gateway-token TOKEN          Bearer token that gateway requires (VIS_GATEWAY_TOKEN).
+
+WEB APP
+  vis-agent web                  Open the web app, starting the local gateway when needed.
+  vis-agent web --port PORT      Use the gateway on PORT, or start it there (also --host).
+
+DESKTOP APP
+  vis-agent desktop              Open the selected track, starting the local gateway when needed.
+  vis-agent desktop --no-gateway Open the app without the local gateway (also --gateway).
+  vis-agent desktop --update     Check release updates, or rebuild the current dev source.
+  vis-agent desktop --track dev  Build from source once; leave the engine track unchanged.
+
+UPDATES
+  vis-agent update               Install the newest build of the recorded track (release).
+  --track release|beta|dev       Release, green-CI native beta, or main.
+  vis-agent switch list          Show the installed build and every version you can select.
+  vis-agent switch <identifier>  Install and run that release, beta or dev build from now on.
+  vis-agent uninstall            Remove Vis, its data and the desktop app (--keep-data keeps data).
+
+CONFIGURATION
+  ~/.vis/config.yml              Global settings: providers, models, tools.
+  <project>/vis.yml              Project settings; .vis/config.yml overrides it.
+  vis-agent providers status     Show provider auth and model catalogs.
+  vis-agent doctor               Diagnose config, extensions, stale state.
+
+EXAMPLES
+  vis-agent -p "fix failing tests"
+  vis-agent -p --json "summarize this repo"
+  vis-agent -p --provider zai-coding-plan --model glm-5.3 --reasoning-effort high --json "task"
+  vis-agent -p --toggles reasoning_level=deep "refactor carefully"
+  vis-agent -p --full-trace-json-stream --db :memory "debug startup"
+  vis-agent sessions search sqlite
+  vis-agent --gateway 10.0.0.5 --gateway-token TOKEN sessions list
+
+COMMANDS
+  channels        Run a registered channel (TUI, ...).
+  set             Read or change Vis settings.
+  stdio           Serve a Python SDK-owned local engine over stdin/stdout without HTTP.
+  providers       Inspect, authenticate, and introspect LLM providers.
+  sessions        List, show, fork, delete, search, export or import persisted sessions.
+  projects        List projects, or delete one (optionally with every session in it).
+  automations     List, show, create, run, pause, resume or delete automations.
+  doctor          Run cross-extension diagnostics, and reclaim stale session journals.
+  speech          Manage the gateway's built-in local speech models and voices.
+  decisions       Install and inspect pinned decision models.
+  extension       Manage packages and review access for loose files. A runtime with discovery loads loose files without a manifest.
+  gateway         Start, inspect, or stop the long-lived gateway daemon.
+  web             Open the Vis web app in a browser from the gateway at --host/--port, starting this database's gateway there when none answers. Keep it running while you use the app; Ctrl-C stops it.
+  mcp             Configure MCP servers with the commands and arguments of `claude mcp`, and manage gateway servers.
+  runtime         List runtimes or run a command from a runtime package.
+  python          Run embedded Python, or pass commands unchanged to bundled uv: vis-agent python uv [ARGS...]
+
+Run "vis-agent <command> --help" for more information about a command.
+
+@@ channels
+USAGE
+  vis-agent channels <name> [args...]
+
+DESCRIPTION
+  Run a registered channel (TUI, ...).
+
+@@ set
+USAGE
+  vis-agent set <subcommand>
+
+DESCRIPTION
+  Read or change Vis settings.
+
+SUBCOMMANDS
+  runtime         Read or change the runtime for new sessions.
+
+Run "vis-agent set <subcommand> --help" for more details.
+
+@@ set runtime
+USAGE
+  vis-agent set runtime [ID]
+
+DESCRIPTION
+  Read or change the runtime for new sessions.
+
+ARGUMENTS
+  [id]            An installed runtime ID.
+
+@@ stdio
+USAGE
+  vis-agent stdio
+
+DESCRIPTION
+  Serve a Python SDK-owned local engine over stdin/stdout without HTTP.
+
+USE FROM PYTHON
+  Agent() and Client.stdio() start this command for you, select a private
+  session database, and stop the process when their context closes.
+
+  from blockether.vis import Agent
+  with Agent(project=".") as agent:
+      print(agent.run("Summarize this project")["status"])
+
+  Install the Python SDK and a compatible Vis executable separately.
+  A task can incur provider charges and access project files.
+
+DIRECT USE
+  Set VIS_DB_PATH to an isolated, writable SQLite file path first.
+  This command reads NDJSON requests from stdin and writes a protocol
+  handshake and NDJSON replies to stdout. Keep stdout free of other output.
+  It exits on stdin EOF and neither starts nor stops an HTTP gateway.
+  It is not an interactive shell or an MCP stdio server.
+
+DOCUMENTATION
+  https://vis.blockether.com/python-sdk.html#let-your-program-own-a-private-agent
+
+@@ providers
+USAGE
+  vis-agent providers <list|status|limits|auth|logout> [...]
+
+DESCRIPTION
+  Inspect, authenticate, and introspect LLM providers.
+
+SUBCOMMANDS
+  list            List registered providers with auth state, static limits, and base URLs.
+  status          Show provider authentication status together with static/dynamic limits.
+  limits          Show provider rate-limit metadata and any dynamic quota report.
+  auth            Run a provider's interactive authentication flow.
+  logout          Clear saved credentials for a provider.
+
+Run "vis-agent providers <subcommand> --help" for more details.
+
+@@ providers list
+USAGE
+  vis-agent providers list
+
+DESCRIPTION
+  List registered providers with auth state, static limits, and base URLs.
+
+@@ providers status
+USAGE
+  vis-agent providers status [provider] [--json] [--quiet]
+
+DESCRIPTION
+  Show provider authentication status together with static/dynamic limits.
+
+JSON OUTPUT
+  One object for a named provider, else an array with one object for each provider.
+  Keys: provider, label, authenticated, state, and source, account_type and error when known.
+  state is verified, rejected, degraded (usable; live check unavailable) or unverified.
+EXIT STATUS
+  With a provider name:
+    0  the provider is authenticated and verified
+    2  the provider is not registered
+    3  the provider is not authenticated, or it rejected the credential
+    4  a credential is saved, but no live check verified it
+  Without a provider name, the exit status is 0.
+
+ARGUMENTS
+  [provider]      Registered provider id (for example: github-copilot). Without it, show every provider.
+
+FLAGS
+  --json              Print the auth state as JSON, without limits, tokens or token previews.
+  --quiet             Print nothing. Read the exit status.
+
+EXAMPLES
+  $ vis-agent providers status
+  $ vis-agent providers status github-copilot
+  $ vis-agent providers status github-copilot --json
+  $ vis-agent providers status github-copilot --quiet && echo signed in
+
+@@ providers limits
+USAGE
+  vis-agent providers limits [provider]
+
+DESCRIPTION
+  Show provider rate-limit metadata and any dynamic quota report.
+
+ARGUMENTS
+  [provider]      Registered provider id.
+
+EXAMPLES
+  $ vis-agent providers limits
+  $ vis-agent providers limits openai-codex
+  $ vis-agent providers limits ollama
+
+@@ providers auth
+USAGE
+  vis-agent providers auth <provider>
+
+DESCRIPTION
+  Run a provider's interactive authentication flow.
+
+ARGUMENTS
+  [provider]      Registered provider id (for example: github-copilot or openai-codex).
+
+EXAMPLES
+  $ vis-agent providers auth github-copilot
+  $ vis-agent providers auth openai-codex
+
+@@ providers logout
+USAGE
+  vis-agent providers logout <provider>
+
+DESCRIPTION
+  Clear saved credentials for a provider.
+
+ARGUMENTS
+  [provider]      Registered provider id.
+
+EXAMPLES
+  $ vis-agent providers logout github-copilot
+  $ vis-agent providers logout openai-codex
+
+@@ sessions
+USAGE
+  vis-agent sessions <list|show|fork|delete|search|export|import> [...]
+
+DESCRIPTION
+  List, show, fork, delete, search, export or import persisted sessions.
+
+SUBCOMMANDS
+  list            List persisted sessions.
+  show            Show one session's metadata, turns, and fork states.
+  fork            Fork a session from its latest state.
+  delete          Delete a session tree from persistent storage.
+  export          Export a session as Markdown, ATIF JSON, HTML, or a snapshot.
+  import          Import a .vissnap snapshot or ATIF JSON as a new session.
+  search          Transcript search with the same matching semantics as the TUI session navigator.
+
+EXAMPLES
+  $ vis-agent sessions
+  $ vis-agent sessions list
+  $ vis-agent sessions show 3a7b2c1d
+  $ vis-agent sessions fork 3a7b2c1d --title "Branch A"
+  $ vis-agent sessions export 3a7b2c1d --md
+  $ vis-agent sessions export 3a7b2c1d --html out.html
+  $ vis-agent sessions export 3a7b2c1d --snapshot work.vissnap
+  $ vis-agent sessions import work.vissnap
+  $ vis-agent sessions search "foo bar"
+
+Run "vis-agent sessions <subcommand> --help" for more details.
+
+@@ sessions list
+USAGE
+  vis-agent sessions list [all|tui|cli]
+
+DESCRIPTION
+  List persisted sessions.
+
+ARGUMENTS
+  [channel]       Optional channel filter (all|tui|cli; default all).
+
+EXAMPLES
+  $ vis-agent sessions list
+  $ vis-agent sessions list tui
+
+@@ sessions show
+USAGE
+  vis-agent sessions show <SESSION-ID>
+
+DESCRIPTION
+  Show one session's metadata, turns, and fork states.
+
+ARGUMENTS
+  <session-id>    Session id (full UUID or unambiguous prefix).
+
+EXAMPLES
+  $ vis-agent sessions show 3a7b2c1d
+
+@@ sessions fork
+USAGE
+  vis-agent sessions fork <SESSION-ID> [--title TITLE]
+
+DESCRIPTION
+  Fork a session from its latest state.
+
+ARGUMENTS
+  <session-id>    Session id (full UUID or unambiguous prefix).
+
+FLAGS
+  --title TITLE       Title to set on the new fork.
+
+EXAMPLES
+  $ vis-agent sessions fork 3a7b2c1d
+  $ vis-agent sessions fork 3a7b2c1d --title "Branch A"
+
+@@ sessions delete
+USAGE
+  vis-agent sessions delete <SESSION-ID>
+
+DESCRIPTION
+  Delete a session tree from persistent storage.
+
+ARGUMENTS
+  <session-id>    Session id (full UUID or unambiguous prefix).
+
+EXAMPLES
+  $ vis-agent sessions delete 3a7b2c1d
+
+@@ sessions export
+USAGE
+  vis-agent sessions export <SESSION-ID> [--md | --atif | --html PATH | --snapshot PATH]
+
+DESCRIPTION
+  Export a session as Markdown, ATIF JSON, HTML, or a snapshot.
+
+ARGUMENTS
+  <session-id>    Session id (full UUID or unambiguous prefix).
+
+FLAGS
+  --md                 Print Markdown to stdout (default).
+  --atif               Print ATIF JSON to stdout.
+  --html HTML          Write styled HTML export to PATH.
+  --snapshot SNAPSHOT  Write a .vissnap snapshot of the session and its subagents to PATH.
+
+EXAMPLES
+  $ vis-agent sessions export 3a7b2c1d --md
+  $ vis-agent sessions export 3a7b2c1d --atif
+  $ vis-agent sessions export 3a7b2c1d --html out.html
+  $ vis-agent sessions export 3a7b2c1d --snapshot work.vissnap
+
+@@ sessions import
+USAGE
+  vis-agent sessions import <FILE> [--root DIR] [--group ID] [--key KEY]
+
+DESCRIPTION
+  Import a .vissnap snapshot or ATIF JSON as a new session.
+
+ARGUMENTS
+  <file>          A .vissnap snapshot or an ATIF JSON file.
+
+FLAGS
+  --root ROOT         Project folder of the restored session. Default: the current folder.
+  --group GROUP       Session group of the restored session. Without --root, its project folder.
+  --key KEY           Restore once: a second import with the same KEY returns the first session.
+
+EXAMPLES
+  $ vis-agent sessions import work.vissnap
+  $ vis-agent sessions import session.json
+  $ vis-agent sessions import work.vissnap --root ~/code/shop --key shop-1
+
+@@ sessions search
+USAGE
+  vis-agent sessions search <query> [--limit N]
+
+DESCRIPTION
+  Transcript search with the same matching semantics as the TUI session navigator.
+
+ARGUMENTS
+  [query]         Words to search for (case-insensitive token prefixes, as in the TUI).
+
+FLAGS
+  --limit LIMIT       Max hits to print (default 25).
+
+EXAMPLES
+  $ vis-agent sessions search "provider credentials"
+  $ vis-agent sessions search "authentication failed" --limit 100
+
+@@ projects
+USAGE
+  vis-agent projects <list|delete> [...]
+
+DESCRIPTION
+  List projects, or delete one (optionally with every session in it).
+
+SUBCOMMANDS
+  list            List projects with their live session counts.
+  delete          Delete a project; with --with-sessions, every session in it too.
+
+EXAMPLES
+  $ vis-agent projects
+  $ vis-agent projects list
+  $ vis-agent projects delete 9f2c1a44
+  $ vis-agent projects delete 9f2c1a44 --with-sessions
+
+Run "vis-agent projects <subcommand> --help" for more details.
+
+@@ projects list
+USAGE
+  vis-agent projects list
+
+DESCRIPTION
+  List projects with their live session counts.
+
+EXAMPLES
+  $ vis-agent projects list
+
+@@ projects delete
+USAGE
+  vis-agent projects delete <PROJECT-ID> [--with-sessions]
+
+DESCRIPTION
+  Delete a project; with --with-sessions, every session in it too.
+
+ARGUMENTS
+  <project-id>    Project id (full UUID or unambiguous prefix).
+
+FLAGS
+  --with-sessions     Also delete every session in the project, not just the project row.
+
+EXAMPLES
+  $ vis-agent projects delete 9f2c1a44
+  $ vis-agent projects delete 9f2c1a44 --with-sessions
+
+@@ automations
+USAGE
+  vis-agent automations <list|show|create|run|pause|resume|delete> [...]
+
+DESCRIPTION
+  List, show, create, run, pause, resume or delete automations.
+
+SUBCOMMANDS
+  list            List automations with their state and next run.
+  show            Show one automation.
+  create          Create an automation from a JSON definition, or update the one with the same name.
+  run             Run an automation now.
+  pause           Pause an automation.
+  resume          Resume a paused automation.
+  delete          Delete an automation and its runs.
+
+FLAGS
+  --json              Print the gateway JSON unchanged, for scripts.
+
+EXAMPLES
+  $ vis-agent automations
+  $ vis-agent automations create automation.json
+  $ vis-agent automations pause 9f2c1a44
+
+Run "vis-agent automations <subcommand> --help" for more details.
+
+@@ automations list
+USAGE
+  vis-agent automations list [--json]
+
+DESCRIPTION
+  List automations with their state and next run.
+
+FLAGS
+  --json              Print the gateway JSON unchanged, for scripts.
+
+EXAMPLES
+  $ vis-agent automations list [--json]
+
+@@ automations show
+USAGE
+  vis-agent automations show <ID> [--json]
+
+DESCRIPTION
+  Show one automation.
+
+ARGUMENTS
+  <id>            Automation id (full UUID or unambiguous prefix).
+
+FLAGS
+  --json              Print the gateway JSON unchanged, for scripts.
+
+EXAMPLES
+  $ vis-agent automations show <ID> [--json]
+
+@@ automations create
+USAGE
+  vis-agent automations create <FILE|->
+
+DESCRIPTION
+  Create an automation from a JSON definition, or update the one with the same name.
+
+ARGUMENTS
+  <file>          JSON definition file, or - for stdin.
+
+EXAMPLES
+  $ vis-agent automations create <FILE|->
+
+@@ automations run
+USAGE
+  vis-agent automations run <ID>
+
+DESCRIPTION
+  Run an automation now.
+
+ARGUMENTS
+  <id>            Automation id (full UUID or unambiguous prefix).
+
+EXAMPLES
+  $ vis-agent automations run <ID>
+
+@@ automations pause
+USAGE
+  vis-agent automations pause <ID>
+
+DESCRIPTION
+  Pause an automation.
+
+ARGUMENTS
+  <id>            Automation id (full UUID or unambiguous prefix).
+
+EXAMPLES
+  $ vis-agent automations pause <ID>
+
+@@ automations resume
+USAGE
+  vis-agent automations resume <ID>
+
+DESCRIPTION
+  Resume a paused automation.
+
+ARGUMENTS
+  <id>            Automation id (full UUID or unambiguous prefix).
+
+EXAMPLES
+  $ vis-agent automations resume <ID>
+
+@@ automations delete
+USAGE
+  vis-agent automations delete <ID>
+
+DESCRIPTION
+  Delete an automation and its runs.
+
+ARGUMENTS
+  <id>            Automation id (full UUID or unambiguous prefix).
+
+EXAMPLES
+  $ vis-agent automations delete <ID>
+
+@@ doctor
+USAGE
+  vis-agent doctor [--purge] [--dry-run] [--days N]
+
+DESCRIPTION
+  Run cross-extension diagnostics, and reclaim stale session journals.
+
+FLAGS
+  --purge             Delete the stale session journals and sandbox snapshots the report lists.
+  --dry-run           With --purge, list exactly what would be deleted and delete nothing.
+  --days N            Staleness cutoff in days (default 14).
+
+EXAMPLES
+  $ vis-agent doctor
+  $ vis-agent doctor --purge --dry-run
+  $ vis-agent doctor --purge --days 30
+
+@@ speech
+USAGE
+  vis-agent speech <models|voices|import|forget|say|transcribe>
+
+DESCRIPTION
+  Manage the gateway's built-in local speech models and voices.
+
+SUBCOMMANDS
+  models          Manage local speech models.
+  voices          List voices in the gateway.
+  import          Import a pocket-tts reference recording.
+  forget          Delete an imported voice.
+  say             Synthesize a line in the gateway.
+  transcribe      Transcribe a WAV in the gateway.
+
+Run "vis-agent speech <subcommand> --help" for more details.
+
+@@ speech models
+USAGE
+  vis-agent speech models <status|download|licenses>
+
+DESCRIPTION
+  Manage local speech models.
+
+SUBCOMMANDS
+  status          Show gateway speech model readiness.
+  download        Prepare gateway speech models.
+  licenses        Show voice model licences and attribution.
+
+Run "vis-agent speech models <subcommand> --help" for more details.
+
+@@ speech models status
+USAGE
+  vis-agent speech models status
+
+DESCRIPTION
+  Show gateway speech model readiness.
+
+@@ speech models download
+USAGE
+  vis-agent speech models download [--parakeet|--piper|--pocket-tts|--vibevoice|--vibevoice-asr|--qwen|--all] [--voice ID]
+
+DESCRIPTION
+  Prepare gateway speech models.
+
+FLAGS
+  --parakeet          Prepare Parakeet ASR.
+  --piper             Prepare Piper speech.
+  --pocket-tts        Prepare pocket-tts speech.
+  --vibevoice         Prepare VibeVoice speech (1.2 GB).
+  --vibevoice-asr     Prepare VibeVoice ASR (2.7 GB).
+  --qwen              Prepare Qwen3-TTS speech (3.7 GB).
+  --all               Prepare every model that comes without a name.
+  --voice VOICE       Piper voice id.
+
+@@ speech models licenses
+USAGE
+  vis-agent speech models licenses [--markdown]
+
+DESCRIPTION
+  Show voice model licences and attribution.
+
+FLAGS
+  --markdown          Print THIRD_PARTY_MODELS.md from the model manifest.
+
+@@ speech voices
+USAGE
+  vis-agent speech voices
+
+DESCRIPTION
+  List voices in the gateway.
+
+@@ speech import
+USAGE
+  vis-agent speech import <clip.wav> --name NAME [--lang en] [--text TEXT]
+
+DESCRIPTION
+  Import a pocket-tts reference recording.
+
+ARGUMENTS
+  <file>          Recording to learn from.
+
+FLAGS
+  --name NAME         Imported voice name.
+  --lang LANG         Language tag.
+  --text TEXT         What the clip says.
+
+@@ speech forget
+USAGE
+  vis-agent speech forget <name>
+
+DESCRIPTION
+  Delete an imported voice.
+
+ARGUMENTS
+  <name>          Voice id.
+
+@@ speech say
+USAGE
+  vis-agent speech say <text> [--voice ID] [--pocket-tts|--vibevoice|--qwen] [--out FILE.wav]
+
+DESCRIPTION
+  Synthesize a line in the gateway.
+
+ARGUMENTS
+  <text>          What to say.
+
+FLAGS
+  --voice VOICE       Voice id.
+  --pocket-tts        Use pocket-tts.
+  --vibevoice         Use VibeVoice.
+  --qwen              Use Qwen3-TTS.
+  --out OUT           Output WAV path.
+
+@@ speech transcribe
+USAGE
+  vis-agent speech transcribe <clip.wav>
+
+DESCRIPTION
+  Transcribe a WAV in the gateway.
+
+ARGUMENTS
+  <file>          WAV to transcribe.
+
+@@ decisions
+USAGE
+  vis-agent decisions models <download|status>
+
+DESCRIPTION
+  Install and inspect pinned decision models.
+
+SUBCOMMANDS
+  models          Manage local decision model assets.
+
+Run "vis-agent decisions <subcommand> --help" for more details.
+
+@@ decisions models
+USAGE
+  vis-agent decisions models <download|status>
+
+DESCRIPTION
+  Manage local decision model assets.
+
+SUBCOMMANDS
+  download        Download an inference bundle and optionally its complete training checkpoint.
+  status          List pinned models and their installed inference bundles.
+
+Run "vis-agent decisions models <subcommand> --help" for more details.
+
+@@ decisions models download
+USAGE
+  vis-agent decisions models download --model NAME [--precision PRECISION] [--training]
+
+DESCRIPTION
+  Download an inference bundle and optionally its complete training checkpoint.
+
+FLAGS
+  --model MODEL          Exact model name from the pinned catalog. (required)
+  --precision PRECISION  Inference precision. The default is FP32 unless configured otherwise.
+  --training             Also download the complete training checkpoint, not Python dependencies.
+
+@@ decisions models status
+USAGE
+  vis-agent decisions models status
+
+DESCRIPTION
+  List pinned models and their installed inference bundles.
+
+@@ extension
+USAGE
+  vis-agent extension <list|install|sync|requests|approve|versions|update|rollback|...> [args...]
+
+DESCRIPTION
+  Manage packages and review access for loose files. A runtime with discovery loads loose files without a manifest.
+
+COMMANDS
+  list            List packages installed for the selected runtime.
+  install         Install an approved release, a reviewed commit or a local extension for the selected runtime.
+  remove          Remove the active package link for the selected runtime. Keep its source and declaration.
+  requests        List pending access requests from loose extensions. Review the source and requests before approval.
+  approve         Approve the exact access requests in a loose extension review. Run /reload to start a new worker.
+  sync            Reconcile global and project YAML packages; reuse pinned sources and ready environments.
+  versions        List approved versions and check whether an installed extension has an update.
+  update          Explicitly select a newer approved extension release. Never updates automatically.
+  rollback        Select an older approved release with --version.
+
+EXTENSION COMMANDS
+  bash            Attach a real terminal to a live bash process (bash op "background").
+
+Run "vis-agent extension <subcommand> --help" for more details.
+
+@@ extension list
+USAGE
+  vis-agent extension list
+
+DESCRIPTION
+  List packages installed for the selected runtime.
+
+@@ extension install
+USAGE
+  vis-agent extension install SOURCE --trust [--save] [--subdirectory PATH] [--version VERSION | --revision SHA] [--project | --global]
+
+DESCRIPTION
+  Install an approved release, a reviewed commit or a local extension for the selected runtime.
+
+ARGUMENTS
+  <source>        Catalog identifier owner/repository[/folder], HTTPS URL, vis-extension.json or directory. Start a local relative path with ./
+
+FLAGS
+  --trust                      Allow this package and its build backend to run with your permissions.
+  --subdirectory SUBDIRECTORY  Project folder when the source names the repository only; defaults to its root.
+  --revision REVISION          Reviewed full Git commit SHA for a GitHub install.
+  --version VERSION            Approved release version; defaults to the latest approved stable release.
+  --project                    Install for this project only.
+  --global                     Install for all projects (the default).
+  --save                       Save the installed package in configuration for extension sync.
+
+@@ extension remove
+USAGE
+  vis-agent extension remove NAME [--project | --global]
+
+DESCRIPTION
+  Remove the active package link for the selected runtime. Keep its source and declaration.
+
+ARGUMENTS
+  <name>          Installed extension name.
+
+FLAGS
+  --project           Remove only the project installation.
+  --global            Remove only the global installation (default).
+
+@@ extension requests
+USAGE
+  vis-agent extension requests [NAME] [--direct-network HOST:PORT] [--source FILE]
+
+DESCRIPTION
+  List pending access requests from loose extensions. Review the source and requests before approval.
+
+ARGUMENTS
+  [name]          Loose extension name.
+
+FLAGS
+  --direct-network DIRECT-NETWORK  Add a request for direct network.
+  --source SOURCE                  Select a source when a name matches more than once.
+
+@@ extension approve
+USAGE
+  vis-agent extension approve ID --trust [--direct-network]
+
+DESCRIPTION
+  Approve the exact access requests in a loose extension review. Run /reload to start a new worker.
+
+ARGUMENTS
+  <id>            ID from extension requests.
+
+FLAGS
+  --trust             Confirm that you reviewed the source and requests.
+  --direct-network    Confirm direct network to all hosts.
+
+@@ extension sync
+USAGE
+  vis-agent extension sync (--trust | --dry-run) [--project | --global] [--refresh] [--prune]
+
+DESCRIPTION
+  Reconcile global and project YAML packages; reuse pinned sources and ready environments.
+
+FLAGS
+  --trust             Allow reviewed packages and their build backends to run.
+  --project           Sync only this project's declarations.
+  --global            Sync only global declarations.
+  --refresh           Recheck approved releases for unpinned declarations.
+  --prune             Unlink packages that sync owns when they are not in configuration. Keep the local source.
+  --dry-run           List old entries in known projects and show package actions without fetching or preparing packages.
+
+@@ extension versions
+USAGE
+  vis-agent extension versions SOURCE [--subdirectory PATH] [--project]
+
+DESCRIPTION
+  List approved versions and check whether an installed extension has an update.
+
+ARGUMENTS
+  <source>        Catalog identifier owner/repository[/folder] or HTTPS repository URL.
+
+FLAGS
+  --subdirectory SUBDIRECTORY  Project folder; omitted uses the sole installed project or repository root.
+  --project                    Check the project installation.
+
+@@ extension update
+USAGE
+  vis-agent extension update SOURCE --trust [--subdirectory PATH] [--version VERSION] [--project]
+
+DESCRIPTION
+  Explicitly select a newer approved extension release. Never updates automatically.
+
+ARGUMENTS
+  <source>        Catalog identifier owner/repository[/folder] or HTTPS URL of an installation.
+
+FLAGS
+  --subdirectory SUBDIRECTORY  Project folder; required when several extensions from this repository are installed.
+  --trust                      Allow the reviewed source and build backend to run with your permissions.
+  --version VERSION            Select an approved release explicitly.
+  --project                    Change the project installation only.
+
+@@ extension rollback
+USAGE
+  vis-agent extension rollback SOURCE --trust [--subdirectory PATH] [--version VERSION] [--project]
+
+DESCRIPTION
+  Select an older approved release with --version.
+
+ARGUMENTS
+  <source>        Catalog identifier owner/repository[/folder] or HTTPS URL of an installation.
+
+FLAGS
+  --subdirectory SUBDIRECTORY  Project folder; required when several extensions from this repository are installed.
+  --trust                      Allow the reviewed source and build backend to run with your permissions.
+  --version VERSION            Select an approved release explicitly.
+  --project                    Change the project installation only.
+
+@@ extension bash
+USAGE
+  vis-agent extension bash attach <id>
+
+DESCRIPTION
+  Attach a real terminal to a live bash process (bash op "background").
+
+SUBCOMMANDS
+  attach          Join a bash process's PTY in your terminal; Ctrl-] detaches (child keeps running).
+
+Run "vis-agent extension bash <subcommand> --help" for more details.
+
+@@ extension bash attach
+USAGE
+  vis-agent extension bash attach <id> [--socket PATH]
+
+DESCRIPTION
+  Join a bash process's PTY in your terminal; Ctrl-] detaches (child keeps running).
+
+ARGUMENTS
+  [id]            Bash process id.
+
+FLAGS
+  --socket SOCKET     Attach to this socket path.
+
+EXAMPLES
+  $ vis-agent extension bash attach slack-auth
+  $ vis-agent extension bash attach dev-server
+
+@@ gateway
+USAGE
+  vis-agent [--gateway HOST[:PORT] --gateway-token TOKEN] gateway <start|status|stop|pair> [--db PATH]
+
+DESCRIPTION
+  Start, inspect, or stop the long-lived gateway daemon.
+
+SUBCOMMANDS
+  tui             Run the terminal client with a local gateway lease (used by the launcher).
+  desktop         Open the desktop app with a local gateway that stays up while the app runs (used by the launcher).
+  start           Start the long-lived gateway daemon (HTTP + SSE runtime) in the foreground, always on THIS machine.
+  status          Show the gateway this invocation drives — the --gateway target, else the daemon registered for the current DB — without starting it.
+  stop            Stop the gateway daemon registered for the current DB - never a --gateway target, which vis attaches to but never manages.
+  pair            Print a companion pairing QR for the gateway already running for this DB, or for the --gateway target.
+
+EXAMPLES
+  $ vis-agent gateway start
+
+Run "vis-agent gateway <subcommand> --help" for more details.
+
+@@ gateway tui
+USAGE
+  vis-agent gateway tui
+
+DESCRIPTION
+  Run the terminal client with a local gateway lease (used by the launcher).
+
+@@ gateway desktop
+USAGE
+  vis-agent gateway desktop
+
+DESCRIPTION
+  Open the desktop app with a local gateway that stays up while the app runs (used by the launcher).
+
+@@ gateway start
+USAGE
+  vis-agent gateway start [--port 7890] [--host 127.0.0.1] [--token-file PATH] [--pair] [--advertise URL]
+
+DESCRIPTION
+  Start the long-lived gateway daemon (HTTP + SSE runtime) in the foreground, always on THIS machine.
+
+FLAGS
+  --port PORT              TCP port to listen on (default 7890).
+  --host HOST              Bind host (default 127.0.0.1, or a phone-reachable host when --pair is given; non-loopback always requires the token).
+  --token-file TOKEN-FILE  Bearer-token file (default ~/.vis/gateway.token, minted on first run).
+  --db DB                  SQLite DB path this daemon owns (default ~/.vis/vis.mdb or VIS_DB_PATH).
+  --require-token          Require the bearer token on loopback too (auth is OFF by default on 127.0.0.1; a non-loopback bind always requires it).
+  --pair                   Print a VIS companion pairing QR (URL + bearer token). Implies a phone-reachable bind (Tailscale IP, else 0.0.0.0) unless --host says otherwise.
+  --advertise ADVERTISE    Address the pairing link should carry instead of the detected one, as HOST, HOST:PORT or a full URL. Use it when the client must dial a port forward, a proxy, or the single address your network allows. Set VIS_GATEWAY_ADVERTISE, or `gateway: advertise:` in the Vis config, to apply the same address to every start on this machine.
+
+EXAMPLES
+  $ vis-agent gateway start
+  $ vis-agent gateway start
+  $ vis-agent gateway start --port 8080
+  $ vis-agent gateway start --pair
+  $ vis-agent gateway start --host 0.0.0.0 --require-token --pair
+
+@@ gateway status
+USAGE
+  vis-agent gateway status [--db PATH]
+
+DESCRIPTION
+  Show the gateway this invocation drives — the --gateway target, else the daemon registered for the current DB — without starting it.
+
+FLAGS
+  --db DB             SQLite DB path whose gateway registry should be inspected (ignored when --gateway names a remote gateway).
+
+EXAMPLES
+  $ vis-agent gateway status
+  $ vis-agent --gateway 10.0.0.5 --gateway-token TOKEN gateway status
+
+@@ gateway stop
+USAGE
+  vis-agent gateway stop [--if-idle] [--db PATH]
+
+DESCRIPTION
+  Stop the gateway daemon registered for the current DB - never a --gateway target, which vis attaches to but never manages.
+
+FLAGS
+  --db DB             SQLite DB path whose gateway should be stopped.
+  --if-idle           Stop it only when stopping is free: an auto-spawned daemon with no client and no turn still moving. Prints why it did not otherwise, is silent when none runs, and always succeeds.
+
+EXAMPLES
+  $ vis-agent gateway stop
+  $ vis-agent gateway stop --if-idle
+
+@@ gateway pair
+USAGE
+  vis-agent gateway pair [--db PATH] [--advertise URL]
+
+DESCRIPTION
+  Print a companion pairing QR for the gateway already running for this DB, or for the --gateway target.
+
+FLAGS
+  --db DB                SQLite DB path whose running gateway should be paired.
+  --advertise ADVERTISE  Address the pairing link should carry instead of the detected one (HOST, HOST:PORT or a full URL). Defaults to VIS_GATEWAY_ADVERTISE, then to `gateway: advertise:` in the Vis config.
+
+EXAMPLES
+  $ vis-agent gateway pair
+  $ vis-agent --gateway 10.0.0.5 --gateway-token TOKEN gateway pair
+
+@@ web
+USAGE
+  vis-agent web [--host 127.0.0.1] [--port 7890] [--pair] [--advertise URL] [--no-open] [--db PATH]
+
+DESCRIPTION
+  Open the Vis web app in a browser from the gateway at --host/--port, starting this database's gateway there when none answers. Keep it running while you use the app; Ctrl-C stops it.
+
+FLAGS
+  --host HOST            Gateway host (default 127.0.0.1, or a phone-reachable host when --pair is given). 0.0.0.0 or a LAN address serves other devices too, and requires the gateway token. A host on another machine attaches to the gateway running there, with VIS_GATEWAY_TOKEN as its token.
+  --port PORT            Gateway port (default 7890).
+  --pair                 Print a VIS companion pairing QR (URL + bearer token), as `vis-agent gateway start --pair` does. Implies a phone-reachable bind (Tailscale IP, else 0.0.0.0) unless --host says otherwise.
+  --advertise ADVERTISE  Address the pairing link should carry instead of the detected one (HOST, HOST:PORT or a full URL). Defaults to VIS_GATEWAY_ADVERTISE, then to `gateway: advertise:` in the Vis config.
+  --no-open              Print the address without opening a browser.
+  --db DB                SQLite DB path whose gateway serves the app (default ~/.vis/vis.mdb or VIS_DB_PATH).
+
+EXAMPLES
+  $ vis-agent web
+  $ vis-agent web --port 8080
+  $ vis-agent web --host 0.0.0.0 --no-open
+  $ vis-agent web --pair
+
+@@ mcp
+USAGE
+  vis-agent mcp <add|add-json|add-from-claude-desktop|get|list|remove|test|enable|disable|kill|start|auth-start|auth-complete|auth-poll|auth-cancel|auth-logout>
+
+DESCRIPTION
+  Configure MCP servers with the commands and arguments of `claude mcp`, and manage gateway servers.
+
+SUBCOMMANDS
+  add                      Add an MCP server, with the arguments of `claude mcp add`. Options come before the server command; put the command and its arguments after --.
+  add-json                 Add an MCP server from a JSON string in the format of .mcp.json, like `claude mcp add-json`.
+  add-from-claude-desktop  Import the MCP servers of Claude Desktop. In a terminal, you select the servers; a name that the scope has gets the suffix _1.
+  get                      Show the scope, status and configuration of one MCP server.
+  list                     List the MCP servers of the user, project and local scopes, and check that each one connects.
+  remove                   Remove an MCP server. Without --scope, the server must be in one scope only.
+  serve                    Run Vis as an MCP server on standard input and output, like `claude mcp serve`. Its tools are the tools of the Vis agent.
+  test                     Connect a server through the gateway without saving it, and show the number of its tools. Takes the arguments of add.
+  enable                   Turn a configured server back on.
+  disable                  Turn a configured server off without deleting it.
+  kill                     Stop a server now and hold it down until started again (runtime only, config unchanged).
+  start                    Undo a kill and reconnect a server now.
+  auth-start               Begin the headless OAuth 2.1 flow (RFC 9728/8414 discovery, dynamic client registration, PKCE) for an HTTP server. Prints the authorize URL to open and the auth-complete command to run after.
+  auth-complete            Finish an OAuth flow with the redirect URL the browser landed on (or its bare `code=` value).
+  auth-poll                Read an in-flight OAuth flow's verdict without blocking: pending, ok, or error.
+  auth-cancel              Abandon an in-flight OAuth flow and release its loopback listener.
+  auth-logout              Forget the gateway's persisted OAuth tokens for a server.
+
+Run "vis-agent mcp <subcommand> --help" for more details.
+
+@@ mcp add
+USAGE
+  vis-agent mcp add [options] <name> <commandOrUrl> [args...]
+
+DESCRIPTION
+  Add an MCP server, with the arguments of `claude mcp add`. Options come before the server command; put the command and its arguments after --.
+
+ARGUMENTS
+  [name]          Server name: letters, numbers, - and _.
+  [commandOrUrl]  The command of a stdio server, or the URL of an http or sse server.
+  [args]          Arguments of the command, after --.
+
+FLAGS
+  --scope SCOPE                  -s. local (default): private .vis/config.yml of this directory; project: shared .mcp.json; user: all your projects. Also group or session with --target-id.
+  --transport TRANSPORT          -t. stdio (default), http or sse.
+  --env ENV                      -e KEY=value. Environment of a stdio server; repeat it.
+  --header HEADER                -H "Name: value". Request header of an http or sse server; repeat it.
+  --client-id CLIENT-ID          OAuth client id of an http or sse server.
+  --client-secret                Ask for the OAuth client secret, or read MCP_CLIENT_SECRET. Vis keeps it in its token store.
+  --callback-port CALLBACK-PORT  Fixed port of the OAuth callback, http://localhost:PORT/callback.
+  --target-id TARGET-ID          Group id or session id for --scope group or session.
+  --db DB                        SQLite DB path whose gateway should be used.
+
+EXAMPLES
+  $ vis-agent mcp add --transport http notion https://mcp.notion.com/mcp
+  $ vis-agent mcp add --transport http secure-api https://api.example.com/mcp --header "Authorization: Bearer your-token"
+  $ vis-agent mcp add --transport sse asana https://mcp.asana.com/sse
+  $ vis-agent mcp add --transport stdio --env AIRTABLE_API_KEY=YOUR_KEY airtable -- npx -y airtable-mcp-server
+  $ vis-agent mcp add --scope project --transport http paypal https://mcp.paypal.com/mcp
+
+@@ mcp add-json
+USAGE
+  vis-agent mcp add-json [options] <name> <json>
+
+DESCRIPTION
+  Add an MCP server from a JSON string in the format of .mcp.json, like `claude mcp add-json`.
+
+ARGUMENTS
+  [name]          Server name.
+  [json]          The server entry as JSON.
+
+FLAGS
+  --scope SCOPE          -s. local (default): private .vis/config.yml of this directory; project: shared .mcp.json; user: all your projects. Also group or session with --target-id.
+  --client-secret        Ask for the OAuth client secret of oauth.clientId, or read MCP_CLIENT_SECRET.
+  --target-id TARGET-ID  Group id or session id for --scope group or session.
+  --db DB                SQLite DB path whose gateway should be used.
+
+EXAMPLES
+  $ vis-agent mcp add-json weather-api '{"type":"http","url":"https://api.weather.com/mcp","headers":{"Authorization":"Bearer token"}}'
+  $ vis-agent mcp add-json local-weather '{"type":"stdio","command":"/path/to/weather-cli","args":["--api-key","abc123"],"env":{"CACHE_DIR":"/tmp"}}'
+
+@@ mcp add-from-claude-desktop
+USAGE
+  vis-agent mcp add-from-claude-desktop [--scope SCOPE]
+
+DESCRIPTION
+  Import the MCP servers of Claude Desktop. In a terminal, you select the servers; a name that the scope has gets the suffix _1.
+
+FLAGS
+  --scope SCOPE          -s. local (default): private .vis/config.yml of this directory; project: shared .mcp.json; user: all your projects. Also group or session with --target-id.
+  --target-id TARGET-ID  Group id or session id for --scope group or session.
+  --db DB                SQLite DB path whose gateway should be used.
+
+EXAMPLES
+  $ vis-agent mcp add-from-claude-desktop
+  $ vis-agent mcp add-from-claude-desktop -s user
+
+@@ mcp get
+USAGE
+  vis-agent mcp get <name>
+
+DESCRIPTION
+  Show the scope, status and configuration of one MCP server.
+
+ARGUMENTS
+  [name]          Server name.
+
+FLAGS
+  --db DB             SQLite DB path whose gateway should be used.
+
+EXAMPLES
+  $ vis-agent mcp get notion
+
+@@ mcp list
+USAGE
+  vis-agent mcp list
+
+DESCRIPTION
+  List the MCP servers of the user, project and local scopes, and check that each one connects.
+
+FLAGS
+  --scope SCOPE          -s group or session, with --target-id.
+  --target-id TARGET-ID  Group id or session id for --scope group or session.
+  --db DB                SQLite DB path whose gateway should be used.
+
+EXAMPLES
+  $ vis-agent mcp list
+  $ vis-agent mcp list -s session --target-id <session-id>
+
+@@ mcp remove
+USAGE
+  vis-agent mcp remove [--scope SCOPE] <name>
+
+DESCRIPTION
+  Remove an MCP server. Without --scope, the server must be in one scope only.
+
+ARGUMENTS
+  [name]          Server name.
+
+FLAGS
+  --scope SCOPE          -s. local (default): private .vis/config.yml of this directory; project: shared .mcp.json; user: all your projects. Also group or session with --target-id.
+  --target-id TARGET-ID  Group id or session id for --scope group or session.
+  --db DB                SQLite DB path whose gateway should be used.
+
+EXAMPLES
+  $ vis-agent mcp remove notion
+  $ vis-agent mcp remove notion -s user
+
+@@ mcp serve
+USAGE
+  vis-agent mcp serve [-d|--debug] [--verbose]
+
+DESCRIPTION
+  Run Vis as an MCP server on standard input and output, like `claude mcp serve`. Its tools are the tools of the Vis agent.
+
+FLAGS
+  --debug             -d. Write each message to stderr.
+  --verbose           Write each message to stderr.
+  --db DB             SQLite DB path whose gateway should be used.
+
+EXAMPLES
+  $ vis-agent mcp serve
+
+@@ mcp test
+USAGE
+  vis-agent mcp test [options] <name> <commandOrUrl> [args...]
+
+DESCRIPTION
+  Connect a server through the gateway without saving it, and show the number of its tools. Takes the arguments of add.
+
+FLAGS
+  --transport TRANSPORT  -t. stdio (default), http or sse.
+  --env ENV              -e KEY=value.
+  --header HEADER        -H "Name: value".
+  --db DB                SQLite DB path whose gateway should be used.
+
+EXAMPLES
+  $ vis-agent mcp test --transport http linear https://mcp.linear.app/mcp
+
+@@ mcp enable
+USAGE
+  vis-agent mcp enable <NAME> [--scope SCOPE --target-id ID] [--db PATH]
+
+DESCRIPTION
+  Turn a configured server back on.
+
+ARGUMENTS
+  <name>          Server name.
+
+FLAGS
+  --db DB                SQLite DB path.
+  --scope SCOPE          Settings scope: global, project, group or session.
+  --target-id TARGET-ID  Project id/root, group id or session id; required outside global.
+
+@@ mcp disable
+USAGE
+  vis-agent mcp disable <NAME> [--scope SCOPE --target-id ID] [--db PATH]
+
+DESCRIPTION
+  Turn a configured server off without deleting it.
+
+ARGUMENTS
+  <name>          Server name.
+
+FLAGS
+  --db DB                SQLite DB path.
+  --scope SCOPE          Settings scope: global, project, group or session.
+  --target-id TARGET-ID  Project id/root, group id or session id; required outside global.
+
+@@ mcp kill
+USAGE
+  vis-agent mcp kill <NAME> [--db PATH]
+
+DESCRIPTION
+  Stop a server now and hold it down until started again (runtime only, config unchanged).
+
+ARGUMENTS
+  <name>          Server name.
+
+FLAGS
+  --db DB             SQLite DB path.
+
+@@ mcp start
+USAGE
+  vis-agent mcp start <NAME> [--db PATH]
+
+DESCRIPTION
+  Undo a kill and reconnect a server now.
+
+ARGUMENTS
+  <name>          Server name.
+
+FLAGS
+  --db DB             SQLite DB path.
+
+@@ mcp auth-start
+USAGE
+  vis-agent mcp auth-start <NAME> [--db PATH]
+
+DESCRIPTION
+  Begin the headless OAuth 2.1 flow (RFC 9728/8414 discovery, dynamic client registration, PKCE) for an HTTP server. Prints the authorize URL to open and the auth-complete command to run after.
+
+ARGUMENTS
+  <name>          Server name (must be Streamable HTTP).
+
+FLAGS
+  --db DB             SQLite DB path.
+
+EXAMPLES
+  $ vis-agent mcp auth-start linear
+
+@@ mcp auth-complete
+USAGE
+  vis-agent mcp auth-complete <NAME> --flow-id ID --input URL_OR_CODE [--db PATH]
+
+DESCRIPTION
+  Finish an OAuth flow with the redirect URL the browser landed on (or its bare `code=` value).
+
+ARGUMENTS
+  <name>          Server name.
+
+FLAGS
+  --flow-id FLOW-ID   flow_id printed by auth-start. (required)
+  --input INPUT       The pasted redirect URL, or its bare authorization code. (required)
+  --db DB             SQLite DB path.
+
+EXAMPLES
+  $ vis-agent mcp auth-complete linear --flow-id abc123 --input "http://127.0.0.1:5555/callback?code=xyz&state=..."
+
+@@ mcp auth-poll
+USAGE
+  vis-agent mcp auth-poll <NAME> --flow-id ID [--db PATH]
+
+DESCRIPTION
+  Read an in-flight OAuth flow's verdict without blocking: pending, ok, or error.
+
+ARGUMENTS
+  <name>          Server name.
+
+FLAGS
+  --flow-id FLOW-ID   flow_id printed by auth-start. (required)
+  --db DB             SQLite DB path.
+
+@@ mcp auth-cancel
+USAGE
+  vis-agent mcp auth-cancel <NAME> --flow-id ID [--db PATH]
+
+DESCRIPTION
+  Abandon an in-flight OAuth flow and release its loopback listener.
+
+ARGUMENTS
+  <name>          Server name.
+
+FLAGS
+  --flow-id FLOW-ID   flow_id to abandon. (required)
+  --db DB             SQLite DB path.
+
+@@ mcp auth-logout
+USAGE
+  vis-agent mcp auth-logout <NAME> [--db PATH]
+
+DESCRIPTION
+  Forget the gateway's persisted OAuth tokens for a server.
+
+ARGUMENTS
+  <name>          Server name.
+
+FLAGS
+  --db DB             SQLite DB path.
+
+EXAMPLES
+  $ vis-agent mcp auth-logout linear
+
+@@ runtime
+USAGE
+  vis-agent runtime <list | --review ID | --approve ID DIGEST | ID [ARGS...]>
+
+DESCRIPTION
+  List runtimes or run a command from a runtime package.
+
+@@ python
+USAGE
+  vis-agent python [OPTS] [-V | -c CODE | -m MODULE | FILE.py | -] [ARG...]
+
+DESCRIPTION
+  Run embedded Python, or pass commands unchanged to bundled uv: vis-agent python uv [ARGS...]
+
+EXAMPLES
+  $ vis-agent python --shared -c "import requests; print(requests.__version__)"
+  $ vis-agent python --shared -m pip install requests   # shared sandbox packages
+  $ vis-agent python --shared uv sync --all-groups --all-extras   # shared project dependencies
+  $ vis-agent python --shared uv add requests   # add to the project, install in shared packages
+  $ vis-agent python --shared uv run pytest tests/ -q   # run in embedded Python, shared packages
+  $ vis-agent python uv sync --project ./einmal --locked   # prepare extension dependencies
+  $ vis-agent python -m pytest tests/ -q   # module run as __main__
+  $ vis-agent python -m pytest tests/   # src layout inferred from project metadata
+  $ PYTHONPATH=extra vis-agent python -m pytest tests/   # merged with inferred roots
+  $ vis-agent python script.py --flag foo   # ARGs land in sys.argv
+  $ vis-agent python -c "import os; print(os.environ['HOME'])"   # env inherited
+  $ vis-agent python --no-env -c "import os; print(dict(os.environ))"   # scrubbed
+  $ vis-agent python --env FOO=bar -c "import os; print(os.environ['FOO'])"
+  $ vis-agent python -c "import sys; sys.exit(3)"   # exit status 3, as with python
+  $ vis-agent python --version
+  $ echo 'print(1 + 1)' | vis-agent python
+  $ vis-agent python   # interactive REPL

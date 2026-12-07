@@ -1,6 +1,6 @@
 /**
  * Gateway ↔ app version compatibility — the browser half of
- * `com.blockether.vis.contract.gateway`.
+ * the `x-vis-compat` rules in `contract/schema/gateway.json`.
  *
  * The companion updates on its own clock: a phone keeps a cached web build for
  * weeks while the gateway behind it gets `brew upgrade`d, or the reverse. So
@@ -13,10 +13,10 @@
  * terminal users see the same explanation.
  */
 
-import gatewaySchema from '../../../../packages/vis-contract/resources/vis-contract/schema/gateway.json';
+import gatewaySchema from '../../../../contract/schema/gateway.json';
 import type { GatewayHealth, GatewayProtocol } from './types';
 
-/** Read the protocol from the same contract as the engine. */
+/** Protocol 20 removes the Council Rooms routes and settings. */
 export const APP_PROTOCOL = gatewaySchema.$defs.handshake.properties.protocol.const;
 
 /** Read the gateway floor from the same contract as the engine. */

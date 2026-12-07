@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
-import readSessionFixture from '../../../../packages/vis-contract/resources/vis-contract/fixtures/activity-read-session.json';
+import readSessionFixture from '../../../../contract/fixtures/activity-read-session.json';
 import { activityProjectionFromWire } from '../lib/activity';
 import { ActivityPanel } from './ActivityPanel';
 

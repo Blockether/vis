@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import fixture from '../../../../packages/vis-contract/resources/vis-contract/fixtures/diff.json';
-import schema from '../../../../packages/vis-contract/resources/vis-contract/schema/diff.json';
+import fixture from '../../../../contract/fixtures/diff.json';
+import schema from '../../../../contract/schema/diff.json';
 import { parseDiff, diffHeaderAnchors, diffHeaderPath, diffSourceLabel } from './diff';
 import { DIFF_MEDIA } from './artifacts';
 

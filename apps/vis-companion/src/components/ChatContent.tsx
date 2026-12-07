@@ -937,7 +937,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
                 A CELL IS NOT RUNNING PROSE. Inline `code` and links carry `break-all`,
                 which gives the auto layout a one-character column it is free to starve.
                 the auto layout is free to starve. Measured at 390px: the file column got
-                58px of a 366px bubble and painted `manifest.edn` down six lines, while
+                58px of a 366px bubble and painted `manifest.json` down six lines, while
                 the scroller around this table had nothing left to scroll. Word-break goes
                 back to `normal` here — the inherited `overflow-wrap: break-word` still
                 breaks a token too long for a line of its own — so a column asks for the
@@ -1200,8 +1200,7 @@ function turnFallbackNote(turn: TranscriptTurn): string | null {
     'llm.routing/provider-fallback',
     'llm.routing/model-fallback',
   ]);
-  // `wire/->wire` transforms Clojure's `:event/type` into `event_type`.
-  // Accept `type` too so old persisted traces remain legible.
+  // The wire key is `event_type`. Accept `type` too so old persisted traces remain legible.
   const eventType = (item: Record<string, JsonValue>) => String(item.event_type ?? item.type ?? '');
   const scopeOf = (item: Record<string, JsonValue>) => String(item.scope ?? '').replace(/^:/, '');
   const retryEvents = routing.trace.filter(
@@ -2013,7 +2012,7 @@ const FormTrace = memo(function FormTrace({
 const ENCRYPTED_REASONING_PLACEHOLDER =
   '[provider returned encrypted reasoning; plaintext reasoning is unavailable]';
 
-/** Mirrors com.blockether.vis.internal.channel.render/normalize-reasoning. */
+/** The same reasoning text rules as the terminal client. */
 function normalizeReasoning(value: string): string {
   return value
     .replace(/[ \t\r\f\v]+\r?\n/g, '\n')
@@ -2023,11 +2022,11 @@ function normalizeReasoning(value: string): string {
 }
 
 const REASONING_PREVIEW_LINES = 3;
-// Mirrors com.blockether.vis.internal.channel.render/reasoning-collapse-min-hidden (3).
+// The terminal client uses the same limit (3).
 // A disclosure that buys back one or two clipped rows is pure friction — you
 // uncollapse just to read one more line — so a barely-overflowing trace renders
 // inline, in full, with no toggle at all. Same rule as the TUI band and the
-// Clojure transcript split; keep the three in step.
+// transcript export; keep the three in step.
 const REASONING_COLLAPSE_MIN_HIDDEN = 3;
 
 // Height measurement batched across the whole transcript: THINKING bands
@@ -2442,8 +2441,7 @@ const AttachmentTile = memo(function AttachmentTile({
 
 // Non-image artifacts (a csv, a zip, a report a tool attached) are RECORDED,
 // not painted: `attach` writes them to the session DB and they NEVER enter the
-// provider conversation — only images replay, see `loop.clj`'s
-// `attachment->image-block`. One naked line per file buried the transcript, so
+// provider conversation — only images replay. One naked line per file buried the transcript, so
 // they collapse to a single disclosure row ("↗ name +N more") that opens into
 // the full recorded list with media type and size.
 type RecordedFile = {
@@ -2943,8 +2941,7 @@ function buildSegments(
   const visible = iterations
     .map((iteration, index) => traceEntry(iteration, index, answered, seenPresentation))
     .filter(
-      ({ iteration, thinking, prose, presentation, forms, attachments, userInput }) =>
-        iteration.partial ||
+      ({ thinking, prose, presentation, forms, attachments, userInput }) =>
         thinking ||
         prose ||
         presentation.length ||
@@ -2957,7 +2954,6 @@ function buildSegments(
   visible.forEach((entry) => {
     const open = segments.at(-1);
     const narrated =
-      entry.iteration.partial ||
       entry.prose ||
       entry.presentation.length > 0 ||
       entry.userInput.length > 0 ||
@@ -3511,9 +3507,6 @@ const TraceSegment = memo(function TraceSegment({
           client={client}
           sid={sid}
         />
-      )}
-      {segment.head.iteration.partial && (
-        <p className="text-ui text-vis-muted">Step data is incomplete.</p>
       )}
       {!digest && thinking && <ThinkingBand railed>{thinking}</ThinkingBand>}
       {segment.head.presentation.map((block) => (

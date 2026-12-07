@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+"""Move cold browser route bodies into a module that shares the boot instance."""
+
+from collections import defaultdict
+from hashlib import sha256
+from os import devnull
+from pathlib import Path
+import re
+import runpy
+import shutil
+import subprocess as sp
+import sys
+
+FLAGS = (
+    "--enable-bulk-memory", "--enable-nontrapping-float-to-int",
+    "--enable-mutable-globals", "--enable-sign-ext", "--enable-reference-types",
+    "--enable-multivalue",
+)
+COLD_AREAS = set("""
+    agents apps automations bash decisions devices extensions files groups
+    manual mcp models projects providers resources routing secrets settings speech state tasks
+    transcripts turns views web
+""".split())
+# Some areas also have boot code. Keep only the named roots out of boot.
+COLD_ROOTS = {
+    "administration": {"drain", "status", "stop"},
+    "docs": {"openapi"},
+    "events": {"events_since", "job", "seq", "sdk", "view", "voice_job", "speech_job", "signals"},
+    "gateway": {"capabilities", "metrics", "proxy", "register", "release"},
+    "snapshot": {"export", "import"},
+    "sessions": set("""
+        alert bulk_archive context create delete get list patch prompt read release run_block
+        runtimes search snapshot usage working_tree workspace_handler
+    """.split()),
+    "voice": {"capabilities", "media", "session", "start"},
+}
+DROP_GLUE = re.compile(r"^core(?:\[[0-9a-f]+\])?::ptr::(?:drop_glue|drop_in_place)::<")
+ROUTE_NAME = re.compile(r"^<?vis_core(?:\[[0-9a-f]+\])?::routes::(\w+)::(\w+)")
+
+# The store port uses a function table for both its methods and boxed futures.
+# These methods are used only by routes that load the secondary module first.
+# The automation timer can create and delete sessions and read a turn.
+COLD_STORE = re.compile(
+    r"^<vis_wasm(?:\[[0-9a-f]+\])?::sqlite::SqliteStore as [^>]+>::"
+    r"(?:session_(?:search|usage|fork|artifacts|turns|context|patch|mark_read|child_ids)|"
+    r"turn_(?:trace|attachments?|attachment_bytes)|artifact_(?:bytes|meta)|activity_page|transcript|"
+    r"(?:project|group)_(?:get|create|patch|delete|members|reorder|list)|project_(?:by_root|ensure)|"
+    r"agent_(?:get|list|task_number|create|extend|patch|claim|resume|timeline|answer|checkpoint)|"
+    r"council_(?:get|replay|insert|page|deliver_reply|skip_wake)|"
+    r"attachment_note_put|automation_delete|"
+    r"session_(?:change_root|create_replay|list|pin_model|read_marks|seed_read_marks)|"
+    r"settings_(?:read|write)|view_(?:get|list|put))"
+    r"(?:$|::)"
+)
+# Boxed View operations are table targets outside their route module. The
+# boot timer can still settle private inputs when it reaps an expired lease.
+COLD_VIEW = re.compile(
+    r"^<vis_core(?:\[[0-9a-f]+\])?::views::ViewRegistry>::"
+    r"(?:action|apply|archive|close|open_generation|open_input|open_live_entry|patch|reply|submission)(?:$|::)"
+)
+COLD_SNAPSHOT = re.compile(
+    r"^<vis_wasm(?:\[[0-9a-f]+\])?::(?:sqlite::snapshot::Export|virtual_workspace::BrowserSite) as [^>]+>::"
+    r"(?:export|import|brand|doc|trajectory)(?:$|::)"
+)
+COLD_WORKSPACE = re.compile(
+    r"^<vis_wasm(?:\[[0-9a-f]+\])?::virtual_workspace::(?:VirtualWorkspace|BrowserFiles) as [^>]+>::"
+    r"(?:branches|check_reference|content|files|prepare_fork|preview_setting|prompt|run_block|runtimes|set_tools|"
+    r"transcript_template|workspace_git)(?:$|::)"
+)
+COLD_STORE_FUTURE = re.compile(
+    r"^vis_wasm(?:\[[0-9a-f]+\])?::sqlite::"
+    r"(?:forks|search|artifacts|groups|projects|context|turn_attachments|turn_read::(?:trace|transcript|usage)|"
+    r"activity::(?:hydrate|page)|agents::(?:create|patch|timeline)|council::(?:get|insert|page|replay)|"
+    r"snapshot::restore::restore)::"
+)
+
+# These boxed futures are not named after their routes. The boot requests
+# (health, fleet events, and preflight) and the automation timer do not use them.
+COLD_AUX = re.compile(
+    r"^(?:vis_core(?:\[[0-9a-f]+\])?::(?:agents::operation|council::publish_inner)|"
+    r"<vis_wasm(?:\[[0-9a-f]+\])?::(?:sdk::SdkState as [^>]+>::sdk_state|"
+    r"sqlite::snapshot::History>::document|provider_routes::Registry as [^>]+>::provider|"
+    r"events::BrowserEvents as [^>]+>::metrics|"
+    r"inference::BrowserInference as [^>]+>::(?:activate|alias|import|resolve|versions)))"
+    r"(?:$|::)"
+)
+
+
+# Separate view and job streams are not the boot event feed.
+COLD_STREAM = re.compile(
+    r"^<vis_core(?:\[[0-9a-f]+\])?::(?:routes::events::(?:JobFrames|ViewStream)(?: as [^>]+)?|"
+    r"views::Reader as [^>]+)>"
+)
+# Keep configuration reads and schema checks for health in boot. Only move writes.
+COLD_SETTINGS = re.compile(
+    r"^<(?:vis_config(?:\[[0-9a-f]+\])?::files::Config>::update_boxed|"
+    r"(?:vis_config(?:\[[0-9a-f]+\])?::files::MemoryConfigFiles|"
+    r"vis_wasm(?:\[[0-9a-f]+\])?::config::BrowserConfigFiles) as [^>]+>::write)(?:$|::)"
+)
+# The automation timer can deliver alerts. Keep its device methods in boot.
+COLD_DEVICE = re.compile(
+    r"^<vis_wasm(?:\[[0-9a-f]+\])?::devices::MachineOrder as [^>]+>::"
+    r"(?:machine_order|status)(?:$|::)"
+)
+
+
+def cold_roots(indirect):
+    for key in indirect:
+        name = re.sub(r"\\([a-f0-9]{2})", lambda m: chr(int(m[1], 16)), key)
+        # A cold route owns the code that drops its future or stream.
+        name = DROP_GLUE.sub("", name)
+        match = ROUTE_NAME.match(name)
+        if (match and (match[1] in COLD_AREAS or match[2] in COLD_ROOTS.get(match[1], ()))) or (
+            COLD_STORE.match(name) or COLD_STORE_FUTURE.match(name) or COLD_SNAPSHOT.match(name)
+            or COLD_WORKSPACE.match(name) or COLD_VIEW.match(name) or COLD_AUX.match(name)
+            or COLD_STREAM.match(name) or COLD_SETTINGS.match(name) or COLD_DEVICE.match(name)
+        ):
+            yield key
+
+
+def reachable(edges, roots):
+    seen = set()
+    pending = list(roots)
+    while pending:
+        name = pending.pop()
+        if name not in seen:
+            seen.add(name)
+            pending.extend(edges[name] - seen)
+    return seen
+
+
+def split(opt, module, out):
+    out.mkdir(parents=True, exist_ok=True)
+    graph = sp.check_output([
+        opt, *FLAGS, module, "--print-call-graph", "-o", devnull,
+    ], text=True)
+    calls = defaultdict(set)
+    for caller, target in re.findall(r'^  "(.*?)" -> "(.*?)"; // call$', graph, re.M):
+        calls[caller].add(target)
+    indirect = set(re.findall(r'^  "(.*?)" \[style="filled, rounded"\];$', graph, re.M))
+    exports = set(re.findall(r'^  "(.*?)" \[style="filled", fillcolor="gray"\];$', graph, re.M))
+    imports = set(re.findall(r'^  "(.*?)" \[style="filled", fillcolor="turquoise"\];$', graph, re.M))
+    roots = set(cold_roots(indirect))
+    if not exports or not imports or not roots:
+        raise ValueError("The browser module needs named route roots, imports and exports.")
+    # Keep exports and all indirect targets unless a cold route owns them.
+    # Shared direct callees stay in boot. One function table serves both modules.
+    keep = reachable(calls, exports | (indirect - roots))
+    cold = reachable(calls, roots) - keep - imports
+    names = out / "names"
+    names.write_text("\n".join(sorted(cold)) + "\n")
+    primary, secondary = out / "boot.wasm", out / "routes.wasm"
+    run = sp.run([
+        opt.with_name("wasm-split" + opt.suffix), *FLAGS, "--no-placeholders", "--import-namespace=__vis_primary",
+        "--split-funcs", "@" + str(names), module, "-o1", primary, "-o2", secondary,
+    ], text=True, capture_output=True)
+    if run.returncode or run.stderr:
+        raise ValueError(run.stderr.strip() or f"wasm-split exit {run.returncode}")
+    return primary, secondary
+
+
+def main():
+    if len(sys.argv) == 5 and sys.argv[1] == "--manual":
+        source, out, pin = sys.argv[2:]
+        stage_manual(Path(source), Path(out) / "vis-docs", pin)
+        return
+    if len(sys.argv) == 3 and sys.argv[1] == "--full-assets":
+        build_assets(Path(sys.argv[2]))
+        return
+    opt, module, work = map(Path, sys.argv[1:])
+    primary, secondary = split(opt, module, work)
+    # The lazy URL selects this exact table layout, even across a deployment.
+    stamp = sha256(primary.read_bytes() + secondary.read_bytes()).hexdigest()
+    boot = f"boot-{stamp}.wasm"
+    routes = f"routes-{stamp}.wasm"
+    for source, dest in [(primary, boot), (secondary, routes)]:
+        sp.run([opt, *FLAGS, "--strip-debug", "--strip-producers", source,
+                "-o", module.with_name(dest)], check=True)
+    (module.with_name("boot-assets.js")).write_text(
+        f'export const boot = "{boot}";\nexport const routes = "{routes}";\n'
+    )
+
+
+def stage_manual(source, output, pin):
+    if source.is_symlink() or not all((source / name).is_file() for name in (
+        "index.html", "assets/search.json", "SOURCE",
+    )):
+        raise ValueError(f"Stage the manual first: {source}")
+    if (source / "SOURCE").read_text().strip() != pin:
+        raise ValueError("The staged manual does not match bin/manual-id.")
+    if output.is_symlink() or (output.exists() and not (output / "SOURCE").is_file()):
+        raise ValueError(f"Use a new web package output directory: {output.parent}")
+    if output.exists() and (output / "SOURCE").read_text().strip() != pin:
+        # A source change leaves the old manual in a reused build directory.
+        shutil.rmtree(output)
+    if any(path.is_symlink() or not (path.is_dir() or path.is_file())
+           for tree in (source, output) for path in tree.rglob("*")):
+        raise ValueError("Use regular files in the staged manual.")
+    shutil.copytree(source, output, dirs_exist_ok=True)
+
+
+def build_assets(out):
+    source = Path(__file__).resolve().parents[1] / "web/full"
+    runpy.run_path(str(source / "overlay.py"))["main"](out)
+    runpy.run_path(str(source / "stage.py"))["main"](out)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, sp.CalledProcessError) as error:
+        sys.exit(f"web-split: {error}")

@@ -2,29 +2,28 @@ name: Docs
 
 on:
   push:
-    branches: [main]
+    branches: [main, vis1]
     paths: &docs_paths
       - 'apps/vis-docs/**'
       - 'apps/vis-companion/index.html'
       - 'apps/vis-companion/public/vis-logo.png'
+      - 'apps/vis-companion/scripts/version.mjs'
       - 'logo.png'
+      - 'README.md'
       - 'scripts/cloudflare-https*.mjs'
       - 'resources/vis-docs/**'
-      - '**/resources/vis-docs/**'
-      - 'runtimes.lock'
-      - 'bin/stage-runtime-packages'
-      - 'resources/vis-transcript/prism.min.js'
-      - 'src/com/blockether/vis/internal/docs/**'
-      - 'src/com/blockether/vis/internal/util.clj'
-      - 'test/com/blockether/vis/internal/docs/**'
-      - 'deps.edn'
-      - 'packages/**/deps.edn'
+      - 'crates/xtask/**'
+      - 'crates/core/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'contract/schema/**'
+      - 'contract/oauth/**'
+      - 'contract/fixtures/**'
+      - 'contract/engine/runtimes.lock'
       - 'bin/sdk-source'
-      - 'packages/vis-contract/src/**'
-      - 'packages/vis-contract/resources/vis-contract/schema/**'
-      - 'packages/vis-contract/resources/vis-contract/oauth/**'
-      - '.graalvm-version'
-      - '.github/actions/setup-graalvm-25/**'
+      - 'bin/release'
+      - 'tools/golden/stage.py'
       - '.github/workflows/docs.yml'
   pull_request:
     paths: *docs_paths
@@ -32,6 +31,9 @@ on:
 
 permissions:
   contents: read
+
+env:
+  CARGO_TERM_COLOR: never
 
 jobs:
   verify:
@@ -43,16 +45,10 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-graalvm-25
-      - uses: ./.github/actions/setup-clojure
-      - uses: actions/cache/restore@v6
-        with:
-          path: |
-            ~/.m2/repository
-            ~/.gitlibs
-            ~/.clojure/.cpcache
-          key: deps-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.CLOJURE_CLI_VERSION }}-${{ hashFiles('deps.edn', 'apps/**/deps.edn', 'packages/**/deps.edn') }}
-          restore-keys: deps-v2-${{ runner.os }}-${{ runner.arch }}-
+      # rustup installs the toolchain that rust-toolchain.toml pins.
+      - run: rustup show
+        working-directory: .
+      - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v6
         with:
           node-version: '22'
@@ -62,17 +58,12 @@ jobs:
         with:
           python-version: '3.13'
           cache: pip
-          cache-dependency-path: deps.edn
+          cache-dependency-path: contract/engine/runtimes.lock
+      # python-api.mjs renders the Python SDK reference with pdoc from the pinned SDK.
       - run: python -m pip install "$(bin/sdk-source)[docs]"
         working-directory: .
-      - run: bin/prepare-jvm
+      - run: cargo test --locked -j2 -p xtask manual
         working-directory: .
-      - run: clojure -M:test --namespace com.blockether.vis.internal.docs.core-test --namespace com.blockether.vis.internal.docs.corpus-test
-        working-directory: .
-      - uses: actions/cache@v6
-        with:
-          path: target/runtime-cache
-          key: runtime-packages-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('runtimes.lock', '.graalvm-version', 'bin/stage-runtime-packages') }}
       - run: npm ci
       - run: npm run lint
       - run: npm test
@@ -97,16 +88,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-graalvm-25
-      - uses: ./.github/actions/setup-clojure
-      - uses: actions/cache/restore@v6
-        with:
-          path: |
-            ~/.m2/repository
-            ~/.gitlibs
-            ~/.clojure/.cpcache
-          key: deps-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.CLOJURE_CLI_VERSION }}-${{ hashFiles('deps.edn', 'apps/**/deps.edn', 'packages/**/deps.edn') }}
-          restore-keys: deps-v2-${{ runner.os }}-${{ runner.arch }}-
+      - run: rustup show
+        working-directory: .
+      - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v6
         with:
           node-version: '22'
@@ -116,15 +100,9 @@ jobs:
         with:
           python-version: '3.13'
           cache: pip
-          cache-dependency-path: deps.edn
+          cache-dependency-path: contract/engine/runtimes.lock
       - run: python -m pip install "$(bin/sdk-source)[docs]"
         working-directory: .
-      - run: bin/prepare-jvm
-        working-directory: .
-      - uses: actions/cache/restore@v6
-        with:
-          path: target/runtime-cache
-          key: runtime-packages-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('runtimes.lock', '.graalvm-version', 'bin/stage-runtime-packages') }}
       - run: npm ci
       - run: npm run build
       - name: Configure public bindings and custom domain

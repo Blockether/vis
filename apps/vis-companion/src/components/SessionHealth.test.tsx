@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
 import { STORY_SESSION_HEALTH, STORY_HEALTH_USAGE, STORY_SESSION_ROW } from '../dev/story-data';
-import healthParity from '../../../../packages/vis-contract/resources/vis-contract/fixtures/session-health.json';
+import healthParity from '../../../../contract/fixtures/session-health.json';
 import type { SessionHealthData } from '../lib/types';
 import { SessionStatsPanel } from './SessionList';
 

@@ -1,11 +1,11 @@
 /** The TypeScript materializer against `internal.view.materializer` laws. */
 import { describe, expect, it, vi } from 'vitest';
 import fixture from './live-view.fixture.json';
-import legacyCanvas from '../../../../packages/vis-contract/resources/vis-contract/fixtures/legacy-canvas-record.json';
-import canonical from '../../../../packages/vis-contract/resources/vis-contract/fixtures/view.json';
-import primitives from '../../../../packages/vis-contract/resources/vis-contract/fixtures/live-primitives.json';
-import liveChecks from '../../../../packages/vis-contract/resources/vis-contract/fixtures/live-view-checks.json';
-import viewSchema from '../../../../packages/vis-contract/resources/vis-contract/schema/view.json';
+import legacyCanvas from '../../../../contract/fixtures/legacy-canvas-record.json';
+import canonical from '../../../../contract/fixtures/view.json';
+import primitives from '../../../../contract/fixtures/live-primitives.json';
+import liveChecks from '../../../../contract/fixtures/live-view-checks.json';
+import viewSchema from '../../../../contract/schema/view.json';
 import {
   appSummary,
   applyLivePatch,
@@ -897,8 +897,8 @@ describe('the record of a settled view', () => {
     const record = liveRecordFromText(
       [
         '{"kind":"open","at":1787054624672,"view":{"seq":0,"channel_ids":["tui","app"],"id":"04fb86a2","nodes":[{"id":"tail","type":"log","lines":[],"window_lines":50,"total_lines":0}],"title":"CI","created_at":1787054624668,"session_id":"vis-xval","timeout_ms":0,"description":"cross-validation"}}',
-        '{"kind":"patch","at":1787054624675,"patch":{"view_id":"04fb86a2","seq":1,"ops":[{"op":"append","lines":["+ clojure -M:test"],"node_id":"tail"}]}}',
-        '{"kind":"close","at":1787054624679,"result":{"view_id":"04fb86a2","is_completed":true,"reason":"completed","is_from_human":false,"view":{"title":"CI","nodes":[{"id":"tail","type":"log","lines":["+ clojure -M:test"],"window_lines":50,"total_lines":1}],"description":"cross-validation"},"artifact_id":"c306b8b8"}}',
+        '{"kind":"patch","at":1787054624675,"patch":{"view_id":"04fb86a2","seq":1,"ops":[{"op":"append","lines":["+ cargo test"],"node_id":"tail"}]}}',
+        '{"kind":"close","at":1787054624679,"result":{"view_id":"04fb86a2","is_completed":true,"reason":"completed","is_from_human":false,"view":{"title":"CI","nodes":[{"id":"tail","type":"log","lines":["+ cargo test"],"window_lines":50,"total_lines":1}],"description":"cross-validation"},"artifact_id":"c306b8b8"}}',
       ].join('\n'),
     );
     expect(record?.view.title).toBe('CI');
@@ -906,7 +906,7 @@ describe('the record of a settled view', () => {
     expect(record?.is_completed).toBe(true);
     expect(record?.ended_at).toBe(1787054624679);
     const log = nodeOfType(record!.view, 'tail', 'log');
-    expect(log.lines).toEqual(['+ clojure -M:test']);
+    expect(log.lines).toEqual(['+ cargo test']);
     expect(log.total_lines).toBe(1);
   });
 
@@ -1210,7 +1210,7 @@ it('keeps each declared app icon through a snapshot and a node patch', () => {
 });
 
 // Verifier report: a saved reply of one no-break space came back as an empty
-// attachment. The app contract counts only Java whitespace as blank.
+// attachment. The app contract does not count a no-break space as blank.
 it('keeps a saved canvas draft of a no-break space as text', () => {
   const board = liveViewFromWire(primitives);
   if (!board) throw new Error('the fixture must be paintable');

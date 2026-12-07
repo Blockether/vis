@@ -1,0 +1,726 @@
+use super::*;
+use crate::{server::NativeRandom, store::NativeStore};
+use std::{
+    fs,
+    task::{Context, Poll, Waker},
+};
+use vis_core::{ports::Random, store::NewSession, testing::ManualClock};
+use vis_events::{Replay, Subscription};
+use vis_testkit::assert_schema;
+
+struct Home(PathBuf);
+
+impl Home {
+    fn new() -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "vis-native-events-{}",
+            NativeRandom.uuid().unwrap()
+        ));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+async fn setup() -> (NativeEvents, SessionFacts, Home) {
+    let home = Home::new();
+    let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
+    assert_eq!(opened.await.unwrap(), Ok(()));
+    let facts = store
+        .session_create(NewSession {
+            root: Some(home.0.to_string_lossy().into_owned()),
+            ..NewSession::default()
+        })
+        .await
+        .unwrap();
+    drop(worker);
+    let native = NativeEvents::new(
+        &home.0,
+        "local".into(),
+        Rc::new(store),
+        Rc::new(ManualClock::new(900)),
+    );
+    (native, facts.facts, home)
+}
+
+#[tokio::test]
+async fn event_session_checks_use_scope_without_loading_transcript_stats() {
+    use vis_core::store::StoreFuture;
+
+    struct ScopeOnly(SessionFacts);
+    impl Store for ScopeOnly {
+        fn session_scope(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
+            Box::pin(async move { Ok((id == self.0.session.id).then(|| self.0.clone())) })
+        }
+    }
+
+    let (mut native, facts, _home) = setup().await;
+    let sid = facts.session.id.clone();
+    native.store = Rc::new(ScopeOnly(facts));
+    assert!(native.session_exists(&sid).await.unwrap());
+    assert!(!native.session_exists("unknown").await.unwrap());
+    assert!(native.load_session(&sid).await.unwrap());
+    assert!(!native.load_session("unknown").await.unwrap());
+}
+
+fn fields(value: Value) -> Fields {
+    value.as_object().unwrap().clone()
+}
+
+fn next(sub: &mut Subscription) -> Value {
+    let Poll::Ready(Some(frame)) = sub.poll_event(&mut Context::from_waker(Waker::noop()), 900)
+    else {
+        panic!("expected a subscription frame")
+    };
+    frame
+}
+
+#[tokio::test]
+async fn sdk_notices_wait_for_a_live_stream_and_never_replay() {
+    use vis_core::{
+        Body, Config, Gateway, Ports, Request,
+        ports::Readiness,
+        services::Services,
+        testing::{CountedIds, InlineSpawner},
+    };
+    let (native, facts, _home) = setup().await;
+    let sid = &facts.session.id;
+    let g = Gateway::with_services(
+        Config::default(),
+        Ports {
+            clock: Rc::new(ManualClock::new(900)),
+            random: Rc::new(CountedIds::default()),
+            spawner: Rc::new(InlineSpawner),
+        },
+        Readiness::Ready,
+        Services {
+            store: native.store.clone(),
+            events: Rc::new(native),
+            ..Default::default()
+        },
+    );
+    let req = |method, path, body| {
+        let mut r = Request::new(method, path).owned_stdio().with_body(body);
+        r.headers.insert("x-vis-protocol", "23");
+        r
+    };
+    let register = g
+        .handle(req(
+            "POST",
+            "/v1/clients",
+            br#"{"name":"sdk-notices"}"#.to_vec(),
+        ))
+        .await;
+    let Body::Bytes(body) = register.body else {
+        panic!("expected a lease")
+    };
+    let lease: Value = serde_json::from_slice(&body).unwrap();
+    let lease = lease["client_id"].as_str().unwrap();
+    for (id, text) in [("repeat", "old"), ("other", "other"), ("repeat", "new")] {
+        let mut r = req(
+            "POST",
+            "/v1/notifications",
+            serde_json::to_vec(&json!({
+                "text":text,"level":"success","scope":"session","session":sid,"notice_id":id
+            }))
+            .unwrap(),
+        );
+        r.headers.insert("x-vis-client-id", lease);
+        assert_eq!(g.handle(r).await.status, 200);
+    }
+    let path = format!("/v1/events?sids={sid}&replay=full");
+    let open = || {
+        let mut r = Request::new("GET", &path);
+        r.headers.insert("x-vis-protocol", "23");
+        r.headers.insert("x-vis-client-id", lease);
+        g.handle(r)
+    };
+    let Body::Stream(mut stream) = open().await.body else {
+        panic!("expected SSE")
+    };
+    let mut cx = Context::from_waker(Waker::noop());
+    let read = |stream: &mut vis_core::events::ByteStream, cx: &mut Context<'_>| {
+        let Poll::Ready(Some(frame)) = stream.as_mut().poll_next(cx) else {
+            panic!("expected an SSE frame")
+        };
+        let mut decoder = vis_codec::sse::Decoder::default();
+        let frames = decoder.push(&frame).unwrap();
+        let vis_codec::sse::Item::Event(event) = &frames[0] else {
+            panic!("expected an event")
+        };
+        serde_json::from_str::<Value>(&event.data).unwrap()
+    };
+    assert_eq!(read(&mut stream, &mut cx)["type"], "subscription.ready");
+    for text in ["other", "new"] {
+        let wire = read(&mut stream, &mut cx);
+        assert_schema("gateway", "notification_event", &wire);
+        assert_eq!(wire["text"], text);
+    }
+    drop(stream);
+    let Body::Stream(mut again) = open().await.body else {
+        panic!("expected SSE")
+    };
+    assert_eq!(read(&mut again, &mut cx)["type"], "subscription.ready");
+    assert!(again.as_mut().poll_next(&mut cx).is_pending());
+}
+
+#[tokio::test]
+async fn extension_stream_replays_only_the_bound_session_after_the_cursor() {
+    use vis_core::{
+        Gateway, Ports,
+        ports::Readiness,
+        services::Services,
+        testing::{CountedIds, InlineSpawner},
+    };
+    let (native, facts, home) = setup().await;
+    let sid = &facts.session.id;
+    let foreign = native
+        .store
+        .session_create(NewSession {
+            root: Some(home.0.to_string_lossy().into_owned()),
+            ..NewSession::default()
+        })
+        .await
+        .unwrap()
+        .facts
+        .session
+        .id;
+    for (session, turn) in [
+        (sid.as_str(), "skip"),
+        (foreign.as_str(), "private"),
+        (sid.as_str(), "keep"),
+    ] {
+        native
+            .publish(
+                session,
+                Kind::TurnStarted,
+                fields(json!({"turn_id":turn})),
+                true,
+                false,
+            )
+            .await
+            .unwrap();
+    }
+    let g = Gateway::with_services(
+        Default::default(),
+        Ports {
+            clock: Rc::new(ManualClock::new(900)),
+            random: Rc::new(CountedIds::default()),
+            spawner: Rc::new(InlineSpawner),
+        },
+        Readiness::Ready,
+        Services {
+            store: native.store.clone(),
+            events: Rc::new(native),
+            ..Default::default()
+        },
+    );
+    let mut stream = g
+        .extension_session_stream(sid, 1, Replay::Full)
+        .await
+        .unwrap();
+    let mut cx = Context::from_waker(Waker::noop());
+    let mut read = || {
+        let Poll::Ready(Some(frame)) = stream.as_mut().poll_next(&mut cx) else {
+            panic!("expected event")
+        };
+        let mut decoder = vis_codec::sse::Decoder::default();
+        let frames = decoder.push(&frame).unwrap();
+        let vis_codec::sse::Item::Event(event) = &frames[0] else {
+            panic!("expected event")
+        };
+        serde_json::from_str::<Value>(&event.data).unwrap()
+    };
+    assert_eq!(read()["type"], "subscription.ready");
+    let event = read();
+    assert_eq!(event["turn_id"], "keep");
+    assert_eq!(event["seq"], 2);
+    assert!(stream.as_mut().poll_next(&mut cx).is_pending());
+}
+
+#[tokio::test]
+async fn metrics_count_finished_turns_and_their_persisted_usage() {
+    use vis_store_sqlite::{FinishTurn, Tokens, TurnCost, TurnStatus};
+    let (native, facts, _home) = setup().await;
+    let sid = &facts.session.id;
+    assert_eq!(native.metrics()["turns_total"], 0);
+    assert_eq!(native.metrics()["sessions_tracked"], 0);
+    assert_eq!(native.metrics()["replay_events_retained"], 0);
+    for (kind, stored) in [(Kind::TurnStarted, true), (Kind::Notification, false)] {
+        native
+            .publish(sid, kind, fields(json!({"turn_id":"t"})), stored, false)
+            .await
+            .unwrap();
+    }
+    assert_eq!(native.metrics()["sessions_tracked"], 1);
+    assert_eq!(native.metrics()["replay_events_retained"], 1);
+    native
+        .publish_parse(
+            sid,
+            fields(json!({"turn_id":"t","iteration":1,"detail":"{}"})),
+        )
+        .await
+        .unwrap();
+    assert_eq!(native.metrics()["replay_events_retained"], 2);
+    native.set_queue(sid, vec![json!({"turn_id":"queued"})], None);
+    assert_eq!(native.metrics()["turns_queued"], 1);
+    native.set_queue(sid, vec![], None);
+    assert_eq!(native.metrics()["turns_queued"], 0);
+    native.hub.forget(sid);
+    assert_eq!(native.metrics()["sessions_tracked"], 0);
+    assert_eq!(native.metrics()["replay_events_retained"], 0);
+    native.record_turn(
+        sid,
+        &FinishTurn {
+            status: Some(TurnStatus::Done),
+            tokens: Some(Tokens {
+                input: Some(12),
+                output: Some(4),
+                ..Default::default()
+            }),
+            cost: Some(TurnCost {
+                total_cost: Some(0.25),
+                ..Default::default()
+            }),
+            duration_ms: Some(30),
+            ..Default::default()
+        },
+    );
+    native.record_turn(
+        sid,
+        &FinishTurn {
+            status: Some(TurnStatus::Interrupted),
+            ..Default::default()
+        },
+    );
+    let metrics = native.metrics();
+    assert_eq!(metrics["turns_total"], 2);
+    assert_eq!(metrics["turns_failed"], 1);
+    assert_eq!(metrics["duration_ms_total"], 30);
+    assert_eq!(metrics["cost_total"], 0.25);
+    assert_eq!(
+        metrics["per_session"][sid],
+        json!({"turns":2,"tokens_input":12,"tokens_output":4,"cost_total":0.25})
+    );
+}
+
+#[tokio::test]
+async fn turn_slots_wait_in_order_and_release_cancelled_waiters() {
+    assert_eq!(TurnSlots::new(None).limit, 50);
+    assert_eq!(TurnSlots::new(Some("0")).limit, 50);
+    let slots = TurnSlots::new(Some(" 1 "));
+    let held = slots.try_enter().unwrap();
+    let cancelled = vis_engine::driver::Cancel::default();
+    let next = vis_engine::driver::Cancel::default();
+    let mut wait_cancelled = std::pin::pin!(slots.enter(&cancelled));
+    let mut wait_next = std::pin::pin!(slots.enter(&next));
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(wait_cancelled.as_mut().poll(&mut cx).is_pending());
+    assert!(wait_next.as_mut().poll(&mut cx).is_pending());
+    assert_eq!(slots.waiting.get(), 2);
+    assert!(slots.try_enter().is_none());
+    cancelled.stop();
+    assert!(wait_cancelled.await.is_none());
+    assert_eq!(slots.waiting.get(), 1);
+    drop(held);
+    assert!(wait_next.await.is_some());
+    assert_eq!(slots.waiting.get(), 0);
+}
+
+#[tokio::test]
+async fn startup_reaps_a_dead_producer_without_replaying_the_torn_turn() {
+    let (native, facts, home) = setup().await;
+    let sid = &facts.session.id;
+    let dead = i64::from(i32::MAX);
+    assert!(!pid_alive(dead));
+    let foreign = FileJournal::new(&home.0, "gone".into(), dead);
+    let seq = foreign.reserve(sid, 0).await.unwrap();
+    assert!(
+        foreign
+            .append(
+                Event::new(
+                    Kind::TurnStarted,
+                    sid,
+                    seq,
+                    1,
+                    fields(json!({"turn_id":"dead"}))
+                ),
+                true
+            )
+            .await
+            .unwrap()
+    );
+    use std::io::Write;
+    let file = home.0.join("gateway/events").join(format!("{sid}.ndjson"));
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(file)
+        .unwrap()
+        .write_all(b"{\"type\":\"turn.completed\",")
+        .unwrap();
+    native.recover().await;
+    native.recover().await;
+    assert!(native.load_session(sid).await.unwrap());
+    assert_eq!(native.current_turn(sid), None);
+    let snapshot = native.journal.read(sid).await.unwrap();
+    let disk = snapshot.after(&mut JournalCursor::default(), sid, "reader");
+    assert_eq!(disk.len(), 2);
+    let terminal = disk[1].event.as_wire();
+    assert_eq!(terminal["type"], "turn.failed");
+    assert_eq!(terminal["turn_id"], "dead");
+    assert_eq!(terminal["status"], "interrupted");
+    assert_schema("gateway.json", "session_event", terminal);
+    let head = native.hub.head(sid).unwrap();
+    assert!(head > seq);
+    let replay = native
+        .hub
+        .since(sid, (head - 1) as i64, Replay::Full, 900)
+        .unwrap();
+    assert_eq!(replay.events, vec![terminal.clone()]);
+}
+
+#[tokio::test]
+async fn a_live_sibling_hydrates_once_and_tails_without_mirroring_back() {
+    let (native, facts, home) = setup().await;
+    let sid = &facts.session.id;
+    let foreign = FileJournal::new(&home.0, "peer".into(), i64::from(std::process::id()));
+    let start = foreign.reserve(sid, 0).await.unwrap();
+    assert!(
+        foreign
+            .append(
+                Event::new(
+                    Kind::TurnStarted,
+                    sid,
+                    start,
+                    1,
+                    fields(json!({"turn_id":"running"}))
+                ),
+                true
+            )
+            .await
+            .unwrap()
+    );
+    native.recover().await;
+    assert!(native.load_session(sid).await.unwrap());
+    assert!(native.load_session(sid).await.unwrap());
+    assert_eq!(native.current_turn(sid).as_deref(), Some("running"));
+    let mut stream = native
+        .hub
+        .subscribe(&[(sid.clone(), -1)], false, Replay::Full, 900);
+    assert_eq!(next(&mut stream)["type"], "subscription.ready");
+    let mirrored_start = next(&mut stream);
+    assert_eq!(mirrored_start["type"], "turn.started");
+    assert!(mirrored_start["seq"].as_u64().unwrap() > start);
+    let end = foreign.reserve(sid, start).await.unwrap();
+    assert!(
+        foreign
+            .append(
+                Event::new(
+                    Kind::TurnCompleted,
+                    sid,
+                    end,
+                    2,
+                    fields(json!({"turn_id":"running", "status":"completed"}))
+                ),
+                true
+            )
+            .await
+            .unwrap()
+    );
+    assert!(native.tail(sid).await.unwrap());
+    assert!(!native.tail(sid).await.unwrap());
+    let completed = next(&mut stream);
+    assert_eq!(completed["type"], "turn.completed");
+    assert!(completed["seq"].as_u64().unwrap() > mirrored_start["seq"].as_u64().unwrap());
+    assert_eq!(native.hub().current_turn(sid), None);
+    let snapshot = native.journal.read(sid).await.unwrap();
+    assert_eq!(
+        snapshot
+            .after(&mut JournalCursor::default(), sid, "reader")
+            .len(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn fleet_reports_store_lifecycle_and_durable_busy_markers() {
+    let (native, facts, _home) = setup().await;
+    let sid = &facts.session.id;
+    let mut stream = native.hub.subscribe(&[], true, Replay::Settled, 900);
+    assert_eq!(next(&mut stream)["type"], "subscription.ready");
+    native.created(&facts);
+    let created = next(&mut stream);
+    assert_eq!(created["type"], "session.created");
+    assert_eq!(created["project_id"], json!(facts.session.project_id));
+    assert!(
+        native
+            .publish(
+                sid,
+                Kind::TurnStarted,
+                fields(json!({"turn_id":"t"})),
+                true,
+                true
+            )
+            .await
+            .unwrap()
+    );
+    assert!(
+        native
+            .publish(
+                sid,
+                Kind::ViewOpen,
+                fields(json!({"kind":"input", "view":{"id":"a"}})),
+                true,
+                true
+            )
+            .await
+            .unwrap()
+    );
+    native.refresh_fleet().await;
+    let busy = next(&mut stream);
+    assert_eq!(busy["type"], "session.status");
+    assert_eq!(busy["current_turn_id"], "t");
+    assert_eq!(busy["awaiting_input_count"], 1);
+    assert_eq!(native.awaiting_count(sid), 1);
+    assert!(
+        native
+            .publish(
+                sid,
+                Kind::TurnCompleted,
+                fields(json!({"turn_id":"t", "status":"completed"})),
+                true,
+                true
+            )
+            .await
+            .unwrap()
+    );
+    native.refresh_fleet().await;
+    let idle = next(&mut stream);
+    assert_eq!(idle["is_live"], false);
+    assert_eq!(idle["awaiting_input_count"], 0);
+    native.renamed(sid, "Next").await;
+    let title = next(&mut stream);
+    assert_eq!(title["type"], "session.title_updated");
+    assert_eq!(title["title"], "Next");
+    native.deleted(std::slice::from_ref(sid)).await;
+    assert_eq!(next(&mut stream)["type"], "session.deleted");
+    assert_eq!(native.journal.high_water(sid).await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn concurrent_publishers_share_one_session_sequence_and_journal_order() {
+    let (native, facts, _home) = setup().await;
+    let sid = &facts.session.id;
+    let (a, b, c) = tokio::join!(
+        native.publish(
+            sid,
+            Kind::SessionTitleUpdated,
+            fields(json!({"title":"A"})),
+            true,
+            true
+        ),
+        native.publish(
+            sid,
+            Kind::SessionTitleUpdated,
+            fields(json!({"title":"B"})),
+            true,
+            true
+        ),
+        native.publish(
+            sid,
+            Kind::SessionTitleUpdated,
+            fields(json!({"title":"C"})),
+            true,
+            true
+        ),
+    );
+    assert!(a.unwrap() && b.unwrap() && c.unwrap());
+    let records =
+        native
+            .journal
+            .read(sid)
+            .await
+            .unwrap()
+            .after(&mut JournalCursor::default(), sid, "reader");
+    assert_eq!(
+        records
+            .iter()
+            .map(|row| row.event.seq())
+            .collect::<Vec<_>>(),
+        vec![1, 2, 3]
+    );
+    assert_eq!(native.cursor(sid), 3);
+}
+
+#[tokio::test]
+async fn input_receipts_publish_waiting_status_without_a_poll() {
+    let (native, facts, _home) = setup().await;
+    let sid = &facts.session.id;
+    let mut fleet = native.hub.subscribe(&[], true, Replay::Settled, 900);
+    assert_eq!(next(&mut fleet)["type"], "subscription.ready");
+    let input = |kind, id: &str| {
+        let mut view = vis_testkit::load_fixture("view")["input"].clone();
+        view["id"] = json!(id);
+        view["session_id"] = json!(sid);
+        let payload = if kind == Kind::ViewOpen {
+            json!({"kind":"input","view_id":id,"view":view})
+        } else {
+            json!({"kind":"input","view_id":id,"result":{"reason":"submitted"}})
+        };
+        native.publish_view(Some(sid), kind, 900, fields(payload), true)
+    };
+    for (kind, id, count) in [
+        (Kind::ViewOpen, "a", 1),
+        (Kind::ViewOpen, "b", 2),
+        (Kind::ViewClose, "a", 1),
+        (Kind::ViewClose, "b", 0),
+    ] {
+        input(kind, id).await.unwrap();
+        assert_eq!(native.awaiting_count(sid), count);
+        let frame = next(&mut fleet);
+        assert_schema("gateway", "session_event", &frame);
+        assert_eq!(frame["session_id"], *sid);
+        assert_eq!(frame["awaiting_input_count"], count);
+    }
+}
+
+#[tokio::test]
+async fn extension_reload_reaches_fleet_and_replays_for_each_session() {
+    let (native, facts, _home) = setup().await;
+    native.created(&facts);
+    let sid = &facts.session.id;
+    let idle = "00000000-0000-4000-8000-000000000033";
+    native.hub.ensure_session(idle, 0);
+    let mut fleet = native.hub.subscribe(&[], true, Replay::Settled, 900);
+    let mut session = native
+        .hub
+        .subscribe(&[(sid.clone(), 0)], false, Replay::Settled, 900);
+    assert_eq!(next(&mut fleet)["type"], "subscription.ready");
+    assert_eq!(next(&mut session)["type"], "subscription.ready");
+    let id = NativeRandom.uuid().unwrap();
+    native
+        .publish_view(
+            None,
+            Kind::ExtensionsReloaded,
+            900,
+            fields(json!({"reload_id":id})),
+            false,
+        )
+        .await
+        .unwrap();
+    let fleet = next(&mut fleet);
+    assert_schema(
+        "gateway",
+        "extensions_reloaded_payload",
+        &json!({"reload_id":fleet["reload_id"]}),
+    );
+    assert_eq!(fleet["type"], "extensions.reloaded");
+    assert_eq!(fleet["reload_id"], id);
+    assert!(fleet.get("session_id").is_none());
+    let frame = next(&mut session);
+    assert_schema("gateway", "session_event", &frame);
+    assert_eq!(frame["session_id"], *sid);
+    assert_eq!(frame["reload_id"], id);
+    for id in [sid.as_str(), idle] {
+        let page = native
+            .hub
+            .since(id, 0, Replay::Settled, 900)
+            .unwrap()
+            .into_wire();
+        let events = page["events"].as_array().unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["type"], "extensions.reloaded");
+        assert_eq!(events[0]["session_id"], id);
+        assert_eq!(events[0]["reload_id"], frame["reload_id"]);
+    }
+}
+
+#[tokio::test]
+async fn inline_view_events_replay_but_app_events_do_not_enter_the_journal() {
+    let (native, facts, _home) = setup().await;
+    let sid = &facts.session.id;
+    assert!(native.load_session(sid).await.unwrap());
+    let mut subscription = native
+        .hub
+        .subscribe(&[(sid.clone(), -1)], false, Replay::Full, 900);
+    assert_eq!(next(&mut subscription)["type"], "subscription.ready");
+    let live = vis_testkit::load_fixture("view")["live"].clone();
+    for durable in [true, false] {
+        native
+            .publish_view(
+                Some(sid),
+                Kind::ViewOpen,
+                900,
+                fields(json!({
+                    "kind":"live", "view_id":live["id"], "view":live,
+                })),
+                durable,
+            )
+            .await
+            .unwrap();
+        let frame = next(&mut subscription);
+        assert_eq!(frame["type"], "view.open");
+        assert_schema("gateway", "session_event", &frame);
+    }
+    let rows =
+        native
+            .journal
+            .read(sid)
+            .await
+            .unwrap()
+            .after(&mut JournalCursor::default(), sid, "reader");
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].stored);
+    assert_eq!(rows[0].event.as_wire()["view"], live);
+}
+
+#[tokio::test]
+async fn a_terminal_event_takes_precedence_over_a_stale_fleet_turn() {
+    let (native, facts, _home) = setup().await;
+    let sid = &facts.session.id;
+    native.hub.ensure_session(sid, 0);
+    let body = fields(json!({"turn_id":"old"}));
+    native
+        .hub
+        .publish(Kind::TurnStarted, sid, 10, body.clone(), true)
+        .unwrap();
+    assert_eq!(native.current_turn(sid).as_deref(), Some("old"));
+    native.fleet.borrow_mut().insert(
+        sid.clone(),
+        vis_events::FleetStatus {
+            current_turn_id: Some("old".into()),
+            ..Default::default()
+        },
+    );
+    native
+        .hub
+        .publish(Kind::TurnCompleted, sid, 20, body, true)
+        .unwrap();
+    assert_eq!(native.current_turn(sid), None);
+}
+
+#[tokio::test]
+async fn session_queue_snapshot_is_scoped_and_replaced() {
+    let (native, facts, _home) = setup().await;
+    let sid = &facts.session.id;
+    assert_eq!(native.queued(sid), json!([]));
+    native.set_queue(
+        sid,
+        vec![json!({"turn_id":"one"}), json!({"turn_id":"two"})],
+        Some(vis_engine::queue::HoldReason::TurnFailed),
+    );
+    assert_eq!(native.queued(sid)[1]["turn_id"], "two");
+    assert_eq!(
+        native.queue_paused(sid),
+        json!({"reason":"turn_failed","held":2})
+    );
+    assert_eq!(native.queued("other"), json!([]));
+    native.set_queue(sid, vec![], None);
+    assert_eq!(native.queued(sid), json!([]));
+    assert_eq!(native.queue_paused(sid), Value::Null);
+}

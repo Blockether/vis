@@ -1,0 +1,87 @@
+//! Host callbacks admitted by the package peer.
+
+use serde_json::Value;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+use vis_guest::{CallId, FrameId, HostArguments, HostResult, Namespace};
+
+#[derive(Clone, Debug)]
+pub struct CallbackCancel(Arc<AtomicBool>);
+
+impl CallbackCancel {
+    pub(crate) fn new() -> Self {
+        Self(Arc::new(AtomicBool::new(false)))
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+    /// A registration can check if the call ended without keeping it alive.
+    /// A flag set to true means the call is closed.
+    pub fn weak_flag(&self) -> std::sync::Weak<AtomicBool> {
+        Arc::downgrade(&self.0)
+    }
+
+    pub(crate) fn cancel(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
+/// A callback admitted for the connected worker and its active block.
+/// The namespace comes from the connection, not the guest arguments.
+#[derive(Debug)]
+pub struct HostRequest {
+    pub caller: Namespace,
+    pub active_block: CallId,
+    pub id: FrameId,
+    pub tool: String,
+    pub arguments: HostArguments,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct HostFailure;
+
+pub trait HostCalls: Send + Sync + 'static {
+    /// Check the exact service name against the authority of an extension worker.
+    /// Binding an export does not grant use of a host service.
+    fn allows_extension_service(&self, _name: &str) -> bool {
+        false
+    }
+
+    /// Release streams of an extension call or of the connection. Implementations
+    /// must enqueue cleanup without waiting for the host loop.
+    fn close_extension_signals(&self, _call: Option<&CallId>) {}
+
+    /// Release resources owned by one call, or all calls on a closed peer.
+    /// Do not wait for cleanup here.
+    fn close_extension_call(&self, _call: Option<&CallId>) {}
+
+    /// Cancel private form receipts without waiting for the host loop.
+    fn close_extension_inputs(&self, _call: Option<&CallId>) {}
+
+    /// Masked inputs may not appear in an extension reply or fault.
+    fn extension_reply_is_masked(&self, _call: &CallId, _value: &Value) -> bool {
+        false
+    }
+
+    /// A host can reserve a callback that overlaps the built-in tool names.
+    fn claims(&self, _request: &HostRequest) -> bool {
+        false
+    }
+
+    /// Mark an admitted service that waits outside the guest evaluation clock.
+    fn parks_session_eval(&self, _request: &HostRequest) -> bool {
+        false
+    }
+
+    /// A callback may call back into the same peer. An interrupt makes the
+    /// cancellation flag true and discards a late result. Handlers should
+    /// cancel their own work when they see the flag.
+    fn call(
+        &self,
+        request: HostRequest,
+        cancel: CallbackCancel,
+    ) -> std::result::Result<HostResult, HostFailure>;
+}

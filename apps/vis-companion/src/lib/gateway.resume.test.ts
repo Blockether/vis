@@ -1,5 +1,5 @@
 // What a reconnect and a relaunch must not throw away: the facts only the list
-// row carries.
+// row carries, and how far this device's event stream already got.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Session } from './types';
@@ -47,6 +47,19 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
+
+/** One SSE response body, delivered in a single chunk. */
+function sseBody(frames: Array<Record<string, unknown>>): ReadableStream<Uint8Array> {
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(
+        new TextEncoder().encode(
+          frames.map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join(''),
+        ),
+      );
+    },
+  });
+}
 
 // Regression, duplicate project header: `GET /v1/sessions/:sid` answers a LEAN row
 // — against a live gateway it omits `workspace`, `is_unread` and `unread_answers`
@@ -130,5 +143,100 @@ describe('a lean single-session payload', () => {
     expect(starred.favorite_rank).toBe(1);
     expect(starred.workspace).toEqual(workspace);
     expect(client.cachedSessions()?.[0]?.workspace).toEqual(workspace);
+  });
+});
+
+// Regression: `-1` is the gateway's REWIND sentinel, not a live-only subscribe —
+// `resolve-sse-cursor` answers it with the running turn's whole replay. Cursors
+// lived only in the hub's in-memory Map, so every cold start asked for it on
+// every watched session: measured at 6,062,080 bytes for three running turns,
+// against 98,304 bytes for an in-range resume over the same window.
+describe('a relaunched event stream', () => {
+  async function streamOnce(cursors: Map<string, number>, frames: Array<Record<string, unknown>>) {
+    const fetches = vi.fn(async (_input: string) => new Response(sseBody(frames)));
+    vi.stubGlobal('fetch', fetches);
+    const gateway = await import('./gateway');
+    const client = new gateway.GatewayClient(conn);
+    const stop = client.streamSessionEvents(cursors, () => {});
+    await vi.advanceTimersByTimeAsync(0);
+    stop();
+    return { gateway, client, asked: new URL(fetches.mock.calls[0]![0]).searchParams.get('sids') };
+  }
+
+  it('resumes from the cursor it was served instead of rewinding', async () => {
+    vi.useFakeTimers();
+    const warm = await streamOnce(new Map([['s1', -1]]), [
+      { type: 'subscription.ready', session_id: 's1', cursor: 40 },
+      { type: 'content.block.delta', session_id: 's1', seq: 42 },
+    ]);
+    // Nothing was remembered yet, so the first connect is the honest rewind.
+    expect(warm.asked).toBe('s1:-1');
+    expect(warm.client.cachedSessionCursor('s1')).toBe(42);
+    warm.gateway.persistGatewayCaches();
+
+    vi.resetModules();
+    const cold = await streamOnce(new Map([['s1', -1]]), []);
+    expect(cold.client.cachedSessionCursor('s1')).toBe(42);
+    expect(cold.asked).toBe('s1:42');
+  });
+
+  it('leaves a cursor the caller already holds alone', async () => {
+    vi.useFakeTimers();
+    const warm = await streamOnce(new Map([['s1', -1]]), [
+      { type: 'subscription.ready', session_id: 's1', cursor: 7 },
+    ]);
+    warm.gateway.persistGatewayCaches();
+
+    vi.resetModules();
+    // A hub that stayed alive across a reconnect knows better than the store.
+    const live = await streamOnce(new Map([['s1', 9]]), []);
+    expect(live.asked).toBe('s1:9');
+  });
+
+  // Reported in this Vis session: a reload on a running session showed only the request.
+  // The screen had no bubble, and the remembered cursor resumed after the turn's start.
+  it('rewinds for a screen that holds none of the running turn', async () => {
+    vi.useFakeTimers();
+    const warm = await streamOnce(new Map([['s1', -1]]), [
+      { type: 'subscription.ready', session_id: 's1', cursor: 7 },
+    ]);
+    warm.gateway.persistGatewayCaches();
+
+    vi.resetModules();
+    const cold = await streamOnce(new Map([['s1', -2]]), []);
+    expect(cold.asked).toBe('s1:-2');
+  });
+
+  it('rewinds again once the session is deleted', async () => {
+    vi.useFakeTimers();
+    const warm = await streamOnce(new Map([['s1', -1]]), [
+      { type: 'subscription.ready', session_id: 's1', cursor: 5 },
+    ]);
+    warm.client.forgetDeletedSession('s1');
+    expect(warm.client.cachedSessionCursor('s1')).toBeNull();
+    warm.gateway.persistGatewayCaches();
+
+    vi.resetModules();
+    const cold = await streamOnce(new Map([['s2', -1]]), []);
+    expect(cold.client.cachedSessionCursor('s1')).toBeNull();
+    expect(cold.asked).toBe('s2:-1');
+  });
+
+  // Reported in this Vis session: the desktop app wrote its cursors every 2 seconds while
+  // turns streamed, and its storage log grew without end. A hide still writes them at once.
+  it('writes the cursors when the app is hidden, not on each streamed frame', async () => {
+    vi.useFakeTimers();
+    const page = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+    vi.stubGlobal('document', page);
+    const writes = vi.spyOn(storage, 'setItem');
+    await streamOnce(new Map([['s1', -1]]), [
+      { type: 'subscription.ready', session_id: 's1', cursor: 40 },
+      { type: 'content.block.delta', session_id: 's1', seq: 42 },
+    ]);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(writes.mock.calls.filter(([name]) => name === 'vis.sessionCursors.v1')).toHaveLength(0);
+    page.visibilityState = 'hidden';
+    page.dispatchEvent(new Event('visibilitychange'));
+    expect(Object.values(JSON.parse(storage.getItem('vis.sessionCursors.v1')!))).toEqual([42]);
   });
 });

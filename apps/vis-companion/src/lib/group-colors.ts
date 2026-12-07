@@ -1,11 +1,9 @@
 /**
  * The hues a session group can wear, and the class that fills each one.
  *
- * The palette is CLOSED and the backend owns all of it. The gateway contract
- * (`com.blockether.vis.contract.gateway/session-group-colors`) names the tokens,
- * `session-group-swatches` in the same namespace gives each one its hue, and
- * `clojure -X:companion-themes` ships both as `group-colors.generated.ts` and the
- * `--color-group-*` block of `themes.generated.css`. A group carries a TOKEN rather
+ * The palette is CLOSED. The gateway contract (`contract/schema/gateway.json`) names
+ * the tokens. `group-colors.generated.ts` lists them with their hues, and the
+ * `--color-group-*` block of `themes.generated.css` paints them. A group carries a TOKEN rather
  * than a colour, so the TUI inks a terminal cell and this app fills a swatch from
  * the same value. Anything else — a newer gateway, a hand-written PATCH that got
  * through — reads as the default, so a band always has a swatch instead of a hole

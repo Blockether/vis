@@ -1,0 +1,876 @@
+//! Streamable HTTP and the older SSE transport, without a second HTTP stack.
+
+mod input;
+
+use super::{
+    Busy, Rpc, WIRE_LIMIT, connect_initialized, connected, deadline, initial_request, initialize,
+    invalid, limit,
+    params::{Parameters, header_value},
+    read_catalog,
+    stateless::{self, DISCOVER, VERSION as STATELESS, probe_fallback},
+};
+use serde_json::{Value, json};
+use std::{
+    cell::{Cell, RefCell},
+    collections::VecDeque,
+    future::poll_fn,
+    rc::Rc,
+    task::{Poll, Waker},
+};
+use vis_codec::sse::{Decoder, Event, Item};
+use vis_core::{
+    ApiError,
+    mcp::{CallInput, Connection, Definition, fault, rpc},
+    ports::{Clock, Spawner},
+    services::ApiFuture,
+};
+use vis_providers::ports::{Headers, HttpPort, HttpRequest, HttpResponse, Method, header};
+
+const PROBE_MS: u64 = 10_000;
+
+/// The supplied HTTP host must not follow redirects with MCP credentials.
+#[derive(Clone)]
+pub struct HttpMcp {
+    http: Rc<dyn HttpPort>,
+    clock: Rc<dyn Clock>,
+    spawner: Option<Rc<dyn Spawner>>,
+}
+
+impl std::fmt::Debug for HttpMcp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("HttpMcp { .. }")
+    }
+}
+
+impl HttpMcp {
+    pub fn new(http: Rc<dyn HttpPort>, clock: Rc<dyn Clock>) -> Self {
+        Self {
+            http,
+            clock,
+            spawner: None,
+        }
+    }
+
+    pub fn with_spawner(mut self, spawner: Rc<dyn Spawner>) -> Self {
+        self.spawner = Some(spawner);
+        self
+    }
+
+    /// The caller resolves the definition and supplies credentials only for the
+    /// configured server origin. Browser hosts can supply their own HTTP port.
+    pub async fn connect(&self, definition: &Definition) -> Result<Rc<dyn Connection>, ApiError> {
+        self.connect_for(definition, None).await
+    }
+
+    /// Add a host-verified OAuth bearer token without changing the saved definition.
+    pub async fn connect_for(
+        &self,
+        definition: &Definition,
+        access_token: Option<&str>,
+    ) -> Result<Rc<dyn Connection>, ApiError> {
+        let spec = &definition.spec;
+        let url = spec["url"]
+            .as_str()
+            .filter(|u| origin(u).is_some())
+            .ok_or_else(|| {
+                fault(
+                    400,
+                    "mcp/invalid-server",
+                    "MCP server URL must be an HTTP URL",
+                )
+            })?;
+        let mut headers = headers(&spec["headers"])?;
+        if let Some(token) = access_token {
+            headers.insert("authorization".into(), format!("Bearer {token}"));
+        }
+        let rpc = HttpRpc {
+            host: self.clone(),
+            client: stateless::Client::new(self.clock.clone(), self.spawner.clone()),
+            url: url.into(),
+            headers,
+            oauth: access_token.is_some(),
+            version: RefCell::new(None),
+            parameters: RefCell::new(Parameters::default()),
+            session: RefCell::new(None),
+            resource_metadata: RefCell::new(None),
+            legacy: None,
+            busy: Cell::new(false),
+            expired: Cell::new(false),
+            listen_stopped: Cell::new(false),
+            listen_waker: RefCell::new(None),
+            callers: input::Active::default(),
+            id: Cell::new(0),
+            ms: spec["timeout_ms"].as_u64().unwrap_or(30_000).max(1),
+        };
+        match spec["transport"].as_str() {
+            Some("streamable_http") => {
+                rpc.set_version(STATELESS);
+                match rpc
+                    .request(DISCOVER, json!({}), true, rpc.ms.min(PROBE_MS), None)
+                    .await
+                {
+                    Ok(info) if stateless::supported(&info) => {
+                        let catalog = read_catalog(&rpc, &info).await.map(|mut catalog| {
+                            rpc.parameters.borrow_mut().admit(&mut catalog.tools);
+                            catalog
+                        });
+                        return connected(Rc::new(rpc), catalog);
+                    }
+                    Err(error) if !probe_fallback(&error) => {
+                        return connected(Rc::new(rpc), Err(error));
+                    }
+                    _ => (),
+                }
+                rpc.version.borrow_mut().take();
+                let info = initial_request(&rpc).await;
+                if let Err(first) = &info
+                    && matches!(
+                        first.envelope()["error"]["upstream_status"].as_u64(),
+                        Some(400 | 404 | 405)
+                    )
+                {
+                    return rpc.connect_legacy().await.map_err(|_| first.clone());
+                }
+                let rpc = Rc::new(rpc);
+                let connection = connect_initialized(rpc.clone(), info).await?;
+                if spec["listen"] != false
+                    && !connection.catalog().needs_auth
+                    && let Some(spawner) = &self.spawner
+                {
+                    spawner.spawn(Box::pin(async move { rpc.listen().await }));
+                }
+                Ok(connection)
+            }
+            Some("sse") => rpc.connect_legacy().await,
+            _ => Err(fault(
+                400,
+                "mcp/invalid-server",
+                "Expected an MCP HTTP transport",
+            )),
+        }
+    }
+}
+
+fn annotate(method: &str, params: &Value, headers: &mut Headers) {
+    headers.insert("mcp-method".into(), method.into());
+    let target = match method {
+        "tools/call" | "prompts/get" => params["name"].as_str(),
+        "resources/read" => params["uri"].as_str(),
+        _ => None,
+    };
+    if let Some(target) = target {
+        headers.insert("mcp-name".into(), header_value(target));
+    }
+}
+
+fn metadata_hint(mut params: &str) -> Option<String> {
+    if params.len() > 4096 {
+        return None;
+    }
+    while !params.is_empty() {
+        let (key, remainder) = params.trim_start().split_once('=')?;
+        let remainder = remainder.trim_start();
+        let (value, rest) = if let Some(quoted) = remainder.strip_prefix('"') {
+            let (value, tail) = quoted.split_once('"')?;
+            if value.contains('\\') || tail.trim_start().starts_with(|ch| ch != ',') {
+                return None;
+            }
+            (
+                value,
+                tail.trim_start().strip_prefix(',').unwrap_or_default(),
+            )
+        } else {
+            remainder.split_once(',').unwrap_or((remainder, ""))
+        };
+        if key.trim_end().eq_ignore_ascii_case("resource_metadata") {
+            return Some(value.trim().into());
+        }
+        params = rest;
+    }
+    None
+}
+
+struct AuthNeeded(vis_core::mcp::Catalog, Option<String>);
+impl Connection for AuthNeeded {
+    fn catalog(&self) -> &vis_core::mcp::Catalog {
+        &self.0
+    }
+    fn resource_metadata(&self) -> Option<String> {
+        self.1.clone()
+    }
+    fn call<'a>(&'a self, _: &'a str, _: Value) -> ApiFuture<'a, Value> {
+        Box::pin(async { Err(auth()) })
+    }
+}
+
+impl AuthNeeded {
+    fn new(metadata: Option<String>) -> Self {
+        Self(
+            vis_core::mcp::Catalog {
+                needs_auth: true,
+                ..vis_core::mcp::Catalog::default()
+            },
+            metadata,
+        )
+    }
+}
+
+struct HttpRpc {
+    host: HttpMcp,
+    client: stateless::Client,
+    url: String,
+    headers: Headers,
+    oauth: bool,
+    version: RefCell<Option<String>>,
+    parameters: RefCell<Parameters>,
+    session: RefCell<Option<String>>,
+    resource_metadata: RefCell<Option<String>>,
+    legacy: Option<RefCell<Option<Legacy>>>,
+    busy: Cell<bool>,
+    expired: Cell<bool>,
+    listen_stopped: Cell<bool>,
+    listen_waker: RefCell<Option<Waker>>,
+    callers: input::Active,
+    id: Cell<u64>,
+    ms: u64,
+}
+
+struct Legacy {
+    endpoint: String,
+    events: Events,
+}
+
+impl Rpc for HttpRpc {
+    fn resource_metadata(&self) -> Option<String> {
+        self.resource_metadata.borrow().clone()
+    }
+    fn is_closed(&self) -> bool {
+        self.expired.get()
+            || (!self.busy.get() && self.legacy.as_ref().is_some_and(|s| s.borrow().is_none()))
+    }
+    fn send<'a>(&'a self, method: &'a str, params: Value, answer: bool) -> ApiFuture<'a, Value> {
+        self.request(method, params, answer, self.ms, None)
+    }
+    fn send_with_input<'a>(
+        &'a self,
+        method: &'a str,
+        params: Value,
+        input: Option<&'a dyn CallInput>,
+    ) -> ApiFuture<'a, Value> {
+        self.request(method, params, true, self.ms, input)
+    }
+    fn stateless(&self) -> Option<&stateless::Client> {
+        self.stateless().then_some(&self.client)
+    }
+    fn stop_listener(&self) {
+        self.listen_stopped.set(true);
+        let waker = self.listen_waker.borrow_mut().take();
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+    }
+    fn close(&self) -> ApiFuture<'_, ()> {
+        Box::pin(async move {
+            self.stop_listener();
+            if self.expired.replace(true)
+                || self.legacy.is_some()
+                || self.session.borrow().is_none()
+            {
+                return Ok(());
+            }
+            // Some servers refuse DELETE. Local retirement does not depend on the response.
+            let _ = deadline(
+                &*self.host.clock,
+                self.ms.min(2000),
+                self.send(Method::Delete, self.url.clone(), None),
+            )
+            .await;
+            Ok(())
+        })
+    }
+    fn set_version(&self, version: &str) {
+        *self.version.borrow_mut() = Some(version.into());
+    }
+}
+
+impl HttpRpc {
+    fn stateless(&self) -> bool {
+        self.version.borrow().as_deref() == Some(STATELESS)
+    }
+
+    fn request<'a>(
+        &'a self,
+        method: &'a str,
+        params: Value,
+        answer: bool,
+        ms: u64,
+        input: Option<&'a dyn CallInput>,
+    ) -> ApiFuture<'a, Value> {
+        Box::pin(async move {
+            if self.expired.get() {
+                return Err(fault(503, "mcp/unavailable", "MCP connection closed."));
+            }
+            let params = if self.stateless() {
+                stateless::annotate(params)?
+            } else {
+                params
+            };
+            let id = self.id.get().saturating_add(1);
+            self.id.set(id);
+            let id = answer.then_some(id);
+            let frame = if let Some(id) = id {
+                rpc::request(id, method, params)
+            } else {
+                rpc::notification(method, params)
+            };
+            let work = async {
+                let inbox = input.map(|_| {
+                    let inbox = Rc::new(input::Inbox::default());
+                    self.callers.register(&inbox);
+                    inbox
+                });
+                let mut exchange = std::pin::pin!(self.exchange(id, frame, inbox.as_deref()));
+                if let Some((inbox, input)) = inbox.as_deref().zip(input) {
+                    let mut answers = std::pin::pin!(self.answer_inputs(inbox, input));
+                    poll_fn(|cx| match exchange.as_mut().poll(cx) {
+                        Poll::Ready(value) => Poll::Ready(value),
+                        Poll::Pending => answers.as_mut().poll(cx),
+                    })
+                    .await
+                } else {
+                    exchange.await
+                }
+            };
+            deadline(&*self.host.clock, ms, Box::pin(work)).await
+        })
+    }
+
+    async fn connect_legacy(mut self) -> Result<Rc<dyn Connection>, ApiError> {
+        match deadline(&*self.host.clock, self.ms, Box::pin(self.open_legacy())).await {
+            Ok(legacy) => self.legacy = Some(RefCell::new(Some(legacy))),
+            Err(e) if e.status == 401 => {
+                return Ok(Rc::new(AuthNeeded::new(
+                    self.resource_metadata.into_inner(),
+                )));
+            }
+            Err(e) => return Err(e),
+        }
+        initialize(Rc::new(self)).await
+    }
+
+    fn send(
+        &self,
+        method: Method,
+        url: String,
+        frame: Option<Value>,
+    ) -> ApiFuture<'_, HttpResponse> {
+        self.send_at(method, url, frame, None)
+    }
+
+    fn send_at<'a>(
+        &'a self,
+        method: Method,
+        url: String,
+        frame: Option<Value>,
+        last: Option<&'a str>,
+    ) -> ApiFuture<'a, HttpResponse> {
+        Box::pin(async move {
+            let mut headers = self.headers.clone();
+            if let Some(last) = last {
+                headers.insert("last-event-id".into(), last.into());
+            }
+            let mut body = Vec::new();
+            headers.insert(
+                "accept".into(),
+                if frame.is_some() {
+                    "application/json, text/event-stream"
+                } else {
+                    "text/event-stream"
+                }
+                .into(),
+            );
+            if let Some(frame) = frame {
+                if self.stateless() {
+                    let name = frame["method"].as_str().ok_or_else(invalid)?;
+                    let params = &frame["params"];
+                    annotate(name, params, &mut headers);
+                    if name == "tools/call" {
+                        self.parameters.borrow().write(params, &mut headers);
+                    }
+                }
+                headers.insert("content-type".into(), "application/json".into());
+                body = vis_codec::wire::ordered_json_str(&frame).into_bytes();
+                if body.len() > WIRE_LIMIT {
+                    return Err(limit());
+                }
+            }
+            if let Some(version) = &*self.version.borrow() {
+                headers.insert("mcp-protocol-version".into(), version.clone());
+            }
+            if let Some(id) = &*self.session.borrow() {
+                headers.insert("mcp-session-id".into(), id.clone());
+            }
+            let response = self
+                .host
+                .http
+                .send(HttpRequest {
+                    method,
+                    url,
+                    headers,
+                    body,
+                })
+                .await
+                .map_err(|_| transport())?;
+            if (200..300).contains(&response.status) {
+                return Ok(response);
+            }
+            let status = response.status;
+            if method != Method::Get
+                && ((status == 404 && self.session.borrow().is_some())
+                    || (status == 401 && self.oauth))
+            {
+                self.expired.set(true);
+            }
+            let challenge = header(&response.headers, "www-authenticate")
+                .map(|value| {
+                    value
+                        .split_once(|ch: char| ch.is_ascii_whitespace())
+                        .unwrap_or((value, ""))
+                })
+                .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
+                .map(|(_, parameters)| parameters);
+            response.abort.abort();
+            let bearer = !self.headers.contains_key("authorization") && challenge.is_some();
+            if status == 401 && (bearer || self.oauth) {
+                *self.resource_metadata.borrow_mut() = challenge.and_then(metadata_hint);
+                Err(auth())
+            } else {
+                Err(fault(
+                    400,
+                    "mcp/http-error",
+                    format!("MCP server returned HTTP {status}"),
+                )
+                .extra("upstream_status", status))
+            }
+        })
+    }
+
+    async fn open_legacy(&self) -> Result<Legacy, ApiError> {
+        let response = self.send(Method::Get, self.url.clone(), None).await?;
+        if content_type(&response) != "text/event-stream" {
+            return Err(invalid());
+        }
+        let mut events = Events::new(response);
+        loop {
+            let event = events.next().await?.ok_or_else(invalid)?;
+            if event.event == "endpoint" {
+                let endpoint = loopback_endpoint(&self.url, &event.data)
+                    .filter(|endpoint| {
+                        !self.oauth || endpoint.split('?').next() == self.url.split('?').next()
+                    })
+                    .ok_or_else(|| {
+                        fault(
+                            400,
+                            "mcp/invalid-server",
+                            "MCP SSE endpoint must use the configured origin",
+                        )
+                    })?;
+                return Ok(Legacy { endpoint, events });
+            }
+        }
+    }
+
+    async fn listen(&self) {
+        let mut work = std::pin::pin!(self.listen_events());
+        poll_fn(|cx| {
+            if self.listen_stopped.get() {
+                return Poll::Ready(());
+            }
+            *self.listen_waker.borrow_mut() = Some(cx.waker().clone());
+            work.as_mut().poll(cx).map(|_| ())
+        })
+        .await;
+        self.listen_waker.borrow_mut().take();
+    }
+
+    async fn get_stream(&self, cursor: &Cursor) -> Result<HttpResponse, ApiError> {
+        let last = (!cursor.id.is_empty()).then_some(cursor.id.as_str());
+        deadline(
+            &*self.host.clock,
+            self.ms,
+            self.send_at(Method::Get, self.url.clone(), None, last),
+        )
+        .await
+    }
+
+    async fn listen_events(&self) -> Result<(), ApiError> {
+        let mut cursor = Cursor::default();
+        let mut backoff = 1000;
+        while !self.expired.get() {
+            match self.get_stream(&cursor).await {
+                Ok(response) if content_type(&response) == "text/event-stream" => {
+                    let mut events = cursor.start(response);
+                    while let Ok(Some(frame)) = events.message().await {
+                        if !self.callers.deliver(&self.url, &frame) {
+                            let _ = self.incoming(&self.url, frame, None).await;
+                        }
+                    }
+                    cursor.update(&events)?;
+                    backoff = 1000;
+                    self.host.clock.sleep(cursor.delay()).await;
+                }
+                Err(error)
+                    if matches!(
+                        error.envelope()["error"]["upstream_status"].as_u64(),
+                        Some(400..=499)
+                    ) && !matches!(
+                        error.envelope()["error"]["upstream_status"].as_u64(),
+                        Some(401 | 408 | 429)
+                    ) =>
+                {
+                    return Err(error);
+                }
+                result => {
+                    if let Ok(response) = result {
+                        response.abort.abort();
+                    }
+                    self.host.clock.sleep(backoff).await;
+                    backoff = (2 * backoff).min(30_000);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    async fn answer_stream(
+        &self,
+        id: u64,
+        mut response: HttpResponse,
+        inbox: Option<&input::Inbox>,
+    ) -> Result<Value, ApiError> {
+        let mut cursor = Cursor::default();
+        loop {
+            let mut events = cursor.start(response);
+            let reply = events.answer(id, self, &self.url, inbox).await;
+            if let Ok(Some(reply)) = reply {
+                return Ok(reply);
+            }
+            cursor.update(&events)?;
+            drop(events);
+            // Do not POST a call twice. Only a cursor on its own stream can resume it.
+            if self.stateless() || cursor.id.is_empty() {
+                return Err(reply.err().unwrap_or_else(invalid));
+            }
+            if let Err(error) = reply
+                && (error.envelope()["error"]["type"] != "mcp/http-error"
+                    || error.envelope()["error"]["upstream_status"].is_number())
+            {
+                return Err(error);
+            }
+            self.host.clock.sleep(cursor.delay()).await;
+            response = self.get_stream(&cursor).await?;
+            if response.status != 200 || content_type(&response) != "text/event-stream" {
+                response.abort.abort();
+                return Err(invalid());
+            }
+        }
+    }
+
+    fn reply_to_server<'a>(&'a self, endpoint: &'a str, reply: Value) -> ApiFuture<'a, ()> {
+        Box::pin(async move {
+            let response = self
+                .send(Method::Post, endpoint.to_owned(), Some(reply))
+                .await?;
+            response.abort.abort();
+            if response.status != 202 {
+                return Err(invalid());
+            }
+            Ok(())
+        })
+    }
+
+    async fn exchange(
+        &self,
+        id: Option<u64>,
+        frame: Value,
+        inbox: Option<&input::Inbox>,
+    ) -> Result<Value, ApiError> {
+        if let Some(old) = &self.legacy {
+            let legacy = old.borrow_mut().take().ok_or_else(|| {
+                fault(
+                    503,
+                    "mcp/unavailable",
+                    "MCP SSE transport is busy or closed",
+                )
+            })?;
+            let _busy = Busy::mark(&self.busy);
+            let mut slot = LegacySlot {
+                slot: old,
+                peer: Some(legacy),
+                restore: false,
+            };
+            // The slot holds the peer that was set just above.
+            let Some(peer) = slot.peer.as_mut() else {
+                return Err(invalid());
+            };
+            let response = self
+                .send(Method::Post, peer.endpoint.clone(), Some(frame))
+                .await?;
+            if response.status != 202 {
+                return Err(invalid());
+            }
+            response.abort.abort();
+            let result = if let Some(id) = id {
+                peer.events
+                    .answer(id, self, &peer.endpoint, inbox)
+                    .await
+                    .and_then(|reply| reply.ok_or_else(invalid))
+            } else {
+                Ok(Value::Null)
+            };
+            slot.restore = result.is_ok()
+                || result
+                    .as_ref()
+                    .is_err_and(|e| e.envelope()["error"]["rpc_code"].is_number());
+            return result;
+        }
+        let mut response = self
+            .send(Method::Post, self.url.clone(), Some(frame))
+            .await?;
+        if let Some(session) =
+            header(&response.headers, "mcp-session-id").filter(|_| !self.stateless())
+        {
+            if !session.bytes().all(|b| (0x21..=0x7e).contains(&b))
+                || session.is_empty()
+                || session.len() > 4096
+            {
+                return Err(invalid());
+            }
+            let mut old = self.session.borrow_mut();
+            if old.as_deref().is_some_and(|value| value != session) {
+                return Err(invalid());
+            }
+            *old = Some(session.into());
+        }
+        let Some(id) = id else {
+            response.abort.abort();
+            return Ok(Value::Null);
+        };
+        match content_type(&response) {
+            "text/event-stream" => self.answer_stream(id, response, inbox).await,
+            "application/json" => {
+                let mut bytes = Vec::new();
+                while let Some(chunk) = next(&mut response).await? {
+                    if chunk.len() > WIRE_LIMIT - bytes.len() {
+                        response.abort.abort();
+                        return Err(limit());
+                    }
+                    bytes.extend(chunk);
+                }
+                rpc::decode(std::str::from_utf8(&bytes).map_err(|_| invalid())?, id)
+            }
+            _ => Err(invalid()),
+        }
+    }
+}
+
+struct LegacySlot<'a> {
+    slot: &'a RefCell<Option<Legacy>>,
+    peer: Option<Legacy>,
+    restore: bool,
+}
+impl Drop for LegacySlot<'_> {
+    fn drop(&mut self) {
+        if self.restore {
+            *self.slot.borrow_mut() = self.peer.take();
+        }
+    }
+}
+
+#[derive(Default)]
+struct Cursor {
+    id: String,
+    retry: Option<u64>,
+}
+
+impl Cursor {
+    fn delay(&self) -> u64 {
+        self.retry.unwrap_or(1000)
+    }
+
+    fn start(&self, response: HttpResponse) -> Events {
+        let mut events = Events::new(response);
+        events.decoder.resume_from(&self.id);
+        events
+    }
+
+    fn update(&mut self, events: &Events) -> Result<(), ApiError> {
+        let id = events.decoder.last_id();
+        if id.len() > 4096 || id.bytes().any(|b| b.is_ascii_control()) {
+            return Err(invalid());
+        }
+        self.id.clear();
+        self.id.push_str(id);
+        self.retry = events.retry.or(self.retry);
+        Ok(())
+    }
+}
+
+struct Events {
+    response: HttpResponse,
+    decoder: Decoder,
+    pending: VecDeque<Event>,
+    retry: Option<u64>,
+}
+
+impl Events {
+    fn new(response: HttpResponse) -> Self {
+        Self {
+            response,
+            decoder: Decoder::new(WIRE_LIMIT),
+            pending: VecDeque::new(),
+            retry: None,
+        }
+    }
+    async fn next(&mut self) -> Result<Option<Event>, ApiError> {
+        loop {
+            if let Some(event) = self.pending.pop_front() {
+                return Ok(Some(event));
+            }
+            let Some(chunk) = next(&mut self.response).await? else {
+                return Ok(None);
+            };
+            if chunk.len() > WIRE_LIMIT {
+                return Err(limit());
+            }
+            for item in self.decoder.push(&chunk).map_err(|_| limit())? {
+                match item {
+                    Item::Event(event) => self.pending.push_back(event),
+                    Item::Retry(ms) => self.retry = Some(ms.clamp(1, 30_000)),
+                    Item::Comment(_) => (),
+                }
+            }
+        }
+    }
+
+    async fn message(&mut self) -> Result<Option<Value>, ApiError> {
+        while let Some(event) = self.next().await? {
+            if event.event == "message"
+                && let Some(message) = vis_codec::wire::parse_json(&event.data)
+            {
+                return Ok(Some(message));
+            }
+        }
+        Ok(None)
+    }
+
+    async fn answer(
+        &mut self,
+        id: u64,
+        rpc: &HttpRpc,
+        endpoint: &str,
+        inbox: Option<&input::Inbox>,
+    ) -> Result<Option<Value>, ApiError> {
+        while let Some(frame) = self.message().await? {
+            if frame["id"].as_u64() == Some(id) && frame.get("method").is_none() {
+                return rpc::response(&frame, id).map(Some);
+            }
+            if !rpc.stateless() {
+                rpc.incoming(endpoint, frame, inbox).await?;
+            }
+        }
+        Ok(None)
+    }
+}
+impl Drop for Events {
+    fn drop(&mut self) {
+        self.response.abort.abort();
+    }
+}
+
+async fn next(response: &mut HttpResponse) -> Result<Option<Vec<u8>>, ApiError> {
+    poll_fn(|cx| response.chunks.as_mut().poll_chunk(cx))
+        .await
+        .transpose()
+        .map_err(|_| transport())
+}
+
+fn auth() -> ApiError {
+    fault(401, "mcp/oauth-required", "MCP server requires sign-in")
+}
+fn transport() -> ApiError {
+    fault(400, "mcp/http-error", "MCP HTTP transport is unavailable")
+}
+fn content_type(response: &HttpResponse) -> &str {
+    header(&response.headers, "content-type")
+        .unwrap_or("")
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+}
+
+fn headers(input: &Value) -> Result<Headers, ApiError> {
+    let mut out = Headers::new();
+    for (name, value) in input.as_object().into_iter().flatten() {
+        let name = name.to_ascii_lowercase();
+        let invalid_header = || {
+            fault(
+                400,
+                "mcp/invalid-server",
+                "MCP server has an invalid request header",
+            )
+        };
+        let value = value.as_str().ok_or_else(invalid_header)?;
+        if name.is_empty()
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
+            || value.bytes().any(|b| b < 0x20 && b != b'\t' || b == 0x7f)
+            || matches!(
+                name.as_str(),
+                "host"
+                    | "connection"
+                    | "upgrade"
+                    | "content-length"
+                    | "transfer-encoding"
+                    | "mcp-session-id"
+                    | "mcp-protocol-version"
+                    | "proxy-authorization"
+            )
+            || out.insert(name, value.into()).is_some()
+        {
+            return Err(invalid_header());
+        }
+    }
+    Ok(out)
+}
+
+fn origin(url: &str) -> Option<&str> {
+    if url
+        .bytes()
+        .any(|b| b.is_ascii_whitespace() || b.is_ascii_control() || matches!(b, b'\\' | b'#'))
+    {
+        return None;
+    }
+    let (scheme, rest) = url.split_once("://")?;
+    if !matches!(scheme, "http" | "https") {
+        return None;
+    }
+    let authority = rest.split(['/', '?']).next()?;
+    if authority.is_empty() || authority.contains(['@', '%']) {
+        return None;
+    }
+    url.get(..scheme.len() + 3 + authority.len())
+}
+
+fn loopback_endpoint(base: &str, endpoint: &str) -> Option<String> {
+    let own = origin(base)?;
+    if endpoint.starts_with('/') && !endpoint.starts_with("//") {
+        let resolved = format!("{own}{endpoint}");
+        return origin(&resolved).map(|_| resolved.clone());
+    }
+    origin(endpoint)
+        .filter(|other| other.eq_ignore_ascii_case(own))
+        .map(|_| endpoint.into())
+}

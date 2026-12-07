@@ -1,0 +1,40 @@
+{
+  "status": {
+    "is_authenticated": false,
+    "auth_state": "rejected",
+    "error": "Your sign-in has expired or was revoked. Select Connect to sign in again."
+  },
+  "failure": {
+    "type": "provider/reauthentication-required",
+    "message": "Your sign-in has expired or was revoked. Select Connect to sign in again."
+  },
+  "event": {
+    "error": "Your sign-in has expired or was revoked. Select Connect to sign in again.",
+    "thinking": null,
+    "error_data": {
+      "type": "provider/reauthentication-required",
+      "message": "Your sign-in has expired or was revoked. Select Connect to sign in again."
+    },
+    "provider_error_data": {
+      "explanation": "WHAT HAPPENED: the provider rejected your credentials.",
+      "request_id": null,
+      "provider_id": null,
+      "attempts": null,
+      "log_id": null,
+      "is_retryable": false,
+      "title": "Sign-in required",
+      "provider_message": null,
+      "wrapper_message": "Your sign-in has expired or was revoked. Select Connect to sign in again.",
+      "status": null,
+      "kind": "auth",
+      "next_step": "NEXT STEP: open Providers, select Connect for this provider, then retry after signing in.",
+      "facts": [
+        [
+          "Wrapper",
+          "Your sign-in has expired or was revoked. Select Connect to sign in again."
+        ]
+      ],
+      "body": null
+    }
+  }
+}

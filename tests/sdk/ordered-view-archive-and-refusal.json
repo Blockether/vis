@@ -1,0 +1,191 @@
+{
+  "headers": {
+    "x-vis-min-gateway-protocol": "22",
+    "x-vis-protocol": "23"
+  },
+  "steps": [
+    {
+      "kind": "setup",
+      "status": 200,
+      "request": {
+        "method": "POST",
+        "path": "/v1/clients",
+        "body": {
+          "name": "a",
+          "kind": "test"
+        },
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "authenticate": true,
+      "bind": {
+        "${a}": "/body/json/client_id"
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 201,
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions",
+        "body": {
+          "root": "${workspace}",
+          "title": "View validation"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "${a}"
+        }
+      },
+      "bind": {
+        "f44a7b51-9ae9-49f5-bcae-c1c52d7663e6": "/body/json/id"
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 201,
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions",
+        "body": {
+          "root": "${workspace}",
+          "title": "View patch"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "${a}"
+        }
+      },
+      "bind": {
+        "9de7d478-d13a-4142-9f42-838f346bc779": "/body/json/id"
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 201,
+      "request": {
+        "method": "POST",
+        "path": "/v1/apps",
+        "body": {
+          "title": "Ports",
+          "placement": "attachment",
+          "nodes": [
+            {
+              "id": "general",
+              "type": "thread",
+              "messages": []
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "${a}"
+        }
+      },
+      "bind": {
+        "71be8f82-c596-4f5d-9bfc-22ac065f24a5": "/body/json/view_id"
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 200,
+      "request": {
+        "method": "POST",
+        "path": "/v1/clients",
+        "body": {
+          "name": "b",
+          "kind": "test"
+        },
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "authenticate": true,
+      "bind": {
+        "${b}": "/body/json/client_id"
+      }
+    },
+    {
+      "kind": "exchange",
+      "route": "POST /v1/apps/:view-id/validated",
+      "index": 2,
+      "client": "${b}"
+    },
+    {
+      "kind": "exchange",
+      "route": "POST /v1/apps/:view-id/archive",
+      "index": 1,
+      "client": "${a}"
+    },
+    {
+      "kind": "setup",
+      "status": 200,
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions/f44a7b51-9ae9-49f5-bcae-c1c52d7663e6/views/live",
+        "body": {
+          "title": "Ports",
+          "placement": "attachment",
+          "nodes": [
+            {
+              "id": "general",
+              "type": "thread",
+              "messages": []
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "${a}"
+        }
+      },
+      "bind": {
+        "3eb22212-9e79-47ea-be4b-909d02a3291f": "/body/json/view_id"
+      }
+    },
+    {
+      "kind": "exchange",
+      "route": "POST /v1/sessions/:sid/views/live/:view-id/validated",
+      "index": 2,
+      "client": "${b}"
+    },
+    {
+      "kind": "exchange",
+      "route": "POST /v1/sessions/:sid/views/live/:view-id/archive",
+      "index": 1,
+      "client": "${a}"
+    },
+    {
+      "kind": "setup",
+      "status": 200,
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions/9de7d478-d13a-4142-9f42-838f346bc779/views/live",
+        "body": {
+          "title": "Patches",
+          "nodes": [
+            {
+              "id": "board",
+              "type": "canvas",
+              "cards": []
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "${a}"
+        }
+      },
+      "bind": {
+        "c9572722-ea6a-44ee-8cc3-c76b03233047": "/body/json/view_id"
+      }
+    },
+    {
+      "kind": "exchange",
+      "route": "PATCH /v1/sessions/:sid/views/live/:view-id",
+      "index": 2,
+      "client": "${a}"
+    }
+  ]
+}

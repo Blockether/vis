@@ -1,0 +1,602 @@
+#!/usr/bin/env python3
+"""Test the packer, or verify and run an extracted release archive."""
+
+import argparse
+import io
+import json
+import os
+import runpy
+import shutil
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path, PurePosixPath
+from unittest.mock import patch
+
+RELEASE = runpy.run_path(str(Path(__file__).with_name("release")))
+
+
+class ReleaseTest(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.work = Path(work.name)
+
+    def test_manual_requires_the_source_id_and_regular_files(self):
+        manual = self.work / "manual"
+        (manual / "assets").mkdir(parents=True)
+        (manual / "index.html").write_text("manual")
+        (manual / "assets/search.json").write_text("[]")
+        (manual / "SOURCE").write_text("abc\n")
+        stage = RELEASE["stage_manual"]
+        bundle = self.work / "bundle"
+        with self.assertRaisesRegex(ValueError, "SOURCE"):
+            stage(manual, bundle, "wrong")
+        self.assertFalse(bundle.exists())
+        stage(manual, bundle, "abc")
+        self.assertEqual((bundle / "vis-docs/index.html").read_text(), "manual")
+        if os.name != "nt":
+            (manual / "assets/link").symlink_to(manual / "index.html")
+            with self.assertRaisesRegex(ValueError, "regular files"):
+                stage(manual, bundle, "abc")
+
+    def test_web_checks_module_pair_and_inference_edition(self):
+        root = self.work
+        boot, routes = b"wasm boot fixture", b"wasm routes fixture"
+        # The splitter names the pair before its final optimization.
+        stamp = RELEASE["hashlib"].sha256(b"unoptimized module pair").hexdigest()
+        for name, data in {
+            "index.html": b"<title>Vis</title>", "worker.js": b"// fixture", "LICENSE": b"license",
+            "turns/vis_wasm_bg.wasm": b"turns fixture", f"pkg/boot-{stamp}.wasm": boot,
+            f"pkg/routes-{stamp}.wasm": routes,
+            "pkg/boot-assets.js": f'export const boot = "boot-{stamp}.wasm";\n'
+                                  f'export const routes = "routes-{stamp}.wasm";\n'.encode(),
+        }.items():
+            file = root / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(data)
+        manifest = {"edition": "vis-micro", "runtimes": [], "unavailable_runtimes": [], "inference_stub": False}
+        check = RELEASE["check_web"]
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            check(root, manifest)
+        for name in ("SOURCE", "index.html", "assets/search.json"):
+            file = root / "vis-docs" / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.touch()
+        check(root, manifest)
+        (root / "inference-worker.js").touch()
+        with self.assertRaisesRegex(ValueError, "cannot include inference"):
+            check(root, manifest)
+        (root / "inference-worker.js").unlink()
+        full = {**manifest, "edition": "vis"}
+        for name in (
+            "inference-worker.js", "inference/manifest.json", "inference/ort/LICENSE",
+            "inference/espeak/LICENSE", "inference/decisions/browser_decisions_bg.wasm",
+            "decision-body.js", "decision-registry.js", "gliner.js",
+        ):
+            file = root / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.touch()
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            check(root, full)
+        (root / "inference/gliner-pin.js").touch()
+        check(root, full)
+        other = "1" * 64
+        (root / f"pkg/routes-{other}.wasm").write_bytes(routes)
+        (root / "pkg/boot-assets.js").write_text(
+            f'export const boot = "boot-{stamp}.wasm";\n'
+            f'export const routes = "routes-{other}.wasm";\n'
+        )
+        with self.assertRaisesRegex(ValueError, "module pair"):
+            check(root, full)
+
+    def test_jail_checks_the_archive_hash_before_extraction(self):
+        name = "vis-jail-linux-arm64.tar.gz"
+        cache = self.work / RELEASE["JAIL_TAG"]
+        cache.mkdir()
+        (cache / name).write_bytes(b"not a trusted archive")
+        with patch.dict("os.environ", {"VIS_RELEASE_CACHE": str(self.work)}):
+            with self.assertRaisesRegex(ValueError, "SHA-256"):
+                RELEASE["stage_jail"]("aarch64-unknown-linux-gnu", self.work)
+        self.assertFalse((self.work / "vis-jail").exists())
+
+    def test_pinned_input_cannot_replace_a_file_with_a_link(self):
+        target = "aarch64-unknown-linux-gnu"
+        pinned = RELEASE["TARGETS"]
+        cache = self.work / RELEASE["JAIL_TAG"]
+        cache.mkdir()
+        name = cache / "vis-jail-linux-arm64.tar.gz"
+        with tarfile.open(name, "w:gz") as archive:
+            regular = tarfile.TarInfo("LICENSE")
+            regular.size = 3
+            archive.addfile(regular, io.BytesIO(b"abc"))
+            link = tarfile.TarInfo("libvisjail.so")
+            link.type = tarfile.SYMTYPE
+            link.linkname = "../../outside"
+            archive.addfile(link)
+        with patch.dict(pinned, {target: ("linux-arm64", RELEASE["sha256"](name))}), \
+             patch.dict("os.environ", {"VIS_RELEASE_CACHE": str(self.work)}):
+            with self.assertRaisesRegex(ValueError, "Unexpected jail entry"):
+                RELEASE["stage_jail"](target, self.work)
+
+    def test_windows_jail_ships_digest_sidecars_for_both_binaries(self):
+        target = "x86_64-pc-windows-msvc"
+        cache = self.work / "cache"
+        name = cache / RELEASE["JAIL_TAG"] / "vis-jail-windows-x64.zip"
+        name.parent.mkdir(parents=True)
+        members = {"LICENSE": b"license", "visjail.h": b"header", "visjail.dll": b"dll", "visjail-ui.exe": b"ui"}
+        with zipfile.ZipFile(name, "w") as archive:
+            for member, data in members.items():
+                archive.writestr(member, data)
+        with patch.dict(RELEASE["TARGETS"], {target: ("windows-x64", RELEASE["sha256"](name))}), \
+             patch.dict("os.environ", {"VIS_RELEASE_CACHE": str(cache)}):
+            RELEASE["stage_jail"](target, self.work)
+        folder = self.work / "vis-jail/prebuilds/windows-x64"
+        for binary in ("visjail.dll", "visjail-ui.exe"):
+            sidecar = folder / f"{binary}.sha256"
+            self.assertEqual(sidecar.read_text(), RELEASE["sha256"](folder / binary) + "\n")
+
+    def test_archives_have_flat_paths_and_allow_the_launcher_to_exec(self):
+        root = self.work / "bundle"
+        root.mkdir()
+        program = root / "vis-agent-native"
+        program.write_bytes(b"executable fixture")
+        program.chmod(0o755)
+        (root / "vis-agent-native.exe").write_bytes(program.read_bytes())
+        (root / "LICENSE").write_text("hello")
+        tar = self.work / "vis.tar.gz"
+        z = self.work / "vis.zip"
+        epoch = 1_700_000_000
+        RELEASE["pack"](root, tar, epoch)
+        RELEASE["pack"](root, z, epoch)
+        with tarfile.open(tar) as archive:
+            entry = archive.getmember("vis-agent-native")
+            if os.name != "nt":
+                self.assertEqual(entry.mode, 0o755)
+            self.assertEqual(entry.mtime, epoch)
+            self.assertEqual(entry.uid, 0)
+        with zipfile.ZipFile(z) as archive:
+            entry = archive.getinfo("vis-agent-native.exe")
+            self.assertEqual(stat.S_IMODE(entry.external_attr >> 16), 0o755)
+            self.assertEqual(archive.read(entry), program.read_bytes())
+
+    def test_glibc_gate_checks_only_requirements_and_rejects_glibc_above_235(self):
+        executable = self.work / "vis-agent-native"
+        executable.write_bytes(b"\x7fELF")
+        check = RELEASE["check_glibc"]
+        definitions = "Version definition section\nName: GLIBC_2.38\n"
+        for version in ("2.35", "2.36", "ABI_DT_RELR"):
+            with self.subTest(version=version), patch.dict(check.__globals__, {
+                "run": lambda *_, **_options: definitions + f"Version needs section\nName: GLIBC_{version}\n",
+            }):
+                if version == "2.35":
+                    check(self.work)
+                else:
+                    with self.assertRaisesRegex(ValueError, f"GLIBC_{version}"):
+                        check(self.work)
+
+    @unittest.skipIf(os.name == "nt", "This check uses POSIX builder paths.")
+    def test_runtime_source_is_outside_the_archive_stage(self):
+        prepare = RELEASE["prepare_runtime"]
+        with patch.dict(prepare.__globals__, {"runtime_git": lambda *args, **_opts: "" if "status" in args else "revision"}), \
+             patch.object(subprocess, "run") as build:
+            def run(args, *, cwd, env, check):
+                self.assertFalse(cwd.is_relative_to(self.work.resolve()))
+                program, target, stage = args[1:]
+                self.assertEqual(Path(program).parent, cwd)
+                self.assertEqual(target, "macos-arm64")
+                stage = Path(stage)
+                self.assertEqual(stage.parent, self.work.resolve())
+                stage.mkdir()
+                (stage / "vis-runtime.json").write_text('{"id":"example","version":"1"}')
+
+            build.side_effect = run
+            _, id, version = prepare(self.work.resolve(), "url", "revision", "macos-arm64")
+        self.assertEqual((id, version), ("example", "1"))
+
+    def test_windows_accounts_for_the_locked_unavailable_package(self):
+        pins = [pin for pin in RELEASE["runtime_pins"]() if pin[2] in RELEASE["WINDOWS_UNAVAILABLE"]]
+        self.assertEqual(len(pins), 1)
+        stage = RELEASE["bundle_runtimes"]
+        with patch.dict(stage.__globals__, {"runtime_pins": lambda: pins}), \
+             patch.dict(stage.__globals__, {"prepare_runtime": lambda *_: self.fail("unexpected build")}):
+            installed, unavailable = stage("x86_64-pc-windows-msvc", self.work)
+        self.assertEqual(installed, [])
+        self.assertEqual([(entry["repository"], entry["revision"]) for entry in unavailable],
+                         [(url, revision) for _, url, revision in pins])
+
+    def test_inference_manifest_checks_libraries_licenses_and_digest(self):
+        target = "aarch64-apple-darwin"
+        names = ["libonnxruntime.dylib", "libsherpa-onnx-c-api.dylib", "onnxruntime-LICENSE",
+                 "onnxruntime-ThirdPartyNotices.txt", "sherpa-onnx-LICENSE"]
+        (self.work / "manifest.json").write_text("{}")
+        entries = []
+        for name in names:
+            path = self.work / name
+            path.write_bytes(b"fixture")
+            entries.append({"file": name, "bytes": 7, "sha256": RELEASE["sha256"](path)})
+        manifest = {"target": target, "files": entries}
+        RELEASE["check_inference"](target, self.work, manifest)
+        library = self.work / names[0]
+        library.write_bytes(b"invalid")
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            RELEASE["check_inference"](target, self.work, manifest)
+        library.unlink()
+        entries.pop(0)
+        with self.assertRaisesRegex(ValueError, "Stage ONNX Runtime"):
+            RELEASE["check_inference"](target, self.work, manifest)
+
+    def test_smoke_both_archives_before_publishing(self):
+        work, out = self.work / "stage", self.work / "output"
+        work.mkdir()
+        out.mkdir()
+        assets = [work / name for name in ("vis-micro.tar.gz", "vis.tar.gz")]
+        for asset in assets:
+            asset.write_bytes(asset.name.encode())
+        previous = out / assets[0].name
+        previous.write_bytes(b"previous release")
+        tested = []
+
+        def smoke(*command):
+            _, runner, asset, mode = command
+            self.assertEqual(runner.name, "test-release")
+            self.assertEqual(mode, "--text-only")
+            self.assertIn(asset.name, (work / "SHA256SUMS").read_text())
+            self.assertEqual(previous.read_bytes(), b"previous release")
+            tested.append(asset)
+            if asset == assets[1]:
+                raise subprocess.CalledProcessError(1, command)
+
+        finish = RELEASE["finish_release"]
+        with patch.dict(finish.__globals__, {"run": smoke}):
+            with self.assertRaises(subprocess.CalledProcessError):
+                finish(assets, out, native=True, stub=False)
+        self.assertEqual(tested, assets)
+        self.assertEqual(list(out.iterdir()), [previous])
+
+    def test_verify_bundle_checks_all_files(self):
+        root = self.work / "bundle"
+        root.mkdir()
+        license_file = root / "LICENSE"
+        license_file.write_text("original")
+        archive = self.work / "vis-micro.tar.gz"
+        runtimes = []
+        for index, (_, url, sha) in enumerate(RELEASE["runtime_pins"]()):
+            descriptor = {"id": f"fixture-{index}", "version": "0.0.1"}
+            runtime = root / "runtimes" / descriptor["id"] / descriptor["version"]
+            runtime.mkdir(parents=True)
+            (runtime / "vis-runtime.json").write_text(json.dumps(descriptor))
+            runtimes.append(dict(descriptor, repository=url, revision=sha))
+        RELEASE["write_manifest"](root, "aarch64-apple-darwin", "vis-micro", "0.0.1", "abc", runtimes, [], False)
+        for valid in (True, False):
+            if not valid:
+                license_file.write_text("modified")
+            RELEASE["pack"](root, archive, 1_700_000_000)
+            archive.with_name("SHA256SUMS").write_text(f"{RELEASE['sha256'](archive)}  {archive.name}\n")
+            out = self.work / f"unpack-{valid}"
+            out.mkdir()
+            if valid:
+                verify(archive, out)
+            else:
+                with self.assertRaisesRegex(ValueError, "manifest: LICENSE"):
+                    verify(archive, out)
+
+    def test_verify_requires_available_runtimes(self):
+        root = self.work / "bundle"
+        root.mkdir()
+        archive = self.work / "vis-micro.tar.gz"
+        absent = [{"repository": url, "revision": sha} for _, url, sha in RELEASE["runtime_pins"]()]
+        RELEASE["write_manifest"](root, "aarch64-apple-darwin", "vis-micro", "0.0.1", "abc", [], absent, False)
+        RELEASE["pack"](root, archive, 1_700_000_000)
+        archive.with_name("SHA256SUMS").write_text(f"{RELEASE['sha256'](archive)}  {archive.name}\n")
+        out = self.work / "unpack"
+        out.mkdir()
+        with self.assertRaisesRegex(ValueError, "Incorrect runtime pins"):
+            verify(archive, out)
+
+    def test_unpack_rejects_files_outside_the_root(self):
+        archive = self.work / "bad.tar.gz"
+        with tarfile.open(archive, "w:gz") as out:
+            out.addfile(tarfile.TarInfo("../escape"))
+        target = self.work / "unpack"
+        target.mkdir()
+        with self.assertRaisesRegex(ValueError, "Invalid archive file"):
+            unpack(archive, target)
+        self.assertFalse((self.work / "escape").exists())
+
+    @unittest.skipUnless(os.name == "posix", "Managed TUI uses a POSIX PTY.")
+    def test_tui_cleanup_stops_children_after_launcher_exit(self):
+        script = Path(__file__).resolve().parents[1] / "tools/e2e/tui-managed.py"
+        harness = runpy.run_path(str(script))
+        case_type = harness["Case"]
+        case = object.__new__(case_type)
+        with patch.dict(case_type.tui.__wrapped__.__globals__, {"Terminal": lambda _: object()}), \
+             patch("pty.fork", return_value=(100, 4)), patch("fcntl.ioctl"), \
+             patch("os.close"), patch("os.waitid", return_value=object()), \
+             patch("os.waitpid", return_value=(100, 0)), patch("os.killpg") as stop:
+            with case.tui():
+                pass
+        stop.assert_called_once_with(100, harness["signal"].SIGKILL)
+
+    @unittest.skipUnless(os.name == "posix", "Managed TUI uses a POSIX PTY.")
+    def test_tui_cleanup_distinguishes_exiting_and_live_darwin_groups(self):
+        script = Path(__file__).resolve().parents[1] / "tools/e2e/tui-managed.py"
+        harness = runpy.run_path(str(script))
+        case_type = harness["Case"]
+        case = object.__new__(case_type)
+        for state, exiting in (("?E", True), ("S", False)):
+            with self.subTest(state=state), \
+                 patch.dict(case_type.tui.__wrapped__.__globals__, {"Terminal": lambda _: object()}), \
+                 patch("pty.fork", return_value=(100, 4)), patch("fcntl.ioctl"), \
+                 patch("os.close"), patch("os.waitid", return_value=object()), \
+                 patch("sys.platform", "darwin"), \
+                 patch("os.waitpid", return_value=(100, 0)) as reap, \
+                 patch("os.killpg", side_effect=PermissionError()) as stop, \
+                 patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, f"100 Z\n100 {state}\n200 S\n")):
+                if exiting:
+                    with case.tui():
+                        pass
+                else:
+                    with self.assertRaises(PermissionError), case.tui():
+                        pass
+                stop.assert_called_once_with(100, harness["signal"].SIGKILL)
+                reap.assert_called_once_with(100, 0 if exiting else os.WNOHANG)
+
+    def test_voice_probe_accepts_installed_packages(self):
+        script = Path(__file__).resolve().parents[1] / "tools/e2e/voice.py"
+        harness = runpy.run_path(str(script))
+        main = harness["main"]
+        cache = self.work / "models"
+        with patch.object(sys, "argv", [str(script), "--binary", sys.executable,
+                                        "--sidecars", str(self.work), "--cache", str(cache),
+                                        "--packages", str(self.work), "--resources", str(self.work),
+                                        "--asr-only", "--offline"]), \
+             patch.dict(main.__globals__, {"stage": lambda *_: cache}):
+            with self.assertRaises(FileNotFoundError) as error:
+                main()
+        self.assertEqual(Path(error.exception.filename), cache.resolve() / "voice-samples/kristin.wav")
+
+    @unittest.skipUnless(os.name == "posix", "Managed TUI uses a POSIX PTY.")
+    def test_tui_cleanup_after_registry_removal_checks_daemon_identity(self):
+        script = Path(__file__).resolve().parents[1] / "tools/e2e/tui-managed.py"
+        harness = runpy.run_path(str(script))
+        case = object.__new__(harness["Case"])
+        case.engine = self.work / "vis-agent-native"
+        case.daemon_pids = {100, 200}
+        with patch.object(case, "registry", return_value=None), \
+             patch.object(case, "daemon_executable", side_effect=lambda pid: case.engine if pid == 100 else None), \
+             patch("os.kill") as stop:
+            case.cleanup()
+        stop.assert_called_once_with(100, harness["signal"].SIGKILL)
+
+    def test_micro_only_release_does_not_stage_inference(self):
+        target = "x86_64-apple-darwin"
+        output = self.work / "assets"
+        binary = self.work / "vis-micro"
+        binary.write_bytes(b"fixture")
+        args = argparse.Namespace(target=target, version="0.0.1", output=output, cross=True,
+                                  manual_dir=None, inference_stub=False, micro_only=True)
+        release = RELEASE["release"]
+        pinned = RELEASE["ROOT"].joinpath("rust-toolchain.toml").read_text().split('channel = "')[1].split('"')[0]
+
+        def run(*command, **kwargs):
+            if command == ("rustc", "-Vv"):
+                return f"release: {pinned}\nhost: aarch64-apple-darwin\n"
+            if command == ("bash", "bin/build", "--release-std", target):
+                return "small\n"
+            if command[1] == "status":
+                return ""
+            if command[1] == "show":
+                return "1700000000"
+            return "a" * 40
+
+        def build(edition, *_):
+            self.assertEqual(edition, "vis-micro")
+            return binary
+
+        def runtimes(_, work):
+            (work / "runtimes").mkdir()
+            return [], []
+
+        with patch.dict(release.__globals__, {
+            "run": run, "build": build, "bundle_runtimes": runtimes,
+            "stage_jail": lambda _, work: (work / "vis-jail").mkdir(),
+            "stage_tokenizer": lambda work: (work / "tokenizer").mkdir(),
+            "stage_inference": lambda *_: self.fail("unexpected inference stage"),
+        }):
+            release(args)
+        names = {path.name for path in (output / target).iterdir()}
+        self.assertEqual(names, {"SHA256SUMS", f"vis-micro-0.0.1-{target}.tar.gz"})
+
+    def test_release_std_selects_only_verified_targets(self):
+        build = Path(__file__).with_name("build")
+        for target, override, expected in (
+            ("aarch64-apple-darwin", "auto", "small"),
+            ("x86_64-pc-windows-msvc", "auto", "stable"),
+            ("wasm32-unknown-unknown", "auto", "stable"),
+            ("aarch64-apple-darwin", "stable", "stable"),
+        ):
+            with self.subTest(target=target, override=override):
+                output = subprocess.check_output(
+                    ["bash", str(build), "--release-std", target],
+                    env=dict(os.environ, VIS_RELEASE_STD=override), text=True,
+                )
+                self.assertEqual(output.strip(), expected)
+
+    def test_signing_skips_without_an_identity(self):
+        signer = Path(__file__).with_name("sign-macos-release")
+        env = dict(os.environ, VIS_MACOS_SIGNING_IDENTITY="")
+        for args in (("missing-file",), ("--notarize", "missing-file.zip")):
+            with self.subTest(args=args):
+                done = subprocess.run([signer, *args], env=env, check=True, capture_output=True, text=True)
+                self.assertIn("VIS_MACOS_SIGNING_IDENTITY is not set", done.stdout)
+
+    def test_workflow_rejects_local_stub(self):
+        import argparse
+
+        with patch.dict("os.environ", {"GITHUB_ACTIONS": "true"}):
+            with self.assertRaisesRegex(ValueError, "cannot build an inference stub"):
+                RELEASE["release"](argparse.Namespace(target="aarch64-apple-darwin", inference_stub=True))
+
+
+def unpack(archive, root):
+    zip_format = archive.suffix == ".zip"
+    with (zipfile.ZipFile(archive) if zip_format else tarfile.open(archive, "r:gz")) as source:
+        for entry in source.infolist() if zip_format else source:
+            name = entry.filename if zip_format else entry.name
+            mode = entry.external_attr >> 16 if zip_format else entry.mode
+            regular = stat.S_ISREG(mode) if zip_format else entry.isfile()
+            relative = PurePosixPath(name)
+            if (not regular or relative.is_absolute() or ".." in relative.parts or not relative.parts
+                    or relative.as_posix() != name or any("\\" in part or ":" in part for part in relative.parts)):
+                raise ValueError(f"Invalid archive file: {name}")
+            target = root.joinpath(*relative.parts)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with (source.open(entry) if zip_format else source.extractfile(entry)) as data, target.open("xb") as out:
+                shutil.copyfileobj(data, out)
+            target.chmod(0o755 if mode & 0o111 else 0o644)
+
+
+def verify(archive, root):
+    digest = RELEASE["sha256"]
+    sums = [line.partition("  ") for line in archive.with_name("SHA256SUMS").read_text().splitlines()]
+    if [value for value, _, name in sums if name == archive.name] != [digest(archive)]:
+        raise ValueError("The archive disagrees with SHA256SUMS.")
+    unpack(archive, root)
+    manifest_path = root / "manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    files = {path.relative_to(root).as_posix(): path for path in RELEASE["bundle_files"](root) if path != manifest_path}
+    for entry in manifest["files"]:
+        name = entry["file"]
+        path = files.pop(name, None)
+        if path is None or path.stat().st_size != entry["bytes"] or digest(path) != entry["sha256"]:
+            raise ValueError(f"The archive disagrees with its manifest: {name}")
+    if files:
+        raise ValueError(f"The archive manifest omits: {', '.join(files)}")
+    target = manifest["target"]
+    if target == RELEASE["WEB_TARGET"]:
+        RELEASE["check_web"](root, manifest)
+        print(f"{archive.name}: checksums and web file manifest passed", flush=True)
+        return manifest
+    if target not in RELEASE["TARGETS"]:
+        raise ValueError("Unknown release target.")
+    expected = {(repo, sha) for _, repo, sha in RELEASE["runtime_pins"]()}
+    unavailable = {(repo, sha) for repo, sha in expected
+                   if target.endswith("-msvc") and sha in RELEASE["WINDOWS_UNAVAILABLE"]}
+    for name, pins in (("runtimes", expected - unavailable), ("unavailable_runtimes", unavailable)):
+        entries = [(entry["repository"], entry["revision"]) for entry in manifest[name]]
+        if len(entries) != len(pins) or set(entries) != pins:
+            raise ValueError(f"Incorrect runtime pins for {target}: {name}.")
+    for entry in manifest["runtimes"]:
+        runtime, version = entry["id"], entry["version"]
+        if (not isinstance(runtime, str) or not RELEASE["ID"].fullmatch(runtime)
+                or not isinstance(version, str) or not RELEASE["RUNTIME_VERSION"].fullmatch(version)
+                or version.strip() in ("", ".", "..")):
+            raise ValueError("Invalid runtime ID or version in manifest.")
+        path = root / "runtimes" / runtime / version / "vis-runtime.json"
+        if not path.is_file():
+            raise ValueError("Missing runtime descriptor.")
+        desc = json.loads(path.read_text())
+        if any(desc[key] != entry[key] for key in ("id", "version")):
+            raise ValueError("The runtime descriptor disagrees with the manifest.")
+    edition = manifest["edition"]
+    if edition == "vis":
+        folder = root / "inference"
+        RELEASE["check_inference"](manifest["target"], folder, json.loads((folder / "manifest.json").read_text()))
+    elif edition != "vis-micro" or (root / "inference").exists():
+        raise ValueError("Only vis can include inference sidecars.")
+    print(f"{archive.name}: checksums, file manifest and runtime pins passed", flush=True)
+    return manifest
+
+
+def smoke(args, bundle, manifest):
+    tools = Path(__file__).resolve().parents[1] / "tools/e2e"
+    binary = bundle / ("vis-agent-native.exe" if manifest["target"].endswith("-msvc") else "vis-agent-native")
+    common = ["--binary", binary]
+
+    failures = []
+
+    def run_checked(label, *command):
+        try:
+            subprocess.run(command, check=True)
+        except (OSError, subprocess.CalledProcessError) as error:
+            failures.append(label)
+            status = error.returncode if isinstance(error, subprocess.CalledProcessError) else error.strerror
+            print(f"{label}: failed ({status})", file=sys.stderr, flush=True)
+
+    def run_case(script, *opts):
+        run_checked(script, sys.executable, tools / script, *common, *opts)
+
+    if args.text_only:
+        run_case("live-providers.py", "--text-only", "--style", "chat")
+    else:
+        distribution = tools.parents[1] / "contract/engine/resources/META-INF/vis/distribution.json"
+        default_runtime = json.loads(distribution.read_text())["runtime"]
+        proofs = tools / "runtime-package-proof.json"
+        found = False
+        lisp_sessions = []
+        for entry in manifest["runtimes"]:
+            package = bundle / "runtimes" / entry["id"] / entry["version"]
+            desc = json.loads((package / "vis-runtime.json").read_text())
+            if "session" not in desc["roles"]:
+                continue
+            if entry["id"] == default_runtime:
+                run_checked("runtime package", "node", tools / "runtime-packages.mjs", binary, bundle, package, proofs)
+                found = True
+            elif desc["language"] == "clojure":
+                lisp_sessions.append(entry["id"])
+        if not found:
+            failures.append("missing default session package")
+    if not (args.text_only or args.runtime_only):
+        tui = ["--launcher", args.launcher, "--tui", args.tui, "--resources", bundle]
+        installed = ["--runtimes", bundle / "runtimes"]
+        run_case("tui-managed.py", *tui, *installed)
+        sdk = ["--sdk-interpreter", args.sdk_interpreter] if args.sdk_interpreter else []
+        sdk_modes = ("sdk",) if args.sdk_interpreter else ()
+        for mode in ("operator", "cancel", "clean", "forced", *sdk_modes):
+            run_checked(f"{default_runtime} HITL ({mode})", sys.executable, tools / "hitl.py",
+                        *common, *tui, *installed, *sdk, "--mode", mode)
+        for runtime in lisp_sessions:
+            for mode in ("operator", "cancel", "forced", *sdk_modes):
+                run_checked(f"{runtime} HITL ({mode})", sys.executable, tools / "hitl.py",
+                            *common, *tui, *installed, *sdk, "--runtime", runtime,
+                            "--proof", tools / "runtime-package-lisp-proof.json", "--mode", mode)
+    if manifest["edition"] == "vis" and args.model_cache:
+        run_case("voice.py", "--asr-only", "--offline", "--sidecars", bundle / "inference",
+                 "--cache", args.model_cache, "--packages", bundle / "runtimes", "--resources", bundle)
+    elif manifest["edition"] == "vis" and not args.text_only:
+        failures.append("missing --model-cache for ASR")
+    if failures:
+        sys.exit("Release checks failed: " + ", ".join(failures))
+
+
+def main():
+    if len(sys.argv) == 1:
+        unittest.main()
+        return
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("archive", type=Path)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--verify-only", action="store_true", help="Check the archive without executing it.")
+    mode.add_argument("--text-only", action="store_true", help="Run only the loopback text turn or also ASR with a cache.")
+    mode.add_argument("--runtime-only", action="store_true", help="Test the bundled session package without the TUI.")
+    for name in ("launcher", "tui", "model-cache"):
+        parser.add_argument("--" + name, type=Path)
+    parser.add_argument("--sdk-interpreter", "--sdk-python", type=lambda s: Path(s).absolute(),
+                        help="Also answer guest input with the unchanged SDK from this interpreter.")
+    args = parser.parse_args()
+    if not (args.verify_only or args.text_only or args.runtime_only) and not (args.launcher and args.tui):
+        parser.error("The managed test needs --launcher and --tui.")
+    with tempfile.TemporaryDirectory(prefix="vis-release-test-") as temporary:
+        bundle = Path(temporary).resolve()
+        manifest = verify(args.archive, bundle)
+        if not args.verify_only and manifest["target"] != RELEASE["WEB_TARGET"]:
+            smoke(args, bundle, manifest)
+
+
+if __name__ == "__main__":
+    main()

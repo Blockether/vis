@@ -1,5 +1,0 @@
-target/
-/golden/mermaid/*.json
-/golden/mermaid/inputs/
-# Reference media inputs of the goldens are tracked.
-!golden/**/*.mp4

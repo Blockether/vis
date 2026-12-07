@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import fixture from '../../../../packages/vis-contract/resources/vis-contract/fixtures/message-links.json';
+import fixture from '../../../../contract/fixtures/message-links.json';
 import { OpenPathContext } from '../lib/open-path';
 import { Markdown, UserMessage } from './ChatContent';
 

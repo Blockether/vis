@@ -4,7 +4,7 @@
  * These pure functions decide the surface, so both layouts and the tests share them.
  */
 
-import viewSchema from '../../../../packages/vis-contract/resources/vis-contract/schema/view.json';
+import viewSchema from '../../../../contract/schema/view.json';
 import { canOpenApp } from './app-view';
 import { nestedLiveNodes, type LiveNode, type LiveView } from './live-view';
 

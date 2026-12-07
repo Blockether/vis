@@ -1,0 +1,26 @@
+{
+  "format": "vis-tui-grid/1",
+  "id": "files-scroll-26-vis-light",
+  "cols": 26,
+  "rows": 14,
+  "theme": "vis-light",
+  "source": {"input":"golden/composer/inputs/files-scroll.json","renderer":"vis-tui/render/draw-slash-command-suggestions!"},
+  "palette": {"border-fg":"#505050","box-bg":"#ffffff","box-fg":"#1e1e1e","code-block-bg":"#f0f3f8","code-block-fg":"#1e1e1e","code-border-fg":"#5a5f6e","dialog-bg":"#ffffff","dialog-border":"#787878","dialog-fg":"#1e1e1e","dialog-hint":"#616161","dialog-hint-key":"#323232","dialog-title-bg":"#3c3c3c","dialog-title-fg":"#ffffff","header-active-tab-accent":"#2563eb","header-active-tab-bg":"#2563eb","header-active-tab-fg":"#f0f4fc","input-field-bg":"#fffffc","link-chrome-hover-fg":"#0a32a0","queue-button-bg":"#d5d5d5","terminal-bg":"#ffffff","text-fg":"#1e1e1e"},
+  "styles": [{"bg":"#3c3c3c","fg":"#ffffff"},{"bg":"#3c3c3c","bold":true,"fg":"#ffffff"},{"bg":"#ffffff","fg":"#1e1e1e"},{"bg":"#f0f3f8","fg":"#1e1e1e"},{"bg":"#ffffff","fg":"#616161","italic":true},{"bg":"#ffffff","fg":"#787878"},{"bg":"#ffffff","bold":true,"fg":"#1e1e1e","reverse":true},{"bg":"#ffffff","bold":true,"fg":"#1e1e1e","italic":true,"reverse":true},{"bg":"#ffffff","fg":"#3c3c3c"},{"bg":"#ffffff","fg":"#505050"}],
+  "lines": [
+    [[" ",0],["Files",1],[" ",0],["\u2191\u2193/wheel",1],[" select ",0],["En",1],[" ",0]],
+    [[" ",2],[" src/file09.rs ",3],["  ",2],["1 KB ",4],["  ",2],["\u2502",5]],
+    [[" ",2],[" src/file10.rs ",3],["  ",2],["1 KB ",4],["  ",2],["\u2502",5]],
+    [[" ",2],[" src/file11.rs ",3],["  ",2],["1 KB ",4],["  ",2],["\u2502",5]],
+    [["  src/file12.rs   ",6],["1 KB ",7],["  ",6],["\u2502",5]],
+    [[" ",2],[" src/file13.rs ",3],["  ",2],["1 KB ",4],["  ",2],["\u2588",8]],
+    [[" ",2],[" src/file14.rs ",3],["  ",2],["1 KB ",4],["  ",2],["\u2502",5]],
+    [[" ",2],[" src/file15.rs ",3],["  ",2],["1 KB ",4],["  ",2],["\u2502",5]],
+    [["\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",9]],
+    [["  Edit @sr                ",2]],
+    [["                          ",2]],
+    [["                          ",2]],
+    [["                          ",2]],
+    [["\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",9]]
+  ]
+}

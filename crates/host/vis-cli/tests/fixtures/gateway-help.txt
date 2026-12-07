@@ -1,0 +1,18 @@
+USAGE
+  vis-agent [--gateway HOST[:PORT] --gateway-token TOKEN] gateway <start|status|stop|pair> [--db PATH]
+
+DESCRIPTION
+  Start, inspect, or stop the long-lived gateway daemon.
+
+SUBCOMMANDS
+  tui             Run the terminal client with a local gateway lease (used by the launcher).
+  desktop         Open the desktop app with a local gateway that stays up while the app runs (used by the launcher).
+  start           Start the long-lived gateway daemon (HTTP + SSE runtime) in the foreground, always on THIS machine.
+  status          Show the gateway this invocation drives — the --gateway target, else the daemon registered for the current DB — without starting it.
+  stop            Stop the gateway daemon registered for the current DB - never a --gateway target, which vis attaches to but never manages.
+  pair            Print a companion pairing QR for the gateway already running for this DB, or for the --gateway target.
+
+EXAMPLES
+  $ vis-agent gateway start
+
+Run "vis-agent gateway <subcommand> --help" for more details.

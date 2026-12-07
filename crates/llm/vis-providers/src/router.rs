@@ -1,0 +1,359 @@
+//! Pure fleet selection, probe decisions and request health.
+use crate::catalog::Model;
+use crate::presets::preset;
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+pub const HEALTH_WINDOW_MS: u64 = 60_000;
+pub const MAX_ROUTE_WAIT_MS: u64 = 30_000;
+pub const AUTH_PROPAGATION_MS: u64 = 30_000;
+pub const AUTH_COOLDOWN_MS: u64 = 300_000;
+pub const MAX_AUTH_COOLDOWN_MS: u64 = 3_600_000;
+
+#[derive(Clone, Debug, Default)]
+pub struct Provider {
+    pub id: String,
+    pub label: String,
+    pub base_url: Option<String>,
+    pub models: Vec<Model>,
+    pub reachable: bool,
+    pub available: bool,
+    pub managed: bool,
+    pub shared: Option<String>,
+    pub reasoning_level: Option<String>,
+    pub reasoning_effort: Option<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct Pick {
+    pub provider: String,
+    pub model: String,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Tags<'a> {
+    pub default_provider: Option<&'a str>,
+    pub default_model: Option<&'a str>,
+    pub fallback_provider: Option<&'a str>,
+    pub fallback_model: Option<&'a str>,
+}
+
+fn tagged<'a, 'f>(
+    provider: Option<&'a str>,
+    model: Option<&'a str>,
+    fleet: &'f [Provider],
+    primary: bool,
+) -> Option<Pick> {
+    let nonblank = |s: &'a str| {
+        let s = s.trim();
+        (!s.is_empty()).then_some(s)
+    };
+    let mut model = model.and_then(nonblank);
+    let mut selected = provider
+        .and_then(nonblank)
+        .and_then(|id| fleet.iter().find(|p| p.id == id));
+    if let Some(name) = model
+        && !selected.is_some_and(|p| p.models.iter().any(|m| m.name == name))
+        && let Some((id, candidate)) = name.split_once('/')
+        && let Some(p) = fleet.iter().find(|p| p.id == id)
+    {
+        selected = Some(p);
+        model = Some(candidate);
+    }
+    let p = selected.or_else(|| primary.then(|| fleet.first()).flatten())?;
+    let model = model
+        .and_then(|m| p.models.iter().find(|model| model.name == m))
+        .or_else(|| p.models.first())?;
+    Some(Pick {
+        provider: p.id.clone(),
+        model: model.name.clone(),
+    })
+}
+
+pub fn selections(fleet: &[Provider], tags: Tags<'_>) -> (Option<Pick>, Option<Pick>) {
+    let primary = tagged(tags.default_provider, tags.default_model, fleet, true);
+    let fallback =
+        tagged(tags.fallback_provider, tags.fallback_model, fleet, false).filter(|pick| {
+            !primary
+                .as_ref()
+                .is_some_and(|p| p.provider == pick.provider)
+        });
+    (primary, fallback)
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct RoutePolicy<'a> {
+    pub pin: Option<&'a Pick>,
+    pub fallback: Option<bool>,
+    pub prefer_providers: &'a [&'a str],
+    pub scores: BTreeMap<Pick, i32>,
+    pub excluded_providers: BTreeSet<String>,
+    pub excluded_models: BTreeSet<Pick>,
+    pub needs_tools: bool,
+    pub needs_vision: bool,
+}
+
+pub fn candidates(fleet: &[Provider], tags: Tags<'_>, policy: &RoutePolicy<'_>) -> Vec<Pick> {
+    let (primary, fallback) = selections(fleet, tags);
+    let first = policy.pin.or(primary.as_ref());
+    let mut ranked = Vec::new();
+    for (pi, p) in fleet.iter().enumerate() {
+        if policy.excluded_providers.contains(&p.id) {
+            continue;
+        }
+        for (mi, m) in p.models.iter().enumerate() {
+            // Custom models can omit capability metadata. Only an explicit
+            // refusal excludes them from turns that offer tools.
+            let lacks_tools = policy.needs_tools
+                && match m.tool_call {
+                    Some(supported) => !supported,
+                    None => preset(&p.id).is_some(),
+                };
+            let pick = Pick {
+                provider: p.id.clone(),
+                model: m.name.clone(),
+            };
+            let pinned = first == Some(&pick);
+            if policy.fallback == Some(false) && !pinned {
+                continue;
+            }
+            // A disabled fallback must return the pinned route's own error.
+            if policy.fallback != Some(false)
+                && (!p.reachable
+                    || !p.available
+                    || !m.chat_capable()
+                    || lacks_tools
+                    || policy.needs_vision
+                        && !m
+                            .vision
+                            .unwrap_or_else(|| m.input_modalities.contains("image")))
+            {
+                continue;
+            }
+            if policy.excluded_models.contains(&pick) {
+                continue;
+            }
+            let root = if pinned {
+                0
+            } else if fallback.as_ref() == Some(&pick) {
+                1
+            } else {
+                2
+            };
+            let preferred = policy
+                .prefer_providers
+                .iter()
+                .position(|v| *v == p.id)
+                .unwrap_or(usize::MAX);
+            let score = policy.scores.get(&pick).copied().unwrap_or(0);
+            ranked.push(((root, preferred, core::cmp::Reverse(score), pi, mi), pick));
+        }
+    }
+    ranked.sort_by_key(|(key, _)| *key);
+    ranked.into_iter().map(|(_, pick)| pick).collect()
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Probe {
+    Live,
+    Changed,
+    Cached,
+}
+
+#[derive(Clone, Debug)]
+struct Verdict {
+    definition: Value,
+    status: Value,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ProbeCache(BTreeMap<String, Verdict>);
+
+impl ProbeCache {
+    /// A definition is comparable provider data, with opaque functions replaced by a stable marker.
+    /// It must not include plaintext credentials.
+    pub fn needs_probe(&self, id: &str, definition: &Value, mode: Probe) -> bool {
+        match mode {
+            Probe::Live => true,
+            Probe::Cached => false,
+            Probe::Changed => !self.0.get(id).is_some_and(|v| v.definition == *definition),
+        }
+    }
+    pub fn record(&mut self, id: String, definition: Value, status: Value) {
+        self.0.insert(id, Verdict { definition, status });
+    }
+    pub fn cached(&self, id: &str) -> Option<&Value> {
+        self.0.get(id).map(|v| &v.status)
+    }
+    pub fn forget(&mut self, id: &str) {
+        self.0.remove(id);
+    }
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+}
+
+pub fn fleet_row(
+    p: &Provider,
+    root: Option<&Pick>,
+    fallback: Option<&Pick>,
+    status: &Value,
+    limits: &Value,
+) -> Value {
+    let preset = preset(&p.id);
+    let root = root.filter(|v| v.provider == p.id);
+    let fallback = fallback.filter(|v| v.provider == p.id);
+    let managed = p.managed || p.shared.is_some();
+    let auth_kind = if p.shared.is_some() {
+        "managed"
+    } else {
+        preset.map_or(if managed { "managed" } else { "api-key" }, |p| {
+            p.auth.wire()
+        })
+    };
+    let default_status;
+    let status = if let Some(detail) = &p.shared {
+        default_status =
+            json!({"is_authenticated":false,"auth_state":"unverified","detail":detail});
+        &default_status
+    } else {
+        status
+    };
+    let model_details: Vec<_>=p.models.iter().map(|m|preset.map_or_else(||json!({"name":m.name,"is_reasoning_effort_configurable":m.effort_configurable.unwrap_or_default(),"reasoning_effort_options":m.effort_options,"verbosity_style":null,"thinking_display_style":null}),|preset|m.detail(*preset))).collect();
+    json!({"id":p.id,"label":p.label,"is_managed":managed,"auth_kind":auth_kind,"base_url":p.base_url.as_deref().or_else(||preset.map(|p|p.base_url)),
+        "models":p.models.iter().filter(|m|m.chat_capable()).map(|m|&m.name).collect::<Vec<_>>(),"model_details":model_details,
+        "is_default":root.is_some(),"default_model":root.map(|p|&p.model),"is_fallback":fallback.is_some(),"fallback_model":fallback.map(|p|&p.model),
+        "reasoning_level":p.reasoning_level,"reasoning_effort":p.reasoning_effort,"status":status,"limits":limits})
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Admission {
+    Ready,
+    Trial,
+    WaitUntil(u64),
+    Busy,
+}
+
+#[derive(Debug, Default)]
+struct ProviderHealth {
+    recent: VecDeque<u64>,
+    opened_until: Option<u64>,
+    trial: bool,
+    limited_until: u64,
+    forced_refreshes: VecDeque<u64>,
+    refreshed_at: Option<u64>,
+    auth_until: u64,
+    auth_strikes: u32,
+}
+
+#[derive(Debug, Default)]
+pub struct Health(BTreeMap<String, ProviderHealth>);
+
+fn prune(times: &mut VecDeque<u64>, now: u64) {
+    while times
+        .front()
+        .is_some_and(|time| time.saturating_add(HEALTH_WINDOW_MS) <= now)
+    {
+        times.pop_front();
+    }
+}
+
+impl Health {
+    fn entry(&mut self, provider: &str) -> &mut ProviderHealth {
+        self.0.entry(provider.into()).or_default()
+    }
+
+    pub fn admission(&self, provider: &str, now: u64, enforce_auth: bool) -> Admission {
+        let Some(p) = self.0.get(provider) else {
+            return Admission::Ready;
+        };
+        let limit = p
+            .opened_until
+            .unwrap_or_default()
+            .max(p.limited_until)
+            .max(if enforce_auth { p.auth_until } else { 0 });
+        if limit > now {
+            return Admission::WaitUntil(limit);
+        }
+        match (p.opened_until, p.trial) {
+            (None, _) => Admission::Ready,
+            (Some(_), true) => Admission::Busy,
+            (Some(_), false) => Admission::Trial,
+        }
+    }
+
+    /// Check and claim a half-open provider in one operation. Call `release` if no result is learned.
+    pub fn claim(&mut self, provider: &str, now: u64, enforce_auth: bool) -> Admission {
+        let verdict = self.admission(provider, now, enforce_auth);
+        if verdict == Admission::Trial {
+            self.entry(provider).trial = true;
+        }
+        verdict
+    }
+
+    pub fn release(&mut self, provider: &str) {
+        if let Some(p) = self.0.get_mut(provider) {
+            p.trial = false;
+        }
+    }
+
+    pub fn transient_failure(&mut self, provider: &str, now: u64) {
+        let p = self.entry(provider);
+        prune(&mut p.recent, now);
+        p.recent.push_back(now);
+        if p.trial || p.recent.len() >= 5 {
+            p.opened_until = Some(now.saturating_add(HEALTH_WINDOW_MS));
+            p.trial = false;
+            p.recent.clear();
+        }
+    }
+
+    pub fn rate_limited(&mut self, provider: &str, now: u64, delay: u64) {
+        let p = self.entry(provider);
+        p.limited_until = p.limited_until.max(now.saturating_add(delay));
+        p.trial = false;
+    }
+
+    pub fn accepted(&mut self, provider: &str) {
+        let p = self.entry(provider);
+        p.recent.clear();
+        p.opened_until = None;
+        p.trial = false;
+        p.limited_until = 0;
+        p.auth_until = 0;
+        p.auth_strikes = 0;
+        p.refreshed_at = None;
+    }
+
+    pub fn grant_forced_refresh(&mut self, provider: &str, now: u64) -> bool {
+        let p = self.entry(provider);
+        prune(&mut p.forced_refreshes, now);
+        if p.forced_refreshes.len() >= 6 {
+            return false;
+        }
+        p.forced_refreshes.push_back(now);
+        true
+    }
+
+    pub fn refreshed(&mut self, provider: &str, now: u64) {
+        self.entry(provider).refreshed_at = Some(now);
+    }
+    pub fn propagation(&self, provider: &str, now: u64) -> bool {
+        self.0
+            .get(provider)
+            .and_then(|p| p.refreshed_at)
+            .is_some_and(|at| now.saturating_sub(at) < AUTH_PROPAGATION_MS)
+    }
+
+    pub fn auth_failure(&mut self, provider: &str, now: u64) -> u64 {
+        let p = self.entry(provider);
+        if now >= p.auth_until.saturating_add(MAX_AUTH_COOLDOWN_MS) {
+            p.auth_strikes = 0;
+        }
+        p.auth_strikes = p.auth_strikes.saturating_add(1);
+        let cooldown = (AUTH_COOLDOWN_MS << (p.auth_strikes - 1).min(8)).min(MAX_AUTH_COOLDOWN_MS);
+        p.auth_until = now.saturating_add(cooldown);
+        p.trial = false;
+        p.auth_until
+    }
+}

@@ -1,0 +1,15 @@
+#!/bin/sh
+# Install the pinned SQLite browser package under target, not in git.
+set -eu
+cd "$(dirname "$0")/.."
+OUT="${1:-target/web}"
+mkdir -p target/web-deps "$OUT/sqlite"
+ARCHIVE=$(npm pack @sqlite.org/sqlite-wasm@3.54.1-build1 --pack-destination target/web-deps --silent)
+node --input-type=module -e '
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+const hash = createHash("sha512").update(readFileSync(process.argv[1])).digest("base64");
+if (hash !== "foW427VBLJ3G87bsnvQTZCc9zYe0Fq1wH0pz1I6BlKLKXcArIAyTkHtq0iT2llmhcMQt9T/p6l5PpQQh+6O8uQ==") throw new Error("SQLite package checksum differs");
+' "target/web-deps/$ARCHIVE"
+tar -xzf "target/web-deps/$ARCHIVE" -C "$OUT/sqlite" --strip-components=2 \
+    package/dist/index.mjs package/dist/sqlite3.wasm

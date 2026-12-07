@@ -1,198 +1,113 @@
-name: Release & Deploy to Clojars
-
+name: Release artifacts
 on:
-  push:
-    tags: ['v[0-9]*']
   workflow_dispatch:
-    inputs:
-      tag:
-        description: Existing unpublished vX.Y.Z tag to recover without moving it
-        type: string
-        required: true
-      source_run:
-        description: Original release run with green source, macOS, mobile and desktop checks
-        type: string
-        required: true
-      native_run:
-        description: Successful Linux recovery run from native-release.yml for the same tag
-        type: string
-        required: true
+  push:
+    tags: ['v*']
 
 permissions:
-  contents: write
-
+  contents: read
 concurrency:
-  group: release-${{ inputs.tag || github.ref_name }}
+  group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  verify:
-    name: Verify release source
-    needs: prepare
-    uses: ./.github/workflows/ci.yml
-    with:
-      verify-tla: true
-    secrets: inherit
-
-  prepare:
-    # Validate immutable source before starting checks and draft-only native builds.
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {target: aarch64-apple-darwin, runner: macos-15}
+          - {target: x86_64-apple-darwin, runner: macos-15-intel, micro_only: true}
+          - {target: aarch64-unknown-linux-gnu, runner: ubuntu-24.04-arm, image: 'ubuntu:22.04'}
+          - {target: x86_64-unknown-linux-gnu, runner: ubuntu-24.04, image: 'ubuntu:22.04'}
+          - {target: x86_64-pc-windows-msvc, runner: windows-2025}
+    name: Bundle ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.image || null }}
+    timeout-minutes: 60
     env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      RELEASE_TAG: ${{ github.ref_name }}
+      VIS_BUILD_JOBS: 2
     steps:
-      - uses: actions/checkout@v7
+      - name: Install Linux build tools in the glibc 2.35 container
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential ca-certificates curl git python3 unzip
+          curl --proto '=https' --tlsv1.2 -fsSLo /tmp/rustup-init.sh https://sh.rustup.rs
+          sh /tmp/rustup-init.sh -y --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
-          ref: ${{ github.sha }}
-          fetch-depth: 0
-      # A commit pushed to main after the tag does not stop the release.
-      - name: Verify the tag, VIS_VERSION and that main contains the tag
+          python-version: '3.12'
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+      - name: Build and verify release archives
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          MICRO_ONLY: ${{ matrix.micro_only || false }}
         run: |
-          set -euo pipefail
-          test "$RELEASE_TAG" = "v$(tr -d '[:space:]' < VIS_VERSION)"
-          test "$(git rev-parse "$RELEASE_TAG^{commit}")" = "$(git rev-parse HEAD)"
-          git merge-base --is-ancestor HEAD origin/main
-      - name: Prepare unpublished release
-        run: |
-          set -euo pipefail
-          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release create "$RELEASE_TAG" \
-              --verify-tag --draft --title "$RELEASE_TAG" --generate-notes
+          if [ "$(bin/build --release-std "$TARGET")" = small ]; then
+            rustup toolchain install "$(cat rust-toolchain-small)" --profile minimal --component rust-src
           fi
-      - uses: ./.github/actions/require-draft-release
+          run_script=()
+          if [ "$RUNNER_OS" = Windows ]; then run_script=(python); fi
+          "${run_script[@]}" bin/test-release
+          set --
+          if [ "$MICRO_ONLY" = true ]; then set -- --micro-only; fi
+          "${run_script[@]}" bin/release "$TARGET" "$@"
+          case "$RUNNER_OS" in Windows) suffix=zip ;; *) suffix=tar.gz ;; esac
+          for archive in target/release-artifacts/"$TARGET"/*."$suffix"; do
+            "${run_script[@]}" bin/test-release "$archive" --verify-only
+          done
+      - uses: actions/upload-artifact@v4
         with:
-          tag: ${{ github.ref_name }}
-      - name: Upload installers to the verified draft
-        run: gh release upload "$RELEASE_TAG" bin/install-vis-agent bin/vis-agent --clobber
+          name: release-${{ matrix.target }}
+          path: target/release-artifacts/${{ matrix.target }}/
+          if-no-files-found: error
 
-  native:
-    # Native artifacts remain private drafts until source and product gates pass.
-    needs: prepare
-    permissions:
-      contents: write
-      actions: read
-    uses: ./.github/workflows/native-release.yml
-    with:
-      tag: ${{ github.ref_name }}
-      only: all
-    secrets: inherit
-
-  mobile:
-    needs: [prepare, verify]
-    uses: ./.github/workflows/mobile-release.yml
-    with:
-      platforms: both
-      track: all
-      audience: all
-      require_complete: true
-    secrets: inherit
-
-  desktop:
-    needs: [prepare, verify]
-    permissions:
-      contents: write
-      id-token: write
-    uses: ./.github/workflows/desktop-companion.yml
-    with:
-      tag: ${{ github.ref_name }}
-    secrets: inherit
-
-  recover:
-    name: Verify original product gates and repaired Linux checks
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: write
-      actions: read
-    outputs:
-      sha: ${{ steps.verify.outputs.sha }}
-    env:
-      GH_TOKEN: ${{ github.token }}
-      RELEASE_TAG: ${{ inputs.tag }}
-      SOURCE_RUN: ${{ inputs.source_run }}
-      NATIVE_RUN: ${{ inputs.native_run }}
+  tui:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {target: aarch64-apple-darwin, runner: macos-15}
+          - {target: x86_64-apple-darwin, runner: macos-15-intel}
+          - {target: aarch64-unknown-linux-gnu, runner: ubuntu-24.04-arm}
+          - {target: x86_64-unknown-linux-gnu, runner: ubuntu-24.04}
+          - {target: x86_64-pc-windows-msvc, runner: windows-2025}
+    name: Terminal client ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v6
+      - name: Install the audio headers
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev
+      - uses: Swatinem/rust-cache@v2
         with:
-          fetch-depth: 0
-      - uses: ./.github/actions/require-draft-release
-        id: release
-        with:
-          tag: ${{ inputs.tag }}
-      - name: Verify recovery without moving the tag or resubmitting mobile builds
-        id: verify
+          key: release-tui-${{ matrix.target }}
+      - name: Build and pack vis-tui
+        shell: bash
         env:
-          RELEASE_METADATA: ${{ steps.release.outputs.metadata }}
+          TARGET: ${{ matrix.target }}
         run: |
-          set -euo pipefail
-          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          sha=$(git rev-parse "$RELEASE_TAG^{commit}")
-          git merge-base --is-ancestor "$sha" HEAD
-          test "$RELEASE_TAG" = "v$(git show "$sha:VIS_VERSION" | tr -d '[:space:]')"
-          python3 bin/verify-release-assets.py "$RELEASE_METADATA" "$RELEASE_TAG" \
-            --source-run "$SOURCE_RUN" --native-run "$NATIVE_RUN" --sha "$sha"
-          printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
-
-  publish:
-    name: Verify complete assets, deploy libraries and publish stable
-    needs: [prepare, verify, native, mobile, desktop, recover]
-    if: >-
-      !cancelled() &&
-      ((github.event_name == 'push' && needs.prepare.result == 'success' &&
-        needs.verify.result == 'success' &&
-        needs.native.result == 'success' && needs.mobile.result == 'success' &&
-        needs.desktop.result == 'success') ||
-       (github.event_name == 'workflow_dispatch' && needs.recover.result == 'success'))
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      id-token: write       # Sigstore signs with the OIDC identity of this workflow
-      attestations: write
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
-    steps:
-      - uses: actions/checkout@v7
+          version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n1)
+          export VIS_TUI_RELEASE="$version"
+          cargo build --locked -j2 --release --target "$TARGET" -p vis-tui
+          out="target/release-artifacts/$TARGET"
+          mkdir -p "$out"
+          if [ "$RUNNER_OS" = Windows ]; then
+            7z a "$out/vis-tui-$version-$TARGET.zip" "./target/$TARGET/release/vis-tui.exe" LICENSE
+          else
+            tar -czf "$out/vis-tui-$version-$TARGET.tar.gz" -C "target/$TARGET/release" vis-tui -C "$PWD" LICENSE
+          fi
+          ls -l "$out"
+      - uses: actions/upload-artifact@v4
         with:
-          ref: ${{ needs.recover.outputs.sha || github.sha }}
-      - uses: ./.github/actions/require-draft-release
-        id: release
-        with:
-          tag: ${{ inputs.tag || github.ref_name }}
-      - name: Require every verified product artifact
-        env:
-          RELEASE_METADATA: ${{ steps.release.outputs.metadata }}
-        run: python3 bin/verify-release-assets.py "$RELEASE_METADATA" "$RELEASE_TAG"
-      - uses: ./.github/actions/setup-graalvm-25
-      - uses: ./.github/actions/setup-clojure
-      - name: Deploy monorepo packages to Clojars
-        env:
-          CLOJARS_USERNAME: blockether-deployer
-          CLOJARS_PASSWORD: ${{ secrets.CLOJARS_DEPLOY_TOKEN }}
-        run: |
-          set -euo pipefail
-          VERSION="${RELEASE_TAG#v}"
-          STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
-            "https://repo.clojars.org/com/blockether/vis/$VERSION/vis-$VERSION.jar")
-          case "$STATUS" in
-            200) echo "Version $VERSION already deployed; resuming draft publication" ;;
-            404) bin/prepare-jvm :all true && clojure -T:build deploy ;;
-            *) echo "Cannot verify Clojars version (HTTP $STATUS)" >&2; exit 1 ;;
-          esac
-      # Installers verify every download against this file (#332).
-      - name: Publish SHA256SUMS of every asset
-        env:
-          RELEASE_METADATA: ${{ steps.release.outputs.metadata }}
-        run: |
-          set -euo pipefail
-          python3 bin/release-checksums.py "$RELEASE_METADATA" "$RUNNER_TEMP/SHA256SUMS"
-          gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/SHA256SUMS" --clobber
-      # `gh attestation verify <file> --repo Blockether/vis` checks this provenance (#435).
-      - name: Attest every asset with Sigstore
-        uses: actions/attest-build-provenance@v4
-        with:
-          subject-checksums: ${{ runner.temp }}/SHA256SUMS
-      - name: Publish complete stable release
-        run: gh release edit "$RELEASE_TAG" --draft=false --latest
+          name: release-tui-${{ matrix.target }}
+          path: target/release-artifacts/${{ matrix.target }}/
+          if-no-files-found: error

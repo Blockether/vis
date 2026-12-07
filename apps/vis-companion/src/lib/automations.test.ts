@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import schema from '../../../../packages/vis-contract/resources/vis-contract/schema/automations.json';
+import schema from '../../../../contract/schema/automations.json';
 import {
   NAME_MAX,
   RUN_EVENT_OPTIONS,

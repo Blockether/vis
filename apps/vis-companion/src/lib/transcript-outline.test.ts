@@ -1,4 +1,4 @@
-import councilWake from '../../../../packages/vis-contract/resources/vis-contract/fixtures/council-wake.json';
+import councilWake from '../../../../contract/fixtures/council-wake.json';
 import { describe, expect, it } from 'vitest';
 
 import { EDGE_MARGIN } from './anchored-menu';

@@ -1,0 +1,13 @@
+# Sets that require the full edition and staged inference libraries.
+clients
+cover-decision-local
+cover-decision-register
+cover-decision-training
+cover-media-local
+cover-media-models
+cover-speech-voices
+cover-voice-live
+health
+read-fresh-gateway
+read-populated-gateway
+read-populated-media

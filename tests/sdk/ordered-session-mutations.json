@@ -1,0 +1,87 @@
+{
+  "headers": {
+    "x-vis-min-gateway-protocol": "22",
+    "x-vis-protocol": "23"
+  },
+  "steps": [
+    {
+      "kind": "setup",
+      "status": 200,
+      "request": {
+        "method": "POST",
+        "path": "/v1/clients",
+        "body": {
+          "pid": 1,
+          "kind": "test"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "fixture"
+        }
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 201,
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions",
+        "body": {
+          "root": "${workspace}",
+          "title": "SDK fixture"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "fixture"
+        }
+      },
+      "bind": {
+        "e90ac360-aa8d-4304-ae55-00585da64a9f": "/body/json/id"
+      }
+    },
+    {
+      "kind": "setup",
+      "status": 201,
+      "request": {
+        "method": "POST",
+        "path": "/v1/sessions",
+        "body": {
+          "root": "${workspace}",
+          "title": "Immutable runtime"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-vis-client-id": "fixture"
+        }
+      },
+      "bind": {
+        "f80b3ad8-8978-494e-a3a4-1aba5beca847": "/body/json/id"
+      }
+    },
+    {
+      "kind": "exchange",
+      "route": "PATCH /v1/sessions/:sid",
+      "index": 2
+    },
+    {
+      "kind": "exchange",
+      "route": "GET /v1/sessions/:sid",
+      "index": 1
+    },
+    {
+      "kind": "exchange",
+      "route": "PATCH /v1/sessions/:sid",
+      "index": 1
+    },
+    {
+      "kind": "exchange",
+      "route": "DELETE /v1/sessions/:sid",
+      "index": 1
+    },
+    {
+      "kind": "exchange",
+      "route": "GET /v1/sessions/:sid",
+      "index": 2
+    }
+  ]
+}

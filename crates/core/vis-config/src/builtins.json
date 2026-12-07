@@ -1,0 +1,379 @@
+[
+  {
+    "id": "simplified_thinking_modes",
+    "label": "Simplified thinking modes",
+    "description": "Offer quick, balanced and deep. Off offers every thinking level of the model.",
+    "group": "provider",
+    "scopes": [
+      "global"
+    ],
+    "type": "boolean",
+    "default": true,
+    "is_settings": false
+  },
+  {
+    "id": "speech_model_memory",
+    "label": "Voice model memory limit",
+    "description": "Unload the least recently used voice model when the loaded voice models are larger than this.",
+    "group": "voice",
+    "scopes": [
+      "global"
+    ],
+    "type": "enum",
+    "default": "4 GB",
+    "choices": [
+      "2 GB",
+      "4 GB",
+      "8 GB",
+      "16 GB",
+      "no limit"
+    ]
+  },
+  {
+    "id": "provider_fallback",
+    "label": "Automatic provider fallback",
+    "description": "Rescue a failed turn on another provider or model. Off keeps the session on the picked one.",
+    "group": "provider",
+    "scopes": [
+      "global",
+      "project",
+      "group",
+      "session"
+    ],
+    "type": "boolean",
+    "default": true
+  },
+  {
+    "id": "sounds",
+    "label": "Sounds",
+    "description": "Play a sound on the gateway machine when a turn ends or Vis waits for you. Subagents are silent.",
+    "group": "sounds",
+    "scopes": [
+      "global"
+    ],
+    "type": "boolean",
+    "default": false
+  },
+  {
+    "id": "reasoning_effort",
+    "label": "Thinking level",
+    "description": "Provider thinking level to aim for when simplified thinking modes are off.",
+    "group": "provider",
+    "scopes": [
+      "session"
+    ],
+    "type": "enum",
+    "default": "medium",
+    "is_settings": false,
+    "choices": [
+      "none",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
+  },
+  {
+    "id": "bash",
+    "label": "Bash commands",
+    "description": "Expose the Python `bash` verb. Model commands run inside the OS jail.",
+    "group": "sandbox",
+    "scopes": [
+      "global",
+      "project",
+      "group",
+      "session"
+    ],
+    "type": "boolean",
+    "default": true
+  },
+  {
+    "id": "speech_preload_model",
+    "label": "Preload the voice model",
+    "description": "Load the installed transcription model at startup so the first recording is fast.",
+    "group": "voice",
+    "scopes": [
+      "global"
+    ],
+    "type": "boolean",
+    "default": false
+  },
+  {
+    "id": "introspection",
+    "label": "Session introspection",
+    "description": "Let the agent read its own session history and gateway event journals.",
+    "group": "sandbox",
+    "scopes": [
+      "global",
+      "project",
+      "group",
+      "session"
+    ],
+    "type": "boolean",
+    "default": false
+  },
+  {
+    "id": "audio_transcribe_attachments",
+    "label": "Transcribe attached recordings",
+    "description": "Transcribe attached voice recordings locally and give the model the words.",
+    "group": "voice",
+    "scopes": [
+      "global",
+      "project",
+      "group",
+      "session"
+    ],
+    "type": "boolean",
+    "default": true
+  },
+  {
+    "id": "vision_fallback_describe",
+    "label": "Describe images for blind models",
+    "description": "Describe attached images with a vision model when the active model cannot see.",
+    "group": "provider",
+    "scopes": [
+      "global",
+      "project",
+      "group",
+      "session"
+    ],
+    "type": "boolean",
+    "default": true
+  },
+  {
+    "id": "subagent_models",
+    "label": "Subagent models",
+    "description": "The models that subagents can use. The first is the default. The next ones take over when a model fails. Empty uses the model of the agent.",
+    "group": "council",
+    "scopes": [
+      "global",
+      "project"
+    ],
+    "type": "object",
+    "default": [],
+    "parent": "subagents",
+    "editor": "models"
+  },
+  {
+    "id": "subagents",
+    "label": "Subagents",
+    "description": "Let an agent start helper agents. Off stops all of them.",
+    "group": "council",
+    "scopes": [
+      "global",
+      "project",
+      "group",
+      "session"
+    ],
+    "type": "boolean",
+    "default": true,
+    "parent": "council"
+  },
+  {
+    "id": "sound_presets",
+    "label": "Sound preset",
+    "description": "The preset that plays. Add your own preset to mix built-in sounds and your own files.",
+    "group": "sounds",
+    "scopes": [
+      "global"
+    ],
+    "type": "object",
+    "default": {
+      "active": "classic",
+      "custom": []
+    },
+    "parent": "sounds",
+    "editor": "presets",
+    "editor_options": {
+      "builtin": [
+        {
+          "id": "classic",
+          "label": "Classic"
+        },
+        {
+          "id": "glass",
+          "label": "Glass"
+        },
+        {
+          "id": "soft",
+          "label": "Soft"
+        },
+        {
+          "id": "minimal",
+          "label": "Minimal"
+        },
+        {
+          "id": "bright",
+          "label": "Bright"
+        }
+      ],
+      "is_previewable": true,
+      "max_custom": 50,
+      "slots": [
+        {
+          "description": "A turn completed.",
+          "id": "finish",
+          "label": "Finish"
+        },
+        {
+          "description": "Vis waits for your answer.",
+          "id": "input",
+          "label": "Question"
+        },
+        {
+          "description": "A turn failed or stopped.",
+          "id": "error",
+          "label": "Error"
+        }
+      ]
+    }
+  },
+  {
+    "id": "council",
+    "label": "Council",
+    "description": "Exchange messages between the sessions of one project.",
+    "group": "council",
+    "scopes": [
+      "global"
+    ],
+    "type": "boolean",
+    "default": true
+  },
+  {
+    "id": "session_snapshot_limit",
+    "label": "Session snapshot limit",
+    "description": "Largest session snapshot that this machine exports or restores.",
+    "group": "session",
+    "scopes": [
+      "global"
+    ],
+    "type": "enum",
+    "default": "1_gib",
+    "choices": [
+      "256_mib",
+      "512_mib",
+      "1_gib"
+    ]
+  },
+  {
+    "id": "reasoning_level",
+    "label": "Reasoning effort",
+    "description": "Reasoning budget hint passed to reasoning-capable models.",
+    "group": "provider",
+    "scopes": [
+      "session"
+    ],
+    "type": "enum",
+    "default": "balanced",
+    "is_settings": false,
+    "choices": [
+      "quick",
+      "balanced",
+      "deep"
+    ]
+  },
+  {
+    "id": "speech_model_idle_unload",
+    "label": "Unload idle voice models",
+    "description": "Unload a voice model that nothing used for this time. The next use loads it again.",
+    "group": "voice",
+    "scopes": [
+      "global"
+    ],
+    "type": "enum",
+    "default": "5 minutes",
+    "choices": [
+      "1 minute",
+      "5 minutes",
+      "15 minutes",
+      "never"
+    ]
+  },
+  {
+    "id": "thinking_summary",
+    "label": "Thinking summary",
+    "description": "Stream a summary of the model's thinking where the model supports it.",
+    "group": "provider",
+    "scopes": [
+      "global",
+      "project",
+      "group",
+      "session"
+    ],
+    "type": "boolean",
+    "default": true,
+    "is_settings": false
+  },
+  {
+    "id": "turn_resume_limit",
+    "label": "Turn resume limit",
+    "description": "Continue a turn in a new gateway until the turn is older than this. An older turn ends as interrupted.",
+    "group": "session",
+    "scopes": [
+      "global"
+    ],
+    "type": "enum",
+    "default": "8 hours",
+    "choices": [
+      "1 hour",
+      "4 hours",
+      "8 hours",
+      "24 hours",
+      "no limit"
+    ]
+  },
+  {
+    "id": "verbosity",
+    "label": "Verbosity",
+    "description": "Answer-length hint passed to models whose wire accepts one.",
+    "group": "provider",
+    "scopes": [
+      "global",
+      "project",
+      "group",
+      "session"
+    ],
+    "type": "enum",
+    "default": "low",
+    "is_settings": false,
+    "choices": [
+      "low",
+      "medium",
+      "high"
+    ]
+  },
+  {
+    "id": "codex_fast_mode",
+    "label": "Speed",
+    "description": "Set the response speed for OpenAI Codex turns.",
+    "group": "provider",
+    "scopes": [
+      "session"
+    ],
+    "type": "enum",
+    "default": "normal",
+    "choices": [
+      "normal",
+      "fast",
+      "ultrafast"
+    ],
+    "is_settings": false,
+    "owner": "openai-codex"
+  },
+  {
+    "id": "refusal_fallback",
+    "label": "Automatic refusal fallback",
+    "description": "Let the provider answer a declined request with its fallback model.",
+    "group": "provider",
+    "scopes": [
+      "global",
+      "project",
+      "group",
+      "session"
+    ],
+    "type": "boolean",
+    "default": true
+  }
+]

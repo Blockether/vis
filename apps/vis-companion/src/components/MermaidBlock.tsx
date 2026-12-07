@@ -3,7 +3,7 @@ import { canvasPngBlob } from '../lib/image-file';
 import { CopyChip } from './ui';
 
 // A `mermaid` fence is a PICTURE, and both surfaces paint it as one: the TUI
-// ranks and draws the flowchart with box-drawing glyphs (`tui/mermaid.clj`),
+// ranks and draws the flowchart with box-drawing glyphs,
 // this component hands the same source to Pele and shows the SVG it draws.
 //
 // Pele renders synchronously, so each source is drawn once and kept: a block

@@ -27,7 +27,7 @@ function seed(conns: GatewayConn[]) {
 const saved = (): GatewayConn[] =>
   JSON.parse(localStorage.getItem('CapacitorStorage.vis.connections') ?? '[]');
 
-/** A gateway that redeems `code` once, as `server/web.clj` does. */
+/** A gateway that redeems `code` once, as the gateway does. */
 function gateway({
   id = GATEWAY,
   code = 'one-time-code',

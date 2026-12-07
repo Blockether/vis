@@ -1,0 +1,5 @@
+# Structural checks: `ast-grep scan` (binary `sg` or `ast-grep`). See docs/LINT.md.
+ruleDirs:
+  - tools/ast-grep/rules
+testConfigs:
+  - testDir: tools/ast-grep/tests

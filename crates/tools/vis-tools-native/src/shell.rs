@@ -1,0 +1,157 @@
+use serde_json::{Map, Value};
+use std::{collections::BTreeMap, path::Path};
+use vis_tools::{Caller, Error};
+
+/// The host resolves configured environment values and secrets. Never put
+/// source results in Activity, errors or the turn transcript.
+pub trait Environment: Send {
+    fn base(&self, caller: &Caller, cwd: &Path) -> Result<BTreeMap<String, String>, Error>;
+    fn source(
+        &self,
+        caller: &Caller,
+        cwd: &Path,
+        name: &str,
+        source: &str,
+        args: &Map<String, Value>,
+    ) -> Option<String>;
+}
+
+/// Check the type only after the working directory passed the live policy.
+pub(crate) fn check_cwd(resolved: &str, expected: &str) -> Result<(), Error> {
+    let changed = "The Bash working directory is no longer available.";
+    if resolved != expected {
+        return Err(Error::tool(changed));
+    }
+    match Path::new(resolved).metadata() {
+        Ok(info) if info.is_dir() => Ok(()),
+        Ok(_) => Err(Error::file("NotADirectoryError", changed)),
+        Err(error) => Err(match error.kind() {
+            std::io::ErrorKind::NotFound => Error::file("FileNotFoundError", changed),
+            std::io::ErrorKind::NotADirectory => Error::file("NotADirectoryError", changed),
+            _ => Error::tool(changed),
+        }),
+    }
+}
+
+pub(crate) fn resolve(
+    port: &dyn Environment,
+    caller: &Caller,
+    cwd: &Path,
+    delta: &Map<String, Value>,
+    scratch: Option<&Path>,
+) -> Result<BTreeMap<String, String>, Error> {
+    let mut env = port.base(caller, cwd)?;
+    let refuse = |key: &str, reason: &str| Error::tool(format!("env {key}: {reason}"));
+    let mut checked = Vec::new();
+    for (name, value) in delta {
+        let key = name.trim();
+        let mut bytes = key.bytes();
+        if !bytes
+            .next()
+            .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+            || !bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            return Err(refuse(
+                &Value::String(key.into()).to_string(),
+                "not an environment variable name.",
+            ));
+        }
+        if vis_guest_native::blocked_env(key.as_bytes()) {
+            return Err(refuse(
+                key,
+                "runs code before the process jail. No call may set it.",
+            ));
+        }
+        let source = if let Some(args) = value.as_object() {
+            Some(validate(key, args, refuse)?)
+        } else {
+            if value.is_array() {
+                return Err(refuse(
+                    key,
+                    "value must be a string, number, boolean, source map, or null.",
+                ));
+            }
+            None
+        };
+        checked.push((key, value, source));
+    }
+    for (key, value, source) in checked {
+        let value = match source {
+            Some(("literal", args)) => scalar(&args["literal"]),
+            Some((source, args)) => {
+                Some(port.source(caller, cwd, key, source, args).ok_or_else(|| {
+                    refuse(key, &format!("the {source}: source resolved to no value."))
+                })?)
+            }
+            None => scalar(value),
+        };
+        if let Some(value) = value {
+            env.insert(key.into(), value);
+        } else {
+            env.remove(key);
+        }
+    }
+    for (key, value) in [
+        ("TERM", "xterm-256color"),
+        ("PAGER", "cat"),
+        ("GIT_PAGER", "cat"),
+    ] {
+        env.insert(key.into(), value.into());
+    }
+    if let Some(scratch) = scratch.and_then(Path::to_str) {
+        let keys: &[&str] = if cfg!(windows) {
+            &["TMPDIR", "VIS_SESSION_TMPDIR", "TEMP", "TMP"]
+        } else {
+            &["TMPDIR", "VIS_SESSION_TMPDIR"]
+        };
+        for &key in keys {
+            env.insert(key.into(), scratch.into());
+        }
+    }
+    Ok(env)
+}
+
+fn scalar(value: &Value) -> Option<String> {
+    match value {
+        Value::String(value) => Some(value.clone()),
+        Value::Number(_) | Value::Bool(_) => Some(value.to_string()),
+        _ => None,
+    }
+}
+
+fn validate<'a>(
+    key: &str,
+    args: &'a Map<String, Value>,
+    refuse: impl Fn(&str, &str) -> Error,
+) -> Result<(&'static str, &'a Map<String, Value>), Error> {
+    let mut sources = ["env", "dotenv", "keychain", "command", "literal"]
+        .into_iter()
+        .filter(|s| args.contains_key(*s));
+    let source = sources.next().filter(|source| sources.next().is_none() &&
+        args.keys().all(|key| key == source || (*source == "keychain" && key == "account")))
+        .ok_or_else(|| refuse(key, "a map value must name its source: exactly one of env, dotenv, keychain, command, or literal."))?;
+    let value = &args[source];
+    let non_blank = |v: &Value| v.as_str().is_some_and(|v| !v.trim().is_empty());
+    let valid = match source {
+        "command" => value
+            .as_array()
+            .is_some_and(|values| !values.is_empty() && values.iter().all(non_blank)),
+        "literal" => scalar(value).is_some(),
+        "keychain" => {
+            non_blank(value)
+                && args
+                    .get("account")
+                    .is_none_or(|a| a.is_null() || a.is_string())
+        }
+        _ => non_blank(value),
+    };
+    if !valid {
+        let reason = match source {
+            "command" if value.is_string() => "command source must be a non-empty argv list of non-blank strings, not a shell string.".into(),
+            "command" => "command source must be a non-empty argv list of non-blank strings.".into(),
+            _ => format!("invalid {source} source value."),
+        };
+        return Err(refuse(key, &reason));
+    }
+    Ok((source, args))
+}

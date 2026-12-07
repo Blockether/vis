@@ -1,0 +1,615 @@
+{
+  "format": 1,
+  "engine": {
+    "build": "5cfd5c3e384a",
+    "commit": "5cfd5c3e384a48f8ecee9da551a8ceb111bc3116",
+    "min_client": 23,
+    "min_gateway": 22,
+    "protocol": 23,
+    "version": "dev"
+  },
+  "require_token": true,
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/devices",
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer ${token}",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "${client_pid}",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        }
+      },
+      "expect": {
+        "/status": 200
+      },
+      "sent": {
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer <token>",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "<pid-1>",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "GET",
+        "path": "/v1/devices"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "devices": [],
+            "push": {
+              "apns": {
+                "environment": "production",
+                "is_available": false,
+                "key_source": "file",
+                "missing": [
+                  "key",
+                  "key_id",
+                  "team_id",
+                  "topic"
+                ],
+                "topic": null
+              },
+              "devices": 0,
+              "environment": "production",
+              "fcm": {
+                "is_available": false,
+                "missing": [
+                  "service_account",
+                  "client_email",
+                  "project_id"
+                ],
+                "project_id": null,
+                "source": null
+              },
+              "is_available": true,
+              "missing": [
+                "key",
+                "key_id",
+                "team_id",
+                "topic"
+              ],
+              "provider": "relay",
+              "relay": {
+                "is_available": true,
+                "is_insecure": false,
+                "source": "default",
+                "url": "https://vis.relay.blockether.com"
+              },
+              "topic": null,
+              "web_push": {
+                "application_server_key": "<web-push-public-key-1>",
+                "is_available": true,
+                "missing": [],
+                "source": "generated",
+                "subject": "mailto:vis@localhost"
+              }
+            }
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/devices",
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer ${token}",
+          "content-type": "application/json",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "${client_pid}",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "body": {
+          "client": "golden",
+          "platform": "browser",
+          "token": "fixture.000123456789"
+        }
+      },
+      "expect": {
+        "/status": 200
+      },
+      "sent": {
+        "body": {
+          "client": "golden",
+          "platform": "browser",
+          "token": "fixture.000123456789"
+        },
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer <token>",
+          "content-type": "application/json",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "<pid-1>",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "POST",
+        "path": "/v1/devices"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "device": {
+              "bundle_id": null,
+              "client": "golden",
+              "client_version": null,
+              "environment": "production",
+              "is_relayed": false,
+              "label": null,
+              "last_seen": "<timestamp-ms>",
+              "platform": "browser",
+              "registered_at": "<timestamp-ms>",
+              "relay_url": null,
+              "token_preview": "fixtur…6789"
+            },
+            "push": {
+              "apns": {
+                "environment": "production",
+                "is_available": false,
+                "key_source": "file",
+                "missing": [
+                  "key",
+                  "key_id",
+                  "team_id",
+                  "topic"
+                ],
+                "topic": null
+              },
+              "devices": 1,
+              "environment": "production",
+              "fcm": {
+                "is_available": false,
+                "missing": [
+                  "service_account",
+                  "client_email",
+                  "project_id"
+                ],
+                "project_id": null,
+                "source": null
+              },
+              "is_available": true,
+              "missing": [
+                "key",
+                "key_id",
+                "team_id",
+                "topic"
+              ],
+              "provider": "relay",
+              "relay": {
+                "is_available": true,
+                "is_insecure": false,
+                "source": "default",
+                "url": "https://vis.relay.blockether.com"
+              },
+              "topic": null,
+              "web_push": {
+                "application_server_key": "<web-push-public-key-1>",
+                "is_available": true,
+                "missing": [],
+                "source": "generated",
+                "subject": "mailto:vis@localhost"
+              }
+            }
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/devices/actions/test",
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer ${token}",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "${client_pid}",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        }
+      },
+      "expect": {
+        "/status": 200
+      },
+      "sent": {
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer <token>",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "<pid-1>",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "POST",
+        "path": "/v1/devices/actions/test"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "push": {
+              "apns": {
+                "environment": "production",
+                "is_available": false,
+                "key_source": "file",
+                "missing": [
+                  "key",
+                  "key_id",
+                  "team_id",
+                  "topic"
+                ],
+                "topic": null
+              },
+              "devices": 1,
+              "environment": "production",
+              "fcm": {
+                "is_available": false,
+                "missing": [
+                  "service_account",
+                  "client_email",
+                  "project_id"
+                ],
+                "project_id": null,
+                "source": null
+              },
+              "is_available": true,
+              "missing": [
+                "key",
+                "key_id",
+                "team_id",
+                "topic"
+              ],
+              "provider": "relay",
+              "relay": {
+                "is_available": true,
+                "is_insecure": false,
+                "source": "default",
+                "url": "https://vis.relay.blockether.com"
+              },
+              "topic": null,
+              "web_push": {
+                "application_server_key": "<web-push-public-key-1>",
+                "is_available": true,
+                "missing": [],
+                "source": "generated",
+                "subject": "mailto:vis@localhost"
+              }
+            },
+            "results": [
+              {
+                "is_delivered": false,
+                "reason": "unsupported-platform",
+                "status": 0,
+                "token_preview": "fixtur…6789"
+              }
+            ]
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "path": "/v1/devices/fixture.000123456789",
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer ${token}",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "${client_pid}",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        }
+      },
+      "expect": {
+        "/status": 200
+      },
+      "sent": {
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer <token>",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "<pid-1>",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "DELETE",
+        "path": "/v1/devices/fixture.000123456789"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "is_removed": true
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/machines/order",
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer ${token}",
+          "content-type": "application/json",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "${client_pid}",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "body": {
+          "machine_ids": [
+            "z-machine",
+            "a-machine",
+            "z-machine"
+          ]
+        }
+      },
+      "expect": {
+        "/status": 200
+      },
+      "sent": {
+        "body": {
+          "machine_ids": [
+            "z-machine",
+            "a-machine",
+            "z-machine"
+          ]
+        },
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer <token>",
+          "content-type": "application/json",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "<pid-1>",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "POST",
+        "path": "/v1/machines/order"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "machine_ids": [
+              "<gateway-id-1>",
+              "a-machine",
+              "z-machine"
+            ]
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/machines/order",
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer ${token}",
+          "content-type": "application/json",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "${client_pid}",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "body": {
+          "machine_ids": [
+            "a-machine"
+          ]
+        }
+      },
+      "expect": {
+        "/status": 200
+      },
+      "sent": {
+        "body": {
+          "machine_ids": [
+            "a-machine"
+          ]
+        },
+        "headers": {
+          "accept": "application/json",
+          "accept-encoding": "identity",
+          "authorization": "Bearer <token>",
+          "content-type": "application/json",
+          "x-vis-client": "vis-tui",
+          "x-vis-client-pid": "<pid-1>",
+          "x-vis-client-version": "0.8.8",
+          "x-vis-min-gateway-protocol": "22",
+          "x-vis-protocol": "23"
+        },
+        "method": "POST",
+        "path": "/v1/machines/order"
+      },
+      "response": {
+        "body": {
+          "json": {
+            "machine_ids": [
+              "<gateway-id-1>",
+              "a-machine",
+              "z-machine"
+            ]
+          }
+        },
+        "headers": {
+          "access-control-allow-headers": [
+            "Authorization, Content-Type, X-Vis-Gateway-Secret"
+          ],
+          "access-control-allow-methods": [
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+          ],
+          "access-control-allow-origin": [
+            "*"
+          ],
+          "access-control-expose-headers": [
+            "ETag, Accept-Encoding"
+          ],
+          "access-control-max-age": [
+            "600"
+          ],
+          "content-type": [
+            "application/json"
+          ],
+          "vary": [
+            "Accept-Encoding",
+            "Origin"
+          ]
+        },
+        "status": 200
+      }
+    }
+  ]
+}

@@ -1,0 +1,417 @@
+//! Provider-neutral transcript, options, events, and results.
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    ops::{Deref, DerefMut},
+    sync::Arc,
+};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    System,
+    Developer,
+    User,
+    Assistant,
+}
+
+impl Role {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Developer => "developer",
+            Self::User => "user",
+            Self::Assistant => "assistant",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Content {
+    Text {
+        text: String,
+    },
+    Image {
+        url: String,
+        detail: Option<String>,
+    },
+    /// User-provided audio, encoded as standard base64 without a data URL.
+    Audio {
+        media_type: String,
+        data: String,
+    },
+    /// User-provided document bytes, encoded as standard base64.
+    Document {
+        name: String,
+        media_type: String,
+        data: String,
+    },
+    Thinking {
+        text: String,
+        signature: Option<String>,
+        redacted: bool,
+    },
+    ToolCall(ToolCall),
+    ToolResult {
+        id: String,
+        text: String,
+        is_error: bool,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CacheTtl {
+    FiveMinutes,
+    OneHour,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Part {
+    #[serde(flatten)]
+    pub content: Content,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache: Option<CacheTtl>,
+}
+
+impl From<Content> for Part {
+    fn from(content: Content) -> Self {
+        Self {
+            content,
+            cache: None,
+        }
+    }
+}
+
+/// Clones share the parts. A provider can change its own copy of a message.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Parts(Arc<Vec<Part>>);
+
+impl From<Vec<Part>> for Parts {
+    fn from(parts: Vec<Part>) -> Self {
+        Self(Arc::new(parts))
+    }
+}
+
+impl Deref for Parts {
+    type Target = Vec<Part>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for Parts {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        Arc::make_mut(&mut self.0)
+    }
+}
+
+impl IntoIterator for Parts {
+    type Item = Part;
+    type IntoIter = std::vec::IntoIter<Part>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        Arc::unwrap_or_clone(self.0).into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a Parts {
+    type Item = &'a Part;
+    type IntoIter = std::slice::Iter<'a, Part>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a mut Parts {
+    type Item = &'a mut Part;
+    type IntoIter = std::slice::IterMut<'a, Part>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter_mut()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Message {
+    pub role: Role,
+    pub parts: Parts,
+    /// Stamp provider output before adding it to the transcript.
+    pub origin: Option<Route>,
+    pub finish: Option<FinishReason>,
+}
+
+impl Message {
+    pub fn new(role: Role, parts: Vec<Part>) -> Self {
+        Self {
+            role,
+            parts: parts.into(),
+            origin: None,
+            finish: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Route {
+    pub provider: String,
+    pub model: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    pub input: Value,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ToolDefinition {
+    pub name: String,
+    pub description: Option<String>,
+    pub schema: Value,
+}
+
+impl ToolDefinition {
+    pub fn py3() -> Self {
+        Self {
+            name: "py3".into(),
+            description: Some(concat!("Run Python in the session sandbox. The block runs as a script. Each Vis capability is a plain Python name.",
+                "
+
+Raw result: Only the `print(...)` output; an unprinted value does not come back. An error always shows, as a failed tool result.").into()),
+            schema: json!({"type":"object","properties":{"code":{"type":"string","description":"Python source."}},"required":["code"],"additionalProperties":false}),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolChoice {
+    #[default]
+    Auto,
+    Required,
+    None,
+    Named(String),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CanonicalRequest {
+    pub model: String,
+    pub messages: Vec<Message>,
+    pub tools: Vec<ToolDefinition>,
+    pub tool_choice: ToolChoice,
+    pub reasoning_effort: Option<String>,
+    pub max_tokens: Option<u64>,
+    pub cache_account: Option<String>,
+    pub cache_key: Option<String>,
+    pub stream: bool,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Usage {
+    /// Total input, including cache reads and writes.
+    pub input: u64,
+    pub output: u64,
+    pub cache_read: u64,
+    pub cache_write: u64,
+    pub cache_write_5m: u64,
+    pub cache_write_1h: u64,
+    /// Subset of output, not additional tokens.
+    pub reasoning: u64,
+}
+
+impl Usage {
+    pub fn regular_input(&self) -> u64 {
+        self.input
+            .saturating_sub(self.cache_read)
+            .saturating_sub(self.cache_write)
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FinishReason {
+    Stop,
+    ToolCalls,
+    MaxTokens,
+    Refusal,
+    ContentFilter,
+    Incomplete,
+    Other(String),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TerminalKind {
+    Done,
+    Finished,
+    Incomplete,
+    Failed,
+    Truncated,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelFallback {
+    pub from: String,
+    pub to: String,
+    pub category: Option<String>,
+}
+
+/// The count returned for the prepared request, not billable usage.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExactInputCount {
+    pub model: String,
+    pub tokens: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ContinuationFacts {
+    #[serde(skip)]
+    pub exact_input_count: Option<ExactInputCount>,
+    pub response_id: Option<String>,
+    pub request_id: Option<String>,
+    pub terminal_kind: Option<TerminalKind>,
+    pub terminal_event_type: Option<String>,
+    pub last_event_type: Option<String>,
+    pub raw_finish_reason: Option<String>,
+    pub stop_details: Option<Value>,
+    pub http_status: Option<u16>,
+    pub rate_limits: Option<Value>,
+    pub turn_state: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_fallback: Option<ModelFallback>,
+    /// Routing events in attempt order, before host event IDs are added.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub routing_trace: Vec<Value>,
+}
+
+/// Complete provider media, never a URL to fetch or a part to replay.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GeneratedImage {
+    pub media_type: String,
+    pub data: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct FinalResponse {
+    pub parts: Vec<Part>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub generated_images: Vec<GeneratedImage>,
+    pub usage: Option<Usage>,
+    pub finish: Option<FinishReason>,
+    pub route: Option<Route>,
+    pub continuation: ContinuationFacts,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StreamFailure {
+    pub code: Option<String>,
+    pub message: String,
+    pub status: Option<u16>,
+    pub reached_output: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum StreamEvent {
+    /// A model event with no emitted text or tool fragment.
+    Progress,
+    TextDelta {
+        index: u64,
+        text: String,
+    },
+    ThinkingDelta {
+        index: u64,
+        text: String,
+    },
+    ToolCallStart {
+        index: u64,
+        id: String,
+        name: String,
+    },
+    ToolCallDelta {
+        index: u64,
+        arguments: String,
+    },
+    ToolCallEnd {
+        index: u64,
+        call: ToolCall,
+    },
+    Usage {
+        usage: Usage,
+    },
+    Finish {
+        reason: FinishReason,
+    },
+    Error {
+        failure: StreamFailure,
+    },
+}
+
+/// Return the final shared system anchor and up to three transcript anchors.
+pub fn cache_breakpoints(
+    messages: &[Message],
+    session_scoped: impl Fn(&Message) -> bool,
+) -> Vec<usize> {
+    let last = messages.iter().rposition(|m| m.role == Role::System);
+    let shared = messages
+        .iter()
+        .rposition(|m| m.role == Role::System && !session_scoped(m));
+    let from = last
+        .map_or(0, |i| i + 1)
+        .max(messages.len().saturating_sub(3));
+    shared.into_iter().chain(from..messages.len()).collect()
+}
+
+/// Place ordered logical markers without changing the order of the parts.
+pub fn place_cache_breakpoints(
+    messages: &mut [Message],
+    ttl: CacheTtl,
+    session_scoped: impl Fn(&Message) -> bool,
+) {
+    for i in cache_breakpoints(messages, session_scoped) {
+        if let Some(part) = messages.get_mut(i).and_then(|message| {
+            message
+                .parts
+                .iter_mut()
+                .rfind(|p| !matches!(p.content, Content::Thinking { .. }))
+        }) {
+            part.cache = Some(ttl);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn message_parts_share_until_a_provider_changes_them() {
+        let original = Message::new(
+            Role::User,
+            vec![
+                Content::Text {
+                    text: "Hello".into(),
+                }
+                .into(),
+            ],
+        );
+        let mut provider = original.clone();
+        assert!(Arc::ptr_eq(&original.parts.0, &provider.parts.0));
+        provider.parts[0].cache = Some(CacheTtl::FiveMinutes);
+        assert!(!Arc::ptr_eq(&original.parts.0, &provider.parts.0));
+        assert_eq!(original.parts[0].cache, None);
+        assert_eq!(
+            serde_json::to_value(&original).unwrap(),
+            json!({
+                "role": "user", "parts": [{"type": "text", "text": "Hello"}],
+                "origin": null, "finish": null,
+            })
+        );
+    }
+}

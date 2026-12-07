@@ -1,5 +1,6 @@
 import { build } from 'esbuild';
-import { cp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { security } from './headers.js';
@@ -14,27 +15,48 @@ const stage = new URL('../../target/docs-runtime-packages/', import.meta.url);
 const stagedPackages = fileURLToPath(stage);
 // The renderer's page list is a build input. Do not publish it.
 const sourceFile = fileURLToPath(new URL('../../target/docs-source.json', import.meta.url));
+// Use the runtime packages that `bin/golden stage` prepared for the runtime lock.
+// Without them, the manual has no runtime pages. Link each package into one flat
+// directory, so that the renderer and the tests read the same packages.
 await rm(stage, { recursive: true, force: true });
-try {
-  execFileSync('bin/stage-runtime-packages', [stagedPackages], { cwd: repoRoot, stdio: 'inherit' });
-} catch (cause) {
-  throw new Error('Could not stage the pinned runtime packages for the public manual.', { cause });
+await mkdir(stage, { recursive: true });
+const store = execFileSync(
+  'python3',
+  [
+    '-c',
+    'import sys; sys.path.insert(0, "tools/golden"); from stage import staged_packages; print(staged_packages() or "")',
+  ],
+  { cwd: repoRoot, encoding: 'utf8' },
+).trim();
+if (store) {
+  for (const runtime of await readdir(store)) {
+    for (const version of await readdir(join(store, runtime))) {
+      await symlink(join(store, runtime, version), join(stagedPackages, `${runtime}-${version}`));
+    }
+  }
+} else {
+  console.warn('No staged runtime packages. Run bin/golden stage to add the runtime manuals.');
 }
 
 const dist = new URL('./dist/', import.meta.url);
 await rm(dist, { recursive: true, force: true });
-// Use the engine's renderer and dependency pins, not a second Markdown implementation.
+// Use the gateway manual renderer (xtask manual), not a second Markdown implementation.
 execFileSync(
-  'clojure',
+  'cargo',
   [
-    '-M',
-    '-e',
-    `(require '[com.blockether.vis.internal.docs.core :as docs] '[charred.api :as json])
-     (docs/with-pinned ${JSON.stringify(stagedPackages)}
-       (fn []
-         (docs/build-site! ${JSON.stringify(fileURLToPath(dist))} {:public? true})
-         (spit ${JSON.stringify(sourceFile)}
-           (json/write-json-str (docs/collect)))))`,
+    'run',
+    '--locked',
+    '-q',
+    '-p',
+    'xtask',
+    '--',
+    'manual',
+    fileURLToPath(dist),
+    '--public',
+    '--source-json',
+    sourceFile,
+    '--packages',
+    stagedPackages,
   ],
   { cwd: repoRoot, stdio: 'inherit' },
 );
@@ -146,14 +168,14 @@ await writeFile(
 await cp(new URL('./web/style.css', import.meta.url), new URL('assets/catalog.css', dist));
 // Each contract schema `$id` is its public URL, so serve the schemas there.
 await cp(
-  new URL('../../packages/vis-contract/resources/vis-contract/schema/', import.meta.url),
+  new URL('../../contract/schema/', import.meta.url),
   new URL('schema/', dist),
   { recursive: true },
 );
 // The OAuth client of Vis has its public URL as its `client_id`: an authorization
 // server reads the document there.
 await cp(
-  new URL('../../packages/vis-contract/resources/vis-contract/oauth/', import.meta.url),
+  new URL('../../contract/oauth/', import.meta.url),
   new URL('oauth/', dist),
   { recursive: true },
 );
@@ -175,8 +197,8 @@ await writeFile(
 );
 // Keep / and explicit .html URLs static without spending a Worker request on the home page.
 // The app setup guide is now part of Quickstart, and the guides to control and export
-// sessions are now part of Sessions. The Java and Clojure SDK guide and HTTP API basics are
-// removed, so their bookmarks open the home page, which links the OpenAPI document. The
+// sessions are now part of Sessions. The HTTP API basics page is removed, so its bookmarks
+// open the home page, which links the OpenAPI document. The
 // motivation, token and prompt pages are renamed to Rationale, Context management and Project
 // instructions. Each python-<topic> and http-<topic> pair is now one <topic>-api page. Keep
 // bookmarks working.
@@ -186,7 +208,6 @@ await writeFile(
     '/queue-and-cancel /sessions.html 301\n/queue-and-cancel.html /sessions.html 301\n' +
     '/queue-and-cancel.md /sessions.md 301\n/exporting-sessions /sessions.html 301\n' +
     '/exporting-sessions.html /sessions.html 301\n/exporting-sessions.md /sessions.md 301\n' +
-    '/jvm-sdk / 301\n/jvm-sdk.html / 301\n/jvm-sdk.md /index.md 301\n' +
     '/http-api / 301\n/http-api.html / 301\n/http-api.md /index.md 301\n' +
     '/motivation /rationale.html 301\n/motivation.html /rationale.html 301\n' +
     '/motivation.md /rationale.md 301\n' +

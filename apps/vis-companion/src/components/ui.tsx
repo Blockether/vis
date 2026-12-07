@@ -54,7 +54,7 @@ import {
 } from 'react';
 
 import { createPortal } from 'react-dom';
-import viewSchema from '../../../../packages/vis-contract/resources/vis-contract/schema/view.json';
+import viewSchema from '../../../../contract/schema/view.json';
 
 import { EDGE_MARGIN, menuPosition, spanningPosition } from '../lib/anchored-menu';
 import type { ViewFlexLayout, ViewGridLayout, ViewGap, ViewSize } from '../lib/view';
@@ -436,7 +436,7 @@ export const Chip = forwardRef<
  * used to be a boxed bar wearing an arrow, while the activity band spelled the
  * same promise three other ways — a chevron, a bare `+2 more lines`, a
  * guillemet — so one fact wore four marks and none of them was the shape of a
- * cut. The terminal client also draws this rule in `apps/vis-tui-rs`.
+ * cut. The terminal client also draws this rule in `apps/vis-tui`.
  *
  * `label` is what a screen reader hears ("Load 12 more artifacts") while the
  * children are what the eye reads. With no `onClick` nothing CAN be loaded —

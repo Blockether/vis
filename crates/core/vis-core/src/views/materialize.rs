@@ -1,0 +1,763 @@
+//! Normalize the View picture and apply a complete patch before publication.
+
+use crate::ApiError;
+use serde_json::{Value, json};
+use std::{cell::OnceCell, collections::HashSet};
+
+thread_local! {
+    static VIEW: OnceCell<Value> = const { OnceCell::new() };
+}
+
+#[expect(
+    clippy::expect_used,
+    reason = "the View rules are embedded at build time"
+)]
+fn contract<T>(read: impl FnOnce(&Value) -> T) -> T {
+    VIEW.with(|schema| {
+        read(schema.get_or_init(|| {
+            let bytes = vis_codec::compression::decompress(
+                include_bytes!("rules.gen.json.zst"),
+                128 * 1024,
+            )
+            .expect("compressed View rules");
+            serde_json::from_slice(&bytes).expect("generated View rules")
+        }))
+    })
+}
+
+#[expect(
+    clippy::expect_used,
+    reason = "the View rules are embedded at build time"
+)]
+pub(crate) fn log_page_size() -> i64 {
+    contract(|defs| {
+        defs["component"]["oneOf"]
+            .as_array()
+            .and_then(|nodes| {
+                nodes
+                    .iter()
+                    .find(|node| node["properties"]["type"]["const"] == "log")
+            })
+            .and_then(|node| node["properties"]["window_lines"]["default"].as_i64())
+            .expect("log page bound")
+    })
+}
+
+pub(crate) fn term(name: &str, value: &str) -> bool {
+    contract(|defs| {
+        defs[name]["enum"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|v| v == value))
+    })
+}
+
+pub(crate) fn invalid(kind: &'static str, text: impl Into<String>) -> ApiError {
+    let text = text.into();
+    ApiError::new(400, kind, &text).public(text.clone())
+}
+
+pub(crate) fn invalid_view(text: impl Into<String>) -> ApiError {
+    invalid("vis/view-invalid-live-view", text)
+}
+
+pub(crate) fn invalid_patch(text: impl Into<String>) -> ApiError {
+    invalid("vis/view-invalid-patch", text)
+}
+
+pub(crate) fn nonblank(v: &Value) -> Option<&str> {
+    v.as_str().map(str::trim).filter(|s| !s.is_empty())
+}
+
+pub(super) fn node<'a>(nodes: &'a Value, id: &str) -> Option<&'a Value> {
+    nodes.as_array()?.iter().find_map(|n| {
+        if n["id"] == id {
+            Some(n)
+        } else {
+            node(&n["children"], id)
+        }
+    })
+}
+
+fn locate<'a>(nodes: &'a mut Vec<Value>, id: &str) -> Option<(&'a mut Vec<Value>, usize)> {
+    if let Some(i) = nodes.iter().position(|n| n["id"] == id) {
+        return Some((nodes, i));
+    }
+    nodes
+        .iter_mut()
+        .filter_map(|n| n.get_mut("children")?.as_array_mut())
+        .find_map(|row| locate(row, id))
+}
+
+// Check the node catalog itself. Semantic rules such as canvas references need a
+// second pass because the JSON shape cannot express them.
+fn definition_ok(rule: &Value, value: &Value, defs: &Value) -> bool {
+    if let Some(check) = rule.as_bool() {
+        return check;
+    }
+    if let Some(path) = rule["$ref"]
+        .as_str()
+        .and_then(|r| r.strip_prefix("#/$defs"))
+    {
+        return defs
+            .pointer(path)
+            .is_some_and(|rule| definition_ok(rule, value, defs));
+    }
+    if rule["$ref"] == "common.json#/$defs/non_blank_string" {
+        return value
+            .as_str()
+            .is_some_and(|s| !s.trim_matches(|c| c <= ' ').is_empty());
+    }
+    if rule["oneOf"].as_array().is_some_and(|choices| {
+        choices
+            .iter()
+            .filter(|r| definition_ok(r, value, defs))
+            .take(2)
+            .count()
+            != 1
+    }) || rule["anyOf"]
+        .as_array()
+        .is_some_and(|choices| !choices.iter().any(|r| definition_ok(r, value, defs)))
+    {
+        return false;
+    }
+    fn typed(kind: &str, v: &Value) -> bool {
+        match kind {
+            "object" => v.is_object(),
+            "array" => v.is_array(),
+            "string" => v.is_string(),
+            "boolean" => v.is_boolean(),
+            "integer" => v.is_i64() || v.is_u64(),
+            "number" => v.is_number(),
+            "null" => v.is_null(),
+            _ => true,
+        }
+    }
+    if rule.get("const").is_some_and(|expected| expected != value)
+        || rule["enum"].as_array().is_some_and(|a| !a.contains(value))
+        || rule["type"].as_str().is_some_and(|k| !typed(k, value))
+        || rule["type"]
+            .as_array()
+            .is_some_and(|a| !a.iter().any(|k| typed(k.as_str().unwrap_or(""), value)))
+    {
+        return false;
+    }
+    fn size(rule: &Value, n: usize, min: &str, max: &str) -> bool {
+        rule[min].as_u64().is_none_or(|v| n as u64 >= v)
+            && rule[max].as_u64().is_none_or(|v| n as u64 <= v)
+    }
+    if let Some(m) = value.as_object() {
+        if !size(rule, m.len(), "minProperties", "maxProperties")
+            || rule["required"].as_array().is_some_and(|a| {
+                a.iter()
+                    .any(|key| !m.contains_key(key.as_str().unwrap_or("")))
+            })
+        {
+            return false;
+        }
+        if m.iter().any(|(k, v)| {
+            rule["properties"]
+                .get(k)
+                .or_else(|| rule.get("additionalProperties"))
+                .is_some_and(|r| !definition_ok(r, v, defs))
+        }) {
+            return false;
+        }
+    }
+    if let Some(a) = value.as_array() {
+        if !size(rule, a.len(), "minItems", "maxItems")
+            || rule
+                .get("items")
+                .is_some_and(|r| a.iter().any(|v| !definition_ok(r, v, defs)))
+        {
+            return false;
+        }
+        if rule["uniqueItems"] == true
+            && a.iter()
+                .enumerate()
+                .any(|(i, v)| a.iter().take(i).any(|seen| seen == v))
+        {
+            return false;
+        }
+    }
+    if let Some(s) = value.as_str()
+        && !size(rule, s.chars().count(), "minLength", "maxLength")
+    {
+        return false;
+    }
+    if let Some(n) = value.as_f64()
+        && (rule["minimum"].as_f64().is_some_and(|v| n < v)
+            || rule["maximum"].as_f64().is_some_and(|v| n > v))
+    {
+        return false;
+    }
+    if rule
+        .get("if")
+        .is_some_and(|cond| definition_ok(cond, value, defs))
+        && rule
+            .get("then")
+            .is_some_and(|r| !definition_ok(r, value, defs))
+    {
+        return false;
+    }
+    if rule
+        .get("if")
+        .is_some_and(|cond| !definition_ok(cond, value, defs))
+        && rule
+            .get("else")
+            .is_some_and(|r| !definition_ok(r, value, defs))
+    {
+        return false;
+    }
+    !rule
+        .get("not")
+        .is_some_and(|r| definition_ok(r, value, defs))
+        && rule["allOf"]
+            .as_array()
+            .is_none_or(|a| a.iter().all(|r| definition_ok(r, value, defs)))
+}
+
+pub(crate) fn matches(name: &str, value: &Value) -> bool {
+    contract(|defs| definition_ok(&defs[name], value, defs))
+}
+
+fn trim_canvas_id(value: &mut Value) {
+    if let Some(id) = value.as_str() {
+        let canonical = id.trim_matches(|c| c <= ' ');
+        if canonical != id {
+            *value = json!(canonical);
+        }
+    }
+}
+
+fn trim_fields(object: &mut Value, fields: &[&str]) {
+    for key in fields {
+        if let Some(value) = object.get_mut(key) {
+            trim_canvas_id(value);
+        }
+    }
+}
+
+fn trim_canvas_ids(value: &mut Value) {
+    trim_fields(value, &["focus"]);
+    for name in ["selected_ids", "item_ids"] {
+        if let Some(ids) = value.get_mut(name).and_then(Value::as_array_mut) {
+            ids.iter_mut().for_each(trim_canvas_id);
+        }
+    }
+    if let Some(cards) = value.get_mut("cards").and_then(Value::as_array_mut) {
+        for card in cards {
+            trim_fields(card, &["id", "parent"]);
+            if let Some(edges) = card.get_mut("edges").and_then(Value::as_array_mut) {
+                for edge in edges {
+                    trim_fields(edge, &["from"]);
+                }
+            }
+        }
+    }
+    if let Some(threads) = value.get_mut("threads").and_then(Value::as_array_mut) {
+        for thread in threads {
+            trim_fields(thread, &["id", "item_id"]);
+        }
+    }
+    if let Some(thread) = value.get_mut("thread") {
+        trim_fields(thread, &["id", "item_id"]);
+    }
+}
+
+fn canvas_shape(node: &Value, id: &str) -> Result<(), String> {
+    let mut keys = HashSet::new();
+    for card in node["cards"].as_array().into_iter().flatten() {
+        let key = card["id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .ok_or("a canvas card needs an id")?;
+        if !keys.insert(key) {
+            return Err(format!("node {id}: repeated canvas card {key}"));
+        }
+        let mut sources = HashSet::new();
+        for edge in card["edges"].as_array().into_iter().flatten() {
+            if !sources.insert(edge["from"].as_str()) {
+                return Err(format!(
+                    "node {id}: more than one arrow starts at the same item"
+                ));
+            }
+        }
+    }
+    if node["selected_ids"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|key| key.as_str().is_none_or(|key| !keys.contains(key)))
+    {
+        return Err(format!(
+            "node {id}: a selected id names no card of the canvas"
+        ));
+    }
+    for thread in node["threads"].as_array().into_iter().flatten() {
+        if !keys.insert(
+            thread["id"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .ok_or("a canvas thread needs an id")?,
+        ) {
+            return Err(format!(
+                "node {id}: a canvas thread id also names a card or thread"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// A stored picture is a map with a node list that passes the publish checks.
+pub(super) fn stored_ok(view: &Value) -> bool {
+    let mut ids = HashSet::new();
+    view.is_object()
+        && view["nodes"]
+            .as_array()
+            .is_some_and(|nodes| nodes.iter().all(|n| shape(n, &mut ids).is_ok()))
+}
+
+fn shape(n: &Value, ids: &mut HashSet<String>) -> Result<(), String> {
+    let id = nonblank(&n["id"]).ok_or(":id must name a node")?;
+    if !ids.insert(id.into()) {
+        return Err(format!("node ids must be distinct — got {id}"));
+    }
+    if super::operator::secret(n) && (!n["value"].is_null() || !n["default"].is_null()) {
+        return Err(format!(
+            "node {id}: a secret field cannot publish a value or default"
+        ));
+    }
+    if !matches("component", n) {
+        return Err(format!(
+            "node {id}: its fields do not match type {}",
+            n["type"]
+        ));
+    }
+    if let Some(children) = n["children"].as_array() {
+        for child in children {
+            shape(child, ids)?;
+        }
+    }
+    if n["type"] == "canvas" {
+        canvas_shape(n, id)?;
+    }
+    Ok(())
+}
+
+fn defaults(n: &mut Value, live: bool) {
+    if let Some(children) = n.get_mut("children").and_then(Value::as_array_mut) {
+        for child in children {
+            defaults(child, live);
+        }
+    }
+    if n["type"] == "canvas" {
+        trim_canvas_ids(n);
+    }
+    let Some(m) = n.as_object_mut() else { return };
+    let t = m
+        .get("type")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    if let Some(rule) = contract(|defs| {
+        defs["component"]["oneOf"]
+            .as_array()
+            .and_then(|items| {
+                items
+                    .iter()
+                    .find(|rule| rule["properties"]["type"]["const"] == t)
+            })
+            .cloned()
+    }) && let Some(fields) = rule["properties"].as_object()
+    {
+        for (key, spec) in fields {
+            // The clients use the button default when the wire omits it.
+            if t == "button" && key == "variant" {
+                continue;
+            }
+            let default = if live && key == "is_secret" {
+                spec.get("const")
+            } else {
+                spec.get("default")
+            };
+            if let Some(default) = default {
+                m.entry(key).or_insert_with(|| default.clone());
+            }
+        }
+    }
+    if matches!(
+        t.as_str(),
+        "checkbox"
+            | "datetime"
+            | "multiline"
+            | "otp"
+            | "password"
+            | "plaintext"
+            | "range"
+            | "select"
+    ) {
+        for (lhs, rhs) in [("id", "name"), ("name", "id"), ("label", "id")] {
+            if let Some(other) = m.get(rhs).cloned() {
+                m.entry(lhs).or_insert(other);
+            }
+        }
+        m.entry("is_required").or_insert(json!(false));
+    }
+    if t == "button" {
+        m.entry("is_disabled").or_insert(json!(false));
+    }
+    if matches!(t.as_str(), "button" | "card")
+        && (t == "button" || m.get("is_selectable") == Some(&Value::Bool(true)))
+    {
+        m.entry("clicks").or_insert(json!(0));
+    }
+    if t == "log" {
+        let n = m.get("lines").and_then(Value::as_array).map_or(0, Vec::len);
+        m.entry("total_lines").or_insert(json!(n));
+    }
+}
+
+pub(super) fn normalize_nodes(value: &Value, live: bool) -> Result<Value, ApiError> {
+    let Some(nodes) = value.as_array().filter(|a| !a.is_empty()) else {
+        return Err(invalid_view(":nodes must not be empty"));
+    };
+    let mut nodes = nodes.clone();
+    let mut ids = HashSet::new();
+    for node in &mut nodes {
+        defaults(node, live);
+        shape(node, &mut ids).map_err(invalid_view)?;
+    }
+    Ok(json!(nodes))
+}
+
+fn put_items(base: &mut Value, input: &Value, merge: bool) {
+    let Some(items) = input.as_array() else {
+        return;
+    };
+    if !base.is_array() {
+        *base = json!([]);
+    }
+    let Some(base) = base.as_array_mut() else {
+        return;
+    };
+    for item in items {
+        if let Some(old) = item
+            .get("id")
+            .and_then(|id| base.iter_mut().find(|old| &old["id"] == id))
+        {
+            if merge && let (Some(a), Some(b)) = (old.as_object_mut(), item.as_object()) {
+                a.extend(b.clone());
+            } else {
+                *old = item.clone();
+            }
+        } else {
+            base.push(item.clone());
+        }
+    }
+}
+
+fn remove_items(base: &mut Value, ids: &[Value]) {
+    if let Some(a) = base.as_array_mut() {
+        a.retain(|v| !ids.contains(&v["id"]));
+    }
+}
+
+fn log_window(node: &mut Value) {
+    let size = node["window_lines"]
+        .as_u64()
+        .unwrap_or(log_page_size() as u64) as usize;
+    for key in ["lines", "line_tones"] {
+        if let Some(a) = node.get_mut(key).and_then(Value::as_array_mut) {
+            a.drain(..a.len().saturating_sub(size));
+        }
+    }
+}
+
+fn target(op: &str, kind: &str, key: Option<&str>) -> bool {
+    contract(|defs| {
+        defs["live_op"]["x-vis-patch-targets"][op][kind]
+            .as_array()
+            .is_some_and(|a| key.is_none_or(|key| a.iter().any(|v| v == key)))
+    })
+}
+
+fn collection(kind: &str) -> Option<String> {
+    contract(|defs| {
+        defs["live_op"]["x-vis-patch-targets"]["append"][kind][0]
+            .as_str()
+            .map(str::to_owned)
+    })
+}
+
+fn prune(node: &mut Value, key: &str) {
+    let ids = node[key]
+        .as_array()
+        .map(|all| {
+            all.iter()
+                .filter_map(|i| i.get("id").cloned())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    if let Some(selected) = node.get_mut("selected_ids").and_then(Value::as_array_mut) {
+        selected.retain(|id| ids.contains(id));
+    }
+}
+
+fn apply_node(node: &mut Value, op: &Value, name: &str) -> Result<(), String> {
+    let id = node["id"].as_str().unwrap_or("").to_owned();
+    let kind = node["type"].as_str().unwrap_or("").to_owned();
+    if !target(name, &kind, None) {
+        return Err(format!("node {id}: {name} does not apply to a {kind} node"));
+    }
+    let Some(fields) = op.as_object() else {
+        return Err(format!("node {id}: {name} needs an operation object"));
+    };
+    for key in fields
+        .keys()
+        .filter(|k| !matches!(k.as_str(), "op" | "node_id"))
+    {
+        if !target(name, &kind, Some(key)) {
+            return Err(format!(
+                "node {id}: {name} does not take {key} on a {kind} node"
+            ));
+        }
+    }
+    let key = collection(&kind);
+    match name {
+        "set" => {
+            let Some(m) = node.as_object_mut() else {
+                return Err(format!("node {id}: a {kind} node is not an object"));
+            };
+            for (k, v) in fields {
+                if matches!(k.as_str(), "op" | "node_id") {
+                    continue;
+                }
+                if k == "detail" && nonblank(v).is_none() {
+                    m.shift_remove(k);
+                } else {
+                    m.insert(k.clone(), v.clone());
+                }
+            }
+            if matches!(kind.as_str(), "canvas" | "board") && op["is_selectable"] == false {
+                m.shift_remove("selected_ids");
+            }
+        }
+        "set-value" => {
+            if matches!(kind.as_str(), "password" | "otp") || node["is_secret"] == true {
+                return Err("a patch cannot put a secret in the public View".into());
+            }
+            if op["value"].is_null() {
+                if let Some(m) = node.as_object_mut() {
+                    m.shift_remove("value");
+                }
+            } else {
+                node["value"] = op["value"].clone();
+            }
+        }
+        "append" if kind == "log" => {
+            let new = op["lines"].as_array().ok_or("append needs lines")?;
+            let prev = node["lines"].as_array().map_or(0, Vec::len);
+            let n = node["total_lines"].as_u64().unwrap_or(prev as u64);
+            if op.get("tone").is_some() || node.get("line_tones").is_some() {
+                if !node["line_tones"].is_array() {
+                    node["line_tones"] = json!(vec![Value::Null; prev]);
+                }
+                if let Some(tones) = node["line_tones"].as_array_mut() {
+                    tones.extend(std::iter::repeat_n(op["tone"].clone(), new.len()));
+                }
+            }
+            if !node["lines"].is_array() {
+                node["lines"] = json!([]);
+            }
+            if let Some(lines) = node["lines"].as_array_mut() {
+                lines.extend(new.iter().cloned());
+            }
+            node["total_lines"] = json!(n.saturating_add(new.len() as u64));
+            log_window(node);
+        }
+        "append" => {
+            for (key, items) in fields {
+                if !matches!(key.as_str(), "op" | "node_id") {
+                    put_items(
+                        &mut node[key],
+                        items,
+                        matches!(key.as_str(), "groups" | "objects"),
+                    );
+                }
+            }
+        }
+        "remove" => {
+            let ids = op["item_ids"].as_array().ok_or("remove needs item_ids")?;
+            if let Some(k) = &key {
+                remove_items(&mut node[k], ids);
+                prune(node, k);
+            }
+            if matches!(kind.as_str(), "diff" | "canvas") && node.get("threads").is_some() {
+                remove_items(&mut node["threads"], ids);
+                if kind == "canvas"
+                    && let Some(threads) = node["threads"].as_array_mut()
+                {
+                    threads.retain(|thread| !ids.contains(&thread["item_id"]));
+                }
+            }
+        }
+        "clear" => {
+            if let Some(k) = &key {
+                node[k] = json!([]);
+                prune(node, k);
+            }
+            if kind == "log" {
+                node["total_lines"] = json!(0);
+                if let Some(m) = node.as_object_mut() {
+                    m.shift_remove("line_tones");
+                }
+            }
+            if kind == "canvas" && node.get("threads").is_some() {
+                node["threads"] = json!([]);
+            }
+        }
+        "replace" => {
+            let k = key.ok_or("replace needs a collection")?;
+            node[&k] = json!([]);
+            put_items(&mut node[&k], &op[&k], false);
+            prune(node, &k);
+        }
+        "thread" if kind == "thread" => {
+            if op["thread"]["id"] != node["id"] || !op["thread"]["messages"].is_array() {
+                return Err("a thread patch needs the node id and its messages".into());
+            }
+            node["messages"] = op["thread"]["messages"].clone();
+        }
+        "thread" => {
+            put_items(&mut node["threads"], &json!([op["thread"]]), true);
+        }
+        _ => return Err(format!("unknown patch operation {name}")),
+    }
+    if kind == "canvas" {
+        canvas_shape(node, &id)?;
+    }
+    if !matches("component", node) {
+        return Err(format!("node {id}: patch makes an invalid {kind} node"));
+    }
+    Ok(())
+}
+
+pub(super) fn apply(
+    view: &Value,
+    ops: &mut [Value],
+    seq: u64,
+    now: u64,
+) -> Result<Value, ApiError> {
+    let mut out = view.clone();
+    if ops.is_empty() {
+        return Err(invalid_patch("ops must not be empty"));
+    }
+    for op in ops {
+        let name = op["op"]
+            .as_str()
+            .ok_or_else(|| invalid_patch("op must name a patch operation"))?
+            .to_owned();
+        let id = op["node_id"].as_str().unwrap_or("").to_owned();
+        match name.as_str() {
+            "add-node" => {
+                defaults(&mut op["node_spec"], true);
+                shape(&op["node_spec"], &mut HashSet::new()).map_err(invalid_patch)?;
+                if !matches("live_op", op) {
+                    return Err(invalid_patch("invalid add-node operation"));
+                }
+                let n = op["node_spec"].clone();
+                let nodes = out["nodes"]
+                    .as_array_mut()
+                    .ok_or_else(|| invalid_patch("the stored View has no node list"))?;
+                if let Some(after) = op["after"].as_str() {
+                    let (at, i) = locate(nodes, after).ok_or_else(|| {
+                        invalid_patch(format!("after node {after} is not in this View"))
+                    })?;
+                    at.insert(i + 1, n);
+                } else {
+                    nodes.push(n);
+                }
+            }
+            "remove-node" => {
+                if !matches("live_op", op) {
+                    return Err(invalid_patch("invalid remove-node operation"));
+                }
+                if let Some((at, i)) = locate(
+                    out["nodes"]
+                        .as_array_mut()
+                        .ok_or_else(|| invalid_patch("the stored View has no node list"))?,
+                    &id,
+                ) {
+                    at.remove(i);
+                }
+            }
+            "submission" | "shortcuts" | "agent-note" | "log" => {
+                if out["placement"] != "attachment" && name != "shortcuts" {
+                    return Err(invalid_patch("this operation needs an app"));
+                }
+                if !matches("live_op", op) {
+                    return Err(invalid_patch(format!("invalid {name} operation")));
+                }
+                match name.as_str() {
+                    "submission" => {
+                        put_items(&mut out["submissions"], &json!([op["submission"]]), false)
+                    }
+                    "shortcuts" => out["shortcuts"] = op["shortcuts"].clone(),
+                    "agent-note" => {
+                        if let Some(text) = nonblank(&op["text"]) {
+                            out["agent_note"] = json!(text);
+                        } else if let Some(view) = out.as_object_mut() {
+                            view.shift_remove("agent_note");
+                        }
+                    }
+                    _ => {
+                        let log = &mut out["log"];
+                        if !log.is_array() {
+                            *log = json!([]);
+                        }
+                        let Some(lines) = log.as_array_mut() else {
+                            continue;
+                        };
+                        let serial = lines
+                            .last()
+                            .and_then(|l| l["seq"].as_u64())
+                            .unwrap_or_default()
+                            .saturating_add(1);
+                        let mut entry = json!({"seq":serial,"at":now,"source":"app","level":op["level"],"message":op["message"]});
+                        if let Some(detail) = op.get("detail") {
+                            entry["detail"] = detail.clone();
+                        }
+                        lines.push(entry);
+                    }
+                }
+            }
+            _ => {
+                if !matches("live_op", op) {
+                    return Err(invalid_patch(format!("invalid {name} operation")));
+                }
+                let missing = || invalid_patch(format!("node {id} is not in this View"));
+                let (at, i) = locate(
+                    out["nodes"]
+                        .as_array_mut()
+                        .ok_or_else(|| invalid_patch("the stored View has no node list"))?,
+                    &id,
+                )
+                .ok_or_else(missing)?;
+                let node = at.get_mut(i).ok_or_else(missing)?;
+                if node["type"] == "canvas" {
+                    trim_canvas_ids(op);
+                }
+                apply_node(node, op, &name).map_err(invalid_patch)?;
+            }
+        }
+    }
+    let mut ids = HashSet::new();
+    for child in out["nodes"]
+        .as_array()
+        .ok_or_else(|| invalid_patch("the stored View has no node list"))?
+    {
+        shape(child, &mut ids).map_err(invalid_patch)?;
+    }
+    out["seq"] = json!(seq);
+    Ok(out)
+}

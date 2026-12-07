@@ -1,0 +1,203 @@
+use super::*;
+use crate::contract_data::{MAX_AUDIO_BYTES, MAX_FILE_BYTES, MAX_FILES, MAX_VIDEO_BYTES};
+use std::{cell::RefCell, collections::VecDeque};
+use vis_codec::storage::base64_encode;
+
+const TTL_MS: u64 = 10 * 60 * 1000;
+const COUNT: usize = 64;
+const BUDGET: usize = 320 * 1024 * 1024;
+
+struct Upload {
+    sid: String,
+    id: String,
+    filename: String,
+    media: String,
+    at: u64,
+    bytes: Vec<u8>,
+}
+
+#[derive(Default)]
+pub(crate) struct Uploads(RefCell<VecDeque<Upload>>);
+
+impl std::fmt::Debug for Uploads {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Uploads(..)")
+    }
+}
+
+impl Uploads {
+    fn store(&self, upload: Upload) {
+        let mut rows = self.0.borrow_mut();
+        rows.retain(|row| upload.at.saturating_sub(row.at) <= TTL_MS);
+        let mut bytes = rows.iter().map(|row| row.bytes.len()).sum::<usize>() + upload.bytes.len();
+        while rows.len() >= COUNT || bytes > BUDGET {
+            let Some(oldest) = rows.pop_front() else {
+                break;
+            };
+            bytes -= oldest.bytes.len();
+        }
+        rows.push_back(upload);
+    }
+
+    pub(crate) fn resolve(&self, sid: &str, now: u64, body: &mut Value) -> Result<(), ApiError> {
+        let Some(input) = body.get_mut("attachments").and_then(Value::as_array_mut) else {
+            return Ok(());
+        };
+        if input.len() > MAX_FILES as usize {
+            return Err(invalid("too many attachments"));
+        }
+        let rows = self.0.borrow();
+        let mut missing = vec![];
+        for entry in input.iter() {
+            if let Some(id) = entry.get("upload_id").and_then(Value::as_str)
+                && !rows
+                    .iter()
+                    .any(|r| r.id == id && r.sid == sid && now.saturating_sub(r.at) <= TTL_MS)
+            {
+                missing.push(id);
+            }
+        }
+        if !missing.is_empty() || input.iter().any(Value::is_null) {
+            return Err(ApiError::new(
+                400,
+                "invalid-upload",
+                "attachment upload is missing or expired",
+            )
+            .extra("upload_ids", json!(missing)));
+        }
+        for entry in input {
+            let Some(id) = entry.get("upload_id").and_then(Value::as_str) else {
+                continue;
+            };
+            let row = rows
+                .iter()
+                .find(|r| r.id == id && r.sid == sid && now.saturating_sub(r.at) <= TTL_MS)
+                .ok_or_else(|| {
+                    ApiError::new(
+                        400,
+                        "invalid-upload",
+                        "attachment upload is missing or expired",
+                    )
+                    .extra("upload_ids", json!([id]))
+                })?;
+            let reference = entry
+                .get("reference")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            let media = &row.media;
+            let kind = if media.starts_with("image/") {
+                "image"
+            } else if matches!(
+                media.as_str(),
+                "text/html" | "application/xhtml+xml" | "application/pdf"
+            ) {
+                "doc"
+            } else {
+                "file"
+            };
+            *entry = json!({"filename":row.filename,"media_type":media,"kind":kind,"size":row.bytes.len(),"base64":base64_encode(&row.bytes)});
+            if let Some(reference) = reference {
+                entry["reference"] = reference.into();
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn stage<'a>(
+    g: &'a Gateway,
+    req: &'a Request,
+    p: Params<'a>,
+) -> ApiFuture<'a, Response> {
+    Box::pin(async move {
+        let sid = path_id(p, "sid");
+        answer(201, g.stage_session_upload(&sid, req).await?)
+    })
+}
+
+impl Gateway {
+    /// Stage bytes for one session. The caller must authorize the session first.
+    /// Only the query and body are used. This does not dispatch a new route.
+    pub async fn stage_session_upload(&self, sid: &str, req: &Request) -> Result<Value, ApiError> {
+        let session = sessions::lookup(self, sid)
+            .await?
+            .ok_or_else(|| not_found("session", sid))?;
+        let (Some(filename), Some(media)) =
+            (req.query_str("filename"), req.query_str("media_type"))
+        else {
+            return Err(invalid("filename and media_type are required"));
+        };
+        let limit = if media.starts_with("audio/") {
+            MAX_AUDIO_BYTES
+        } else if media.starts_with("video/") {
+            MAX_VIDEO_BYTES
+        } else {
+            MAX_FILE_BYTES
+        };
+        let too_large = || {
+            ApiError::new(
+                413,
+                "attachment-too-large",
+                "attachment exceeds the upload limit",
+            )
+            .closing()
+        };
+        if req
+            .headers
+            .get("content-length")
+            .and_then(|s| s.parse::<u64>().ok())
+            .is_some_and(|size| size > limit)
+        {
+            return Err(too_large());
+        }
+        let bytes = req.body_prefix(limit as usize + 1).await?;
+        if bytes.len() as u64 > limit {
+            return Err(too_large());
+        }
+        let size = bytes.len();
+        let id =
+            self.ports().random.uuid().ok_or_else(|| {
+                ApiError::new(500, "internal-error", "Cannot generate an upload ID.")
+            })?;
+        self.uploads.store(Upload {
+            sid: session.session.id,
+            id: id.clone(),
+            filename,
+            media,
+            at: self.ports().clock.monotonic_ms(),
+            bytes,
+        });
+        Ok(json!({"upload_id":id,"size":size}))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn upload_id_is_reusable_in_its_session_until_expiry() {
+        let uploads = Uploads::default();
+        uploads.store(Upload {
+            sid: "one".into(),
+            id: "known".into(),
+            filename: "clip.wav".into(),
+            media: "audio/wav".into(),
+            at: 5,
+            bytes: vec![1, 2, 3],
+        });
+        let request = json!({"attachments":[{"upload_id":"known","reference":"clip"}]});
+        for (sid, now) in [("two", 5), ("one", TTL_MS + 6)] {
+            let err = uploads.resolve(sid, now, &mut request.clone()).unwrap_err();
+            assert_eq!(err.envelope()["error"]["upload_ids"], json!(["known"]));
+        }
+        for now in [5, TTL_MS + 5] {
+            let mut input = request.clone();
+            uploads.resolve("one", now, &mut input).unwrap();
+            assert_eq!(
+                input["attachments"][0],
+                json!({"filename":"clip.wav","media_type":"audio/wav","kind":"file","reference":"clip","size":3,"base64":"AQID"})
+            );
+        }
+    }
+}

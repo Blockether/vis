@@ -1,0 +1,17 @@
+[package]
+name = "vis-schema"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.vis]
+wasm = true
+
+[dependencies]
+fancy-regex = "0.14"
+regex-automata = { version = "0.4", default-features = false, features = ["std", "meta", "unicode"] }
+serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order"] }
+
+[lints]
+workspace = true

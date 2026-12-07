@@ -1,0 +1,134 @@
+//! Shared native push credential and bounded response helpers.
+use super::web::url64;
+use ring::{digest, rand, signature};
+use serde_json::Value;
+use std::{
+    cell::RefCell,
+    fs,
+    future::poll_fn,
+    path::{Path, PathBuf},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+use vis_codec::storage::base64_decode;
+use vis_providers::ports::{HttpPort, HttpRequest, LocalFuture};
+
+pub(super) fn setting(side: &Value, key: &str) -> Option<String> {
+    side[key]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+pub(super) fn discover(dir: &Path, extension: &str) -> Option<PathBuf> {
+    fs::read_dir(dir)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some(extension) && p.is_file())
+        .min()
+}
+
+pub(super) fn pem(text: &str) -> Option<Vec<u8>> {
+    let body = text
+        .trim()
+        .strip_prefix("-----BEGIN PRIVATE KEY-----")?
+        .strip_suffix("-----END PRIVATE KEY-----")?;
+    base64_decode(&body.split_ascii_whitespace().collect::<String>())
+}
+
+pub(super) const ES256: &signature::EcdsaSigningAlgorithm =
+    &signature::ECDSA_P256_SHA256_FIXED_SIGNING;
+
+pub(super) enum JwtKey<'a> {
+    Es256(&'a signature::EcdsaKeyPair),
+    Rs256(&'a signature::RsaKeyPair),
+}
+
+pub(super) fn jwt(
+    rng: &rand::SystemRandom,
+    header: &str,
+    claims: Value,
+    key: JwtKey<'_>,
+) -> Option<String> {
+    let mut input = format!(
+        "{}.{}",
+        url64(header.as_bytes()),
+        url64(claims.to_string().as_bytes())
+    );
+    let data = input.as_bytes();
+    let encoded = match key {
+        JwtKey::Es256(key) => url64(key.sign(rng, data).ok()?.as_ref()),
+        JwtKey::Rs256(key) => {
+            let mut sig = vec![0; key.public().modulus_len()];
+            key.sign(&signature::RSA_PKCS1_SHA256, rng, data, &mut sig)
+                .ok()?;
+            url64(&sig)
+        }
+    };
+    input.push('.');
+    input.push_str(&encoded);
+    Some(input)
+}
+
+pub(super) fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+#[derive(Default)]
+pub(super) struct Token(RefCell<Option<(digest::Digest, Instant, String)>>);
+
+impl Token {
+    pub(super) fn get(&self, stamp: digest::Digest) -> Option<String> {
+        let cache = self.0.borrow();
+        let (key, expiry, token) = cache.as_ref()?;
+        (key.as_ref() == stamp.as_ref() && Instant::now() < *expiry).then(|| token.clone())
+    }
+
+    pub(super) fn put(&self, stamp: digest::Digest, lifetime: u64, token: &str) {
+        self.0.replace(Some((
+            stamp,
+            Instant::now() + Duration::from_secs(lifetime),
+            token.into(),
+        )));
+    }
+}
+
+pub(super) fn stamp(values: &[&str]) -> digest::Digest {
+    let mut hash = digest::Context::new(&digest::SHA256);
+    for value in values {
+        hash.update(&value.len().to_le_bytes());
+        hash.update(value.as_bytes());
+    }
+    hash.finish()
+}
+
+pub(super) fn request(
+    http: &dyn HttpPort,
+    req: HttpRequest,
+) -> LocalFuture<'_, Option<(u16, Value)>> {
+    Box::pin(async move {
+        tokio::time::timeout(Duration::from_secs(15), async {
+            let mut response = http.send(req).await.ok()?;
+            let mut bytes = Vec::new();
+            while let Some(Ok(chunk)) = poll_fn(|cx| response.chunks.as_mut().poll_chunk(cx)).await
+            {
+                if bytes.len() + chunk.len() > 16_384 {
+                    response.abort.abort();
+                    break;
+                }
+                bytes.extend(chunk);
+            }
+            Some((
+                response.status,
+                serde_json::from_slice(&bytes).unwrap_or_default(),
+            ))
+        })
+        .await
+        .ok()
+        .flatten()
+    })
+}

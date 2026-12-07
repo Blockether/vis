@@ -1,0 +1,27 @@
+[package]
+name = "vis-core"
+description = "Vis gateway logic behind port traits. No sockets, files, threads or clocks."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+vis-config = { path = "../vis-config" }
+vis-codec = { path = "../vis-codec" }
+vis-contract = { path = "../vis-contract" }
+vis-events = { path = "../vis-events" }
+serde_json = "1"
+serde = { version = "1", features = ["derive"] }
+miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
+futures-core = { version = "0.3", default-features = false }
+
+[dev-dependencies]
+vis-testkit = { path = "../../test/vis-testkit" }
+jsonschema = { version = "0.46", default-features = false }
+
+[package.metadata.vis]
+wasm = true
+
+[lints]
+workspace = true

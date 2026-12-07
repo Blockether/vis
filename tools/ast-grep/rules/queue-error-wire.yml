@@ -1,0 +1,14 @@
+id: queue-error-wire
+language: rust
+severity: error
+message: Use QueueError::api_error. The engine owns the wire error of each queue refusal.
+note: The native gateway and the browser host had two copies, and their key order was different.
+rule:
+  kind: match_arm
+  all:
+    - has: { field: pattern, regex: '^(vis_engine::)?(queue::)?QueueError::' }
+    - has: { field: value, pattern: 'ApiError::new($$$ARGS)', stopBy: end }
+files:
+  - crates/**/*.rs
+ignores:
+  - crates/core/vis-engine/src/queue.rs

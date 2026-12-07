@@ -1,0 +1,403 @@
+//! Exclusive live voice leases. The inference worker never owns an HTTP socket.
+
+mod media;
+mod socket;
+pub(crate) use media::speech_text;
+
+use hyper::{Request, body::Incoming, upgrade::OnUpgrade};
+use hyper_util::rt::TokioIo;
+use ring::{
+    digest::{SHA256, digest},
+    hmac,
+};
+use serde_json::{Value, json};
+use std::{
+    cell::{Cell, OnceCell, RefCell},
+    collections::BTreeMap,
+    rc::Rc,
+    time::Duration,
+};
+use tokio::{sync::watch, task::JoinSet, time::Instant};
+use vis_codec::{id::is_uuid, storage::base64_encode};
+use vis_core::{
+    ApiError, Gateway,
+    ports::{LiveReadiness, Random},
+    services::{ApiFuture, LiveStart, VoiceMedia, VoiceTicket},
+    voice_session::{TicketAdmission, close_state, initial_state},
+};
+
+use super::NativeRandom;
+use crate::{store::NativeStore, turns::NativeTurns};
+
+const LEASE: Duration = Duration::from_secs(15);
+const RETENTION: Duration = Duration::from_secs(300);
+const MAX_SESSIONS: usize = 16;
+const PATH_PREFIX: &str = "/v1/sessions/";
+const PATH_MARKER: &str = "/voice/live/";
+
+struct Lease {
+    sid: String,
+    id: String,
+    // Use HMAC as the constant-time ticket verifier; never store the raw ticket.
+    ticket_key: hmac::Key,
+    ticket_tag: hmac::Tag,
+    ticket_until: Instant,
+    admission: TicketAdmission,
+    active: Cell<bool>,
+    deadline: Cell<Instant>,
+    closed: watch::Sender<Option<(&'static str, Instant)>>,
+    state: RefCell<Value>,
+    receipts: RefCell<BTreeMap<u32, Value>>,
+    capabilities: Value,
+    limits: Value,
+    voice: Option<String>,
+}
+
+impl Lease {
+    fn live(&self) -> bool {
+        self.closed.borrow().is_none() && Instant::now() < self.deadline.get()
+    }
+
+    fn touch(&self) {
+        self.deadline.set(Instant::now() + LEASE);
+    }
+
+    fn state(&self) -> Value {
+        self.state.borrow().clone()
+    }
+
+    fn close(&self, reason: &'static str) {
+        if self.closed.send_if_modified(|closed| {
+            if closed.is_some() {
+                return false;
+            }
+            *closed = Some((reason, Instant::now()));
+            true
+        }) {
+            close_state(&mut self.state.borrow_mut());
+        }
+    }
+
+    fn snapshot(&self) -> Value {
+        let receipts: Vec<_> = self.receipts.borrow().values().cloned().collect();
+        json!({"state": self.state(), "receipts": receipts})
+    }
+}
+
+#[derive(Clone)]
+struct Host {
+    port: Rc<vis_inference_native::NativeInference>,
+    turns: NativeTurns,
+}
+
+#[derive(Default)]
+pub(crate) struct Registry {
+    sessions: RefCell<BTreeMap<String, Rc<Lease>>>,
+    media: RefCell<JoinSet<()>>,
+    host: RefCell<Option<Host>>,
+    store: OnceCell<Rc<NativeStore>>,
+}
+
+impl Registry {
+    pub(super) fn bind_store(&self, store: Rc<NativeStore>) {
+        assert!(self.store.set(store).is_ok(), "bind the voice store once");
+    }
+
+    pub(super) fn bind(&self, port: Rc<vis_inference_native::NativeInference>, turns: NativeTurns) {
+        self.host.replace(Some(Host { port, turns }));
+    }
+
+    fn prune(&self) {
+        while self.media.borrow_mut().try_join_next().is_some() {}
+        let now = Instant::now();
+        self.sessions.borrow_mut().retain(|_, lease| {
+            if !lease.live() {
+                lease.close("lease_expired");
+            }
+            lease.active.get()
+                || lease
+                    .closed
+                    .borrow()
+                    .is_none_or(|(_, at)| now.saturating_duration_since(at) < RETENTION)
+        });
+    }
+
+    fn get(&self, sid: &str, id: &str) -> Option<Rc<Lease>> {
+        self.prune();
+        self.sessions
+            .borrow()
+            .get(id)
+            .filter(|row| row.sid == sid)
+            .cloned()
+    }
+
+    pub(super) async fn stop(&self) {
+        for lease in self.sessions.borrow().values() {
+            lease.close("gateway_stopped");
+        }
+        let mut tasks = self.media.take();
+        let _ = tokio::time::timeout(Duration::from_secs(2), async {
+            while tasks.join_next().await.is_some() {}
+        })
+        .await;
+        tasks.shutdown().await;
+    }
+
+    pub(super) fn attach(&self, request: Upgrade, gateway: Rc<Gateway>) {
+        let Some(lease) = self.get(&request.sid, &request.id) else {
+            return;
+        };
+        let Some(Host { port, turns }) = self.host.borrow().clone() else {
+            return;
+        };
+        let Some(store) = self.store.get().cloned() else {
+            return;
+        };
+        if !lease.admission.is_claimed() || lease.active.replace(true) {
+            return;
+        }
+        self.media.borrow_mut().spawn_local(async move {
+            let guard = Attachment(lease.clone());
+            if let Ok(Ok(socket)) = tokio::time::timeout(LEASE, request.transport).await {
+                media::run(TokioIo::new(socket), lease, port, gateway, turns, store).await;
+            }
+            drop(guard);
+        });
+    }
+}
+
+struct Attachment(Rc<Lease>);
+
+impl Drop for Attachment {
+    fn drop(&mut self) {
+        self.0.close("connection_closed");
+        self.0.active.set(false);
+    }
+}
+
+fn refusal(status: u16, code: &'static str) -> ApiError {
+    ApiError::new(status, code, "Live voice is not available for this request")
+}
+
+impl VoiceMedia for Registry {
+    fn start(&self, request: LiveStart) -> ApiFuture<'_, Value> {
+        Box::pin(async move {
+            self.prune();
+            let mut rows = self.sessions.borrow_mut();
+            if rows.values().any(|row| row.live() || row.active.get()) {
+                return Err(refusal(409, "voice_busy"));
+            }
+            if rows.len() >= MAX_SESSIONS {
+                return Err(refusal(429, "voice_session_limit"));
+            }
+            let failed = || refusal(500, "voice_start_failed");
+            let id = NativeRandom.uuid().ok_or_else(failed)?;
+            let mut raw = [0; 32];
+            let mut secret = [0; 32];
+            if !NativeRandom.fill(&mut raw) || !NativeRandom.fill(&mut secret) {
+                return Err(failed());
+            }
+            let ticket = base64_encode(&raw)
+                .trim_end_matches('=')
+                .replace('+', "-")
+                .replace('/', "_");
+            let ticket_key = hmac::Key::new(hmac::HMAC_SHA256, &secret);
+            let ticket_tag = hmac::sign(&ticket_key, digest(&SHA256, ticket.as_bytes()).as_ref());
+            let now = Instant::now();
+            let lease = Lease {
+                sid: request.session,
+                id: id.clone(),
+                ticket_key,
+                ticket_tag,
+                ticket_until: now + LEASE,
+                admission: TicketAdmission::new(request.origin),
+                active: Cell::new(false),
+                deadline: Cell::new(now + LEASE),
+                closed: watch::channel(None).0,
+                state: RefCell::new(initial_state(&id, request.body["muted"] == true)),
+                receipts: RefCell::default(),
+                capabilities: request.readiness.capabilities(),
+                limits: LiveReadiness::limits(),
+                voice: request.body["pocket_voice_id"].as_str().map(str::to_owned),
+            };
+            let created = json!({"voice_session_id": id, "client_id": request.body["client_id"],
+                "media_path": format!("{PATH_PREFIX}{}{PATH_MARKER}{id}/media", lease.sid),
+                "ticket": ticket, "state": lease.state(), "limits": lease.limits,
+                "capabilities": lease.capabilities});
+            rows.insert(id, Rc::new(lease));
+            Ok(created)
+        })
+    }
+
+    fn snapshot(&self, session: String, voice: String) -> ApiFuture<'_, Option<Value>> {
+        Box::pin(async move {
+            if let Some(row) = self.get(&session, &voice) {
+                return Ok(Some(row.snapshot()));
+            }
+            let Some(store) = self.store.get().filter(|_| is_uuid(&voice)) else {
+                return Ok(None);
+            };
+            let receipts = store.voice_admissions(session, voice.clone()).await?;
+            Ok((!receipts.is_empty()).then(|| json!({
+                "state": {"voice_session_id": voice, "capture_generation": 0, "output_epoch": 0,
+                          "capture": "off", "utterance": "admitted", "agent": "idle", "output": "idle"},
+                "receipts": receipts
+            })))
+        })
+    }
+
+    fn close(&self, session: String, voice: String) -> ApiFuture<'_, bool> {
+        Box::pin(async move {
+            let Some(row) = self.get(&session, &voice) else {
+                return Ok(false);
+            };
+            row.close("user_ended");
+            Ok(true)
+        })
+    }
+
+    fn claim(&self, ticket: VoiceTicket) -> ApiFuture<'_, bool> {
+        Box::pin(async move {
+            let Some(row) = self.get(&ticket.session, &ticket.voice) else {
+                return Ok(false);
+            };
+            Ok(row.admission.claim(
+                row.live(),
+                Instant::now() < row.ticket_until,
+                ticket.origin.as_deref(),
+                &ticket.ticket,
+                |ticket| {
+                    hmac::verify(
+                        &row.ticket_key,
+                        digest(&SHA256, ticket.as_bytes()).as_ref(),
+                        row.ticket_tag.as_ref(),
+                    )
+                    .is_ok()
+                },
+            ))
+        })
+    }
+}
+
+pub(super) struct Upgrade {
+    sid: String,
+    id: String,
+    pub(super) accept: String,
+    transport: OnUpgrade,
+}
+
+impl Upgrade {
+    pub(super) fn prepare(raw: &mut Request<Incoming>) -> Result<Option<Self>, ApiError> {
+        let path = raw.uri().path();
+        let Some((sid, id)) = path
+            .strip_prefix(PATH_PREFIX)
+            .and_then(|path| path.strip_suffix("/media"))
+            .and_then(|path| path.split_once(PATH_MARKER))
+            .filter(|(sid, id)| !sid.contains('/') && !id.contains('/'))
+        else {
+            return Ok(None);
+        };
+        let headers = raw.headers();
+        let header = |name| {
+            headers
+                .get(name)
+                .and_then(|h| h.to_str().ok())
+                .unwrap_or_default()
+        };
+        if raw.method() != hyper::Method::GET
+            || !header("upgrade").eq_ignore_ascii_case("websocket")
+            || !header("connection")
+                .split(',')
+                .any(|p| p.trim().eq_ignore_ascii_case("upgrade"))
+            || !header("sec-websocket-protocol")
+                .split(',')
+                .any(|p| p.trim() == "vis-voice.v1")
+        {
+            return Ok(None);
+        }
+        // Reject ambiguous security-sensitive headers before the core can claim a ticket.
+        if ["origin", "upgrade", "connection", "sec-websocket-protocol"]
+            .into_iter()
+            .any(|name| {
+                headers.get_all(name).iter().count() > 1
+                    || headers.get(name).is_some_and(|h| h.to_str().is_err())
+            })
+        {
+            return Err(refusal(400, "invalid_media"));
+        }
+        let accept = socket::accept(raw).ok_or_else(|| refusal(400, "invalid_media"))?;
+        let (sid, id) = (sid.to_owned(), id.to_owned());
+        Ok(Some(Self {
+            sid,
+            id,
+            accept,
+            transport: hyper::upgrade::on(raw),
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vis_core::ports::LiveReadiness;
+
+    #[tokio::test]
+    async fn tickets_are_one_use_origin_bound_and_expire() {
+        let registry = Registry::default();
+        let start = || LiveStart {
+            session: "session".into(),
+            body: json!({"muted": false, "client_id": "client"}),
+            origin: Some("https://example.test".into()),
+            readiness: LiveReadiness {
+                asr: true,
+                tts: true,
+            },
+        };
+        let row = registry.start(start()).await.unwrap();
+        assert_eq!(row["capabilities"]["enabled"], true);
+        assert_eq!(row["capabilities"]["available"], true);
+        assert_eq!(row["capabilities"]["engines"]["asr"]["sample_rate"], 24_000);
+        assert_eq!(row["capabilities"]["limits"], row["limits"]);
+        let voice = row["voice_session_id"].as_str().unwrap().to_owned();
+        let raw = row["ticket"].as_str().unwrap();
+        assert_eq!(registry.start(start()).await.unwrap_err().status, 409);
+        let ticket = |session: &str, origin: Option<&str>, raw: &str| VoiceTicket {
+            session: session.into(),
+            voice: voice.clone(),
+            ticket: raw.into(),
+            origin: origin.map(str::to_owned),
+        };
+        let origin = Some("https://example.test");
+        assert!(!registry.claim(ticket("other", origin, raw)).await.unwrap());
+        assert!(!registry.claim(ticket("session", None, raw)).await.unwrap());
+        assert!(
+            !registry
+                .claim(ticket("session", origin, "wrong"))
+                .await
+                .unwrap()
+        );
+        assert!(
+            registry
+                .claim(ticket("session", origin, raw))
+                .await
+                .unwrap()
+        );
+        assert!(
+            !registry
+                .claim(ticket("session", origin, raw))
+                .await
+                .unwrap()
+        );
+        let lease = registry.get("session", &voice).unwrap();
+        lease.deadline.set(Instant::now());
+        let snapshot = registry
+            .snapshot("session".into(), voice)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(snapshot["state"]["capture"], "off");
+        assert_eq!(snapshot["state"]["capture_generation"], 1);
+        assert!(!snapshot.to_string().contains(raw));
+        assert!(registry.start(start()).await.is_ok());
+    }
+}

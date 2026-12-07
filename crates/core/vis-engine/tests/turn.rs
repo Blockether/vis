@@ -1,0 +1,1442 @@
+use serde_json::{Value, json};
+use std::{
+    cell::{Cell, RefCell},
+    collections::VecDeque,
+    future::{Future, pending},
+    pin::{Pin, pin},
+    task::{Context, Poll, Waker},
+};
+use vis_engine::{
+    driver::{
+        CallRequest, Cancel, Clock, Events, Invocation, Ordinary, Policy, Ports, Provider,
+        ProviderFrame, ProviderStream, Record, Run, RunError, RunResult, Store, Tools, TurnPlan,
+        run_turn,
+    },
+    queue::{Admission, Event, Previews, RoutePick, SessionQueue, Status, validate_submission},
+    reducer::AnswerGate,
+    transcript::{ToolResult, text_message, trace_wire},
+};
+use vis_providers::{
+    canonical::{
+        CanonicalRequest, Content, FinalResponse, FinishReason, Part, Role, Route, StreamEvent,
+        StreamFailure, ToolCall, ToolDefinition, Usage,
+    },
+    ports::LocalFuture,
+};
+use vis_testkit::assert_schema;
+
+fn assert_event(event: &Event, seq: usize) {
+    // The pinned SSE recording includes this diagnostic outside the typed events.
+    if event.kind == "chunk.response-parse" {
+        let detail: Value =
+            serde_json::from_str(event.payload["detail"].as_str().unwrap()).unwrap();
+        assert_eq!(detail["status"], "done");
+        assert!(detail["iteration"].as_u64().unwrap() > 0);
+        assert!(detail["duration_ms"].is_u64());
+        assert!(detail["code_length"].is_u64());
+        assert!(detail["forms"].is_u64());
+        assert_eq!(detail["code_observation"]["form_count"], 0);
+        assert!(event.payload["turn_id"].is_string());
+        return;
+    }
+    let mut envelope = event.payload.clone();
+    envelope["schema"] = json!(1);
+    envelope["ts"] = json!(42);
+    envelope["seq"] = json!(seq);
+    envelope["session_id"] = json!("s");
+    envelope["type"] = json!(event.kind);
+    assert_schema("gateway", "session_event", &envelope);
+    let def = match event.kind {
+        "turn.completed" | "turn.failed" | "turn.cancelled" => "turn_terminal_payload".into(),
+        kind => format!("{}_payload", kind.replace('.', "_")),
+    };
+    assert_schema("gateway", &def, &event.payload);
+}
+
+#[derive(Debug)]
+enum Script {
+    Frames(Vec<ProviderFrame>),
+    Wait,
+}
+
+#[derive(Debug)]
+struct Stream {
+    frames: VecDeque<ProviderFrame>,
+    wait: bool,
+}
+impl ProviderStream for Stream {
+    fn poll_frame(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Option<ProviderFrame>> {
+        if self.wait {
+            Poll::Pending
+        } else {
+            Poll::Ready(self.frames.pop_front())
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+struct Scripted {
+    replies: RefCell<VecDeque<Script>>,
+    requests: RefCell<Vec<CallRequest>>,
+    invocations: RefCell<Vec<Invocation>>,
+    results: RefCell<VecDeque<ToolResult>>,
+    records: RefCell<Vec<Record>>,
+    events: RefCell<Vec<Event>>,
+    sleeps: RefCell<Vec<u64>>,
+    order: RefCell<Vec<&'static str>>,
+    now: Cell<u64>,
+    wait_tool: bool,
+    cancelled_projection: Option<Value>,
+    wait_clock: bool,
+    display: Option<String>,
+}
+
+impl Scripted {
+    fn new(replies: Vec<Script>) -> Self {
+        Self {
+            replies: RefCell::new(replies.into()),
+            ..Self::default()
+        }
+    }
+    fn ports<'a, P>(&'a self, policy: &'a P) -> Ports<'a, P> {
+        Ports {
+            provider: self,
+            tools: self,
+            events: self,
+            clock: self,
+            policy,
+            store: self,
+        }
+    }
+}
+
+impl Provider for Scripted {
+    fn request(
+        &self,
+        request: CallRequest,
+    ) -> LocalFuture<'_, Result<Pin<Box<dyn ProviderStream>>, StreamFailure>> {
+        self.order.borrow_mut().push("provider");
+        self.requests.borrow_mut().push(request);
+        let reply = self
+            .replies
+            .borrow_mut()
+            .pop_front()
+            .expect("scripted reply");
+        Box::pin(async move {
+            let (frames, wait) = match reply {
+                Script::Frames(frames) => (frames.into(), false),
+                Script::Wait => (VecDeque::new(), true),
+            };
+            Ok(Box::pin(Stream { frames, wait }) as Pin<Box<dyn ProviderStream>>)
+        })
+    }
+}
+
+impl Tools for Scripted {
+    fn cancelled_activity(&self, run: &Run, iteration: u64, index: usize) -> Option<Value> {
+        let calls = self.invocations.borrow();
+        let call = calls.last().unwrap();
+        assert_eq!(
+            (run, iteration, index),
+            (&call.run, call.iteration, call.index)
+        );
+        self.cancelled_projection.clone()
+    }
+
+    fn display_source(&self, _: &Invocation) -> LocalFuture<'_, Option<String>> {
+        Box::pin(async { self.display.clone() })
+    }
+
+    fn run(&self, call: Invocation) -> LocalFuture<'_, ToolResult> {
+        self.order.borrow_mut().push("tool");
+        self.invocations.borrow_mut().push(call);
+        Box::pin(async {
+            if self.wait_tool {
+                return pending().await;
+            }
+            self.now.set(self.now.get() + 4);
+            self.results
+                .borrow_mut()
+                .pop_front()
+                .expect("scripted result")
+        })
+    }
+}
+
+impl Events for Scripted {
+    fn emit<'a>(&'a self, _: &'a Run, event: Event) -> LocalFuture<'a, Result<(), RunError>> {
+        Box::pin(async move {
+            self.order.borrow_mut().push(event.kind);
+            let mut events = self.events.borrow_mut();
+            assert_event(&event, events.len() + 1);
+            events.push(event);
+            Ok(())
+        })
+    }
+}
+
+impl Store for Scripted {
+    fn write<'a>(&'a self, _: &'a Run, record: Record) -> LocalFuture<'a, Result<(), RunError>> {
+        Box::pin(async move {
+            let at = match &record {
+                Record::Start(turn) => {
+                    assert_schema("gateway", "turn", &json!(turn));
+                    "store.start"
+                }
+                Record::Step(step) => {
+                    assert_schema("gateway", "turn_trace", &trace_wire(&[(**step).clone()]));
+                    "store.step"
+                }
+                Record::End { outcome, .. } => {
+                    assert_schema("content", "content", &json!(outcome.content));
+                    "store.end"
+                }
+                Record::Park { .. } => "store.park",
+            };
+            self.order.borrow_mut().push(at);
+            self.records.borrow_mut().push(record);
+            Ok(())
+        })
+    }
+}
+
+impl Clock for Scripted {
+    fn wall_ms(&self) -> u64 {
+        self.now.get()
+    }
+    fn sleep(&self, ms: u64) -> LocalFuture<'_, ()> {
+        self.sleeps.borrow_mut().push(ms);
+        Box::pin(async move {
+            if self.wait_clock {
+                pending().await
+            } else {
+                self.now.set(self.now.get() + ms);
+            }
+        })
+    }
+}
+
+fn plan() -> TurnPlan {
+    let mut queue = SessionQueue::new("s".into());
+    let mut turn = queue
+        .submit(Admission {
+            turn_id: "t".into(),
+            now: 42,
+            pick: RoutePick::default(),
+            input: validate_submission(json!({"request":"Hello"}), None).unwrap(),
+            previews: Previews::default(),
+        })
+        .unwrap()
+        .turn;
+    turn.position = Some(1);
+    TurnPlan {
+        turn,
+        run_id: "run1".into(),
+        base: CanonicalRequest {
+            model: "model".into(),
+            messages: vec![text_message(Role::User, "Hello")],
+            tools: vec![ToolDefinition {
+                name: "do".into(),
+                description: None,
+                schema: json!({"type":"object"}),
+            }],
+            ..CanonicalRequest::default()
+        }
+        .into(),
+        selected_route: Some(route("p")),
+        source_key: "src".into(),
+        display_language: Some("example".into()),
+        attachment_descriptors: Vec::new(),
+        max_iterations: None,
+        resumed: false,
+        was_queued: false,
+        steps: Vec::new(),
+        cache_ttl: None,
+        standing_context: None,
+        workspace_root: None,
+        leader_id: None,
+        no_output_text: None,
+    }
+}
+fn route(provider: &str) -> Route {
+    Route {
+        provider: provider.into(),
+        model: "model".into(),
+    }
+}
+fn run_ready<T>(future: impl Future<Output = T>) -> T {
+    let mut future = pin!(future);
+    match future
+        .as_mut()
+        .poll(&mut Context::from_waker(Waker::noop()))
+    {
+        Poll::Ready(value) => value,
+        Poll::Pending => panic!("expected a settled script"),
+    }
+}
+
+fn parts(text: &str) -> Vec<Part> {
+    vec![Content::Text { text: text.into() }.into()]
+}
+fn reply(text: &str) -> Script {
+    Script::Frames(vec![finish(parts(text), FinishReason::Stop)])
+}
+fn finish(parts: Vec<Part>, finish: FinishReason) -> ProviderFrame {
+    ProviderFrame::Reply(Box::new(FinalResponse {
+        parts,
+        finish: Some(finish),
+        route: Some(route("p")),
+        usage: Some(Usage {
+            input: 100,
+            output: 5,
+            ..Usage::default()
+        }),
+        ..FinalResponse::default()
+    }))
+}
+fn delta(text: &str) -> ProviderFrame {
+    ProviderFrame::Event(StreamEvent::TextDelta {
+        index: 0,
+        text: text.into(),
+    })
+}
+fn call(id: &str, name: &str, input: Value) -> Part {
+    Content::ToolCall(ToolCall {
+        id: id.into(),
+        name: name.into(),
+        input,
+    })
+    .into()
+}
+fn drop_stream(text: &str) -> Script {
+    Script::Frames(vec![delta(text)])
+}
+fn terminal(result: RunResult) -> vis_engine::reducer::Outcome {
+    let RunResult::Terminal(outcome) = result else {
+        panic!("expected terminal")
+    };
+    outcome
+}
+
+#[derive(Debug)]
+struct Snapshot;
+impl Policy for Snapshot {
+    fn utilization(&self) -> Option<Value> {
+        Some(
+            json!({"auto_compress_above":200000,"model_input_limit":200000,"latest_measured_input_tokens":100}),
+        )
+    }
+}
+
+#[test]
+fn streamed_turn_persists_before_terminal_and_uses_utf16() {
+    let host = Scripted::new(vec![Script::Frames(vec![
+        delta(" "),
+        delta("a😀"),
+        delta("b"),
+        finish(parts(" a😀b"), FinishReason::Stop),
+    ])]);
+    let result =
+        terminal(run_ready(run_turn(host.ports(&Snapshot), plan(), &Cancel::default())).unwrap());
+    assert_eq!(result.content[0]["markdown"], "a😀b");
+    let events = host.events.borrow();
+    assert_eq!(
+        events.iter().map(|e| e.kind).collect::<Vec<_>>(),
+        [
+            "turn.started",
+            "turn.progress",
+            "content.block.started",
+            "content.block.delta",
+            "content.block.delta",
+            "content.block.delta",
+            "turn.progress",
+            "chunk.response-parse",
+            "iteration.completed",
+            "content.block.completed",
+            "turn.completed",
+            "context.updated"
+        ]
+    );
+    assert_eq!(events[3].payload["text"], " a😀");
+    assert_eq!(events[4].payload["offset"], 4);
+    assert_eq!(events[5].payload["offset"], 5);
+    assert_eq!(events[5].payload["text"], "");
+    assert_eq!(events[10].payload["status"], "completed");
+    let order = host.order.borrow();
+    assert!(
+        order.iter().position(|v| *v == "store.end")
+            < order.iter().position(|v| *v == "turn.completed")
+    );
+}
+
+// A stream replay after output.
+#[test]
+fn retries_partial_output_only_and_never_admits_partial_tool_input() {
+    let partial_tool = Script::Frames(vec![ProviderFrame::Event(StreamEvent::ToolCallDelta {
+        index: 0,
+        arguments: "{\"x\":".into(),
+    })]);
+    let host = Scripted::new(vec![
+        drop_stream("discard"),
+        partial_tool,
+        drop_stream("discard again"),
+        reply("done"),
+    ]);
+    let result =
+        terminal(run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap());
+    let reqs = host.requests.borrow();
+    assert_eq!(reqs.len(), 4);
+    assert!(
+        reqs.iter()
+            .all(|r| r.request == reqs[0].request && r.iteration == 1)
+    );
+    assert_eq!(&*host.sleeps.borrow(), &[2000, 4000, 8000]);
+    assert!(host.invocations.borrow().is_empty());
+    assert_eq!(result.content[0]["markdown"], "done");
+    assert_eq!(result.iteration_count, 1);
+}
+
+#[test]
+fn reasoning_only_and_content_filter_do_not_retry() {
+    for (frames, _label) in [
+        (
+            vec![ProviderFrame::Event(StreamEvent::ThinkingDelta {
+                index: 0,
+                text: "thinking".into(),
+            })],
+            "reasoning",
+        ),
+        (
+            vec![
+                delta("visible"),
+                ProviderFrame::Failure(StreamFailure {
+                    code: Some("content_filter".into()),
+                    message: "content filter".into(),
+                    status: None,
+                    reached_output: true,
+                }),
+            ],
+            "filter",
+        ),
+    ] {
+        let host = Scripted::new(vec![Script::Frames(frames)]);
+        let result = terminal(
+            run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap(),
+        );
+        assert_eq!(result.status, Status::Failed);
+        assert_eq!(host.requests.borrow().len(), 1);
+        assert!(host.sleeps.borrow().is_empty());
+        assert!(
+            result.content[0]["code"]
+                .as_str()
+                .unwrap()
+                .starts_with("provider_")
+        );
+    }
+}
+
+#[test]
+fn stop_during_retry_drops_visible_text_and_late_tool_result_is_not_published() {
+    let stop = Cancel::default();
+    let host = Scripted {
+        wait_clock: true,
+        ..Scripted::new(vec![drop_stream("discard this")])
+    };
+    let mut turn = pin!(run_turn(host.ports(&Ordinary), plan(), &stop));
+    let mut cx = Context::from_waker(Waker::noop());
+    assert_eq!(turn.as_mut().poll(&mut cx), Poll::Pending);
+    stop.stop();
+    let Poll::Ready(Ok(result)) = turn.as_mut().poll(&mut cx) else {
+        panic!("stop wakes wait")
+    };
+    let outcome = terminal(result);
+    assert_eq!(outcome.status, Status::Cancelled);
+    assert!(outcome.content.is_empty());
+    assert_eq!(host.requests.borrow().len(), 1);
+
+    let stop = Cancel::default();
+    let host = Scripted {
+        wait_tool: true,
+        ..Scripted::new(vec![Script::Frames(vec![finish(
+            vec![call("a", "do", json!({"src":"once"}))],
+            FinishReason::ToolCalls,
+        )])])
+    };
+    let mut turn = pin!(run_turn(host.ports(&Ordinary), plan(), &stop));
+    assert_eq!(turn.as_mut().poll(&mut cx), Poll::Pending);
+    stop.stop();
+    let Poll::Ready(Ok(result)) = turn.as_mut().poll(&mut cx) else {
+        panic!("stop wakes tool")
+    };
+    assert_eq!(terminal(result).status, Status::Cancelled);
+    assert_eq!(host.invocations.borrow().len(), 1);
+    assert!(
+        !host
+            .events
+            .borrow()
+            .iter()
+            .any(|e| e.kind == "block.output")
+    );
+}
+
+#[test]
+fn plain_prose_has_separate_live_and_saved_ids() {
+    struct Ids(Cell<u32>);
+    impl Policy for Ids {
+        fn answer_block_id(&self) -> Option<String> {
+            let id = self.0.get() + 1;
+            self.0.set(id);
+            Some(format!("answer-{id}"))
+        }
+    }
+    let host = Scripted::new(vec![reply("The reply.")]);
+    let result = terminal(
+        run_ready(run_turn(
+            host.ports(&Ids(Cell::new(0))),
+            plan(),
+            &Cancel::default(),
+        ))
+        .unwrap(),
+    );
+    assert_eq!(result.content[0]["id"], "answer-2");
+    let events = host.events.borrow();
+    let end = events.iter().find(|e| e.kind == "turn.completed").unwrap();
+    assert_eq!(end.payload["content"], json!(result.content));
+    let records = host.records.borrow();
+    let saved = records
+        .iter()
+        .find_map(|record| match record {
+            Record::End { outcome, .. } => Some(&outcome.content[0]),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(saved["id"], "answer-1");
+    assert_eq!(saved["markdown"], result.content[0]["markdown"]);
+}
+
+#[test]
+fn saved_progress_prose_is_separate_from_the_final_answer() {
+    let mut commentary = parts("I will check.");
+    commentary.push(call("first", "py3", json!({"code":"print(1)"})));
+    let host = Scripted::new(vec![
+        Script::Frames(vec![finish(commentary, FinishReason::ToolCalls)]),
+        reply("The reply."),
+    ]);
+    run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap();
+    let records = host.records.borrow();
+    let prose = records.iter().filter_map(|record| match record {
+        Record::Step(step) => Some(step.assistant_prose.as_deref()),
+        _ => None,
+    });
+    assert_eq!(prose.collect::<Vec<_>>(), [Some("I will check."), None]);
+}
+
+#[test]
+fn stop_while_provider_waits_does_not_run_tools() {
+    let cancel = Cancel::default();
+    let host = Scripted::new(vec![Script::Wait]);
+    let mut turn = pin!(run_turn(host.ports(&Ordinary), plan(), &cancel));
+    let mut cx = Context::from_waker(Waker::noop());
+    assert_eq!(turn.as_mut().poll(&mut cx), Poll::Pending);
+    cancel.stop();
+    let Poll::Ready(Ok(result)) = turn.as_mut().poll(&mut cx) else {
+        panic!("stop wakes stream")
+    };
+    let outcome = terminal(result);
+    assert_eq!(outcome.status, Status::Cancelled);
+    assert_eq!(outcome.iteration_count, 0);
+    assert!(host.invocations.borrow().is_empty());
+}
+
+#[test]
+fn cancelled_form_reports_activity_before_the_turn_terminal() {
+    let receipt: Value = serde_json::from_str(include_str!(
+        "../../../../contract/fixtures/activity-cancelled.json"
+    ))
+    .unwrap();
+    let activity = receipt[1]["projection"].clone();
+    let host = Scripted {
+        wait_tool: true,
+        cancelled_projection: Some(activity.clone()),
+        ..Scripted::new(vec![Script::Frames(vec![finish(
+            vec![call("a", "do", json!({"src":"waiting"}))],
+            FinishReason::ToolCalls,
+        )])])
+    };
+    let cancel = Cancel::default();
+    let mut turn = pin!(run_turn(host.ports(&Ordinary), plan(), &cancel));
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(turn.as_mut().poll(&mut cx).is_pending());
+    cancel.stop();
+    let Poll::Ready(Ok(result)) = turn.as_mut().poll(&mut cx) else {
+        panic!("stop wakes the form")
+    };
+    assert_eq!(terminal(result).status, Status::Cancelled);
+    let events = host.events.borrow();
+    let at = events
+        .iter()
+        .position(|event| event.kind == "block.activity")
+        .unwrap();
+    let end = events
+        .iter()
+        .position(|event| event.kind == "turn.cancelled")
+        .unwrap();
+    assert_eq!(events[at].payload["activity"], activity);
+    assert!(at < end);
+}
+
+#[test]
+fn drain_interrupts_provider_wait_without_landing_a_terminal() {
+    let cancel = Cancel::default();
+    let host = Scripted::new(vec![Script::Wait]);
+    let mut turn = pin!(run_turn(host.ports(&Ordinary), plan(), &cancel));
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(turn.as_mut().poll(&mut cx).is_pending());
+    cancel.force_park();
+    assert_eq!(
+        turn.as_mut().poll(&mut cx),
+        Poll::Ready(Ok(RunResult::Parked {
+            iterations: 0,
+            clean: false
+        }))
+    );
+    assert!(
+        host.events
+            .borrow()
+            .iter()
+            .all(|e| !matches!(e.kind, "turn.completed" | "turn.failed" | "turn.cancelled"))
+    );
+}
+
+// Retain tool pairs when switching route, drop only foreign thinking.
+#[test]
+fn complete_calls_run_in_order_even_with_duplicates_and_end_finish() {
+    let mut mixed = parts("Doing two tasks.");
+    mixed.push(
+        Content::Thinking {
+            text: "private".into(),
+            signature: Some("sig".into()),
+            redacted: false,
+        }
+        .into(),
+    );
+    mixed.push(call(
+        "a",
+        "do",
+        json!({":src":"first","items":[{":from":"ok","leaked":"</antmlparameter>"}]}),
+    ));
+    mixed.push(call("a", "do", json!({"src":"second"})));
+    let host = Scripted::new(vec![
+        Script::Frames(vec![finish(mixed, FinishReason::Stop)]),
+        reply("done"),
+    ]);
+    host.results.borrow_mut().extend([
+        ToolResult {
+            stdout: Some("first output".into()),
+            ..ToolResult::default()
+        },
+        ToolResult {
+            stdout: Some("second output".into()),
+            ..ToolResult::default()
+        },
+    ]);
+    let mut plan = plan();
+    plan.selected_route = Some(route("different"));
+    let result =
+        terminal(run_ready(run_turn(host.ports(&Ordinary), plan, &Cancel::default())).unwrap());
+    assert_eq!(result.iteration_count, 2);
+    let calls = host.invocations.borrow();
+    assert_eq!(
+        calls.iter().map(|c| c.source.as_str()).collect::<Vec<_>>(),
+        ["first", "second"]
+    );
+    assert_eq!(calls[0].call.input["items"], json!([{"from":"ok"}]));
+    let requests = host.requests.borrow();
+    let messages = &requests[1].request.messages;
+    assert!(
+        !messages
+            .iter()
+            .flat_map(|m| &m.parts)
+            .any(|p| matches!(p.content, Content::Thinking { .. }))
+    );
+    let results = &messages.last().unwrap().parts;
+    assert_eq!(results.len(), 2);
+    assert!(
+        matches!(&results[0].content,Content::ToolResult{id,text,is_error:false} if id=="a"&&text=="# t1/i1\nfirst output")
+    );
+    assert!(
+        matches!(&results[1].content,Content::ToolResult{id,text,is_error:false} if id=="a"&&text=="# t1/i1\nsecond output")
+    );
+}
+
+#[test]
+fn wrong_tool_never_runs_and_the_error_is_available_on_the_next_request() {
+    let host = Scripted::new(vec![
+        Script::Frames(vec![finish(
+            vec![call("a", "unavailable", json!({"src":"bad"}))],
+            FinishReason::ToolCalls,
+        )]),
+        reply("done"),
+    ]);
+    run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap();
+    assert!(host.invocations.borrow().is_empty());
+    assert!(
+        !host
+            .events
+            .borrow()
+            .iter()
+            .any(|e| e.kind == "block.started")
+    );
+    assert!(
+        host.events
+            .borrow()
+            .iter()
+            .any(|e| e.kind == "block.output" && e.payload["error"] == "Use the session tool do.")
+    );
+    let req = host.requests.borrow();
+    let last = req[1].request.messages.last().unwrap();
+    assert!(
+        matches!(&last.parts[0].content,Content::Text {text} if text.contains("Use the session tool do."))
+    );
+}
+
+#[derive(Debug, Default)]
+struct Gate(Cell<u64>);
+impl Policy for Gate {
+    async fn answer_gate(&self, _: &[Value]) -> AnswerGate {
+        let count = self.0.get();
+        self.0.set(count + 1);
+        if count == 0 {
+            AnswerGate::Continue {
+                input: vec![text_message(Role::User, "Correct the answer.")],
+                is_progress: false,
+            }
+        } else {
+            AnswerGate::Suspend
+        }
+    }
+}
+
+#[test]
+fn rejected_answer_has_corrective_input_and_suspension_is_a_completed_event() {
+    let host = Scripted::new(vec![reply("first"), reply("ask the person")]);
+    let result = terminal(
+        run_ready(run_turn(
+            host.ports(&Gate::default()),
+            plan(),
+            &Cancel::default(),
+        ))
+        .unwrap(),
+    );
+    assert_eq!(result.status, Status::Suspended);
+    assert!(host.invocations.borrow().is_empty());
+    assert_eq!(
+        host.requests.borrow()[1].request.messages.last(),
+        Some(&text_message(Role::User, "Correct the answer."))
+    );
+    let events = host.events.borrow();
+    assert_eq!(events.last().unwrap().kind, "turn.completed");
+    assert_eq!(events.last().unwrap().payload["status"], "suspended");
+}
+
+#[test]
+fn empty_reply_and_iteration_budget_have_distinct_terminals() {
+    let host = Scripted::new(vec![reply(""), reply("  "), reply("")]);
+    let result =
+        terminal(run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap());
+    assert_eq!(result.status, Status::Completed);
+    assert_eq!(result.iteration_count, 3);
+    assert_eq!(
+        result.content[0]["markdown"],
+        "The model returned empty replies repeatedly, so the turn was stopped."
+    );
+    let mut capped = plan();
+    capped.max_iterations = Some(1);
+    let host = Scripted::new(vec![reply("")]);
+    let result =
+        terminal(run_ready(run_turn(host.ports(&Ordinary), capped, &Cancel::default())).unwrap());
+    assert_eq!((result.status, result.iteration_count), (Status::Failed, 1));
+}
+
+fn failure(kind: vis_providers::error::FailureKind) -> vis_engine::provider_failure::Failure {
+    use vis_providers::error::{Evidence, classify};
+    let stream = StreamFailure {
+        code: None,
+        message: "A provider failure".into(),
+        status: None,
+        reached_output: false,
+    };
+    let classification = classify(
+        &Evidence {
+            kind: Some(kind),
+            ..Evidence::from(&stream)
+        },
+        42,
+    );
+    vis_engine::provider_failure::Failure {
+        stream,
+        classification,
+        recovery: Default::default(),
+    }
+}
+
+#[test]
+fn a_compact_next_iteration_is_the_only_output_budget_recovery() {
+    use vis_providers::error::FailureKind::OutputBudgetExhausted;
+    let mut error = failure(OutputBudgetExhausted);
+    error.recovery.next_output_budget = Some(7000);
+    error.recovery.sent_output_budget = Some(6500);
+    error.recovery.output_resends = 1;
+    error.recovery.usage = Some(Usage {
+        output: 6500,
+        reasoning: 6450,
+        ..Usage::default()
+    });
+    let host = Scripted::new(vec![
+        Script::Frames(vec![ProviderFrame::Classified(Box::new(error.clone()))]),
+        Script::Frames(vec![ProviderFrame::Classified(Box::new(error))]),
+    ]);
+    let result =
+        terminal(run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap());
+    assert_eq!((result.status, result.iteration_count), (Status::Failed, 2));
+    assert_eq!(result.content[0]["code"], "output_budget_exhausted");
+    assert!(
+        result.content[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("budget was 6500")
+    );
+    let requests = host.requests.borrow();
+    assert_eq!(requests[1].request.max_tokens, Some(7000));
+    assert!(
+        matches!(&requests[1].request.messages.last().unwrap().parts[0].content,Content::Text{text} if text.contains("Original request: Hello"))
+    );
+    assert!(host.invocations.borrow().is_empty());
+    assert_eq!(
+        host.events
+            .borrow()
+            .iter()
+            .filter(|e| e.kind == "iteration.error")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn routing_wait_uses_the_port_clock_and_keeps_the_iteration() {
+    let mut error = failure(vis_providers::error::FailureKind::Connect);
+    error.classification.retry_after_ms = Some(600);
+    let host = Scripted::new(vec![
+        Script::Frames(vec![ProviderFrame::Retry {
+            failure: Box::new(error),
+            policy: vis_engine::driver::Retry {
+                delay_ms: 50,
+                max_retries: 1,
+            },
+        }]),
+        reply("done"),
+    ]);
+    let result =
+        terminal(run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap());
+    assert_eq!(result.iteration_count, 1);
+    assert_eq!(&*host.sleeps.borrow(), &[600]);
+    assert_eq!(host.requests.borrow()[1].attempt, 1);
+}
+
+struct Overflow;
+impl Policy for Overflow {
+    fn overflow_size(&self, _: &CallRequest) -> Option<(u64, usize)> {
+        Some((100, 4))
+    }
+    fn overflow_projection(
+        &self,
+        _: &CallRequest,
+        n: usize,
+    ) -> Option<(u64, Vec<vis_providers::canonical::Message>)> {
+        Some((
+            100 - (n as u64) * 20,
+            vec![text_message(Role::User, format!("Folded {n}"))],
+        ))
+    }
+}
+
+#[test]
+fn context_overflow_uses_smallest_fitting_fold_without_charging_an_iteration() {
+    let error = failure(vis_providers::error::FailureKind::ContextOverflow);
+    let host = Scripted::new(vec![
+        Script::Frames(vec![ProviderFrame::Classified(Box::new(error))]),
+        reply("done"),
+    ]);
+    let result =
+        terminal(run_ready(run_turn(host.ports(&Overflow), plan(), &Cancel::default())).unwrap());
+    assert_eq!(result.iteration_count, 1);
+    assert_eq!(
+        host.requests.borrow()[1].request.messages,
+        [text_message(Role::User, "Folded 3")]
+    );
+    assert!(host.sleeps.borrow().is_empty());
+}
+
+#[test]
+fn replay_guard_compares_the_original_requests_after_tool_steps() {
+    struct Frozen;
+    impl Policy for Frozen {
+        fn project(&self, request: &mut CallRequest) {
+            request.request_mut().messages.truncate(1);
+            if request.iteration.is_multiple_of(2) {
+                request.request_mut().messages[0].parts[0].cache =
+                    Some(vis_providers::canonical::CacheTtl::FiveMinutes);
+            }
+        }
+        fn overflow_size(&self, request: &CallRequest) -> Option<(u64, usize)> {
+            Overflow.overflow_size(request)
+        }
+        fn overflow_projection(
+            &self,
+            request: &CallRequest,
+            n: usize,
+        ) -> Option<(u64, Vec<vis_providers::canonical::Message>)> {
+            Overflow.overflow_projection(request, n)
+        }
+    }
+    let tool = || {
+        Script::Frames(vec![finish(
+            vec![call("a", "do", json!({"src":"ready"}))],
+            FinishReason::ToolCalls,
+        )])
+    };
+    let error = failure(vis_providers::error::FailureKind::ContextOverflow);
+    let host = Scripted::new(vec![
+        Script::Frames(vec![ProviderFrame::Classified(Box::new(error))]),
+        tool(),
+        tool(),
+    ]);
+    host.results
+        .borrow_mut()
+        .extend([ToolResult::default(), ToolResult::default()]);
+    let result =
+        terminal(run_ready(run_turn(host.ports(&Frozen), plan(), &Cancel::default())).unwrap());
+    assert_eq!(result.status, Status::Failed);
+    assert_eq!(host.invocations.borrow().len(), 2);
+    assert_eq!(host.requests.borrow().len(), 3);
+}
+
+#[test]
+fn preflight_count_guides_the_overflow_fold() {
+    let mut error = failure(vis_providers::error::FailureKind::ContextOverflow);
+    error.recovery.reported_input = Some(155);
+    error.recovery.reported_limit = Some(150);
+    let host = Scripted::new(vec![
+        Script::Frames(vec![ProviderFrame::Classified(Box::new(error))]),
+        reply("done"),
+    ]);
+    let result =
+        terminal(run_ready(run_turn(host.ports(&Overflow), plan(), &Cancel::default())).unwrap());
+    assert_eq!(result.iteration_count, 1);
+    assert_eq!(
+        host.requests.borrow()[1].request.messages,
+        [text_message(Role::User, "Folded 1")]
+    );
+    assert!(host.sleeps.borrow().is_empty());
+}
+
+#[test]
+fn blank_source_is_rejected_and_valid_sibling_keeps_its_activity() {
+    let first = Script::Frames(vec![finish(
+        vec![
+            call("a", "do", json!({"src":"   "})),
+            call("b", "do", json!({"src":"valid"})),
+        ],
+        FinishReason::ToolCalls,
+    )]);
+    let host = Scripted::new(vec![first, reply("done")]);
+    let activity = json!({"state":"succeeded","counts":{"running":0,"succeeded":0,"failed":0,"cancelled":0},"rows":[]});
+    host.results.borrow_mut().push_back(ToolResult {
+        activity: Some(activity.clone()),
+        ..ToolResult::default()
+    });
+    run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap();
+    assert_eq!(
+        host.invocations
+            .borrow()
+            .iter()
+            .map(|v| v.source.as_str())
+            .collect::<Vec<_>>(),
+        ["valid"]
+    );
+    let events = host.events.borrow();
+    assert!(
+        events.iter().any(
+            |e| e.kind == "block.output" && e.payload["error"] == "do requires non-blank code."
+        )
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| e.kind == "block.activity" && e.payload["activity"] == activity)
+    );
+    assert!(host.records.borrow().iter().any(|record|matches!(record,Record::Step(step) if step.forms.get(1).is_some_and(|form|form.result.activity==Some(activity.clone())))));
+}
+
+#[test]
+fn large_tool_stdout_is_stored_whole_and_replayed_as_an_excerpt() {
+    let host = Scripted::new(vec![
+        Script::Frames(vec![finish(
+            vec![call("block", "do", json!({"src":"set"}))],
+            FinishReason::ToolCalls,
+        )]),
+        reply("done"),
+    ]);
+    let raw = format!("head {} tail\n", "0123456789abcdef".repeat(65_536));
+    host.results.borrow_mut().push_back(ToolResult {
+        stdout: Some(raw.clone()),
+        ..ToolResult::default()
+    });
+    run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap();
+    let records = host.records.borrow();
+    let step = records
+        .iter()
+        .find_map(|r| match r {
+            Record::Step(step) if !step.forms.is_empty() => Some(step.as_ref()),
+            _ => None,
+        })
+        .expect("saved form");
+    assert_eq!(
+        step.stored_forms()[0]["stdout"].as_str(),
+        Some(raw.as_str())
+    );
+    assert_eq!(
+        trace_wire(std::slice::from_ref(step))["iterations"][0]["blocks"][0]["stdout"].as_str(),
+        Some(raw.as_str())
+    );
+
+    let requests = host.requests.borrow();
+    let model = requests[1]
+        .request
+        .messages
+        .iter()
+        .flat_map(|m| &m.parts)
+        .find_map(|p| {
+            if let Content::ToolResult { text, .. } = &p.content {
+                Some(text.as_str())
+            } else {
+                None
+            }
+        })
+        .expect("model tool result");
+    assert!(model.contains("stdout clipped: kept"));
+    assert!(model.contains("8192 estimated-token ceiling"));
+    assert!(model.contains("head ") && model.ends_with(" tail"));
+    assert!(model.len() <= 8192 + "# t1/i1\n".len());
+    let events = host.events.borrow();
+    let output = &events
+        .iter()
+        .find(|e| e.kind == "block.output")
+        .unwrap()
+        .payload;
+    assert!(
+        output["stdout"]
+            .as_str()
+            .unwrap()
+            .contains("stdout clipped: kept")
+    );
+}
+
+#[test]
+fn runtime_label_reaches_running_events_and_the_saved_form() {
+    let fixture = vis_testkit::load_fixture("runtime-block");
+    let expected = &fixture["iterations"][0]["forms"][0];
+    let raw = format!("{} \r\n", expected["stdout"].as_str().unwrap().trim_end());
+    let first = || {
+        Script::Frames(vec![finish(
+            vec![call("block", "do", json!({"src":"set"}))],
+            FinishReason::ToolCalls,
+        )])
+    };
+    for language in [expected["display_language"].as_str(), None] {
+        let host = Scripted::new(vec![first(), reply("done")]);
+        host.results.borrow_mut().push_back(ToolResult {
+            stdout: Some(raw.clone()),
+            display_code: Some("set\n".to_owned()),
+            is_repaired: true,
+            ..ToolResult::default()
+        });
+        let mut plan = plan();
+        plan.display_language = language.map(str::to_owned);
+        run_ready(run_turn(host.ports(&Ordinary), plan, &Cancel::default())).unwrap();
+        let check_language = |payload: &Value| {
+            assert_eq!(
+                payload.get("display_language").and_then(Value::as_str),
+                language
+            );
+            assert_eq!(
+                payload.get("display_language").is_some(),
+                language.is_some()
+            );
+        };
+        let events = host.events.borrow();
+        for kind in ["block.started", "block.output"] {
+            let payload = &events.iter().find(|e| e.kind == kind).unwrap().payload;
+            assert_eq!(payload["block_kind"], expected["block_kind"]);
+            assert_eq!(payload["scope"], "t1/i1/f1");
+            assert_eq!(
+                payload.get("tool_call_id").is_some(),
+                kind == "block.output"
+            );
+            assert_eq!(
+                payload["render_segments"],
+                json!([{"kind":"code","source":"set"}])
+            );
+            check_language(payload);
+            if kind == "block.output" {
+                assert_eq!(payload["llm_model"], "model");
+                assert_eq!(payload["stdout"], raw.trim_end());
+                assert_eq!(payload["display_code"], "set\n");
+                assert_eq!(payload["is_repaired"], true);
+                assert_eq!(payload["is_timeout"], false);
+            }
+        }
+        let progress = &events
+            .iter()
+            .find(|e| e.kind == "turn.progress" && e.payload["progress"] == "running-block")
+            .unwrap()
+            .payload;
+        check_language(progress);
+        let records = host.records.borrow();
+        let form = records
+            .iter()
+            .find_map(|r| match r {
+                Record::Step(step) => step.stored_forms().into_iter().next(),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(form["src"], expected["src"]);
+        assert_eq!(form["stdout"], raw);
+        assert_eq!(form["block_kind"], expected["block_kind"]);
+        assert_eq!(form["scope"], "t1/i1");
+        assert_eq!(form["tag"], "observation");
+        assert_eq!(form["tool_call_id"], "block");
+        assert_eq!(form["llm_model"], "model");
+        assert!(form.get("render_segments").is_none());
+        check_language(&form);
+        assert_eq!(form["display_code"], "set\n");
+        assert!(form.get("is_repaired").is_none());
+        assert!(form.get("is_timeout").is_none());
+        assert_schema("gateway", "transcript_form", &form);
+    }
+}
+
+#[test]
+fn a_running_worker_formats_the_display_copy_before_the_block_starts() {
+    let first = || {
+        Script::Frames(vec![finish(
+            vec![call("block", "do", json!({"src":"x=1"}))],
+            FinishReason::ToolCalls,
+        )])
+    };
+    for (display, expected) in [
+        (Some("x = 1"), Some("x = 1")),
+        (Some("x=1"), None),
+        (Some("  "), None),
+        (None, None),
+    ] {
+        let mut host = Scripted::new(vec![first(), reply("done")]);
+        host.display = display.map(str::to_owned);
+        host.results.borrow_mut().push_back(ToolResult {
+            stdout: Some("1\n".into()),
+            ..ToolResult::default()
+        });
+        run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap();
+        let events = host.events.borrow();
+        for kind in ["block.started", "block.output"] {
+            let payload = &events.iter().find(|e| e.kind == kind).unwrap().payload;
+            assert_eq!(
+                payload.get("display_code").and_then(Value::as_str),
+                expected,
+                "{kind}"
+            );
+        }
+        let started = &events.iter().find(|e| e.kind == "block.started").unwrap();
+        assert_schema("gateway", "block_started_payload", &started.payload);
+        let records = host.records.borrow();
+        let form = records
+            .iter()
+            .find_map(|r| match r {
+                Record::Step(step) => step.stored_forms().into_iter().next(),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(form.get("display_code").and_then(Value::as_str), expected);
+    }
+}
+
+#[test]
+fn folds_from_a_block_reach_the_saved_form() {
+    for (folds, expected) in [(2, Some(2)), (0, None)] {
+        let host = Scripted::new(vec![
+            Script::Frames(vec![finish(
+                vec![call("block", "do", json!({"src":"fold_session('t1')"}))],
+                FinishReason::ToolCalls,
+            )]),
+            reply("done"),
+        ]);
+        host.results.borrow_mut().push_back(ToolResult {
+            stdout: Some("folded\n".into()),
+            fold_count: folds,
+            ..ToolResult::default()
+        });
+        run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap();
+        let records = host.records.borrow();
+        let form = records
+            .iter()
+            .find_map(|r| match r {
+                Record::Step(step) => step.stored_forms().into_iter().next(),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(form.get("vis/fold-count").and_then(Value::as_u64), expected);
+    }
+}
+
+struct MediaFixture;
+impl Policy for MediaFixture {
+    async fn media(&self, _: &Run, _: Option<&Route>, files: &[Value]) -> vis_engine::media::Media {
+        use vis_engine::media::{Image, Media, Recording, Skipped};
+        assert_eq!(files.len(), 2);
+        Media {
+            images: vec![Image {
+                label: "map.png".into(),
+                media_type: "image/png".into(),
+                size_label: "2 KiB".into(),
+                url: "data:image/png;base64,AA==".into(),
+            }],
+            skipped: vec![Skipped {
+                label: "memo.wav".into(),
+                reason: "recording".into(),
+                recording: Some(Recording::Words("Save the whole recording.".into())),
+                description: None,
+            }],
+            directions: None,
+        }
+    }
+}
+
+#[test]
+fn initial_media_shows_only_image_parts_and_recording_words() {
+    let host = Scripted::new(vec![reply("done")]);
+    let mut plan = plan();
+    plan.attachment_descriptors = vec![
+        json!({"filename":"map.png"}),
+        json!({"filename":"memo.wav"}),
+    ];
+    plan.workspace_root = Some("/projects/shared".into());
+    run_ready(run_turn(
+        host.ports(&MediaFixture),
+        plan,
+        &Cancel::default(),
+    ))
+    .unwrap();
+    let requests = host.requests.borrow();
+    let req = &requests[0].request;
+    assert_eq!(
+        req.cache_key,
+        vis_engine::cache::workspace_key(Some("/projects/shared"), None)
+    );
+    let parts = &req.messages.last().unwrap().parts;
+    assert!(
+        matches!(&parts[0].content,Content::Text{text} if text.contains("transcript of the recording: \"Save the whole recording.\"") && text.contains("image 1: map.png"))
+    );
+    assert!(
+        matches!(&parts[1].content,Content::Image{url,..} if url.starts_with("data:image/png"))
+    );
+    assert_eq!(parts.len(), 2);
+}
+
+struct Child(Cell<u64>);
+impl Policy for Child {
+    async fn claim_iteration(&self) -> bool {
+        let n = self.0.get();
+        self.0.set(n + 1);
+        n == 0
+    }
+    fn child_stop_reason(&self) -> Option<String> {
+        Some("The leader stopped the child.".into())
+    }
+    async fn answer_gate(&self, _: &[Value]) -> AnswerGate {
+        AnswerGate::Continue {
+            input: vec![],
+            is_progress: true,
+        }
+    }
+}
+
+#[test]
+fn child_claim_refusal_keeps_the_last_report_without_another_request() {
+    let host = Scripted::new(vec![reply("Found the cause.")]);
+    let result = terminal(
+        run_ready(run_turn(
+            host.ports(&Child(Cell::new(0))),
+            plan(),
+            &Cancel::default(),
+        ))
+        .unwrap(),
+    );
+    assert_eq!(result.status, Status::Failed);
+    assert_eq!(
+        result.content[0]["markdown"],
+        "The leader stopped the child.\n\nLast report:\nFound the cause."
+    );
+    assert_eq!(host.requests.borrow().len(), 1);
+}
+
+struct Budget;
+impl Policy for Budget {
+    fn operating_budget(&self, _: &CallRequest) -> Option<u64> {
+        Some(100)
+    }
+    fn budget_size(&self, _: &CallRequest) -> Option<(u64, usize)> {
+        Some((100, 4))
+    }
+    fn budget_projection(
+        &self,
+        request: &CallRequest,
+        n: usize,
+    ) -> Option<(u64, Vec<vis_providers::canonical::Message>)> {
+        Overflow.overflow_projection(request, n)
+    }
+}
+
+#[test]
+fn operating_budget_triggers_a_fitting_projection_at_equality_before_send() {
+    let host = Scripted::new(vec![reply("done")]);
+    run_ready(run_turn(host.ports(&Budget), plan(), &Cancel::default())).unwrap();
+    let requests = host.requests.borrow();
+    assert_eq!(
+        requests[0].request.messages,
+        [text_message(Role::User, "Folded 1")]
+    );
+    assert_eq!(requests[0].attempt, 0);
+}
+
+#[derive(Debug)]
+struct GoalFixture {
+    started: vis_engine::goal::Goal,
+    current: RefCell<vis_engine::goal::Goal>,
+    declare: Option<&'static str>,
+}
+impl GoalFixture {
+    fn new(budget: Option<u64>, declare: Option<&'static str>) -> Self {
+        let goal = vis_engine::goal::Goal::replace(None, "g".into(), "Finish the task", budget, 1)
+            .unwrap();
+        Self {
+            started: goal.clone(),
+            current: RefCell::new(goal),
+            declare,
+        }
+    }
+}
+impl Policy for GoalFixture {
+    async fn goal_halt(&self) -> Option<vis_engine::driver::Halt> {
+        let next = self.current.borrow().check_budget(&self.started, 5);
+        if let Some(next) = next {
+            self.current.replace(next);
+        }
+        vis_engine::goal::halt(&self.started, Some(&self.current.borrow())).map(|halt| {
+            vis_engine::driver::Halt {
+                status: halt.status,
+                content: vec![json!({"id":"t:goal","type":"prose","markdown":halt.answer})],
+                error: None,
+            }
+        })
+    }
+    async fn accepted_reply(&self, _: &CallRequest, reply: &FinalResponse) {
+        let next = self
+            .current
+            .borrow()
+            .account_reply(&self.started, reply.usage.as_ref(), 3);
+        if let Some(next) = next {
+            self.current.replace(next);
+        }
+    }
+    fn active_goal(&self) -> bool {
+        self.current.borrow().status == vis_engine::goal::Status::Active
+    }
+    async fn input(&self, _: &Run, index: u64) -> Vec<vis_providers::canonical::Message> {
+        if index == 2
+            && let Some(status) = self.declare
+        {
+            let next = self.current.borrow().update_goal(status, 4).unwrap();
+            self.current.replace(next);
+        }
+        Vec::new()
+    }
+    async fn finished_goal(&self, _: &Run, status: Status) {
+        let next = self
+            .current
+            .borrow()
+            .pause_on_failure(&self.started, status, 6);
+        if let Some(next) = next {
+            self.current.replace(next);
+        }
+    }
+}
+
+#[test]
+fn goal_progress_adds_continuation_and_completion_and_blocking_get_a_final_reply() {
+    for (name, status) in [
+        ("complete", vis_engine::goal::Status::Complete),
+        ("blocked", vis_engine::goal::Status::Blocked),
+    ] {
+        let goals = GoalFixture::new(None, Some(name));
+        let host = Scripted::new(vec![reply("One progress report"), reply("Final evidence")]);
+        let result =
+            terminal(run_ready(run_turn(host.ports(&goals), plan(), &Cancel::default())).unwrap());
+        assert_eq!(result.content[0]["markdown"], "Final evidence");
+        assert_eq!(goals.current.borrow().status, status);
+        assert_eq!(goals.current.borrow().iterations_used, 1);
+        assert_eq!(
+            host.requests.borrow()[1].request.messages.last(),
+            Some(&text_message(Role::User, vis_engine::goal::CONTINUATION))
+        );
+    }
+}
+
+#[test]
+fn goal_budget_wins_over_the_empty_limit_and_unlimited_empty_goal_pauses() {
+    for budget in [Some(3), None] {
+        let goals = GoalFixture::new(budget, None);
+        let host = Scripted::new(vec![reply(""), reply(""), reply("")]);
+        let result =
+            terminal(run_ready(run_turn(host.ports(&goals), plan(), &Cancel::default())).unwrap());
+        assert_eq!(result.iteration_count, 3);
+        if budget.is_some() {
+            assert_eq!(result.status, Status::Completed);
+            assert_eq!(
+                goals.current.borrow().status,
+                vis_engine::goal::Status::BudgetLimited
+            );
+        } else {
+            assert_eq!(result.status, Status::Failed);
+            assert_eq!(
+                goals.current.borrow().status,
+                vis_engine::goal::Status::Paused
+            );
+        }
+    }
+}
+
+#[test]
+fn overflow_after_reasoning_does_not_replace_the_request() {
+    let error = failure(vis_providers::error::FailureKind::ContextOverflow);
+    let host = Scripted::new(vec![Script::Frames(vec![
+        ProviderFrame::Event(StreamEvent::ThinkingDelta {
+            index: 0,
+            text: "reasoning".into(),
+        }),
+        ProviderFrame::Classified(Box::new(error)),
+    ])]);
+    let result =
+        terminal(run_ready(run_turn(host.ports(&Overflow), plan(), &Cancel::default())).unwrap());
+    assert_eq!(result.content[0]["code"], "provider_context_overflow");
+    assert_eq!(host.requests.borrow().len(), 1);
+}

@@ -1,0 +1,613 @@
+//! Anthropic Messages and the exact input count request.
+use super::*;
+
+pub const COUNT_TIMEOUT_MS: u64 = 10_000;
+const TTL_BETA: &str = "extended-cache-ttl-2025-04-11";
+const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
+
+/// Only these Anthropic models accept the server-side fallback option.
+pub fn supports_server_fallback(provider: &str, model: &str) -> bool {
+    matches!(provider, "anthropic" | "anthropic-coding-plan")
+        && [
+            "claude-fable-5",
+            "claude-mythos-5",
+            "claude-opus-5",
+            "claude-sonnet-5-5",
+        ]
+        .iter()
+        .any(|prefix| {
+            model
+                .get(..prefix.len())
+                .is_some_and(|s| s.eq_ignore_ascii_case(prefix))
+        })
+}
+
+fn text_block(text: &str) -> Value {
+    json!({"type":"text","text":text})
+}
+
+/// Encode the blocks with the same fields in Messages requests and stored cache rows.
+#[inline(never)]
+#[must_use]
+pub fn plain_block(content: &Content) -> Option<Value> {
+    Some(match content {
+        Content::Text { text } => text_block(text),
+        Content::ToolCall(call) => {
+            json!({"type":"tool_use","id":call.id,"name":call.name,"input":call.input})
+        }
+        Content::ToolResult { id, text, is_error } => {
+            let mut value = json!({"type":"tool_result","tool_use_id":id,"content":text});
+            if *is_error {
+                value["is_error"] = Value::Bool(true);
+            }
+            value
+        }
+        _ => return None,
+    })
+}
+
+fn blocks(role: Role, parts: &[Part]) -> Vec<Value> {
+    let mut leading = true;
+    parts
+        .iter()
+        .filter_map(|p| {
+            let mut wire = match &p.content {
+                Content::Thinking {
+                    text,
+                    signature,
+                    redacted,
+                } => {
+                    let sign = signature.as_deref().filter(|s| !s.trim().is_empty());
+                    match (leading, redacted, sign) {
+                        (true, true, Some(data)) => json!({"type":"redacted_thinking","data":data}),
+                        (true, false, Some(signature)) => {
+                            json!({"type":"thinking","thinking":text,"signature":signature})
+                        }
+                        _ => text_block(text),
+                    }
+                }
+                Content::Image { url, .. } => {
+                    leading = false;
+                    let source = if let Some((media, data)) = url
+                        .strip_prefix("data:")
+                        .and_then(|s| s.split_once(";base64,"))
+                    {
+                        json!({"type":"base64","media_type":media,"data":data})
+                    } else {
+                        json!({"type":"url","url":url})
+                    };
+                    json!({"type":"image","source":source})
+                }
+                Content::Document {
+                    name,
+                    media_type,
+                    data,
+                } if accepts_input(crate::presets::ApiStyle::Messages, role, &p.content) => {
+                    leading = false;
+                    json!({"type":"document","title":name,"source":{
+                        "type":"base64","media_type":media_type,"data":data
+                    }})
+                }
+                Content::Audio { .. } | Content::Document { .. } => return None,
+                content @ (Content::Text { .. }
+                | Content::ToolCall(..)
+                | Content::ToolResult { .. }) => {
+                    leading = false;
+                    plain_block(content)?
+                }
+            };
+            if wire["type"] == "text" && str_at(&wire, "text").trim().is_empty() {
+                return None;
+            }
+            if !matches!(p.content, Content::Thinking { .. })
+                && let Some(ttl) = p.cache
+            {
+                wire["cache_control"] = if ttl == CacheTtl::OneHour {
+                    json!({"type":"ephemeral","ttl":"1h"})
+                } else {
+                    json!({"type":"ephemeral"})
+                };
+            }
+            Some(wire)
+        })
+        .collect()
+}
+
+/// Encode accepted assistant parts for the thread history check.
+#[must_use]
+pub fn assistant_wire(parts: &[Part]) -> Option<Value> {
+    message_wire(Role::Assistant, parts)
+}
+
+fn message_wire(role: Role, parts: &[Part]) -> Option<Value> {
+    let wire = blocks(role, parts);
+    let content = match wire.as_slice() {
+        [] => return None,
+        [item]
+            if item["type"] == "text"
+                && item.get("cache_control").is_none()
+                && !parts
+                    .iter()
+                    .any(|p| matches!(p.content, Content::Thinking { .. })) =>
+        {
+            item["text"].clone()
+        }
+        _ => Value::Array(wire),
+    };
+    Some(json!({"role":role.as_str(),"content":content}))
+}
+
+fn shape(request: &CanonicalRequest, facts: &ProviderFacts) -> Value {
+    let mut messages = replay(request, facts, Style::Messages);
+    // A session owns its rolling markers. Direct calls mark the last system block by default.
+    if (facts.anthropic_auto_cache || request.cache_key.is_none())
+        && !messages
+            .iter()
+            .flat_map(|m| &m.parts)
+            .any(|p| p.cache.is_some())
+        && let Some(last) = messages
+            .iter_mut()
+            .rfind(|m| m.role == Role::System)
+            .and_then(|m| m.parts.last_mut())
+    {
+        last.cache = Some(CacheTtl::FiveMinutes);
+    }
+    let mut system = Vec::new();
+    let mut content = Vec::new();
+    if let Some(identity) = &facts.anthropic_identity {
+        let mut part = Part::from(Content::Text {
+            text: identity.clone(),
+        });
+        if !messages
+            .iter()
+            .flat_map(|m| &m.parts)
+            .any(|p| p.cache.is_some())
+        {
+            part.cache = Some(CacheTtl::FiveMinutes);
+        }
+        system.push(part);
+    }
+    for message in messages {
+        if matches!(message.role, Role::System | Role::Developer) {
+            system.extend(message.parts);
+            continue;
+        }
+        if let Some(wire) = message_wire(message.role, &message.parts) {
+            content.push(wire);
+        }
+    }
+    let mut body = json!({"model":request.model,"messages":content});
+    body["max_tokens"] = json!(request.max_tokens.unwrap_or(4096));
+    if stream_requested(request, facts) {
+        body["stream"] = json!(true);
+    }
+    if let Some(thinking) = &facts.anthropic_thinking {
+        body["thinking"] = match thinking {
+            AnthropicThinking::Adaptive => json!({"type":"adaptive"}),
+            AnthropicThinking::Budget(budget) => {
+                json!({"type":"enabled","budget_tokens":budget})
+            }
+            AnthropicThinking::Disabled => json!({"type":"disabled"}),
+        };
+    }
+    merge_extra(
+        &mut body,
+        facts,
+        &[
+            "system",
+            "tools",
+            "tool_choice",
+            "stream_options",
+            "prompt_cache_key",
+            "text",
+            "reasoning_effort",
+        ],
+    );
+    if matches!(
+        facts.provider.as_str(),
+        "zai" | "zai-coding-plan" | "zai-coding"
+    ) {
+        optional(
+            &mut body,
+            "reasoning_effort",
+            facts.extra_body.get("reasoning_effort").cloned(),
+        );
+    }
+    if matches!(
+        body["service_tier"].as_str(),
+        Some("priority" | "ultrafast")
+    ) {
+        obj(&mut body).remove("service_tier");
+    }
+    if body["thinking"]["type"] == "enabled"
+        && let Some(budget) = body["thinking"]["budget_tokens"]
+            .as_u64()
+            .filter(|n| *n > 0)
+    {
+        body["max_tokens"] = json!(
+            body["max_tokens"]
+                .as_u64()
+                .unwrap_or(4096)
+                .max(budget.saturating_add(1024))
+        );
+    }
+    if body["thinking"]["type"] == "adaptive"
+        && let Some(effort) = &request.reasoning_effort
+    {
+        if !body["output_config"].is_object() {
+            body["output_config"] = json!({});
+        }
+        body["output_config"]["effort"] = json!(effort);
+    }
+    tools(
+        request,
+        &mut body,
+        Style::Messages,
+        facts.strip_additional_properties,
+    );
+    if !system.is_empty() {
+        body["system"] = if system.iter().any(|p| p.cache.is_some()) {
+            json!(blocks(Role::System, &system))
+        } else {
+            json!(
+                system
+                    .iter()
+                    .filter_map(|p| match &p.content {
+                        Content::Text { text } => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            )
+        };
+    }
+    body
+}
+
+fn has_long_cache(v: &Value) -> bool {
+    match v {
+        Value::Array(values) => values.iter().any(has_long_cache),
+        Value::Object(fields) => {
+            v.pointer("/cache_control/ttl").is_some_and(|x| x == "1h")
+                || fields.values().any(has_long_cache)
+        }
+        _ => false,
+    }
+}
+
+fn build(request: &CanonicalRequest, facts: &ProviderFacts, count: bool) -> HttpRequest {
+    let mut body = shape(request, facts);
+    let extended = has_long_cache(&body);
+    let fallback = body.get("fallbacks").is_some();
+    let mut headers = Headers::from([("anthropic-version".into(), "2023-06-01".into())]);
+    let mut beta = String::new();
+    for (enabled, value) in [
+        (
+            facts.anthropic_identity.is_some(),
+            "claude-code-20250219,oauth-2025-04-20",
+        ),
+        (fallback, FALLBACK_BETA),
+        (extended, TTL_BETA),
+    ] {
+        if enabled {
+            if !beta.is_empty() {
+                beta.push(',');
+            }
+            beta.push_str(value);
+        }
+    }
+    if !beta.is_empty() {
+        headers.insert("anthropic-beta".into(), beta);
+    }
+    if count {
+        // Keep the prepared input. The count endpoint does not take generation options.
+        obj(&mut body).retain(|key, _| {
+            matches!(
+                key.as_str(),
+                "model"
+                    | "messages"
+                    | "system"
+                    | "tools"
+                    | "tool_choice"
+                    | "thinking"
+                    | "output_config"
+                    | "context_management"
+            )
+        });
+    }
+    inference_post(
+        request,
+        facts,
+        if count {
+            "/messages/count_tokens"
+        } else {
+            "/messages"
+        },
+        body,
+        !count && stream_requested(request, facts),
+        headers,
+    )
+}
+
+pub fn build_request(request: &CanonicalRequest, facts: &ProviderFacts) -> HttpRequest {
+    build(request, facts, false)
+}
+pub fn build_count_request(request: &CanonicalRequest, facts: &ProviderFacts) -> HttpRequest {
+    build(request, facts, true)
+}
+pub fn parse_count_response(status: u16, body: &[u8]) -> Option<u64> {
+    if status != 200 {
+        return None;
+    }
+    serde_json::from_slice::<Value>(body).ok()?["input_tokens"].as_u64()
+}
+
+#[derive(Debug, Default)]
+pub struct Stream {
+    output: Output,
+    reported_reasoning: bool,
+    empty_tool_input: BTreeMap<u64, String>,
+    stopped: HashSet<u64>,
+    fallback_index: Option<u64>,
+    requested: String,
+    stop_reason: Option<String>,
+    thinking_open: bool,
+}
+
+impl Stream {
+    pub fn new(request: &CanonicalRequest, facts: &ProviderFacts) -> Self {
+        Self {
+            output: Output::new(&request.model, facts),
+            requested: request.model.clone(),
+            ..Self::default()
+        }
+    }
+
+    fn usage(&mut self, data: &Value, events: &mut Vec<StreamEvent>) {
+        if !data.is_object() {
+            return;
+        }
+        if self.fallback_index.is_none()
+            && let Some(iteration) = data["iterations"]
+                .as_array()
+                .and_then(|rows| rows.iter().rfind(|row| row["type"] == "fallback_message"))
+        {
+            self.fallback("", iteration, None);
+        }
+        let n = |k: &str| data[k].as_u64().unwrap_or_default();
+        let reasoning = data["output_tokens_details"]["thinking_tokens"].as_u64();
+        self.reported_reasoning = reasoning.is_some();
+        let read = n("cache_read_input_tokens");
+        let write = n("cache_creation_input_tokens");
+        let ttl = |key: &str| {
+            data["cache_creation"]
+                .get(key)
+                .and_then(Value::as_u64)
+                .unwrap_or_default()
+        };
+        self.output.usage(
+            Usage {
+                input: n("input_tokens").saturating_add(read).saturating_add(write),
+                output: n("output_tokens"),
+                cache_read: read,
+                cache_write: write,
+                cache_write_5m: ttl("ephemeral_5m_input_tokens"),
+                cache_write_1h: ttl("ephemeral_1h_input_tokens"),
+                reasoning: reasoning.unwrap_or_default(),
+            },
+            events,
+        );
+    }
+
+    fn fallback(&mut self, from: &str, served: &Value, category: Option<&str>) {
+        self.output.served_model(served);
+        let Some(route) = &self.output.data.route else {
+            return;
+        };
+        let from = if from.is_empty() {
+            &self.requested
+        } else {
+            from
+        };
+        self.output.data.continuation.model_fallback = Some(ModelFallback {
+            from: from.into(),
+            to: route.model.clone(),
+            category: category.map(str::to_owned),
+        });
+    }
+
+    fn start(&mut self, n: u64, block: &Value, events: &mut Vec<StreamEvent>) {
+        match str_at(block, "type") {
+            "text" => self.output.text(n, str_at(block, "text"), false, events),
+            "thinking" => {
+                self.output.text(n, str_at(block, "thinking"), true, events);
+                self.output
+                    .signature(n, str_at(block, "signature"), false, false);
+            }
+            "redacted_thinking" => self.output.signature(n, str_at(block, "data"), true, false),
+            "fallback" => {
+                let from = self
+                    .fallback_index
+                    .and(self.output.data.continuation.model_fallback.as_ref())
+                    .map_or_else(
+                        || str_at(&block["from"], "model").into(),
+                        |f| f.from.clone(),
+                    );
+                self.fallback(&from, &block["to"], block["trigger"]["category"].as_str());
+                self.fallback_index = Some(n);
+                // The first model's text survives. Its thinking and tool calls do not.
+                self.output.slots.retain(|index, slot| {
+                    *index > n
+                        || slot
+                            .part
+                            .as_ref()
+                            .is_some_and(|part| matches!(part.content, Content::Text { .. }))
+                });
+                self.empty_tool_input.retain(|index, _| *index > n);
+            }
+            "tool_use" => {
+                self.output
+                    .tool(n, str_at(block, "id"), str_at(block, "name"), "", events);
+                if block["input"].is_object() {
+                    self.empty_tool_input.insert(n, block["input"].to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn stop_block(&mut self, n: u64, events: &mut Vec<StreamEvent>) {
+        self.stopped.insert(n);
+        let args = self.empty_tool_input.remove(&n);
+        self.output.complete_tool(n, args.as_deref(), events);
+    }
+
+    fn message(&mut self, data: &Value, events: &mut Vec<StreamEvent>) {
+        self.output.data.continuation.response_id = data["id"].as_str().map(str::to_owned);
+        self.output.served_model(data);
+        self.usage(&data["usage"], events);
+    }
+
+    fn stop_message(&mut self, events: &mut Vec<StreamEvent>) {
+        self.output
+            .finish(self.stop_reason.as_deref().unwrap_or("stop"), events);
+        self.output.terminal(TerminalKind::Finished, "message_stop");
+    }
+}
+
+impl StreamCodec for Stream {
+    fn feed(&mut self, event: Event) -> Vec<StreamEvent> {
+        let mut events = Vec::new();
+        if self.output.ended() {
+            return events;
+        }
+        let Event::Json { data, .. } = event else {
+            return events;
+        };
+        let kind = self.output.event(&data);
+        let n = data["index"].as_u64().unwrap_or(0);
+        let open = !self.stopped.contains(&n) && self.fallback_index.is_none_or(|i| n >= i);
+        match kind.as_str() {
+            "message_start" => {
+                self.message(&data["message"], &mut events);
+                events.push(StreamEvent::Progress);
+            }
+            "ping" if self.thinking_open => events.push(StreamEvent::Progress),
+            "content_block_start" if open => {
+                let block = &data["content_block"];
+                self.thinking_open = block["type"] == "thinking";
+                self.start(n, block, &mut events)
+            }
+            "content_block_delta" if open => {
+                let delta = &data["delta"];
+                match str_at(delta, "type") {
+                    "text_delta" => self
+                        .output
+                        .text(n, str_at(delta, "text"), false, &mut events),
+                    "thinking_delta" => {
+                        self.output
+                            .text(n, str_at(delta, "thinking"), true, &mut events)
+                    }
+                    "signature_delta" => {
+                        self.output
+                            .signature(n, str_at(delta, "signature"), false, true)
+                    }
+                    "input_json_delta" => {
+                        self.empty_tool_input.remove(&n);
+                        self.output
+                            .tool(n, "", "", str_at(delta, "partial_json"), &mut events);
+                    }
+                    _ => {}
+                }
+            }
+            "content_block_stop" if open => {
+                self.thinking_open = false;
+                self.stop_block(n, &mut events);
+            }
+            "message_delta" => {
+                self.usage(&data["usage"], &mut events);
+                if let Some(reason) = data["delta"]["stop_reason"].as_str() {
+                    self.stop_reason = Some(reason.into());
+                }
+                self.output.data.continuation.stop_details =
+                    data["delta"].get("stop_details").cloned();
+            }
+            "message_stop" => self.stop_message(&mut events),
+            "error" => {
+                let error = &data["error"];
+                self.output.failure(error, &kind, &mut events);
+                if let Some(
+                    code @ ("thread_not_found"
+                    | "thread_already_continued"
+                    | "thread_continue_in_flight"
+                    | "thread_unsupported_request"),
+                ) = error.pointer("/details/error_code").and_then(Value::as_str)
+                    && let Some(StreamEvent::Error { failure }) = events.last_mut()
+                {
+                    failure.code = Some(code.into());
+                }
+            }
+            "message" => {
+                self.message(&data, &mut events);
+                for (i, block) in array(&data, "content").enumerate() {
+                    self.start(i as u64, block, &mut events);
+                    self.stop_block(i as u64, &mut events);
+                }
+                self.stop_reason = data["stop_reason"].as_str().map(str::to_owned);
+                self.output.data.continuation.stop_details = data.get("stop_details").cloned();
+                self.stop_message(&mut events);
+            }
+            _ => {}
+        }
+        events
+    }
+    fn set_http_facts(&mut self, status: u16, headers: &Headers) {
+        self.output.set_http_facts(status, headers);
+    }
+
+    fn eof(&mut self) -> Vec<StreamEvent> {
+        self.output.eof()
+    }
+    fn response(&self) -> FinalResponse {
+        self.output.response()
+    }
+    fn ended(&self) -> bool {
+        self.output.ended()
+    }
+
+    fn needs_reasoning_estimate(&self, reply: &FinalResponse) -> bool {
+        !self.reported_reasoning
+            && reply.usage.as_ref().is_some_and(|usage| usage.output > 0)
+            && reply
+                .parts
+                .iter()
+                .any(|part| matches!(part.content, Content::Thinking { .. }))
+    }
+}
+
+/// Count visible output only. The thinking block can contain a summary or no text.
+pub fn estimate_reasoning(reply: &mut FinalResponse, tokenizer: &dyn crate::ports::TokenizerPort) {
+    let Some(usage) = &mut reply.usage else {
+        return;
+    };
+    let count = |text: &str| tokenizer.count("o200k_base", text);
+    let mut visible = 0u64;
+    for part in &reply.parts {
+        let tokens = match &part.content {
+            Content::Text { text } => count(text),
+            Content::ToolCall(call) => {
+                let mut text = call.name.clone();
+                if let Some(raw) = call.input.as_str() {
+                    text.push_str(raw);
+                } else {
+                    text.push_str(&call.input.to_string());
+                }
+                count(&text)
+            }
+            _ => continue,
+        };
+        let Some(tokens) = tokens else { return };
+        visible = visible.saturating_add(tokens);
+    }
+    usage.reasoning = usage.output.saturating_sub(visible);
+}

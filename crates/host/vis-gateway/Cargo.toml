@@ -1,0 +1,75 @@
+[package]
+name = "vis-gateway"
+description = "Native Vis gateway. Builds two binaries: vis-micro and vis."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+golden-test = []
+# The `vis` release: local inference (speech, decision models). `vis-micro` has none of it.
+full = ["inference"]
+inference = ["dep:md5", "dep:vis-inference-native"]
+
+[[bin]]
+name = "vis-micro"
+path = "src/main.rs"
+
+[[bin]]
+name = "vis"
+path = "src/full.rs"
+required-features = ["full"]
+
+[dependencies]
+vis-cli = { path = "../vis-cli" }
+vis-engine = { path = "../../core/vis-engine" }
+vis-providers = { path = "../../llm/vis-providers" }
+vis-providers-native = { path = "../../llm/vis-providers-native" }
+vis-model = { path = "../../llm/vis-model" }
+vis-mcp-native = { path = "../../guest/vis-mcp-native" }
+vis-config = { path = "../../core/vis-config" }
+vis-store-sqlite = { path = "../../store/vis-store-sqlite" }
+vis-codec = { path = "../../core/vis-codec" }
+vis-schema = { path = "../../core/vis-schema" }
+vis-events = { path = "../../core/vis-events" }
+vis-events-native = { path = "../../core/vis-events-native" }
+vis-core = { path = "../../core/vis-core" }
+vis-contract = { path = "../../core/vis-contract" }
+vis-inference-native = { path = "../../inference/vis-inference-native", optional = true }
+tokio = { version = "1", features = ["rt", "net", "time", "io-util", "sync", "signal", "macros", "process"] }
+hyper = { version = "1", features = ["http1", "server", "client"] }
+http-body-util = "0.1"
+hyper-util = { version = "0.1", features = ["tokio"] }
+getrandom = "0.3"
+md5 = { version = "0.8", optional = true }
+ring = { version = "0.17", default-features = false, features = ["alloc"] }
+serde_json = "1"
+
+[dev-dependencies]
+vis-testkit = { path = "../../test/vis-testkit" }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+vis-jail-native = { path = "../../guest/vis-jail-native" }
+vis-policy = { path = "../../core/vis-policy" }
+
+[target.'cfg(all(any(target_os = "macos", target_os = "linux"), any(target_arch = "aarch64", target_arch = "x86_64")))'.dependencies]
+vis-guest = { path = "../../guest/vis-guest" }
+vis-guest-native = { path = "../../guest/vis-guest-native" }
+vis-tools = { path = "../../tools/vis-tools" }
+vis-tools-native = { path = "../../tools/vis-tools-native" }
+
+[target.'cfg(windows)'.dependencies]
+vis-jail-native = { path = "../../guest/vis-jail-native" }
+vis-policy = { path = "../../core/vis-policy" }
+
+[target.'cfg(all(windows, target_arch = "x86_64"))'.dependencies]
+vis-guest = { path = "../../guest/vis-guest" }
+vis-guest-native = { path = "../../guest/vis-guest-native" }
+vis-tools = { path = "../../tools/vis-tools" }
+vis-tools-native = { path = "../../tools/vis-tools-native" }
+
+[lints]
+workspace = true

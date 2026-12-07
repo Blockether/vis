@@ -1,4 +1,4 @@
-import copyCases from '../../../../packages/vis-contract/resources/vis-contract/fixtures/activity-copy.json';
+import copyCases from '../../../../contract/fixtures/activity-copy.json';
 import { activityProjectionFromWire, type ActivityPresentation, type ActivityRow } from '../lib/activity';
 import { liveViewFromWire } from '../lib/live-view';
 
@@ -27,8 +27,8 @@ function run(id: string, operation: string, duration_ms: number, presentation: A
   })!;
 }
 
-export const CLOJURE_TESTS = run('clojure-tests', 'clj.run_tests', 14200, {
-  headline: 'Clojure tests',
+export const RUST_TESTS = run('rust-tests', 'rs.run_tests', 14200, {
+  headline: 'Rust tests',
   summary: '',
   verdict: 'failed',
   content: [{
@@ -37,7 +37,7 @@ export const CLOJURE_TESTS = run('clojure-tests', 'clj.run_tests', 14200, {
       { label: 'skipped', count: 0, tone: 'idle' },
     ],
   }],
-  sections: [{ ...testEvidence, summary: '[runtime_test.clj:103](https://example.com/src/runtime_test.clj#L103)', summary_format: 'markdown', content: testEvidence.content }],
+  sections: [{ ...testEvidence, summary: '[runtime_test.rs:103](https://example.com/src/runtime_test.rs#L103)', summary_format: 'markdown', content: testEvidence.content }],
 });
 
 export const PYTHON_TESTS = run('python-tests', 'py.run_tests', 2800, {
@@ -62,45 +62,45 @@ export const NODE_TESTS = run('node-tests', 'js.run_tests', 630, {
   }],
 });
 
-export const LINT_RESULT = run('lint-result', 'clj.lint_code', 800, {
+export const LINT_RESULT = run('lint-result', 'rs.lint_code', 800, {
   headline: 'Lint', summary: '', verdict: 'failed',
   content: [{ type: 'badge', badges: [
     { id: 'errors', label: '2 errors', tone: 'error' }, { id: 'warnings', label: '3 warnings', tone: 'warn' },
     { id: 'files', label: '41 files' },
   ] }],
   sections: [{
-    headline: 'gateway/state.clj', trail: ['src/vis/internal'], summary: '2 errors', content: [
-      { type: 'compare', rows: [{ label: 'error', text: 'Unresolved symbol: sesion-id', tone: 'error' }] },
-      { type: 'code', language: 'clojure', start_line: 9617, marks: [9617], text: '(when-let [tree (export db sesion-id)])' },
-      { type: 'text', text: 'Wrong number of args (3) passed to redact' },
+    headline: 'gateway/state.rs', trail: ['crates/host'], summary: '2 errors', content: [
+      { type: 'compare', rows: [{ label: 'error', text: 'cannot find value `sesion_id` in this scope', tone: 'error' }] },
+      { type: 'code', language: 'rust', start_line: 9617, marks: [9617], text: 'if let Some(tree) = export(db, sesion_id) {' },
+      { type: 'text', text: 'this function takes 2 arguments but 3 arguments were supplied' },
     ],
   }, {
-    headline: 'util.clj', trail: ['src/vis/internal'], summary: '3 warnings', content: [
-      { type: 'text', text: 'Unused bindings: done, index, state' },
+    headline: 'util.rs', trail: ['crates/host'], summary: '3 warnings', content: [
+      { type: 'text', text: 'unused variables: `done`, `index`, `state`' },
     ],
   }],
 });
 
-export const REPL_RESULT = run('repl-result', 'clj.repl_eval', 38, {
+export const REPL_RESULT = run('repl-result', 'py.repl_eval', 38, {
   headline: 'Evaluate', summary: '', content: [
-    { type: 'code', text: 'user=> (frequencies (map :status runs))', language: 'clojure' },
+    { type: 'code', text: '>>> Counter(run.status for run in runs)', language: 'python' },
     { type: 'compare', rows: [
-      { label: 'value', text: '{:passed 41 :failed 1 nil 3}', language: 'clojure', tone: 'ok' },
-      { label: 'type', text: 'PersistentArrayMap · 3 keys' },
+      { label: 'value', text: "Counter({'passed': 41, 'failed': 1, None: 3})", language: 'python', tone: 'ok' },
+      { label: 'type', text: 'Counter · 3 keys' },
       { label: 'stdout', text: 'loading 42 runs…' },
     ] },
   ],
 });
 
 export const BUILD_RESULT = run('build-result', 'bash', 102000, {
-  headline: 'Build native', summary: '', content: [
+  headline: 'Build release', summary: '', content: [
     { type: 'steps', steps: [
-      { id: 'compile', label: 'Compile Clojure', tone: 'ok', detail: '18 s' },
-      { id: 'analysis', label: 'Analysis', tone: 'ok', detail: '41 203 types · 51 s' },
-      { id: 'methods', label: 'Compile methods', tone: 'running', detail: '33 s' },
-      { id: 'link', label: 'Link image', tone: 'idle' },
+      { id: 'resolve', label: 'Resolve crates', tone: 'ok', detail: '18 s' },
+      { id: 'compile', label: 'Compile crates', tone: 'ok', detail: '412 crates · 51 s' },
+      { id: 'optimize', label: 'Optimize', tone: 'running', detail: '33 s' },
+      { id: 'link', label: 'Link binary', tone: 'idle' },
     ] },
-    { type: 'progress', label: 'Native build', value: 64, total: 100 },
-    { type: 'compare', rows: [{ label: 'peak RSS', text: '9.8 GB' }, { label: 'reflection', text: '0 warnings', tone: 'ok' }] },
+    { type: 'progress', label: 'Release build', value: 64, total: 100 },
+    { type: 'compare', rows: [{ label: 'peak RSS', text: '9.8 GB' }, { label: 'warnings', text: '0', tone: 'ok' }] },
   ],
 }, 'running');

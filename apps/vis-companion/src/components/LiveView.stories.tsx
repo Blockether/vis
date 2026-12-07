@@ -18,7 +18,7 @@ import { BandSlotContext } from './ui';
  *
  * The panel is pure — every node it paints arrived as a prop — so the gallery can
  * draw it from the ENGINE's own fixture (`lib/live-view.fixture.json`, the
- * projection `gateway/human_input_test.clj` pins) instead of a client. Nothing is
+ * projection that the gateway tests pin) instead of a client. Nothing is
  * fetched, and a wire change fails these frames first.
  *
  * The states worth looking at are the ones a run passes through: writing, stopped

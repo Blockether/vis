@@ -387,8 +387,8 @@ D3 answers `choice`, `score`, and `noul` with the same fields as Decision 2.0, i
 `action` field. `choice` needs 1 to 64 options and `score` needs 2 to 10 distinct levels. For
 `noul`, `criteria` can describe `false` and `true`.
 
-Vis bundles only the text model. The upstream models also read images and videos. Vis runs D3 in
-FP32 rather than the upstream BF16, so probabilities can differ in the third decimal place.
+Vis bundles only the text model. The original models also read images and videos. Vis runs D3 in
+FP32 rather than the original BF16, so probabilities can differ in the third decimal place.
 
 These measurements use an Apple M4 Max with 4 CPU threads:
 

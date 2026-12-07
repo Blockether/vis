@@ -1,0 +1,82 @@
+mod administration;
+mod agents;
+mod apps;
+mod automations;
+mod bash;
+pub(crate) mod common;
+mod decisions;
+mod decisions_catalog;
+mod devices;
+mod docs;
+pub mod events;
+mod extensions;
+mod files;
+mod gateway;
+mod groups;
+mod health;
+mod manual;
+mod mcp;
+mod models;
+mod projects;
+mod providers;
+mod resources;
+mod routing;
+mod secrets;
+mod sessions;
+
+pub(crate) use sessions::session_usage;
+pub(crate) mod settings;
+mod speech;
+mod state;
+mod tasks;
+pub(crate) mod tickets;
+pub(crate) mod transcripts;
+mod turns;
+mod views;
+pub(crate) mod voice;
+mod web;
+
+use crate::{Handler, Method};
+use serde_json::{Value, json};
+
+type Area = &'static [(Method, &'static str, Handler)];
+
+pub(super) const AREAS: &[Area] = &[
+    administration::ROUTES,
+    agents::ROUTES,
+    apps::ROUTES,
+    automations::ROUTES,
+    bash::ROUTES,
+    decisions::ROUTES,
+    devices::ROUTES,
+    docs::ROUTES,
+    events::ROUTES,
+    extensions::ROUTES,
+    files::ROUTES,
+    gateway::ROUTES,
+    health::ROUTES,
+    manual::ROUTES,
+    mcp::ROUTES,
+    groups::ROUTES,
+    projects::ROUTES,
+    providers::ROUTES,
+    models::ROUTES,
+    secrets::ROUTES,
+    resources::ROUTES,
+    routing::ROUTES,
+    sessions::ROUTES,
+    settings::ROUTES,
+    speech::ROUTES,
+    tasks::ROUTES,
+    state::ROUTES,
+    transcripts::ROUTES,
+    turns::ROUTES,
+    views::ROUTES,
+    voice::ROUTES,
+    web::ROUTES,
+];
+
+// stand-in: extension startup facts from the guest host.
+fn extensions() -> Value {
+    json!({"stage": "ready", "packages": [], "loaded": 0, "failed": 0, "failures": []})
+}

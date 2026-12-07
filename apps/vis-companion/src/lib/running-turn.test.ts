@@ -1,19 +1,17 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
-import councilWake from '../../../../packages/vis-contract/resources/vis-contract/fixtures/council-wake.json';
-import activityFixture from '../../../../packages/vis-contract/resources/vis-contract/fixtures/activity.json';
+import councilWake from '../../../../contract/fixtures/council-wake.json';
+import activityFixture from '../../../../contract/fixtures/activity.json';
 import {
   providerWaitDetail,
   blockBusyDetail,
   reduceRunningTurnEvent,
-  foldAttachedTurn,
-  mergeStoredPrefix,
+  repairRunningTrace,
   withStoredSteps,
   type RunningTurn,
   type ProviderWait,
 } from './running-turn';
-import fixture from '../../../../packages/vis-contract/resources/vis-contract/fixtures/attach-stream.json';
-import type { AttachedTurn, SseEvent } from './types';
+import type { SseEvent } from './types';
 
 const runningTurn = {
   id: 'gw-thinking',
@@ -54,6 +52,55 @@ function completed(thinking: string | null): SseEvent {
 function thought(turn: ReturnType<typeof reduceRunningTurnEvent>): string | undefined {
   return turn?.iterations[0]?.thinking;
 }
+
+it('keeps repair pending until recovered text touches the live suffix', () => {
+  const live = reduceRunningTurnEvent(runningTurn, { ...reasoning('world!'), offset: 6 })!;
+  const repair = repairRunningTrace(live, runningTurn, [{ position: 0, thinking: 'hel' }]);
+  expect(repair.complete).toBe(false);
+  expect(thought(repair.turn)).toBe('world!');
+  const retry = repairRunningTrace(repair.turn, repair.turn, [{ position: 0, thinking: 'hello ' }]);
+  expect(retry.complete).toBe(true);
+  expect(thought(retry.turn)).toBe('hello world!');
+});
+
+it('keeps the text after a live delta when the recovered snapshot already includes it', () => {
+  const live = reduceRunningTurnEvent(runningTurn, { ...reasoning('world'), offset: 6 })!;
+  const repair = repairRunningTrace(live, runningTurn, [{ position: 0, thinking: 'hello world!' }]);
+  expect(repair.complete).toBe(true);
+  expect(thought(repair.turn)).toBe('hello world!');
+});
+
+it('restores missing forms while retaining concurrent text and form updates', () => {
+  const before: RunningTurn = {
+    ...runningTurn,
+    iterations: [{ position: 0, thinking: 'hello ', forms: [{ block_id: '2', code: 'print(2)' }] }],
+  };
+  const withText = reduceRunningTurnEvent(before, { ...reasoning('world!'), offset: 6 })!;
+  const live = reduceRunningTurnEvent(withText, event({
+    type: 'block.output', iteration: 0, form_index: 2, stdout: '2',
+  }))!;
+  const repair = repairRunningTrace(live, before, [{
+    position: 0,
+    thinking: 'hello ',
+    forms: [
+      { block_id: '1', code: 'print(1)', stdout: '1' },
+      { block_id: '2', code: 'print(2)', duration_ms: 12 },
+    ],
+  }]);
+  expect(repair.complete).toBe(true);
+  expect(thought(repair.turn)).toBe('hello world!');
+  expect(repair.turn.iterations[0].forms).toMatchObject([
+    { block_id: '1', code: 'print(1)', stdout: '1' },
+    { block_id: '2', code: 'print(2)', stdout: '2', duration_ms: 12 },
+  ]);
+});
+
+it('does not shorten complete live text when the trace only supplies an agreeing prefix', () => {
+  const live = reduceRunningTurnEvent(runningTurn, reasoning('hello world!'))!;
+  const repair = repairRunningTrace(live, live, [{ position: 0, thinking: 'hello ' }]);
+  expect(repair.complete).toBe(true);
+  expect(thought(repair.turn)).toBe('hello world!');
+});
 
 describe('Council request provenance', () => {
   it('preserves the actual entry and kind from the live event', () => {
@@ -531,19 +578,6 @@ describe('live block text', () => {
     expect(thought(turn)).toBe('Read the file.');
   });
 
-  it('replaces the full suffix when the same offset shortens twice', () => {
-    expect(thought(fold([thinking(0, 'ABCD'), thinking(0, 'xyz'), thinking(0, 'x')]))).toBe('x');
-  });
-
-  it('shows a truncated block tail at its original offset', () => {
-    const turn = foldAttachedTurn(null, { turn_id: 'gw-thinking', iteration: 3, is_truncated: true,
-      frames: [event({ type: 'turn.started', turn_id: 'gw-thinking' }), { ...thinking(65_536, 'Tail'), iteration: 3 }],
-    })!;
-    expect(turn.iterations).toMatchObject([{ position: 3, thinking: 'Tail', partial: true }]);
-    const more = reduceRunningTurnEvent(turn, { ...thinking(65_540, ' text'), iteration: 3 });
-    expect(more?.iterations[0].thinking).toBe('Tail text');
-  });
-
   it('shows the newest text after a gap and rebuilds the block on replay', () => {
     const gap = fold([thinking(5, 'the file.')]);
     expect(thought(gap)).toBe('the file.');
@@ -597,55 +631,4 @@ describe('presentation iteration replay', () => {
     expect(replayed?.iterations).toHaveLength(1);
     expect(replayed?.iterations[0].presentation_content).toEqual(content);
   });
-});
-
-
-it('takes each earlier stored step once and leaves the attached step in place', () => {
-  const snapshot = foldAttachedTurn(null, { turn_id: 'gw-thinking', iteration: 3, is_truncated: false,
-    frames: [event({ type: 'turn.started', turn_id: 'gw-thinking' }), { ...reasoning('Live step'), iteration: 3 }],
-  })!;
-  const merged = mergeStoredPrefix(snapshot, [
-    { position: 1, thinking: 'First' }, { position: 2, thinking: 'Second' },
-    { position: 3, thinking: 'Old open step' },
-  ], 3);
-  expect(merged.iterations.map(({ position, thinking }) => [position, thinking])).toEqual([
-    [1, 'First'], [2, 'Second'], [3, 'Live step'],
-  ]);
-  expect(mergeStoredPrefix(merged, [{ position: 2, thinking: 'Duplicate' }], 3)).toBe(merged);
-});
-
-const compactions = fixture.compactions as unknown as { name: string; log: SseEvent[]; state: AttachedTurn | null }[];
-const foldSteps = (frames: SseEvent[], first: number) => frames.reduce<RunningTurn | null>(reduceRunningTurnEvent, null)
-  ?.iterations.filter((step) => (step.position ?? 0) >= first) ?? [];
-
-it.each(compactions)('keeps the open steps: $name', ({ log, state }) => {
-  const clock = vi.spyOn(Date, 'now').mockReturnValue(1765000100000);
-  try {
-    if (!state) {
-      expect(log.at(-1)?.type).toBe('turn.completed');
-      expect(foldSteps(log, Infinity)).toEqual([]);
-      return;
-    }
-    const snapshot = foldAttachedTurn(null, state)!;
-    const stubs = state.frames.filter((frame) => frame.type === 'event.elided' && frame.reason === 'frame_size');
-    if (state.is_truncated || stubs.length) {
-      expect(snapshot.id).toBe(log[0].turn_id);
-      expect(snapshot.latestIteration).toBe(state.iteration);
-      expect(snapshot.iterations.find((step) => step.position === state.iteration)?.partial).toBe(true);
-      expect(snapshot.progress?.kind).toBe([...state.frames].reverse().find((frame) => frame.type === 'turn.progress')?.progress);
-      if (stubs.length) {
-        expect(stubs[0].event_type).toBe(log.find((frame) => frame.seq === stubs[0].seq)?.type);
-        const normalized = log.map((frame) => {
-          const stub = stubs.find((one) => one.seq === frame.seq);
-          return stub ? { ...stub, iteration: state.iteration } : frame;
-        });
-        expect(snapshot.iterations).toEqual(foldSteps(normalized, state.iteration));
-      }
-    } else {
-      expect(snapshot.iterations).toEqual(foldSteps(log, state.iteration));
-      expect(snapshot.progress).toEqual(log.reduce<RunningTurn | null>(reduceRunningTurnEvent, null)?.progress);
-    }
-  } finally {
-    clock.mockRestore();
-  }
 });

@@ -1,2 +1,0 @@
-# Reject only the expected PATCH. Both clients must print its error.
-wait-exit 2 120000

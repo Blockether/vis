@@ -1,0 +1,17 @@
+[package]
+name = "vis-inference-catalog"
+description = "Pinned model catalogs and digest checks for full hosts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.vis]
+wasm = true
+
+[dependencies]
+serde_json = "1"
+vis-codec = { path = "../../core/vis-codec" }
+
+[lints]
+workspace = true

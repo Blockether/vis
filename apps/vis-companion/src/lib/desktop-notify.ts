@@ -7,7 +7,7 @@
  * polls, for as long as the window is open. A phone or a browser tab still covers the closed app.
  *
  * A banner saying only that a session answered is not worth opening, so WHAT one says is asked of
- * the machine that raised it. `gateway/push.clj` words every alert there, and this window shows
+ * the machine that raised it. The gateway push service words every alert there, and this window shows
  * the same two lines a phone gets: the answer's own words, or the question that parked the run.
  */
 import { desktopInvoke } from './desktop';
@@ -130,7 +130,7 @@ function withMachine(title: string, machine: string, isFleet: boolean): string {
 
 /**
  * All this window knows by itself. The gateway words every alert, so this is reached only when the
- * machine cannot answer — and it then says what `gateway/push.clj` says when a turn leaves nothing
+ * machine cannot answer — and it then says what the gateway push service says when a turn leaves nothing
  * readable behind, rather than inventing a second wording.
  */
 function unheardAlert({ session, reason }: PendingAlert): SessionAlert {

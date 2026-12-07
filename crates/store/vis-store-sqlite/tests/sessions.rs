@@ -1,0 +1,202 @@
+use serde_json::json;
+use std::collections::BTreeMap;
+use vis_store_sqlite::*;
+
+fn workspace(store: &SqliteStore) -> String {
+    store
+        .workspace_insert(&NewWorkspace {
+            repo_id: "repo".into(),
+            root: "/work".into(),
+            ..Default::default()
+        })
+        .unwrap()
+        .id
+}
+
+fn session(store: &SqliteStore, channel: &str, claimed: bool) -> String {
+    store
+        .session_create(&NewSession {
+            workspace_id: workspace(store),
+            channel: Some(channel.into()),
+            title: Some("Original".into()),
+            claimed: Some(claimed),
+            ..Default::default()
+        })
+        .unwrap()
+}
+
+#[test]
+fn runtime_pin_changes_only_from_the_reviewed_source() {
+    let store = SqliteStore::memory().unwrap();
+    let id = store
+        .session_create(&NewSession {
+            workspace_id: workspace(&store),
+            runtime_artifact_digest: Some("old".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    for (old, new, applied) in [
+        ("wrong", "other", false),
+        ("old", "new", true),
+        ("old", "new", true),
+        ("old", "other", false),
+    ] {
+        assert_eq!(
+            store.session_compare_runtime_pin(&id, old, new).unwrap(),
+            applied
+        );
+    }
+    assert_eq!(
+        store
+            .session_get(&id)
+            .unwrap()
+            .unwrap()
+            .runtime_artifact_digest
+            .as_deref(),
+        Some("new")
+    );
+}
+
+#[test]
+fn session_identity_listing_and_state_forks() {
+    let store = SqliteStore::memory().unwrap();
+    let sid = session(&store, "api", true);
+    let other = session(&store, "tui", false);
+    assert_eq!(store.session_list(Some("api")).unwrap()[0].id, sid);
+    assert!(store.session_list(Some("tui")).unwrap().is_empty());
+    assert!(store.session_claim(&other).unwrap());
+    assert!(!store.session_claim(&other).unwrap());
+    assert_eq!(store.session_list(Some("all")).unwrap().len(), 2);
+    assert_eq!(
+        store.session_list(None).unwrap(),
+        store.session_list(Some("all")).unwrap()
+    );
+    let trunk = store.session_latest_state_id(&sid).unwrap().unwrap();
+    let fork = store
+        .session_fork(
+            &sid,
+            &ForkSession {
+                workspace_id: workspace(&store),
+                model: Some("gpt-4o".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+    let states = store.session_states(&sid).unwrap();
+    assert_eq!(states[0].state_id, trunk);
+    assert_eq!(states[0].title.as_deref(), Some("Original [forked]"));
+    assert_eq!(states[1].state_id, fork);
+    assert_eq!(states[1].parent_state_id.as_deref(), Some(trunk.as_str()));
+    assert_eq!(states[1].version, 1);
+    assert_eq!(states[1].model, "gpt-4o");
+    assert_eq!(store.session_list(Some("api")).unwrap()[0].fork_count, 1);
+    assert_eq!(store.session_workspace_roots().unwrap()[&sid], "/work");
+}
+
+#[test]
+fn membership_reversal_group_adoption_and_unfile() {
+    let store = SqliteStore::memory().unwrap();
+    let p = store
+        .project_create(&NewProject {
+            name: "One".into(),
+            workspace_root: Some("/work".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    let q = store
+        .project_create(&NewProject {
+            name: "Two".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(
+        store.project_get_by_root(None, "/work").unwrap().unwrap(),
+        p
+    );
+    let a = session(&store, "tui", true);
+    let b = session(&store, "tui", true);
+    store.session_set_project(&a, Some(&p.id)).unwrap();
+    store.session_set_project(&b, Some(&p.id)).unwrap();
+    store.session_set_project(&a, Some(&p.id)).unwrap();
+    assert_eq!(
+        store.project_session_ids(&p.id).unwrap(),
+        [a.clone(), b.clone()]
+    );
+    assert_eq!(
+        store
+            .project_reorder_sessions(&p.id, &[b.clone(), a.clone()], false)
+            .unwrap(),
+        2
+    );
+    assert_eq!(
+        store.project_session_ids(&p.id).unwrap(),
+        [b.clone(), a.clone()]
+    );
+    assert!(store.group_create(&q.id, "  ", None).is_err());
+    let g = store.group_create(&q.id, "Group", None).unwrap();
+    assert!(store.group_create(&q.id, "Group", None).is_err());
+    store.session_set_group(&a, Some(&g.id)).unwrap();
+    assert_eq!(
+        store.project_session_ids(&q.id).unwrap(),
+        std::slice::from_ref(&a)
+    );
+    assert_eq!(
+        store.group_session_ids(&g.id).unwrap(),
+        std::slice::from_ref(&a)
+    );
+    store.session_set_project(&a, Some(&p.id)).unwrap();
+    assert!(store.group_session_ids(&g.id).unwrap().is_empty());
+    store.session_set_project(&a, None).unwrap();
+    let a = store.session_get(&a).unwrap().unwrap();
+    assert_eq!(a.project_position, 0);
+    assert_eq!(a.project_id, None);
+}
+
+#[test]
+fn read_marks_settings_and_archive_are_durable() {
+    let store = SqliteStore::memory().unwrap();
+    let sid = session(&store, "api", true);
+    let marks = BTreeMap::from([(sid.clone(), 3)]);
+    assert_eq!(
+        store.session_seed_read_marks("reader", &marks).unwrap(),
+        std::slice::from_ref(&sid)
+    );
+    assert!(
+        store
+            .session_seed_read_marks("reader", &marks)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(store.session_mark_read("reader", &sid, 1).unwrap(), Some(3));
+    assert_eq!(store.session_mark_read("reader", &sid, 5).unwrap(), Some(5));
+    assert_eq!(store.session_read_marks("reader").unwrap()[&sid], 5);
+    assert!(store.session_read_marks("other").unwrap().is_empty());
+    let rank = store.session_set_favorite(&sid, true).unwrap().unwrap();
+    assert_eq!(store.session_set_favorite(&sid, true).unwrap(), Some(rank));
+    assert_eq!(store.session_set_favorite(&sid, false).unwrap(), None);
+    let stamp = store.session_set_archived(&sid, true).unwrap().unwrap();
+    assert_eq!(store.session_set_archived(&sid, true).unwrap(), Some(stamp));
+    assert_eq!(store.session_set_archived(&sid, false).unwrap(), None);
+    store
+        .set_scoped_setting(SettingScope::Session, &sid, "sounds", Some(&json!(false)))
+        .unwrap();
+    assert_eq!(
+        store.scoped_settings(SettingScope::Session, &sid).unwrap()["sounds"],
+        false
+    );
+    store
+        .edit_scoped_settings(SettingScope::Session, &sid, |_| Ok(Settings::new()))
+        .unwrap();
+    assert!(
+        store
+            .scoped_settings(SettingScope::Session, &sid)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        store.session_delete_tree(&sid).unwrap().deleted_session_ids,
+        [sid]
+    );
+    assert!(store.session_read_marks("reader").unwrap().is_empty());
+}

@@ -570,7 +570,7 @@ export function shortAge(millis: number, now: number = Date.now()): string {
 
 /**
  * The path a session is grouped under: THE GATEWAY'S OWN RULE, which is its
- * workspace `root` (`gateway/state.clj session-project-root`).
+ * workspace `root`.
  */
 export function projectPath(session: Session): string {
   return session.workspace?.root?.replace(/\/+$/, '') || '';

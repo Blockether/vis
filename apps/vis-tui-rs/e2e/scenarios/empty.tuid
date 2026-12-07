@@ -1,4 +1,0 @@
-# A new gateway has no saved session and no provider.
-wait-text "No providers yet" 120000
-wait-text "Esc clear/close"
-snap startup-empty

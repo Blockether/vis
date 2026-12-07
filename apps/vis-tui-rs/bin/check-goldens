@@ -1,7 +1,0 @@
-#!/usr/bin/env bash
-set -euo pipefail
-app=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-work=$(mktemp -d "${TMPDIR:-/tmp}/vis-tui-goldens.XXXXXX")
-trap 'rm -r -- "$work"' EXIT
-"$app/bin/export-goldens" "$work"
-diff -qr -- "$app/golden" "$work"

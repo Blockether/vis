@@ -1,0 +1,175 @@
+//! Drain the host and resume its stored model turns after restart.
+
+use super::*;
+use crate::discovery::pid_alive;
+use std::collections::BTreeSet;
+use vis_store_sqlite::PendingKind;
+
+impl NativeTurns {
+    async fn wait_until_idle(&self, duration: u64) -> usize {
+        let clock = &self.0.clock;
+        let deadline = clock.monotonic_ms().saturating_add(duration);
+        loop {
+            let running = self.running_count();
+            let left = deadline.saturating_sub(clock.monotonic_ms());
+            if running == 0 || left == 0 {
+                return running;
+            }
+            clock.sleep(left.min(100)).await;
+        }
+    }
+
+    pub(super) async fn drain_turns(&self, timeout: u64, grace: u64) -> Result<Drain, ApiError> {
+        self.0.draining.set(true);
+        let forced = self.wait_until_idle(timeout).await;
+        if forced != 0 {
+            self.0.force_park.set(true);
+        }
+        for warmer in self.0.warmers.borrow().values() {
+            warmer.disarm();
+        }
+        for active in self.0.active.borrow().values() {
+            active.cancel.force_park()
+        }
+        let running = self.wait_until_idle(grace).await;
+        Ok(Drain {
+            parked: self.0.parked.get(),
+            forced,
+            running,
+        })
+    }
+
+    pub(super) async fn restore_turns(&self) -> Result<(), ApiError> {
+        self.load_pending().await?;
+        if self.0.waiting_for_owner.get() {
+            let host = Rc::downgrade(&self.0);
+            self.0.tasks.borrow_mut().spawn_local(async move {
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                    let Some(inner) = host.upgrade() else { return };
+                    let this = Self(inner);
+                    if this.0.draining.get() || !this.0.waiting_for_owner.get() {
+                        return;
+                    }
+                    if let Err(error) = this.load_pending().await {
+                        eprintln!("Cannot retry turn recovery: {error:?}");
+                    }
+                }
+            });
+        }
+        Ok(())
+    }
+
+    async fn load_pending(&self) -> Result<(), ApiError> {
+        let pending = self.0.store.pending_turns().await?;
+        let cutoff = self.resume_cutoff().await;
+        let live_foreign: BTreeSet<_> = pending
+            .turns
+            .iter()
+            .filter(|row| row.owner != self.0.owner && row.owner.owner_pid.is_some_and(pid_alive))
+            .map(|row| row.session_id.clone())
+            .collect();
+        self.0.waiting_for_owner.set(!live_foreign.is_empty());
+        let mut queued = BTreeSet::new();
+        for row in pending.turns {
+            if live_foreign.contains(&row.session_id) || self.0.draining.get() {
+                if row.kind == PendingKind::Parked && row.owner.owner_pid.is_some_and(pid_alive) {
+                    self.0.events.resuming(&row.session_id, &row.turn_id);
+                }
+                continue;
+            }
+            let sid = row.session_id.clone();
+            if row.kind == PendingKind::Queued {
+                queued.insert(sid);
+                continue;
+            }
+            if row.owner == self.0.owner {
+                continue;
+            }
+            let state = self.session(&sid);
+            let mut slot = state.lock().await;
+            if slot.queue.running().is_some() {
+                continue;
+            }
+            let Some(facts) = self.0.store.session_get(sid.clone()).await? else {
+                continue;
+            };
+            if let Some(recovered) = self.0.store.resume_turn(row, self.0.owner, cutoff).await? {
+                let turn = recovered.checkpoint.turn;
+                if !slot.loaded {
+                    // Load the tail before the resumed driver can settle and write it.
+                    let (turns, paused) = self.0.store.load_queue(sid.clone()).await?;
+                    slot.queue.restore(turns, paused);
+                    self.0.events.set_queue(
+                        &sid,
+                        slot.queue.queued().map(live).collect(),
+                        slot.queue.hold_reason(),
+                    );
+                    slot.loaded = true;
+                }
+                if !slot.queue.restore_running(turn.clone()) {
+                    continue;
+                }
+                let mut execution = self
+                    .0
+                    .factories
+                    .build(&facts, &turn, self.warmer(&sid))
+                    .await?;
+                execution.route = recovered.checkpoint.route;
+                self.0.events.resuming(&sid, &turn.turn_id);
+                self.launch(
+                    facts,
+                    state.clone(),
+                    turn,
+                    recovered.state_id,
+                    execution,
+                    Some(recovered.steps),
+                );
+            }
+        }
+        for sid in queued {
+            let Some(facts) = self.0.store.session_get(sid.clone()).await? else {
+                continue;
+            };
+            let (turns, paused) = self.0.store.load_queue(sid.clone()).await?;
+            let state = self.session(&sid);
+            let mut slot = state.lock().await;
+            if slot.loaded {
+                continue;
+            }
+            let mut queue = slot.queue.clone();
+            queue.restore(turns, paused);
+            let effects = queue.drain_idle(self.wall_ms());
+            self.transition(&mut slot, queue, effects, &facts, state.clone())
+                .await?;
+            slot.loaded = true;
+        }
+        Ok(())
+    }
+
+    async fn resume_cutoff(&self) -> Option<u64> {
+        let gw = self.gateway()?;
+        let config = &gw.services().configuration;
+        let mut paths = config.paths.clone();
+        paths.root = None;
+        let raw = vis_config::Config::read(
+            config.files.clone(),
+            paths,
+            vis_config::ConfigSources::default(),
+        )
+        .await
+        .ok()
+        .map(|config| config.global_raw());
+        let hours = match raw
+            .as_ref()
+            .and_then(|cfg| cfg["toggles"]["turn_resume_limit"].as_str())
+        {
+            Some("no limit") => return None,
+            Some("1 hour") => 1,
+            Some("4 hours") => 4,
+            Some("24 hours") => 24,
+            _ => 8,
+        };
+        self.wall_ms().checked_sub(hours * 3_600_000)
+    }
+}

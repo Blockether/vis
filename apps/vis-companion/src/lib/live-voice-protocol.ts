@@ -1,4 +1,4 @@
-import schema from '../../../../packages/vis-contract/resources/vis-contract/schema/voice.json';
+import schema from '../../../../contract/schema/voice.json';
 
 export const LIVE_VOICE_LIMITS = schema['x-vis-voice-limits'];
 export type LiveVoiceState = {

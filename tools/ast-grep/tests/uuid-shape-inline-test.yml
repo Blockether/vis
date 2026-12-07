@@ -1,0 +1,13 @@
+id: uuid-shape-inline
+valid:
+  - "fn f(s: &str) -> bool { vis_codec::id::is_uuid(s) }"
+  - "fn f(s: &str) -> bool { s.len() == 36 }"
+invalid:
+  - |
+    fn f(s: &str) -> bool {
+        s.len() == 36
+            && s.bytes().enumerate().all(|(i, b)| match i {
+                8 | 13 | 18 | 23 => b == b'-',
+                _ => b.is_ascii_hexdigit(),
+            })
+    }

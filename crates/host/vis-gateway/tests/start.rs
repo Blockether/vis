@@ -1,0 +1,891 @@
+#![cfg(unix)]
+
+use std::{
+    fs,
+    io::{BufRead, BufReader, Read, Write},
+    net::TcpStream,
+    os::unix::fs::PermissionsExt,
+    path::PathBuf,
+    process::{Child, Command, Stdio},
+    sync::mpsc,
+    thread,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+struct TestHome {
+    root: PathBuf,
+    daemon: Option<Child>,
+}
+
+impl Drop for TestHome {
+    fn drop(&mut self) {
+        if let Some(daemon) = self.daemon.as_mut() {
+            let _ = daemon.kill();
+            let _ = daemon.wait();
+        }
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+fn cli(home: &std::path::Path) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_vis-micro"));
+    cmd.env_clear()
+        .env("HOME", home)
+        .env("VIS_HOME", home.join("vis-home"));
+    cmd
+}
+
+fn send_json(
+    port: u16,
+    method: &str,
+    path: &str,
+    data: serde_json::Value,
+    status: u16,
+) -> serde_json::Value {
+    let body = data.to_string();
+    let req = format!(
+        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nX-Vis-Protocol: 23\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    let wire = exchange(port, req.as_bytes());
+    assert!(wire.starts_with(&format!("HTTP/1.1 {status} ")), "{wire}");
+    serde_json::from_str(wire.split_once("\r\n\r\n").unwrap().1).unwrap()
+}
+
+fn exchange(port: u16, request: &[u8]) -> String {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    stream.write_all(request).unwrap();
+    let mut wire = String::new();
+    stream.read_to_string(&mut wire).unwrap();
+    wire
+}
+
+fn exercise_automation_cli(home: &std::path::Path, port: u16) {
+    let run = |args: &[&str]| {
+        let output = cli(home)
+            .env("VIS_GATEWAY_URL", format!("http://127.0.0.1:{port}"))
+            .arg("automations")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    assert_eq!(run(&["list"]), "No automations.");
+    let file = home.join("automation.json");
+    let definition = |prompt| {
+        serde_json::json!({
+            "name":"CLI example", "prompt":prompt, "deliver_only":true,
+            "triggers":[{"kind":"webhook","signature":"standard"}],
+            "target":{"mode":"temporary","root":home}, "delivery":{"push":false},
+        })
+    };
+    fs::write(&file, definition("first").to_string()).unwrap();
+    let created = run(&["create", file.to_str().unwrap()]);
+    let id = created.strip_prefix("Created ").unwrap();
+    let prefix = &id[..12];
+    let show =
+        || serde_json::from_str::<serde_json::Value>(&run(&["show", prefix, "--json"])).unwrap();
+    assert_eq!(show()["id"], id);
+    assert!(run(&["pause", prefix]).starts_with("Paused "));
+    assert_eq!(show()["enabled"], false);
+    assert!(run(&["resume", prefix]).starts_with("Resumed "));
+    assert_eq!(show()["enabled"], true);
+    assert!(run(&["run", prefix]).starts_with("Started run "));
+    fs::write(&file, definition("second").to_string()).unwrap();
+    assert_eq!(
+        run(&["create", file.to_str().unwrap()]),
+        format!("Updated {id}")
+    );
+    assert_eq!(show()["prompt"], "second");
+    assert!(run(&["delete", prefix]).starts_with("Deleted "));
+    let list: serde_json::Value = serde_json::from_str(&run(&["list", "--json"])).unwrap();
+    assert_eq!(list, serde_json::json!({"automations":[]}));
+}
+
+fn exercise_mcp_cli(home: &std::path::Path, port: u16) {
+    let run = |args: &[&str]| {
+        cli(home)
+            .env("VIS_GATEWAY_URL", format!("http://127.0.0.1:{port}"))
+            .arg("mcp")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let added = run(&[
+        "add-json",
+        "fixture",
+        r#"{"type":"http","url":"http://127.0.0.1:1/mcp","enabled":false}"#,
+        "--scope",
+        "user",
+    ]);
+    assert!(added.status.success(), "{:?}", added);
+    assert_eq!(
+        added.stdout,
+        b"Added http MCP server fixture to user config\n"
+    );
+    assert!(added.stderr.is_empty());
+
+    let disabled = run(&["disable", "fixture"]);
+    assert!(disabled.status.success(), "{:?}", disabled);
+    assert_eq!(disabled.stdout, b"Disabled MCP server \"fixture\".\n");
+    assert!(disabled.stderr.is_empty());
+
+    let info = run(&["get", "fixture"]);
+    assert!(info.status.success(), "{:?}", info);
+    assert!(String::from_utf8_lossy(&info.stdout).contains("Status: ✗ Disabled"));
+    assert!(info.stderr.is_empty());
+
+    let removed = run(&["remove", "fixture", "--scope", "user"]);
+    assert!(removed.status.success(), "{:?}", removed);
+    assert_eq!(
+        removed.stdout,
+        b"Removed MCP server fixture from user config\n"
+    );
+    assert!(removed.stderr.is_empty());
+
+    let missing = run(&["get", "fixture"]);
+    assert!(!missing.status.success());
+    assert!(missing.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&missing.stderr).contains("No MCP server found with name: fixture")
+    );
+}
+
+#[test]
+#[cfg(all(
+    any(target_os = "macos", target_os = "linux"),
+    any(target_arch = "aarch64", target_arch = "x86_64")
+))]
+fn owned_stdio_discovers_declared_runtime_before_handshake() {
+    use serde_json::{Value, json};
+    let mut test = TestHome {
+        root: std::env::temp_dir().join(format!("vis-owned-catalog-{}", std::process::id())),
+        daemon: None,
+    };
+    fs::create_dir(&test.root).unwrap();
+    let home = test.root.join("vis-home");
+    let overlay = test.root.join(".vis");
+    fs::create_dir(&overlay).unwrap();
+    let package = home.join("runtimes/toy/1.0.0");
+    fs::create_dir_all(package.join("bin")).unwrap();
+    fs::write(package.join("bin/toy"), "not started in this test").unwrap();
+    let fixture = vis_testkit::load_fixture("runtime-package");
+    let descriptor = &fixture["valid"]["Session role only"]["value"];
+    fs::write(package.join("vis-runtime.json"), descriptor.to_string()).unwrap();
+    fs::write(
+        overlay.join("config.yml"),
+        r#"{"providers":[{"id":"owned-test","base_url":"http://127.0.0.1:1/v1","api_style":"openai","models":["test-model"]}]}"#,
+    )
+    .unwrap();
+    let mut child = cli(&test.root)
+        .current_dir(&test.root)
+        .env("VIS_DB_PATH", test.root.join("owned.sqlite"))
+        .env("VIS_GATEWAY_RESOURCES", &test.root)
+        .arg("stdio")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let output = child.stdout.take().unwrap();
+    test.daemon = Some(child);
+    let (send, receive) = mpsc::channel();
+    let reader = thread::spawn(move || {
+        for line in BufReader::new(output).lines() {
+            if send.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let read = || -> Value {
+        let line = receive
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap()
+            .unwrap();
+        serde_json::from_str(&line).unwrap()
+    };
+    assert_eq!(read()["multiplex"], true);
+    for (id, runtime, status) in [("known", "toy", 201), ("absent", "not-installed", 400)] {
+        let create = json!({
+            "id": id, "method": "POST", "route": "/v1/sessions",
+            "body": {"title": "Owned runtime", "runtime_id": runtime, "root": test.root}
+        });
+        writeln!(input, "{create}").unwrap();
+        let reply = read();
+        let decoded =
+            vis_codec::storage::base64_decode(reply["content"].as_str().unwrap()).unwrap();
+        let body: Value = serde_json::from_slice(&decoded).unwrap();
+        assert_eq!(reply["id"], id);
+        assert_eq!(reply["status"], status, "{body}");
+        if id == "known" {
+            vis_testkit::assert_schema("gateway", "session_created", &body);
+            assert_eq!(body["runtime_id"], runtime);
+        } else {
+            assert_eq!(body["error"]["type"], "unknown-runtime");
+        }
+    }
+    drop(input);
+    // The read timeout also covers shutdown: EOF closes the reply pipe.
+    assert!(matches!(
+        receive.recv_timeout(Duration::from_secs(10)),
+        Err(mpsc::RecvTimeoutError::Disconnected)
+    ));
+    reader.join().unwrap();
+    assert!(test.daemon.as_mut().unwrap().wait().unwrap().success());
+}
+
+#[test]
+fn gateway_keeps_serving_after_the_launcher_closes_its_output() {
+    let mut test = TestHome {
+        root: std::env::temp_dir().join(format!(
+            "vis-gateway-pipe-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        )),
+        daemon: None,
+    };
+    fs::create_dir(&test.root).unwrap();
+    let port = std::net::TcpListener::bind(("127.0.0.1", 0))
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let mut process = cli(&test.root)
+        .args(["gateway", "start", "--host", "127.0.0.1", "--port"])
+        .arg(port.to_string())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(process.stdout.take());
+    test.daemon = Some(process);
+    let request = b"GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+    let mut answer = String::new();
+    for _ in 0..400 {
+        if let Ok(mut stream) = TcpStream::connect(("127.0.0.1", port)) {
+            answer.clear();
+            if stream.write_all(request).is_ok()
+                && stream.read_to_string(&mut answer).is_ok()
+                && answer.starts_with("HTTP/1.1 200 ")
+            {
+                break;
+            }
+        }
+        if let Some(status) = test.daemon.as_mut().unwrap().try_wait().unwrap() {
+            panic!("the gateway stopped after its output closed: {status}");
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
+}
+
+#[test]
+fn micro_starts_on_its_assigned_port_and_cleans_up_on_term() {
+    let mut test = TestHome {
+        root: std::env::temp_dir().join(format!(
+            "vis-gateway-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        )),
+        daemon: None,
+    };
+    fs::create_dir(&test.root).unwrap();
+    let mut process = Command::new(env!("CARGO_BIN_EXE_vis-micro"))
+        .arg(format!("-Duser.home={}", test.root.display()))
+        .args(["gateway", "start", "--port", "0"])
+        .env_clear()
+        .env("HOME", &test.root)
+        .env("VIS_MACHINE_NAME", "  Fixture Machine  ")
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stdout = process.stdout.take().unwrap();
+    test.daemon = Some(process);
+    let (send, receive) = mpsc::channel();
+    let banner = thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().take(2) {
+            if send.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let line = receive
+        .recv_timeout(Duration::from_secs(8))
+        .expect("gateway banner")
+        .unwrap();
+    let port: u16 = line
+        .strip_prefix("vis-agent gateway listening on http://127.0.0.1:")
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_ne!(port, 0);
+    assert_eq!(
+        receive
+            .recv_timeout(Duration::from_secs(1))
+            .unwrap()
+            .unwrap(),
+        "auth: disabled (loopback default; pass --require-token to enable)"
+    );
+    banner.join().unwrap();
+
+    let wire = exchange(
+        port,
+        b"GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    );
+    assert!(wire.starts_with("HTTP/1.1 200 OK\r\n"));
+    let data: serde_json::Value =
+        serde_json::from_str(wire.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(data["status"], "ok");
+    assert_eq!(data["port"], port);
+    assert_eq!(data["machine_name"], "Fixture Machine");
+    assert_eq!(data["secret_match"], false);
+    let revision = option_env!("VIS_BUILD_ID").map(str::to_owned).or_else(|| {
+        let output = Command::new("git")
+            .args(["rev-parse", "--verify", "HEAD"])
+            .output()
+            .ok()?;
+        output
+            .status
+            .success()
+            .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+    });
+    if let Some(revision) = revision {
+        let revision = revision.trim();
+        let (hex, suffix) = revision
+            .strip_suffix("-dirty")
+            .map_or((revision, ""), |hex| (hex, "-dirty"));
+        if !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            assert_eq!(
+                data["protocol"]["build"],
+                format!("{}{suffix}", &hex[..hex.len().min(12)])
+            );
+        }
+    }
+    let dir = test.root.join(".vis/gateway/registry");
+    let db = test.root.canonicalize().unwrap().join(".vis/vis.mdb");
+    let file = dir.join(format!(
+        "{}.json",
+        vis_codec::etag::sha256_hex(db.to_str().unwrap().as_bytes())
+    ));
+    let registry: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(registry["pid"], test.daemon.as_ref().unwrap().id());
+    assert_eq!(registry["host"], "127.0.0.1");
+    assert_eq!(registry["port"], port);
+    assert_eq!(registry["db"], db.to_str().unwrap());
+    let token_path = test.root.join(".vis/gateway.token");
+    assert_eq!(
+        fs::metadata(&token_path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert!(
+        registry["secret"].as_str().is_some_and(|s| !s.is_empty()
+            && fs::read_to_string(&token_path).is_ok_and(|token| s == token.trim()))
+    );
+    let refused = exchange(port, b"POST /v1/clients HTTP/1.1\r\nHost: localhost\r\nExpect: 100-continue\r\nContent-Length: 100\r\nConnection: close\r\n\r\n");
+    assert!(refused.starts_with("HTTP/1.1 426 Upgrade Required\r\n"));
+    let lease = exchange(port, b"POST /v1/clients HTTP/1.1\r\nHost: localhost\r\nX-Vis-Protocol: 23\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n2\r\n{}\r\n0\r\n\r\n");
+    assert!(lease.starts_with("HTTP/1.1 200 OK\r\n"));
+    assert!(
+        serde_json::from_str::<serde_json::Value>(lease.split_once("\r\n\r\n").unwrap().1).unwrap()
+            ["client_id"]
+            .is_string()
+    );
+
+    let ready = b"GET /readyz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !exchange(port, ready).starts_with("HTTP/1.1 200 ") {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "store startup took too long"
+        );
+        thread::sleep(Duration::from_millis(25));
+    }
+    check_settings(port, &test.root);
+    exercise_automation_cli(&test.root, port);
+    exercise_mcp_cli(&test.root, port);
+    for (body, expected) in [("{}", 200), (r#"{"timeout_ms":-1}"#, 400)] {
+        let wire = exchange(port, format!("POST /v1/admin/drain HTTP/1.1\r\nHost: localhost\r\nX-Vis-Protocol: 23\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
+        assert!(wire.starts_with(&format!("HTTP/1.1 {expected} ")), "{wire}");
+        let data = serde_json::from_str(wire.split_once("\r\n\r\n").unwrap().1).unwrap();
+        if expected == 200 {
+            vis_testkit::assert_schema("gateway", "gateway_drain", &data);
+        } else {
+            vis_testkit::assert_schema("gateway", "error_response", &data);
+            assert_eq!(data["error"]["type"], "bad-request");
+        }
+    }
+
+    let duplicate = Command::new(env!("CARGO_BIN_EXE_vis-micro"))
+        .args(["gateway", "start", "--port", "0"])
+        .env_clear()
+        .env("HOME", &test.root)
+        .output()
+        .unwrap();
+    assert!(!duplicate.status.success());
+    assert!(
+        String::from_utf8_lossy(&duplicate.stderr).contains("A gateway already serves this DB")
+    );
+    assert_eq!(
+        registry["pid"],
+        serde_json::from_slice::<serde_json::Value>(&fs::read(&file).unwrap()).unwrap()["pid"]
+    );
+
+    let pid = test.daemon.as_ref().unwrap().id();
+    // SAFETY: this is the child that the test started above.
+    let sent = unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
+    assert_eq!(sent, 0);
+    assert!(test.daemon.as_mut().unwrap().wait().unwrap().success());
+    assert!(!file.exists());
+    assert!(token_path.exists());
+}
+
+#[test]
+fn engine_help_and_version_have_the_pinned_shape() {
+    let result = Command::new(env!("CARGO_BIN_EXE_vis-micro"))
+        .env_clear()
+        .arg("--help")
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    assert!(result.stderr.is_empty());
+    assert_eq!(
+        result.stdout,
+        include_bytes!("../../vis-cli/tests/fixtures/root-help.txt")
+    );
+    let result = Command::new(env!("CARGO_BIN_EXE_vis-micro"))
+        .env_clear()
+        .arg("--version")
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    assert!(result.stderr.is_empty());
+    assert_eq!(
+        result.stdout,
+        format!(
+            "vis-agent {}\n",
+            option_env!("VIS_VERSION")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("dev")
+        )
+        .as_bytes()
+    );
+}
+
+#[test]
+fn runtime_dir_refusal_precedes_version() {
+    let result = Command::new(env!("CARGO_BIN_EXE_vis-micro"))
+        .env_clear()
+        .env("VIS_RUNTIME_DIR", "relative-dir")
+        .arg("--version")
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    assert!(result.stdout.is_empty());
+    assert_eq!(result.stderr, b"VIS_RUNTIME_DIR \"relative-dir\" is not an absolute path. Vis does not start until it names a private directory.\n");
+}
+
+#[test]
+fn launcher_spawns_attaches_leases_and_stops_an_isolated_gateway() {
+    let root = std::env::temp_dir().join(format!(
+        "vis-cli-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&root).unwrap();
+    struct Cleanup(PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = cli(&self.0).args(["gateway", "stop"]).output();
+            // Stop is asynchronous. Let the server close its store before deleting it.
+            let dir = self.0.join("vis-home/gateway/registry");
+            let start = std::time::Instant::now();
+            while start.elapsed() < Duration::from_secs(3)
+                && dir.read_dir().is_ok_and(|d| {
+                    d.filter_map(Result::ok)
+                        .any(|p| p.path().extension().is_some_and(|ext| ext == "json"))
+                })
+            {
+                thread::sleep(Duration::from_millis(40));
+            }
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let _cleanup = Cleanup(root.clone());
+    let stopped = cli(&root).args(["gateway", "status"]).output().unwrap();
+    assert!(stopped.status.success());
+    assert!(stopped.stdout.starts_with(b"gateway stopped db="));
+    let before = cli(&root)
+        .args(["gateway", "stop", "--if-idle"])
+        .output()
+        .unwrap();
+    assert!(before.status.success() && before.stdout.is_empty());
+    let mut helper = cli(&root).env("VIS_GATEWAY_START_PORT", "0")
+        .args(["--runtime", "python", "gateway", "tui", "--", "/bin/sh", "-c",
+               r#"test -n "$VIS_GATEWAY_TOKEN" && test "$VIS_TUI_LOCAL_GATEWAY" = "$VIS_GATEWAY_URL" && test "$VIS_RUNTIME" = python || exit 3; read -r line; exit 7"#])
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    // Keep the child alive until the status and idle check have observed its lease.
+    let mut input = helper.stdin.take().unwrap();
+    let mut status = String::new();
+    for _ in 0..100 {
+        let output = cli(&root).args(["gateway", "status"]).output().unwrap();
+        if output.status.success() {
+            status = String::from_utf8(output.stdout).unwrap();
+            if status.contains(" clients=1 ") {
+                break;
+            }
+        }
+        if helper.try_wait().unwrap().is_some() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(30));
+    }
+    let idle = cli(&root)
+        .args(["gateway", "stop", "--if-idle"])
+        .output()
+        .unwrap();
+    let after = cli(&root).args(["gateway", "stop"]).output().unwrap();
+    assert!(
+        after.status.success(),
+        "{}",
+        String::from_utf8_lossy(&after.stderr)
+    );
+    assert!(after.stdout.starts_with(b"gateway stop"));
+    let write = input.write_all(b"done\n");
+    drop(input);
+    let helper = helper.wait_with_output().unwrap();
+    assert_eq!(
+        helper.status.code(),
+        Some(7),
+        "{}",
+        String::from_utf8_lossy(&helper.stderr)
+    );
+    write.unwrap();
+    assert!(status.starts_with("gateway running pid="), "{status}");
+    assert!(status.contains(" clients=1 running-turns=0 "), "{status}");
+    assert!(!status.contains(":7890 "), "{status}");
+    assert!(
+        String::from_utf8(idle.stdout)
+            .unwrap()
+            .starts_with("gateway still running (1 client, 0 running turns)")
+    );
+    let stopped = cli(&root).args(["gateway", "status"]).output().unwrap();
+    assert!(stopped.status.success());
+    assert!(stopped.stdout.starts_with(b"gateway stopped db="));
+}
+
+#[test]
+fn launcher_retries_a_missed_probe_without_spawning() {
+    let test = TestHome {
+        root: std::env::temp_dir().join(format!(
+            "vis-cli-probe-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        )),
+        daemon: None,
+    };
+    let home = test.root.join("vis-home");
+    let registry = home.join("gateway/registry");
+    fs::create_dir_all(&registry).unwrap();
+    let db = home.canonicalize().unwrap().join("vis.mdb");
+    let key = vis_codec::etag::sha256_hex(db.to_str().unwrap().as_bytes());
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let pid = std::process::id();
+    fs::write(
+        registry.join(format!("{key}.json")),
+        serde_json::json!({"db": db, "created_at": 0, "pid": pid,
+            "host": "127.0.0.1", "port": listener.local_addr().unwrap().port(), "secret": "fixture"})
+            .to_string(),
+    )
+    .unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let (observed, requests) = mpsc::channel();
+    let server = thread::spawn(move || {
+        let deadline = std::time::Instant::now() + Duration::from_secs(8);
+        let mut missed = false;
+        while std::time::Instant::now() < deadline {
+            let (mut client, _) = match listener.accept() {
+                Ok(pair) => pair,
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(10));
+                    continue;
+                }
+                Err(err) => panic!("Fixture listener failed: {err}"),
+            };
+            client.set_nonblocking(false).unwrap();
+            client
+                .set_read_timeout(Some(Duration::from_secs(1)))
+                .unwrap();
+            let mut reader = BufReader::new(&client);
+            let mut request = String::new();
+            reader.read_line(&mut request).unwrap();
+            observed.send(request.clone()).unwrap();
+            let mut length = 0;
+            loop {
+                let mut header = String::new();
+                if reader.read_line(&mut header).unwrap() == 0 || header == "\r\n" {
+                    break;
+                }
+                if let Some(value) = header.strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+            }
+            reader.read_exact(&mut vec![0; length]).unwrap();
+            let (status, data) = if request.starts_with("GET /healthz ") && !missed {
+                missed = true;
+                (
+                    503,
+                    serde_json::json!({"error":{"message":"Fixture missed its first probe"}}),
+                )
+            } else if request.starts_with("GET /healthz ") {
+                (
+                    200,
+                    serde_json::json!({"status":"ok", "pid":pid, "db":db, "secret_match":true,
+                    "protocol":{"protocol":23,"min_client":22}}),
+                )
+            } else {
+                (
+                    200,
+                    serde_json::json!({"client_id":"00000000-0000-0000-0000-000000000001"}),
+                )
+            };
+            let data = data.to_string();
+            write!(client, "HTTP/1.1 {status} Fixture\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{data}", data.len()).unwrap();
+            if request.starts_with("DELETE /v1/clients/") {
+                return;
+            }
+        }
+    });
+    let output = cli(&test.root)
+        .env("VIS_GATEWAY_START_PORT", "0")
+        .args(["gateway", "tui", "--", "/usr/bin/true"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    server.join().unwrap();
+    let requests: Vec<_> = requests.into_iter().collect();
+    assert_eq!(requests.len(), 4, "{requests:?}");
+    assert_eq!(requests[0], requests[1]);
+    assert!(requests[2].starts_with("POST /v1/clients "));
+    assert!(requests[3].starts_with("DELETE /v1/clients/"));
+    assert!(!registry.join(format!("{key}.boot.json")).exists());
+}
+
+fn check_settings(port: u16, home: &std::path::Path) {
+    use serde_json::json;
+    let root = home.join("project");
+    let outside = home.join("outside");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, root.join("alias")).unwrap();
+    let config = home.join(".vis/config.yml");
+    fs::write(
+        &config,
+        "jail: {enabled: true, filesystem: {deny_read: ['private/**']}}\n",
+    )
+    .unwrap();
+    let project = send_json(
+        port,
+        "POST",
+        "/v1/projects/actions/ensure",
+        json!({"root":root,"name":"Project"}),
+        200,
+    );
+    let pid = project["id"].as_str().unwrap();
+    let target = |id, value| json!({"scope":"project","target_id":pid,"id":id,"action":"value","value":value});
+    let setter =
+        |id, value, status| send_json(port, "POST", "/v1/settings", target(id, value), status);
+    let err = setter("jail_enabled", json!(false), 400);
+    assert_eq!(err["error"]["type"], "settings/host-policy");
+    // Merely declaring a path is not a grant. Canonicalize it before admission.
+    setter(
+        "workspace_filesystem",
+        json!([{"id":"alias","path":root.join("alias")}]),
+        200,
+    );
+    let err = setter(
+        "jail_filesystem",
+        json!({"allow":["alias"],"deny_read":["private/**"]}),
+        400,
+    );
+    assert_eq!(err["error"]["type"], "settings/host-policy");
+    let kept = setter(
+        "jail_filesystem",
+        json!({"deny_read":["private/**","another/**"]}),
+        200,
+    );
+    vis_testkit::assert_schema("gateway", "setting", &kept);
+    let preview = "/v1/settings/sound_presets/preview";
+    let muted = send_json(
+        port,
+        "POST",
+        preview,
+        json!({"slot":"finish","value":"  "}),
+        200,
+    );
+    assert_eq!(muted, json!({"is_played":false}));
+    vis_testkit::assert_schema("gateway", "setting_preview_result", &muted);
+    let missing = send_json(
+        port,
+        "POST",
+        preview,
+        json!({"slot":"input","value":home.join("absent.wav")}),
+        400,
+    );
+    assert_eq!(missing["error"]["type"], "invalid-preview");
+    let unknown = send_json(
+        port,
+        "POST",
+        preview,
+        json!({"slot":"other","value":""}),
+        400,
+    );
+    assert_eq!(unknown["error"]["message"], "Unknown sound: other");
+}
+
+#[test]
+fn workspace_slash_is_local_and_does_not_follow_links_outside_the_root() {
+    use serde_json::{Value, json};
+    let mut test = TestHome {
+        root: std::env::temp_dir().join(format!(
+            "vis-gateway-cd-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        )),
+        daemon: None,
+    };
+    let workspace = test.root.join("workspace");
+    let child = workspace.join("child folder");
+    let outside = test.root.join("outside");
+    fs::create_dir_all(&child).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, child.join("link")).unwrap();
+    let provider = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let state = test.root.join("vis-home");
+    let manifest =
+        vis_testkit::load_fixture("runtime-package")["valid"]["Session role only"]["value"].clone();
+    let id = manifest["id"].as_str().unwrap();
+    let version = manifest["version"].as_str().unwrap();
+    let package = state.join("runtimes").join(id).join(version);
+    let program = package.join(manifest["commands"]["session"][0].as_str().unwrap());
+    fs::create_dir_all(program.parent().unwrap()).unwrap();
+    fs::write(&program, "#!/bin/sh\nexit 1\n").unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(package.join("vis-runtime.json"), manifest.to_string()).unwrap();
+    fs::write(state.join("config.yml"), format!("providers:\n  - id: local\n    base_url: http://127.0.0.1:{}/v1\n    api_style: openai-compatible-chat\n    models:\n      - name: test\n", provider.local_addr().unwrap().port())).unwrap();
+    let mut daemon = cli(&test.root)
+        .current_dir(&workspace)
+        .env("VIS_GATEWAY_RESOURCES", &test.root)
+        .args(["gateway", "start", "--host", "127.0.0.1", "--port", "0"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stdout = daemon.stdout.take().unwrap();
+    test.daemon = Some(daemon);
+    let (send, receive) = mpsc::channel();
+    let banner = thread::spawn(move || {
+        let mut line = String::new();
+        let _ = BufReader::new(stdout).read_line(&mut line);
+        let _ = send.send(line);
+    });
+    let line = receive
+        .recv_timeout(Duration::from_secs(8))
+        .expect("gateway banner");
+    banner.join().unwrap();
+    let port = line
+        .strip_prefix("vis-agent gateway listening on http://127.0.0.1:")
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let mut ready = false;
+    for _ in 0..100 {
+        let wire = exchange(
+            port,
+            b"GET /readyz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        );
+        if wire.starts_with("HTTP/1.1 200 ") {
+            ready = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(ready, "gateway store did not get ready");
+    let session = send_json(
+        port,
+        "POST",
+        "/v1/sessions",
+        json!({"root":workspace,"title":"Local /cd","runtime_id":id}),
+        201,
+    );
+    let sid = session["id"].as_str().unwrap();
+    let base = format!("/v1/sessions/{sid}");
+    let slashes = send_json(port, "GET", &format!("{base}/slashes"), Value::Null, 200);
+    assert!(
+        slashes["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["name"] == "/cd")
+    );
+    let call = |request| {
+        let turn = send_json(
+            port,
+            "POST",
+            &format!("{base}/turns"),
+            json!({"request":request}),
+            202,
+        );
+        let id = turn["turn_id"].as_str().unwrap();
+        let path = format!("{base}/turns/{id}");
+        for _ in 0..50 {
+            let row = send_json(port, "GET", &path, Value::Null, 200);
+            if row["status"] == "completed" {
+                assert_eq!(row["iteration_count"], 1);
+                assert_eq!(row["tokens"]["input"], 0);
+                return row["content"][0]["markdown"].as_str().unwrap().to_owned();
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        panic!("workspace command did not finish: {request}");
+    };
+    assert!(call("/cd").starts_with("**Root:"));
+    assert!(call("/cd child folder").contains("Root changed"));
+    assert!(call("/cd link").contains("outside the session workspace"));
+    let workspace = send_json(port, "GET", &format!("{base}/workspace"), Value::Null, 200);
+    assert_eq!(
+        workspace["workspace"]["root"],
+        child.canonicalize().unwrap().to_str().unwrap()
+    );
+    provider.set_nonblocking(true).unwrap();
+    assert_eq!(
+        provider.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+}

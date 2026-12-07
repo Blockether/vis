@@ -324,7 +324,7 @@ def _job_groups(jobs):
     """A GitHub `parent / variant` name becomes one collapsible table parent.
 
     A parent with a single leg folds too. When it did not, one table carried
-    two shapes: folded matrices beside flat rows like `lint / clj-kondo`, which
+    two shapes: folded matrices beside flat rows like `lint / clippy`, which
     were then the only rows still repeating a parent nobody could fold away.
     """
     groups = []

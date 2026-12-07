@@ -1,0 +1,10 @@
+#!/bin/sh
+# Run the opt-in provider proof with test accounts.
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+case "${1:-}" in
+    --run) shift; exec "$ROOT/tools/e2e/live-providers.py" --live "$@" ;;
+    --plan|--help|-h) exec "$ROOT/tools/e2e/live-providers.py" "$@" ;;
+    '') exec "$ROOT/tools/e2e/live-providers.py" --plan ;;
+    *) echo 'Usage: bin/provider-live [--plan | --run] [--preset ID] [probe options]' >&2; exit 2 ;;
+esac

@@ -17,7 +17,7 @@
  */
 import type { LiveBadge, LiveStep } from './live-view';
 import { isViewTone, tallySum, validCodeLines, validCompareRows, validTally, type CodeLines, type CompareRow, type TallyDetail } from './view-detail';
-import activitySchema from '../../../../packages/vis-contract/resources/vis-contract/schema/activity.json';
+import activitySchema from '../../../../contract/schema/activity.json';
 
 const RESOURCE_LIMIT = activitySchema.$defs.row.properties.resources.maxItems;
 const HANDLE_LIMIT = activitySchema.$defs.handle_id;
@@ -937,7 +937,7 @@ export function activityProjectionFromWire(value: unknown): ActivityProjection |
 // event of that form carries `row_ids`, every row id in order, and only the rows that
 // changed since the previous event of that form on the same stream. The gateway and
 // this decoder keep that state per connection, so a reconnect starts with whole receipts.
-// The rules mirror `com.blockether.vis.contract.activity/decode-stream-event`.
+// The rules mirror the stream rules in `contract/schema/activity.json`.
 
 const ACTIVITY_STREAM_FORM_LIMIT = 256;
 

@@ -2,7 +2,7 @@ name: Commit policy
 
 on:
   push:
-    branches: [main]
+    branches: [main, vis1]
 
 permissions:
   contents: read

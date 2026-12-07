@@ -1,0 +1,148 @@
+//! Deliver operator events only to the worker generation that opened the View.
+
+use super::*;
+use crate::server::NativeRandom;
+use std::{cell::RefCell, rc::Weak, time::Duration};
+use tokio::sync::mpsc;
+use vis_core::{ports::Random, views::ExtensionViewBinding};
+
+#[derive(Debug)]
+pub(super) struct Binding {
+    current: RefCell<Option<Weak<dyn RuntimeWorker>>>,
+    targets: RefCell<BTreeSet<String>>,
+    events: mpsc::Sender<Call>,
+    session: String,
+}
+
+impl Binding {
+    pub(super) fn start(session: String) -> Rc<Self> {
+        let (events, mut recv) = mpsc::channel::<Call>(64);
+        let binding = Rc::new(Self {
+            current: RefCell::default(),
+            targets: RefCell::default(),
+            events,
+            session,
+        });
+        let generation = Rc::downgrade(&binding);
+        crate::server::spawn_local(Box::pin(async move {
+            while let Some(call) = recv.recv().await {
+                let until = tokio::time::Instant::now() + Duration::from_secs(5);
+                loop {
+                    let Some(peer) = generation.upgrade().and_then(|b| b.peer()) else {
+                        break;
+                    };
+                    let reply = peer.call(call.clone()).await;
+                    drop(peer);
+                    if !matches!(reply, Err(ref fault) if fault.code == "runtime-busy")
+                        || tokio::time::Instant::now() >= until
+                    {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            }
+        }));
+        binding
+    }
+
+    pub(super) fn bind(&self, peer: &Rc<dyn RuntimeWorker>, bound: &Bound) {
+        self.current.replace(Some(Rc::downgrade(peer)));
+        self.targets.replace(
+            bound
+                .bound
+                .iter()
+                .filter(|id| id.starts_with("apps/") || id.starts_with("app_actions/"))
+                .cloned()
+                .collect(),
+        );
+    }
+
+    fn peer(&self) -> Option<Rc<dyn RuntimeWorker>> {
+        self.current
+            .borrow()
+            .as_ref()?
+            .upgrade()
+            .filter(|p| p.is_active())
+    }
+}
+
+impl ExtensionViewBinding for Binding {
+    fn is_active(&self) -> bool {
+        self.peer().is_some()
+    }
+
+    fn has_callback(&self, target: &str) -> bool {
+        self.targets.borrow().contains(target)
+    }
+
+    fn event(&self, target: &str, event: Value) {
+        if let Some(call) = callback(
+            target.into(),
+            &self.session,
+            Object::from_iter([("event".into(), event)]),
+        ) {
+            let _ = self.events.try_send(call);
+        }
+    }
+}
+
+pub(super) fn callback(target: String, session: &str, arguments: Object) -> Option<Call> {
+    Some(Call {
+        call: CallId(NativeRandom.uuid()?),
+        target,
+        kind: CallKind::Callback,
+        arguments,
+        context: (!session.is_empty())
+            .then(|| ("session_id".into(), json!(session)))
+            .into_iter()
+            .collect(),
+    })
+}
+
+impl Extensions {
+    pub(in crate::host) fn is_active(&self) -> bool {
+        self.workers.iter().all(|worker| worker.peer.is_active())
+    }
+
+    pub(in crate::host) fn is_busy(&self) -> bool {
+        self.workers.iter().any(|worker| worker.peer.is_busy())
+    }
+
+    pub(in crate::host) async fn reopen_app(
+        &self,
+        call: vis_core::views::ViewReload,
+        root: Option<&Path>,
+        channel: Option<&str>,
+    ) -> bool {
+        let Some(worker) = self.workers.iter().find(|worker| {
+            worker.owner == call.extension
+                && worker
+                    .views
+                    .as_ref()
+                    .is_some_and(|view| view.has_callback(&call.hook))
+        }) else {
+            return false;
+        };
+        let cwd = root.map(Path::to_owned).or_else(|| env::current_dir().ok());
+        let mut arguments = Object::from_iter([
+            ("key".into(), json!(call.key)),
+            ("view_id".into(), json!(call.view_id)),
+            ("cwd".into(), json!(cwd)),
+            ("workspace_root".into(), json!(cwd)),
+            ("project_root".into(), json!(cwd)),
+            ("session_id".into(), json!(call.session)),
+            ("channel".into(), json!(channel)),
+        ]);
+        if let Some(root) = root {
+            arguments.insert("session_root".into(), json!(root));
+        }
+        let Some(request) = callback(
+            call.hook,
+            call.session.as_deref().unwrap_or_default(),
+            arguments,
+        ) else {
+            return false;
+        };
+        worker.peer.timed_call(request, 5_000).await.is_ok()
+    }
+}

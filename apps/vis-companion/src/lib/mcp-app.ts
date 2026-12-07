@@ -6,7 +6,7 @@
 // with the content security policy of the view. `McpAppBridge` is the host side
 // of the JSON-RPC dialect that the view speaks through the proxy.
 
-import gatewaySchema from '../../../../packages/vis-contract/resources/vis-contract/schema/gateway.json';
+import gatewaySchema from '../../../../contract/schema/gateway.json';
 import { VIEW_AGENT_NOTE_MAX } from './view';
 
 export const MCP_APP_MEDIA = 'application/vnd.vis.mcp-app+json';

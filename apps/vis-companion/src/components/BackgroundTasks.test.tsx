@@ -1,9 +1,8 @@
 /** @vitest-environment jsdom */
-import { attached, attachTransport } from '../lib/attach-test-fixture';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
-import fixture from '../../../../packages/vis-contract/resources/vis-contract/fixtures/task.json';
+import fixture from '../../../../contract/fixtures/task.json';
 import { CommandProvider, CommandRegistry } from '../lib/commands';
 import type { BackgroundTask, GatewayClient } from '../lib/gateway';
 import type { LiveView } from '../lib/live-view';
@@ -30,18 +29,23 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function mount(tasks: readonly BackgroundTask[], options: {
+function mount(tasks: readonly BackgroundTask[], options: {
   cancelTask?: GatewayClient['cancelTask'];
   readTask?: GatewayClient['readTask'];
   taskLog?: GatewayClient['taskLog'];
   views?: readonly LiveView[];
 } = {}) {
-  const cancelTask = options.cancelTask ?? vi.fn(async () => ({ requested: true as const }));
-  const { client, streams } = attachTransport({
+  let receive: (event: SseEvent) => void = () => {};
+  const cancelTask = options.cancelTask ?? vi.fn(async () => ({ requested: true }));
+  const client = {
     cancelTask,
     readTask: options.readTask,
     taskLog: options.taskLog ?? vi.fn(async () => null),
-  });
+    streamSessionEvents: (_: Map<string, number>, next: typeof receive) => {
+      receive = next;
+      return vi.fn();
+    },
+  } as unknown as GatewayClient;
   const subscriptions = new SessionSubscriptionHub(client);
   const registry = new CommandRegistry();
   const onOpenView = vi.fn();
@@ -53,14 +57,12 @@ async function mount(tasks: readonly BackgroundTask[], options: {
     </CommandProvider>,
   );
   cleanups.push(() => { ui.unmount(); subscriptions.dispose(); });
-  await act(async () => {});
-  const push = (event: SseEvent) => act(() => streams[0].emit({ session_id: sid, ...event }));
-  push(attached(sid));
-  push({ type: 'session.detail', attach_id: 1, tasks_seq: 0, tasks: [...tasks] });
+  const push = (event: SseEvent) => act(() => receive({ session_id: sid, ...event }));
+  push({ type: 'subscription.ready', cursor: 0, tasks: [...tasks] });
   return { cancelTask, onOpenView, push, registry };
 }
 
-it('prepends new Tasks newest first and holds ended rows at their first end time', async () => {
+it('prepends new Tasks newest first and holds ended rows at their first end time', () => {
   const older = row('t1', 'Older', { started_at: 20 });
   const newer = row('t2', 'Newer', { started_at: 30 });
   const latest = row('t3', 'Latest', { started_at: 40 });
@@ -76,13 +78,13 @@ it('prepends new Tasks newest first and holds ended rows at their first end time
   expect(holdRows(next, [unknown, latest, newer, updated], 70)[2]).toEqual({ task: newer });
 });
 
-it('hides waited-for calls until they reach three seconds, including calls that end sooner', async () => {
+it('hides waited-for calls until they reach three seconds, including calls that end sooner', () => {
   vi.useFakeTimers();
   // The shared clock moves on whole seconds: start on one, so the call shows 3s at three seconds.
   vi.setSystemTime(Math.floor(Date.now() / 1_000) * 1_000);
   const quick = row('t1', 'ls', { detached: false });
-  const long = row('t2', 'clojure -M:test', { detached: false });
-  const { push, registry } = await mount([quick, long]);
+  const long = row('t2', 'cargo test --workspace', { detached: false });
+  const { push, registry } = mount([quick, long]);
   expect(registry.isAvailable('background-tasks')).toBe(false);
   expect(registry.isAvailable('background-stop-all')).toBe(false);
   expect(screen.queryByText(/in background/)).toBeNull();
@@ -91,13 +93,13 @@ it('hides waited-for calls until they reach three seconds, including calls that 
   expect(screen.queryByText(/in background/)).toBeNull();
   act(() => vi.advanceTimersByTime(1));
   fireEvent.click(chip());
-  expect(dialog()).toHaveTextContent('clojure -M:test');
+  expect(dialog()).toHaveTextContent('cargo test --workspace');
   expect(dialog()).toHaveTextContent('3s');
   expect(dialog()).not.toHaveTextContent('ls');
 });
 
-it('shows a detached Task immediately and leaves subagents in the agent dock', async () => {
-  await mount([row('t1', 'linear.list_issues'), row('t2', 'Review', { kind: 'subagent' })]);
+it('shows a detached Task immediately and leaves subagents in the agent dock', () => {
+  mount([row('t1', 'linear.list_issues'), row('t2', 'Review', { kind: 'subagent' })]);
   expect(chip()).toHaveTextContent('1 in background');
   chord('b');
   expect(dialog()).toHaveTextContent('Background · 1');
@@ -108,8 +110,8 @@ it('shows a detached Task immediately and leaves subagents in the agent dock', a
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 
-it('does not show the chip or bind its commands for subagents alone', async () => {
-  const { registry } = await mount([row('t1', 'Review', { kind: 'subagent' })]);
+it('does not show the chip or bind its commands for subagents alone', () => {
+  const { registry } = mount([row('t1', 'Review', { kind: 'subagent' })]);
   expect(screen.queryByText(/in background/)).toBeNull();
   expect(registry.isAvailable('background-tasks')).toBe(false);
   expect(registry.isAvailable('background-stop-all')).toBe(false);
@@ -120,7 +122,7 @@ it('stops only the selected Task with x and keeps it disabled until it ends', as
   const second = row('t2', 'List files', { started_at: 10 });
   let finish!: (outcome: { requested: true }) => void;
   const cancelTask = vi.fn(() => new Promise<{ requested: true }>((resolve) => { finish = resolve; }));
-  const { push } = await mount([first, second], { cancelTask });
+  const { push } = mount([first, second], { cancelTask });
   fireEvent.click(chip());
   key('ArrowDown');
   key('x');
@@ -144,7 +146,7 @@ it('keeps ended rows in place and retains the selected Task across arrivals and 
   const first = row('t1', 'First', { started_at: now - 2000, view_ids: [view.id] });
   const second = row('t2', 'Second', { started_at: now - 4000 });
   const third = row('t3', 'Third', { started_at: now });
-  const { cancelTask, onOpenView, push } = await mount([first, second], { views: [view] });
+  const { cancelTask, onOpenView, push } = mount([first, second], { views: [view] });
   fireEvent.click(chip());
   const rows = () => within(dialog()).getAllByText(/^(First|Second|Third)$/);
   const selected = () => dialog().querySelector('[aria-current="true"]');
@@ -179,8 +181,8 @@ it('keeps ended rows in place and retains the selected Task across arrivals and 
   expect(rows().map((node) => node.textContent)).toEqual(['Third', 'Second']);
 });
 
-it('keeps the scroll offset from the bottom when a new Task makes the list taller than its panel', async () => {
-  const { push } = await mount([row('t1', 'Watch files')]);
+it('keeps the scroll offset from the bottom when a new Task makes the list taller than its panel', () => {
+  const { push } = mount([row('t1', 'Watch files')]);
   vi.spyOn(chip(), 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ y: window.innerHeight - 80 }));
   fireEvent.click(chip());
   const panel = dialog();
@@ -196,16 +198,16 @@ it('keeps the scroll offset from the bottom when a new Task makes the list talle
   expect(scroller.scrollTop).toBe(40);
 });
 
-it('selects a clicked row that has no view', async () => {
-  await mount([row('t1', 'Watch files', { started_at: 20 }), row('t2', 'Tests', { started_at: 10 })]);
+it('selects a clicked row that has no view', () => {
+  mount([row('t1', 'Watch files', { started_at: 20 }), row('t2', 'Tests', { started_at: 10 })]);
   fireEvent.click(chip());
   fireEvent.click(within(dialog()).getByRole('button', { name: 'Tests' }));
   expect(dialog().querySelector('[aria-current="true"]')).toHaveTextContent('Tests');
 });
 
-it('opens the selected Task view with Enter', async () => {
+it('opens the selected Task view with Enter', () => {
   const view = { id: 'output', title: 'Output', nodes: [], seq: 0 };
-  const { onOpenView } = await mount([row('t1', 'Watch files', { started_at: 20 }), row('t2', 'Tests', { started_at: 10, view_ids: [view.id] })], { views: [view] });
+  const { onOpenView } = mount([row('t1', 'Watch files', { started_at: 20 }), row('t2', 'Tests', { started_at: 10, view_ids: [view.id] })], { views: [view] });
   fireEvent.click(chip());
   key('ArrowDown');
   key('Enter');
@@ -214,7 +216,7 @@ it('opens the selected Task view with Enter', async () => {
 });
 
 it('opens the confirmation with C-x b s and stops listed Tasks and running subagents with Enter', async () => {
-  const { cancelTask } = await mount([
+  const { cancelTask } = mount([
     row('t1', 'Watch files'), row('t2', 'List files'), row('t3', 'Review', { kind: 'subagent' }),
     row('t4', 'Done', { kind: 'subagent', state: 'done' }), row('t5', 'Quick', { detached: false }),
     row('t6', 'Other session', { session_id: 'other', kind: 'subagent' }),
@@ -227,8 +229,8 @@ it('opens the confirmation with C-x b s and stops listed Tasks and running subag
   for (const id of ['t1', 't2', 't3']) expect(cancelTask).toHaveBeenCalledWith(sid, id);
 });
 
-it('uses Escape to leave the confirmation first and the popover second', async () => {
-  const { cancelTask } = await mount([row('t1', 'Watch files'), row('t2', 'Review', { kind: 'subagent' })]);
+it('uses Escape to leave the confirmation first and the popover second', () => {
+  const { cancelTask } = mount([row('t1', 'Watch files'), row('t2', 'Review', { kind: 'subagent' })]);
   chord('b');
   chord('s');
   expect(within(dialog()).getByRole('alert')).toHaveTextContent('Stop 1 task and 1 agent?');
@@ -247,25 +249,25 @@ it('uses Escape to leave the confirmation first and the popover second', async (
   }
 });
 
-it('shows stop all only for more than one row, also when subagents run', async () => {
-  await mount([row('t1', 'Watch files')]);
+it('shows stop all only for more than one row, also when subagents run', () => {
+  mount([row('t1', 'Watch files')]);
   fireEvent.click(chip());
   expect(within(dialog()).queryByRole('button', { name: /stop all/ })).toBeNull();
   key('Escape');
   cleanups.splice(0).forEach((cleanup) => cleanup());
-  await mount([row('t1', 'Watch files'), row('t2', 'Review', { kind: 'subagent' })]);
+  mount([row('t1', 'Watch files'), row('t2', 'Review', { kind: 'subagent' })]);
   fireEvent.click(chip());
   expect(within(dialog()).queryByRole('button', { name: /stop all/ })).toBeNull();
   key('Escape');
   cleanups.splice(0).forEach((cleanup) => cleanup());
-  await mount([row('t1', 'Watch files'), row('t3', 'Build')]);
+  mount([row('t1', 'Watch files'), row('t3', 'Build')]);
   fireEvent.click(chip());
   expect(within(dialog()).getByRole('button', { name: /stop all/ })).toBeEnabled();
 });
 
 it('shows the output of a Task without a view with Enter, and Escape goes back to the list', async () => {
   const taskLog = vi.fn(async () => ['building', 'done']);
-  await mount([row('t1', 'make', { kind: 'bash' })], { taskLog });
+  mount([row('t1', 'make', { kind: 'bash' })], { taskLog });
   fireEvent.click(chip());
   await act(async () => key('Enter'));
   expect(taskLog).toHaveBeenCalledWith(sid, 't1');
@@ -278,7 +280,7 @@ it('shows the output of a Task without a view with Enter, and Escape goes back t
 });
 
 it('does not stop work when Enter activates the No button', async () => {
-  const { cancelTask } = await mount([row('t1', 'Watch files'), row('t2', 'List files')]);
+  const { cancelTask } = mount([row('t1', 'Watch files'), row('t2', 'List files')]);
   fireEvent.click(chip());
   fireEvent.click(within(dialog()).getByRole('button', { name: /stop all/ }));
   within(dialog()).getByRole('button', { name: /no$/ }).focus();
@@ -297,7 +299,7 @@ it.each(['already_ended', 'already_requested', 'request failure'] as const)(
       if (reason === 'request failure') throw new Error('offline');
       return { requested: false as const, reason };
     });
-    const { registry } = await mount([task], { cancelTask, readTask });
+    const { registry } = mount([task], { cancelTask, readTask });
     fireEvent.click(chip());
     await act(async () => fireEvent.click(stop('Watch files')));
     if (reason === 'request failure') {
@@ -324,7 +326,7 @@ it('does not bring back a Task that ends while a refusal refresh is in flight', 
   let finish!: (task: BackgroundTask) => void;
   const readTask = vi.fn(() => new Promise<BackgroundTask>((resolve) => { finish = resolve; }));
   const cancelTask = vi.fn(async () => ({ requested: false as const, reason: 'already_requested' as const }));
-  const { push } = await mount([task], { cancelTask, readTask });
+  const { push } = mount([task], { cancelTask, readTask });
   fireEvent.click(chip());
   await act(async () => fireEvent.click(stop('Watch files')));
   expect(readTask).toHaveBeenCalledWith(sid, task.id);

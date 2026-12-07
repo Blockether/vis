@@ -5,7 +5,7 @@
  * Versioning has no hand-edited state. The iOS project's own MARKETING_VERSION /
  * CURRENT_PROJECT_VERSION are IGNORED and passed as build settings instead:
  *
- *   CFBundleShortVersionString = repo-root VIS_VERSION       (the release users see)
+ *   CFBundleShortVersionString = repo-root Cargo.toml version       (the release users see)
  *   CFBundleVersion            = `git rev-list --count HEAD`  (strictly monotonic)
  *
  * so `ios/` stays a disposable, regenerable Capacitor output (it is gitignored)
@@ -99,10 +99,10 @@ const capture = (cmd, cmdArgs, opts = {}) => {
   return res.status === 0 ? res.stdout.trim() : '';
 };
 
-// Repo-root VIS_VERSION is the source of truth; npm metadata mirrors it.
+// The repo-root Cargo.toml workspace version is the source of truth; npm metadata mirrors it.
 const marketingVersion = syncPackageVersion();
 const buildNumber = flag('build') ?? capture('git', ['rev-list', '--count', 'HEAD']);
-if (!/^\d+(\.\d+)*$/.test(marketingVersion)) die(`bad VIS_VERSION "${marketingVersion}"`);
+if (!/^\d+(\.\d+)*$/.test(marketingVersion)) die(`bad product version "${marketingVersion}"`);
 if (!/^\d+$/.test(buildNumber)) die(`bad --build "${buildNumber}" (git rev-list unavailable?)`);
 
 // App Store Connect accepts uploads after April 2027 only from the iOS 27 SDK (Xcode 27).

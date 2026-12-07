@@ -1,0 +1,433 @@
+//! Resolve reasoning controls after the router selects a model and API style.
+use crate::{catalog::Model, presets::ApiStyle};
+use serde_json::{Map, Value, json};
+
+const RUNGS: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Wire {
+    OpenAi,
+    Claude,
+    Zai,
+    Glm,
+    Gemini,
+    Managed,
+}
+
+fn wire(provider: &str, style: ApiStyle, model: &Model) -> Wire {
+    if matches!(style, ApiStyle::Gemini | ApiStyle::CloudCode) {
+        return Wire::Gemini;
+    }
+    let name = &model.name;
+    if provider == "github-copilot" && (name.starts_with("gemini-") || name.starts_with("grok-")) {
+        return Wire::Managed;
+    }
+    if matches!(provider, "zai" | "zai-coding-plan" | "zai-coding") && name.starts_with("glm-") {
+        return if ["glm-5.2", "glm-5.3", "glm-5.4"]
+            .iter()
+            .any(|stem| name.starts_with(stem))
+        {
+            Wire::Glm
+        } else {
+            Wire::Zai
+        };
+    }
+    if style == ApiStyle::Messages {
+        Wire::Claude
+    } else {
+        Wire::OpenAi
+    }
+}
+
+fn rank(value: &str) -> Option<usize> {
+    RUNGS
+        .iter()
+        .position(|rung| rung.eq_ignore_ascii_case(value.trim()))
+}
+
+pub(crate) fn configurable(provider: &str, style: ApiStyle, model: &Model) -> bool {
+    model.reasoning == Some(true)
+        && matches!(
+            wire(provider, style, model),
+            Wire::OpenAi | Wire::Claude | Wire::Glm
+        )
+}
+
+pub(crate) fn options(provider: &str, style: ApiStyle, model: &Model) -> Vec<&'static str> {
+    if !configurable(provider, style, model) {
+        return Vec::new();
+    }
+    RUNGS
+        .into_iter()
+        .filter(|rung| {
+            model
+                .effort_options
+                .iter()
+                .any(|v| v.trim().eq_ignore_ascii_case(rung))
+        })
+        .collect()
+}
+
+pub(crate) fn adaptive(provider: &str, style: ApiStyle, model: &Model) -> bool {
+    if wire(provider, style, model) != Wire::Claude || model.reasoning != Some(true) {
+        return false;
+    }
+    let advertised = model.effort_options.iter().any(|v| rank(v).is_some());
+    if advertised != model.budget_tokens {
+        return advertised;
+    }
+    let name = model.name.to_ascii_lowercase().replace('.', "-");
+    [
+        "claude-fable-5",
+        "claude-mythos-5",
+        "claude-sonnet-5",
+        "claude-opus-5",
+        "claude-haiku-5-5",
+        "claude-opus-4-6",
+        "claude-opus-4-7",
+        "claude-opus-4-8",
+        "claude-sonnet-4-6",
+    ]
+    .iter()
+    .any(|stem| {
+        name.strip_prefix(stem)
+            .is_some_and(|tail| tail.is_empty() || tail.starts_with('-'))
+    })
+}
+
+fn at_most(wanted: usize, offered: &[&'static str]) -> Option<&'static str> {
+    let mut thinking = offered
+        .iter()
+        .copied()
+        .filter(|rung| rank(rung).is_some_and(|i| i >= 2))
+        .peekable();
+    let least = *thinking.peek()?;
+    Some(
+        thinking
+            .take_while(|rung| rank(rung).is_some_and(|i| i <= wanted))
+            .last()
+            .unwrap_or(least),
+    )
+}
+
+/// Produce only controls this route can accept. An explicit extra body can override them.
+pub fn controls(
+    provider: &str,
+    style: ApiStyle,
+    model: &Model,
+    level: Option<&str>,
+    effort: Option<&str>,
+    display: Option<&str>,
+) -> Map<String, Value> {
+    if model.reasoning != Some(true) {
+        return Map::new();
+    }
+    let level = match level
+        .map(str::trim)
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "off" => Some(0),
+        "quick" | "low" => Some(1),
+        "balanced" => Some(2),
+        "deep" => Some(3),
+        _ => None,
+    };
+    let offered = options(provider, style, model);
+    let exact = effort
+        .and_then(rank)
+        .and_then(|i| RUNGS.get(i).copied())
+        .filter(|rung| offered.contains(rung));
+    let mut body = Map::new();
+    let wire = wire(provider, style, model);
+    match wire {
+        Wire::Managed => {}
+        Wire::OpenAi => {
+            let available = if offered.is_empty() {
+                &RUNGS[2..=4]
+            } else {
+                offered.as_slice()
+            };
+            if let Some(value) = exact.or_else(|| {
+                level.and_then(|i| {
+                    if i == 0 {
+                        available.first().copied()
+                    } else {
+                        at_most(*[0, 2, 3, 6].get(i)?, available)
+                    }
+                })
+            }) {
+                body.insert("reasoning_effort".into(), json!(value));
+            }
+        }
+        Wire::Claude => {
+            if exact.is_none() && level == Some(0) {
+                body.insert("thinking".into(), json!({"type":"disabled"}));
+            } else if adaptive(provider, style, model) {
+                let display = if display.is_some_and(|d| d.trim().eq_ignore_ascii_case("omitted")) {
+                    "omitted"
+                } else {
+                    "summarized"
+                };
+                body.insert(
+                    "thinking".into(),
+                    json!({"type":"adaptive","display":display}),
+                );
+                let available = if offered.is_empty() {
+                    &RUNGS[2..]
+                } else {
+                    offered.as_slice()
+                };
+                if let Some(value) =
+                    exact.or_else(|| level.and_then(|i| at_most(*[0, 2, 4, 6].get(i)?, available)))
+                {
+                    body.insert("output_config".into(), json!({"effort":value}));
+                }
+            } else if let Some(value) = exact {
+                body.insert("output_config".into(), json!({"effort":value}));
+            } else if let Some(i @ 1..=3) = level
+                && let Some(budget) = [0, 1024, 8192, 24000].get(i)
+            {
+                body.insert(
+                    "thinking".into(),
+                    json!({"type":"enabled","budget_tokens":budget}),
+                );
+            }
+        }
+        Wire::Glm | Wire::Zai => {
+            let is_glm = wire == Wire::Glm;
+            let value = exact.or_else(|| {
+                is_glm.then_some(level).flatten().and_then(|i| match i {
+                    1 if offered.contains(&"low") => Some("low"),
+                    2 => Some("high"),
+                    3 => Some("max"),
+                    _ => None,
+                })
+            });
+            if let Some(value) = value {
+                body.insert("reasoning_effort".into(), json!(value));
+            }
+            if exact.is_some() || level.is_some() {
+                let enabled = value.is_some() || !is_glm && level.is_some_and(|i| i >= 2);
+                let mut thinking = json!({"type":if enabled { "enabled" } else { "disabled" }});
+                if is_glm && enabled {
+                    // Vis asks the provider to keep earlier thinking across turns.
+                    thinking["clear_thinking"] = false.into();
+                }
+                body.insert("thinking".into(), thinking);
+            }
+        }
+        Wire::Gemini => {
+            // Gemini 2.5 Pro cannot disable thinking. Its minimum is 128 tokens.
+            if let Some(i) = level
+                && model.budget_tokens
+                && model.name.starts_with("gemini-2.5-")
+            {
+                let minimum = if model.name.starts_with("gemini-2.5-pro") {
+                    128
+                } else {
+                    0
+                };
+                if let Some(budget) = [minimum, 1024, 8192, 24000].get(i) {
+                    body.insert("thinkingConfig".into(), json!({"thinkingBudget":budget}));
+                }
+            } else if let Some(i) = level.filter(|i| *i != 0)
+                && model.name.starts_with("gemini-3")
+            {
+                let offered: Vec<_> = RUNGS
+                    .into_iter()
+                    .filter(|rung| {
+                        model
+                            .effort_options
+                            .iter()
+                            .any(|v| v.trim().eq_ignore_ascii_case(rung))
+                    })
+                    .collect();
+                if let Some(level) = [0, 2, 3, 4].get(i).and_then(|w| at_most(*w, &offered)) {
+                    body.insert(
+                        "thinkingConfig".into(),
+                        json!({"thinkingLevel":level.to_ascii_uppercase()}),
+                    );
+                }
+            }
+        }
+    }
+    body
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reasoning_wire_cases() {
+        let cases = [
+            (
+                "openai-codex",
+                ApiStyle::Responses,
+                "o3",
+                "none high",
+                false,
+                Some("quick"),
+                None,
+                json!({"reasoning_effort":"high"}),
+            ),
+            (
+                "openai-codex",
+                ApiStyle::Responses,
+                "o3",
+                "none high",
+                false,
+                Some("deep"),
+                Some(" NONE "),
+                json!({"reasoning_effort":"none"}),
+            ),
+            (
+                "openai-codex",
+                ApiStyle::Responses,
+                "o3",
+                "none high",
+                false,
+                Some("deep"),
+                Some("xhigh"),
+                json!({"reasoning_effort":"high"}),
+            ),
+            (
+                "github-copilot",
+                ApiStyle::Chat,
+                "gemini-3-pro",
+                "low high",
+                false,
+                Some("deep"),
+                Some("high"),
+                json!({}),
+            ),
+            (
+                "anthropic",
+                ApiStyle::Messages,
+                "claude-opus-4.8",
+                "low high max",
+                false,
+                None,
+                None,
+                json!({"thinking":{"type":"adaptive","display":"omitted"}}),
+            ),
+            (
+                "anthropic",
+                ApiStyle::Messages,
+                "claude-opus-4.8",
+                "low high max",
+                false,
+                Some("balanced"),
+                None,
+                json!({"thinking":{"type":"adaptive","display":"omitted"},"output_config":{"effort":"high"}}),
+            ),
+            (
+                "anthropic",
+                ApiStyle::Messages,
+                "claude-sonnet-4-5",
+                "",
+                true,
+                Some("deep"),
+                None,
+                json!({"thinking":{"type":"enabled","budget_tokens":24000}}),
+            ),
+            (
+                "anthropic",
+                ApiStyle::Messages,
+                "claude-sonnet-4-5",
+                "",
+                true,
+                Some("off"),
+                None,
+                json!({"thinking":{"type":"disabled"}}),
+            ),
+            (
+                "zai",
+                ApiStyle::Messages,
+                "glm-5.2",
+                "high max",
+                false,
+                Some("quick"),
+                None,
+                json!({"thinking":{"type":"disabled"}}),
+            ),
+            (
+                "zai",
+                ApiStyle::Messages,
+                "glm-5.3",
+                "low high max",
+                false,
+                Some("quick"),
+                None,
+                json!({"thinking":{"type":"enabled","clear_thinking":false},"reasoning_effort":"low"}),
+            ),
+            (
+                "zai",
+                ApiStyle::Chat,
+                "glm-5",
+                "",
+                false,
+                Some("balanced"),
+                None,
+                json!({"thinking":{"type":"enabled"}}),
+            ),
+            (
+                "google-gemini",
+                ApiStyle::Gemini,
+                "gemini-2.5-pro",
+                "",
+                true,
+                Some("off"),
+                None,
+                json!({"thinkingConfig":{"thinkingBudget":128}}),
+            ),
+            (
+                "google-gemini",
+                ApiStyle::CloudCode,
+                "gemini-3-pro",
+                "low high",
+                false,
+                Some("deep"),
+                None,
+                json!({"thinkingConfig":{"thinkingLevel":"HIGH"}}),
+            ),
+        ];
+        for (provider, style, name, rungs, budget_tokens, level, effort, expected) in cases {
+            let model = Model {
+                name: name.into(),
+                reasoning: Some(true),
+                effort_options: rungs.split_whitespace().map(str::to_owned).collect(),
+                budget_tokens,
+                ..Model::default()
+            };
+            assert_eq!(
+                Value::Object(controls(
+                    provider,
+                    style,
+                    &model,
+                    level,
+                    effort,
+                    Some("omitted")
+                )),
+                expected,
+                "{provider} {name} {level:?} {effort:?}"
+            );
+            assert!(
+                controls(
+                    provider,
+                    style,
+                    &Model {
+                        reasoning: Some(false),
+                        ..model
+                    },
+                    level,
+                    effort,
+                    None
+                )
+                .is_empty()
+            );
+        }
+    }
+}

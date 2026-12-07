@@ -5,7 +5,7 @@ import { Button, Select } from './ui';
 
 // A CSV/TSV artifact is DATA, not a picture. `attach` emits it as a
 // ````vis-table` fence and BOTH surfaces paint it as a real grid: the TUI through
-// `channel_tui/table.clj`, the companion through this component. Parsing, paging
+// its table widget, the companion through this component. Parsing, paging
 // and sorting are pure functions so the behaviour is testable without a DOM,
 // exactly like the TUI's primitives.
 

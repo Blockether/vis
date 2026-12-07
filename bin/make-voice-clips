@@ -38,7 +38,7 @@ CLIP_RATE=24000 # what the Mimi encoder wants; sherpa resamples anything else
 PACK_NAME="pocket-voice-clips"
 # A pinned revision, so the same command fetches the same bytes.
 REVISION="323332d33f997de8394f24a193e1a76df720e01a"
-UPSTREAM="https://huggingface.co/kyutai/tts-voices/resolve/${REVISION}"
+SOURCE_URL="https://huggingface.co/kyutai/tts-voices/resolve/${REVISION}"
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 out_dir="${repo_root}/dist/${PACK_NAME}"
@@ -86,7 +86,7 @@ while IFS='|' read -r id label gender licence source sha text; do
   [[ -z "$id" ]] && continue
   raw="${work_dir}/${id}-source.wav"
   echo "==> ${id}: ${label}, ${gender}, ${licence}"
-  curl -fsSL "${UPSTREAM}/${source}" -o "$raw"
+  curl -fsSL "${SOURCE_URL}/${source}" -o "$raw"
   actual="$(digest_of "$raw")"
   if [[ "$actual" != "$sha" ]]; then
     echo "${source}: expected sha256 ${sha}, got ${actual}" >&2

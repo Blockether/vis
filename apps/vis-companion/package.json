@@ -1,6 +1,6 @@
 {
   "name": "vis-companion",
-  "version": "0.10.1",
+  "version": "0.10.0",
   "private": true,
   "description": "Universal (web / Android / iOS) companion for the vis gateway — React + Tailwind + Capacitor.",
   "type": "module",
@@ -9,7 +9,6 @@
   },
   "scripts": {
     "sync:version": "node scripts/version.mjs",
-    "gen:themes": "cd ../.. && clojure -X:companion-themes",
     "gen:live-vocabulary": "node scripts/gen-live-vocabulary.mjs",
     "dev": "vite",
     "predev": "node scripts/version.mjs",

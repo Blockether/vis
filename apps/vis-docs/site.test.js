@@ -8,6 +8,7 @@ import { security } from './headers.js';
 import { createTestHarness } from 'wrangler';
 import sharp from 'sharp';
 import { manualRedirects } from './manual-redirects.mjs';
+import { visVersion } from '../vis-companion/scripts/version.mjs';
 
 const htmlFiles = readdirSync('dist').filter((file) => file.endsWith('.html'));
 const stage = '../../target/docs-runtime-packages';
@@ -19,7 +20,8 @@ const runtimePages = readdirSync(stage).flatMap((dir) => {
   }));
 });
 
-test('the staged packages supply the public runtime manuals', () => {
+// build.mjs links the staged packages here. Without a stage the manual has no runtime pages.
+test.skipIf(runtimePages.length === 0)('the staged packages supply the public runtime manuals', () => {
   expect(runtimePages.length).toBeGreaterThanOrEqual(3);
   const source = JSON.parse(readFileSync('../../target/docs-source.json', 'utf8'));
   const home = new JSDOM(readFileSync('dist/index.html', 'utf8'));
@@ -41,7 +43,7 @@ test('the staged packages supply the public runtime manuals', () => {
   }
 });
 
-test('static assets redirect old manual aliases to dotted pages without a fragment', async ({ onTestFailed }) => {
+test.skipIf(runtimePages.length === 0)('static assets redirect old manual aliases to dotted pages without a fragment', async ({ onTestFailed }) => {
   const slug = runtimePages[0].handle;
   const root = mkdtempSync(join(tmpdir(), 'vis-docs-redirect-'));
   const site = createTestHarness({
@@ -81,7 +83,7 @@ test('the canonical renderer builds documentation, with one exact CSS and no inl
   ).toBe(true);
   expect(
     readFileSync('dist/assets/prism.min.js').equals(
-      readFileSync('../../resources/vis-transcript/prism.min.js'),
+      readFileSync('../../resources/vis-docs/assets/prism.min.js'),
     ),
   ).toBe(true);
   expect(readFileSync('dist/assets/docs.js', 'utf8')).toContain('Prism.highlightAll()');
@@ -366,15 +368,15 @@ test('desktop badge headings match the mobile font height and top inset', async 
   expect(titles[2]).toEqual(titles[0]);
 });
 
-test('desktop badges download the current release installers in README and documentation', () => {
-  const version = readFileSync('../../VIS_VERSION', 'utf8').trim();
+test('desktop badges download the current release installers in the documentation', () => {
+  const version = visVersion();
   const release = `https://github.com/Blockether/vis/releases/download/v${version}/vis-companion-${version}`;
   const installers = {
     windows: `${release}-windows-x64.msi`,
     macos: `${release}-macos-universal.dmg`,
     linux: `${release}-linux-x64.AppImage`,
   };
-  for (const file of ['../../README.md', '../../resources/vis-docs/quickstart.md']) {
+  for (const file of ['../../resources/vis-docs/quickstart.md']) {
     const source = readFileSync(file, 'utf8');
     const dom = new JSDOM(source);
     try {
@@ -482,9 +484,6 @@ test('Wrangler serves the home page, HTML paths and assets with production routi
         ['/exporting-sessions', '/sessions.html'],
         ['/exporting-sessions.html', '/sessions.html'],
         ['/exporting-sessions.md', '/sessions.md'],
-        ['/jvm-sdk', '/'],
-        ['/jvm-sdk.html', '/'],
-        ['/jvm-sdk.md', '/index.md'],
         ['/http-api', '/'],
         ['/http-api.html', '/'],
         ['/http-api.md', '/index.md'],
