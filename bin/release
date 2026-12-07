@@ -476,6 +476,16 @@ def runtime_pins(lock=RUNTIME_LOCK):
         yield name, parts[0], parts[1]
 
 
+def package_command(source, target, stage, shell_path, windows=os.name == "nt"):
+    """The command that builds one runtime package from its source."""
+    script = source / "build-package.py"
+    if windows and script.is_file():
+        # The build-package.py entry point needs no POSIX shell. The shell of Git for
+        # Windows is x64, and on Windows arm64 it runs under emulation (dry run 47852396354).
+        return [sys.executable, str(script), target, str(stage)]
+    return [BASH, shell_path(source / "build-package"), target, shell_path(stage)]
+
+
 def prepare_runtime(work, url, revision, target):
     stage = work / "package"
     # Cargo must not find the gateway workspace above the runtime source.
@@ -495,8 +505,7 @@ def prepare_runtime(work, url, revision, target):
         env = dict(os.environ)
         env.pop("CARGO_TARGET_DIR", None)
         env["CARGO_BUILD_JOBS"] = os.getenv("VIS_BUILD_JOBS", "2")
-        sp.run([BASH, shell_path(source / "build-package"), target, shell_path(stage)],
-               cwd=source, env=env, check=True)
+        sp.run(package_command(source, target, stage, shell_path), cwd=source, env=env, check=True)
         if runtime_git("git", "-C", source, "status", "--porcelain", "--untracked-files=no"):
             raise ValueError("The runtime build changed its tracked source.")
     if not stage.is_dir() or stage.resolve() != stage:

@@ -198,6 +198,18 @@ class ReleaseTest(unittest.TestCase):
             _, id, version = prepare(self.work.resolve(), "url", "revision", "macos-arm64")
         self.assertEqual((id, version), ("example", "1"))
 
+    def test_windows_builds_a_package_without_a_posix_shell(self):
+        # Dry run 47852396354: the emulated x64 Git bash crashed on Windows arm64.
+        command = RELEASE["package_command"]
+        source, stage = self.work / "source", self.work / "stage"
+        source.mkdir()
+        shell = command(source, "windows-arm64", stage, str, windows=True)
+        self.assertEqual(shell[0], RELEASE["BASH"])
+        (source / "build-package.py").write_text("")
+        native = command(source, "windows-arm64", stage, str, windows=True)
+        self.assertEqual(native, [sys.executable, str(source / "build-package.py"), "windows-arm64", str(stage)])
+        self.assertEqual(command(source, "linux-x64", stage, str, windows=False)[0], RELEASE["BASH"])
+
     def test_windows_builds_each_available_package(self):
         # Dry run 47818142020: no Windows bundle had a session runtime. Each
         # Windows platform must build the packages that the lock has for it.
