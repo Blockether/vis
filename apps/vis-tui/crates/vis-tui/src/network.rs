@@ -846,12 +846,7 @@ async fn open_session(
     id: &str,
     tools: &mut Option<Vec<String>>,
 ) -> Result<Message, Error> {
-    let (session, mut data) = client.session_detail(id).await?;
-    if !data["resume"]["workspace"]["root"].is_string()
-        && let Ok(workspace) = client.session_workspace(&session.id).await
-    {
-        data["workspace"] = workspace;
-    }
+    let (session, data) = client.session_detail(id).await?;
     if let Some(tools) = tools.take()
         && let Err(error) = client.set_saved_session_tools(&session.id, &tools).await
     {
@@ -1343,7 +1338,6 @@ async fn read_or_write(
         SessionRequest::CancelCurrent { owner_key, .. } => {
             retry_cancel(|| client.state_cancel_current(id, owner_key)).await
         }
-        SessionRequest::Workspace { .. } => client.session_workspace(id).await,
         SessionRequest::Vc => client.session_vc(id).await,
         SessionRequest::ProbeOwnedTurn { owner_key, .. } => {
             let answer = client.state_turns(id).await?;

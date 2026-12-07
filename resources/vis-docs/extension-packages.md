@@ -165,8 +165,8 @@ changing declarations or links.
 
 ## Load extensions from nested projects
 
-Vis skips nested `<repository>/.vis/extensions/` directories by default. Add glob sources to the workspace's
-`vis.yml`.
+Vis skips nested `<repository>/.vis/extensions/` directories by default. Add glob sources to the `vis.yml` of the
+session root.
 
 ```yaml
 extensions:
@@ -183,7 +183,7 @@ extensions:
 | Matches | The runtime picks files and directory entries. `extension sync` skips globs. For loose files with the same registered name, the last match wins. Other files load if one fails. |
 
 [`context.project_root()`](extension-api.md#project-root) finds the nearest ancestor of the entry file with
-a `.vis` directory. Here that's `repositories/<name>` in both workspace and repository sessions. An active
+a `.vis` directory. Here that's `repositories/<name>` in sessions at the parent folder and in repository sessions. An active
 nested extension points the session's project rules to its `AGENTS.md` or `CLAUDE.md`. The model reads that
 file before using project tools or working there. Vis leaves the file out of individual requests.
 

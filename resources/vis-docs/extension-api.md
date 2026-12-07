@@ -403,14 +403,14 @@ Prefer named SDK operations. Keep secrets out of logs, results, and notification
 | `secrets.forget(handle)` | Removes a secret's cached value. |
 | `secrets.write_file(path, text)` | Writes a private file on the machine that calls it. |
 
-## Workspace root
+## Session root
 
-`context.workspace_root()` returns a `pathlib.Path`. `context.workspace_files()` lists Git-visible files or
+`context.session_root()` returns a `pathlib.Path`. `context.vc_files()` lists Git-visible files or
 returns `None` without local Git data. Use `fs` to pick a session.
 
 ## Project root
 
-`context.project_root()` returns the extension's project path. It can differ from `context.workspace_root()`
+`context.project_root()` returns the extension's project path. It can differ from `context.session_root()`
 with several repositories.
 
 ## Python environment
@@ -451,7 +451,7 @@ Sources use `types.AttachmentFigure` and `types.AttachmentImage`. Publish callba
 
 ## Filesystem and processes
 
-Paths start at the session workspace. Pass `session=` to pick another session. Check its access policy
+Paths start at the session root. Pass `session=` to pick another session. Check its access policy
 before writing or deleting. The engine enforces it.
 
 | Operation | Result |
@@ -500,8 +500,8 @@ async def read_status():
 | --- | --- |
 | Fixed path | Declare it in `vis-extension.json`. |
 | Host-specific path | At load, call `ext.grant(path, mode="read", reason=...)`. Only installed packages approved with `--trust` can add these paths. Vis checks path and mode. Grants apply only to the extension's jailed child processes. Use `mode="read_write"` only where the tool writes. [Process jail](jail.md) |
-| Worker session files | Add to `grants` in `vis-extension.json`, for example `{"path":"${workspace}","mode":"read","reason":"Read project reports."}`. Review and install with `--trust`. Reinstall with `--trust` to approve the request for an existing install. |
-| Approved worker | Starts in the active workspace and can read it and the session's configured roots. Use `read_write` only for changes to project files. Session jail rules still apply. The grant covers workers in a session only. |
+| Worker session files | Add to `grants` in `vis-extension.json`, for example `{"path":"${root}","mode":"read","reason":"Read project reports."}`. Review and install with `--trust`. Reinstall with `--trust` to approve the request for an existing install. |
+| Approved worker | Starts in the session root and can read it and the session's configured roots. Use `read_write` only for changes to project files. Session jail rules still apply. The grant covers workers in a session only. |
 
 ### Background work and reload
 

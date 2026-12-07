@@ -105,7 +105,7 @@ describe('file references in submitted requests', () => {
     ['README.md', 'click'],
     ['message', 'click'],
     ['docs/query examples.md', 'Tab'],
-    ['/workspace/żółć.md', 'click'],
+    ['/work/żółć.md', 'click'],
   ])('inserts a visible file reference for %s selected via %s', async (path, method) => {
     const { composer, submitTurn } = setup([path]);
     const before = 'Inspect ';

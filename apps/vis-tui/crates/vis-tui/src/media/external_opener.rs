@@ -52,7 +52,7 @@ pub struct Target {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpenError {
     Rejected,
-    EscapesWorkspace,
+    EscapesRoot,
     UnsupportedHost,
     Failed,
 }
@@ -90,7 +90,7 @@ pub fn file_url_path(s: &str) -> Option<String> {
     Some(file_path(&s[5..]))
 }
 
-pub fn safe_target(workspace: &Path, s: &str) -> Result<Target, OpenError> {
+pub fn safe_target(root: &Path, s: &str) -> Result<Target, OpenError> {
     let s = s.trim();
     let scheme = classify(s);
     if scheme == Scheme::Rejected {
@@ -115,18 +115,18 @@ pub fn safe_target(workspace: &Path, s: &str) -> Result<Target, OpenError> {
         .rsplit_once("#L")
         .filter(|(_, l)| !l.is_empty() && l.bytes().all(|b| b.is_ascii_digit()))
         .map_or((decoded.as_str(), None), |(p, l)| (p, l.parse().ok()));
-    let base = std::path::absolute(workspace).map_err(|_| OpenError::EscapesWorkspace)?;
+    let base = std::path::absolute(root).map_err(|_| OpenError::EscapesRoot)?;
     let base = normalize(&base);
     let resolved = normalize(&base.join(path));
     if !resolved.starts_with(&base) {
-        return Err(OpenError::EscapesWorkspace);
+        return Err(OpenError::EscapesRoot);
     }
-    // Existing symlinks must not turn a workspace link into an external path.
+    // Existing symlinks must not turn a link in the root into an external path.
     if let Ok(canonical_base) = base.canonicalize()
         && let Some(existing) = resolved.ancestors().find_map(|p| p.canonicalize().ok())
         && !existing.starts_with(canonical_base)
     {
-        return Err(OpenError::EscapesWorkspace);
+        return Err(OpenError::EscapesRoot);
     }
     Ok(Target {
         scheme,
@@ -279,12 +279,8 @@ pub async fn launch(commands: Vec<CommandLine>) -> Result<CommandLine, OpenError
     Err(OpenError::Failed)
 }
 
-pub async fn open(
-    workspace: &Path,
-    value: &str,
-    prefer_editor: bool,
-) -> Result<CommandLine, OpenError> {
-    let target = safe_target(workspace, value)?;
+pub async fn open(root: &Path, value: &str, prefer_editor: bool) -> Result<CommandLine, OpenError> {
+    let target = safe_target(root, value)?;
     let mut commands = Vec::new();
     if prefer_editor && matches!(target.scheme, Scheme::File | Scheme::Relative) {
         let location = target.line.map_or_else(

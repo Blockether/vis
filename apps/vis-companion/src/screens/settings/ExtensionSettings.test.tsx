@@ -67,7 +67,7 @@ afterEach(() => {
 
 it('keeps a failed project extension visible and runs its code only on request', async () => {
   const user = userEvent.setup();
-  const target: SettingsTarget = { scope: 'project', target_id: 'p1', label: 'Workspace' };
+  const target: SettingsTarget = { scope: 'project', target_id: 'p1', label: 'Notes' };
   const client = new GatewayClient({ url: 'http://127.0.0.1:7890' });
   vi.spyOn(client, 'cachedSettings').mockReturnValue(null);
   const read = vi.spyOn(client, 'settings').mockResolvedValue({
@@ -183,7 +183,7 @@ it('counts project extensions after a machine reload and opens Project settings'
   vi.spyOn(GatewayClient.prototype, 'cachedSettings').mockReturnValue(null);
   vi.spyOn(GatewayClient.prototype, 'settings').mockResolvedValue({
     ...catalog('global', '~/.vis/extensions'),
-    project_extensions: { target_id: 'p1', label: 'Workspace', count: 1, names: ['notifier'] },
+    project_extensions: { target_id: 'p1', label: 'Notes', count: 1, names: ['notifier'] },
   });
   vi.spyOn(GatewayClient.prototype, 'reloadExtensions').mockResolvedValue({
     loaded: 0,
@@ -216,10 +216,10 @@ it('counts project extensions after a machine reload and opens Project settings'
   expect(details).toHaveAttribute('aria-expanded', 'true');
   expect([...note.querySelectorAll('li')].map((line) => line.textContent)).toEqual([
     'Machine extensions in ~/.vis/extensions: none.',
-    'Project extensions of Workspace: notifier.',
+    'Project extensions of Notes: notifier.',
   ]);
   await user.click(within(note).getByRole('button', { name: 'Open Project settings' }));
-  expect(openScoped).toHaveBeenCalledWith(expect.any(GatewayClient), { scope: 'project', target_id: 'p1', label: 'Workspace' });
+  expect(openScoped).toHaveBeenCalledWith(expect.any(GatewayClient), { scope: 'project', target_id: 'p1', label: 'Notes' });
 });
 
 

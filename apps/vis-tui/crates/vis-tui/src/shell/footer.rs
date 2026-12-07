@@ -47,7 +47,7 @@ pub struct Goal {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct Git {
-    pub is_workspace: bool,
+    pub is_repo: bool,
     pub repo: Option<String>,
     pub branch: Option<String>,
     pub is_upstream: Option<bool>,
@@ -221,7 +221,7 @@ fn model_row(s: &Footer, model_only: bool) -> Vec<Span> {
 }
 
 fn git_span(git: Option<&Git>) -> Span {
-    let Some(git) = git.filter(|g| g.is_workspace) else {
+    let Some(git) = git.filter(|g| g.is_repo) else {
         return Span::new("No git", Lane::Right, Rank::State).ink("footer-error-fg", true);
     };
     let repo = git.repo.as_deref().unwrap_or("?");
@@ -682,7 +682,7 @@ mod tests {
             model: Some("claude-opus-5-5".into()),
             reasoning: Some("balanced".into()),
             git: Some(Git {
-                is_workspace: true,
+                is_repo: true,
                 repo: Some("vis".into()),
                 branch: Some("main".into()),
                 modified: 3,

@@ -19,7 +19,7 @@ can search, inspect results, and pick the next call. Independent calls can run t
 tools allow it. Calls that need results wait for them.
 
 Vis saves session helpers as source across restarts. In-memory objects are temporary. Vis tells
-the model about its workspace and permissions, keeps relevant evidence, and summarizes completed
+the model about its session root and permissions, keeps relevant evidence, and summarizes completed
 work. It saves the full [history](context-management.md).
 
 If your tools cover the work, turn off Bash. Model code runs in a [sandbox](python-sandbox.md).

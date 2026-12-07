@@ -218,7 +218,7 @@ fn target<'a>(g: &'a Gateway, scope: &'a str, id: Option<&'a str>) -> ApiFuture<
             }
         }
         if let Some(project) = project {
-            result.root = project.workspace_root.or(result.root);
+            result.root = project.root.or(result.root);
             result.project = Some((project.id, project.name));
         }
         result.group = group;
@@ -1609,7 +1609,7 @@ mod tests {
                     position: 0,
                     created_at: 0,
                     archived_at: None,
-                    workspace_root: None,
+                    root: None,
                     session_count: 0,
                 }))
             })

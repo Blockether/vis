@@ -25,7 +25,7 @@ time on the live clock. Terminals without graphics show images as text cards.
 
 ## Record a new turn world
 
-Use a fresh loopback gateway and `VIS_HOME` per world. Set the workspace to
+Use a fresh loopback gateway and `VIS_HOME` per world. Set the session root to
 `/tmp/tuidiff-turn/project` (`/private/tmp/tuidiff-turn/project` on macOS).
 
 | World | [`gateway record`](TUIDIFF.md#gateway-worlds) output | `turn.sh` scene and output directory |

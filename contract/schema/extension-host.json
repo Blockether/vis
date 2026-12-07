@@ -56,15 +56,15 @@
       "owner": "session",
       "phase": "service"
     },
-    "workspace-root": {
-      "payload": {"$ref": "#/$defs/workspace-root_service/properties/payload"},
-      "result": {"$ref": "#/$defs/workspace-root_service/properties/result"},
+    "session-root": {
+      "payload": {"$ref": "#/$defs/session-root_service/properties/payload"},
+      "result": {"$ref": "#/$defs/session-root_service/properties/result"},
       "owner": "session",
       "phase": "service"
     },
-    "workspace-files": {
-      "payload": {"$ref": "#/$defs/workspace-files_service/properties/payload"},
-      "result": {"$ref": "#/$defs/workspace-files_service/properties/result"},
+    "vc-files": {
+      "payload": {"$ref": "#/$defs/vc-files_service/properties/payload"},
+      "result": {"$ref": "#/$defs/vc-files_service/properties/result"},
       "owner": "session",
       "phase": "service"
     },
@@ -512,20 +512,20 @@
     },
     "callback_environment": {
       "type": "object", "additionalProperties": false,
-      "required": ["cwd", "workspace_root", "project_root", "session_id", "channel"],
+      "required": ["cwd", "session_root", "project_root", "session_id", "channel"],
       "properties": {
-        "cwd": {"type": "string"}, "workspace_root": {"type": "string"},
-        "project_root": {"type": ["string", "null"]}, "session_root": {"type": "string"},
+        "cwd": {"type": "string"}, "session_root": {"type": "string"},
+        "project_root": {"type": ["string", "null"]},
         "session_id": {"type": ["string", "null"]}, "channel": {"type": ["string", "null"]}
       }
     },
     "slash_payload": {
       "type": "object", "additionalProperties": false,
-      "required": ["args", "raw", "channel", "session_id", "workspace_root", "project_root"],
+      "required": ["args", "raw", "channel", "session_id", "session_root", "project_root"],
       "properties": {
         "args": {"type": "array", "items": {"type": "string"}}, "raw": {"type": "string"},
         "channel": {"type": ["string", "null"]}, "session_id": {"type": ["string", "null"]},
-        "workspace_root": {"type": "string"}, "project_root": {"type": ["string", "null"]}
+        "session_root": {"type": "string"}, "project_root": {"type": ["string", "null"]}
       }
     },
     "hook_payload": {
@@ -680,13 +680,13 @@
       "additionalProperties": false,
       "required": ["payload", "result"]
     },
-    "workspace-root_service": {
+    "session-root_service": {
       "type": "object",
       "properties": {"payload": {"type": "null"}, "result": {"type": ["string", "null"]}},
       "additionalProperties": false,
       "required": ["payload", "result"]
     },
-    "workspace-files_service": {
+    "vc-files_service": {
       "type": "object",
       "properties": {
         "payload": {"type": "null"},

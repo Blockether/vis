@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VoiceOwner {
     pub session_id: String,
-    pub workspace_id: String,
+    pub tab_key: String,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize)]
@@ -145,8 +145,8 @@ impl VoiceState {
             .as_ref()
             .is_some_and(|c| matches!(c.phase, CapturePhase::Recording { .. }))
     }
-    pub fn armed(&self, workspace: &str) -> bool {
-        self.armed.contains(workspace)
+    pub fn armed(&self, tab_key: &str) -> bool {
+        self.armed.contains(tab_key)
     }
 
     fn id(&mut self) -> u64 {
@@ -229,7 +229,7 @@ enum Stop {
 #[derive(Debug)]
 pub enum VoiceMsg {
     SetActive(Option<String>),
-    CloseWorkspace(String),
+    CloseTab(String),
     ToggleConversation(String),
     ToggleCapture {
         owner: Option<VoiceOwner>,
@@ -418,22 +418,22 @@ pub fn update(state: &mut VoiceState, msg: VoiceMsg) -> Vec<VoiceEffect> {
     state.sequence += 1;
     let mut effects = Vec::new();
     match msg {
-        VoiceMsg::SetActive(workspace) => {
-            state.active = workspace;
+        VoiceMsg::SetActive(tab_key) => {
+            state.active = tab_key;
             state.sync_conversation();
         }
-        VoiceMsg::CloseWorkspace(workspace) => {
-            state.armed.remove(&workspace);
-            if state.active.as_deref() == Some(&workspace) {
+        VoiceMsg::CloseTab(tab_key) => {
+            state.armed.remove(&tab_key);
+            if state.active.as_deref() == Some(&tab_key) {
                 state.active = None;
                 state.sync_conversation();
             }
         }
-        VoiceMsg::ToggleConversation(workspace) => {
-            let armed = if state.armed.remove(&workspace) {
+        VoiceMsg::ToggleConversation(tab_key) => {
+            let armed = if state.armed.remove(&tab_key) {
                 false
             } else {
-                state.armed.insert(workspace);
+                state.armed.insert(tab_key);
                 true
             };
             state.sync_conversation();
@@ -557,9 +557,8 @@ pub fn update(state: &mut VoiceState, msg: VoiceMsg) -> Vec<VoiceEffect> {
                         None,
                     ),
                     Ok(text) => {
-                        let auto_submit = state.active.as_deref()
-                            == Some(&capture.owner.workspace_id)
-                            && state.armed(&capture.owner.workspace_id);
+                        let auto_submit = state.active.as_deref() == Some(&capture.owner.tab_key)
+                            && state.armed(&capture.owner.tab_key);
                         effects.push(VoiceEffect::Append {
                             owner: capture.owner,
                             text,
@@ -638,7 +637,7 @@ pub fn update(state: &mut VoiceState, msg: VoiceMsg) -> Vec<VoiceEffect> {
             voice_id,
         } => {
             let text = super::speech_text(&text);
-            if !text.trim().is_empty() && state.armed(&owner.workspace_id) {
+            if !text.trim().is_empty() && state.armed(&owner.tab_key) {
                 state.stop_playback(&mut effects);
                 let id = state.id();
                 state.speaker = Some((id, SoundKind::Speech));

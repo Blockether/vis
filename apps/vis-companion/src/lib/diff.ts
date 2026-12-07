@@ -72,7 +72,7 @@ export function diffSourceLabel(source: DiffEnvelope['source']): string {
  * deletion, where the `+++` side is `/dev/null`.
  *
  * The path comes back relative to the repository the patch was taken in, which is
- * what the machine resolves against the session workspace. `start` and `end` are
+ * what the machine resolves against the session root. `start` and `end` are
  * the slice of the line that IS the path, so the `+++ ` in front of it stays plain
  * words. Git quotes a name with spaces or control characters (`"a/odd name.txt"`);
  * those are left alone rather than guessed at.

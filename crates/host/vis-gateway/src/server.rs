@@ -99,7 +99,7 @@ pub(crate) async fn stop_detached() {
 #[cfg(feature = "inference")]
 pub(crate) mod voice;
 mod working_tree;
-pub(crate) use working_tree::workspace_files;
+pub(crate) use working_tree::vc_files;
 
 #[derive(Default)]
 pub(crate) struct NativeSessionHost {
@@ -289,11 +289,7 @@ impl SessionHost for NativeSessionHost {
                 resolved
             } else {
                 let root = current.ok_or_else(|| {
-                    vis_core::ApiError::new(
-                        409,
-                        "workspace-unavailable",
-                        "Session workspace is unavailable.",
-                    )
+                    vis_core::ApiError::new(409, "root-unavailable", "Session root is unavailable.")
                 })?;
                 std::path::Path::new(&root).join(resolved)
             };

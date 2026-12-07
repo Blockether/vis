@@ -176,7 +176,7 @@ Above the input limit, return the count and limit for emergency folding before g
 | Host interface | Setup |
 | --- | --- |
 | `vis_providers_native::native_providers` | Pass plain provider data and explicit Vis home. Adapt `Config::providers()` to `ProviderConfig`. Get the driver, `Services.routing` and `Services.providers`. Pass trusted `OAuthClient` entries at runtime and keep secrets out of config. The `ws` feature enables the native port. The observer writes retries and fallbacks to the turn journal. |
-| `HostHooks` | Save config changes and session pins, publish model changes, read workspace defaults and use the owning SDK view vault. Missing persistence hooks refuse writes. |
+| `HostHooks` | Save config changes and session pins, publish model changes, read project defaults and use the owning SDK view vault. Missing persistence hooks refuse writes. |
 | Native OAuth | Atomically replace owner-only files. Unix uses the Vis POSIX lock and path plus a process-local refresh guard. Timeout leaves rotating tokens alone. Run background device polling on Tokio `LocalSet`. The poll route reads the verdict. PKCE listens on the registered IPv4 loopback port or accepts a pasted redirect when it is busy. Tests use loopback token and metadata endpoints and do not test live rotation. |
 | `NativeOptions::app_callbacks` | Enables an app URI for the selected client. Completion requires full URI and matching state. Stock clients default to loopback. `VIS_ANTHROPIC_APP_CLIENT_ID` or `VIS_ANTIGRAVITY_APP_CLIENT_ID` replaces the stock client with a registered app client. Set the matching `_CLIENT_SECRET` if required. |
 | `HostHooks::project_provider` | Select a trusted installed adapter by session and provider ID. Default uses `HostHooks::project_bindings` to lease approved registrations from reviewed extension workers. Bindings serve status, models, limits, sign-in and logout. Only the scoped driver and host sign-in can call the private credential hook. |
@@ -281,14 +281,14 @@ Sign in or set the key for the account or local server under test. Run its row:
 | Mistral | `probe_provider mistral` |
 | OpenCode Go | `probe_provider opencode-go` |
 
-Set `model` to a listed model this account can use. The turn can incur charges. Use a disposable workspace. Poll the turn GET until it ends, then check provider and model in the trace.
+Set `model` to a listed model this account can use. The turn can incur charges. Use a disposable project folder. Poll the turn GET until it ends, then check provider and model in the trace.
 
 ```sh
 probe_api PATCH v1/router --json "$(jq -nc --arg p "$id" --arg m "$model" \
   '{provider:$p,model:$m}')"
-mkdir -p "$VIS_PROBE_HOME/probe-workspace"
+mkdir -p "$VIS_PROBE_HOME/probe-project"
 sid=$(probe_api POST v1/sessions --json "$(jq -nc \
-  --arg w "$VIS_PROBE_HOME/probe-workspace" '{channel:"tui",root:$w,runtime_id:"python"}')" | jq -er .id)
+  --arg w "$VIS_PROBE_HOME/probe-project" '{channel:"tui",root:$w,runtime_id:"python"}')" | jq -er .id)
 tid=$(probe_api POST "v1/sessions/$sid/turns" \
   --json '{"request":"Reply with one word: ready."}' | jq -er .turn_id)
 probe_api GET "v1/sessions/$sid/turns/$tid"

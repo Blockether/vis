@@ -58,7 +58,7 @@ const message = (error: unknown) =>
 export type AutomationsForm = { id: string | null } | null;
 
 /** Production workflow; stories and tests replace only the authenticated gateway boundary. */
-export function AutomationsWorkspace({
+export function AutomationsBoard({
   client,
   gatewayUrl,
   form,

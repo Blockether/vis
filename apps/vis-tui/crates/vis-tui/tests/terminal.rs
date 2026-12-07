@@ -275,7 +275,7 @@ fn forward(client: std::net::TcpStream, backend: &str, seen: impl Fn(&[u8]) + Se
 struct Gateway {
     _scratch: tempfile::TempDir,
     replay: std::process::Child,
-    workspace: std::path::PathBuf,
+    root: std::path::PathBuf,
     home: std::path::PathBuf,
     address: String,
 }
@@ -305,18 +305,18 @@ where
         return None;
     }
     let scratch = tempfile::tempdir().unwrap();
-    let workspace = scratch.path().join("project");
+    let root = scratch.path().join("project");
     let gates = scratch.path().join("gates");
-    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::create_dir_all(&root).unwrap();
     std::fs::create_dir_all(&gates).unwrap();
-    let workspace = workspace.canonicalize().unwrap();
+    let root = root.canonicalize().unwrap();
     let world =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../e2e/worlds/turn-stream.json");
     let mut replay = Command::new(&tuidiff)
         .args(["gateway", "replay"])
         .arg(&world)
-        .args(["--port", "0", "--workspace"])
-        .arg(&workspace)
+        .args(["--port", "0", "--root"])
+        .arg(&root)
         .env("TUIDIFF_GATE_DIR", &gates)
         .stderr(std::process::Stdio::piped())
         .spawn()
@@ -342,7 +342,7 @@ where
     Some(Gateway {
         _scratch: scratch,
         replay,
-        workspace,
+        root,
         home,
         address,
     })
@@ -361,7 +361,7 @@ fn client(gateway: &Gateway, args: &[&str]) -> (ChildGuard, Box<dyn Write + Send
     let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_vis-tui"));
     command.args(["--gateway", &gateway.address, "--gateway-token", "fixture"]);
     command.args(args);
-    command.cwd(&gateway.workspace);
+    command.cwd(&gateway.root);
     for key in [
         "VIS_RUNTIME",
         "VIS_GATEWAY_URL",

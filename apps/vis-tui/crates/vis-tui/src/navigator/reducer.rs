@@ -552,7 +552,7 @@ fn project_for_folder(moving: Option<&str>, path: &str) -> Mutation {
     match moving {
         Some(id) => Mutation::EditProject {
             id: id.into(),
-            edit: json!({"workspace_root": path}),
+            edit: json!({"root": path}),
         },
         None => Mutation::EnsureProject {
             root: path.into(),

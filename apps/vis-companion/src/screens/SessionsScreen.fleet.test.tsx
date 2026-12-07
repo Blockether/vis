@@ -13,11 +13,11 @@ afterEach(() => restore());
 const fleet = () => [
   {
     label: 'alpha',
-    sessions: [listSession({ id: 'a1', title: 'First', workspace: { root: '/w/one' } })],
+    sessions: [listSession({ id: 'a1', title: 'First', root: '/w/one' })],
   },
   {
     label: 'beta',
-    sessions: [listSession({ id: 'b1', title: 'Second', workspace: { root: '/w/two' } })],
+    sessions: [listSession({ id: 'b1', title: 'Second', root: '/w/two' })],
   },
 ];
 
@@ -66,7 +66,7 @@ describe('the machine scope always has one active machine', () => {
         listSession({
           id: 'b1',
           title: 'Second',
-          workspace: { root: '/w/two' },
+          root: '/w/two',
           turn_count: 2,
           answer_count: 1,
           is_unread: true,
@@ -318,7 +318,7 @@ describe('a machine known to be dark reconnects in the background', () => {
   it('waits for the machine to speak before giving it a section', async () => {
     const beta: MachineFixture = {
       label: 'beta',
-      sessions: [listSession({ id: 'b1', title: 'Second', workspace: { root: '/w/two' } })],
+      sessions: [listSession({ id: 'b1', title: 'Second', root: '/w/two' })],
     };
     const view = renderSessionsScreen({ machines: [fleet()[0], beta] });
     restore = view.restore;
@@ -393,7 +393,7 @@ describe('a machine known to be dark reconnects in the background', () => {
             label: 'beta',
             down: true,
             heals: true,
-            sessions: [listSession({ id: 'b1', title: 'Second', workspace: { root: '/w/two' } })],
+            sessions: [listSession({ id: 'b1', title: 'Second', root: '/w/two' })],
           },
         ],
       });
@@ -516,7 +516,7 @@ describe('a machine painted from cache has not been heard from', () => {
   it('says so until it speaks, and calls it dark on nine seconds of silence', async () => {
     const beta: MachineFixture = {
       label: 'beta',
-      sessions: [listSession({ id: 'b1', title: 'Second', workspace: { root: '/w/two' } })],
+      sessions: [listSession({ id: 'b1', title: 'Second', root: '/w/two' })],
     };
     const view = renderSessionsScreen({ machines: [fleet()[0], beta] });
     restore = view.restore;

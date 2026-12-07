@@ -374,7 +374,7 @@ fn projects(
             &[
                 Column::left("ID", 36),
                 Column::left("Name", 24).grow(),
-                Column::left("Workspace Root", 28).grow(),
+                Column::left("Root", 28).grow(),
                 Column::right("Sessions", 8),
                 Column::left("State", 8),
             ],

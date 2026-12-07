@@ -1,4 +1,4 @@
-//! Workspace paths for local file affordances. The gateway owns workspace changes.
+//! Session root paths for local file affordances. The gateway owns root changes.
 
 use std::{
     fs, io,
@@ -7,18 +7,10 @@ use std::{
 
 use serde_json::Value;
 
-/// Resolve the contract's workspace object or a path into the local context.
+/// Resolve the session root of the contract into the local context.
 /// The caller supplies its working directory, so no task changes process cwd.
-pub fn root(workspace: &Value, cwd: &Path) -> PathBuf {
-    match workspace {
-        Value::Object(object) => object
-            .get("root")
-            .and_then(Value::as_str)
-            .map(PathBuf::from),
-        Value::String(path) => Some(PathBuf::from(path)),
-        _ => None,
-    }
-    .unwrap_or_else(|| cwd.to_owned())
+pub fn root(root: &Value, cwd: &Path) -> PathBuf {
+    root.as_str().map_or_else(|| cwd.to_owned(), PathBuf::from)
 }
 
 pub fn ancestor_roots(path: &Path) -> io::Result<Vec<PathBuf>> {

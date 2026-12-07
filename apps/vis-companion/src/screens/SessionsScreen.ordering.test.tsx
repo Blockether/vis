@@ -26,7 +26,7 @@ const row = (id: string, hour: number) =>
     id,
     title: `Session ${id}`,
     modified_at: at(hour),
-    workspace: { root: '/Users/dev/project' },
+    root: '/Users/dev/project',
   });
 
 describe('the order the reader is looking at', () => {
@@ -57,8 +57,8 @@ describe('the order the reader is looking at', () => {
         expect(project).toBeVisible();
       }
     };
-    const a = listSession({ ...row('a', 12), workspace: { root: '/repo/a' } });
-    const b = listSession({ ...row('b', 11), workspace: { root: '/repo/b' } });
+    const a = listSession({ ...row('a', 12), root: '/repo/a' });
+    const b = listSession({ ...row('b', 11), root: '/repo/b' });
     const view = renderSessionsScreen({ machines: [{ sessions: [a, b] }] });
     restore = view.restore;
     await settle(50);
@@ -95,8 +95,8 @@ describe('the order the reader is looking at', () => {
   });
 
   it('uses the same repository order for a cached first paint and its revalidation', async () => {
-    const a = listSession({ ...row('a', 11), workspace: { root: '/repo/a' } });
-    const b = listSession({ ...row('b', 12), workspace: { root: '/repo/b' } });
+    const a = listSession({ ...row('a', 11), root: '/repo/a' });
+    const b = listSession({ ...row('b', 12), root: '/repo/b' });
     const previous = renderSessionsScreen({ machines: [{ sessions: [b, a] }] });
     restore = previous.restore;
     await settle(50);
@@ -212,7 +212,7 @@ describe('the order the reader is looking at', () => {
 
   it('updates each project without opening projects the reader collapsed', async () => {
     const inProject = (id: string, hour: number, root: string) =>
-      listSession({ ...row(id, hour), workspace: { root } });
+      listSession({ ...row(id, hour), root });
     const a = inProject('a', 12, '/repo/a');
     const b = inProject('b', 11, '/repo/b');
     const quiet = inProject('quiet', 10, '/repo/quiet');

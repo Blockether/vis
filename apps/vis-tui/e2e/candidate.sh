@@ -23,10 +23,10 @@ app=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 target=${CARGO_TARGET_DIR:-"$app/../../target"}
 tuidiff=${TUIDIFF_BIN:-"$target/debug/tuidiff"}
 candidate=${VIS_TUI_BIN:-"$target/debug/vis-tui"}
-workspace=${TUIDIFF_WORKSPACE:-/tmp/tuidiff-slice/project}
+root=${TUIDIFF_WORKSPACE:-/tmp/tuidiff-slice/project}
 [[ -x "$tuidiff" && -x "$candidate" ]] || { printf 'Build with CARGO_INCREMENTAL=0 cargo build --locked -j2 -p tuidiff -p vis-tui.
 ' >&2; exit 1; }
-mkdir -p -- "$workspace" "$out"
+mkdir -p -- "$root" "$out"
 private=$(mktemp -d "${TMPDIR:-/tmp}/tuidiff-rust.XXXXXX")
 cleanup() {
   if [[ -n ${server:-} ]]; then
@@ -62,7 +62,7 @@ if [[ -z "$gateway" ]]; then
   replay_flags=()
   [[ "$timing" != 1 ]] || replay_flags+=(--timing)
   # The client sends its canonical working directory. Replay maps the recorded root to it.
-  replay_flags+=(--workspace "$(cd -- "$workspace" && pwd -P)")
+  replay_flags+=(--root "$(cd -- "$root" && pwd -P)")
   "$tuidiff" gateway replay "${TUIDIFF_WORLD:-e2e/worlds/$mode.json}" --port 0 ${replay_flags[@]+"${replay_flags[@]}"} >"$out/replay-$mode.log" 2>&1 &
   server=$!
   for ((i=0; i<100; i++)); do
@@ -89,7 +89,7 @@ if [[ ${TUIDIFF_GATEWAY_ENV:-} = 1 ]]; then
 fi
 capture=()
 if [[ ${TUIDIFF_RAW_OUTPUT:-} = 1 ]]; then capture=(--raw "$out/terminal.raw"); fi
-TZ=UTC "$tuidiff" run ${capture[@]+"${capture[@]}"} --cols "${TUIDIFF_COLS:-120}" --rows "${TUIDIFF_ROWS:-40}" --theme "$theme" --cwd "$workspace" \
+TZ=UTC "$tuidiff" run ${capture[@]+"${capture[@]}"} --cols "${TUIDIFF_COLS:-120}" --rows "${TUIDIFF_ROWS:-40}" --theme "$theme" --cwd "$root" \
   --env "VIS_HOME=$client_home" --env NO_COLOR= --env VIS_TUI_LOCAL_GATEWAY= --env "TERM=${TUIDIFF_TERM:-xterm-256color}" --env "COLORTERM=${TUIDIFF_COLORTERM-truecolor}" \
   ${gateway_env[@]+"${gateway_env[@]}"} ${artifact_env[@]+"${artifact_env[@]}"} \
   --script "${TUIDIFF_SCENARIO:-e2e/scenarios/$mode.tuid}" --out "$out" -- \

@@ -94,7 +94,7 @@ fn create<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
     Box::pin(async move {
         let b = req.body_json().await?;
         let name = text(&b["name"]).ok_or_else(|| invalid("name must be a non-blank string"))?;
-        let workspace_root = match text(&b["root"]) {
+        let root = match text(&b["root"]) {
             Some(root) => Some(project_root(g, root).await?),
             None => None,
         };
@@ -105,7 +105,7 @@ fn create<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
                 name,
                 owner_id: text(&b["owner_id"]),
                 color: b["color"].as_str().map(str::to_owned),
-                workspace_root,
+                root,
             })
             .await?;
         answer(201, project)
@@ -133,9 +133,8 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
             .get("name")
             .map(|v| text(v).ok_or_else(|| invalid("name must be a non-blank string")))
             .transpose()?;
-        let workspace_root = if let Some(value) = b.get("workspace_root") {
-            let root =
-                text(value).ok_or_else(|| invalid("workspace_root must be a non-blank string"))?;
+        let root = if let Some(value) = b.get("root") {
+            let root = text(value).ok_or_else(|| invalid("root must be a non-blank string"))?;
             Some(project_root(g, root).await?)
         } else {
             None
@@ -145,7 +144,7 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
             color: b.get("color").map(|v| v.as_str().map(str::to_owned)),
             position: b["position"].as_i64(),
             archived: b.get("archived").map(truthy),
-            workspace_root: workspace_root.clone(),
+            root: root.clone(),
         };
         if patch == ProjectPatch::default() {
             return Err(invalid("no project fields to update"));
@@ -153,13 +152,10 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
         match g.services().store.project_patch(id, patch).await {
             Ok(Some(p)) => answer(200, p),
             Ok(None) => Err(not_found("project", &raw)),
-            Err(StoreError::Conflict) if workspace_root.is_some() => Err(ApiError::new(
+            Err(StoreError::Conflict) if root.is_some() => Err(ApiError::new(
                 409,
                 "project-root-taken",
-                format!(
-                    "Another project already uses {}",
-                    workspace_root.unwrap_or_default()
-                ),
+                format!("Another project already uses {}", root.unwrap_or_default()),
             )),
             Err(error) => Err(error.into()),
         }
@@ -302,7 +298,7 @@ pub(super) async fn overview(
             *sum += n;
         }
         rows.push(json!({"project_id":p.as_ref().map(|p| &p.id),"name":p.as_ref().map_or("No project",|p| p.name.as_str()),
-            "root":p.as_ref().and_then(|p| p.workspace_root.as_deref()).unwrap_or_default(), "session_count": counts[0],
+            "root":p.as_ref().and_then(|p| p.root.as_deref()).unwrap_or_default(), "session_count": counts[0],
             "live_count": counts[1], "awaiting_count": counts[2], "unread_count":counts[3], "stopped_count":counts[4], "last_activity_ms":activity}));
     }
     Ok(

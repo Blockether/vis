@@ -23,7 +23,7 @@
     },
     {
       "type": "text",
-      "text": ";; -- PROJECT-INSTRUCTIONS --\nProject rules from the primary workspace. In one filesystem scope, broader files come first and nearer files override them. CORE wins on conflict.\n\n### AGENTS.md (workspace root) — ~/workspace/AGENTS.md\nFixture project instructions.\n"
+      "text": ";; -- PROJECT-INSTRUCTIONS --\nProject rules from the session root. In one filesystem scope, broader files come first and nearer files override them. CORE wins on conflict.\n\n### AGENTS.md (workspace root) — ~/workspace/AGENTS.md\nFixture project instructions.\n"
     },
     {
       "type": "text",

@@ -15,7 +15,7 @@ tools/e2e/bench.py --micro /path/to/micro --full /path/to/full \
 
 | Measure | Method |
 | --- | --- |
-| Startup | Fresh `HOME`, `VIS_HOME`, scratch, store, workspace, token and loopback port. Time until the first authenticated `/readyz` from the started PID. The scripted provider runs outside its process tree. |
+| Startup | Fresh `HOME`, `VIS_HOME`, scratch, store, session root, token and loopback port. Time until the first authenticated `/readyz` from the started PID. The scripted provider runs outside its process tree. |
 | Turns | 100 sequential turns in separate sessions by type. Run 34 text, 33 eval and 33 held turns. Cancel held turns after provider receipt. Check final state, text reply and `py3` stdout `42`. Measure submission to terminal status, including 5 ms polling and HTTP. |
 | Reads | Warm up once, then make 1,000 sequential authenticated `GET /v1/sessions?limit=1` requests. |
 | RSS | Sample with `proc_pid_rusage` every 20 ms during turns, including first-session and final samples. Final RSS precedes the read test. Track main and descendant RSS separately. Tree peak is the highest combined sample. Shared pages can count twice and samples can miss short-lived allocations or children. |
@@ -69,7 +69,7 @@ The tool trace spent 20 ms spawning and 1,431 ms waiting for its socket. Checkpo
 | Change in After build | Behavior and check |
 | --- | --- |
 | SHA-256 | Reuses the TLS implementation with the same bytes and digest. Review and pin share one pass. Later verification still rereads every byte, including at worker open. A test counts passes and detects changed bytes. |
-| Worker reuse | Active workers with saved checkpoints can serve the same session within 30 s, with up to 8 idle workers. File grants, changes in authority, workspace, runtime pin or tool binding, or a stale lease block reuse. The relay drops the prior bridge. Tests check one start for three nearby turns, a new start after exit and PID reuse in a release build. Live workers increase final RSS. |
+| Worker reuse | Active workers with saved checkpoints can serve the same session within 30 s, with up to 8 idle workers. File grants, changes in authority, session root, runtime pin or tool binding, or a stale lease block reuse. The relay drops the prior bridge. Tests check one start for three nearby turns, a new start after exit and PID reuse in a release build. Live workers increase final RSS. |
 
 The After builds miss the 68 ms text, 60 ms cancel, 151 ms tool and 11 s CPU goals. Workspace and SDK quick checks passed.
 

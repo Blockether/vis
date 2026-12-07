@@ -87,7 +87,7 @@ Any dummy client token works in replay.
 | Request match | Compares method, path, sorted query names (keeping repeated values in order), JSON body, and cache or SSE resume headers. Skips only the per-process retry key in the session creation body. An unrecorded request returns an error. |
 | Response order | Serves responses for the same request in record order. Only GET and HEAD can reuse the final response. |
 | SSE | Keeps the recorded bytes and order. Streams left open in the recording stay open. Use `--timing` to keep recorded delays. |
-| `--workspace DIR` | Replaces the recorded `root` from project or session creation. The client sends its canonical working directory, which can differ by host. The replay scripts pass the canonical `TUIDIFF_WORKSPACE`. |
+| `--root DIR` | Replaces the recorded `root` from project or session creation. The client sends its canonical working directory, which can differ by host. The replay scripts pass the canonical `TUIDIFF_ROOT`. |
 
 ## Replay runs
 
@@ -116,9 +116,9 @@ Both scenarios replay existing data without starting a turn. Each replay
 uses fresh client state and `TZ=UTC`. The world supplies session IDs,
 timestamps, and elapsed times in the finished transcript.
 
-Record again when the protocol or canonical workspace path changes.
+Record again when the protocol or canonical session root path changes.
 
-1. Start a loopback test gateway with an empty `VIS_HOME` and workspace
+1. Start a loopback test gateway with an empty `VIS_HOME` and session root
    `/tmp/tuidiff-slice/project`. Checked-in worlds use the canonical macOS path
    `/private/tmp/tuidiff-slice/project`.
 2. In another shell, start `gateway record` with the token from the test

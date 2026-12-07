@@ -27,7 +27,7 @@ pub(in super::super) fn rows(declaration: &Value) -> io::Result<&[Value]> {
             .filter(|p| !p.trim().is_empty())
             .ok_or_else(invalid)?;
         let path = Path::new(path);
-        if !path.is_absolute() && !path.starts_with("~") && !path.starts_with("${workspace}") {
+        if !path.is_absolute() && !path.starts_with("~") && !path.starts_with("${root}") {
             return Err(invalid());
         }
         if map
@@ -54,7 +54,7 @@ fn invalid() -> io::Error {
 /// Check the grants that a worker bound. A grant that the package declared
 /// repeats a reviewed row. With `host_paths`, an installed and approved package
 /// can also grant a host path that depends on the host, such as a toolchain or
-/// a cache, as the manual says. A workspace grant must always be declared.
+/// a cache, as the manual says. A session root grant must always be declared.
 /// Returns the undeclared host grants.
 pub(super) fn check_bound(
     declaration: &Value,
@@ -76,7 +76,7 @@ pub(super) fn check_bound(
         let repeated = declared.iter().any(|row| {
             row.get("path") == path
                 && row.get("mode") == mode
-                && (path.and_then(Value::as_str) != Some("${workspace}")
+                && (path.and_then(Value::as_str) != Some("${root}")
                     || row["reason"].as_str() == reason)
         });
         if repeated {
@@ -85,7 +85,7 @@ pub(super) fn check_bound(
         let row = Value::Object(request.clone());
         let rooted = path
             .and_then(Value::as_str)
-            .is_some_and(|path| !path.starts_with("${workspace}"));
+            .is_some_and(|path| !path.starts_with("${root}"));
         if !host_paths || !rooted || rows(&serde_json::json!({ "grants": [&row] })).is_err() {
             return Err(undeclared());
         }
@@ -143,8 +143,8 @@ pub(super) fn policy(
     };
     for row in rows {
         let requested = Path::new(row["path"].as_str().ok_or_else(invalid)?);
-        let workspace_grant = requested.starts_with("${workspace}");
-        let resolved = if let Ok(tail) = requested.strip_prefix("${workspace}") {
+        let workspace_grant = requested.starts_with("${root}");
+        let resolved = if let Ok(tail) = requested.strip_prefix("${root}") {
             // A scope without a workspace, such as the global scope of a reload,
             // has nothing to grant. The package still loads.
             let Some(workspace) = workspace else {
@@ -164,7 +164,7 @@ pub(super) fn policy(
                 .canonical()
                 .map_err(crate::host::extensions::approval::at(&path))?;
             if !path.starts_with(&workspace) {
-                return Err(bad("A workspace grant cannot leave the workspace."));
+                return Err(bad("A session root grant cannot leave the session root."));
             }
             path
         } else {
@@ -215,22 +215,25 @@ mod tests {
 
     #[test]
     fn a_bind_can_only_repeat_reviewed_permissions() {
-        let decl = json!({"grants":[{"path":"${workspace}/note.txt","mode":"read","reason":"Read the note."}]});
-        let mut request = json!({"path":"${workspace}/note.txt","mode":"read","reason":"Read a note for the report."})
-            .as_object().unwrap().clone();
+        let decl =
+            json!({"grants":[{"path":"${root}/note.txt","mode":"read","reason":"Read the note."}]});
+        let mut request =
+            json!({"path":"${root}/note.txt","mode":"read","reason":"Read a note for the report."})
+                .as_object()
+                .unwrap()
+                .clone();
         assert_schema("extension", "grant", &Value::Object(request.clone()));
         assert!(check_bound(&decl, std::slice::from_ref(&request), true).is_ok());
         request.insert("mode".into(), json!("read_write"));
         assert!(check_bound(&decl, std::slice::from_ref(&request), true).is_err());
         request.insert("mode".into(), json!("read"));
-        request.insert("path".into(), json!("${workspace}/new.txt"));
+        request.insert("path".into(), json!("${root}/new.txt"));
         assert!(check_bound(&decl, &[request], true).is_err());
     }
 
     #[test]
     fn an_approved_package_can_grant_a_host_toolchain_path() {
-        let decl =
-            json!({"grants":[{"path":"${workspace}","mode":"read_write","reason":"Fix files."}]});
+        let decl = json!({"grants":[{"path":"${root}","mode":"read_write","reason":"Fix files."}]});
         let tool = json!({"path":"/opt/homebrew/bin/uv","mode":"read","reason":"Run uv."})
             .as_object()
             .unwrap()
@@ -264,7 +267,7 @@ mod tests {
         }
         let _scratch = super::super::super::Scratch(base);
         let (user, home) = (user.canonical().unwrap(), home.canonical().unwrap());
-        let rows = [json!({"path":"${workspace}","mode":"read_write","reason":"Fix files."})];
+        let rows = [json!({"path":"${root}","mode":"read_write","reason":"Fix files."})];
         let policy = policy(&rows, Some(&user), &user, &home).unwrap();
         assert!(policy.read_write.is_empty());
         let policy = policy_of(&rows, &project, &user, &home);
@@ -333,7 +336,7 @@ mod tests {
         let _scratch = super::super::super::Scratch(base);
         let grant = |path, mode| json!({"path":path,"mode":mode,"reason":"Read the example data."});
         let declaration =
-            json!({"grants":[grant("~/cache", "read_write"), grant("${workspace}/data", "read")]});
+            json!({"grants":[grant("~/cache", "read_write"), grant("${root}/data", "read")]});
         let checked = rows(&declaration).unwrap();
         for row in checked {
             assert_schema("extension", "grant", row);
@@ -359,8 +362,8 @@ mod tests {
             "~",
             "~/state",
             "~/state/extension-approvals",
-            "${workspace}/outside",
-            "${workspace}/../user",
+            "${root}/outside",
+            "${root}/../user",
         ] {
             let row = grant(path, "read");
             assert!(

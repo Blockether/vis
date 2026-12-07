@@ -15,7 +15,7 @@ themes=${THEMES:-"dark light"}
 tuidiff=${TUIDIFF_BIN:-${CARGO_TARGET_DIR:-$PWD/../../target}/debug/tuidiff}
 status=0
 
-# CASE -> mode world scenario workspace
+# CASE -> mode world scenario root
 spec() {
   case "$1" in
     session) echo "session e2e/worlds/session.json e2e/scenarios/sizes-session.tuid /tmp/tuidiff-slice/project" ;;
@@ -31,7 +31,7 @@ spec() {
 }
 
 for name in "$@"; do
-  read -r mode world scenario workspace < <(spec "$name") || { printf 'Unknown case %s\n' "$name" >&2; exit 2; }
+  read -r mode world scenario root < <(spec "$name") || { printf 'Unknown case %s\n' "$name" >&2; exit 2; }
   check=steady
   [[ "$name" != resize ]] || check=resize
   for size in $sizes; do
@@ -40,7 +40,7 @@ for name in "$@"; do
       dir="$base/candidate"
       mkdir -p -- "$dir" || exit 1
       rm -f -- "$dir/terminal.raw" || exit 1
-      if ! TUIDIFF_WORKSPACE="${TUIDIFF_WORKSPACE:-$workspace}" TUIDIFF_GATE_DIR= TUIDIFF_WORLD="$world" TUIDIFF_SCENARIO="$scenario" \
+      if ! TUIDIFF_WORKSPACE="${TUIDIFF_WORKSPACE:-$root}" TUIDIFF_GATE_DIR= TUIDIFF_WORLD="$world" TUIDIFF_SCENARIO="$scenario" \
         TUIDIFF_COLS=${size%x*} TUIDIFF_ROWS=${size#*x} TUIDIFF_RAW_OUTPUT=1 \
         ./e2e/candidate.sh "$mode" "$theme" "$dir" >"$dir.log" 2>&1; then
         printf '%s %s %s: run failed (%s.log)\n' "$name" "$size" "$theme" "$dir"

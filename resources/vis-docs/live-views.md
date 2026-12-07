@@ -1113,7 +1113,7 @@ Use `on_reload=reopen if DEV else None` to reconnect only in development.
 | Hook rule | Behavior |
 |---|---|
 | Function | Use a module-level function in the extension file or an importable module. A lambda or nested function raises `TypeError`. Vis saves the function name and finds it in the new code after the old worker exits. |
-| Call | Vis calls the new function once per app disconnected by reload, in its session. The `app` dict has `key`, `view_id`, `session_id`, `workspace_root`, and `project_root`. |
+| Call | Vis calls the new function once per app disconnected by reload, in its session. The `app` dict has `key`, `view_id`, `session_id`, `session_root`, and `project_root`. |
 | State | Read saved data first. Old globals are gone. Reopen the same `key` and pass `on_reload` again. |
 | Scope | Requires a key and a Vis-loaded extension. SDK programs and `py3` raise `TypeError`. Vis skips closed apps. |
 | Gateway restart | The Python sandbox is stopped. Opening the app starts it and calls the hook. The extension can reopen the app on its next call. |

@@ -911,8 +911,8 @@ pub fn update(state: &mut TranscriptState, msg: TranscriptMsg) -> Vec<Effect> {
             }
             Target::Link { url, user } => effects.push(Effect::OpenLink { url, user }),
             Target::Path(path) => {
-                // A downloaded picture is outside the workspace. Only its admitted path
-                // may use the picture opener. Other transcript paths keep the workspace check.
+                // A downloaded picture is outside the session root. Only its admitted path
+                // may use the picture opener. Other transcript paths keep the root check.
                 let requested = std::path::Path::new(&path);
                 let saved = state
                     .saved_pictures

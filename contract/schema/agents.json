@@ -373,7 +373,7 @@
       "additionalProperties": false
     },
     "files": {
-      "$comment": "A subagent file grant. Each rule is a path or a glob, absolute, ~ or relative to the parent's workspace root. Rules also cover files that do not exist yet. deny wins over read_only, and read_only wins over write. With write rules, the child writes only there. An empty or missing list adds no rules.",
+      "$comment": "A subagent file grant. Each rule is a path or a glob, absolute, ~ or relative to the parent's session root. Rules also cover files that do not exist yet. deny wins over read_only, and read_only wins over write. With write rules, the child writes only there. An empty or missing list adds no rules.",
       "type": "object",
       "properties": {
         "write": {

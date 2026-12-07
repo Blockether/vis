@@ -258,8 +258,8 @@ import { App } from '@capacitor/app';
 
 import { OpenPathContext } from '../lib/open-path';
 import { projectPath, sessionIsArchived } from '../lib/fleet';
-import { workspaceRelativePath } from '../lib/path';
-import { WorkspaceRootsContext } from '../lib/workspace-roots';
+import { rootRelativePath } from '../lib/path';
+import { SessionRootsContext } from '../lib/session-roots';
 import { randomUuid } from '../lib/uuid';
 import { cn } from '@/lib/utils';
 
@@ -730,7 +730,7 @@ function commandPhase(request: string, agentName: string): string | null {
 function runningTurnPhase(
   turn: RunningTurn,
   connected: boolean,
-  workspaceRoots: readonly (string | null | undefined)[],
+  sessionRoots: readonly (string | null | undefined)[],
   watching: string | null,
   agentName: string,
 ): string {
@@ -808,7 +808,7 @@ function runningTurnPhase(
     case 'tool':
     case 'tool-call': {
       if (progress.phrase) return `${agentName} is ${progress.phrase} ${suffix}`;
-      const label = workspaceRelativePath(progress.label, workspaceRoots);
+      const label = rootRelativePath(progress.label, sessionRoots);
       return `${agentName} is running: ${progress.operation || 'tool'}${label ? ` ${compactLabel(label, '')}` : ''} ${suffix}`;
     }
     default:
@@ -5702,9 +5702,9 @@ export function SessionScreen({
   // A path is shortened the same way wherever it appears, so the screen resolves
   // the roots ONCE: the live ticker's own label reads them here, and the activity
   // axis, four memoized components below, reads the same roots from the context.
-  const workspaceRoots = useMemo(
-    () => [session?.workspace?.root],
-    [session?.workspace?.root],
+  const sessionRoots = useMemo(
+    () => [session?.root],
+    [session?.root],
   );
   // A PATH IN THIS TRANSCRIPT IS READ HERE, AND OPENED THERE. The device reading the
   // session rarely holds the tree the row names, so the press first shows the file
@@ -5761,7 +5761,7 @@ export function SessionScreen({
           progressLabel={runningTurnPhase(
             paintedRunningTurn ?? runningTurn,
             connected,
-            workspaceRoots,
+            sessionRoots,
             watching,
             sessionAgentName ?? 'Vis',
           )}
@@ -5792,7 +5792,7 @@ export function SessionScreen({
     sid,
     connected,
     runningTurnAttachments,
-    workspaceRoots,
+    sessionRoots,
     watching,
     traceViews,
     openLinkedArtifact,
@@ -6361,7 +6361,7 @@ export function SessionScreen({
       <SessionAppViewsContext.Provider value={sessionAppViews}>
       <SessionAppsReadContext.Provider value={isAppsRead}>
       <AppRevealContext.Provider value={revealApp}>
-      <WorkspaceRootsContext.Provider value={workspaceRoots}>
+      <SessionRootsContext.Provider value={sessionRoots}>
         <div className="flex h-full min-h-0 w-full">
         <section
           // Every layer that belongs to THIS session — an opened run, the paste editor —
@@ -7039,7 +7039,7 @@ export function SessionScreen({
             </ResizablePanel>
           )}
         </div>
-      </WorkspaceRootsContext.Provider>
+      </SessionRootsContext.Provider>
       </AppRevealContext.Provider>
       </SessionAppsReadContext.Provider>
       </SessionAppViewsContext.Provider>

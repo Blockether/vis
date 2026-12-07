@@ -57,7 +57,7 @@ async function project(name: string) {
   const row = (id: string, group_id: string | null): Session => ({
     id, title: id, live: false, turn_count: 1, answer_count: 1,
     is_unread: true, unread_answers: 1, modified_at: 'ready', group_id,
-    workspace: { root: ROOT },
+    root: ROOT,
   } as Session);
   const loose = Array.from({ length: SESSION_CACHE_LIMIT }, (_, i) => row(`loose-${i}`, null));
   const grouped = Array.from({ length: 14 }, (_, i) => row(`grouped-${i}`, GROUP));

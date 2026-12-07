@@ -17,7 +17,7 @@ After edits, run `/reload`. Active sessions apply changes on the next message.
 | Inspect or set | Effect |
 | --- | --- |
 | `session["access"]` | `is_jailed`, deny rules, network rules, and `changes_require` |
-| `session["workspace"]["filesystem_roots"]` | Python name, path, `(read)` for read-only access, and description, e.g. `library_path = ~/library (read) — Shared code.` |
+| `session["access"]["filesystem_roots"]` | Python name, path, `(read)` for read-only access, and description, e.g. `library_path = ~/library (read) — Shared code.` |
 | `toggles.bash: false` | Removes `bash(...)`. Other managed processes keep the same policy. |
 
 ## What the jail confines
@@ -103,7 +103,7 @@ Jailed processes can read global Git config and includes: `~/.gitconfig`, `~/.co
 `GIT_CONFIG_GLOBAL`. Git credential files stay private.
 
 Runtime grants have no Python name. They stay out of default searches and
-`session["workspace"]["filesystem_roots"]` and add no access for Python file tools. Explicit roots
+`session["access"]["filesystem_roots"]` and add no access for Python file tools. Explicit roots
 keep their settings. Deny rules win.
 
 After toolchain changes, run `/reload`. For toolchains outside allowed roots, grant the paths

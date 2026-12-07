@@ -175,8 +175,8 @@ pub(super) fn replace(
     out
 }
 
-pub fn expand_file_mentions(text: &str, workspace: &std::path::Path) -> String {
-    let Ok(root) = workspace.canonicalize() else {
+pub fn expand_file_mentions(text: &str, root: &std::path::Path) -> String {
+    let Ok(root) = root.canonicalize() else {
         return text.to_owned();
     };
     let mut out = String::new();

@@ -13,7 +13,7 @@ terminal input and output.
 
 ## Declare the editable project
 
-Keep code and packaging metadata in the project. Put the entry in the workspace's `.vis/extensions/`. The
+Keep code and packaging metadata in the project. Put the entry in the `.vis/extensions/` of the session root. The
 example uses setuptools and an editable `src/` layout. For `vis-agent extension install`, use the
 [package layout](extension-packages.md#package-manifest).
 
@@ -211,8 +211,8 @@ Both take `-c` and `-m`. Children inherit the working directory and `PYTHONPATH`
 | Case | What to know |
 | --- | --- |
 | Project install | `uv sync` installs dependencies, editable `.pth` files, and backend hooks, usually in `.venv`. The worker uses the bundled SDK and skips shared packages and their startup hooks. Install all other dependencies in the project or calls fail. Preparation leaves the sandbox environment alone. |
-| Picking a `.venv` | Automatic preparation uses the workspace's `.venv`. Manual validation honors `UV_PROJECT_ENVIRONMENT`. If incomplete or built with another Python, run the sync command from the error and `/reload`. See [interpreter rules](extension-packages.md#package-manifest). |
-| Shared imports | The sandbox and `vis-agent python --shared` use shared packages. Put editable checkouts in an [allowed workspace root](jail.md#filesystem-access) for sandbox imports. The editable install grants no filesystem access. |
+| Picking a `.venv` | Automatic preparation uses the `.venv` of the session root. Manual validation honors `UV_PROJECT_ENVIRONMENT`. If incomplete or built with another Python, run the sync command from the error and `/reload`. See [interpreter rules](extension-packages.md#package-manifest). |
+| Shared imports | The sandbox and `vis-agent python --shared` use shared packages. Put editable checkouts in an [allowed filesystem root](jail.md#filesystem-access) for sandbox imports. The editable install grants no filesystem access. |
 | Source edits | First imports can see live edits. Cached imports can keep old code until `/reload`. |
 | Trust and failures | Build backends and executable `.pth` lines run as trusted code. Package changes survive failed loads. `py3` imports existing packages from the read-only shared directory. |
 

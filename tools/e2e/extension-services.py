@@ -242,10 +242,10 @@ def main():
             entry.write_text(entry.read_text().replace(
                 'ext = vis.Extension(prompt="Keep the instructions from the worker binding.")',
                 """def prompt(env):
-    assert set(env) == {'cwd', 'workspace_root', 'project_root', 'session_id', 'channel', 'session_root'}
-    assert env['cwd'] == env['workspace_root'] == env['project_root'] == env['session_root']
+    assert set(env) == {'cwd', 'project_root', 'session_id', 'channel', 'session_root'}
+    assert env['cwd'] == env['project_root'] == env['session_root']
     assert env['channel'] == 'tui' and env['session_id']
-    return 'Use the scoped prompt for ' + env['workspace_root'].rsplit('/', 1)[-1] + '.'
+    return 'Use the scoped prompt for ' + env['session_root'].rsplit('/', 1)[-1] + '.'
 
 
 ext = vis.Extension(prompt=prompt)"""))

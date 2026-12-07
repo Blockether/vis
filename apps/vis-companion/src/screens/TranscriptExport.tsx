@@ -29,7 +29,7 @@ import {
 } from '../lib/transcript-export';
 import { answerMarkdown, JUMP_MARGIN, outlineEntry } from '../lib/transcript-outline';
 import type { TranscriptIteration } from '../lib/types';
-import { WorkspaceRootsContext } from '../lib/workspace-roots';
+import { SessionRootsContext } from '../lib/session-roots';
 
 // A parent session name fits in the export path.
 const SUBAGENT_PATH_CLASS =
@@ -146,8 +146,8 @@ function SessionTranscript({ data, client, top, onOpen }: {
   const anchor = useReadingAnchor(scrollRef, columnRef);
   const near = useNearRows(scrollRef, columnRef, anchor);
   const roots = useMemo(
-    () => [session.workspace?.root],
-    [session.workspace?.root],
+    () => [session.root],
+    [session.root],
   );
   const outline = useMemo(() => turns.map(outlineEntry), [turns]);
   const teams = useMemo(() => agentsByTurn(data.agents), [data.agents]);
@@ -167,7 +167,7 @@ function SessionTranscript({ data, client, top, onOpen }: {
     anchor.current.pin(id, JUMP_MARGIN);
   };
   return (
-    <WorkspaceRootsContext.Provider value={roots}>
+    <SessionRootsContext.Provider value={roots}>
       <div className="relative flex min-h-0 flex-1 flex-col bg-ink">
         <div ref={scrollRef} className={`${TRANSCRIPT_SCROLLER_CLASS} bg-ink`} role="region" aria-label="Transcript">
           <div
@@ -256,7 +256,7 @@ function SessionTranscript({ data, client, top, onOpen }: {
           </div>
         )}
       </div>
-    </WorkspaceRootsContext.Provider>
+    </SessionRootsContext.Provider>
   );
 }
 

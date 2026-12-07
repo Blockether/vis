@@ -2406,7 +2406,7 @@
         "query": [],
         "body": null,
         "related_routes": [
-          "GET /v1/sessions/:sid/workspace"
+          "GET /v1/sessions/:sid"
         ]
       },
       {
@@ -2437,22 +2437,7 @@
         "body": null
       },
       {
-        "id": "context.workspace_files",
-        "kind": "function",
-        "scope": "local",
-        "params": [],
-        "returns": "list[Path] | None",
-        "stream": false,
-        "route": null,
-        "path": {},
-        "query": [],
-        "body": null,
-        "related_routes": [
-          "GET /v1/sessions/:sid/workspace"
-        ]
-      },
-      {
-        "id": "context.workspace_root",
+        "id": "context.session_root",
         "kind": "function",
         "scope": "local",
         "params": [],
@@ -2463,7 +2448,22 @@
         "query": [],
         "body": null,
         "related_routes": [
-          "GET /v1/sessions/:sid/workspace"
+          "GET /v1/sessions/:sid"
+        ]
+      },
+      {
+        "id": "context.vc_files",
+        "kind": "function",
+        "scope": "local",
+        "params": [],
+        "returns": "list[Path] | None",
+        "stream": false,
+        "route": null,
+        "path": {},
+        "query": [],
+        "body": null,
+        "related_routes": [
+          "GET /v1/sessions/:sid"
         ]
       },
       {
@@ -3861,7 +3861,6 @@
       "GET /v1/sessions/:sid/voice/jobs/:job-id",
       "GET /v1/sessions/:sid/voice/live/:vid",
       "GET /v1/sessions/:sid/voice/live/:vid/media",
-      "GET /v1/sessions/:sid/workspace/branches",
       "GET /v1/voice/live/capabilities",
       "GET /v1/voice/model",
       "PATCH /v1/automations/:automation-id",
@@ -3870,8 +3869,6 @@
       "PATCH /v1/router",
       "PATCH /v1/sessions/:sid/turns/:tid",
       "PATCH /v1/sessions/:sid/vc/branch",
-      "PATCH /v1/sessions/:sid/workspace/branch",
-      "PATCH /v1/sessions/:sid/workspace/root",
       "PATCH /v1/settings",
       "POST /v1/attach/:stream_id",
       "POST /v1/automations",

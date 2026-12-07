@@ -145,7 +145,7 @@ class Drift:
 
 
 def _home() -> Path:
-    path = vis.context.workspace_root() / ".vis" / "prompt-audit"
+    path = vis.context.session_root() / ".vis" / "prompt-audit"
     path.mkdir(parents=True, exist_ok=True)
     return path
 

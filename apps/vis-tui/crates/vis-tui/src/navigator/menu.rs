@@ -516,7 +516,7 @@ pub(super) fn selected_sessions(state: &NavigatorState, target: &Target) -> Vec<
 
 pub(super) fn root(state: &NavigatorState, target: &Target) -> String {
     project(state, target.project())
-        .map_or("", |p| text(p, "workspace_root"))
+        .map_or("", |p| text(p, "root"))
         .into()
 }
 

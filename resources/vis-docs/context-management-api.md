@@ -26,7 +26,7 @@ budget = context["utilization"]
 print(budget["latest_measured_input_tokens"], budget["auto_compress_above"], budget["model_input_limit"])
 ```
 
-The read-only snapshot includes [`session_utilization`](context-management.md#reference-folds-and-context-budget), `session_workspace`, `session_access`, `session_routing`, and `session_council`.
+The read-only snapshot includes [`session_utilization`](context-management.md#reference-folds-and-context-budget), `session_root`, `session_vc`, `session_access`, `session_routing`, and `session_council`.
 
 ## Read usage and cache health
 

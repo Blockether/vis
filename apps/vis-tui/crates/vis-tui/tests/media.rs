@@ -403,7 +403,7 @@ async fn opener_fallback_and_reveal() {
     );
     assert_eq!(
         opener::safe_target(Path::new("/tmp/ws"), "../outside"),
-        Err(opener::OpenError::EscapesWorkspace)
+        Err(opener::OpenError::EscapesRoot)
     );
     assert_eq!(
         opener::safe_target(Path::new("/tmp/ws"), "file:///tmp/ws/a%20b#L3")

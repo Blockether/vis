@@ -133,6 +133,10 @@ fn config_error() -> ApiError {
 }
 
 impl Host {
+    async fn project_root(&self, id: String) -> Result<Option<String>, ApiError> {
+        Ok(self.store.project_get(id).await?.and_then(|p| p.root))
+    }
+
     async fn config(&self, owner: SettingOwner) -> Result<(Config, Tier), ApiError> {
         let mut paths = self.configuration.paths.clone();
         let tier = match owner {
@@ -141,11 +145,7 @@ impl Host {
                 Tier::State
             }
             SettingOwner::Project(id) => {
-                paths.root = self
-                    .store
-                    .project_get(id)
-                    .await?
-                    .and_then(|p| p.workspace_root);
+                paths.root = self.project_root(id).await?;
                 Tier::Overlay
             }
             _ => return Err(config_error()),
@@ -371,11 +371,7 @@ impl mcp::Host for Host {
             {
                 let mut paths = self.configuration.paths.clone();
                 paths.root = match owner {
-                    SettingOwner::Project(id) => self
-                        .store
-                        .project_get(id)
-                        .await?
-                        .and_then(|p| p.workspace_root),
+                    SettingOwner::Project(id) => self.project_root(id).await?,
                     SettingOwner::Session(id) => {
                         self.store.session_get(id).await?.and_then(|f| f.root)
                     }

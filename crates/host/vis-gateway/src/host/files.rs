@@ -200,11 +200,7 @@ impl vis_core::council::Host for SessionFiles {
 }
 
 fn unavailable() -> ApiError {
-    ApiError::new(
-        409,
-        "workspace-unavailable",
-        "Session workspace is unavailable.",
-    )
+    ApiError::new(409, "root-unavailable", "Session root is unavailable.")
 }
 
 fn denied() -> ApiError {

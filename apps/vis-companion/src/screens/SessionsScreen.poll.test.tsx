@@ -69,8 +69,8 @@ describe('a poll that changes nothing leaves the list alone', () => {
   });
 
   it('reads only the changed project page after a poll', async () => {
-    const alpha = listSession({ id: 'a1', title: 'First', workspace: { root: '/work/alpha' } });
-    const beta = listSession({ id: 'b1', title: 'Second', workspace: { root: '/work/beta' } });
+    const alpha = listSession({ id: 'a1', title: 'First', root: '/work/alpha' });
+    const beta = listSession({ id: 'b1', title: 'Second', root: '/work/beta' });
     const view = renderSessionsScreen({ machines: [{ sessions: [alpha, beta] }] });
     restore = view.restore;
     await settle(50);
@@ -93,8 +93,8 @@ describe('a poll that changes nothing leaves the list alone', () => {
 
   it('checks an open archive for edits the fleet window does not report', async () => {
     const root = '/work/alpha';
-    const active = listSession({ id: 'active', title: 'Active', workspace: { root } });
-    const archived = listSession({ id: 'archived', title: 'Old title', workspace: { root }, archived_at: 1 });
+    const active = listSession({ id: 'active', title: 'Active', root });
+    const archived = listSession({ id: 'archived', title: 'Old title', root, archived_at: 1 });
     const view = renderSessionsScreen({ machines: [{ sessions: [active, archived] }] });
     restore = view.restore;
     await settle(50);

@@ -291,7 +291,7 @@ describe('GatewayClient session-list validators', () => {
     const rows = Array.from({ length: 20 }, (_, index) => ({
       id: `alpha-${index}`,
       title: `Alpha ${index}`,
-      workspace: { root: '/Users/dev/alpha' },
+      root: '/Users/dev/alpha',
     }));
     const overview = {
       projects: [
@@ -355,7 +355,7 @@ describe('GatewayClient session-list validators', () => {
       .mockResolvedValueOnce(
         new Response(
           JSON.stringify({
-            sessions: [{ id: 'a', title: 'A', workspace: { root: '/Users/dev/alpha' } }],
+            sessions: [{ id: 'a', title: 'A', root: '/Users/dev/alpha' }],
             total: 1,
             overview,
             session_groups,
@@ -783,7 +783,7 @@ describe('GatewayClient project-page snapshots', () => {
         JSON.stringify({
           ...source,
           group_id: JSON.parse(String(init.body)).group_id,
-          workspace: { root: '/CryptoSafe' },
+          root: '/CryptoSafe',
         }),
       );
     });
@@ -1308,8 +1308,8 @@ describe('GatewayClient session slash palette', () => {
 
 // A path in a transcript names a file on the machine that RAN the step: this device
 // holds the words, that one holds the tree and the editor, so the press is posted back.
-describe('GatewayClient workspace file opening', () => {
-  it('asks the session machine to open one workspace path', async () => {
+describe('GatewayClient session file opening', () => {
+  it('asks the session machine to open one session path', async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValue(
@@ -1331,7 +1331,7 @@ describe('GatewayClient workspace file opening', () => {
     expect(opened).toEqual({ path: '/Users/ana/vis/AGENTS.md', is_open: true });
   });
 
-  it('reads a bounded window of one workspace file, around a line', async () => {
+  it('reads a bounded window of one session file, around a line', async () => {
     const answer = JSON.stringify({
       kind: 'text',
       path: '/Users/ana/vis/AGENTS.md',
@@ -2641,7 +2641,7 @@ describe('GatewayClient search scopes', () => {
   });
 
   it('reads archived and empty projects from the complete catalog', async () => {
-    const projects = [{ id: 'empty', name: 'Empty', workspace_root: '/empty', archived_at: 1 }];
+    const projects = [{ id: 'empty', name: 'Empty', root: '/empty', archived_at: 1 }];
     const fetches = vi.fn(async (_input: RequestInfo | URL) => new Response(JSON.stringify({ projects })));
     vi.stubGlobal('fetch', fetches);
     const { GatewayClient } = await import('./gateway');

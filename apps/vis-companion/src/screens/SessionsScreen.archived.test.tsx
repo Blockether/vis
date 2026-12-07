@@ -78,7 +78,7 @@ describe('the sessions list', () => {
             listSession({
               id: `s${index}`,
               title: `alpha ${String(index).padStart(2, '0')}`,
-              workspace: { root: '/Users/dev/alpha' },
+              root: '/Users/dev/alpha',
               modified_at: at(60 - index),
             }),
           ),
@@ -119,7 +119,7 @@ describe('the sessions list', () => {
               listSession({
                 id: `alpha-${name}`,
                 title: `alpha ${name}`,
-                workspace: { root: '/Users/dev/alpha' },
+                root: '/Users/dev/alpha',
                 modified_at: `2024-05-01T1${index}:00:00Z`,
               }),
             ),
@@ -127,7 +127,7 @@ describe('the sessions list', () => {
               id: 'alpha-busy',
               title: 'alpha busy',
               status: 'running',
-              workspace: { root: '/Users/dev/alpha' },
+              root: '/Users/dev/alpha',
             }),
           ],
         },

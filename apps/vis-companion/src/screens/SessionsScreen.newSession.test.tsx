@@ -103,7 +103,7 @@ describe('where "New session" lives', () => {
     expect(view.requests.some((request) => request.path === '/v1/runtimes')).toBe(false);
   });
 
-  it('sends the canonical workspace root, never the home-shortened display path', async () => {
+  it('sends the canonical session root, never the home-shortened display path', async () => {
     const view = renderSessionsScreen({ machines: alpha() });
     restore = view.restore;
     await screen.findByText('First');

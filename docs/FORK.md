@@ -1,6 +1,6 @@
 # Session forks and runtime state
 
-A fork copies a transcript prefix. The session, workspace, turns, iterations and attachments get new IDs. The source stays intact except for any required migration.
+A fork copies a transcript prefix. The session, session root, turns, iterations and attachments get new IDs. The source stays intact except for any required migration.
 
 ## Rules
 
@@ -15,7 +15,7 @@ A fork copies a transcript prefix. The session, workspace, turns, iterations and
 
 ## Native host
 
-`runtime-state/<id>.history` stores opaque worker state. Its atomic catalog tracks the live revision and revisions for the last eight transcript turns. Only the store writer updates it or collects old revisions. The fork checks seals and links immutable files, with a bounded copy if linking fails. The store commits the workspace, transcript and settings once state is ready. A failed transaction removes staged state. A fresh worker uses `vis-runtime/1` restore and migration.
+`runtime-state/<id>.history` stores opaque worker state. Its atomic catalog tracks the live revision and revisions for the last eight transcript turns. Only the store writer updates it or collects old revisions. The fork checks seals and links immutable files, with a bounded copy if linking fails. The store commits the session root, transcript and settings once state is ready. A failed transaction removes staged state. A fresh worker uses `vis-runtime/1` restore and migration.
 
 State without turn IDs supports whole-session forks only. Older snapshots can restore the source, but the fork route cannot copy their checkpoint store.
 

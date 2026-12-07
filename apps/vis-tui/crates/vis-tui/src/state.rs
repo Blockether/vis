@@ -43,7 +43,7 @@ pub enum Message {
     StartLocal {
         key: String,
         project_id: Option<String>,
-        workspace_root: Option<String>,
+        root: Option<String>,
     },
     BindLocal {
         key: String,
@@ -222,9 +222,6 @@ pub enum SessionRequest {
         owner_key: String,
         generation: u64,
     },
-    Workspace {
-        before: Value,
-    },
     /// Read the cached version-control state after the session opens.
     Vc,
     DrainIdle,
@@ -302,7 +299,7 @@ pub struct Update {
 pub struct LocalTab {
     pub key: String,
     pub project_id: Option<String>,
-    pub(crate) workspace_root: Option<String>,
+    pub(crate) root: Option<String>,
     pub draft: Draft,
     /// `Some` only while the create request is in flight.
     pending: Option<Vec<(String, Draft)>>,
@@ -443,7 +440,7 @@ impl App {
             Message::StartLocal {
                 key,
                 project_id,
-                workspace_root,
+                root,
             } => {
                 self.next_local = self.next_local.wrapping_add(1);
                 self.locals.insert(
@@ -451,7 +448,7 @@ impl App {
                     LocalTab {
                         key: key.clone(),
                         project_id,
-                        workspace_root,
+                        root,
                         draft: Draft::default(),
                         pending: Some(Vec::new()),
                     },
@@ -757,7 +754,7 @@ impl App {
             {
                 self.activate(&id, out);
             } else {
-                self.empty_project_tab(tab.project_id, tab.workspace_root, out);
+                self.empty_project_tab(tab.project_id, tab.root, out);
             }
         }
         out.repaint = true;
@@ -800,7 +797,7 @@ impl App {
             LocalTab {
                 key: key.clone(),
                 project_id,
-                workspace_root: root,
+                root,
                 draft: Draft::default(),
                 pending: None,
             },
@@ -817,8 +814,8 @@ impl App {
             let summary = Some(model.summary.clone());
             out.repaint |= self.opened != summary;
             self.opened = summary;
-            let workspace = voice::workspace(model);
-            self.apply_voice(VoiceMsg::SetActive(Some(workspace)), out);
+            let tab_key = voice::tab_key(model);
+            self.apply_voice(VoiceMsg::SetActive(Some(tab_key)), out);
             out.effects.push(Effect::MarkSessionRead(id.into()));
             self.recent_tabs.retain(|tab| tab != id);
             self.recent_tabs.insert(0, id.into());
@@ -840,8 +837,8 @@ impl App {
             self.recent_tabs.retain(|tab| tab != id);
             if let Some(model) = self.models.get_mut(id) {
                 model.mark_not_live();
-                let workspace = voice::workspace(model);
-                self.apply_voice(VoiceMsg::CloseWorkspace(workspace), out);
+                let tab_key = voice::tab_key(model);
+                self.apply_voice(VoiceMsg::CloseTab(tab_key), out);
             }
             if self
                 .voice
@@ -870,11 +867,7 @@ impl App {
                     self.activate(&next, out);
                 } else if delete {
                     let removed = &self.models[id];
-                    self.empty_project_tab(
-                        removed.project_id.clone(),
-                        removed.workspace_root.clone(),
-                        out,
-                    );
+                    self.empty_project_tab(removed.project_id.clone(), removed.root.clone(), out);
                 } else {
                     self.defocus();
                     self.opened = None;

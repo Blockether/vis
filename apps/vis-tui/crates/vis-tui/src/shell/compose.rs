@@ -483,22 +483,21 @@ mod tests {
                 session: Some("current".into()),
                 ..Prompt::default()
             };
-            prompt.editor.commands =
-                vec![json!({"name":"/workspace list", "doc":"List workspaces"})];
+            prompt.editor.commands = vec![json!({"name":"/catalog list", "doc":"List catalogs"})];
             prompt
         };
         let mut prompt = build();
-        prompt.input(Event::Paste("/works".into()), 1);
+        prompt.input(Event::Paste("/catal".into()), 1);
         let tab = press(&mut prompt, KeyCode::Tab, KeyModifiers::NONE);
-        assert_eq!(prompt.editor.editor.text(), "/workspace list ");
+        assert_eq!(prompt.editor.editor.text(), "/catalog list ");
         assert_eq!(tab.messages.len(), 1);
         let mut prompt = build();
-        prompt.input(Event::Paste("/works".into()), 1);
+        prompt.input(Event::Paste("/catal".into()), 1);
         let enter = press(&mut prompt, KeyCode::Enter, KeyModifiers::NONE);
         assert!(matches!(enter.messages.as_slice(), [
             Message::Session { action: SessionMsg::SetDraft(draft), .. },
             Message::Session { action: SessionMsg::Submit { .. }, .. }
-        ] if draft.text == "/workspace list "));
+        ] if draft.text == "/catalog list "));
     }
 
     #[test]
@@ -520,9 +519,9 @@ mod tests {
     #[test]
     fn commands_without_local_intent_keep_the_text_for_gateway_submission() {
         for text in [
-            "/workspace ",
-            "/workspace list",
-            "/workspace new",
+            "/catalog ",
+            "/catalog list",
+            "/catalog new",
             "/goal ",
             "/goal sample",
             "/session-title ",

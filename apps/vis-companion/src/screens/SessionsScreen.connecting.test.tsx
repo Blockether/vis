@@ -37,7 +37,7 @@ const groupReads = (requests: FleetRequest[]) =>
 const strip = () => within(screen.getByLabelText('Machines'));
 
 const row = (id: string, title: string) =>
-  listSession({ id, title, workspace: { root: '/w/one' } });
+  listSession({ id, title, root: '/w/one' });
 
 // Regression, user report (paraphrased: the phone shows a machine as broken the moment the
 // app opens, then shows a finished-looking list of old rows, and keeps refreshing). Three

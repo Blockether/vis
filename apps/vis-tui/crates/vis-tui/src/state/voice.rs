@@ -6,11 +6,11 @@ use crate::voice::{self, VoiceEffect, VoiceMsg, VoiceOwner, recordings};
 fn owner(session: &SessionState) -> VoiceOwner {
     VoiceOwner {
         session_id: session.id.clone(),
-        workspace_id: workspace(session),
+        tab_key: tab_key(session),
     }
 }
 
-pub(super) fn workspace(session: &SessionState) -> String {
+pub(super) fn tab_key(session: &SessionState) -> String {
     format!("{}:{}", session.epoch, session.id)
 }
 
@@ -23,7 +23,7 @@ impl App {
                 owner: session.map(owner),
                 engine: None,
             },
-            "toggle-voice-conversation" => VoiceMsg::ToggleConversation(workspace(session?)),
+            "toggle-voice-conversation" => VoiceMsg::ToggleConversation(tab_key(session?)),
             "play-recording" => VoiceMsg::PlayRecordings {
                 session_id: session.map(|s| s.id.clone()).unwrap_or_default(),
                 oldest_first: session.map_or_else(Vec::new, session_recordings),
@@ -88,7 +88,7 @@ impl App {
         let Some(session) = self
             .models
             .get_mut(&owner.session_id)
-            .filter(|s| workspace(s) == owner.workspace_id)
+            .filter(|s| tab_key(s) == owner.tab_key)
         else {
             return;
         };

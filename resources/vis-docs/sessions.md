@@ -44,7 +44,7 @@ Muting or unmuting can interrupt speech while the app rebuilds its audio path. T
 
 ### Prepare local models
 
-Read the [model and voice terms](#model-and-voice-terms) before downloading. Allow about 2.84 GB on the configured gateway, plus runtime files and workspace.
+Read the [model and voice terms](#model-and-voice-terms) before downloading. Allow about 2.84 GB on the configured gateway, plus runtime files and project files.
 
 ```bash
 vis-agent speech models licenses

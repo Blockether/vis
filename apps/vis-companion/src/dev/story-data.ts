@@ -678,7 +678,7 @@ export const STORY_SESSION_ROW: Session = {
   turn_count: STORY_SESSION.turns,
   created_at: '2030-01-02T11:00:00.000Z',
   modified_at: '2030-01-02T11:59:00.000Z',
-  workspace: { root: STORY_SESSION.where, label: STORY_SESSION.project },
+  root: STORY_SESSION.where,
 };
 
 /** Messages a search found in one session, newest first; links and images stay inert. */
@@ -1452,17 +1452,17 @@ export const STORY_QUEUE_CLIENT = {
   resumeQueue: async () => undefined,
 } as unknown as GatewayClient;
 
-/** One bounded window of a workspace file, standing where a pressed path pointed. */
+/** One bounded window of a session file, standing where a pressed path pointed. */
 export const STORY_FILE_WINDOW: FileWindow = {
   kind: 'text',
   path: 'crates/core/vis-core/src/routes/files.rs',
   line: 4902,
   first_line: 4897,
   lines: [
-    '/// One bounded window of a workspace text file, around the line a press named.',
+    '/// One bounded window of a session text file, around the line a press named.',
     'async fn read_file(request: Request) -> Response {',
     '    let line = request.query("line").and_then(|value| value.parse().ok());',
-    '    match workspace_file(&request) {',
+    '    match session_file(&request) {',
     '        Some(file) => json_response(file_window(&file, line)),',
     '        None => problem(Problem::NotAFile),',
     '    }',
@@ -2253,7 +2253,7 @@ function fleetRow(
     created_at: at,
     modified_at: at,
     server_time_ms: STORY_FLEET_NOW,
-    workspace: { root },
+    root,
   };
 }
 
@@ -2261,7 +2261,7 @@ function fleetRow(
 export const STORY_FLEET_PROJECTS: StoryProject[] = [
   {
     root: '~/rewrite',
-    name: 'uberworkspace',
+    name: 'uberproject',
     projectId: 'project-rewrite',
     rows: [
       {
@@ -2515,7 +2515,7 @@ export function storyFleetFetch(projects: StoryProject[] = STORY_FLEET_PROJECTS)
     if (url.pathname === '/v1/projects' && (init?.method ?? 'GET') === 'GET')
       return answer({
         projects: projects.map((project) => ({
-          id: project.projectId, name: project.name, workspace_root: project.root,
+          id: project.projectId, name: project.name, root: project.root,
         })),
         ...(url.searchParams.get('include') === 'groups'
           ? { session_groups: projects.flatMap(bandsOf) }
@@ -2646,7 +2646,7 @@ export function storySettingsFetch(populated = false): typeof fetch {
           name: 'filesystem',
           transport: 'stdio',
           command: 'npx',
-          args: ['-y', '@modelcontextprotocol/server-filesystem', '/workspace'],
+          args: ['-y', '@modelcontextprotocol/server-filesystem', '/work'],
           enabled: true,
           is_connected: true,
           is_managed: true,
@@ -2762,7 +2762,7 @@ export const STORY_AUTOMATIONS: Automation[] = [
     enabled: true,
     triggers: [{ kind: 'cron', expression: '0 9 * * 1-5', timezone: 'Europe/Warsaw' }],
     prompt: 'Summarize the issues and pull requests that changed since yesterday.',
-    target: { mode: 'new', root: '/workspace/vis' },
+    target: { mode: 'new', root: '/work/vis' },
     delivery: { push: true, callback: null },
     model: null,
     deliver_only: false,
@@ -2809,7 +2809,7 @@ export const STORY_AUTOMATIONS: Automation[] = [
     enabled: true,
     triggers: [{ kind: 'every', seconds: 3_600 }],
     prompt: 'Send the new session exports to the Iceberg table.',
-    target: { mode: 'persistent', root: '/workspace/vis' },
+    target: { mode: 'persistent', root: '/work/vis' },
     delivery: { push: true, callback: null },
     model: null,
     deliver_only: false,
@@ -2818,7 +2818,7 @@ export const STORY_AUTOMATIONS: Automation[] = [
     next_run_at: 1780041600000,
     webhook: null,
     secrets: { webhook: false, callback: false },
-    owner: { extension: 'iceberg', key: 'iceberg-sync', root: '/workspace/vis' },
+    owner: { extension: 'iceberg', key: 'iceberg-sync', root: '/work/vis' },
     last_run: null,
   },
 ];

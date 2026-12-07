@@ -7,11 +7,11 @@ The table follows provider message order. Recorded bytes count UTF-8 content, in
 | 1a | Agent name | Default base | 12 | Shared text. |
 | 1b | Common rules | Default base; interactive runs add progress rules | 1,246 | Shared text. |
 | 1c | Runtime rules | Default base and a runtime with rules | 848 | Runtime package. The shared prompt shape includes this text when the package supplies it. |
-| 1 instead of a–c | Custom system prompt | Workspace `SYSTEM.md`, global `SYSTEM.md`, or replacing config, in that order | — | Native reads these inputs. |
+| 1 instead of a–c | Custom system prompt | `SYSTEM.md` in the session root, global `SYSTEM.md`, or replacing config, in that order | — | Native reads these inputs. |
 | 1d | Turn rules (goal, voice) | A non-blank caller addition | — | Shared assembly puts goal rules and available native voice rules in this part before config and files. |
 | 1e | Config system_prompt | Non-replacing configured text | — | Native reads configured text. |
-| 1f, 1g | APPEND_SYSTEM.md | Non-blank global file, then workspace file | — | Native reads these files. |
-| 2a | Workspace or Main guidance file | Global and ancestor files, then workspace files; one part per file | — | Native reads ordered files. |
+| 1f, 1g | APPEND_SYSTEM.md | Non-blank global file, then the file in the session root | — | Native reads these files. |
+| 2a | Global, Ancestor, or Main guidance file | Global and ancestor files, then files in the session root; one part per file. The section text starts with "Project rules from the session root." | — | Native reads ordered files. |
 | 2b | Linked filesystem guidance index | Added roots with guidance | — | Native lists file names in effective filesystem roots. It does not read their contents. |
 | 2c | Extension project guidance index | Active extension project roots with guidance | — | Native lists approved loose extension projects after the session admits their workers. It does not read their guidance contents. Reviewed packages do not store the original project path. |
 | 3a | Built-in tools and rules | Active built-in extension returns text; common then role-specific | 2,141 | Native adds the available shell, Council and role guides from the runtime presentation or the host. A disabled feature does not add its guide. Guest session history tools are not available. |

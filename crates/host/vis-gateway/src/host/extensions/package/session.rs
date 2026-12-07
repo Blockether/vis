@@ -696,7 +696,7 @@ async fn hello_settings(
 }
 
 /// The declared grants and the scratch that an SDK Bash process of this extension can use.
-/// The workspace grant is the session's own and is not repeated here.
+/// The session root grant is the session's own and is not repeated here.
 fn extension_shell(
     name: &str,
     declaration: &Value,
@@ -709,7 +709,7 @@ fn extension_shell(
         ..Default::default()
     };
     for row in grants::rows(declaration).unwrap_or_default() {
-        let Some(path) = row["path"].as_str().filter(|path| *path != "${workspace}") else {
+        let Some(path) = row["path"].as_str().filter(|path| *path != "${root}") else {
             continue;
         };
         let path = expand(Path::new(path), user).to_string_lossy().into_owned();
@@ -1533,16 +1533,13 @@ impl Extensions {
         let root = root.to_str()?;
         let session = self.session.as_ref()?;
         let id = crate::server::NativeRandom.uuid()?;
-        let mut arguments = Object::from_iter([
+        let arguments = Object::from_iter([
             ("cwd".into(), json!(root)),
-            ("workspace_root".into(), json!(root)),
+            ("session_root".into(), json!(root)),
             ("project_root".into(), json!(root)),
             ("session_id".into(), json!(session)),
             ("channel".into(), json!(facts.session.channel)),
         ]);
-        if facts.root.is_some() {
-            arguments.insert("session_root".into(), json!(root));
-        }
         let callback = self.workers.get(worker)?.peer.request(Frame::Call(Call {
             call: CallId(id),
             target: "prompt".into(),
@@ -1796,7 +1793,7 @@ mod tests {
         let declaration = json!({"grants":[
             {"path":"~/cache","mode":"read_write","reason":"Cache."},
             {"path":"/opt/jdk","mode":"read","reason":"Toolchain."},
-            {"path":"${workspace}","mode":"read_write","reason":"Edit files."}
+            {"path":"${root}","mode":"read_write","reason":"Edit files."}
         ]});
         let shell = extension_shell(
             "pack",

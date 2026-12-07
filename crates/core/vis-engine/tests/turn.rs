@@ -252,7 +252,7 @@ fn plan() -> TurnPlan {
         steps: Vec::new(),
         cache_ttl: None,
         standing_context: None,
-        workspace_root: None,
+        root: None,
         leader_id: None,
         no_output_text: None,
     }
@@ -1240,7 +1240,7 @@ fn initial_media_shows_only_image_parts_and_recording_words() {
         json!({"filename":"map.png"}),
         json!({"filename":"memo.wav"}),
     ];
-    plan.workspace_root = Some("/projects/shared".into());
+    plan.root = Some("/projects/shared".into());
     run_ready(run_turn(
         host.ports(&MediaFixture),
         plan,

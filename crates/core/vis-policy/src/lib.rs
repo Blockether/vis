@@ -30,7 +30,7 @@ pub enum Refusal<'a> {
 impl fmt::Display for Refusal<'_> {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::OutsideRoots => out.write_str("Path escapes the allowed workspace roots"),
+            Self::OutsideRoots => out.write_str("Path escapes the allowed filesystem roots"),
             Self::Held => out.write_str(
                 "This Vis process keeps the file locked; opening it would release that lock",
             ),

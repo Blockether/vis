@@ -93,8 +93,8 @@ Complete records arrive in `content.block.started` then `content.block.completed
 | Read the limits of a provider | `Model.limits(provider)` | `client.routes.get_provider_limits(provider_id)` |
 | Read the model of a session | `session.model()` | `client.routes.get_session_model(session_id)` |
 | Pin or clear the model of a session | `session.select_model(provider, model)` | `client.routes.patch_session_model(session_id, body=...)` |
-| Read the directory of a session | No typed call | `client.routes.get_session_workspace(session_id)` |
-| Change the directory of a session | No typed call | `client.routes.patch_session_workspace_root(session_id, body=...)` |
+| Read the directory of a session | No typed call | Read `root` from `client.routes.get_session(session_id)` |
+| Change the directory of a session | No typed call | `client.routes.patch_session(session_id, body={"root": ...})` |
 | Read a session | `session.read()` | `client.routes.get_session(session_id)` |
 | Send a message | `session.send(request)` | `client.routes.get_session_seq(session_id)`, then `client.routes.post_session_turns(session_id, body=...)` |
 | Send a message and wait for a checked answer | `session.run(request, ...)` | No generated method |
@@ -251,13 +251,15 @@ An unsupported provider returns 400 `unknown-provider`. Changing the pin on an a
 ## Change the directory of a session
 
 ```python
-workspace = client.routes.get_session_workspace(session.id)["workspace"]
-print(workspace["root"])
-moved = client.routes.patch_session_workspace_root(session.id, body={"path": "/Users/me/projects/api"})
-print(moved["workspace"]["root"])
+print(client.routes.get_session(session.id).get("root"))
+moved = client.routes.patch_session(session.id, body={"root": "/Users/me/projects/api"})
+print(moved["root"])
 ```
 
-`workspace` has `root` and `git` state. The change works like [`/cd`](sessions.md#change-the-directory-of-a-session).
+A session without a directory has no `root`. The new root must be an existing directory, or the
+gateway returns 400. The session moves to the project of the new root. The change works like
+[`/cd`](sessions.md#change-the-directory-of-a-session). `GET /v1/sessions/:sid/vc` gives the
+version-control state.
 
 ## Send a message and wait
 
@@ -725,7 +727,7 @@ print(restored.id)
 | Permissions | Your current permissions apply. |
 | Running turns | Restore as interrupted. Send a new message to continue. |
 | Waiting Council questions | Restore as interrupted. |
-| Data outside the snapshot | Prompt cache, workspace files, provider credentials, and sessions and messages outside the tree. Restore workspace files separately. |
+| Data outside the snapshot | Prompt cache, session root files, provider credentials, and sessions and messages outside the tree. Restore those files separately. |
 
 **Session snapshot limit** (`session_snapshot_limit`) caps exports and restores. Choose `256_mib`, `512_mib`, or `1_gib` (default).
 

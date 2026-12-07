@@ -1136,7 +1136,7 @@ schemas. If only `vis.db` exists, Vis creates an empty `store.db` and leaves `vi
 
 Search, `ls`, and the `@` file list skip ignored paths. Vis reads each folder's
 `.gitignore`, `.ignore`, and `.rgignore`, plus `.git/info/exclude` and global
-`core.excludesFile`. Opening a session starts one watched index per workspace.
+`core.excludesFile`. Opening a session starts one watched index per session root.
 `@` ranks opened or attached files first. Explicit paths still work.
 
 ```yaml

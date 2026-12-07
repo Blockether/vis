@@ -140,7 +140,7 @@ For continuous runs, use `--runs 1` and 5,080 turns per workload, one session ea
 
 Generation 28 includes incremental SQL stats, a running-turn index, borrowed requests, cached history, scope-only reads, deferred Council checkpoint encoding, a bounded parsed settings cache and warm journal reservations. The two tool requests grew from 721 to 3,752 KiB per turn.
 
-Saved-fixture profiles use 900 or 4,900 saved turns, a real workspace and provider calls. They skip earlier tool calls and their checkpoint catalog.
+Saved-fixture profiles use 900 or 4,900 saved turns, a real project folder and provider calls. They skip earlier tool calls and their checkpoint catalog.
 
 | Edition | Workload | CPU at 1,000 (ms) | CPU at 5,000 (ms) |
 | --- | --- | ---: | ---: |

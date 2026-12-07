@@ -1862,7 +1862,7 @@ export function SessionsScreen({
         ?.sessions?.find((row) => row.id === openSession.sid)
     : undefined;
   const row = openSessionRow;
-  const openRoot = row?.workspace?.root;
+  const openRoot = row?.root;
   const notices = useNotices();
   // The import of a snapshot: the file picker, then the new session opens as a created one does.
   const sessionImport = useSessionImport(notices);
@@ -2439,7 +2439,7 @@ export function SessionsScreen({
           onCancel={() => setProjectFolder(null)}
           onChoose={async (root: string) => {
             const { conn, project } = projectFolder;
-            if (project) await clientFor(conn).updateProject(project.projectId, { workspace_root: root });
+            if (project) await clientFor(conn).updateProject(project.projectId, { root });
             else await clientFor(conn).ensureProject(root);
             await load();
             setProjectFolder(null);
@@ -2681,8 +2681,7 @@ function sessionViewFingerprint(session: Session): string {
     session.project_id,
     session.project_name,
     session.project_position,
-    session.workspace?.root,
-    session.workspace?.label,
+    session.root,
   ]);
 }
 

@@ -12,14 +12,14 @@ export function homeifyPath(value: string | null | undefined): string {
 }
 
 /**
- * Render a tool path workspace-relative, with a compact home-relative fallback.
+ * Render a tool path relative to a session root, with a compact home-relative fallback.
  *
  * A root arrives absolute (`/Users/ana/vis`), but a label may reach here already
  * abbreviated by whoever produced it (`~/vis/src/a.ts`), so every root is matched
  * in its home form too — otherwise the one path on screen that was already short
  * would be the only one that failed to shorten.
  */
-export function workspaceRelativePath(
+export function rootRelativePath(
   value: string | null | undefined,
   roots: readonly (string | null | undefined)[],
 ): string {

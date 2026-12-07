@@ -350,7 +350,7 @@ impl Client {
         serde_json::from_value(self.create_session_resuming(body).await?).map_err(|_| Error::Decode)
     }
 
-    /// Keep the resume workspace and cursor in the create response.
+    /// Keep the resume root and cursor in the create response.
     pub async fn create_session_resuming(
         &self,
         body: &SessionCreateRequest,

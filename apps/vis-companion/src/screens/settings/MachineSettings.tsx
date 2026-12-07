@@ -1445,7 +1445,7 @@ export function McpServersPanel({
             <Input
               value={cwd}
               onChange={(event) => setCwd(event.target.value)}
-              placeholder="/workspace"
+              placeholder="~/project"
               autoCapitalize="none"
               autoCorrect="off"
             />

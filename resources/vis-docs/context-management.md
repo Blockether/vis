@@ -29,7 +29,7 @@ Missing a helper or variable? Check [what survives a restart](python-sandbox.md#
 
 ### One tool, many functions
 
-`py3` can search, read, edit, and test in one Python block. Only printed output reaches the model. Other results stay in variables. Before each block, Vis rebuilds `session` with the current turn, workspace roots, budget, and extension context.
+`py3` can search, read, edit, and test in one Python block. Only printed output reaches the model. Other results stay in variables. Before each block, Vis rebuilds `session` with the current turn, filesystem roots, budget, and extension context.
 
 ### Discovery instead of catalogs
 

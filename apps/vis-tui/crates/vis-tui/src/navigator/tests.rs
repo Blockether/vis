@@ -333,7 +333,7 @@ fn at_rail() -> NavigatorState {
         open: true,
         focused: true,
         index: 1,
-        projects: vec![serde_json::json!({"id":"a", "name":"Vis", "workspace_root":"/work/vis"})],
+        projects: vec![serde_json::json!({"id":"a", "name":"Vis", "root":"/work/vis"})],
         ..NavigatorState::default()
     }
 }
@@ -633,7 +633,7 @@ fn export_filename_and_atomic_replace() {
     );
     assert_eq!(import_file("~/Vis Artifacts", Some(&dir)), None);
     assert_eq!(
-        &workspace::ancestor_roots(&path).unwrap()[..2],
+        &roots::ancestor_roots(&path).unwrap()[..2],
         &[path.canonicalize().unwrap(), target.canonicalize().unwrap()]
     );
     fs::remove_dir_all(&dir).unwrap();
@@ -957,16 +957,15 @@ fn dark_rail_selection_stays_distinct_and_readable() {
 }
 
 #[test]
-fn workspace_paths_use_explicit_context_and_include_the_leaf() {
+fn root_paths_use_explicit_context_and_include_the_leaf() {
     use serde_json::json;
     let tmp = tempfile::tempdir().unwrap();
     let cwd = tmp.path();
     let root = cwd.join("project");
-    assert_eq!(workspace::root(&Value::Null, cwd), cwd);
-    assert_eq!(workspace::root(&json!({"root": root}), cwd), root);
-    assert_eq!(workspace::root(&json!(root), cwd), root);
+    assert_eq!(roots::root(&Value::Null, cwd), cwd);
+    assert_eq!(roots::root(&json!(root), cwd), root);
     let leaf = root.join("new").join("leaf");
-    let roots = workspace::ancestor_roots(&leaf).unwrap();
+    let roots = roots::ancestor_roots(&leaf).unwrap();
     assert!(roots[0].ends_with("project/new/leaf"));
     assert!(roots[1].ends_with("project/new"));
     assert!(roots[2].ends_with("project"));

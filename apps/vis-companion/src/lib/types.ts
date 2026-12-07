@@ -172,10 +172,10 @@ export interface SessionVc {
   computing: boolean;
 }
 
-/** The stored workspace only: no Git facts. Read them from `GET /v1/sessions/:sid/vc`. */
+/** The stored session root only: no Git facts. Read them from `GET /v1/sessions/:sid/vc`. */
 interface SessionResumeLocation {
   cursor: number;
-  workspace: { id: string; root: string; agent_name?: string; label?: string | null } | null;
+  root: string | null;
 }
 
 /** The creation receipt. Read the session route for liveness and other state. */
@@ -187,7 +187,6 @@ export interface SessionCreated {
   title: string | null;
   goal: SessionGoal | null;
   external_id: string | null;
-  workspace_id: string | null;
   group_id: string | null;
   origin: { kind: 'extension'; extension: string; session_id?: string } | null;
 }
@@ -284,10 +283,8 @@ export interface Session {
   unread_answers?: number;
   created_at?: string;
   modified_at?: string;
-  workspace?: {
-    root?: string;
-    label?: string;
-  } | null;
+  /** The session root. The gateway omits it when the session has none. */
+  root?: string | null;
   [k: string]: unknown;
 }
 
@@ -454,17 +451,17 @@ export interface FileSuggestion {
   status: string;
 }
 
-// The preview of one workspace file from GET /v1/sessions/:sid/fs/file. Its `kind`
+// The preview of one file from GET /v1/sessions/:sid/fs/file. Its `kind`
 // says what it holds: a window of text around the pressed line, a picture, a
 // recording or a video that streams from the gateway, or a binary file that has no
 // preview. The gateway decides the kind from the file's
 // first bytes, not from its name, and bounds each answer.
-interface WorkspaceFileBase {
+interface SessionFileBase {
   path: string;
   size_bytes: number;
 }
 
-export interface FileWindow extends WorkspaceFileBase {
+export interface FileWindow extends SessionFileBase {
   kind: 'text';
   /** The file line the window stands at, 1-based. */
   line: number;
@@ -475,7 +472,7 @@ export interface FileWindow extends WorkspaceFileBase {
   is_truncated: boolean;
 }
 
-export interface FilePicture extends WorkspaceFileBase {
+export interface FilePicture extends SessionFileBase {
   kind: 'image';
   media_type: string;
   /** The picture's bytes, base64. */
@@ -483,7 +480,7 @@ export interface FilePicture extends WorkspaceFileBase {
 }
 
 /** A recording or a video. The player streams it from `content_url`, with seek (#449). */
-export interface FileMedia extends WorkspaceFileBase {
+export interface FileMedia extends SessionFileBase {
   kind: 'media';
   /** `audio/...` or `video/...`. */
   media_type: string;
@@ -496,11 +493,11 @@ export interface FileMedia extends WorkspaceFileBase {
   expires_at: number;
 }
 
-export interface FileWithoutPreview extends WorkspaceFileBase {
+export interface FileWithoutPreview extends SessionFileBase {
   kind: 'binary';
 }
 
-export type WorkspaceFile = FileWindow | FilePicture | FileMedia | FileWithoutPreview;
+export type SessionFile = FileWindow | FilePicture | FileMedia | FileWithoutPreview;
 
 export interface Project {
   id: string;

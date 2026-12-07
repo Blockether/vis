@@ -15,7 +15,7 @@ use vis_guest_native::HostFailure;
 
 pub(in super::super) struct Settings {
     root: String,
-    workspace: Option<String>,
+    session_root: Option<String>,
     specs: Vec<SettingSpec>,
     reads: Option<mpsc::Sender<Read>>,
 }
@@ -61,7 +61,7 @@ impl Settings {
         sid: String,
         sources: ConfigSources,
     ) -> Self {
-        let workspace = project_root
+        let session_root = project_root
             .as_ref()
             .map(|root| root.to_string_lossy().into_owned());
         let reads = (gateway.strong_count() > 0 && specs.iter().any(|spec| !spec.is_external))
@@ -83,7 +83,7 @@ impl Settings {
             });
         Self {
             root: root.to_string_lossy().into_owned(),
-            workspace,
+            session_root,
             specs,
             reads,
         }
@@ -96,19 +96,19 @@ impl Settings {
         Ok(Value::String(self.root.clone()))
     }
 
-    pub(super) fn workspace(&self, payload: &Value) -> Result<Value, HostFailure> {
+    pub(super) fn session_root(&self, payload: &Value) -> Result<Value, HostFailure> {
         if !payload.is_null() {
             return Err(HostFailure);
         }
-        Ok(self.workspace.clone().map_or(Value::Null, Value::String))
+        Ok(self.session_root.clone().map_or(Value::Null, Value::String))
     }
 
     pub(super) fn files(&self, payload: &Value) -> Result<Value, HostFailure> {
         if !payload.is_null() {
             return Err(HostFailure);
         }
-        Ok(serde_json::json!(self.workspace.as_deref().and_then(
-            |root| { crate::server::workspace_files(Path::new(root)) }
+        Ok(serde_json::json!(self.session_root.as_deref().and_then(
+            |root| { crate::server::vc_files(Path::new(root)) }
         )))
     }
 
@@ -218,11 +218,10 @@ mod tests {
     use vis_testkit::assert_schema;
 
     #[test]
-    fn workspace_roots_come_from_the_bound_session_not_the_worker() {
+    fn session_roots_come_from_the_bound_session_not_the_worker() {
         let root = Path::new("/scratch");
-        let workspace = PathBuf::from("/workspace");
-        for (root_bound, expected) in [(None, Value::Null), (Some(workspace), json!("/workspace"))]
-        {
+        let bound = PathBuf::from("/project");
+        for (root_bound, expected) in [(None, Value::Null), (Some(bound), json!("/project"))] {
             let settings = Settings::start(
                 root,
                 root_bound,
@@ -231,16 +230,16 @@ mod tests {
                 String::new(),
                 ConfigSources::default(),
             );
-            let result = settings.workspace(&Value::Null).unwrap();
+            let result = settings.session_root(&Value::Null).unwrap();
             assert_eq!(result, expected);
-            for schema in ["workspace-root_service", "project-root_service"] {
+            for schema in ["session-root_service", "project-root_service"] {
                 assert_schema(
                     "extension-host",
                     schema,
                     &json!({"payload":null,"result":result}),
                 );
             }
-            assert!(settings.workspace(&json!("/different")).is_err());
+            assert!(settings.session_root(&json!("/different")).is_err());
             assert!(settings.files(&json!("/different")).is_err());
             if expected.is_null() {
                 assert_eq!(settings.files(&Value::Null).unwrap(), Value::Null);

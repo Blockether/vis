@@ -183,7 +183,7 @@ Test real dependencies in Vis. In its shared environment, run `vis-agent python 
 The CI reader returns typed counts from a local report of any age. [Install it](#install-the-report-reader),
 then ask Vis.
 
-> Read the CI report at `/workspace/ci-report.json` and show the passed and failed counts.
+> Read the CI report at `/project/ci-report.json` and show the passed and failed counts.
 
 | Report | What you get |
 | --- | --- |
@@ -287,7 +287,7 @@ ext.tool(read_ci_report, activity=activity.Activity(
 Vis discovers and calls `read_ci_report`.
 
 ```python
-report = read_ci_report("/workspace/ci-report.json")
+report = read_ci_report("/project/ci-report.json")
 print(report)
 ```
 

@@ -12,7 +12,7 @@ use vis_tui_theme::Theme;
 
 fn owner(tab: &str, session: &str) -> VoiceOwner {
     VoiceOwner {
-        workspace_id: tab.into(),
+        tab_key: tab.into(),
         session_id: session.into(),
     }
 }
@@ -41,7 +41,7 @@ fn notify(effects: &[VoiceEffect], expected: &str, level: Level) {
 }
 
 #[test]
-fn recording_binds_its_session_and_workspace_across_tab_changes() {
+fn recording_binds_its_session_and_tab_key_across_tab_changes() {
     let mut state = VoiceState::default();
     let original = owner("tab-1", "session-1");
     update(&mut state, VoiceMsg::SetActive(Some("tab-1".into())));
