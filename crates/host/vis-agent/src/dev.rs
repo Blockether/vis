@@ -222,10 +222,9 @@ fn stage_runtimes(ctx: &Ctx, source: &Path, bundle: &Path) {
     ctx.say("building the locked runtime packages");
     let home = bundle.join("runtimes.new");
     let _ = fs::remove_dir_all(&home);
-    let mut command = Command::new("python3");
+    let mut command = Command::new(&script);
     command
         .current_dir(source)
-        .arg(&script)
         .arg("--stage-runtimes")
         .arg("--lock")
         .arg(&lock)
@@ -363,16 +362,17 @@ fn copy_resources(ctx: &Ctx, bundle: &Path) -> io::Result<()> {
 #[cfg(all(test, unix))]
 mod runtime_tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
 
     // A stand-in for `bin/release --stage-runtimes`: it stages one package
     // and counts its runs.
-    const RELEASE: &str = r#"import pathlib, sys
-home = pathlib.Path(sys.argv[-1])
-package = home / "runtimes" / "python" / "0.5.71"
-package.mkdir(parents=True)
-(package / "vis-runtime.json").write_text("{}")
-runs = pathlib.Path(sys.argv[0]).with_name("runs")
-runs.write_text(str(int(runs.read_text()) + 1 if runs.exists() else 1))
+    const RELEASE: &str = r#"#!/bin/sh
+set -eu
+for home; do :; done
+mkdir -p "$home/runtimes/demo/2.0.0"
+echo '{}' > "$home/runtimes/demo/2.0.0/vis-runtime.json"
+runs="$(dirname "$0")/runs"
+echo x >> "$runs"
 "#;
 
     #[test]
@@ -382,14 +382,12 @@ runs.write_text(str(int(runs.read_text()) + 1 if runs.exists() else 1))
         let (source, bundle) = (dir.join("source"), dir.join("bundle"));
         fs::create_dir_all(source.join("contract/engine")).unwrap();
         fs::create_dir_all(source.join("bin")).unwrap();
-        fs::write(
-            source.join("contract/engine/runtimes.lock"),
-            "pins 0.5.71\n",
-        )
-        .unwrap();
-        fs::write(source.join("bin/release"), RELEASE).unwrap();
+        fs::write(source.join("contract/engine/runtimes.lock"), "pins 2.0.0\n").unwrap();
+        let release = source.join("bin/release");
+        fs::write(&release, RELEASE).unwrap();
+        fs::set_permissions(&release, fs::Permissions::from_mode(0o755)).unwrap();
         // The previous bundle gave an older package.
-        fs::create_dir_all(bundle.join("runtimes/python/0.5.67")).unwrap();
+        fs::create_dir_all(bundle.join("runtimes/demo/1.0.0")).unwrap();
         let ctx = Ctx {
             env: crate::paths::Env::fixed(&[]),
             layout: crate::paths::Layout::at(dir.join("home")),
@@ -397,21 +395,21 @@ runs.write_text(str(int(runs.read_text()) + 1 if runs.exists() else 1))
         };
         stage_runtimes(&ctx, &source, &bundle);
         let versions = || {
-            let mut names: Vec<_> = fs::read_dir(bundle.join("runtimes/python"))
+            let mut names: Vec<_> = fs::read_dir(bundle.join("runtimes/demo"))
                 .unwrap()
                 .map(|entry| entry.unwrap().file_name().into_string().unwrap())
                 .collect();
             names.sort();
             names
         };
-        assert_eq!(versions(), ["0.5.71"]);
+        assert_eq!(versions(), ["2.0.0"]);
         assert_eq!(
             fs::read_to_string(bundle.join("runtimes").join(RUNTIME_PINS)).unwrap(),
-            "pins 0.5.71\n"
+            "pins 2.0.0\n"
         );
         // The same lock again keeps the packages and builds nothing.
         stage_runtimes(&ctx, &source, &bundle);
-        assert_eq!(fs::read_to_string(source.join("bin/runs")).unwrap(), "1");
+        assert_eq!(fs::read_to_string(source.join("bin/runs")).unwrap(), "x\n");
         assert!(!bundle.join("runtimes.new").exists());
         let _ = fs::remove_dir_all(&dir);
     }
